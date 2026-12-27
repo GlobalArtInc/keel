@@ -8,7 +8,7 @@ use keel_sdk::serde_json;
 use keel_sdk::system::SecretCipher;
 use keel_storage::Step;
 
-use super::copy::{followed, movable};
+use super::copy::{awake, followed, movable};
 use super::entity::{ActiveModel, Entity, Model};
 use super::files::{self, Present, lay};
 use super::given::{Given, Reached, SECRET_MAX, Wanted, is_same_place, word_of};
@@ -363,6 +363,7 @@ pub(super) fn changed() -> FunctionDef {
             if let Some(key) = &params.key {
                 key.insert(tx, &current.id, now).await?;
             }
+            let is_back = current.state != WORKS && params.proof.is_some();
             let mut row: ActiveModel = current.into();
             row.name = Set(kept.name.clone());
             row.endpoint = Set(kept.endpoint.clone());
@@ -390,6 +391,9 @@ pub(super) fn changed() -> FunctionDef {
                 .update(tx)
                 .await
                 .map_err(|error| taken_or(error, &kept.name))?;
+            if is_back {
+                awake(&call, &row.id).await?;
+            }
             told(&call, row)
         })
 }

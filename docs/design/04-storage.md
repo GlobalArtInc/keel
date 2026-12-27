@@ -395,6 +395,7 @@ way to the storage. When the storage has copies, the newest one that arrived is 
 place under the same name. If it is there with the size it should have, the change is kept: the same
 bucket got another address, or somebody moved the files. If it is not, the change is refused with the
 advice to connect a new storage. Which copy was looked for is compared again under the lock of the row.
+An upload that was not finished stays at the old place, where a lifecycle rule of the bucket removes it.
 
 **A storage goes, its copies stay.** Copies do not hold a storage back: the question before the
 deletion tells how many stay in the bucket. Their rows and the keys go with the row of the storage,
@@ -483,7 +484,8 @@ the row of the copy are written together or not at all. No module does it yet.
 **States.** `queued` waits for `next_at`. `sending` is on its way. `stored` has arrived, with its
 description. `error` will not be repeated by itself, because the archive is gone or is not the one
 that was handed over; the module can hand it over again. `deleting` is to be removed, and its row goes
-after the object has gone.
+after the object has gone. A copy that was never taken up has left nothing in the storage, so its row is
+deleted at once when it is no longer wanted.
 
 **One storage, one line.** The task `backup.copy.send` works for one storage, in the class
 `backup.copy.<storage_id>`, and sends its copies that are due one after another, those with fewer
@@ -505,16 +507,32 @@ attempts first. For each of them:
 6. The description is written beside the object, and the copy becomes `stored`.
 
 No transaction is open while the network is in use. Locks are taken in one order: first the row of the
-storage, then the rows of its copies.
+storage, then the rows of its copies. Where many copies change at once, their rows are locked in the
+order of their ids, and one that somebody else holds is passed over until the next pass.
+
+**One task waits.** A storage has at most one task of a kind that has not started yet, however many
+copies are handed over. Two of them stand side by side only when the later one does more: it also tries
+a storage that does not work, or also looks for uploads nobody recorded. Whoever asks for a task holds
+the row of the storage with `FOR KEY SHARE`, writes the copy, and only then looks for a waiting task. A
+task takes the same row `FOR UPDATE` before it looks for copies. So a task that starts in between waits
+for the copy to be written and sees it. Transactions that hand copies over at the same moment do not see
+each other's task; the second task finds nothing to do.
+
+**Only a storage that works is used.** While it is `down` or `full`, a copy handed over waits without a
+task, and a task that was already asked for takes nothing: a storage without room is tried with one copy
+and not with all of them. Only the passes ask for a task that tries such a storage.
 
 **What a failure does.**
 
 | What happened | The copy | The storage |
 |---|---|---|
 | no archive, another length, another SHA-256, too many parts | `error` | as it was |
-| the archive cannot be read, a stop | `queued`, in an hour | as it was |
-| the storage has no room | `queued`, in an hour | `full` |
-| any other refusal, no answer, a key that cannot be read | `queued`, in an hour | `down` |
+| the archive cannot be read, a stop | `queued`, until the next pass | as it was |
+| the storage has no room | `queued`, until the next pass | `full` |
+| any other refusal, no answer, a key that cannot be read | `queued`, until the next pass | `down` |
+
+`next_at` is then 45 minutes ahead and not an hour. An hour after its end a sending that took a minute
+would not be due yet when the pass runs again, and would lose one more hour.
 
 A failure of the storage ends the task, so the other copies do not run into it one by one. The state of
 the storage is written only while its settings are those the sending started with. When an object may be
@@ -527,14 +545,25 @@ storage, the sending stops and removes what it has written.
 
 **Clean-up.** The task `backup.copy.clean`, in a class of its own for each storage, removes the objects
 and the descriptions of the copies in `deleting` and cancels the uploads recorded for copies that are
-not being sent. Once a day it also asks the storage for unfinished uploads under `v1/<installation>/`
-and cancels those no sending of this process owns; a storage without such a list is passed over. Files
-of other installations in the same folder are not touched.
+not being sent. When the storage refuses for good to cancel the upload of a copy in `deleting`, the
+object and the row go all the same, and the daily look for uploads finds what stayed; a failure that may
+pass keeps the row for the next pass. Once a day the task
+also asks the storage for unfinished uploads under `v1/<installation>/` and cancels those no sending of
+this process owns. A storage that has no such list, or does not let the key read it, is passed over with
+a line in the log of the panel. Files of other installations in the same folder are not touched.
 
 **The passes.** `backup.copy.pass` runs at the start of the panel, every hour, and once a day with the
 list of uploads. It gives back the copies that are `sending` although nobody sends them, due at once,
-marks the expired ones, and asks for a task for every storage that has something to do. A copy handed
-over or taken back does not wait for it, except when the storage is `down`: then the next pass tries.
+takes back the expired ones, and asks for a task for every storage that has something to do. At the start
+the copies whose sending was stopped are due at once too. A copy handed over to a storage that works, or
+taken back, does not wait for a pass.
+
+**The way back.** A storage that is `down` or `full` gets a task from every hourly pass, even when no copy
+is due. When that task finds nothing to send, it checks the connection as the screen of the check does
+and writes the outcome through the same `backup.storage.checked`. It does not check a storage that is
+`full` only because of its own limit, as long as a copy waits for that room. When a check or a changed
+setting brings a storage back to `works`, all its waiting copies are due at once and a task is asked for,
+so nobody waits for the hour after the key was corrected or the limit was raised.
 
 **Names.** `v1/<installation>/<kind>/<copy>` with `.age` for a sealed copy, and `.tar.zst` or, for a
 database, `.dump` for an open one. The description has the same name with `.json`. The names say nothing

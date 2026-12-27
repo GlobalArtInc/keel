@@ -6,7 +6,8 @@ use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::{Expr, LockType, PgFunc, SimpleExpr};
 use keel_sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Set,
 };
 use keel_sdk::system::{Installation, TaskRunner, TaskSpec};
 
@@ -14,13 +15,16 @@ use super::entity::{ActiveModel, Column, Entity, Model};
 use super::room::Plan;
 use super::{CLEAN, DELETING, ERROR, QUEUED, SEND, SENDING, STORED};
 use crate::backup::storage::reason::parted;
-use crate::backup::storage::{DOWN, entity as storage, missing};
+use crate::backup::storage::{WORKS, entity as storage, missing};
 use crate::cron::api::owner;
+use crate::tasks::api::waiting;
 
 const DIGEST: usize = 64;
 const ERROR_PARCEL: &str = "backup.copy.error.parcel";
 const ERROR_ROW: &str = "backup.copy.error.row";
 const ERROR_EXISTS: &str = "backup.copy.error.exists";
+const AGAIN: &str = "again";
+const SWEEP: &str = "sweep";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CopyKind {
@@ -196,23 +200,34 @@ impl Ledger {
     }
 
     pub(super) async fn send(&self, tx: &Db, storage: &str, again: bool) -> Result<()> {
-        let params = json!({ "storage": storage, "again": again });
-        self.ask(tx, SEND, storage, params).await
+        self.ask(tx, SEND, storage, (AGAIN, again)).await
     }
 
     pub(super) async fn clean(&self, tx: &Db, storage: &str, sweep: bool) -> Result<()> {
-        let params = json!({ "storage": storage, "sweep": sweep });
-        self.ask(tx, CLEAN, storage, params).await
+        self.ask(tx, CLEAN, storage, (SWEEP, sweep)).await
     }
 
-    async fn ask(&self, tx: &Db, function: &str, storage: &str, params: Value) -> Result<()> {
+    async fn ask(
+        &self,
+        tx: &Db,
+        function: &str,
+        storage: &str,
+        (more, is_more): (&str, bool),
+    ) -> Result<()> {
         let class = match function {
             SEND => format!("backup.copy.{storage}"),
             _ => format!("{function}.{storage}"),
         };
+        let is_asked = waiting(tx, &class, function)
+            .await?
+            .iter()
+            .any(|params| !is_more || params[more] == json!(true));
+        if is_asked {
+            return Ok(());
+        }
         let spec = TaskSpec {
             function: function.to_owned(),
-            params,
+            params: json!({ "storage": storage, more: is_more }),
             principal: owner(),
             class,
             resumable: false,
@@ -292,7 +307,7 @@ impl Copies for Ledger {
                 row.insert(tx).await?;
             }
         }
-        if storage.state != DOWN {
+        if storage.state == WORKS {
             self.send(tx, &storage.id, false).await?;
         }
         Ok(id)
@@ -313,16 +328,25 @@ impl Copies for Ledger {
     async fn forget(&self, tx: &Db, source: &str, ids: &[String]) -> Result<()> {
         let now = self.parts()?.clock.now();
         for storage in holding(tx, source, ids).await? {
-            Entity::update_many()
-                .col_expr(Column::State, Expr::value(DELETING))
-                .col_expr(Column::UpdatedAt, Expr::value(now))
-                .filter(Column::StorageId.eq(storage.as_str()))
-                .filter(Column::Source.eq(source))
-                .filter(of_sources(ids))
-                .filter(Column::State.ne(DELETING))
+            let unwanted = Condition::all()
+                .add(Column::StorageId.eq(storage.as_str()))
+                .add(Column::Source.eq(source))
+                .add(of_sources(ids))
+                .add(Column::State.ne(DELETING));
+            Entity::delete_many()
+                .filter(unwanted.clone())
+                .filter(Column::Attempts.eq(0))
                 .exec(tx)
                 .await?;
-            self.clean(tx, &storage, false).await?;
+            let marked = Entity::update_many()
+                .col_expr(Column::State, Expr::value(DELETING))
+                .col_expr(Column::UpdatedAt, Expr::value(now))
+                .filter(unwanted)
+                .exec(tx)
+                .await?;
+            if marked.rows_affected > 0 {
+                self.clean(tx, &storage, false).await?;
+            }
         }
         Ok(())
     }
