@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use bytes::Bytes;
 
 use super::server::{Fake, Reply, refusal, xml};
@@ -6,6 +8,7 @@ use crate::object::Edition;
 
 const TEXT: &str = "copy of a site";
 const FROM: usize = 4;
+const LEFT: Duration = Duration::from_secs(30);
 
 fn tag(tag: &str) -> (&'static str, String) {
     ("ETag", tag.to_owned())
@@ -43,10 +46,11 @@ async fn an_object_goes_on_from_the_place_where_it_broke_off() {
     let mark = marked(&fake).await;
     let mut object = fake
         .client()
-        .get_from("a", FROM as u64, &mark)
+        .get_from("a", FROM as u64, &mark, LEFT)
         .await
         .unwrap();
     assert_eq!((object.size(), object.mark()), (14, Some(&mark)));
+    assert!(object.patience() < LEFT);
     let mut read = Vec::new();
     while let Some(chunk) = object.chunk().await.unwrap() {
         read.extend_from_slice(&chunk);
@@ -64,7 +68,7 @@ async fn an_object_goes_on_from_the_place_where_it_broke_off() {
 #[tokio::test]
 async fn an_answer_that_is_not_the_rest_of_the_same_object_is_refused_at_once() {
     type Answer = fn() -> Reply;
-    let answers: [(Answer, Fault); 9] = [
+    let answers: [(Answer, Fault); 10] = [
         (|| xml(200, TEXT), Fault::NoRange),
         (|| xml(204, ""), Fault::NotStorage),
         (|| rest(vec![]), Fault::NotStorage),
@@ -76,6 +80,7 @@ async fn an_answer_that_is_not_the_rest_of_the_same_object_is_refused_at_once() 
             Fault::Replaced,
         ),
         (|| refusal(412, "PreconditionFailed"), Fault::Replaced),
+        (|| refusal(416, "InvalidRange"), Fault::Replaced),
         (|| refusal(404, "NoSuchKey"), Fault::Missing),
     ];
     for (answer, expected) in answers {
@@ -84,10 +89,23 @@ async fn an_answer_that_is_not_the_rest_of_the_same_object_is_refused_at_once() 
             _ => answer(),
         });
         let mark = marked(&fake).await;
-        let rest = fake.client().get_from("a", FROM as u64, &mark).await;
+        let client = fake.client();
+        let rest = client.get_from("a", FROM as u64, &mark, LEFT).await;
         assert_eq!(rest.unwrap_err(), expected);
         assert_eq!(fake.seen().len(), 2, "{expected:?}");
     }
+}
+
+#[tokio::test]
+async fn the_rest_is_waited_for_no_longer_than_is_left() {
+    let fake = Fake::start(|seen| match seen.header("range") {
+        "" => broken(),
+        _ => Reply::Silence,
+    });
+    let mark = marked(&fake).await;
+    let left = Duration::from_millis(50);
+    let rest = fake.client().get_from("a", FROM as u64, &mark, left).await;
+    assert_eq!(rest.unwrap_err(), Fault::Slow);
 }
 
 #[tokio::test]

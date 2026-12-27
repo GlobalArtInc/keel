@@ -12,10 +12,10 @@ use tokio::task;
 use tokio::time::sleep;
 
 use super::read::Held;
-use super::room::{TENTH, gib};
 
 const PIECE: usize = 1 << 20;
 const RESERVE: u64 = 1 << 30;
+const GIB: u128 = 1 << 30;
 const COPIES: u64 = 2;
 const GLANCE: Duration = Duration::from_millis(500);
 const ERROR_SPACE: &str = "backup.copy.error.space";
@@ -207,12 +207,16 @@ fn spare(free: u64, wanted: u64) -> Result<()> {
         return Ok(());
     }
     Err(KeelError::unavailable(ERROR_SPACE)
-        .param("needed", gib(signed(needed).saturating_add(TENTH - 1)))
-        .param("free", gib(signed(free))))
+        .param("needed", gib(tenths(needed).div_ceil(GIB)))
+        .param("free", gib(tenths(free) / GIB)))
 }
 
-fn signed(bytes: u64) -> i64 {
-    i64::try_from(bytes).unwrap_or(i64::MAX)
+fn tenths(bytes: u64) -> u128 {
+    u128::from(bytes) * 10
+}
+
+fn gib(tenths: u128) -> String {
+    format!("{}.{}", tenths / 10, tenths % 10)
 }
 
 fn refused(error: Errno) -> KeelError {
@@ -230,10 +234,12 @@ mod tests {
     #[test]
     fn a_gibibyte_stays_free_and_a_lack_is_told_in_full() {
         assert!(spare(3 * RESERVE, 2 * RESERVE).is_ok());
-        let error = spare(3 * RESERVE - 1, 2 * RESERVE).expect_err("no room");
-        assert_eq!(error.key(), ERROR_SPACE);
-        assert_eq!(error.params()["needed"], json!("3.1"));
-        assert_eq!(error.params()["free"], json!("3.0"));
+        for (wanted, needed) in [(2 * RESERVE, "3.0"), (2 * RESERVE + 1, "3.1")] {
+            let error = spare(3 * RESERVE - 1, wanted).expect_err("no room");
+            assert_eq!(error.key(), ERROR_SPACE);
+            assert_eq!(error.params()["needed"], json!(needed));
+            assert_eq!(error.params()["free"], json!("2.9"));
+        }
         assert!(spare(u64::MAX - 1, u64::MAX).is_err());
     }
 }

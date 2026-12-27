@@ -76,15 +76,16 @@ async fn objects_of_any_size_come_back_as_they_were_sent() {
     );
 
     let object = client.get("sub/large.tar").await.unwrap();
-    let mark = object.mark().unwrap().clone();
+    let (mark, patience) = (object.mark().unwrap().clone(), object.patience());
+    drop(object);
     let last = LARGE - 9;
     let mut rest = client
-        .get_from("sub/large.tar", last as u64, &mark)
+        .get_from("sub/large.tar", last as u64, &mark, patience)
         .await
         .unwrap();
     assert_eq!(rest.chunk().await.unwrap().unwrap(), &large[last..]);
     client.put("sub/large.tar", small).await.unwrap();
-    let other = client.get_from("sub/large.tar", 9, &mark).await;
+    let other = client.get_from("sub/large.tar", 9, &mark, patience).await;
     assert_eq!(other.unwrap_err(), Fault::Replaced);
 
     let keys = |listed: keel_storage::Listed| -> Vec<String> {

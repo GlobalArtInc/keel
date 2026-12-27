@@ -11,6 +11,7 @@ use keel_types::{Envelope, ErrorCode};
 
 const ROUTE: &str = "/api/v1/x/vault/blob.fetch";
 const TAKE_ROUTE: &str = "/api/v1/x/vault/blob.take";
+const SIZED_ROUTE: &str = "/api/v1/x/vault/blob.sized";
 const EN: &str = r#"{ "vault": { "blob": { "name": "Name", "fail": "Fail", "error": { "locked": "The blob is locked" } } } }"#;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -116,6 +117,16 @@ fn init(r: &mut Registrar) -> Result<()> {
             .download(|call: Call<Fetch>| async move {
                 TAKEN.fetch_add(1, Ordering::SeqCst);
                 Ok(Download::bytes(call.params().name.clone(), "text/plain", "once\n").into())
+            }),
+    )
+    .function(
+        function::<Nothing, DownloadFile>("vault.blob.sized")
+            .level(Level::User)
+            .unowned()
+            .download(|_: Call<Nothing>| async {
+                Ok(Download::bytes("a.txt", "text/plain", "whole\n")
+                    .sized(6)
+                    .into())
             }),
     )
     .function(
@@ -302,6 +313,23 @@ async fn an_error_before_the_first_byte_answers_the_envelope_and_a_non_ascii_nam
         )
     );
     assert_eq!(named.body, "hello a1\n");
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn only_a_download_that_knows_its_size_tells_the_length() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    for (route, body, length, coding) in [
+        (SIZED_ROUTE, "whole\n", Some("6"), None),
+        (ROUTE, "hello a1\n", None, Some("chunked")),
+    ] {
+        let got = http.get(Who::A1, route).await;
+        assert_eq!((got.status, got.body.as_str()), (200, body));
+        assert_eq!(got.header("content-length"), length);
+        assert_eq!(got.header("transfer-encoding"), coding);
+    }
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

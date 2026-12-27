@@ -8,7 +8,7 @@ use keel_sdk::sea_orm::EntityTrait;
 use keel_sdk::system::SecretCipher;
 use keel_storage::{Client, Edition, Fault, Object, PAUSES, Place, Step};
 use ring::digest::{Context as Hash, SHA256};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::STORED;
 use super::archive::hex;
@@ -68,7 +68,16 @@ impl Held {
     }
 
     pub(super) async fn begun(&self) -> Result<Source, Fault> {
-        Source::begin(self.client.clone(), self.object.clone(), self.bytes, PAUSES).await
+        self.source(self.client.get(&self.object).await?)
+    }
+
+    pub(super) async fn begun_at_once(&self) -> Result<Source, Fault> {
+        self.source(self.client.get_once(&self.object).await?)
+    }
+
+    fn source(&self, object: Object) -> Result<Source, Fault> {
+        let (client, name) = (self.client.clone(), self.object.clone());
+        Source::of(client, name, object, self.bytes, PAUSES)
     }
 
     pub(super) fn reading(self, begun: Result<Source, Fault>) -> Result<Reading> {
@@ -159,19 +168,20 @@ pub(super) struct Source {
     taken: u64,
     object: Option<Object>,
     mark: Option<Edition>,
+    patience: Duration,
     pauses: &'static [Duration],
     has_moved: bool,
     stalled: usize,
 }
 
 impl Source {
-    async fn begin(
+    fn of(
         client: Client,
         name: String,
+        object: Object,
         bytes: u64,
         pauses: &'static [Duration],
     ) -> Result<Self, Fault> {
-        let object = client.get(&name).await?;
         if object.size() != bytes {
             return Err(Fault::Replaced);
         }
@@ -181,6 +191,7 @@ impl Source {
             bytes,
             taken: 0,
             mark: object.mark().cloned(),
+            patience: object.patience(),
             object: Some(object),
             pauses,
             has_moved: false,
@@ -190,7 +201,10 @@ impl Source {
 
     async fn next(&mut self) -> Result<Option<Bytes>, Fault> {
         while self.taken < self.bytes {
-            let fault = match self.taken_up().await {
+            let asked = Instant::now();
+            let taken = self.taken_up().await;
+            self.patience = self.patience.saturating_sub(asked.elapsed());
+            let fault = match taken {
                 Ok(chunk) => return Ok(Some(chunk)),
                 Err(fault) => fault,
             };
@@ -205,6 +219,7 @@ impl Source {
             let Some(pause) = self.pauses.get(self.stalled) else {
                 return Err(fault);
             };
+            self.patience = self.patience.checked_sub(*pause).ok_or(Fault::Slow)?;
             tracing::warn!(
                 object = %self.name,
                 taken = self.taken,
@@ -221,7 +236,9 @@ impl Source {
             Some(object) => object,
             None => {
                 let mark = self.mark.as_ref().ok_or(Fault::NoRange)?;
-                self.client.get_from(&self.name, self.taken, mark).await?
+                self.client
+                    .get_from(&self.name, self.taken, mark, self.patience)
+                    .await?
             }
         };
         let chunk = object.chunk().await?.ok_or(Fault::NotStorage)?;
@@ -243,7 +260,10 @@ mod tests {
     use super::*;
 
     const TEXT: &[u8] = b"the archive of a shop";
-    const SHORT: &[Duration] = &[Duration::from_millis(1); 5];
+    const TAG: &str = "ETag: \"one\"\r\n";
+    const PAUSE: Duration = Duration::from_millis(1);
+    const SHORT: &[Duration] = &[PAUSE; 5];
+    const LONG: Duration = Duration::from_secs(60);
 
     type Asked = Arc<Mutex<Vec<String>>>;
 
@@ -260,7 +280,11 @@ mod tests {
             .to_owned()
     }
 
-    async fn told(tag: &'static str, lengths: &'static [usize]) -> (Vec<u8>, Fault, Vec<String>) {
+    async fn told(
+        tag: &'static str,
+        lengths: &'static [usize],
+        patience: Duration,
+    ) -> (Vec<u8>, Fault, Vec<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let address = listener.local_addr().expect("an address");
         let asked = Asked::default();
@@ -292,10 +316,10 @@ mod tests {
         let place = Place::new(&endpoint, "copies", "", None, Style::Path).expect("a place");
         let keys = Keys::new("ACCESS1", "hunter2-hunter2").expect("keys");
         let client = Client::new(place, keys, None).expect("a client");
-        let size = TEXT.len() as u64;
-        let mut source = Source::begin(client, "a".to_owned(), size, SHORT)
-            .await
-            .expect("begins");
+        let (name, size) = ("a".to_owned(), TEXT.len() as u64);
+        let object = client.get(&name).await.expect("an object");
+        let mut source = Source::of(client, name, object, size, SHORT).expect("begins");
+        source.patience = patience;
         let mut read = Vec::new();
         let fault = loop {
             match source.next().await {
@@ -309,8 +333,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_fifth_break_in_a_row_without_a_byte_is_the_last() {
-        let (read, fault, asked) =
-            told("ETag: \"one\"\r\n", &[4, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0]).await;
+        let lengths = &[4, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0];
+        let (read, fault, asked) = told(TAG, lengths, LONG).await;
         assert_eq!((&read[..], fault), (&TEXT[..7], Fault::Unreachable));
         let ranges = [&[""][..], &["bytes=4-"; 5], &["bytes=7-"; 5]].concat();
         assert_eq!(asked, ranges);
@@ -318,8 +342,15 @@ mod tests {
 
     #[tokio::test]
     async fn an_object_without_a_tag_is_not_gone_on_with() {
-        let (read, fault, asked) = told("", &[4]).await;
+        let (read, fault, asked) = told("", &[4], LONG).await;
         assert_eq!((&read[..], fault), (&TEXT[..4], Fault::NoRange));
         assert_eq!(asked, [""]);
+    }
+
+    #[tokio::test]
+    async fn a_byte_for_every_connection_ends_with_the_time_for_the_whole_copy() {
+        let (read, fault, asked) = told(TAG, &[1; 20], PAUSE * 10).await;
+        assert_eq!(fault, Fault::Slow);
+        assert!(read.len() <= 11 && TEXT.starts_with(&read), "{asked:?}");
     }
 }

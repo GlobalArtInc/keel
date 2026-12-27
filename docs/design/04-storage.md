@@ -298,7 +298,10 @@ size. A weak ETag does not name the very bytes, so it is no mark. `get_from` ask
 byte on, with `Range` and with the tag in `If-Match`; both headers are signed. Only a 206 is taken whose
 `Content-Range` goes from this byte to the end and names the same full size. A 200 is the whole object
 once more: the storage cannot go on in the middle, the error is `NoRange`, and nothing of the answer is
-read. A 412 or another ETag means that another object lies under the name; the error is `Replaced`.
+read. A 412, a 416 or another ETag means that another object lies under the name; the error is
+`Replaced`. A 416 says so too, because the byte asked for is always inside the object that was read, so
+the one there now is shorter. `get_from` gives no new time for the reading. The caller hands over what is
+left of the time the first `get` allowed, which `patience()` of its object tells.
 
 **Storage class.** A client can be given a storage class, for example a colder and cheaper one. The
 signed header `x-amz-storage-class` goes with the write of an object, also the one of the check,
@@ -333,6 +336,7 @@ it. It is false when the storage clearly refused or nothing was written.
 `RequestTimeout` are repeated up to five times after 1, 4, 15, 60 and 120 seconds. Any other
 refusal ends the call at once. Every request has a time limit that grows with its size. `get_from` is
 asked once: whoever reads an object in several goes counts its breaks and makes the same pauses.
+`get_once` is `get` without repeats, for a caller a person waits for.
 
 **Addresses.** The address is `https` and holds no login, query or fragment. Link-local addresses,
 the metadata services of clouds, multicast, the zero network and broadcast are refused. A private
@@ -616,6 +620,13 @@ mark of the object, after the same pauses as the parts of a sending. It ends at 
 that brought not a single byte. A storage that cannot go on, or gave no mark, ends it at the first break.
 The start is never read again over what was already taken.
 
+**The time.** All connections of one copy share one time to wait for the storage, the one the client
+allows for an object of this size: a minute, and a second more for every 32 KiB. It starts with the first
+answer. Waiting for an answer, waiting for bytes and the pauses count; the time the browser or the disk
+takes does not. When it is used up, the storage did not answer in time, and nothing goes on from there. A
+storage that gives one byte for every connection therefore cannot keep a reading alive for ever. For a
+small copy the time can end before the fifth break.
+
 **The end.** The text has to have the length and the SHA-256 in the row, and a sealed copy its last
 chunk. The hash is counted over the opened text, so it is the one the archive was handed over with.
 Anything else, like a mark that no longer fits or a chunk that does not open, is one error: the copy in
@@ -623,7 +634,9 @@ the storage is damaged or was replaced.
 
 **A file.** `keel` makes the file itself, with the mode 0600. It has to be a new one: a file or a link
 that is already there is an error and stays as it is. A failure, a stop and a caller that has gone
-remove the file; `fetch` returns only after that, and a file it returned is whole. After a crash of
+remove the file; `fetch` returns only after that, and a file it returned is whole. When the caller has
+gone, nobody waits for the removal, and the path is free only a little later. Every attempt therefore
+takes a new file name, or it can fail over the file of the one before. After a crash of
 the process a part of a file can stay, so the caller has to clean up its folder at the start. The agent
 makes a copy of its own from this file. The disk therefore needs room for two archives and 1 GiB more, and
 this is looked at before the storage is asked. Before every piece that is written the rest of the archive
@@ -634,7 +647,14 @@ outside the threads that serve requests.
 least the last 64 KiB, or the whole of a smaller archive, are held back until everything fits. When it
 does not, the stream breaks off with an error, and the browser shows a download that failed and not a
 whole file. One connection is open at a time, and about two pieces of the archive are in memory. The
-first answer of the storage has 30 seconds, because a person waits for it.
+first answer of the storage has 30 seconds, because a person waits for it. It is asked for once and
+without repeats, so the person reads the real reason, for example a name that has no address, and not
+that the time ran out.
+
+The caller has to pass the `size` of the opened copy on with `Download::sized`, so that the answer has a
+`Content-Length`. Without a length only the last chunk of the coding tells that a body is whole. A proxy
+that speaks HTTP/1.0 to the browser cannot pass that on: the connection just closes, and a copy that was
+cut off would look like a whole one. With the length the browser sees that the end is missing.
 
 **Nothing is held.** No lock and no transaction is open while a copy is read, and neither a deletion nor
 the clean-up waits for it. A copy that disappears in the middle is an ordinary error: it is no longer in
