@@ -597,7 +597,7 @@ function totalOf(sent: Sent): number {
           </phx-form-row>
           <phx-form-row [label]="t(keys.files)" data-field="files">
             <div class="cell">
-              <div class="rows">
+              <div class="rows apart">
                 @for (row of files(); track row.id) {
                   <div class="row" [attr.data-row]="row.id">
                     <div
@@ -827,6 +827,12 @@ function totalOf(sent: Sent): number {
     .only {
       grid-column: 1 / -1;
     }
+    .apart {
+      gap: 24px;
+    }
+    .content {
+      margin-top: 8px;
+    }
     .list-end {
       display: flex;
       flex-direction: column;
@@ -851,8 +857,7 @@ function totalOf(sent: Sent): number {
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }
-    .mono ::ng-deep input,
-    .mono ::ng-deep textarea {
+    .mono ::ng-deep .field__control [phxInput] {
       font: var(--phx-mono-14);
     }
     .help {

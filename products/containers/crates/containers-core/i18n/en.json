@@ -87,30 +87,46 @@
         "value": "The value is longer than 32 KiB",
         "variable": "A name starts with a letter or an underscore and holds letters, digits, dots, dashes and underscores"
       },
-      "file.action.add": "Add a file",
-      "file.action.edit": "Change the file",
-      "file.action.remove": "Remove the file",
-      "file.column.size": "Size",
-      "file.column.target": "Path in the container",
-      "file.confirm.remove": "The app no longer finds this file. The container is made again and started, even if it is stopped now, and does not answer for a few seconds. The version kept for a return is replaced by the present one",
-      "file.content": "Content",
-      "file.error.in_stack": "{name} belongs to a stack. Its files are in the file of the stack",
-      "file.error.large": "The file is larger than 256 KiB",
-      "file.error.many": "A container can have {most} files",
-      "file.error.name": "Up to 63 Latin letters, digits, dots, dashes and underscores",
-      "file.error.not_text": "The file holds too many control characters. Only text can be kept here",
-      "file.error.repeated": "The container already has a file {name}",
-      "file.error.same": "Nothing is changed in the file",
-      "file.error.total": "The files and variables together are too large to send at once. Add some of the files after the container is created",
-      "file.hint.content": "Up to 256 KiB. The app can read the file but not change it",
-      "file.hint.kept": "The content is secret and is not shown. Leave the field empty to keep it",
-      "file.hint.name": "Tells the files of the container apart, such as app.conf",
-      "file.list.title": "Files",
-      "file.name": "Name",
-      "file.note.remade": "The container is made again with the same settings and started, even if it is stopped now. It does not answer for a few seconds. If it does not come up, the present one returns with its files. The version kept for a return is replaced by the present one",
-      "file.secret": "Secret: never show the content",
-      "file.submit": "Save and recreate",
-      "file.target": "Path in the container",
+      "file": {
+        "action": {
+          "add": "Add a file",
+          "edit": "Change the file",
+          "remove": "Remove the file"
+        },
+        "column": {
+          "size": "Size",
+          "target": "Path in the container"
+        },
+        "confirm": {
+          "remove": "The app no longer finds this file. The container is made again and started, even if it is stopped now, and does not answer for a few seconds. The version kept for a return is replaced by the present one"
+        },
+        "content": "Content",
+        "error": {
+          "in_stack": "{name} belongs to a stack. Its files are in the file of the stack",
+          "large": "The file is larger than 256 KiB",
+          "many": "A container can have {most} files",
+          "name": "Up to 63 Latin letters, digits, dots, dashes and underscores",
+          "not_text": "The file holds too many control characters. Only text can be kept here",
+          "repeated": "The container already has a file {name}",
+          "same": "Nothing is changed in the file",
+          "total": "The files and variables together are too large to send at once. Add some of the files after the container is created"
+        },
+        "hint": {
+          "content": "Up to 256 KiB. The app can read the file but not change it",
+          "kept": "The content is secret and is not shown. Leave the field empty to keep it",
+          "name": "Tells the files of the container apart, such as app.conf"
+        },
+        "list": {
+          "title": "Files"
+        },
+        "name": "Name",
+        "note": {
+          "remade": "The container is made again with the same settings and started, even if it is stopped now. It does not answer for a few seconds. If it does not come up, the present one returns with its files. The version kept for a return is replaced by the present one"
+        },
+        "secret": "Secret: never show the content",
+        "submit": "Save and recreate",
+        "target": "Path in the container"
+      },
       "files": "Settings files",
       "foreign": "Not created by Keel",
       "hint": {
