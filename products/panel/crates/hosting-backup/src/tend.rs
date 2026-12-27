@@ -10,9 +10,10 @@ use keel_system::backup::api::{Copies, choices};
 use keel_system::notify::api::Problems;
 
 use crate::away::{SOURCE, Sent, begin, commit, send, stay};
-use crate::count::{Moment, PROBLEM, count};
+use crate::count::{Moment, count};
 use crate::plan::Plan;
-use crate::{STATE_ACTIVE, backup, rule, rules, run, schedule};
+use crate::sites::{OfASite, PROBLEM};
+use crate::{STATE_ACTIVE, backup, databases, rule, rules, run, schedule};
 
 pub(crate) const TEND: &str = "hosting.backup.tend";
 
@@ -24,9 +25,9 @@ struct Nothing {}
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Tended {
-    queued: u64,
-    removed: u64,
+pub(crate) struct Tended {
+    pub(crate) queued: u64,
+    pub(crate) removed: u64,
 }
 
 pub(crate) fn tend() -> FunctionDef {
@@ -40,17 +41,19 @@ pub(crate) fn tend() -> FunctionDef {
             if call.require::<dyn Components>()?.paused(TEND) {
                 return Ok(Tended::default());
             }
-            tended(&call).await
+            come_home(&call).await?;
+            let mut done = Tended::default();
+            let sites = tended(&call, &mut done).await;
+            let databases = databases::tended(&call, &mut done).await;
+            sites.and(databases).map(|()| done)
         })
 }
 
-async fn tended<P>(call: &Call<P>) -> Result<Tended> {
+async fn tended<P>(call: &Call<P>, done: &mut Tended) -> Result<()> {
     let db = call.db();
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(run::origin(call));
-    let mut done = Tended::default();
     let mut outcome = Ok(());
-    come_home(call).await?;
     for row in unsent(call).await? {
         match offered(call, &host, &row).await {
             Ok(Sent::Queued) => done.queued += 1,
@@ -73,7 +76,7 @@ async fn tended<P>(call: &Call<P>) -> Result<Tended> {
         .await?;
     let mut waiting = BTreeSet::new();
     for site in sites {
-        match count(call, &host, &site, Moment::Hour).await {
+        match count(call, &OfASite(&site), &host, Moment::Hour).await {
             Ok(counted) => {
                 done.removed += u64::try_from(counted.removed).unwrap_or(u64::MAX);
                 if counted.is_waiting {
@@ -87,8 +90,8 @@ async fn tended<P>(call: &Call<P>) -> Result<Tended> {
             }
         }
     }
-    calm(call, &waiting).await?;
-    outcome.map(|()| done)
+    calm(call, PROBLEM, &waiting).await?;
+    outcome
 }
 
 async fn offered<P>(call: &Call<P>, host: &Host<'_>, row: &backup::Model) -> Result<Sent> {
@@ -118,7 +121,7 @@ async fn come_home<P>(call: &Call<P>) -> Result<()> {
     let gone: Vec<String> = gone.into_iter().collect();
     tracing::warn!(
         storages = gone.len(),
-        "storages that are not connected any more were still named by site backups and their rules, which let go of them now"
+        "storages that are not connected any more were still named by backups and their rules, which let go of them now"
     );
     let now = call.require::<dyn Clock>()?.now();
     let tx = begin(db).await?;
@@ -143,6 +146,7 @@ async fn come_home<P>(call: &Call<P>) -> Result<()> {
             .exec(&tx)
             .await?;
     }
+    databases::come_home(&tx, &gone).await?;
     rules::without(&tx, now, &gone).await?;
     commit(tx).await
 }
@@ -156,12 +160,16 @@ async fn named(db: &Db) -> Result<BTreeSet<String>> {
         .into_tuple()
         .all(db)
         .await?;
-    storages.extend(
-        rule::of_sites()
-            .one(db)
-            .await?
-            .and_then(|rule| rule.storage_id),
-    );
+    storages.extend(databases::storages(db).await?);
+    let ruled: Vec<String> = rule::Entity::find()
+        .select_only()
+        .column(rule::Column::StorageId)
+        .distinct()
+        .filter(rule::Column::StorageId.is_not_null())
+        .into_tuple()
+        .all(db)
+        .await?;
+    storages.extend(ruled);
     let excepted: Vec<String> = schedule::Entity::find()
         .select_only()
         .column(schedule::Column::StorageId)
@@ -197,15 +205,19 @@ async fn unsent<P>(call: &Call<P>) -> Result<Vec<backup::Model>> {
     Ok(rows)
 }
 
-async fn calm<P>(call: &Call<P>, waiting: &BTreeSet<String>) -> Result<()> {
-    let open = Problems::open(call.db(), PROBLEM).await?;
+pub(crate) async fn calm<P>(
+    call: &Call<P>,
+    problem: &str,
+    waiting: &BTreeSet<String>,
+) -> Result<()> {
+    let open = Problems::open(call.db(), problem).await?;
     if open.is_empty() {
         return Ok(());
     }
     let caller = call.require::<dyn Caller>()?;
-    for problem in open {
-        if !waiting.contains(&problem.subject) {
-            Problems::clear(caller.as_ref(), PROBLEM, &problem.subject).await?;
+    for raised in open {
+        if !waiting.contains(&raised.subject) {
+            Problems::clear(caller.as_ref(), problem, &raised.subject).await?;
         }
     }
     Ok(())

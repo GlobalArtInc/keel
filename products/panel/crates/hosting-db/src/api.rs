@@ -1,5 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel_dbclient::api::Server;
 use keel_host::api::Origin;
 
 use crate::server;
@@ -62,4 +63,33 @@ pub trait Databases: Send + Sync {
         user: &Id,
         restored: &PostgresDatabase,
     ) -> Result<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteServer {
+    pub id: String,
+    pub name: String,
+    pub login: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteDatabase {
+    pub name: String,
+    pub size_bytes: Option<u64>,
+    pub owner: Option<String>,
+    pub held: Option<HeldDatabase>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldDatabase {
+    pub id: String,
+    pub account: String,
+    pub user: String,
+}
+
+#[async_trait]
+pub trait RemotePostgres: Send + Sync {
+    async fn servers(&self, db: &Db) -> Result<Vec<RemoteServer>>;
+    async fn databases(&self, db: &Db, server: &str) -> Result<Vec<RemoteDatabase>>;
+    async fn target(&self, db: &Db, server: &str) -> Result<Server>;
 }

@@ -1511,8 +1511,40 @@ field that is left out, for everybody. A client changes the time and `keep` of i
 leaves the other fields as they are. It can neither change a row in the mode `off` nor delete a row in
 which the administrator set something.
 
-The locks are taken in one order: the rows of `hosting_backup` by id, the storages by id, the rows of
-`backup_copy`, the rule, the exceptions by id.
+**Databases on other PostgreSQL servers.** A server connected over the network belongs to no site, so
+the panel copies its databases one by one, without the agent. `RemotePostgres` of
+`keel_hosting_db::api` gives the servers, their databases with those the panel does not know, and the
+means to connect; the server of this machine and the clusters reached through the agent are not among
+them. Every function is for administrators.
+
+| Function | What it does |
+|---|---|
+| `hosting.backup.database.list` | the copies by date, with the places, the state and the reason of the rows of sites |
+| `hosting.backup.database.run` | takes `server` and `databases`, starts one task for each database that is not being copied already and answers their number in `started` |
+| `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
+| `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
+
+The internal task `hosting.backup.database.take` runs one at a time for a server. It first asks whether
+the login of the panel can read the database whole. If not, nothing is dumped, and the row says what is
+closed: a copy without a part of the data never counts as made. Large objects of other owners only add a
+line to the journal. The dump goes to `/var/lib/keel/backups/databases/<row id>.dump`, in a directory of
+`keel` with mode `0700`; a directory of another user, or a link in its place, is refused. The other
+databases of the same call go on after a refusal.
+
+The row in `hosting_backup_database` keeps the names of the server and the database, the owner, the
+version of PostgreSQL, the size and the SHA-256 that `DbDumps` counted. The copy goes to the storage with
+the source `hosting.backup.database`, and its `details` say the same, so that it can be told without the
+panel. The password of the server is in none of them. Sending and counting are those of the sites, apart
+for every database of a server. Until a server has a rule, a copy stays on this server and 7 are kept.
+
+At the start and every hour a row still `running` without a live task becomes an error, and a dump
+without a row is removed. A copy outlives its server, which it names by itself. When its database or its
+account is deleted in the panel, what arrived in the storage stays there for 30 more days, what had not
+arrived is no longer sent, and the file on this server stays.
+
+The locks are taken in one order: the rows of `hosting_backup` by id, the rows of
+`hosting_backup_database` by id, the storages by id, the rows of `backup_copy`, the rule, the exceptions
+by id.
 
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape

@@ -3,19 +3,13 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::sea_orm::{
-    ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set,
-};
 use keel::sdk::system::Caller;
-use keel_host::api::Host;
 use keel_system::backup::api::Copies;
-use keel_system::notify::api::{Problems, Raise, Severity};
+use keel_system::notify::api::{Problems, Raise};
 
-use crate::away::{Away, Places, SOURCE, begin, commit, settled};
+use crate::away::{Away, Places, begin, commit, settled};
 use crate::plan::{Plan, Remote};
-use crate::{STATE_ACTIVE, backup, run};
 
-pub(crate) const PROBLEM: &str = "hosting.backup.problem.unsent";
 const UNSENT_MAX: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +38,47 @@ struct Verdict<'a> {
     copies: BTreeSet<&'a str>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Standing {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) file: String,
+    pub(crate) is_made: bool,
+    pub(crate) local: bool,
+    pub(crate) storage_id: Option<String>,
+    pub(crate) keep_remote: Option<i32>,
+    pub(crate) created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    Free,
+    Locked,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Change {
+    pub(crate) gone: Vec<String>,
+    pub(crate) only_there: Vec<String>,
+    pub(crate) only_here: Vec<String>,
+}
+
+#[async_trait]
+pub(crate) trait Shelf: Send + Sync {
+    fn source(&self) -> &'static str;
+    async fn rows(&self, db: &Db, look: Look) -> Result<Vec<Standing>>;
+    async fn plan(&self, db: &Db) -> Result<Plan>;
+    async fn settle(&self, tx: &Db, now: DateTime<Utc>, change: Change) -> Result<()>;
+    fn problem(&self, lost: &Standing) -> Result<Raise>;
+}
+
+#[async_trait]
+pub(crate) trait Files: Send + Sync {
+    async fn remove(&self, file: &str) -> Result<()>;
+}
+
 struct Seen {
-    newest_first: Vec<backup::Model>,
+    newest_first: Vec<Standing>,
     places: Places,
     plan: Plan,
 }
@@ -59,7 +92,7 @@ pub(crate) struct Surplus {
 #[derive(Default)]
 struct Cleared {
     removed: BTreeSet<String>,
-    unsent: Option<backup::Model>,
+    unsent: Option<Standing>,
 }
 
 impl Held<'_> {
@@ -81,29 +114,30 @@ impl Held<'_> {
 }
 
 impl Seen {
-    async fn now(db: &Db, copies: &dyn Copies, site: &str) -> Result<Self> {
-        let rows = of_site(site).all(db).await?;
-        let places = Places::of(&copies.of(db, SOURCE, &ids_of(&rows)).await?);
-        Self::of(db, site, rows, places).await
+    async fn now(db: &Db, copies: &dyn Copies, shelf: &dyn Shelf) -> Result<Self> {
+        let rows = shelf.rows(db, Look::Free).await?;
+        let places = Places::of(&copies.of(db, shelf.source(), &ids_of(&rows)).await?);
+        Self::of(db, shelf, rows, places).await
     }
 
-    async fn locked(tx: &Db, copies: &dyn Copies, site: &str) -> Result<Self> {
-        let rows = of_site(site)
-            .order_by_asc(backup::Column::Id)
-            .lock_exclusive()
-            .all(tx)
-            .await?;
-        let places = settled(tx, copies, &ids_of(&rows)).await?;
-        Self::of(tx, site, rows, places).await
+    async fn locked(tx: &Db, copies: &dyn Copies, shelf: &dyn Shelf) -> Result<Self> {
+        let rows = shelf.rows(tx, Look::Locked).await?;
+        let places = settled(tx, copies, shelf.source(), &ids_of(&rows)).await?;
+        Self::of(tx, shelf, rows, places).await
     }
 
-    async fn of(db: &Db, site: &str, mut rows: Vec<backup::Model>, places: Places) -> Result<Self> {
-        rows.retain(|row| row.state == STATE_ACTIVE);
+    async fn of(
+        db: &Db,
+        shelf: &dyn Shelf,
+        mut rows: Vec<Standing>,
+        places: Places,
+    ) -> Result<Self> {
+        rows.retain(|row| row.is_made && !places.is_parting(&row.id));
         rows.sort_by_cached_key(|row| Reverse((row.created_at, row.id.clone())));
         Ok(Self {
             newest_first: rows,
             places,
-            plan: Plan::of_site(db, site).await?,
+            plan: shelf.plan(db).await?,
         })
     }
 
@@ -113,7 +147,7 @@ impl Seen {
             .map(|row| Held {
                 id: &row.id,
                 is_local: row.local && !removed.contains(&row.id),
-                away: self.places.of_backup(row),
+                away: self.places.away_of(&row.id, row.storage_id.as_deref()),
                 keep: row.keep_remote.and_then(|keep| usize::try_from(keep).ok()),
             })
             .collect()
@@ -124,7 +158,7 @@ impl Seen {
         moment: Moment,
         removed: &BTreeSet<String>,
         tried: &BTreeSet<String>,
-    ) -> Option<(backup::Model, bool)> {
+    ) -> Option<(Standing, bool)> {
         let held = self.held(removed);
         let verdict = weigh(&held, &self.plan, moment);
         let row =
@@ -135,11 +169,7 @@ impl Seen {
     }
 }
 
-fn of_site(site: &str) -> Select<backup::Entity> {
-    backup::Entity::find().filter(backup::Column::SiteId.eq(site))
-}
-
-fn ids_of(rows: &[backup::Model]) -> Vec<String> {
+fn ids_of(rows: &[Standing]) -> Vec<String> {
     rows.iter().map(|row| row.id.clone()).collect()
 }
 
@@ -195,10 +225,10 @@ fn in_force(newest_first: &[Held<'_>], plan: &Plan) -> Option<usize> {
 pub(crate) async fn surplus(
     db: &Db,
     copies: &dyn Copies,
-    site: &str,
+    shelf: &dyn Shelf,
     chosen: &BTreeSet<String>,
 ) -> Result<Option<Surplus>> {
-    let seen = Seen::now(db, copies, site).await?;
+    let seen = Seen::now(db, copies, shelf).await?;
     let nothing = BTreeSet::new();
     let held = seen.held(&nothing);
     Ok(surplus_among(held, &seen.plan, chosen))
@@ -234,22 +264,22 @@ fn agreed(before: &Verdict<'_>, now: &Verdict<'_>) -> BTreeSet<String> {
 
 pub(crate) async fn count<P>(
     call: &Call<P>,
-    host: &Host<'_>,
-    site: &str,
+    shelf: &dyn Shelf,
+    files: &dyn Files,
     moment: Moment,
 ) -> Result<Counted> {
     let db = call.db();
     let copies = call.require::<dyn Copies>()?;
     let mut cleared = Cleared::default();
-    let outcome = clear(db, copies.as_ref(), host, site, moment, &mut cleared).await;
-    let seen = Seen::now(db, copies.as_ref(), site).await?;
+    let outcome = clear(db, copies.as_ref(), shelf, files, moment, &mut cleared).await;
+    let seen = Seen::now(db, copies.as_ref(), shelf).await?;
     let held = seen.held(&cleared.removed);
     let verdict = weigh(&held, &seen.plan, moment);
     let has_homeless = held.iter().any(|row| !row.is_local && !row.is_there());
     if has_homeless || !cleared.removed.is_empty() || !verdict.copies.is_empty() {
         let now = call.require::<dyn Clock>()?.now();
         let settling = Settling {
-            site,
+            shelf,
             moment,
             removed: &cleared.removed,
             before: &verdict,
@@ -257,7 +287,7 @@ pub(crate) async fn count<P>(
         settling.write_down(db, copies.as_ref(), now).await?;
     }
     if let Some(row) = &cleared.unsent {
-        raise(call, row).await;
+        raise(call, shelf, row).await;
     }
     outcome?;
     Ok(Counted {
@@ -269,20 +299,20 @@ pub(crate) async fn count<P>(
 async fn clear(
     db: &Db,
     copies: &dyn Copies,
-    host: &Host<'_>,
-    site: &str,
+    shelf: &dyn Shelf,
+    files: &dyn Files,
     moment: Moment,
     cleared: &mut Cleared,
 ) -> Result<()> {
     let mut tried = BTreeSet::new();
     let mut outcome = Ok(());
     loop {
-        let seen = Seen::now(db, copies, site).await?;
+        let seen = Seen::now(db, copies, shelf).await?;
         let Some((row, is_unsent)) = seen.oldest_extra(moment, &cleared.removed, &tried) else {
             return outcome;
         };
         tried.insert(row.id.clone());
-        match run::remove_archives(host, std::slice::from_ref(&row.file)).await {
+        match files.remove(&row.file).await {
             Ok(()) => {
                 cleared.removed.insert(row.id.clone());
                 if is_unsent {
@@ -295,7 +325,7 @@ async fn clear(
 }
 
 struct Settling<'a> {
-    site: &'a str,
+    shelf: &'a dyn Shelf,
     moment: Moment,
     removed: &'a BTreeSet<String>,
     before: &'a Verdict<'a>,
@@ -304,68 +334,44 @@ struct Settling<'a> {
 impl Settling<'_> {
     async fn write_down(self, db: &Db, copies: &dyn Copies, now: DateTime<Utc>) -> Result<()> {
         let tx = begin(db).await?;
-        let seen = Seen::locked(&tx, copies, self.site).await?;
+        let seen = Seen::locked(&tx, copies, self.shelf).await?;
         let held = seen.held(self.removed);
         let surplus = agreed(self.before, &weigh(&held, &seen.plan, self.moment));
-        let mut gone = Vec::new();
-        let mut only_there = Vec::new();
-        let mut only_here = Vec::new();
+        let mut change = Change::default();
         for row in &held {
             let is_surplus = surplus.contains(row.id);
             match (row.is_local, row.is_there() && !is_surplus) {
-                (false, false) => gone.push(row.id.to_owned()),
+                (false, false) => change.gone.push(row.id.to_owned()),
                 (false, true) if self.removed.contains(row.id) => {
-                    only_there.push(row.id.to_owned());
+                    change.only_there.push(row.id.to_owned());
                 }
-                (true, false) if is_surplus => only_here.push(row.id.to_owned()),
+                (true, false) if is_surplus => change.only_here.push(row.id.to_owned()),
                 _ => {}
             }
         }
-        let unwanted: Vec<String> = gone.iter().chain(&only_here).cloned().collect();
-        copies.forget(&tx, SOURCE, &unwanted).await?;
-        if !gone.is_empty() {
-            backup::Entity::delete_many()
-                .filter(backup::Column::Id.is_in(gone))
-                .exec(&tx)
-                .await?;
-        }
-        let moved = backup::ActiveModel {
-            local: Set(false),
-            updated_at: Set(now),
-            ..Default::default()
-        };
-        let kept_here = backup::ActiveModel {
-            storage_id: Set(None),
-            updated_at: Set(now),
-            ..Default::default()
-        };
-        for (change, ids) in [(moved, only_there), (kept_here, only_here)] {
-            if ids.is_empty() {
-                continue;
-            }
-            backup::Entity::update_many()
-                .set(change)
-                .filter(backup::Column::Id.is_in(ids))
-                .exec(&tx)
-                .await?;
-        }
+        let unwanted: Vec<String> = change
+            .gone
+            .iter()
+            .chain(&change.only_here)
+            .cloned()
+            .collect();
+        copies.forget(&tx, self.shelf.source(), &unwanted).await?;
+        self.shelf.settle(&tx, now, change).await?;
         commit(tx).await
     }
 }
 
-async fn raise<P>(call: &Call<P>, row: &backup::Model) {
+async fn raise<P>(call: &Call<P>, shelf: &dyn Shelf, lost: &Standing) {
     let raised = async {
         let caller = call.require::<dyn Caller>()?;
-        let raise = Raise::new(PROBLEM, &row.site_id, Severity::Warning)
-            .params(json!({ "domain": row.domain }))?
-            .source(PROBLEM);
-        Problems::raise(caller.as_ref(), raise).await
+        Problems::raise(caller.as_ref(), shelf.problem(lost)?).await
     };
     if let Err(error) = raised.await {
         tracing::error!(
-            site = %row.site_id,
+            backup = %lost.id,
+            of = %lost.label,
             error = %error,
-            "a site backup was deleted before it reached its storage, and this could not be raised as a problem"
+            "a backup was deleted before it reached its storage, and this could not be raised as a problem"
         );
     }
 }

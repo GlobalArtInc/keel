@@ -92,27 +92,27 @@ struct SiteChoice {
     domain: String,
 }
 
-fn created_at() -> Column {
+pub(crate) fn created_at() -> Column {
     Column::new("createdAt", ColumnType::Datetime).sortable()
 }
 
-fn stage() -> Column {
+pub(crate) fn stage() -> Column {
     Column::new("stage", ColumnType::Status).map(listed::STAGE_TONES)
 }
 
-fn bytes() -> Column {
+pub(crate) fn bytes() -> Column {
     Column::new("bytes", ColumnType::Bytes).sortable()
 }
 
-fn places() -> Column {
+pub(crate) fn places() -> Column {
     Column::new("places", ColumnType::Tags)
 }
 
-fn reason() -> Column {
+pub(crate) fn reason() -> Column {
     Column::new("reason", ColumnType::Text).message()
 }
 
-fn scheduled() -> Column {
+pub(crate) fn scheduled() -> Column {
     Column::new("scheduled", ColumnType::Boolean)
 }
 

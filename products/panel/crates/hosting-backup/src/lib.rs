@@ -4,6 +4,7 @@ mod backup;
 mod component;
 mod config;
 mod count;
+mod databases;
 mod functions;
 mod lifecycle;
 mod listed;
@@ -24,13 +25,16 @@ mod schedules;
 mod seal;
 mod seat;
 mod send;
+mod sites;
 mod tend;
+mod told;
 mod tree;
 
 use keel::prelude::*;
 use keel::sdk::system::{Caller, Texts};
+use keel_dbclient::api::{DbClient, DbDumps};
 use keel_host::api::HostExecutor;
-use keel_hosting_db::api::Databases;
+use keel_hosting_db::api::{Databases, RemotePostgres};
 use keel_hosting_mail::api::Mailboxes;
 use keel_hosting_users::api::HostingTransfer;
 use keel_hosting_web::api::Sites;
@@ -76,6 +80,7 @@ pub static MODULE: ModuleDef = ModuleDef {
         "cron",
         "notify",
         "backup",
+        "dbclient",
     ],
     migrations: Some(&MIGRATIONS),
     init,
@@ -85,12 +90,16 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn HostExecutor>()
         .require::<dyn Sites>()
         .require::<dyn Databases>()
+        .require::<dyn RemotePostgres>()
+        .require::<dyn DbClient>()
+        .require::<dyn DbDumps>()
         .require::<dyn Mailboxes>()
         .require::<dyn HostingTransfer>()
         .require::<dyn Texts>()
         .require::<dyn Caller>()
         .require::<dyn Copies>()
         .provide::<run::Taking>(Arc::new(run::Taking::default()))
+        .provide::<databases::Vault>(Arc::new(databases::Vault::default()))
         .function(functions::list())
         .function(functions::site_list())
         .function(functions::create())
@@ -116,6 +125,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(schedules::create())
         .function(schedules::edit())
         .function(schedules::delete())
+        .function(databases::list())
+        .function(databases::run())
+        .function(databases::take())
+        .function(databases::delete())
+        .function(databases::preview())
+        .function(databases::download())
         .permission(READ, &[Level::User, Level::Reseller])
         .permission(MANAGE, &[Level::User, Level::Reseller])
         .menu(
@@ -152,6 +167,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .before(functions::CREATE, run::refuse_early)
         .within(SITE_DELETE, lifecycle::forget_sites)
+        .within(databases::DATABASE_DELETE, databases::forget_databases)
         .within(STORAGE_DELETE, rules::let_go)
         .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
         .contribute(component::definition())

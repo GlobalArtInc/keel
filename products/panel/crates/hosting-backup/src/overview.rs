@@ -4,11 +4,13 @@ use std::slice;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::sea_orm::{EntityTrait, QueryOrder, QuerySelect};
+use keel::sdk::sea_orm;
+use keel::sdk::sea_orm::{EntityTrait, FromQueryResult, QueryOrder, QuerySelect};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
+use crate::away::SOURCE;
 use crate::functions::{CREATE, LIST, SITE_COPIES};
 use crate::listed::SCOPE_SITE;
 use crate::plan::Plan;
@@ -275,24 +277,29 @@ fn invitation(voice: &Voice) -> Notice {
 
 struct Overview;
 
+#[derive(FromQueryResult)]
+struct OfASite {
+    site_id: String,
+    #[sea_orm(nested)]
+    attempt: Attempt,
+}
+
 impl Overview {
     async fn attempts(call: &Call<ListQuery>) -> Result<BTreeMap<String, Vec<Attempt>>> {
         let newest_first = call
             .account_scope()
             .apply(backup::Entity::find())
             .select_only()
+            .column(backup::Column::SiteId)
             .columns(Attempt::COLUMNS)
             .order_by_desc(backup::Column::CreatedAt)
             .order_by_desc(backup::Column::Id)
-            .into_model::<Attempt>()
+            .into_model::<OfASite>()
             .all(call.db())
             .await?;
         let mut of_sites: BTreeMap<String, Vec<Attempt>> = BTreeMap::new();
-        for attempt in newest_first {
-            of_sites
-                .entry(attempt.site_id.clone())
-                .or_default()
-                .push(attempt);
+        for OfASite { site_id, attempt } in newest_first {
+            of_sites.entry(site_id).or_default().push(attempt);
         }
         Ok(of_sites)
     }
@@ -324,7 +331,7 @@ impl ListSource for Overview {
             .flat_map(|of_site| known_by_copies(of_site))
             .collect();
         let copies = call.require::<dyn Copies>()?;
-        let kept = Kept::of(db, copies.as_ref(), &doubtful).await?;
+        let kept = Kept::of(db, copies.as_ref(), SOURCE, &doubtful).await?;
         let mut rows: Vec<Row> = sites
             .into_iter()
             .map(|site| {
@@ -574,7 +581,6 @@ mod tests {
                 }
                 attempts.push(Attempt {
                     id,
-                    site_id: "site".to_owned(),
                     state: (*state).to_owned(),
                     error: None,
                     local: *local,

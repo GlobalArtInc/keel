@@ -1,0 +1,120 @@
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::sea_query::IntoCondition;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
+use keel_system::notify::api::{Raise, Severity};
+
+use super::row::{ActiveModel, Column, Entity, Model};
+use super::{PROBLEM, SOURCE};
+use crate::STATE_ACTIVE;
+use crate::count::{Change, Look, Shelf, Standing};
+use crate::plan::Plan;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OfADatabase {
+    pub(crate) server: String,
+    pub(crate) database: String,
+}
+
+impl OfADatabase {
+    pub(crate) fn of(row: &Model) -> Self {
+        Self {
+            server: row.server_id.clone(),
+            database: row.database.clone(),
+        }
+    }
+
+    pub(crate) fn subject(&self) -> String {
+        format!("{}/{}", self.server, self.database)
+    }
+}
+
+pub(crate) fn label_of(row: &Model) -> String {
+    format!("{} ({})", row.database, row.server_name)
+}
+
+pub(crate) fn standing(row: Model) -> Standing {
+    Standing {
+        is_made: row.state == STATE_ACTIVE,
+        label: label_of(&row),
+        id: row.id,
+        file: row.file,
+        local: row.local,
+        storage_id: row.storage_id,
+        keep_remote: row.keep_remote,
+        created_at: row.created_at,
+    }
+}
+
+pub(crate) async fn locked(db: &Db, filter: impl IntoCondition) -> Result<Vec<Standing>> {
+    let rows = Entity::find()
+        .filter(filter.into_condition())
+        .order_by_asc(Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    Ok(rows.into_iter().map(standing).collect())
+}
+
+pub(crate) async fn change(tx: &Db, change: Change) -> Result<()> {
+    if !change.gone.is_empty() {
+        Entity::delete_many()
+            .filter(Column::Id.is_in(change.gone))
+            .exec(tx)
+            .await?;
+    }
+    let moved = ActiveModel {
+        local: Set(false),
+        ..Default::default()
+    };
+    let kept_here = ActiveModel {
+        storage_id: Set(None),
+        unsent: Set(None),
+        ..Default::default()
+    };
+    for (set, ids) in [(moved, change.only_there), (kept_here, change.only_here)] {
+        if ids.is_empty() {
+            continue;
+        }
+        Entity::update_many()
+            .set(set)
+            .filter(Column::Id.is_in(ids))
+            .exec(tx)
+            .await?;
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl Shelf for OfADatabase {
+    fn source(&self) -> &'static str {
+        SOURCE
+    }
+
+    async fn rows(&self, db: &Db, look: Look) -> Result<Vec<Standing>> {
+        let ours = Column::ServerId
+            .eq(self.server.as_str())
+            .and(Column::Database.eq(self.database.as_str()));
+        match look {
+            Look::Free => {
+                let rows = Entity::find().filter(ours).all(db).await?;
+                Ok(rows.into_iter().map(standing).collect())
+            }
+            Look::Locked => locked(db, ours).await,
+        }
+    }
+
+    async fn plan(&self, db: &Db) -> Result<Plan> {
+        Plan::of_server(db, &self.server).await
+    }
+
+    async fn settle(&self, tx: &Db, _: DateTime<Utc>, wanted: Change) -> Result<()> {
+        change(tx, wanted).await
+    }
+
+    fn problem(&self, lost: &Standing) -> Result<Raise> {
+        Ok(Raise::new(PROBLEM, &self.subject(), Severity::Warning)
+            .params(json!({ "database": lost.label }))?
+            .source(PROBLEM))
+    }
+}

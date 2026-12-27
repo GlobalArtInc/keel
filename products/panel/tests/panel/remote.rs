@@ -1,5 +1,7 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+use keel::sdk::sea_orm::{
+    ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
+};
 use keel_dbclient::api::{DbClient, Password, Server, ServerKind, Tls};
 use keel_testkit::{Harness, Who};
 
@@ -208,16 +210,28 @@ pub(crate) async fn logins(harness: &Harness, remote: &Remote) -> Vec<(String, V
         .collect()
 }
 
-pub(crate) async fn inside(database: &str, sql: &str) -> String {
+async fn session(database: &str) -> DatabaseConnection {
     let found = address("KEEL_TEST_DATABASE_URL")
         .expect("KEEL_TEST_DATABASE_URL names the test PostgreSQL");
     let url = format!(
         "postgres://{}:{}@{}:{}/{database}",
         found.login, found.password, found.host, found.port
     );
-    let db = Database::connect(url)
+    Database::connect(url)
         .await
-        .expect("a session in the database");
+        .expect("a session in the database")
+}
+
+pub(crate) async fn execute_inside(database: &str, sql: &str) {
+    let db = session(database).await;
+    db.execute_unprepared(sql)
+        .await
+        .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    db.close().await.expect("the session ends");
+}
+
+pub(crate) async fn inside(database: &str, sql: &str) -> String {
+    let db = session(database).await;
     let row = db
         .query_one(Statement::from_string(DbBackend::Postgres, sql.to_owned()))
         .await

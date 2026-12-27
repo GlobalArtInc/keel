@@ -5,9 +5,10 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
+use crate::away::SOURCE;
 use crate::plan::storages_of;
 use crate::seat::{Attempt, Kept, Passage, Remedy, Seat, Voice, WHEN};
-use crate::{SITE_ICON, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup};
+use crate::{SITE_ICON, STATE_ACTIVE, STATE_ERROR, backup};
 
 pub(crate) const SCOPE_SITE: &str = "site";
 const HEADING: &str = "hosting.backup.list.heading";
@@ -22,7 +23,7 @@ const SEND_BY_HAND: &str = "hosting.backup.list.send_by_hand";
     rename = "HostingBackupStage",
     rename_all = "lowercase"
 )]
-enum Stage {
+pub(crate) enum Stage {
     Pending,
     Failed,
     Unsent,
@@ -52,10 +53,10 @@ impl Stage {
         }
     }
 
-    fn of(seat: Seat<'_>) -> Self {
+    pub(crate) fn of(seat: Seat<'_>) -> Self {
         match seat.attempt.state.as_str() {
-            STATE_PENDING => Self::Pending,
             STATE_ERROR => Self::Failed,
+            _ if !seat.attempt.is_made() => Self::Pending,
             _ => match seat.passage() {
                 Some(Passage::Failed) => Self::Unsent,
                 Some(Passage::Waiting) => Self::Waiting,
@@ -129,7 +130,7 @@ impl Listing {
             .await?;
         let ids: Vec<String> = newest_first.iter().map(|one| one.id.clone()).collect();
         let copies = call.require::<dyn Copies>()?;
-        let kept = Kept::of(call.db(), copies.as_ref(), &ids).await?;
+        let kept = Kept::of(call.db(), copies.as_ref(), SOURCE, &ids).await?;
         let left: Vec<(Seat<'_>, Passage)> = newest_first
             .iter()
             .map(|one| kept.seat(one).when_meant(is_sent))
@@ -203,7 +204,7 @@ impl ListSource for Listing {
         };
         let ids: Vec<String> = page.data.iter().map(|row| row.id.clone()).collect();
         let copies = call.require::<dyn Copies>()?;
-        let kept = Kept::of(call.db(), copies.as_ref(), &ids).await?;
+        let kept = Kept::of(call.db(), copies.as_ref(), SOURCE, &ids).await?;
         let data = page
             .data
             .into_iter()
@@ -219,7 +220,7 @@ impl ListSource for Listing {
                     sendable: seat.remedy().is_some_and(|remedy| {
                         !seat.is_archive_gone() && (remedy == Remedy::Hurry || is_sent)
                     }),
-                    available: seat.is_ready() && (seat.is_stored() || !seat.is_archive_gone()),
+                    available: seat.is_available(),
                     icon: SITE_ICON,
                     row,
                 }

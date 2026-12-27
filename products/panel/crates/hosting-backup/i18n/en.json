@@ -66,6 +66,59 @@
       "create": {
         "title": "Back up a site"
       },
+      "database": {
+        "action": {
+          "delete": "Delete",
+          "download": "Download"
+        },
+        "column": {
+          "bytes": "Size",
+          "createdAt": "Created",
+          "database": "Database",
+          "owner": "Owner on the server",
+          "places": "Where",
+          "reason": "Reason",
+          "scheduled": "How made",
+          "serverName": "Server",
+          "stage": "State"
+        },
+        "empty": "No copies of databases yet",
+        "error": {
+          "connect": "The login {login} of the panel may not connect to the database {database}. Give it CONNECT on the server, then copy again",
+          "detached": "The panel is still starting, so databases cannot be copied yet. Try again",
+          "directory": "The directory {directory} for the copies of databases cannot be used: {detail}",
+          "guarded": "Row-level security hides rows of the database {database} from the login {login} of the panel, so a copy would not be whole: {guarded}",
+          "id": "There is no copy {id} of a database",
+          "not_there": "The server {server} has no database {database} that the panel can copy",
+          "only_there": "The copy of {database} is only in the storage. Tick “Delete from the storage too”, or leave it out",
+          "row": "The copy {id} cannot be sent: its record has no sound {field}",
+          "server": "The panel connects to no PostgreSQL server {server} over the network",
+          "unreadable": "The login {login} of the panel cannot read all of the database {database}, so a copy would not be whole. Closed to it: {objects}",
+          "unreadable_and_guarded": "The login {login} of the panel cannot read all of the database {database}, so a copy would not be whole. Closed to it: {objects}. Row-level security hides rows of: {guarded}"
+        },
+        "list": {
+          "title": "Copies of databases"
+        },
+        "none_started": "No new copies started: these databases are already being copied",
+        "problem": {
+          "unsent": "Copies of the database {database} do not reach their storage. The oldest one that waited was deleted from this server, so that the disk does not fill up. Look at the state of the storage"
+        },
+        "scheduled": {
+          "false": "By hand",
+          "true": "By a rule"
+        },
+        "stage": {
+          "failed": "Failed",
+          "pending": "Being made",
+          "ready": "Ready",
+          "sending": "Being sent",
+          "unsent": "Not sent",
+          "waiting": "Waits to be sent"
+        },
+        "take": {
+          "title": "Copy of a database"
+        }
+      },
       "deleting": {
         "all": "Deleted for good from this server and from the storage: {count}.",
         "both": "Deleted from this server, stays in the storage: {count}.",
@@ -376,7 +429,7 @@
         "waiting": "Waits to be sent"
       },
       "tend": {
-        "title": "Sending site backups to the storage"
+        "title": "Sending backups to the storage"
       }
     }
   }

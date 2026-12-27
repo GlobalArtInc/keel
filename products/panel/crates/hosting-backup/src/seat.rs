@@ -7,8 +7,8 @@ use keel::sdk::sea_orm::FromQueryResult;
 use keel::sdk::system::Texts;
 use keel_system::backup::api::{Copies, CopyState, CopyView, StorageChoice, StorageState, choices};
 
-use crate::away::{ARCHIVE_GONE, Away, SOURCE};
-use crate::{STATE_ACTIVE, STATE_ERROR, backup};
+use crate::away::{ARCHIVE_GONE, Away};
+use crate::{STATE_ACTIVE, STATE_ERROR, backup, told};
 
 const HERE: &str = "hosting.backup.place.here";
 const STORAGE: &str = "hosting.backup.place.storage";
@@ -44,7 +44,6 @@ pub(crate) enum Remedy {
 #[derive(Clone, Debug, FromQueryResult)]
 pub(crate) struct Attempt {
     pub(crate) id: String,
-    pub(crate) site_id: String,
     pub(crate) state: String,
     pub(crate) error: Option<String>,
     pub(crate) local: bool,
@@ -55,9 +54,8 @@ pub(crate) struct Attempt {
 }
 
 impl Attempt {
-    pub(crate) const COLUMNS: [backup::Column; 9] = [
+    pub(crate) const COLUMNS: [backup::Column; 8] = [
         backup::Column::Id,
-        backup::Column::SiteId,
         backup::Column::State,
         backup::Column::Error,
         backup::Column::Local,
@@ -70,7 +68,6 @@ impl Attempt {
     pub(crate) fn of(row: &backup::Model) -> Self {
         Self {
             id: row.id.clone(),
-            site_id: row.site_id.clone(),
             state: row.state.clone(),
             error: row.error.clone(),
             local: row.local,
@@ -92,11 +89,16 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
-    pub(crate) async fn of(db: &Db, copies: &dyn Copies, ids: &[String]) -> Result<Self> {
+    pub(crate) async fn of(
+        db: &Db,
+        copies: &dyn Copies,
+        source: &str,
+        ids: &[String],
+    ) -> Result<Self> {
         if ids.is_empty() {
             return Ok(Self::among(Vec::new(), Vec::new()));
         }
-        let copies = copies.of(db, SOURCE, ids).await?;
+        let copies = copies.of(db, source, ids).await?;
         Ok(Self::among(copies, choices(db).await?))
     }
 
@@ -156,6 +158,10 @@ impl<'a> Seat<'a> {
 
     pub(crate) fn is_ready(self) -> bool {
         self.attempt.is_made() && (self.attempt.local || self.is_stored())
+    }
+
+    pub(crate) fn is_available(self) -> bool {
+        self.is_ready() && (self.is_stored() || !self.is_archive_gone())
     }
 
     pub(crate) fn when_meant(self, is_meant_for_a_storage: bool) -> Self {
@@ -236,7 +242,7 @@ impl<'a> Seat<'a> {
             let error = self.attempt.error.as_deref();
             return Some(Trouble {
                 general: NOT_MADE,
-                told: error.map(|error| (error, Value::Null)),
+                told: error.map(told::read),
             });
         }
         match self.passage()? {
@@ -264,7 +270,7 @@ impl<'a> Seat<'a> {
                 .map(|fault| (fault.key.as_str(), fault.params.clone())),
             None => {
                 let unsent = self.attempt.unsent.as_deref();
-                unsent.map(|unsent| (unsent, Value::Null))
+                unsent.map(told::read)
             }
         }
     }

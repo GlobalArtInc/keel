@@ -2,6 +2,7 @@ use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
 
 pub(crate) const SITES: &str = "sites";
+const DATABASES: &str = "databases";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "hosting_backup_rule")]
@@ -29,4 +30,10 @@ pub(crate) fn of_sites() -> Select<Entity> {
     Entity::find()
         .filter(Column::Scope.eq(SITES))
         .filter(Column::ServerId.is_null())
+}
+
+pub(crate) fn of_server(server: &str) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::Scope.eq(DATABASES))
+        .filter(Column::ServerId.eq(server))
 }
