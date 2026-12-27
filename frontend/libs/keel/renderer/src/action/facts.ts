@@ -68,8 +68,17 @@ export function filledText(
   return filled ? i18n.t(key, params) : null;
 }
 
+export function doneTextOf(
+  i18n: KeelI18n,
+  func: string,
+  action: string,
+  data: unknown,
+): string | null {
+  return filledText(i18n, `${entityPrefix(func)}.done.${action}`, factsOf(data));
+}
+
 export function ownDoneText(i18n: KeelI18n, func: string, data: unknown): string | null {
-  return filledText(i18n, `${entityPrefix(func)}.done.${actionIdOf(func)}`, factsOf(data));
+  return doneTextOf(i18n, func, actionIdOf(func), data);
 }
 
 export function successText(
@@ -79,6 +88,5 @@ export function successText(
   label: string,
   data: unknown,
 ): string {
-  const own = `${entityPrefix(descriptor.name)}.done.${action.id}`;
-  return filledText(i18n, own, factsOf(data)) ?? i18n.t(DONE_KEY, { action: label });
+  return doneTextOf(i18n, descriptor.name, action.id, data) ?? i18n.t(DONE_KEY, { action: label });
 }

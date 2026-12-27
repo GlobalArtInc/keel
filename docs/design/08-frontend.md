@@ -832,6 +832,11 @@ being that of its confirmation key, filled with the string and number members of
 the key, or when the result lacks a member the text names, it is `keel.action.done` with the label of
 the action.
 
+A toolbar, row or group action of a list that calls a function says the same text, the prefix being
+that of the list and the action id that of the action, when the answer is not a task and carries no
+notice. Such an action has no words of its own for success: without the key, or when the result lacks
+a member the text names, it says nothing.
+
 A button of a `get` screen or a row action of a list that opens a screen looks up
 `<confirmation key>_known` of that screen, and hands it, in the state of that router navigation and
 never in the address, only the string and number members of its data, or of its row, that the text
