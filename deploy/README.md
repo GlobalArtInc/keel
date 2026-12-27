@@ -45,7 +45,7 @@ Flags:
 | `--version <ver>` | a version of the channel (`versions/<ver>/manifest.json`) instead of the head | the head of the channel |
 | `--release-key <file>` | a public key file (`ed25519 <base64> [comment]`) in place of the embedded key, for a rehearsal channel signed with a rehearsal pair | the embedded key |
 | `--binary <path\|url>` | a bare `keel` binary or the tar.zst artifact of the Build workflow, or an https URL of either, in place of the channel; a `.sha256` file next to it is verified, no manifest signature is | the channel |
-| `--listen <addr:port>` | listen address written to `config.yaml` when it differs from the kernel's default; `<ipv4>:<port>` or `[<ipv6>]:<port>` | `127.0.0.1:1500` |
+| `--listen <addr:port>` | listen address written to `config.yaml` when it differs from the kernel's default `127.0.0.1:1500`; `<ipv4>:<port>` or `[<ipv6>]:<port>` | `0.0.0.0:1500` |
 | `--yes` | do not ask for confirmation | asks |
 
 The installer prints the https address, the certificate fingerprint and the one-time setup link
@@ -113,9 +113,10 @@ whole directory is copied; a release archive carries all of them under `deploy/`
    `/var/lib/keel` (`0700 keel:keel`) with `tls/`, `backups/`, `plugins/` and `tasks/`.
    `/run/keel` is created by the unit's `RuntimeDirectory=` at every start.
 7. Writes `/etc/keel/config.yaml` with the keys that differ from the kernel's defaults only:
-   `listen` when `--listen` was given, `database` when the server's socket is not on port
-   5432, both as quoted scalars so that a bracketed IPv6 address stays an address. With the
-   defaults the file is empty, which the kernel treats as absent.
+   `listen` when the address is not `127.0.0.1:1500`, so also without `--listen`, and
+   `database` when the server's socket is not on port 5432, both as quoted scalars so that a
+   bracketed IPv6 address stays an address. With `--listen 127.0.0.1:1500` and Postgres on port
+   5432 the file is empty, which the kernel treats as absent.
 8. Writes the host agent policy `/etc/keel/agent.yaml` (`0640 root:keel`) from the release's
    `deploy/agent.yaml`, the one file of the design with the shared keys and a section per
    first-party product (`bill`, `dns`, `panel`), with the allotted range written under
@@ -141,10 +142,11 @@ whole directory is copied; a release archive carries all of them under `deploy/`
 12. Prints what was installed, the https address, the certificate path and its SHA-256
     fingerprint read from the journal (through `openssl` when the journal has none), the setup
     link and the commands to check the service. When `listen` is `0.0.0.0` or `::` the printed
-    address is the first interface address, which the certificate does not name, so the report
-    lists the names the certificate carries — the host name, `localhost` and the loopback
-    addresses — and warns that a browser reaching the host by another address gets a name
-    warning too.
+    address is the first interface address; the report says that the panel is open on every
+    address and how to close it, lists the names the certificate carries — the host name,
+    `localhost` and the loopback addresses — and warns that a browser reaching the host by
+    another address gets a name warning too. When `listen` is a loopback address the report
+    prints the `ssh -L` command that reaches it from another machine.
 
 The first administrator is created in the browser, not by the installer. A start of the kernel
 that finds no administrator issues a one-time key and logs the setup link
@@ -699,7 +701,7 @@ lists there. The kernel starts without the file, and an empty file is the same a
 
 | Key | Default | Meaning |
 |---|---|---|
-| `listen` | `127.0.0.1:1500` | address and port of the TLS listener; the port is provisional until the design fixes it |
+| `listen` | `127.0.0.1:1500` | address and port of the TLS listener; `install.sh` writes `0.0.0.0:1500` here unless `--listen` says otherwise; the port is provisional until the design fixes it |
 | `socket` | `/run/keel/core.sock` | control socket `keel ctl` talks to; admitted for the unix user `keel` alone |
 | `data_dir` | `/var/lib/keel` | `secret.key`, `instance.id` and everything the kernel stores outside the database |
 | `database` | `postgres:///keel?host=/run/postgresql` | connection URL; peer authentication on the unix socket, or a TCP URL with `${KEEL_DB_PASS}` substituted from the environment |
@@ -738,12 +740,13 @@ with the generated certificate. The browser warns once about the self-signed cer
 fingerprint the installer printed, the same the journal logs at every start, tells the operator
 it is the right one, and the certificate names the host name, `localhost` and the loopback
 addresses, so a host reached by another address gets a name warning as well. A `listen` of
-`127.0.0.1:1500` is reached from another machine through an SSH port forward,
-`ssh -L 1500:127.0.0.1:1500 root@host` and then `https://localhost:1500/`; a `listen` of
-`0.0.0.0:1500` is opened directly at `https://<host name>:1500/`. Behind a reverse proxy,
+`0.0.0.0:1500`, what the installer writes by default, is opened directly at
+`https://<host name>:1500/`; a `listen` of `127.0.0.1:1500` is reached from another machine
+through an SSH port forward, `ssh -L 1500:127.0.0.1:1500 root@host` and then
+`https://localhost:1500/`. Behind a reverse proxy,
 `trusted_proxies` in `config.yaml` lists the proxy addresses, and the proxy speaks TLS to the
 listener with the certificate or its own trust. The entry is required: a proxy left out of the list
-counts as one client, so everybody behind it shares the places of one address, at most 64 connections
+counts as one client, so everybody behind it shares the places of one address, at most 57 connections
 and 16 bodies of calls without a sign-in at the same time, and the panel turns the rest away. The
 setup link the installer printed creates the first administrator and signs them in; the same login
 over the API afterwards:
@@ -867,7 +870,10 @@ testing the script, never for running an installation.
 What needs root, a real service manager or a real bind is proven by the operator on a virtual
 machine with the scripts under `hack/`, run from a checkout; each prints what it checks and exits
 non-zero on the first failure, and its transcript is what the exit checklist of the milestone
-records.
+records. The scripts that call the panel take the address from `config.yaml` and verify the
+certificate against it, so the installation listens on an address the certificate names: the
+steps that install pass `--listen` themselves, and an installation made by hand for a script is
+made with `--listen 127.0.0.1:1500`.
 
 | Script | What it proves |
 |---|---|

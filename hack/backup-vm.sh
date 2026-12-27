@@ -14,7 +14,8 @@ usage: hack/backup-vm.sh take <out archive>
        hack/backup-vm.sh restore <archive>
 
 Proves backup and restore on virtual machines that carry an installation made
-by deploy/install.sh, run as root with KEEL_BACKUP_PASSPHRASE in the
+by deploy/install.sh with --listen 127.0.0.1:1500 or another address the
+certificate names, run as root with KEEL_BACKUP_PASSPHRASE in the
 environment. "take" runs on the first machine while the service runs: it takes
 the backup as the user keel with "keel backup --with-secret-key", lists the
 manifest with "keel backup inspect" and copies the archive to <out archive>

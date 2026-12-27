@@ -391,6 +391,15 @@ a message that names the expiry and says to try later or to use another channel;
 a `--version` never expires. The installer creates no administrator; it prints the setup
 link the first start logs, and the page behind it calls `keel.setup.admin`.
 
+Without `--listen` the installer writes `listen: "0.0.0.0:1500"`, so the panel opens over the
+network as soon as the installation ends; the kernel's own default stays on the loopback address.
+An installation on a server that answers on the loopback address alone looks broken to the person
+who just made it, and the way in is guarded without that restriction: TLS from the first start, a
+one-time setup link with a long key, the login limits of `auth` against guessing and the bounds on
+connections ("Configuration" below). `--listen 127.0.0.1:1500` keeps the panel to the server,
+reached through `ssh -L`. The report says when the panel is open on every address and how to close
+it, and prints the `ssh -L` command when it listens on a loopback address.
+
 The M4 acceptance test for this section is: on a clean Debian or Ubuntu,
 `curl | bash -s -- --product dns` installs Keel with `dns` enabled, and no process except the
 privileged unit runs as root; at M5 `keel product enable panel` on the same host yields one login
@@ -521,9 +530,9 @@ fill, and a newcomer enters while one is left. An IPv4 address counts as itself,
 mapped into IPv6, and an IPv6 address as its `/64`. The loopback addresses count together, have 64
 places of their own and take none of the 512, so `ssh -L 1500:127.0.0.1:1500 root@host` stays a way
 in while the rest is taken, provided the installation listens on the loopback address or on every
-address. A connection over the limit is closed at once, with no answer and a line in the log at
-debug level; none waits for a place and none is put out for another. One that turned into a
-WebSocket keeps its place until it ends. A connection from `trusted_proxies` is not counted, since a
+address, as it does when `install.sh` is given no `--listen`. A connection over the limit is
+closed at once, with no answer and a line in the log at debug level; none waits for a place and
+none is put out for another. One that turned into a WebSocket keeps its place until it ends. A connection from `trusted_proxies` is not counted, since a
 proxy brings everybody through a few addresses. A reverse proxy therefore has to be listed there, or
 all its visitors share the places of one address, and what its clients may open is for the proxy to
 bound.

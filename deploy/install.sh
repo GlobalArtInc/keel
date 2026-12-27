@@ -15,7 +15,8 @@ ENABLED_UNITS=(keel.service keel-privileged.service keel-update.path)
 LINK=/usr/local/bin/keel
 CERT=$LIB/tls/cert.pem
 AGENT_POLICY=$ETC/agent.yaml
-DEFAULT_LISTEN=127.0.0.1:1500
+KERNEL_LISTEN=127.0.0.1:1500
+DEFAULT_LISTEN=0.0.0.0:1500
 DEFAULT_CHANNEL=stable
 DEFAULT_CHANNEL_URL=https://dl.globalart.hu/keel/
 ARCHIVE_TARGET=x86_64-linux-musl
@@ -127,7 +128,8 @@ named-checkconf -z, and enables and starts $DNS_NAMED_UNIT.
                           https URL of either, in place of the channel; a .sha256 file next
                           to it is verified, the manifest signature is not
   --listen <addr:port>    listen address written to $ETC/config.yaml
-                          (default $DEFAULT_LISTEN, the kernel's own default)
+                          (default $DEFAULT_LISTEN, every address of this server;
+                          $KERNEL_LISTEN keeps the panel to the server itself)
   --yes                   do not ask for confirmation
   -h, --help              print this text
 
@@ -329,13 +331,17 @@ probe_host() {
   esac
 }
 
+first_address() {
+  hostname -I 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/) { print $i; exit } }'
+}
+
 shown_host() {
   local host
   host=$(listen_host)
   case $host in
     0.0.0.0|::)
       local first
-      first=$(hostname -I 2>/dev/null | awk '{print $1}')
+      first=$(first_address)
       printf '%s\n' "${first:-127.0.0.1}"
       ;;
     *:*) printf '[%s]\n' "$host" ;;
@@ -346,6 +352,13 @@ shown_host() {
 listen_unspecified() {
   case $(listen_host) in
     0.0.0.0|::) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+listen_loopback() {
+  case $(listen_host) in
+    127.*|::1) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -785,7 +798,7 @@ release_file() {
 }
 
 render_config() {
-  if [ "$listen" != "$DEFAULT_LISTEN" ]; then
+  if [ "$listen" != "$KERNEL_LISTEN" ]; then
     printf 'listen: "%s"\n' "$listen"
   fi
   if [ "$pg_port" != "5432" ]; then
@@ -1144,7 +1157,7 @@ setup_key() {
 }
 
 report() {
-  local host port name fingerprint key id
+  local host port name fingerprint key id address
   host=$(shown_host)
   port=$(listen_port)
   name=$(hostname)
@@ -1194,8 +1207,14 @@ report() {
   say ""
   say "  URL:          https://$host:$port/"
   if listen_unspecified; then
+    say "  open to:      every address of this server; to close it, set listen: 127.0.0.1:$port in"
+    say "                $ETC/config.yaml, run systemctl restart keel and come in through ssh -L $port:127.0.0.1:$port"
     say "  names:        $name, localhost, 127.0.0.1 and ::1 are the names the certificate carries; a browser"
     say "                reaching the host by another address, $host included, warns about the name as well"
+  elif listen_loopback; then
+    address=$(first_address)
+    say "  tunnel:       the panel answers this server alone; on your computer run"
+    say "                ssh -L $port:$host:$port root@${address:-<this server>} and open the setup link there"
   fi
   say "  certificate:  $CERT (self-signed, SHA-256 $fingerprint)"
   if [ -n "$key" ]; then
