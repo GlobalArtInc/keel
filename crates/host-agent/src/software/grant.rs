@@ -1,8 +1,11 @@
 use serde::Serialize;
 
-use super::catalogue::{Module, Program};
+use super::catalogue::{Kind, Module, Program};
+use crate::ops::mariadb::server;
 use crate::policy::Policy;
 
+const SERVICES: &str = "services";
+const EXEC_ALLOW: &str = "exec_allow";
 const SOFTWARE_ALLOW: &str = "software.allow";
 const PACKAGES_ALLOW: &str = "packages.allow";
 
@@ -91,6 +94,28 @@ impl<'p> Grant<'p> {
             Self::Packages(allowed) => lacking(allowed, vec![module.asked(version)]),
         }
     }
+}
+
+pub(crate) fn unserved(policy: &Policy, program: &Program) -> Option<Missing> {
+    if program.kind != Kind::Mariadb {
+        return None;
+    }
+    let closed: Vec<String> = program
+        .services
+        .iter()
+        .filter(|service| !policy.allows_service(service))
+        .map(|service| (*service).to_owned())
+        .collect();
+    if !closed.is_empty() {
+        return Some(Missing {
+            key: SERVICES,
+            add: closed,
+        });
+    }
+    server::reachable(policy).is_err().then(|| Missing {
+        key: EXEC_ALLOW,
+        add: vec![server::CLIENT_ENTRY.to_owned()],
+    })
 }
 
 fn named(allowed: &[String], program: &Program) -> Option<Missing> {
@@ -222,6 +247,21 @@ mod tests {
     }
 
     #[test]
+    fn mariadb_also_needs_its_service_and_its_client_in_the_policy() {
+        let said = |tail: &str| {
+            let policy = policy(tail);
+            unserved(&policy, program("mariadb").unwrap()).map(|missing| missing.to_string())
+        };
+        let service = "  services: [mariadb]\n";
+        let client = "  exec_allow: [{ mariadb: [mariadb, --batch] }]\n";
+        assert_eq!(said(client).as_deref(), Some("services lacks mariadb"));
+        assert_eq!(said(service).as_deref(), Some("exec_allow lacks mariadb"));
+        assert_eq!(said(&[service, client].concat()), None);
+        let bare = policy("  services: []\n");
+        assert_eq!(unserved(&bare, program("nginx").unwrap()), None);
+    }
+
+    #[test]
     fn the_shipped_policy_names_every_program_and_its_packages_are_among_the_shipped_lists() {
         let text = include_str!("../../../../deploy/agent.yaml");
         let policy = Policy::parse(text).unwrap();
@@ -229,6 +269,7 @@ mod tests {
         assert!(matches!(grant, Grant::Named(_)));
         for program in &PROGRAMS {
             assert_eq!(grant.program(program), None, "{}", program.id);
+            assert_eq!(unserved(&policy, program), None, "{}", program.id);
         }
         assert!(shipped(policy.allowed_packages()));
     }
