@@ -45426,6 +45426,12 @@
                             }
                           ]
                         },
+                        "risks": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/KubeObjectRisk"
+                          }
+                        },
                         "checkedAt": {
                           "type": "string",
                           "format": "date-time"
@@ -45437,6 +45443,7 @@
                         "after",
                         "changes",
                         "changesTotal",
+                        "risks",
                         "checkedAt"
                       ]
                     },
@@ -50717,6 +50724,10 @@
                   "managed": {
                     "type": "boolean",
                     "default": false
+                  },
+                  "agreed": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
@@ -50880,6 +50891,12 @@
                             }
                           ]
                         },
+                        "risks": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/KubeObjectRisk"
+                          }
+                        },
                         "checkedAt": {
                           "type": "string",
                           "format": "date-time"
@@ -50891,6 +50908,7 @@
                         "after",
                         "changes",
                         "changesTotal",
+                        "risks",
                         "checkedAt"
                       ]
                     },
