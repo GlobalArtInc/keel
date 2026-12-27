@@ -58,7 +58,7 @@ interface AreaRow {
           class="area"
           [href]="row.area.url"
           [attr.data-area]="row.area.id"
-          [class.shown]="row.area.shown"
+          [class.current]="row.area.current"
           [attr.aria-current]="row.area.current ? 'true' : null"
           [title]="row.area.label"
           (click)="openArea.emit({ event: $event, area: row.area })"
@@ -152,11 +152,11 @@ interface AreaRow {
       color: var(--phx-ink);
       background-color: var(--phx-surface-hover);
     }
-    .area.shown {
+    .area.current {
       color: var(--phx-ink);
       background-color: var(--phx-selected);
     }
-    .area.shown phx-icon {
+    .area.current phx-icon {
       color: var(--phx-accent);
     }
     .sign:focus-visible,

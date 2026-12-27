@@ -6,7 +6,6 @@ export interface AreaLink {
   icon: PhxIconName | null;
   url: string;
   badge: number | null;
-  shown: boolean;
   current: boolean;
   divided: boolean;
 }

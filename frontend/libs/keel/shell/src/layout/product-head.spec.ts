@@ -423,10 +423,11 @@ describe('the menu of a product', () => {
   it('shows the last area on the home page and adds a history entry for a choice made there', async () => {
     const { fixture } = await render(CLUSTERS, SWITCHER, TILES);
     await go(fixture, '/f/kube.node.list');
+    expect(areaLink(fixture, KUBE)?.classList).toContain('current');
     await go(fixture, '/');
     expect(url()).toBe('/');
     expect(menuShown(fixture)).toBe(KUBE);
-    expect(areaLink(fixture, KUBE)?.classList).toContain('shown');
+    expect(areaLink(fixture, KUBE)?.classList).not.toContain('current');
     expect(areaLink(fixture, KUBE)?.getAttribute('aria-current')).toBeNull();
     expect(homeSign(fixture)?.getAttribute('aria-current')).toBe('page');
 
