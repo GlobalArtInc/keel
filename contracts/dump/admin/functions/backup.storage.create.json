@@ -88,6 +88,41 @@
           "help": "backup.storage.help.storage_class"
         }
       },
+      "encrypt": {
+        "type": "boolean",
+        "default": true,
+        "x-ui": {
+          "help": "backup.storage.help.encrypt"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "generate": true,
+          "help": "backup.storage.help.password"
+        },
+        "minLength": 12,
+        "maxLength": 1024
+      },
+      "saved": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "backup.storage.caption.saved"
+        }
+      },
       "secretKey": {
         "$ref": "#/$defs/Secret",
         "x-keel": {
@@ -156,6 +191,32 @@
         ]
       },
       {
+        "id": "password",
+        "fields": [
+          "encrypt",
+          "password",
+          "saved"
+        ],
+        "note_after": [
+          {
+            "text": "backup.storage.note.password",
+            "tone": "warning",
+            "show_if": {
+              "truthy": "encrypt"
+            }
+          },
+          {
+            "text": "backup.storage.note.open",
+            "tone": "warning",
+            "show_if": {
+              "not": {
+                "truthy": "encrypt"
+              }
+            }
+          }
+        ]
+      },
+      {
         "id": "keeping",
         "fields": [
           "limitGib",
@@ -163,6 +224,21 @@
         ]
       }
     ],
+    "fields": {
+      "password": {
+        "show_if": {
+          "truthy": "encrypt"
+        },
+        "required_if": {
+          "truthy": "encrypt"
+        }
+      },
+      "saved": {
+        "show_if": {
+          "truthy": "encrypt"
+        }
+      }
+    },
     "submit": "backup.storage.submit",
     "submit_icon": "plug"
   }
