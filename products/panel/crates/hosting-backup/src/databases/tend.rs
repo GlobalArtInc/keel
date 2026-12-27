@@ -33,7 +33,7 @@ pub(crate) async fn interrupted(
             "copies of databases whose tasks are over were still being made; they are errors now"
         );
     }
-    let removed = sweep(db, vault).await?;
+    let removed = sweep(taking, vault).await?;
     if removed > 0 {
         tracing::warn!(
             files = removed,
@@ -69,21 +69,11 @@ async fn interrupt(db: &Db, now: DateTime<Utc>, taking: &Taking) -> Result<u64> 
         .rows_affected)
 }
 
-async fn sweep(db: &Db, vault: &Vault) -> Result<usize> {
-    let files = vault.files().await?;
-    if files.is_empty() {
-        return Ok(0);
-    }
-    let mut cut: Vec<String> = Entity::find()
-        .select_only()
-        .column(Column::File)
-        .filter(Column::State.eq(STATE_ERROR))
-        .into_tuple()
-        .all(db)
-        .await?;
-    cut.retain(|file| files.contains(file));
-    for file in &cut {
-        vault.remove(file).await?;
+async fn sweep(taking: &Taking, vault: &Vault) -> Result<usize> {
+    let mut cut = vault.drafts().await?;
+    cut.retain(|id| !taking.ids().contains(id));
+    for id in &cut {
+        vault.discard(id).await?;
     }
     Ok(cut.len())
 }

@@ -101,11 +101,16 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
     fs::write(dumps(&harness).join("notes.txt"), "x").expect("a file of somebody else");
     let unknown = format!("{}.dump", Id::generate());
     fs::write(dumps(&harness).join(&unknown), DUMP).expect("a file without a row");
+    let draft = |harness: &Harness, id: &str| {
+        fs::write(dumps(harness).join(format!("{id}.part")), DUMP).expect("a draft");
+    };
+    draft(&harness, &cut);
+    draft(&harness, &Id::generate().to_string());
     let database = harness.stop().await;
 
     let base = composed(&site).data_dir(&place).database(database);
     let harness = panel_of(&site, base, at).await;
-    let mut left = files_of(&[&whole]);
+    let mut left = files_of(&[&whole, &cut]);
     left.extend(["notes.txt".to_owned(), unknown]);
     assert_eq!(files(&harness), left);
     let interrupted = "hosting.backup.error.interrupted";
@@ -116,6 +121,8 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
     assert_eq!(rows(&harness, STATES).await, states);
 
     let later = kept(&harness, SERVER, "shop", 2, "running").await;
+    draft(&harness, &later);
+    left.extend(files_of(&[&later]));
     run_job(&harness, SCHEDULED_JOB).await;
     states.push(format!("{later} error {interrupted}"));
     assert_eq!(rows(&harness, STATES).await, states);
@@ -257,39 +264,44 @@ async fn copies_outlive_their_database_their_account_and_their_server() {
     let server = remote.server.as_str();
     execute(&harness, CONNECTED).await;
     ruled(&harness, server, 5, 5).await;
-    let shop = json!({ "name": remote.name("shop"), "server": server });
+    let (name, live) = (remote.name("shop"), remote.name("live"));
+    let shop = json!({ "name": name, "server": server });
     let shop = made(&harness, Who::A1, "hosting.database.create", shop).await;
     state_of(&harness, "hosting_database", &shop, "active").await;
-    let one = kept(&harness, server, "shop", 0, "active").await;
-    let two = kept(&harness, server, "shop", 1, "active").await;
+    execute(&harness, &format!("CREATE DATABASE \"{live}\"")).await;
+    let one = kept(&harness, server, &name, 0, "active").await;
+    let two = kept(&harness, server, &name, 1, "active").await;
     let other = kept(&harness, server, "blog", 2, "active").await;
+    let released = kept(&harness, server, &live, 3, "active").await;
     let account = harness.fixtures().accounts.a1;
-    execute(&harness, &format!("UPDATE hosting_backup_database SET account_id = '{account}', database_id = CASE database WHEN 'shop' THEN '{shop}' END")).await;
+    execute(&harness, &format!("UPDATE hosting_backup_database SET account_id = '{account}', database_id = CASE database WHEN '{name}' THEN '{shop}' WHEN '{live}' THEN 'released' END")).await;
     run_job(&harness, SCHEDULED_JOB).await;
-    arrived(&harness, &one).await;
-    arrived(&harness, &other).await;
+    for id in [&one, &other, &released] {
+        arrived(&harness, id).await;
+    }
 
-    let in_state =
-        |state: &str| format!("UPDATE hosting_database SET state = '{state}' WHERE id = '{shop}'");
-    execute(&harness, &in_state("error")).await;
-    run_job(&harness, SCHEDULED_JOB).await;
     let bound = |id: &String| format!("{id} false -");
-    let copies: BTreeSet<String> = rows(&harness, LEFT).await.into_iter().collect();
-    assert_eq!(copies, BTreeSet::from([&one, &two, &other].map(bound)));
-    execute(&harness, &in_state("active")).await;
+    let all_bound = BTreeSet::from([&one, &two, &other, &released].map(bound));
+    let left = async || -> BTreeSet<String> { rows(&harness, LEFT).await.into_iter().collect() };
+    execute(&harness, &format!("DROP DATABASE \"{name}\" WITH (FORCE)")).await;
+    execute(&harness, "UPDATE hosting_database SET state = 'error'").await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(left().await, all_bound);
 
-    let gone = json!({ "ids": [shop] });
-    data(&harness.call(Who::A1, "hosting.database.delete", gone).await);
-    eventually("the database leaves the panel", async || {
-        rows(&harness, "SELECT id FROM hosting_database")
-            .await
-            .is_empty()
-    })
-    .await;
+    execute(&harness, "DELETE FROM hosting_database").await;
+    let port = format!("SELECT port::text FROM hosting_database_server WHERE id = '{server}'");
+    let port = rows(&harness, &port).await.concat();
+    let reached_at = |port: &str| {
+        format!("UPDATE hosting_database_server SET port = {port} WHERE id = '{server}'")
+    };
+    execute(&harness, &reached_at("1")).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(left().await, all_bound);
+    execute(&harness, &reached_at(&port)).await;
     run_job(&harness, SCHEDULED_JOB).await;
     let leaving = format!("{one} true 2026-10-26");
-    let copies: BTreeSet<String> = rows(&harness, LEFT).await.into_iter().collect();
-    assert_eq!(copies, BTreeSet::from([leaving.clone(), bound(&other)]));
+    let expected = [leaving.clone(), bound(&other), bound(&released)];
+    assert_eq!(left().await, BTreeSet::from(expected));
 
     assert_eq!(account_deleted(&harness).await, TaskState::Done);
     let owned = "SELECT id FROM hosting_backup_database WHERE account_id IS NOT NULL";
@@ -299,19 +311,22 @@ async fn copies_outlive_their_database_their_account_and_their_server() {
         .call(Who::Admin, "hosting.database.server.delete", ids)
         .await;
     assert_eq!(data(&deleted)["deleted"], 1);
-    let last = kept(&harness, server, "wiki", 3, "active").await;
+    let last = kept(&harness, server, "wiki", 4, "active").await;
     execute(
         &harness,
         &format!("UPDATE hosting_backup_database SET database_id = '{shop}' WHERE id = '{last}'"),
     )
     .await;
     run_job(&harness, SCHEDULED_JOB).await;
-    let copies: BTreeSet<String> = rows(&harness, LEFT).await.into_iter().collect();
-    let expected = [leaving, bound(&other), format!("{last} true -")];
-    assert_eq!(copies, BTreeSet::from(expected));
-    let all = [&other, &one, &two, &last].map(|id| format!("{id} true"));
+    let unbound = format!("{last} true -");
+    let expected = [leaving, bound(&other), bound(&released), unbound];
+    assert_eq!(left().await, BTreeSet::from(expected));
+    let all = [&other, &released, &one, &two, &last].map(|id| format!("{id} true"));
     assert_eq!(rows(&harness, KEPT).await, all);
-    assert_eq!(files(&harness), files_of(&[&one, &two, &other, &last]));
+    assert_eq!(
+        files(&harness),
+        files_of(&[&one, &two, &other, &released, &last])
+    );
     clean(&harness, &remote).await;
     harness.finish().await;
 }

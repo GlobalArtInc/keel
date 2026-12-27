@@ -93,6 +93,7 @@ pub struct HeldDatabase {
 pub trait RemotePostgres: Send + Sync {
     async fn servers(&self, db: &Db) -> Result<Vec<RemoteServer>>;
     async fn databases(&self, db: &Db, server: &str) -> Result<Vec<RemoteDatabase>>;
+    async fn names(&self, db: &Db, server: &str) -> Result<BTreeSet<String>>;
     async fn known(&self, db: &Db, databases: &[String]) -> Result<BTreeSet<String>>;
     async fn target(&self, db: &Db, server: &str) -> Result<Server>;
 }

@@ -101,7 +101,8 @@ pub(super) async fn let_go_of_the_gone<P>(call: &Call<P>) -> Result<()> {
     let db = call.db();
     let remote = call.require::<dyn RemotePostgres>()?;
     let seen = Entity::find().filter(bound()).all(db).await?;
-    let gone = without_a_database(db, remote.as_ref(), &seen).await?;
+    let unknown = without_a_row(db, remote.as_ref(), &seen).await?;
+    let gone = not_on_servers(db, remote.as_ref(), &unknown).await;
     if gone.is_empty() {
         return Ok(());
     }
@@ -115,7 +116,11 @@ pub(super) async fn let_go_of_the_gone<P>(call: &Call<P>) -> Result<()> {
         .lock_exclusive()
         .all(&tx)
         .await?;
-    let gone = without_a_database(&tx, remote.as_ref(), &rows).await?;
+    let gone: Vec<String> = without_a_row(&tx, remote.as_ref(), &rows)
+        .await?
+        .into_iter()
+        .map(|row| row.id.clone())
+        .collect();
     if gone.is_empty() {
         return Ok(());
     }
@@ -129,18 +134,38 @@ fn bound() -> Condition {
         .add(Column::DatabaseId.is_not_null())
 }
 
-async fn without_a_database(
+async fn not_on_servers(db: &Db, remote: &dyn RemotePostgres, rows: &[&Model]) -> Vec<String> {
+    let servers: BTreeSet<&str> = rows.iter().map(|row| row.server_id.as_str()).collect();
+    let mut gone = Vec::new();
+    for server in servers {
+        match remote.names(db, server).await {
+            Ok(names) => gone.extend(
+                rows.iter()
+                    .filter(|row| row.server_id == server && !names.contains(&row.database))
+                    .map(|row| row.id.clone()),
+            ),
+            Err(error) => tracing::warn!(
+                server,
+                error = %error,
+                "a server did not say which databases it has, so the copies of those the panel no longer has are left as they are; the hourly job asks again"
+            ),
+        }
+    }
+    gone
+}
+
+async fn without_a_row<'a>(
     db: &Db,
     remote: &dyn RemotePostgres,
-    rows: &[Model],
-) -> Result<Vec<String>> {
+    rows: &'a [Model],
+) -> Result<Vec<&'a Model>> {
     let named: BTreeSet<String> = rows
         .iter()
         .filter_map(|row| row.database_id.clone())
         .collect();
     let named: Vec<String> = named.into_iter().collect();
     let known = remote.known(db, &named).await?;
-    let mut gone: Vec<&Model> = rows
+    let mut unknown: Vec<&Model> = rows
         .iter()
         .filter(|row| {
             row.database_id
@@ -148,8 +173,8 @@ async fn without_a_database(
                 .is_some_and(|id| !known.contains(id))
         })
         .collect();
-    if gone.is_empty() {
-        return Ok(Vec::new());
+    if unknown.is_empty() {
+        return Ok(unknown);
     }
     let servers: BTreeSet<String> = remote
         .servers(db)
@@ -157,8 +182,8 @@ async fn without_a_database(
         .into_iter()
         .map(|server| server.id)
         .collect();
-    gone.retain(|row| servers.contains(&row.server_id));
-    Ok(gone.into_iter().map(|row| row.id.clone()).collect())
+    unknown.retain(|row| servers.contains(&row.server_id));
+    Ok(unknown)
 }
 
 async fn leave_behind(

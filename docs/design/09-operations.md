@@ -885,14 +885,14 @@ for the rule of all sites and for the exceptions with a time of their own. It th
 `hosting.backup.tend`: backups that did not get into the queue of their storage are offered again, a
 backup whose storage was disconnected stops waiting for it, and what arrived in the storage and is extra
 is removed. The same holds for the copies of databases on other PostgreSQL servers. Copies of a database
-the panel no longer has get their term of 30 days in the storage here, and dumps that a broken task left
-are removed; a dump the panel has no record of stays. Any other archive is removed only after a new
-backup of its site. A site whose backup could not be started is named in the log, and the others are
-started all the same. An earlier version started after a rollback knows neither the rule nor the
-storage: it backs up the sites with a schedule of their own, keeps `keep` archives of each and 7 of the
-others, and counts a backup that is only in the storage among them; the copies in the storage stay. A
-copy whose backup the earlier version deleted has no row in the list any more and is removed by hand in
-the bucket.
+that neither the panel nor its server has any more get their term of 30 days in the storage here, and
+the unfinished dumps that a broken task left are removed; a finished one never is. Any other archive is
+removed only after a new backup of its site. A site whose backup could not be started is named in the
+log, and the others are started all the same. An earlier version started after a rollback knows neither
+the rule nor the storage: it backs up the sites with a schedule of their own, keeps `keep` archives of
+each and 7 of the others, and counts a backup that is only in the storage among them; the copies in the
+storage stay. A copy whose backup the earlier version deleted has no row in the list any more and is
+removed by hand in the bucket.
 
 While `mariadb` is `inactive` or still stopping (`deactivating`), and it does not start with the
 server or its component is turned off, `hosting_database.dumps` leaves the databases of this server

@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, DirBuilder, File, Permissions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ use crate::count::Files;
 
 const DIRECTORY: &str = "backups/databases";
 const SUFFIX: &str = ".dump";
+const DRAFT: &str = ".part";
 const MODE: u32 = 0o700;
 const DETACHED: &str = "hosting.backup.database.error.detached";
 const VAULT: &str = "hosting.backup.database.error.directory";
@@ -21,9 +22,9 @@ pub(crate) fn file_of(id: &str) -> String {
     format!("{id}{SUFFIX}")
 }
 
-fn is_ours(name: &str) -> bool {
-    name.strip_suffix(SUFFIX)
-        .is_some_and(|id| id.parse::<Id>().is_ok())
+fn draft_of(file: &str) -> String {
+    let id = file.strip_suffix(SUFFIX).unwrap_or(file);
+    format!("{id}{DRAFT}")
 }
 
 #[derive(Default)]
@@ -49,6 +50,22 @@ impl Vault {
         Ok(self.directory()?.join(file))
     }
 
+    pub(super) fn draft(&self, file: &str) -> Result<PathBuf> {
+        self.path(&draft_of(file))
+    }
+
+    pub(super) async fn finish(&self, file: &str) -> Result<()> {
+        let file = file.to_owned();
+        self.with(move |directory| {
+            let draft = directory.join(draft_of(&file));
+            File::open(&draft)?.sync_all()?;
+            fs::hard_link(&draft, directory.join(&file))?;
+            fs::remove_file(&draft)?;
+            File::open(directory)?.sync_all()
+        })
+        .await
+    }
+
     pub(crate) async fn ready(&self) -> Result<()> {
         self.with(|directory| {
             DirBuilder::new()
@@ -60,9 +77,24 @@ impl Vault {
         .await
     }
 
-    pub(crate) async fn files(&self) -> Result<BTreeSet<String>> {
-        self.with(|directory| match fs::symlink_metadata(directory) {
-            Ok(_) => closed(directory).and_then(|()| listed(directory)),
+    pub(super) async fn files(&self) -> Result<BTreeSet<String>> {
+        let ids = self.ids(SUFFIX).await?;
+        Ok(ids.iter().map(|id| file_of(id)).collect())
+    }
+
+    pub(super) async fn drafts(&self) -> Result<BTreeSet<String>> {
+        self.ids(DRAFT).await
+    }
+
+    pub(super) async fn discard(&self, id: &str) -> Result<()> {
+        let draft = format!("{id}{DRAFT}");
+        self.with(move |directory| removed(&directory.join(draft)))
+            .await
+    }
+
+    async fn ids(&self, suffix: &'static str) -> Result<BTreeSet<String>> {
+        self.with(move |directory| match fs::symlink_metadata(directory) {
+            Ok(_) => closed(directory).and_then(|()| listed(directory, suffix)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(BTreeSet::new()),
             Err(error) => Err(error),
         })
@@ -106,27 +138,33 @@ fn closed(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn listed(directory: &Path) -> io::Result<BTreeSet<String>> {
-    let mut files = BTreeSet::new();
+fn listed(directory: &Path, suffix: &str) -> io::Result<BTreeSet<String>> {
+    let mut ids = BTreeSet::new();
     for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        if let Some(name) = entry.file_name().to_str().filter(|name| is_ours(name)) {
-            files.insert(name.to_owned());
+        let name = entry?.file_name();
+        let id = name.to_str().and_then(|name| name.strip_suffix(suffix));
+        if let Some(id) = id.filter(|id| id.parse::<Id>().is_ok()) {
+            ids.insert(id.to_owned());
         }
     }
-    Ok(files)
+    Ok(ids)
+}
+
+fn removed(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 #[async_trait]
 impl Files for Vault {
     async fn remove(&self, file: &str) -> Result<()> {
         let file = file.to_owned();
-        self.with(
-            move |directory| match fs::remove_file(directory.join(file)) {
-                Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            },
-        )
+        self.with(move |directory| {
+            let draft = removed(&directory.join(draft_of(&file)));
+            removed(&directory.join(file)).and(draft)
+        })
         .await
     }
 }
@@ -162,6 +200,29 @@ mod tests {
             vault.remove(&ours).await.expect("a file that is gone");
         }
         assert!(!directory.join(&ours).exists());
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_draft_gets_the_name_of_a_dump_once_and_never_over_another() {
+        let data = tempfile::tempdir().expect("a temporary directory");
+        let vault = Vault::default();
+        vault.attach(data.path()).expect("the first directory");
+        vault.ready().await.expect("the directory");
+        let id = Id::generate().to_string();
+        let file = file_of(&id);
+        let (dump, draft) = (vault.path(&file).unwrap(), vault.draft(&file).unwrap());
+        fs::write(&draft, "one").expect("a draft");
+        assert!(vault.files().await.expect("the dumps").is_empty());
+        assert!(vault.drafts().await.expect("the drafts").contains(&id));
+        vault.finish(&file).await.expect("a whole dump");
+        assert_eq!(fs::read(&dump).expect("the dump"), b"one");
+        assert!(!draft.exists());
+
+        fs::write(&draft, "two").expect("another draft");
+        assert_eq!(vault.finish(&file).await.unwrap_err().key(), VAULT);
+        assert_eq!(fs::read(&dump).expect("the dump"), b"one");
+        vault.remove(&file).await.expect("both names go");
+        assert!(!dump.exists() && !draft.exists());
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

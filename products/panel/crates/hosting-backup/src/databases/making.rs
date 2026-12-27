@@ -164,15 +164,18 @@ async fn describe(db: &Db, id: &str, found: &RemoteDatabase) -> Result<()> {
 }
 
 async fn dump<P>(call: &Call<P>, vault: &Vault, row: &Model, target: &Server) -> Result<Dumped> {
-    let into = vault.path(&row.file)?;
+    let into = vault.draft(&row.file)?;
     let task = call.task().cloned();
     let watch = Watch::new(
         move || task.as_ref().is_some_and(TaskHandle::is_stopping),
         |_| {},
     );
-    call.require::<dyn DbDumps>()?
+    let dumped = call
+        .require::<dyn DbDumps>()?
         .dump(target, &row.database, &into, watch)
-        .await
+        .await?;
+    vault.finish(&row.file).await?;
+    Ok(dumped)
 }
 
 fn whole(readable: &Readable) -> Result<()> {

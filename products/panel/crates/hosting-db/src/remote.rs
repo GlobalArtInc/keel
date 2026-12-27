@@ -44,6 +44,12 @@ impl Reach {
             .get()
             .ok_or_else(|| KeelError::internal(DETACHED))
     }
+
+    async fn on_server(&self, row: &server::Model) -> Result<Vec<Database>> {
+        let means = self.means()?;
+        let target = servers::target(row, means.cipher.as_ref())?;
+        bounded(SIZES_WAIT, means.client.databases(&target)).await
+    }
 }
 
 fn elsewhere() -> Select<server::Entity> {
@@ -121,15 +127,22 @@ impl RemotePostgres for Reach {
 
     async fn databases(&self, db: &Db, server: &str) -> Result<Vec<RemoteDatabase>> {
         let row = found(db, server).await?;
-        let means = self.means()?;
-        let target = servers::target(&row, means.cipher.as_ref())?;
-        let on_server = bounded(SIZES_WAIT, means.client.databases(&target)).await?;
+        let on_server = self.on_server(&row).await?;
         let own = servers::own(db).await?;
         let kept = database::Entity::find()
             .filter(database::Column::ServerId.eq(server))
             .all(db)
             .await?;
         Ok(listed(&Place::of(row)?, &own, on_server, kept))
+    }
+
+    async fn names(&self, db: &Db, server: &str) -> Result<BTreeSet<String>> {
+        let row = found(db, server).await?;
+        let on_server = self.on_server(&row).await?;
+        Ok(on_server
+            .into_iter()
+            .map(|database| database.name)
+            .collect())
     }
 
     async fn known(&self, db: &Db, databases: &[String]) -> Result<BTreeSet<String>> {

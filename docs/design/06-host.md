@@ -1515,8 +1515,8 @@ which the administrator set something.
 the panel copies its databases one by one, without the agent. `RemotePostgres` of `keel_hosting_db::api`
 gives the servers, their databases with those the panel does not know, and the means to connect; the
 server of this machine and the clusters reached through the agent are not among them. It also tells
-which of some databases the panel still has, from its own table alone. Every function is for
-administrators.
+which of some databases the panel still has, from its own table alone, and the names of all databases on
+a server, also of those that take no connections. Every function is for administrators.
 
 | Function | What it does |
 |---|---|
@@ -1528,9 +1528,10 @@ administrators.
 The internal task `hosting.backup.database.take` runs one at a time for a server. It first asks whether
 the login of the panel can read the database whole. If not, nothing is dumped, and the row says what is
 closed: a copy without a part of the data never counts as made. Large objects of other owners only add a
-line to the journal. The dump goes to `/var/lib/keel/backups/databases/<row id>.dump`, in a directory of
-`keel` with mode `0700`; a directory of another user, or a link in its place, is refused. The other
-databases of the same call go on after a refusal.
+line to the journal. The dump is written to `/var/lib/keel/backups/databases/<row id>.part`. When it is
+whole, counted and on the disk, it gets the name `<row id>.dump`, never over another file, and only then
+the row becomes `active`. The directory belongs to `keel` with mode `0700`; a directory of another user,
+or a link in its place, is refused. The other databases of the same call go on after a refusal.
 
 The row in `hosting_backup_database` keeps the names of the server and the database, the owner, the
 version of PostgreSQL, the size and the SHA-256 that `DbDumps` counted. The copy goes to the storage
@@ -1541,20 +1542,22 @@ one that was deleted and made again under the same name counts anew, and its cop
 earlier ones. Copies of a database the panel does not know are counted by its name. Until a server has a
 rule, a copy stays on this server and 7 are kept.
 
-At the start and every hour a row still `running` without a live task becomes an error, and the dump of
-a row in `error` is removed. A dump without a row is never removed: after the panel came back from an
-older copy of itself, such files are the newer copies and the only ones. At the start the journal names
-their number and the directory, and the administrator deletes them by hand.
+At the start and every hour a row still `running` without a live task becomes an error, and a `.part`
+without a live task is removed. This pass never removes a `.dump`, whatever its row says and also
+without a row: after the panel came back from an older copy of itself, such files can be the only
+copies. The deletion of a copy by an administrator removes both names. At the start the journal names
+the number of dumps without a row and the directory, and the administrator deletes them by hand.
 
-A copy outlives its server, which it names by itself, and then stays without a term. When the panel no
-longer has its database, while it still has the server, the next hourly pass lets the copy go: what
-arrived in the storage stays there for 30 more days, what had not arrived is no longer sent, and the
-file on this server stays. The deletion itself gives no term, because the server may refuse to drop the
-database; a database whose row is there in any state, also in `error`, keeps its copies. A database that
-was released has no row either, so its earlier copies get the term too. The pass reads the databases
-first and the servers after them, so a server that is forgotten together with its databases in between
-gives no term, and it asks again under the locks of the copies before it writes. The deletion of an
-account only takes the account out of the rows.
+A copy outlives its server, which it names by itself, and then stays without a term. It gets one only
+when its database is gone for certain: the panel still has the server, has no row of the database in any
+state, and the server, asked by the hourly pass, has no database of that name. Then what arrived in the
+storage stays there for 30 more days, what had not arrived is no longer sent, and the file on this
+server stays. While the name is on the server, because the database was released, could not be dropped
+or was made again, the copies stay without a term until an administrator deletes them. When a server
+does not answer, nothing changes for its copies, and the pass asks again an hour later. The pass reads
+the rows of the databases before those of the servers, so a server that is forgotten together with its
+databases in between gives no term, and it reads both again under the locks of the copies before it
+writes. The deletion of an account only takes the account out of the rows.
 
 The locks are taken in one order: the rows of `hosting_backup` by id, the rows of
 `hosting_backup_database` by id, the storages by id, the rows of `backup_copy`, the rule, the exceptions
