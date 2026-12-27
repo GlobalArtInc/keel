@@ -68,6 +68,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(publish::publish(Arc::clone(&turn)))
         .function(publish::retarget(Arc::clone(&turn)))
         .function(publish::unpublish())
+        .function(publish::admitted())
         .function(functions::open_zone())
         .function(functions::php())
         .function(modules::page())

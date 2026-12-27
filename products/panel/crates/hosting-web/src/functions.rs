@@ -16,7 +16,7 @@ use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
 use crate::target::{self, TARGET_MAX};
 use crate::{lifecycle, site};
 
-const READ: &str = "hosting.site.read";
+pub(crate) const READ: &str = "hosting.site.read";
 pub(crate) const MANAGE: &str = "hosting.site.manage";
 const LIST: &str = "hosting.site.list";
 const GET: &str = "hosting.site.get";

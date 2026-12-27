@@ -1789,20 +1789,21 @@ requests of its domain to an application instead of serving its root and running
 as `containers:<id>`, names the application and is never sent to a client. There is no column for the
 kind of a site: `target` is the kind, and such a row has no `php`. The site keeps its hosting user, its
 folder, its certificate, its overrides and its place in `hosting.site.max`. Three functions write the
-pair, all `internal`, so only a module reaches them, through `call.invoke_internal`
-([02-functions.md](02-functions.md)) in its own transaction, and a person, a token, the control
-socket, a plugin and a peer get `keel.error.internal_only`; the level, the permission, the token
-scope and the account of the principal are checked on top. The `Caller` is not for them: the site
-would be committed apart from the row of the module that asked for it.
+pair and a fourth checks an address. All are `internal`, so only a module reaches them, through
+`call.invoke_internal` ([02-functions.md](02-functions.md)) in its own transaction, and a person, a
+token, the control socket, a plugin and a peer get `keel.error.internal_only`; the level, the
+permission, the token scope and the account of the principal are checked on top. The `Caller` is not
+for them: the site would be committed apart from the row of the module that asked for it.
 
 | Function | What it does |
 |----------|--------------|
 | `hosting.site.publish` | makes the site for `account`, `domain`, `aliases`, `target` and `origin`, with `dnsZone` and `letsEncrypt` as in the wizard; `user` names the hosting user and may be left out where the account has exactly one. A repeat with the same `origin`, domain, aliases and address answers the site that is there, at the limit too: one in `error` is rendered again, and a zone or a certificate asked for the first time is made then, once, as the columns `zone_asked` and `certificate_asked` remember, and a zone the account already has counts as made while one of another account is refused; the domain with anything else is refused as taken |
 | `hosting.site.retarget` | moves the site `id` of `origin` to another address |
 | `hosting.site.unpublish` | deletes the site `id` of `origin` through `hosting.site.delete`, so its certificate, its FTP accounts and its backups go with it, and answers `{ state: "removing" }`; a repeat is allowed until the site is gone and tries again |
+| `hosting.site.admitted` | answers which of up to 100 `targets` a site may forward to, by the rule `publish` applies, so the module that offers an address does not repeat the list of the reserved ports |
 
-The last two answer `not_found` for a site without `target` or of another `origin`, so an ordinary
-site never becomes a forwarding one. The edit form shows the address of such a site read-only,
+`retarget` and `unpublish` answer `not_found` for a site without `target` or of another `origin`, so
+an ordinary site never becomes a forwarding one. The edit form shows the address of such a site read-only,
 without the root and PHP, and the function refuses another address and a PHP version. A person may
 delete the site.
 
