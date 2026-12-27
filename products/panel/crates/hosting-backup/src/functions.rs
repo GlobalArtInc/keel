@@ -13,7 +13,7 @@ use crate::back::{self, Found};
 use crate::run::{self, APPLY, Restored};
 use crate::{
     CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, listed, names, part,
-    rule, schedule,
+    parting, rule, schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
@@ -25,7 +25,7 @@ const RESTORE: &str = "hosting.backup.restore";
 const PREVIEW: &str = "hosting.backup.preview";
 const DELETE: &str = "hosting.backup.delete";
 const DOWNLOAD: &str = "hosting.backup.download";
-const RUN: &str = "hosting.backup.run";
+pub(crate) const RUN: &str = "hosting.backup.run";
 const SITE_LIST: &str = "hosting.site.list";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
@@ -77,8 +77,8 @@ struct Nothing {}
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Started {
-    started: u64,
+pub(crate) struct Started {
+    pub(crate) started: u64,
 }
 
 #[derive(Deserialize)]
@@ -109,7 +109,7 @@ pub(crate) fn list() -> FunctionDef {
                     ])
                     .filter_options([STATE_PENDING, STATE_ACTIVE, STATE_ERROR]),
             )
-            .column(Column::new("error", ColumnType::Text).message())
+            .column(Column::new("reason", ColumnType::Text).message())
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)
@@ -144,7 +144,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: Some(ConfirmInput::Count),
-                        ..ConfirmDetails::default()
+                        from: Some(parting::PREVIEW.to_owned()),
                     }),
             )
             .action(Action::new("refresh", ActionRole::Refresh))
@@ -418,7 +418,7 @@ pub(crate) async fn under_the_rule<P>(call: &Call<P>, tx: &Db) -> Result<Vec<Str
     Ok(sites)
 }
 
-async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
+pub(crate) async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
     if sites.is_empty() || !run::databases_paused(call)? {
         return Ok(sites);
     }
@@ -448,6 +448,17 @@ async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
     Ok(ready)
 }
 
+pub(crate) fn run_of(site: &str, principal: Principal, request_id: &str) -> TaskSpec {
+    TaskSpec {
+        function: RUN.to_owned(),
+        params: json!({ "site": site }),
+        principal,
+        class: CLASS.to_owned(),
+        resumable: false,
+        request_id: Some(request_id.to_owned()),
+    }
+}
+
 fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
     if sites.is_empty() {
         return Ok(());
@@ -457,14 +468,7 @@ fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
         let mut outcome = Ok(());
         for site in sites {
             let spawned = runner
-                .spawn(TaskSpec {
-                    function: RUN.to_owned(),
-                    params: json!({ "site": site }),
-                    principal: ctx.principal().clone(),
-                    class: CLASS.to_owned(),
-                    resumable: false,
-                    request_id: Some(ctx.request_id().to_owned()),
-                })
+                .spawn(run_of(&site, ctx.principal().clone(), ctx.request_id()))
                 .await;
             if let Err(error) = spawned {
                 tracing::error!(

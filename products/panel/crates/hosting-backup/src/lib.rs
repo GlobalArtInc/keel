@@ -16,6 +16,7 @@ mod plan;
 mod room;
 mod rule;
 mod rule_list;
+mod rule_run;
 mod rules;
 mod run;
 mod schedule;
@@ -100,6 +101,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(parting::preview())
         .function(tend::tend())
         .function(rule_list::rules())
+        .function(rule_run::run())
         .function(rules::get())
         .function(rules::edit())
         .function(schedules::list())

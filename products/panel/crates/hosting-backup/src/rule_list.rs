@@ -132,17 +132,19 @@ impl ListSource for Rules {
             .order_by_asc(schedule::Column::Id)
             .all(db)
             .await?;
-        let total = exceptions.len() as u64 + 1;
         let size = query.page_size as usize;
         let before = size.saturating_mul(query.page.saturating_sub(1) as usize);
         let exceptions = exceptions
             .into_iter()
             .map(|own| RuleRow::of_exception(&voice, rule.as_ref(), own));
-        let data = std::iter::once(RuleRow::of_all_sites(&voice, rule.clone(), sites))
-            .chain(exceptions)
-            .skip(before)
-            .take(size)
-            .collect();
+        let mut data: Vec<RuleRow> =
+            std::iter::once(RuleRow::of_all_sites(&voice, rule.clone(), sites))
+                .chain(exceptions)
+                .collect();
+        let looked_for = query.search.to_lowercase();
+        data.retain(|row| row.subject.to_lowercase().contains(&looked_for));
+        let total = data.len() as u64;
+        let data = data.into_iter().skip(before).take(size).collect();
         Ok(Page::new(data, total))
     }
 }
