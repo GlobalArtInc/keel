@@ -21,6 +21,12 @@
           "string",
           "null"
         ]
+      },
+      "serverHint": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     }
   }

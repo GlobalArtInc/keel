@@ -66,7 +66,7 @@ struct DatabaseCreate {
     #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS }), "x-ui" = json!({ "help": "hosting.database.hint.owner" })))]
     owner: Option<String>,
     #[serde(default = "local")]
-    #[schemars(extend("x-keel" = json!({ "options": SERVERS }), "x-ui" = json!({ "help": "hosting.database.hint.server" })))]
+    #[schemars(extend("x-keel" = json!({ "options": SERVERS }), "x-ui" = json!({ "help": "hosting.database.hint.server", "helpFrom": "serverHint" })))]
     server: String,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]

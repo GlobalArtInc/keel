@@ -1,29 +1,26 @@
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
 use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
-use keel::types::Scope;
 use keel_host::api::{
-    Host, HostExecutor, Origin, Patience, SoftwareAction, SoftwareList, SoftwareModule,
-    SoftwareOptions, SoftwarePhase, SoftwarePresence, SoftwareProgram, SoftwareStage,
-    SoftwareStepPhase, follow_software,
+    Host, HostExecutor, SoftwareAction, SoftwareOptions, SoftwarePresence, follow_software,
 };
 
-use crate::component::ID;
+use crate::engine::{
+    Attempt, CLASS, PhpModule, Program, SEEN, Underway, as_seen, finish_running, origin, queued,
+    refuse_off, running_task, shown_release, spoken,
+};
 use crate::host::{begin, commit};
-use crate::servers::{Keeper, address, forged, local, say};
-use crate::{PRODUCT, server};
+use crate::server;
+use crate::servers::{Keeper, address, forged, local};
 
 pub(crate) const INSTALL: &str = "hosting.database.postgresql.install";
 pub(crate) const REMOVE: &str = "hosting.database.postgresql.remove";
 const DEFAULTS: &str = "hosting.database.postgresql.defaults";
 const SETUP: &str = "hosting.database.postgresql.setup";
 const DISMANTLE: &str = "hosting.database.postgresql.dismantle";
-const CLASS: &str = "hosting_database.postgresql";
 const TITLE: &str = "hosting.database.postgresql.install.title";
 const SUBMIT: &str = "hosting.database.postgresql.submit";
 const NOTE: &str = "hosting.database.postgresql.note.server";
@@ -43,18 +40,24 @@ const ERROR_PORT_TAKEN: &str = "hosting.database.postgresql.error.port_taken";
 const ERROR_KEPT: &str = "hosting.database.postgresql.error.kept";
 const ERROR_CHANGED: &str = "hosting.database.postgresql.error.changed";
 const ERROR_NO_TASK: &str = "hosting.database.postgresql.error.no_task";
-const HOST_NOT_FOUND: &str = "host.error.not_found";
-const HOST_FRAME: &str = "host.error.frame";
 pub(crate) const POSTGRESQL: &str = "postgresql";
-const PHP: &str = "php";
-const PGSQL: &str = "pgsql";
-const POLICY: &str = "software.allow";
+const PROGRAM: Program = Program {
+    id: POSTGRESQL,
+    unknown: ERROR_UNKNOWN,
+    not_allowed: ERROR_NOT_ALLOWED,
+    kept: ERROR_KEPT,
+};
+const MODULE: PhpModule = PhpModule {
+    id: "pgsql",
+    present: LOG_MODULE_PRESENT,
+    absent: LOG_MODULE_ABSENT,
+    failed: LOG_MODULE_FAILED,
+};
 const PANEL_PORT: u16 = 5432;
 const FIRST_PORT: u16 = 5433;
 const LAST_PORT: u16 = 5532;
 const PORT_MIN: u16 = 1024;
 const ID_MAX: usize = 64;
-const SEEN: &str = "seen";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -127,43 +130,6 @@ struct Settled {
     server: String,
 }
 
-#[derive(Default)]
-pub(crate) struct Underway(Mutex<Option<SoftwareAction>>);
-
-struct Turn(Arc<Underway>);
-
-impl Underway {
-    fn action(&self) -> MutexGuard<'_, Option<SoftwareAction>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn now(&self) -> Option<SoftwareAction> {
-        *self.action()
-    }
-
-    fn begin(self: Arc<Self>, action: SoftwareAction) -> Turn {
-        *self.action() = Some(action);
-        Turn(self)
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        *self.0.action() = None;
-    }
-}
-
-struct Attempt {
-    marked: bool,
-    begun: bool,
-}
-
-impl Attempt {
-    fn left_no_trace(&self) -> bool {
-        self.marked && !self.begun
-    }
-}
-
 pub(crate) fn defaults() -> FunctionDef {
     function::<Nothing, Defaults>(DEFAULTS)
         .kind(Kind::Get)
@@ -173,14 +139,14 @@ pub(crate) fn defaults() -> FunctionDef {
             let executor = call.require::<dyn HostExecutor>()?;
             let host = executor.on(origin(&call));
             let software = host.software().list().await?;
-            allowed(&software)?;
+            PROGRAM.allowed(&software)?;
             let port = match host.postgres().cluster().await? {
                 Some(cluster) => cluster.port,
                 None => (FIRST_PORT..=LAST_PORT)
                     .find(|port| is_free(*port))
                     .unwrap_or(FIRST_PORT),
             };
-            let php = lacking_module(&software);
+            let php = MODULE.lacking(&software);
             let php_hint = match php {
                 Some(php) => Some(spoken(
                     &call,
@@ -229,8 +195,8 @@ pub(crate) async fn admit(call: Call<Value>) -> Result<Before> {
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(&call));
     let software = host.software().list().await?;
-    allowed(&software)?;
-    if presence(&software)? == SoftwarePresence::Absent && !is_free(port) {
+    PROGRAM.allowed(&software)?;
+    if PROGRAM.presence(&software)? == SoftwarePresence::Absent && !is_free(port) {
         return Err(KeelError::conflict(ERROR_PORT_TAKEN)
             .field("port")
             .param("port", port));
@@ -249,8 +215,10 @@ pub(crate) fn setup() -> FunctionDef {
         .resumable()
         .handler(|call: Call<Setup>| async move {
             let Setup { port, php } = call.params();
-            let task = running_task(&call)?;
-            let turn = call.require::<Underway>()?.begin(SoftwareAction::Install);
+            let task = running_task(&call, ERROR_NO_TASK)?;
+            let turn = call
+                .require::<Underway>()?
+                .begin(POSTGRESQL, SoftwareAction::Install);
             let executor = call.require::<dyn HostExecutor>()?;
             let host = executor.on(origin(&call));
             finish_running(task, &host).await?;
@@ -261,18 +229,7 @@ pub(crate) fn setup() -> FunctionDef {
             drop(turn);
             let place = json!({ "address": address(&row) });
             task.log(&spoken(&call, LOG_REGISTERED, place)?).await?;
-            let module = if task.is_cancelled() {
-                Err(task.cancelled())
-            } else if *php {
-                add_module(&call, task, &host).await
-            } else {
-                Ok(())
-            };
-            if *php && module.is_err() {
-                task.log(&spoken(&call, LOG_MODULE_FAILED, json!({}))?)
-                    .await?;
-            }
-            module?;
+            MODULE.finish(&call, task, &host, *php).await?;
             Ok(Settled { server: row.id })
         })
 }
@@ -315,7 +272,7 @@ pub(crate) async fn look(call: Call<Value>) -> Result<Before> {
     refuse_off(&call, ERROR_REMOVE_OFF)?;
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(&call));
-    let seen = of_the_panel(&host.software().list().await?)?;
+    let seen = PROGRAM.of_the_panel(&host.software().list().await?)?;
     Ok(Before::Enrich(json!({ SEEN: seen })))
 }
 
@@ -358,13 +315,15 @@ pub(crate) fn dismantle() -> FunctionDef {
             let settled = Settled {
                 server: id.to_owned(),
             };
-            let task = running_task(&call)?;
+            let task = running_task(&call, ERROR_NO_TASK)?;
             let db = call.db();
             let row = (id != POSTGRESQL).then_some(id);
             if row.is_some() && server::Entity::find_by_id(id).one(db).await?.is_none() {
                 return Ok(settled);
             }
-            let _turn = call.require::<Underway>()?.begin(SoftwareAction::Remove);
+            let _turn = call
+                .require::<Underway>()?
+                .begin(POSTGRESQL, SoftwareAction::Remove);
             let keeper = Keeper::of(&call)?;
             let executor = call.require::<dyn HostExecutor>()?;
             let host = executor.on(origin(&call));
@@ -393,7 +352,7 @@ async fn removed(
     attempt: &mut Attempt,
 ) -> Result<()> {
     finish_running(task, host).await?;
-    let now = of_the_panel(&host.software().list().await?)?;
+    let now = PROGRAM.of_the_panel(&host.software().list().await?)?;
     as_asked(call, now, attempt.begun).await?;
     let gone = now == SoftwarePresence::Absent;
     if !gone {
@@ -408,44 +367,7 @@ async fn removed(
     if gone {
         return Ok(());
     }
-    task.checkpoint(&json!({ "asked": POSTGRESQL })).await?;
-    let resumed = std::mem::replace(&mut attempt.begun, true);
-    let job = match host.software().remove(POSTGRESQL, &[]).await {
-        Ok(job) => job,
-        Err(refused) => {
-            attempt.begun = resumed || Patience::covers(&refused) || refused.key() == HOST_FRAME;
-            return Err(refused);
-        }
-    };
-    if let Err(failed) = follow_software(task, host, &job).await {
-        attempt.begun = resumed || !stopped_at_the_check(host, &job).await;
-        return Err(failed);
-    }
-    match presence(&host.software().list().await?)? {
-        SoftwarePresence::Absent => Ok(()),
-        SoftwarePresence::Installed | SoftwarePresence::Partial | SoftwarePresence::Foreign => {
-            Err(KeelError::conflict(ERROR_KEPT))
-        }
-    }
-}
-
-async fn stopped_at_the_check(host: &Host<'_>, job: &str) -> bool {
-    match host.software().progress(job, 0).await {
-        Ok(progress) => {
-            [SoftwarePhase::Failed, SoftwarePhase::Interrupted].contains(&progress.state)
-                && progress.steps.iter().any(|step| {
-                    step.step == SoftwareStage::Check && step.state != SoftwareStepPhase::Done
-                })
-        }
-        Err(unknown) => {
-            tracing::warn!(
-                job,
-                error = %unknown,
-                "the steps of the removal are not known, so it is taken as begun"
-            );
-            false
-        }
-    }
+    PROGRAM.take_away(task, host, attempt).await
 }
 
 async fn as_asked(call: &Call<Dismantle>, now: SoftwarePresence, begun: bool) -> Result<()> {
@@ -463,10 +385,6 @@ async fn as_asked(call: &Call<Dismantle>, now: SoftwarePresence, begun: bool) ->
     }
 }
 
-fn as_seen(seen: SoftwarePresence, now: SoftwarePresence, begun: bool) -> bool {
-    now == seen || now == SoftwarePresence::Absent || (begun && now == SoftwarePresence::Partial)
-}
-
 async fn stays(
     keeper: &Keeper,
     call: &Call<Dismantle>,
@@ -476,7 +394,7 @@ async fn stays(
 ) {
     let found = host.software().list().await;
     let on = refuse_off(call, ERROR_REMOVE_OFF).is_ok();
-    let kept = match found.and_then(|software| presence(&software)) {
+    let kept = match found.and_then(|software| PROGRAM.presence(&software)) {
         Ok(SoftwarePresence::Absent) => return,
         Ok(SoftwarePresence::Partial | SoftwarePresence::Foreign) if !attempt.left_no_trace() => {
             return;
@@ -491,96 +409,6 @@ async fn stays(
             error = %unsettled,
             "the PostgreSQL of this host was not removed and its row could not be checked again"
         );
-    }
-}
-
-async fn finish_running(task: &TaskHandle, host: &Host<'_>) -> Result<()> {
-    let Some(job) = host.software().list().await?.job else {
-        return Ok(());
-    };
-    let ours = match host.software().progress(&job, 0).await {
-        Ok(progress) => {
-            progress.state == SoftwarePhase::Running
-                && [POSTGRESQL, PHP].contains(&progress.program.as_str())
-        }
-        Err(gone) if gone.key() == HOST_NOT_FOUND => false,
-        Err(refused) => return Err(refused),
-    };
-    if !ours {
-        return Ok(());
-    }
-    match follow_software(task, host, &job).await {
-        Err(stopped) if stopped.key() == CANCELLED_KEY => Err(stopped),
-        Err(failed) => {
-            tracing::warn!(
-                job,
-                error = failed.key(),
-                "the change of the software begun before this task failed; the task goes on from what is there"
-            );
-            Ok(())
-        }
-        Ok(()) => Ok(()),
-    }
-}
-
-async fn add_module(call: &Call<Setup>, task: &TaskHandle, host: &Host<'_>) -> Result<()> {
-    let software = host.software().list().await?;
-    let Some((_, module)) = php_module(&software) else {
-        return task.log(&spoken(call, LOG_MODULE_ABSENT, json!({}))?).await;
-    };
-    if module.installed {
-        return task
-            .log(&spoken(call, LOG_MODULE_PRESENT, json!({}))?)
-            .await;
-    }
-    let job = host
-        .software()
-        .install_with(PHP, &[PGSQL], &SoftwareOptions::default())
-        .await?;
-    follow_software(task, host, &job).await
-}
-
-async fn queued<P>(call: &Call<P>, function: &str, params: Value) -> Result<TaskRef> {
-    let runner = call.require::<dyn TaskRunner>()?;
-    let mut principal = call.principal().clone();
-    principal.scope = Scope::Functions(vec![function.to_owned()]);
-    let id = runner
-        .enqueue(
-            call.tx()?,
-            TaskSpec {
-                function: function.to_owned(),
-                params,
-                principal,
-                class: CLASS.to_owned(),
-                resumable: true,
-                request_id: Some(call.request_id().to_owned()),
-            },
-        )
-        .await?;
-    call.after_commit(move |_| async move { runner.wake(id).await });
-    Ok(TaskRef::new(id))
-}
-
-fn running_task<P>(call: &Call<P>) -> Result<&TaskHandle> {
-    call.task()
-        .ok_or_else(|| KeelError::internal(ERROR_NO_TASK))
-}
-
-fn origin<P>(call: &Call<P>) -> Origin {
-    Origin::new(PRODUCT, call.principal(), call.request_id())
-}
-
-fn spoken<P>(call: &Call<P>, key: &str, params: Value) -> Result<String> {
-    let texts = call.require::<dyn Texts>()?;
-    Ok(say(texts.as_ref(), &call.principal().lang, key, params))
-}
-
-fn refuse_off<P>(call: &Call<P>, error: &str) -> Result<()> {
-    let components = call.require::<dyn Components>()?;
-    if components.shown(ID) && !components.paused(ID) {
-        Ok(())
-    } else {
-        Err(KeelError::conflict(error))
     }
 }
 
@@ -600,144 +428,9 @@ fn is_free(port: u16) -> bool {
         && !TcpListener::bind((Ipv6Addr::LOCALHOST, port)).is_err_and(taken)
 }
 
-fn program<'a>(software: &'a SoftwareList, id: &str) -> Option<&'a SoftwareProgram> {
-    software.programs.iter().find(|program| program.id == id)
-}
-
-fn postgresql(software: &SoftwareList) -> Result<&SoftwareProgram> {
-    program(software, POSTGRESQL).ok_or_else(|| KeelError::unavailable(ERROR_UNKNOWN))
-}
-
-fn presence(software: &SoftwareList) -> Result<SoftwarePresence> {
-    Ok(postgresql(software)?.state)
-}
-
-fn of_the_panel(software: &SoftwareList) -> Result<SoftwarePresence> {
-    let program = postgresql(software)?;
-    match program.foreign() {
-        Some(refused) => Err(refused),
-        None => Ok(program.state),
-    }
-}
-
-fn allowed(software: &SoftwareList) -> Result<()> {
-    let program = postgresql(software)?;
-    if program.allowed {
-        return Ok(());
-    }
-    let (setting, add) = match &program.missing {
-        Some(missing) => (missing.key.as_str(), missing.add.join(", ")),
-        None => (POLICY, POSTGRESQL.to_owned()),
-    };
-    Err(KeelError::forbidden(ERROR_NOT_ALLOWED)
-        .param("setting", setting)
-        .param("add", add))
-}
-
-fn php_module(software: &SoftwareList) -> Option<(&SoftwareProgram, &SoftwareModule)> {
-    let php = program(software, PHP).filter(|php| php.state == SoftwarePresence::Installed)?;
-    let module = php.modules.iter().find(|module| module.id == PGSQL)?;
-    Some((php, module))
-}
-
-fn lacking_module(software: &SoftwareList) -> Option<&SoftwareProgram> {
-    php_module(software)
-        .filter(|(_, module)| !module.installed && module.installable && module.allowed)
-        .map(|(php, _)| php)
-}
-
-fn shown_release(php: &SoftwareProgram) -> String {
-    let version = php.version.as_deref().unwrap_or(php.release.as_str());
-    let bare = version
-        .split_once(':')
-        .map_or(version, |(_, version)| version);
-    bare.split(['.', '+', '-'])
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn software(postgresql: Value, php: Value) -> SoftwareList {
-        let program = |id: &str, given: Value| {
-            let mut program = json!({
-                "id": id, "title": id, "release": "8.4", "state": "installed", "version": null,
-                "packages": [], "services": [], "installable": true, "removable": true,
-                "allowed": true, "missing": null, "modules": [],
-            });
-            for (key, value) in given.as_object().expect("an object") {
-                program[key] = value.clone();
-            }
-            program
-        };
-        serde_json::from_value(json!({
-            "job": null,
-            "programs": [program(POSTGRESQL, postgresql), program(PHP, php)],
-        }))
-        .expect("the software of a host")
-    }
-
-    fn module(installed: bool, allowed: bool) -> Value {
-        json!({
-            "version": "8.4.29-1~deb13u1",
-            "modules": [{
-                "id": PGSQL, "installed": installed, "version": null, "installable": true,
-                "removable": true, "allowed": allowed, "missing": null,
-            }],
-        })
-    }
-
-    #[test]
-    fn a_program_the_policy_lacks_is_refused_with_the_line_root_has_to_add() {
-        let missing = json!({
-            "allowed": false,
-            "missing": { "key": "software.allow", "add": ["postgresql"] },
-        });
-        let refused = allowed(&software(missing, json!({}))).expect_err("a refusal");
-        assert_eq!(refused.key(), ERROR_NOT_ALLOWED);
-        assert_eq!(refused.params()["setting"], "software.allow");
-        assert_eq!(refused.params()["add"], "postgresql");
-        allowed(&software(json!({}), json!({}))).expect("an allowed program");
-    }
-
-    #[test]
-    fn the_php_module_is_offered_only_where_php_is_installed_without_it_and_the_policy_allows_it() {
-        let offered = software(json!({}), module(false, true));
-        assert_eq!(
-            lacking_module(&offered).map(shown_release).as_deref(),
-            Some("8.4")
-        );
-        let mut absent = module(false, true);
-        absent["state"] = json!("absent");
-        for php in [module(true, true), module(false, false), absent, json!({})] {
-            assert!(lacking_module(&software(json!({}), php)).is_none());
-        }
-    }
-
-    #[test]
-    fn a_removal_goes_on_only_from_the_state_it_was_asked_in_or_from_what_it_began() {
-        use SoftwarePresence::{Absent, Installed, Partial};
-        for (seen, now, begun, goes_on) in [
-            (Installed, Installed, false, true),
-            (Partial, Partial, false, true),
-            (Installed, Absent, false, true),
-            (Partial, Installed, false, false),
-            (Absent, Installed, false, false),
-            (Absent, Partial, false, false),
-            (Installed, Partial, false, false),
-            (Installed, Partial, true, true),
-            (Partial, Installed, true, false),
-        ] {
-            assert_eq!(
-                as_seen(seen, now, begun),
-                goes_on,
-                "{seen:?} {now:?} {begun}"
-            );
-        }
-    }
 
     #[test]
     fn the_port_of_the_database_of_the_panel_is_refused() {
