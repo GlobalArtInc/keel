@@ -148,10 +148,7 @@ impl Restore {
         let staging = data_dir
             .join(service::DIRECTORY)
             .join(format!("{STAGING_PREFIX}{}", Id::generate()));
-        fs::create_dir_all(&staging).map_err(|source| BackupError::Create {
-            path: staging.clone(),
-            source,
-        })?;
+        files::private_dir(&staging)?;
         let unpacked = archive::unpack(archive, &staging).and_then(|()| {
             let path = staging.join(archive::MANIFEST);
             let text = fs::read(&path).map_err(|source| BackupError::Read {
@@ -395,6 +392,7 @@ mod tests {
                 modules: Vec::new(),
                 tables: Vec::new(),
                 sources: Vec::new(),
+                omitted: Vec::new(),
                 config: Vec::new(),
                 data: Vec::new(),
                 secret_key: false,

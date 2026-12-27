@@ -272,6 +272,7 @@ mod tests {
             modules: Vec::new(),
             tables: Vec::new(),
             sources: Vec::new(),
+            omitted: Vec::new(),
             config: Vec::new(),
             data: vec!["tls/key.pem".into()],
             secret_key: false,
@@ -311,6 +312,17 @@ mod tests {
             0o600
         );
         assert!(!into.join("stray.txt").exists());
+    }
+
+    #[test]
+    fn the_manifest_of_an_earlier_version_names_nothing_as_left_out() {
+        let mut manifest = serde_json::to_value(sample_manifest()).unwrap();
+        assert!(manifest.get("omitted").is_none());
+        let earlier: BackupManifest = serde_json::from_value(manifest.clone()).unwrap();
+        assert!(earlier.omitted.is_empty());
+        manifest["omitted"] = serde_json::json!(["mail.letters"]);
+        let later: BackupManifest = serde_json::from_value(manifest).unwrap();
+        assert_eq!(later.omitted, ["mail.letters"]);
     }
 
     #[test]

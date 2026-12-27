@@ -20,6 +20,8 @@ use keel_sdk::types::Scope;
 use tracing::Instrument;
 
 pub use probe::StorageProbe;
+pub(super) use reason::{kept, parted};
+pub(super) use seal::{ERROR_KEY_SEALED, PanelKey, panel_key};
 
 pub const LIST: &str = "backup.storage.list";
 pub const GET: &str = "backup.storage.get";
@@ -60,20 +62,20 @@ struct Pick {
     id: String,
 }
 
-struct Words {
+pub(super) struct Words {
     texts: Arc<dyn Texts>,
     lang: String,
 }
 
 impl Words {
-    fn of<P>(call: &Call<P>) -> Result<Self> {
+    pub(super) fn of<P>(call: &Call<P>) -> Result<Self> {
         Ok(Self {
             texts: call.require::<dyn Texts>()?,
             lang: call.principal().lang.clone(),
         })
     }
 
-    fn say(&self, key: &str, params: Value) -> String {
+    pub(super) fn say(&self, key: &str, params: Value) -> String {
         self.texts
             .text(&self.lang, key, &params)
             .unwrap_or_else(|| key.to_owned())

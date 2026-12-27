@@ -62,6 +62,8 @@ mod backup_copies;
 #[cfg(feature = "backup")]
 mod backup_password;
 #[cfg(feature = "backup")]
+mod backup_schedule;
+#[cfg(feature = "backup")]
 mod backup_storages;
 #[cfg(all(
     feature = "cron",

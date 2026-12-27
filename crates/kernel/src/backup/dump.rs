@@ -6,10 +6,10 @@ use keel_sdk::sea_orm::DatabaseConnection;
 use keel_sdk::sea_orm::sqlx::postgres::PgConnection;
 use keel_sdk::sea_orm::sqlx::{self, Row};
 use keel_sdk::system::BackupTable;
-use tokio::fs::File;
+use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::BackupError;
+use super::{BackupError, files};
 use crate::instance::{KV_INSTANCE_KEY, KV_SECRET_KEY};
 use crate::migrations::LEDGER;
 use crate::secret::{Key, Sealed};
@@ -90,7 +90,7 @@ async fn acquire(
 pub async fn write(db: &DatabaseConnection, dir: &Path) -> Result<Dumped, BackupError> {
     let mut held = acquire(db).await?;
     let conn: &mut PgConnection = &mut held;
-    tokio::fs::create_dir_all(dir).await.map_err(create(dir))?;
+    files::private_dir(dir)?;
     sqlx::query(BEGIN_SNAPSHOT)
         .execute(&mut *conn)
         .await
@@ -184,7 +184,14 @@ async fn copy_out(
     columns: &[String],
 ) -> Result<(), BackupError> {
     let path = file_of(dir, table);
-    let mut file = File::create(&path).await.map_err(create(&path))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(files::PRIVATE_MODE)
+        .open(&path)
+        .await
+        .map_err(create(&path))?;
     let statement = format!(
         "COPY {}.{} ({}) TO STDOUT",
         quote(schema),

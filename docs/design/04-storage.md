@@ -224,6 +224,14 @@ regenerated key, or a database restored next to the wrong data directory) fails 
 instead of silently starting an installation that cannot read its own secrets. A `secret.key`
 readable by group or others is refused the same way.
 
+Two backups carry `secret.key`, and only sealed under a passphrase with Argon2id: the one of
+`keel backup --with-secret-key`, and a scheduled copy of the panel that goes to a storage
+([09-operations.md](09-operations.md#backup-and-restore)). The passphrase of the scheduled one is the
+text of the open key of the storage, the key new copies are sealed with at that moment, so the key file
+of the storage and its password open it. One function inside the module `backup` hands this text over.
+It is wiped from the memory after use and is in no answer, error, task or log. A copy that goes to no
+storage has no key in it, and neither has one whose storage key cannot be read.
+
 The data key also yields the key of the request fingerprints in `keel_idempotency`: HMAC-SHA-256 of
 the fixed label `keel idempotency fingerprint v1` under the data key. The derived key lives only in
 memory, is wiped when its last holder, the dispatcher or the kernel's service registry, drops it,
@@ -481,7 +489,8 @@ the file a password can be guessed at leisure.
 The table `backup_copy` holds one row for every copy of an archive in a storage. A module that has an
 archive hands it over with the service `Copies` in its own transaction, so the row of the archive and
 the row of the copy are written together or not at all. `hosting-backup` does it with the archives of
-sites ([06-host.md](06-host.md)).
+sites ([06-host.md](06-host.md)), and so do the scheduled copies of the panel
+([below](#scheduled-copies-of-the-panel)).
 
 | Column | Content |
 |---|---|
@@ -615,6 +624,41 @@ password or the key of the copies is in an answer, an error, the parameters of a
 **The problem.** The source `backup.storage.state` raises `backup.storage.problem.down` or
 `backup.storage.problem.full` with the number of copies that wait. The problem is over when the storage
 works again.
+
+## Scheduled copies of the panel
+
+`backup_schedule` has one row, `panel`: whether the schedule is on, five fields of a time in UTC,
+whether the data of customers goes along, how many copies stay on this server, the storage and how many
+stay there, the next and the last run, and the error of the last one as a key with its parameters.
+`backup_archive` has a row for every archive the schedule made: `file`, `bytes`, `digest`, whether the
+key and the data of customers are in it, the storage, `keep_remote` as it was agreed on when the archive
+was made, `unsent` with the reason the storage refused it before the sending, and `details`. An archive
+made by hand has no row, is sent nowhere and is never removed by the schedule. When a storage is
+disconnected, both tables lose it and keep the rest.
+
+**The file decides.** No column says whether an archive is on this server. After a restore on another
+machine the table would name files that are not there, so the panel looks for a plain file of the right
+length each time.
+
+**`details`** are enough to know a copy without the panel that made it: `keel`, `products`, `takenAt`,
+`secretKey`, `customerData`, the numbers of `tables` and `sources`, and `keyId`, the key of the storage
+whose text is the passphrase of `secret.key`. When the password was changed because strangers learned it
+while a copy waited, the copy itself is sealed to the new key, and only `keyId` names the earlier one.
+
+**Taking a copy.** The archive is written under a hidden name and its SHA-256 is counted from the disk.
+Then one transaction locks the storage, hands the archive over with `Copies::queue`, writes the row and
+gives the archive its name with a hard link. A name that is taken is an error and nothing is
+overwritten. An archive the storage refuses stays on this server and is offered again every hour.
+
+**What is kept** is decided by the function `surplus` in the `api` of the module, from the places of the
+copies, the numbers and the moment. It touches neither the database nor the disk:
+
+- on this server only copies beyond the number that have arrived in the storage are removed;
+- the newest whole copy always stays in at least one place;
+- a smaller number for the storage counts from the first copy that arrives after the change;
+- while the storage does not take copies, at most two that did not arrive stay beyond the number.
+
+Locks are taken in the order of the module: storages, then `backup_archive`, then `backup_copy`.
 
 ## Reading a copy back
 

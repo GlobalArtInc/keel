@@ -1,6 +1,6 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::BackupError;
@@ -8,11 +8,24 @@ use super::BackupError;
 const TEMPORARY_SUFFIX: &str = ".partial";
 pub const KEPT_SUFFIX: &str = ".restored";
 const DEFAULT_MODE: u32 = 0o644;
+const PRIVATE_DIR_MODE: u32 = 0o700;
+pub const PRIVATE_MODE: u32 = 0o600;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Restored {
     pub written: Vec<String>,
     pub kept: Vec<String>,
+}
+
+pub fn private_dir(path: &Path) -> Result<(), BackupError> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(PRIVATE_DIR_MODE)
+        .create(path)
+        .map_err(|source| BackupError::Create {
+            path: path.to_owned(),
+            source,
+        })
 }
 
 pub fn snapshot(from: &Path, into: &Path, skip: &[PathBuf]) -> Result<Vec<String>, BackupError> {

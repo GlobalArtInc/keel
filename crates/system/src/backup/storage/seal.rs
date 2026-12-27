@@ -6,21 +6,21 @@ use base64::engine::general_purpose::STANDARD;
 use keel_age::{Identity, seal_with_passphrase};
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ActiveModelTrait, Set};
+use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use keel_sdk::system::SecretCipher;
 use tokio::sync::Mutex;
 use tokio::task;
 use zeroize::Zeroizing;
 
-use super::ID_MAX;
-use super::key::ActiveModel;
+use super::key::{self, ActiveModel};
+use super::{ID_MAX, entity as storage};
 
 pub(super) const PASSWORD_MIN: usize = 12;
 pub(super) const PASSWORD_MAX: usize = 1 << 10;
 const ERROR_PASSWORD: &str = "backup.storage.error.password";
 const ERROR_EDGES: &str = "backup.storage.error.edges";
 const ERROR_UNSAVED: &str = "backup.storage.error.unsaved";
-pub(super) const ERROR_KEY_SEALED: &str = "backup.storage.error.key_sealed";
+pub(in crate::backup) const ERROR_KEY_SEALED: &str = "backup.storage.error.key_sealed";
 
 static SCRYPT: Mutex<()> = Mutex::const_new(());
 
@@ -130,6 +130,32 @@ pub(super) fn opened(cipher: &dyn SecretCipher, sealed: &str) -> Result<Identity
         .map_err(unread)?
         .parse::<Identity>()
         .map_err(unread)
+}
+
+pub(in crate::backup) struct PanelKey {
+    pub key_id: String,
+    pub passphrase: Zeroizing<String>,
+}
+
+pub(in crate::backup) async fn panel_key(
+    db: &Db,
+    cipher: &dyn SecretCipher,
+    storage: &str,
+) -> Result<Option<PanelKey>> {
+    let Some(storage) = storage::Entity::find_by_id(storage).one(db).await? else {
+        return Ok(None);
+    };
+    if !storage.encrypt {
+        return Ok(None);
+    }
+    let lost = || KeelError::unavailable(ERROR_KEY_SEALED);
+    let key_id = storage.key_id.ok_or_else(lost)?;
+    let row = key::found(db, &key_id).await?.ok_or_else(lost)?;
+    let identity = opened(cipher, &row.identity_sealed)?;
+    Ok(Some(PanelKey {
+        key_id,
+        passphrase: identity.to_text(),
+    }))
 }
 
 fn unread(error: impl StdError + Send + Sync + 'static) -> KeelError {

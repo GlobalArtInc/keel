@@ -14,7 +14,7 @@ use keel_sdk::types::{Scope, Via};
 use keel_sdk::{Db, Id, KeelError, Level, Principal, Result};
 
 pub use super::pace::{ERROR_MISSING, Every, Hour, Pace, Timing, Weekday};
-#[cfg(feature = "plugins")]
+#[cfg(any(feature = "backup", feature = "plugins"))]
 use super::schedule::Schedule;
 use super::scheduler::{Begin, Core};
 
@@ -30,6 +30,14 @@ pub type JobHandler = Arc<dyn Fn(JobRun) -> JobFuture + Send + Sync>;
 #[cfg(feature = "plugins")]
 pub(crate) fn schedule_fault(text: &str) -> Option<String> {
     Schedule::parse(text).err().map(|error| error.reason)
+}
+
+#[cfg(feature = "backup")]
+pub(crate) fn next_run(text: &str, after: DateTime<Utc>) -> Option<(String, DateTime<Utc>)> {
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    let text = fields.join(" ");
+    let next = Schedule::parse(&text).ok()?.next_after(after)?;
+    Some((text, next))
 }
 
 pub struct CronJob {

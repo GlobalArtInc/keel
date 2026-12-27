@@ -1,7 +1,9 @@
 pub mod api;
 mod create;
+mod keep;
 mod list;
 mod restore;
+pub mod schedule;
 pub mod storage;
 
 use keel_sdk::prelude::*;
@@ -55,6 +57,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../../i18n/backup/en.json"))
         .i18n("ru", include_str!("../../i18n/backup/ru.json"));
     storage::register(r);
+    schedule::register(r);
     Ok(())
 }
 
@@ -70,6 +73,7 @@ mod tests {
             .into_iter()
             .chain(storage::FUNCTIONS)
             .chain(storage::copy::FUNCTIONS)
+            .chain(schedule::FUNCTIONS)
             .collect();
         names.sort_unstable();
         assert_eq!(

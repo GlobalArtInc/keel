@@ -112,6 +112,7 @@ fn foreign_manifest(keel: &str, product: &str) -> BackupManifest {
         modules: Vec::new(),
         tables: Vec::new(),
         sources: Vec::new(),
+        omitted: Vec::new(),
         config: Vec::new(),
         data: Vec::new(),
         secret_key: false,
