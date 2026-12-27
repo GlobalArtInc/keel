@@ -333,7 +333,7 @@ export const NODE = wholePage('node', 'Node', 'eu-3', {
     fact('kube.node.fact.kernel', '6.12.57+deb13-cloud-amd64'),
     fact('kube.node.fact.runtime', 'containerd://2.1.4'),
     fact('kube.node.fact.architecture', 'amd64'),
-    fact('kube.node.fact.cpu', '7.50'),
+    fact('kube.node.fact.cpu', '7.50 cores'),
     fact('kube.node.fact.memory', '31.3 GiB'),
     fact('kube.node.fact.pods', '110'),
     fact(
@@ -504,7 +504,7 @@ export const ABSENT = refused(
 export const SILENT = refused(
   'silent',
   'The object was not read',
-  'The cluster did not answer in time. Open the page again to repeat',
+  'The cluster did not answer in time',
 );
 
 export const OPENED_OBJECT: WorkloadYaml = {
