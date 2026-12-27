@@ -133,6 +133,8 @@ mod tests {
             limit_bytes: None,
             state: "works".to_owned(),
             error: None,
+            encrypt: false,
+            key_id: None,
             checked_at: now,
             created_at: now,
             updated_at: now,

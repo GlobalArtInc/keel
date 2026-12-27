@@ -10,13 +10,16 @@ use super::entity::{Column as Stored, Entity, Model};
 use super::given::{Addressing, address_of, gib_of};
 use super::reason::retold;
 use super::{
-    CHECK, CREATE, DELETE, DOWN, EVENTS, FULL, GET, LIST, MANAGE, OPTIONS, PREVIEW, Pick, UPDATE,
-    WORKS, Words, found,
+    CHECK, CREATE, DELETE, DOWN, EVENTS, FULL, GET, KEY, LIST, MANAGE, OPTIONS, PASSWORD, PREVIEW,
+    Pick, UPDATE, WORKS, Words, found,
 };
 
 const LOCAL: &str = "local";
 const S3: &str = "s3";
 const IS_LOCAL: &str = "kind == 'local'";
+const HAS_NO_KEY: &str = "!keyed";
+const SEAL_ON: &str = "on";
+const SEAL_OFF: &str = "off";
 const MAX_OPTIONS: u32 = 100;
 
 #[derive(Serialize, JsonSchema)]
@@ -34,6 +37,8 @@ struct Listed {
     used: Option<String>,
     copies: Option<u64>,
     sent_at: Option<DateTime<Utc>>,
+    seal: &'static str,
+    keyed: bool,
     place: String,
     error: Option<String>,
 }
@@ -56,6 +61,8 @@ struct Opened {
     addressing: Addressing,
     limit_gib: Option<i64>,
     storage_class: Option<String>,
+    encrypt: bool,
+    keyed: bool,
 }
 
 fn local(words: &Words, directory: String) -> Listed {
@@ -67,6 +74,8 @@ fn local(words: &Words, directory: String) -> Listed {
         used: None,
         copies: None,
         sent_at: None,
+        seal: LOCAL,
+        keyed: false,
         place: directory,
         error: None,
     }
@@ -82,6 +91,8 @@ fn listed(row: Model) -> Listed {
         used: None,
         copies: None,
         sent_at: None,
+        seal: if row.encrypt { SEAL_ON } else { SEAL_OFF },
+        keyed: row.key_id.is_some(),
         error: row.error,
     }
 }
@@ -179,6 +190,11 @@ pub(super) fn list() -> FunctionDef {
             .column(Column::new("used", ColumnType::Text))
             .column(Column::new("copies", ColumnType::Number))
             .column(Column::new("sentAt", ColumnType::Datetime).relative())
+            .column(Column::new("seal", ColumnType::Status).map([
+                (SEAL_ON, Tone::Success),
+                (SEAL_OFF, Tone::Warning),
+                (LOCAL, Tone::Neutral),
+            ]))
             .column(Column::new("place", ColumnType::Text))
             .column(Column::new("error", ColumnType::Text).message())
             .fixed_if(IS_LOCAL)
@@ -200,6 +216,20 @@ pub(super) fn list() -> FunctionDef {
                     .icon("plug"),
             )
             .action(
+                Action::new("password", ActionRole::Button)
+                    .screen(PASSWORD)
+                    .params([("id", "$id")])
+                    .icon("key")
+                    .hidden_if(HAS_NO_KEY),
+            )
+            .action(
+                Action::new("key", ActionRole::Download)
+                    .function(KEY)
+                    .params([("id", "$id")])
+                    .icon("download")
+                    .hidden_if(HAS_NO_KEY),
+            )
+            .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
@@ -209,7 +239,7 @@ pub(super) fn list() -> FunctionDef {
                         ..ConfirmDetails::default()
                     }),
             )
-            .row_actions(["edit", "check", "delete"])
+            .row_actions(["edit", "check", "password", "key", "delete"])
             .empty("backup.storage.empty", Some("create"))
             .invalidate_on([EVENTS]))
         .default_sort("name", SortDir::Asc)
@@ -234,6 +264,8 @@ pub(super) fn get() -> FunctionDef {
                 access_key: row.access_key,
                 region: row.region,
                 storage_class: row.storage_class,
+                encrypt: row.encrypt,
+                keyed: row.key_id.is_some(),
             })
         })
 }

@@ -3090,6 +3090,7 @@ dependencies = [
  "insta",
  "ipnet",
  "jsonschema",
+ "keel-age",
  "keel-host",
  "keel-sdk",
  "keel-storage",
@@ -3111,6 +3112,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "zeroize",
  "zstd",
 ]
 

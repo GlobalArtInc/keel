@@ -19,6 +19,7 @@ async fn backup_alone_boots_on_the_tasks_module_with_its_table_and_lists_an_empt
         tables,
         [
             "backup_storage",
+            "backup_storage_key",
             "keel_migration_backup",
             "keel_migration_backup_checksum"
         ]
