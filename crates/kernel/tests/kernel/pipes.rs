@@ -3,7 +3,6 @@ mod http2;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::future::poll_fn;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -13,7 +12,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, to_bytes};
-use axum::http::{Method, Request};
+use axum::http::{HeaderValue, Method, Request};
 use axum::serve::Listener;
 use futures::{SinkExt, StreamExt, stream};
 use keel_kernel::dispatcher::{PIPE_CLOSE, PIPE_ROUTE_KEY, PipeClosed};
@@ -36,7 +35,7 @@ use keel_types::{Envelope, ErrorCode, Principal, Scope};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sea_orm::{ActiveModelTrait, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, Set, TransactionTrait};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
@@ -775,37 +774,51 @@ async fn an_unclaimed_ticket_closes_its_stream_in_time_audits_the_end_and_frees_
     harness.finish().await;
 }
 
+async fn answering(harness: &Harness) {
+    let waiting = "SELECT pid::text FROM pg_stat_activity WHERE datname = current_database() \
+                   AND wait_event_type = 'Lock' AND query LIKE 'SELECT acl_gen %'";
+    tokio::time::timeout(SOON, async {
+        while harness.database().rows(waiting).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the answer waits for the principals");
+}
+
 #[keel_testkit::tokio::test]
 async fn a_client_gone_before_its_answer_leaves_the_stream_to_the_deadline_of_its_ticket() {
     let harness = Harness::new().module(&DESK).boot().await;
     let card = card_of(&harness, Who::A1).await;
+    let life = Duration::from_secs(1);
     let router = harness.router_with(with_pipes(PipeOptions {
-        ticket_life: Duration::from_millis(50),
+        ticket_life: life,
         total: 1,
         reserved: 0,
         ..PipeOptions::default()
     }));
-    let ask = |request_id: &str| {
+    let ask = |who: Who, request_id: &str| {
         let body = json!({ "id": card }).to_string();
-        router.clone().oneshot(posted(OPEN, body, request_id))
+        let mut request = posted(OPEN, body, request_id);
+        let login = HeaderValue::from_static(who.login());
+        request.headers_mut().insert(PRINCIPAL_HEADER, login);
+        router.clone().oneshot(request)
     };
 
-    let mut call = Box::pin(ask("ticket-gone"));
-    poll_fn(|cx| match call.as_mut().poll(cx) {
-        Poll::Ready(_) => panic!("the answer left before the client did"),
-        Poll::Pending if RECORDER.of("ticket-gone").is_empty() => Poll::Pending,
-        Poll::Pending => Poll::Ready(()),
-    })
-    .await;
-    drop(call);
-    assert_eq!(
-        RECORDER.of("ticket-gone").len(),
-        1,
-        "the ticket still waits"
-    );
+    let held = harness.db().begin().await.expect("a transaction");
+    held.execute_unprepared("LOCK TABLE keel_principal IN ACCESS EXCLUSIVE MODE")
+        .await
+        .expect("the principals are held");
+    tokio::select! {
+        _ = ask(Who::Owner, "ticket-gone") => panic!("the answer left before the client did"),
+        () = answering(&harness) => {}
+    }
+    held.rollback().await.expect("the principals are let go");
 
     ends_unclaimed(card, "ticket-gone").await;
-    let again = ask("ticket-gone-again").await.expect("an answer");
+    let waited = trail("ticket-gone").await[1].elapsed;
+    assert!(waited >= life, "the ticket still waited: {waited:?}");
+    let again = ask(Who::A1, "ticket-gone-again").await.expect("an answer");
     assert_eq!(again.status().as_u16(), 200);
     harness.finish().await;
 }
