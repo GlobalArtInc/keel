@@ -228,6 +228,57 @@ fn the_ports_and_files_of_a_container_are_changed(live: &Live) {
     assert!(server.list().unwrap().containers.is_empty());
 }
 
+fn a_port_is_opened_on_an_address_of_the_server_and_closed_again(live: &Live) {
+    let server = &live.server;
+    let mut addresses = server.addresses().unwrap().addresses.into_iter();
+    let address = addresses.find(IpAddr::is_ipv4).unwrap().to_string();
+    let (outside, local) = ((address.as_str(), 18080), ("127.0.0.1", 18080));
+    let closed_port = json!({ "server_port": 18080, "container_port": 8080, "protocol": "tcp" });
+    let mut open_port = closed_port.clone();
+    open_port["address"] = json!(address);
+    let script = "exec nc -lk -p 8080 -e echo answers";
+    let mut wanted = spec("kiosk", &live.digest("3.20"), script);
+    wanted["networks"] = json!([{ "name": "shop" }]);
+    wanted["ports"] = json!([closed_port]);
+    let request = json!({ "op": op(50), "spec": wanted, "start": true });
+    let first = server.create(&asked(request)).unwrap().id.unwrap();
+    until_it_answers(local);
+    assert_eq!(said_at(outside), Err(ErrorKind::ConnectionRefused));
+
+    let open = json!({ "op": op(51), "id": first, "ports": [open_port] });
+    let opened = live.finish(51, server.change(&asked(open)));
+    assert_eq!(live.running(), [opened.as_str()]);
+    until_it_answers(outside);
+    let places = live.cli(&["port", opened.as_str()]);
+    assert_eq!(places, format!("8080/tcp -> {address}:18080"));
+    assert_eq!(said_at(local), Err(ErrorKind::ConnectionRefused));
+
+    let lost = json!({
+        "address": "192.0.2.10", "server_port": 18081, "container_port": 8081, "protocol": "tcp",
+    });
+    let more = json!({ "op": op(52), "id": opened, "ports": [open_port, lost] });
+    let refused = server.change(&asked(more)).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.address_gone");
+    assert_eq!(live.running(), [opened.as_str()]);
+    assert_eq!(said_at(outside), Ok("answers".to_owned()));
+
+    let close = json!({ "op": op(53), "id": opened, "ports": [closed_port] });
+    let closed = live.finish(53, server.change(&asked(close)));
+    assert_eq!(live.running(), [closed.as_str()]);
+    until_it_answers(local);
+    assert_eq!(said_at(outside), Err(ErrorKind::ConnectionRefused));
+
+    let revert = json!({ "op": op(54), "id": closed });
+    let returned = live.finish(54, server.update_revert(&asked(revert)));
+    assert_eq!(returned, opened);
+    assert_eq!(live.running(), [opened.as_str()]);
+    until_it_answers(outside);
+
+    let remove = json!({ "op": op(55), "container": Which::Id(opened) });
+    server.remove(&asked(remove)).unwrap();
+    assert!(server.list().unwrap().containers.is_empty());
+}
+
 fn a_prepared_container_lets_its_port_go_when_it_is_stopped(live: &Live) {
     let image = format!("{REPOSITORY}:3.20");
     let place = ("127.0.0.1", 18083);
@@ -254,19 +305,21 @@ fn said_at(place: (&str, u16)) -> Result<String, ErrorKind> {
     Ok(said.trim().to_owned())
 }
 
+fn until_it_answers(place: (&str, u16)) {
+    let started = Instant::now();
+    while said_at(place) != Ok("answers".to_owned()) {
+        assert!(started.elapsed() < PATIENCE, "{:?}", said_at(place));
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn service() -> Keeper {
     Keeper::begin(Arc::new(Live::open().server), Moment::clock()).unwrap()
 }
 
 fn a_port_is_refused_while_no_container_answers_on_it(live: &Live) {
     let place = ("127.0.0.1", 18084);
-    let answers = || {
-        let started = Instant::now();
-        while said_at(place) != Ok("answers".to_owned()) {
-            assert!(started.elapsed() < PATIENCE, "{:?}", said_at(place));
-            thread::sleep(Duration::from_millis(200));
-        }
-    };
+    let answers = || until_it_answers(place);
     let refuses_a_stranger = || {
         let started = Instant::now();
         let stranger = loop {
@@ -432,6 +485,7 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
     }
 
     the_ports_and_files_of_a_container_are_changed(&live);
+    a_port_is_opened_on_an_address_of_the_server_and_closed_again(&live);
 
     let mut wanted = spec("waiting", &live.digest("3.20"), "exec sleep 900");
     wanted["networks"] = json!([{ "name": "shop" }]);
