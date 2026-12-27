@@ -430,6 +430,24 @@ describe('submit', () => {
     await expect(loadValues(keyless, {}, failing)).rejects.toBeInstanceOf(KeelCallError);
   });
 
+  it('a form whose key is not a parameter only creates and reads its first values without parameters', async () => {
+    const client = new KeelMockClient({
+      answers: {
+        'auth.token.defaults': { ok: true, data: { name: 'ci' }, meta: { requestId: 'req-get' } },
+      },
+    });
+    const creating: Descriptor = {
+      ...TOKEN_CREATE,
+      key: 'id',
+      ui: { ...TOKEN_CREATE.ui, title: 't', read: 'auth.token.defaults' },
+    };
+    const form = await loadForm(creating, { client, params: {} });
+    expect(client.calls).toEqual([{ func: 'auth.token.defaults', params: {}, options: {} }]);
+    expect(form.mode).toBe('create');
+    expect(form.group.getRawValue()).toEqual({ name: 'ci' });
+    form.destroy();
+  });
+
   it('the edit form of a secondary server opens with the values dns.secondary.get answers', async () => {
     const secondary = { id: ZONE_ID, nameserver: 'ns2.a.org', addresses: ['10.0.0.2'] };
     const client = new KeelMockClient({

@@ -2733,6 +2733,9 @@ impl References<'_> {
             {
                 return;
             }
+            Some(_) if ui.multi.is_empty() && self.reads_without_params(ui.read.as_deref()) => {
+                return;
+            }
             Some(key) => format!("the key {key}, which is not a parameter"),
         };
         self.problems.push(FreezeProblem::ReadKey {
@@ -5964,6 +5967,22 @@ mod tests {
                     .ui(Form::new("keyless.item.edit.title").read("keyless.item.get"))
                     .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
             )
+            .function(
+                function::<Nothing, Nothing>("keyless.item.create")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .owned::<piped::Entity>()
+                    .ui(Form::new("keyless.item.edit.title").read("keyless.settings.get"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("keyless.item.copy")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .owned::<piped::Entity>()
+                    .ui(Form::new("keyless.item.edit.title").read("keyless.item.get"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
             .i18n(
                 "en",
                 r#"{ "keyless": { "settings": { "edit": { "title": "S" } }, "item": { "edit": { "title": "I" } } } }"#,
@@ -5974,10 +5993,12 @@ mod tests {
     module!(KEYLESS, "keyless", [], keyless_init);
 
     #[test]
-    fn a_form_without_a_key_may_read_through_a_get_without_required_parameters_and_no_other() {
+    fn a_form_without_its_key_among_the_parameters_reads_through_a_get_without_required_ones_only()
+    {
         assert_eq!(
             problems(&[&KEYLESS], &[]),
             [
+                "function keyless.item.copy: ui.read loads the form by the key id, which is not a parameter",
                 "function keyless.item.edit: ui.read loads the form by a key, which the function does not name"
             ]
         );
