@@ -31,8 +31,8 @@ const PREVIEW: &str = "containers.container.remove.preview";
 pub(super) const OP_STOP: &str = "containers.stop";
 pub(super) const OP_REMOVE: &str = "containers.remove";
 const RESTART: &str = "containers.container.restart";
-const REVERT: &str = "containers.container.revert";
-const OP_REVERT: &str = "containers.update.revert";
+pub(super) const REVERT: &str = "containers.container.revert";
+pub(super) const OP_REVERT: &str = "containers.update.revert";
 pub(super) const DOMAIN: &str = "shop.example";
 pub(super) const PUBLISHED: &str = "SELECT domain || ' ' || port || ' ' || target FROM containers_publication WHERE state <> 'leaving' ORDER BY domain";
 pub(super) const LEFT: &str =
@@ -65,7 +65,7 @@ const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_fi
 pub(super) const IN_PROGRESS: &str = "containers.failed.in_progress";
 const NOT_OFFERED: &str = "containers.container.error.not_offered";
 const RECREATED: &str = "containers.container.error.recreated";
-const PORTS_CHANGED: &str = "containers.container.error.ports_changed";
+pub(super) const PORTS_CHANGED: &str = "containers.container.error.ports_changed";
 pub(super) const CANCELLED: &str = "containers.container.error.cancelled";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
@@ -278,8 +278,24 @@ pub(super) async fn web_off(harness: &Harness) {
 }
 
 pub(super) async fn finished(harness: &Harness) {
-    let site = rows(harness, "SELECT id FROM hosting_site").await;
-    run(harness.db(), "UPDATE hosting_site SET target = NULL").await;
+    finished_where(harness, "true").await;
+}
+
+pub(super) async fn finished_on(harness: &Harness, domain: &str) {
+    finished_where(harness, &format!("domain = '{domain}'")).await;
+}
+
+async fn finished_where(harness: &Harness, which: &str) {
+    let site = rows(
+        harness,
+        &format!("SELECT id FROM hosting_site WHERE {which}"),
+    )
+    .await;
+    run(
+        harness.db(),
+        &format!("UPDATE hosting_site SET target = NULL WHERE {which}"),
+    )
+    .await;
     data(harness, "hosting.site.delete", json!({ "ids": site })).await;
 }
 

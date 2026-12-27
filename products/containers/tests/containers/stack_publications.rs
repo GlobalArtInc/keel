@@ -2,15 +2,16 @@ use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::types::{ErrorCode, Scope};
 use keel_containers::MANIFEST;
+use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::create::{ended, new_digest, reason};
 use crate::publications::{
-    CANCELLED, CREATE, DELETE, DOMAIN, EDIT, IN_PROGRESS, LEAVE, LEFT, LIST, OP_REMOVE, OP_STOP,
-    OPERATIONS, PORT_LEAVING, PORT_PUBLISHED, PUBLICATION, PUBLISHED, SERVER_PORT_RESTS,
-    SERVER_PORT_TAKEN, SITES, STILL_LEAVING, STILL_LEAVING_OFF, TOKEN_SCOPE, UNPUBLISH_FIRST,
-    asked, at, booted, can, error, finished, hosted, leads_to, on_field, port, ports, tried, waits,
-    web_off, with_panel,
+    CANCELLED, CREATE, DELETE, DOMAIN, EDIT, IN_PROGRESS, LEAVE, LEFT, LIST, OP_REMOVE, OP_REVERT,
+    OP_STOP, OPERATIONS, PORT_LEAVING, PORT_PUBLISHED, PORTS_CHANGED, PUBLICATION, PUBLISHED,
+    REVERT, SERVER_PORT_RESTS, SERVER_PORT_TAKEN, SITES, STILL_LEAVING, STILL_LEAVING_OFF,
+    TOKEN_SCOPE, UNPUBLISH_FIRST, asked, at, booted, can, error, finished, finished_on, hosted,
+    leads_to, on_field, port, ports, remembers, tried, waits, web_off, with_panel,
 };
 use crate::support::{
     Agent, Answer, container, done, failed, hex, id_of, listing, own, polled, rows, running,
@@ -348,11 +349,40 @@ async fn a_stack_on_two_domains_is_removed_a_minute_after_both_websites_are_gone
     let preview = data(&harness, PREVIEW, stack).await;
     assert_eq!(preview, json!({ "items": [] }));
     waits(&harness, &agent).await;
-    finished(&harness).await;
+    finished_on(&harness, "next.example").await;
+    harness.clock().advance(TimeDelta::seconds(60));
+    waits(&harness, &agent).await;
+    assert_eq!(rows(&harness, LEFT).await, ["leaving false"]);
+    finished_on(&harness, DOMAIN).await;
     harness.clock().advance(TimeDelta::seconds(59));
     waits(&harness, &agent).await;
     harness.clock().advance(TimeDelta::seconds(1));
     removed(&harness, &agent).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_does_not_replace_a_container_made_while_its_return_was_queued() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    let opened = [port("127.0.0.1", 8081, "80/tcp")];
+    let mut web = service("web", 'a', 1, &opened);
+    web["record"]["has_previous"] = json!(true);
+    serves(&agent, vec![web.clone()]);
+    remembers(&agent, web, json!([]));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let drain = harness.registry().services().get::<Drain>();
+    let drain = drain.expect("the tasks module provides the drain");
+    drain.quiesce(Id::generate()).await.expect("a quiet panel");
+    let picked = json!({ "id": id_of(&harness, "container", WEB).await });
+    data(&harness, REVERT, picked).await;
+
+    serves(&agent, vec![service("web", 'd', 1, &opened)]);
+    polled(&harness).await;
+    drain.resume().expect("the queue goes on");
+    ended(&harness, REVERT, "failed").await;
+    assert_eq!(reason(&harness).await["key"], json!(PORTS_CHANGED));
+    assert!(agent.asked(OP_REVERT).is_empty());
     harness.finish().await;
 }
 
