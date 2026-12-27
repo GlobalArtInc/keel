@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use keel_containers_engine::Error as EngineError;
 use keel_containers_rules::gate::Denied;
 use keel_containers_rules::kind::Reason;
+use keel_containers_rules::names::FileName;
 use keel_containers_rules::refusal::Refusal;
 use serde::Serialize;
 
@@ -34,6 +35,15 @@ impl Refused {
     pub(crate) fn with(mut self, name: &str, value: impl ToString) -> Self {
         self.failure.add(name, &value.to_string());
         self
+    }
+
+    pub(crate) fn of_secret_file(name: &FileName) -> Self {
+        Self::new("containers.denied.file_secret").with("file", name)
+    }
+
+    pub(crate) fn of_missing_file(name: &FileName, field: &str) -> Self {
+        let refusal = Refusal::new("containers.refusal.file_missing", field);
+        vec![refusal.with("file", name)].into()
     }
 
     fn by_engine(message: &str) -> Self {
@@ -192,7 +202,7 @@ impl From<Error> for Refused {
             Error::NoRoom { .. } => "containers.failed.no_room",
             Error::Open { .. } => "containers.failed.open_folder",
             Error::Missing { .. } => "containers.failed.missing",
-            Error::FileMissing { .. } | Error::FileChanged { .. } => {
+            Error::FileMissing { .. } | Error::FileChanged { .. } | Error::FileNotText { .. } => {
                 "containers.failed.settings_file"
             }
             Error::Overlap { .. } | Error::NoRangeLeft { .. } | Error::BadRemap(_) => {

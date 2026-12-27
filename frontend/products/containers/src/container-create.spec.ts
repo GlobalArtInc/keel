@@ -8,9 +8,15 @@ import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@global
 import { Observable, Subject } from 'rxjs';
 import {
   CONTAINER_CREATE,
+  FILES_MAX,
+  FILE_BYTES_MAX,
+  FILE_LARGE_ERROR,
+  FILE_NAME_ERROR,
+  FILE_TOTAL_ERROR,
   NAME_ERROR,
   NETWORK_OPTIONS,
   ROWS_MAX,
+  TARGET_ERROR,
   TOO_MANY_ERROR,
   VOLUME_LIST,
 } from './container-create/create';
@@ -112,6 +118,17 @@ async function render(answers: Record<string, Envelope | Envelope[]> = {}) {
   };
 }
 
+async function leavePath(
+  fixture: ComponentFixture<ContainersCreateComponent>,
+  row: HTMLElement,
+  at: number,
+  path: string,
+): Promise<void> {
+  fixture.componentInstance.files()[at].target.setValue(path);
+  row.querySelector('.held input')?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  await settle(fixture);
+}
+
 async function paste(
   fixture: ComponentFixture<unknown>,
   target: Element | null | undefined,
@@ -157,6 +174,7 @@ describe('the screen of a new container', () => {
       ],
       secrets: [],
       volumes: [],
+      files: [],
       restart: 'always',
     });
   });
@@ -462,5 +480,118 @@ describe('the screen of a new container', () => {
     await click('.create');
     expect(leave).toHaveBeenCalledTimes(1);
     expect(screen.unsaved()).toBe(false);
+  });
+
+  it('sends an open and a secret file and takes a name from the path only when none is typed', async () => {
+    const { fixture, screen, click, named, rows, sent } = await render();
+    await named();
+    await click('.add-file');
+    expect(rows('files')[0].contains(document.activeElement)).toBe(true);
+    await click('.add-file');
+    const [open, secret] = screen.files();
+    await leavePath(fixture, rows('files')[0], 0, '/etc/app/my file');
+    expect(open.name.value).toBe('');
+    await leavePath(fixture, rows('files')[0], 0, '/etc/app/app.conf');
+    expect(open.name.value).toBe('app.conf');
+    open.content.setValue('listen = 8080\n');
+    secret.name.setValue('key');
+    secret.secret.setValue(true);
+    secret.content.setValue('hush');
+    await leavePath(fixture, rows('files')[1], 1, '/etc/app/signing.key');
+    await click('.create');
+    expect(sent()[0].params).toMatchObject({
+      files: [
+        {
+          name: 'app.conf',
+          target: '/etc/app/app.conf',
+          secret: false,
+          content: 'listen = 8080\n',
+        },
+        { name: 'key', target: '/etc/app/signing.key', secret: true, content: 'hush' },
+      ],
+    });
+  });
+
+  it('puts the refusal of a file at its field past a row that was not sent', async () => {
+    const { screen, click, named, rows } = await render({
+      [CONTAINER_CREATE]: failed({
+        code: 'validation',
+        key: TARGET_ERROR,
+        fields: [{ path: 'files[1].target' }],
+      }),
+    });
+    await named();
+    for (let at = 0; at < 3; at++) {
+      await click('.add-file');
+    }
+    const [first, , last] = screen.files();
+    first.name.setValue('a');
+    first.target.setValue('/a');
+    last.name.setValue('b');
+    last.target.setValue('/a');
+    await click('.create');
+    expect(screen.errorOf(last.target)).toBe(TARGET_ERROR);
+    expect(screen.errorOf(first.target)).toBeNull();
+    expect(rows('files')[2].contains(document.activeElement)).toBe(true);
+  });
+
+  it('does not send a file without a name, a path or over 256 KiB of UTF-8', async () => {
+    const { screen, click, named, sent } = await render();
+    await named();
+    await click('.add-file');
+    const [row] = screen.files();
+    row.content.setValue('ü'.repeat(FILE_BYTES_MAX / 2 + 1));
+    await click('.create');
+    expect(sent()).toHaveLength(0);
+    expect(screen.errorOf(row.name)).toBe(FILE_NAME_ERROR);
+    expect(screen.errorOf(row.target)).toBe(TARGET_ERROR);
+    expect(screen.errorOf(row.content)).toBe(FILE_LARGE_ERROR);
+
+    row.name.setValue('big');
+    row.target.setValue('/big');
+    row.content.setValue('ü'.repeat(FILE_BYTES_MAX / 2));
+    await click('.create');
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('holds all files and variables together to what can be sent at once', async () => {
+    const { screen, click, named, sent } = await render();
+    await named();
+    for (let at = 0; at < 4; at++) {
+      await click('.add-file');
+      const row = screen.files()[at];
+      row.name.setValue(`part-${at}`);
+      row.target.setValue(`/part-${at}`);
+      row.content.setValue('a'.repeat(200 * 1024));
+    }
+    await click('.create');
+    expect(sent()).toHaveLength(0);
+    expect(screen.errorOf('files')).toBe(FILE_TOTAL_ERROR);
+
+    await click('[data-field="files"] .remove');
+    await click('.create');
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('stops adding files at the limit', async () => {
+    const { fixture, element, screen } = await render();
+    for (let at = 0; at <= FILES_MAX; at++) {
+      screen.addFile();
+    }
+    await settle(fixture);
+    expect(screen.files()).toHaveLength(FILES_MAX);
+    expect(element.querySelector<HTMLButtonElement>('.add-file')?.disabled).toBe(true);
+  }, 30_000);
+
+  it('erases the content of the files on leaving', async () => {
+    const { screen, click, confirm, leave } = await render();
+    await click('.add-file');
+    const [row] = screen.files();
+    row.content.setValue('hush');
+    await click('.cancel');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(row.content.value).toBe('');
+    expect(screen.files()).toEqual([]);
   });
 });

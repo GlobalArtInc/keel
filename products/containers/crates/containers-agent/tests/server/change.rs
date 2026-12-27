@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc::channel;
 use std::time::SystemTime;
 
@@ -68,6 +69,16 @@ pub(super) fn port(number: u16) -> Value {
 
 fn file(content: &str) -> Value {
     json!({ "name": "app.conf", "target": "/etc/app.conf", "content": content })
+}
+
+fn key_file(content: Option<&str>) -> Value {
+    json!({ "name": "key.pem", "target": "/etc/key.pem", "content": content, "secret": true })
+}
+
+fn read(server: &Server, id: &ContainerId, name: &str) -> Result<String, Refused> {
+    let read = server.file_read(&asked(json!({ "id": id, "name": name })))?;
+    assert_eq!(read.size, read.content.as_str().len() as u64);
+    Ok(read.content.as_str().to_owned())
 }
 
 pub(super) fn change(
@@ -157,6 +168,125 @@ fn new_files_take_the_place_of_the_whole_list_and_are_told_to_nobody() {
     server.recover(SystemTime::now()).unwrap();
     let kept = room.kept();
     assert!(kept.contains("second of them") && kept.contains(TOKEN));
+}
+
+#[test]
+fn a_file_without_new_content_stays_as_the_container_has_it_and_only_an_open_one_is_read() {
+    let room = shop();
+    let server = room.server();
+    let first = standing(&server);
+    let before = shape(&room, first.as_str());
+    let beside = json!({
+        "op": op(2), "owner": { "container": 1 }, "name": "key.pem", "content": TOKEN,
+        "secret": true,
+    });
+    assert_eq!(key(server.file_put(&asked(beside))), "yes");
+
+    let what = json!({ "files": [file("second of them"), key_file(None)] });
+    let second = new_id(change(&server, 3, &first, what).unwrap());
+    let kept = format!("/etc/key.pem {KEY}");
+    let after = shape(&room, second.as_str()).files;
+    assert_eq!(after, ["/etc/app.conf second of them", kept.as_str()]);
+    assert_eq!(
+        read(&server, &second, "app.conf").unwrap(),
+        "second of them"
+    );
+    let refused = read(&server, &second, "key.pem").unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.file_secret");
+    assert_eq!(refused.params()["file"], "key.pem");
+    let refused = read(&server, &second, "other.conf").unwrap_err();
+    let refusal = &refused.refusals()[0];
+    assert_eq!(refusal.key, "containers.refusal.file_missing");
+    assert_eq!(refusal.field, "name");
+
+    let revert = json!({ "op": op(4), "id": second });
+    let begun = server.update_revert(&asked(revert));
+    let back = new_id(finish(&server, &op(4), begun).unwrap());
+    assert_eq!(shape(&room, back.as_str()), before);
+    assert_eq!(read(&server, &back, "app.conf").unwrap(), "first of them");
+
+    let mut hidden = file("");
+    hidden["content"] = Value::Null;
+    hidden["secret"] = json!(true);
+    let what = json!({ "files": [hidden, key_file(None)] });
+    let third = new_id(change(&server, 5, &back, what).unwrap());
+    assert_eq!(shape(&room, third.as_str()).files, before.files);
+    assert_eq!(key(read(&server, &third, "app.conf")), "denied.file_secret");
+    {
+        let mut world = room.fake.world();
+        let inspect = world.containers.get_mut(third.as_str()).unwrap();
+        inspect["HostConfig"]["Privileged"] = json!(true);
+    }
+    assert_eq!(key(read(&server, &third, "app.conf")), "denied.violator");
+}
+
+#[test]
+fn a_file_that_cannot_stay_as_it_was_is_refused_before_anything_stops() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    room.fake.calls();
+    let mut unknown = file("");
+    unknown["name"] = json!("other.conf");
+    unknown["content"] = Value::Null;
+    let what = json!({ "files": [key_file(Some("unwanted")), unknown] });
+    let refused = change(&server, 2, &old, what).unwrap_err();
+    let refusal = &refused.refusals()[0];
+    assert_eq!(refusal.key, "containers.refusal.file_missing");
+    assert_eq!(refusal.field, "files[1].name");
+    assert_eq!(refusal.params["file"], "other.conf");
+
+    for (number, content) in [(3, None), (4, Some("unwanted"))] {
+        let mut open = key_file(content);
+        open["secret"] = json!(false);
+        let refused = change(&server, number, &old, json!({ "files": [open] })).unwrap_err();
+        assert_eq!(refused.key(), "containers.denied.file_secret");
+        assert_eq!(refused.params()["file"], "key.pem");
+    }
+
+    let shelf = fs::read_dir(room.state().join("files/1")).unwrap();
+    let mut paths = shelf.map(|file| file.unwrap().path());
+    let place = paths
+        .find(|path| fs::read(path).unwrap() == KEY.as_bytes())
+        .unwrap();
+    let what = || json!({ "files": [file("unwanted"), key_file(None)] });
+    fs::remove_file(&place).unwrap();
+    let lost = change(&server, 5, &old, what());
+    assert_eq!(key(lost), "failed.settings_file");
+    fs::write(&place, "changed by hand").unwrap();
+    fs::set_permissions(&place, Permissions::from_mode(0o444)).unwrap();
+    let changed = change(&server, 6, &old, what());
+    assert_eq!(key(changed), "failed.settings_file");
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
+    assert!(!room.kept().contains("unwanted"));
+}
+
+#[test]
+fn a_file_mounted_as_a_secret_is_not_given_out_even_when_its_record_calls_it_open() {
+    let room = shop();
+    let server = room.server();
+    let files = json!([
+        { "name": "app.conf", "content": "first of them" },
+        { "name": "key.pem", "content": KEY },
+    ]);
+    let request = json!({ "op": op(1), "spec": with_files(), "files": files, "start": true });
+    let old = server.create(&asked(request)).unwrap().id.unwrap();
+    let detail = server.get(&asked(json!({ "id": old }))).unwrap();
+    let mut kept = detail.files.iter();
+    assert!(kept.any(|file| file.name == "key.pem" && !file.secret));
+    room.fake.calls();
+
+    let refused = read(&server, &old, "key.pem").unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.file_secret");
+    for (number, content) in [(2, None), (3, Some("unwanted"))] {
+        let mut open = key_file(content);
+        open["secret"] = json!(false);
+        let refused = change(&server, number, &old, json!({ "files": [open] }));
+        assert_eq!(key(refused), "denied.file_secret");
+    }
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
 }
 
 #[test]

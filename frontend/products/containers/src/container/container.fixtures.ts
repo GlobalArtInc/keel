@@ -1,6 +1,6 @@
 import type { ConfirmPreview, LogLine } from '@globalart/keel/meta';
 import en from '../../../../../products/containers/crates/containers-core/i18n/en.json';
-import type { ContainerPage, PortRow, PublicationRow } from './container';
+import type { ContainerPage, FileRow, PortRow, PublicationRow } from './container';
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -25,6 +25,7 @@ export const HEALTHY: ContainerPage = {
   canUpdate: true,
   canRevert: false,
   canChangePorts: false,
+  canChangeFiles: false,
   image: {
     name: 'registry.example.com/shop/api',
     tag: '2.14.0',
@@ -163,6 +164,35 @@ export const EXPOSED: ContainerPage = {
     { address: '127.0.0.1', serverPort: 8080, containerPort: '8080/tcp', reach: 'server' },
     { address: '203.0.113.10', serverPort: 9090, containerPort: '9090/tcp', reach: 'internet' },
   ],
+};
+
+export const FILED: ContainerPage = { ...HEALTHY, project: null, canChangeFiles: true };
+
+export const OPEN_FILE_ROW: FileRow = {
+  id: 'ct_1/4f1c09e2b7a5/app.conf',
+  container: 'ct_1',
+  name: 'app.conf',
+  target: '/etc/shop/app.conf',
+  size: 1843,
+  secret: false,
+  canChange: true,
+};
+
+export const SECRET_FILE_ROW: FileRow = {
+  ...OPEN_FILE_ROW,
+  id: 'ct_1/4f1c09e2b7a5/signing.key',
+  name: 'signing.key',
+  target: '/etc/shop/keys/signing.key',
+  size: 1704,
+  secret: true,
+};
+
+export const LONG_FILE_ROW: FileRow = {
+  ...OPEN_FILE_ROW,
+  id: 'ct_1/4f1c09e2b7a5/locales',
+  name: 'locales',
+  target: '/usr/local/share/shop-api/configuration/storefront/locales.production.override.json',
+  size: 48_210,
 };
 
 export const LOCAL_PORT_ROW: PortRow = {

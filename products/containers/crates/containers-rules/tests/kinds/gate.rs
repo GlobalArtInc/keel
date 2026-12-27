@@ -103,6 +103,7 @@ fn every_cell_of_the_table() {
             [N, N, N],
             [N, N, N],
         ),
+        (Op::FileRead, [Y, N, N], [Y, N, N]),
         (Op::UpdateState, [Y, N, N], [Y, N, N]),
         (Op::OpState, [Y, N, N], [Y, N, N]),
         (Op::Remove { stopped: true }, [Y, Y, N], [Y, Y, N]),

@@ -89,8 +89,9 @@ export const CONTROLS: readonly Control[] = [
 
 export function mapControl(field: FieldSchema): ControlMapping {
   const preset = field.keel.check ?? null;
-  const masked = field.ui.control === 'textarea' ? 'textarea' : 'password';
-  const control = field.keel.secret ? masked : (field.ui.control ?? inferControl(field));
+  const asked = field.ui.control;
+  const masked = asked === 'textarea' || asked === 'code' ? asked : 'password';
+  const control = field.keel.secret ? masked : (asked ?? inferControl(field));
   switch (control) {
     case 'input':
       return { component: 'phx-input', type: inputType(field.schema), preset };

@@ -70,6 +70,7 @@ struct Shown {
     can_update: bool,
     can_revert: bool,
     can_change_ports: bool,
+    can_change_files: bool,
     image: ImageView,
     cpu: Option<f64>,
     cpu_limit: Option<f64>,
@@ -234,6 +235,7 @@ impl Shown {
             server.name.clone()
         };
         let (name, tag) = parts(&row.image);
+        let may_change = server.local && is_changeable(row, &may);
         Self {
             id: row.id.clone(),
             engine_id: row.engine_id.clone(),
@@ -253,7 +255,8 @@ impl Shown {
             can_remove: may.remove,
             can_update: may.update,
             can_revert: may.revert,
-            can_change_ports: server.local && is_changeable(row, &may),
+            can_change_ports: may_change,
+            can_change_files: may_change,
             image: ImageView {
                 name,
                 tag,

@@ -49,12 +49,12 @@ const TITLE_EDIT: &str = "containers.container.port.action.edit";
 const TITLE_OPEN: &str = "containers.container.port.action.open";
 const NOTE_REMADE: &str = "containers.container.port.note.remade";
 const NOTE_OPEN: &str = "containers.container.port.note.open";
-const SCOPE_CONTAINER: &str = "container";
+pub(crate) const SCOPE_CONTAINER: &str = "container";
 const FIELD_ID: &str = "id";
 const FIELD_PORT: &str = "port";
 const FIELD_ADDRESS: &str = "address";
 const PAGE: &str = "main";
-const ID_MAX: usize = 128;
+pub(crate) const ID_MAX: usize = 128;
 const ADDRESS_MAX: usize = 45;
 const PATIENCE: Duration = Duration::from_secs(4);
 const THIS_SERVER: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -190,9 +190,13 @@ struct Held {
 
 struct Ports;
 
-pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Recorded> {
+pub(crate) async fn detail<P>(call: &Call<P>, row: &container::Model) -> Result<ContainerDetail> {
     let engine_id = row.engine_id.as_deref().ok_or_else(|| changed(row))?;
-    let detail: ContainerDetail = told(call, row, ops::GET, json!({ "id": engine_id })).await?;
+    told(call, row, ops::GET, json!({ "id": engine_id })).await
+}
+
+pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Recorded> {
+    let detail = detail(call, row).await?;
     Ok(Recorded {
         engine_id: detail.view.id,
         ports: detail.spec.ok_or_else(|| changed(row))?.ports,
@@ -205,38 +209,45 @@ async fn addresses_of<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<I
     Ok(found.addresses)
 }
 
-async fn told<P, R: DeserializeOwned>(
+pub(crate) async fn heard<P, R: DeserializeOwned>(
     call: &Call<P>,
     row: &container::Model,
     op: &str,
     args: Value,
-) -> Result<R> {
+) -> Result<Result<R>> {
     if !server_of(call, row).await?.local {
         return Err(KeelError::unavailable(NO_ANSWER));
     }
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    match timeout(PATIENCE, read::ask::<R>(&host, op, args)).await {
-        Ok(Ok(answer)) => Ok(answer),
-        Ok(Err(error)) => {
-            let Fault { key, params, .. } = read::fault(&error);
-            tracing::warn!(
-                container = row.name,
-                op,
-                key,
-                "the ports of a container were not read"
-            );
-            Err(with_params(KeelError::unavailable(key), params))
-        }
-        Err(_) => Err(KeelError::unavailable(NO_ANSWER)),
-    }
+    timeout(PATIENCE, read::ask(&host, op, args))
+        .await
+        .map_err(|_| KeelError::unavailable(NO_ANSWER))
+}
+
+pub(crate) async fn told<P, R: DeserializeOwned>(
+    call: &Call<P>,
+    row: &container::Model,
+    op: &str,
+    args: Value,
+) -> Result<R> {
+    heard(call, row, op, args).await?.map_err(|error| {
+        let Fault { key, params, .. } = read::fault(&error);
+        tracing::warn!(
+            container = row.name,
+            op,
+            key,
+            "the settings of a container were not read"
+        );
+        with_params(KeelError::unavailable(key), params)
+    })
 }
 
 pub(crate) fn changed(row: &container::Model) -> KeelError {
     changed_meanwhile(&row.name)
 }
 
-fn changed_meanwhile(name: &str) -> KeelError {
+pub(crate) fn changed_meanwhile(name: &str) -> KeelError {
     KeelError::conflict(CHANGED).param("name", name)
 }
 
@@ -250,11 +261,21 @@ pub(crate) fn is_changeable(row: &container::Model, may: &Offers) -> bool {
     may.update && row.project.is_none()
 }
 
-async fn changeable<P>(call: &Call<P>, id: &str) -> Result<container::Model> {
-    let row = offered(stored(call.db(), id).await?, |may| may.update)?;
+pub(crate) fn alone(row: container::Model, in_stack: &str) -> Result<container::Model> {
     if row.project.is_some() {
-        return Err(KeelError::conflict(ERROR_IN_STACK).param("name", row.name));
+        Err(KeelError::conflict(in_stack).param("name", row.name))
+    } else {
+        Ok(row)
     }
+}
+
+pub(crate) async fn changeable<P>(
+    call: &Call<P>,
+    id: &str,
+    in_stack: &str,
+) -> Result<container::Model> {
+    let row = offered(stored(call.db(), id).await?, |may| may.update)?;
+    let row = alone(row, in_stack)?;
     if Busy::now(call).await?.holds_container(&row) {
         return Err(KeelError::conflict(IN_PROGRESS));
     }
@@ -332,48 +353,58 @@ fn one_of(asked: &str, addresses: &[IpAddr]) -> Result<IpAddr> {
         .ok_or_else(|| KeelError::validation(ERROR_ADDRESS).field(FIELD_ADDRESS))
 }
 
-fn asked_container(call: &Call<Value>) -> Result<&str> {
+pub(crate) fn asked_container(call: &Call<Value>) -> Result<&str> {
     let id = call.params().get(FIELD_ID).and_then(Value::as_str);
     id.ok_or_else(|| KeelError::validation("keel.error.validation").field(FIELD_ID))
 }
 
 pub(crate) async fn look_at_the_container(call: Call<Value>) -> Result<Before> {
-    let row = changeable(&call, asked_container(&call)?).await?;
+    let row = changeable(&call, asked_container(&call)?, ERROR_IN_STACK).await?;
     let recorded = read(&call, &row).await?;
     Ok(Before::Enrich(json!({ "recorded": recorded })))
 }
 
 pub(crate) async fn look_at_the_port(call: Call<Value>) -> Result<Before> {
     let (container, _) = parted(asked_container(&call)?)?;
-    let row = changeable(&call, container).await?;
+    let row = changeable(&call, container, ERROR_IN_STACK).await?;
     let recorded = read(&call, &row).await?;
     Ok(Before::Enrich(json!({ "recorded": recorded })))
 }
 
 pub(crate) async fn look_at_the_addresses(call: Call<Value>) -> Result<Before> {
     let (container, _) = parted(asked_container(&call)?)?;
-    let row = changeable(&call, container).await?;
+    let row = changeable(&call, container, ERROR_IN_STACK).await?;
     let (recorded, addresses) = tokio::try_join!(read(&call, &row), addresses_of(&call, &row))?;
     Ok(Before::Enrich(
         json!({ "recorded": recorded, "addresses": addresses }),
     ))
 }
 
-async fn held<P>(call: &Call<P>, id: &str, recorded: Option<&Recorded>) -> Result<Held> {
-    let recorded = recorded.ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
+pub(crate) async fn locked<P>(
+    call: &Call<P>,
+    id: &str,
+    engine_id: &str,
+    in_stack: &str,
+) -> Result<(container::Model, Server)> {
     let tx = call.tx()?;
     let server = stored(tx, id).await?.server_id;
     if !call.require::<dyn Servers>()?.lock(tx, &server).await? {
         return Err(KeelError::not_found(ERROR_SERVER));
     }
-    let row = changeable(call, id).await?;
+    let row = changeable(call, id, in_stack).await?;
     let server = server_of(call, &row).await?;
     if !server.local {
         return Err(KeelError::unavailable(NO_ANSWER));
     }
-    if row.engine_id.as_ref() != Some(&recorded.engine_id) {
+    if row.engine_id.as_deref() != Some(engine_id) {
         return Err(changed(&row));
     }
+    Ok((row, server))
+}
+
+async fn held<P>(call: &Call<P>, id: &str, recorded: Option<&Recorded>) -> Result<Held> {
+    let recorded = recorded.ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
+    let (row, server) = locked(call, id, &recorded.engine_id, ERROR_IN_STACK).await?;
     Ok(Held {
         row,
         server,
@@ -465,23 +496,27 @@ impl ListSource for Ports {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, _: &ListSpec) -> Result<Page<Listed>> {
-        let query = call.params();
-        if let Some(filter) = query.filters.first() {
-            return Err(KeelError::validation("keel.error.list.not_filterable")
-                .field("filters[0].key")
-                .param("field", filter.key.as_str()));
-        }
-        let id = query.scope.get(SCOPE_CONTAINER).and_then(Value::as_str);
-        let row = stored(call.db(), id.unwrap_or_default()).await?;
-        let listed = listed(call, &row).await?;
-        let total = listed.len() as u64;
-        let size = query.page_size as usize;
-        let start = (query.page as usize - 1).saturating_mul(size);
-        Ok(Page::new(
-            listed.into_iter().skip(start).take(size).collect(),
-            total,
-        ))
+        let row = scoped(call).await?;
+        Ok(one_page(call.params(), listed(call, &row).await?))
     }
+}
+
+pub(crate) async fn scoped(call: &Call<ListQuery>) -> Result<container::Model> {
+    let query = call.params();
+    if let Some(filter) = query.filters.first() {
+        return Err(KeelError::validation("keel.error.list.not_filterable")
+            .field("filters[0].key")
+            .param("field", filter.key.as_str()));
+    }
+    let id = query.scope.get(SCOPE_CONTAINER).and_then(Value::as_str);
+    stored(call.db(), id.unwrap_or_default()).await
+}
+
+pub(crate) fn one_page<T>(query: &ListQuery, rows: Vec<T>) -> Page<T> {
+    let total = rows.len() as u64;
+    let size = query.page_size as usize;
+    let start = (query.page as usize - 1).saturating_mul(size);
+    Page::new(rows.into_iter().skip(start).take(size).collect(), total)
 }
 
 async fn listed<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<Listed>> {

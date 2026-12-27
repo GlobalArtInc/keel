@@ -236,6 +236,20 @@ impl<'a> Files<'a> {
         files.iter().map(|file| self.verified(&key, file)).collect()
     }
 
+    pub(crate) fn content(&self, file: &HeldFile) -> Result<Content, Error> {
+        self.read(&self.store.key()?, file)
+    }
+
+    pub(crate) fn text(&self, file: &HeldFile) -> Result<FileText, Error> {
+        let Content(bytes) = self.content(file)?;
+        String::from_utf8(bytes)
+            .map(FileText)
+            .map_err(|_| Error::FileNotText {
+                owner: file.owner.clone(),
+                name: file.name.clone(),
+            })
+    }
+
     pub(crate) fn clean(&self, guard: &Guard<'_>) -> Result<usize, Error> {
         guard.holds(self.store)?;
         let Some(kept) = self.kept()? else {
@@ -299,7 +313,7 @@ impl<'a> Files<'a> {
         }
     }
 
-    fn verified(&self, key: &Key, file: &HeldFile) -> Result<StoredFile, Error> {
+    fn read(&self, key: &Key, file: &HeldFile) -> Result<Content, Error> {
         let missing = || Error::FileMissing {
             owner: file.owner.clone(),
             name: file.name.clone(),
@@ -314,6 +328,11 @@ impl<'a> Files<'a> {
                 name: file.name.clone(),
             });
         }
+        Ok(Content(bytes))
+    }
+
+    fn verified(&self, key: &Key, file: &HeldFile) -> Result<StoredFile, Error> {
+        self.read(key, file)?;
         StoredFile::new(
             file.name.clone(),
             &file.owner.directory(),

@@ -6,12 +6,15 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
+use keel_containers_agent::FILES_PER_OWNER;
 use keel_containers_rules::names::{
-    AdoptedName, ContainerPath, ImageRef, Name, TEXT_LIMIT, Text, VariableName,
+    AdoptedName, ContainerPath, FileName, ImageRef, Name, TEXT_LIMIT, Text, VariableName,
 };
 use keel_containers_rules::policy::RESERVED_NETWORKS;
 use keel_containers_rules::ports::{Port, Protocol, is_closed};
-use keel_containers_rules::spec::{Image, Network, Restart, Spec, Variable, VolumeMount};
+use keel_containers_rules::spec::{
+    FileMount, Image, Network, Restart, Spec, Variable, VolumeMount,
+};
 use keel_containers_servers::api::Servers;
 
 use crate::actions::{
@@ -21,6 +24,7 @@ use crate::actions::{
 use crate::api::Publications;
 use crate::busy::{Busy, IN_PROGRESS, of_network, of_new, of_volume};
 use crate::entity::{container, network, operation as orders, volume};
+use crate::files::{ERROR_NAME as ERROR_FILE_NAME, ERROR_TOTAL, is_small, sealable, too_large};
 use crate::network::OPTIONS as NETWORKS;
 use crate::operation::{self, Accepted, Order, State};
 use crate::ops;
@@ -31,20 +35,21 @@ const ERROR_TAKEN: &str = "containers.container.error.taken";
 const ERROR_VARIABLE: &str = "containers.container.error.variable";
 const ERROR_VALUE: &str = "containers.container.error.value";
 const ERROR_REPEATED: &str = "containers.container.error.repeated";
-const ERROR_TARGET: &str = "containers.container.error.target";
+pub(crate) const ERROR_TARGET: &str = "containers.container.error.target";
 const ERROR_PORT_INSIDE: &str = "containers.container.error.port_inside";
 const ERROR_NETWORK_FOREIGN: &str = "containers.container.error.network_foreign";
 const ERROR_NAME_RESERVED: &str = "containers.container.error.name_reserved";
 const ERROR_TOO_MANY: &str = "containers.container.error.too_many";
 const NAME_TAKEN: &str = "containers.refusal.name_taken";
 pub(crate) const PORT_CLOSED: &str = "containers.refusal.port_closed";
-const TARGET_TWICE: &str = "containers.refusal.target_twice";
+pub(crate) const TARGET_TWICE: &str = "containers.refusal.target_twice";
 const SECRETS: &str = "secrets";
+const FILES: &str = "files";
 pub(crate) const SERVER_PORT: &str = "serverPort";
 pub(crate) const SERVER_PORT_MIN: u16 = 1024;
 pub(crate) const PORT_MAX: u16 = 65_535;
 const NUMBER_MAX: usize = 256;
-const PATH_MAX: usize = 1024;
+pub(crate) const PATH_MAX: usize = 1024;
 const VARIABLE_MAX: usize = 128;
 const ABOVE_CLOSED: u16 = 8000;
 const MIB: u64 = 1 << 20;
@@ -110,6 +115,21 @@ struct NewMount {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersNewFile")]
+struct NewFile {
+    #[schemars(length(min = 1, max = NAME_MAX))]
+    name: String,
+    #[schemars(length(min = 1, max = PATH_MAX))]
+    target: String,
+    #[serde(default)]
+    secret: bool,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "secret": true })))]
+    content: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(
     crate = "keel::sdk::serde",
     rename_all = "camelCase",
@@ -144,6 +164,9 @@ struct NewContainer {
     #[schemars(length(max = NUMBER_MAX), extend("x-ui" = json!({ "control": "list", "help": "containers.container.hint.volumes" })))]
     volumes: Vec<NewMount>,
     #[serde(default)]
+    #[schemars(length(max = FILES_PER_OWNER), extend("x-ui" = json!({ "control": "list" })))]
+    files: Vec<NewFile>,
+    #[serde(default)]
     #[schemars(range(min = MEMORY_MIN, max = MEMORY_MAX), extend("x-ui" = json!({ "help": "containers.container.hint.memory" })))]
     memory: Option<u64>,
     #[serde(default)]
@@ -169,6 +192,21 @@ pub(crate) struct Creation {
     pub(crate) spec: Spec,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Values {
+    pub(crate) variables: Vec<Variable>,
+    pub(crate) files: Vec<GivenFile>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct GivenFile {
+    name: FileName,
+    content: String,
+    secret: bool,
+}
+
 pub(crate) fn create() -> FunctionDef {
     function::<NewContainer, Accepted>(CREATE)
         .kind(Kind::Form)
@@ -179,14 +217,19 @@ pub(crate) fn create() -> FunctionDef {
             .page("container", ["image", "name"])
             .page("access", ["network", "port", SERVER_PORT])
             .page("settings", ["variables", "secrets"])
-            .page("files", ["volumes"])
+            .page(FILES, ["volumes", FILES])
             .page("limits", ["memory", "cpu", "restart"])
             .field(SERVER_PORT)
             .show_if("port"))
         .audit_result()
         .handler(|call: Call<NewContainer>| async move {
             let mut spec = described(call.params())?;
-            let values = values(call.params())?;
+            let values = Values {
+                variables: values(call.params())?,
+                files: attached(&call.params().files, &mut spec)?,
+            };
+            let too_long = KeelError::validation(ERROR_TOTAL).field(FILES);
+            let values = sealable(&values, too_long)?;
             let server = local(&call).await?;
             let tx = call.tx()?;
             if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
@@ -210,9 +253,7 @@ pub(crate) fn create() -> FunctionDef {
             let chosen = call.params().network.as_deref();
             let (joined, network) = joined(tx, &server.id, &busy, chosen, &spec.name).await?;
             spec.networks = vec![Network::joined_by(&spec.name, joined)];
-            let sealed = call
-                .require::<dyn SecretCipher>()?
-                .seal(&serde_json::to_vec(&values)?)?;
+            let sealed = call.require::<dyn SecretCipher>()?.seal(&values)?;
             let creation = Creation {
                 pull: Id::generate().to_string(),
                 volumes,
@@ -465,6 +506,48 @@ fn mounts(asked: &[NewMount]) -> Result<Vec<VolumeMount>> {
         });
     }
     Ok(mounts)
+}
+
+fn attached(asked: &[NewFile], spec: &mut Spec) -> Result<Vec<GivenFile>> {
+    let mut names = BTreeSet::new();
+    let mut targets: BTreeSet<ContainerPath> =
+        spec.volumes.iter().map(|one| one.target.clone()).collect();
+    let mut given = Vec::new();
+    for (place, one) in asked.iter().enumerate() {
+        let field = |part: &str| format!("{FILES}[{place}].{part}");
+        let name = FileName::new(one.name.trim())
+            .map_err(|_| KeelError::validation(ERROR_FILE_NAME).field(field("name")))?;
+        let target = ContainerPath::new(one.target.trim())
+            .map_err(|_| KeelError::validation(ERROR_TARGET).field(field("target")))?;
+        if !is_small(&one.content) {
+            return Err(too_large(field("content")));
+        }
+        if !names.insert(name.clone()) {
+            return Err(KeelError::validation(ERROR_REPEATED)
+                .field(field("name"))
+                .param("name", name.as_str()));
+        }
+        if !targets.insert(target.clone()) {
+            return Err(KeelError::validation(TARGET_TWICE)
+                .field(field("target"))
+                .param("target", target.as_str()));
+        }
+        let mount = FileMount {
+            name: name.clone(),
+            target,
+        };
+        if one.secret {
+            spec.secrets.push(mount);
+        } else {
+            spec.files.push(mount);
+        }
+        given.push(GivenFile {
+            name,
+            content: one.content.clone(),
+            secret: one.secret,
+        });
+    }
+    Ok(given)
 }
 
 fn values(asked: &NewContainer) -> Result<Vec<Variable>> {

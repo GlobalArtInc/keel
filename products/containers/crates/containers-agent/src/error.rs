@@ -95,6 +95,8 @@ pub enum Error {
     FileMissing { owner: Owner, name: FileName },
     #[error("the settings file {name} of the {owner} is not the recorded one")]
     FileChanged { owner: Owner, name: FileName },
+    #[error("the settings file {name} of the {owner} is not text")]
+    FileNotText { owner: Owner, name: FileName },
     #[error("{} is not understood at line {line}", path.display())]
     Accounts { path: PathBuf, line: usize },
     #[error("the user numbers of containers {from}-{to} overlap {with}")]

@@ -5,6 +5,7 @@ mod component;
 mod container;
 mod create;
 mod entity;
+mod files;
 mod image;
 mod jobs;
 mod known;
@@ -58,7 +59,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     for action in actions::all() {
         r.function(action);
     }
-    for function in ports::all() {
+    for function in ports::all().into_iter().chain(files::all()) {
         r.function(function);
     }
     let kept = Arc::new(Kept::default());
@@ -97,6 +98,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .before(ports::OPEN, ports::look_at_the_addresses)
         .before(ports::CLOSE, ports::look_at_the_port)
         .before(ports::REMOVE, ports::look_at_the_port)
+        .before(files::ADD, files::look_at_the_container)
+        .before(files::EDIT, files::look_at_the_content)
+        .before(files::REMOVE, files::look_at_the_file)
         .before(change::CREATE, change::probe_create)
         .before(change::UPDATE, change::probe_update)
         .before(change::CHECK, change::probe_check)
