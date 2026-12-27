@@ -365,7 +365,7 @@ pub static SECTIONS: &[Section] = &[
         kinds: &["gateway_class"],
         columns: &[
             column("controller", "Controller", Shape::Text),
-            standing("accepted", "Accepted", Standing::Settled),
+            beside(standing("accepted", "Accepted", Standing::Settled)),
         ],
         own: None,
     },
@@ -566,7 +566,7 @@ pub static SECTIONS: &[Section] = &[
             "image_policy",
             "image_update_automation",
         ],
-        columns: &[SYNCED, MESSAGE],
+        columns: &[beside(SYNCED), MESSAGE],
         own: None,
     },
     Section {
@@ -574,7 +574,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/notifications",
         order: 60,
         kinds: &["alert", "provider", "receiver"],
-        columns: &[SYNCED],
+        columns: &[beside(SYNCED)],
         own: None,
     },
     Section {
