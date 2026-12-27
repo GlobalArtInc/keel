@@ -3,9 +3,10 @@ use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
-use keel::sdk::sea_orm::sea_query::{Expr, IntoCondition};
+use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
+use keel::sdk::system::{Caller, ContextExt};
 use keel_containers_core::api::Publications;
 
 use crate::api::{Asking, Forgetting, Websites};
@@ -15,11 +16,14 @@ const NOT_STARTED: &str = "containers.publication.error.not_started";
 const PUBLISHED: &str = "containers.publication.error.unpublish_first";
 const PUBLISHED_OFF: &str = "containers.publication.error.unpublish_first_off";
 const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
+const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
 const REST: TimeDelta = TimeDelta::seconds(60);
 
 struct Attached {
     websites: Arc<dyn Websites>,
+    caller: Arc<dyn Caller>,
     clock: Arc<dyn Clock>,
+    db: Db,
 }
 
 #[derive(Default)]
@@ -30,7 +34,9 @@ impl Keeper {
         self.0
             .set(Attached {
                 websites: ctx.require::<dyn Websites>()?,
+                caller: ctx.require::<dyn Caller>()?,
                 clock: ctx.require::<dyn Clock>()?,
+                db: ctx.db(),
             })
             .map_err(|_| KeelError::internal(NOT_STARTED))
     }
@@ -48,7 +54,12 @@ impl Publications for Keeper {
         if rows.is_empty() {
             return Ok(());
         }
-        let Attached { websites, clock } = self
+        let Attached {
+            websites,
+            caller,
+            clock,
+            db,
+        } = self
             .0
             .get()
             .ok_or_else(|| KeelError::unavailable(NOT_STARTED))?;
@@ -69,8 +80,18 @@ impl Publications for Keeper {
         }
         let unconfirmed: Vec<&publication::Model> =
             rows.iter().filter(|row| row.gone_at.is_none()).collect();
-        if !websites.is_here() && !unconfirmed.is_empty() {
-            return refused(PUBLISHED_OFF, &unconfirmed);
+        if !unconfirmed.is_empty() {
+            if !websites.is_here() {
+                return refused(STILL_LEAVING_OFF, &unconfirmed);
+            }
+            let sites: Vec<String> = unconfirmed.iter().map(|row| row.site_id.clone()).collect();
+            let missing = websites.missing(caller.as_ref(), &sites).await?;
+            if !missing.is_empty() {
+                let of_missing = Condition::all()
+                    .add(publication::Column::SiteId.is_in(missing))
+                    .add(publication::Column::State.eq(LEAVING));
+                gone(db, of_missing, clock.now()).await?;
+            }
         }
         let now = clock.now();
         let resting: Vec<&publication::Model> = rows
@@ -93,8 +114,15 @@ pub(crate) struct Rows;
 #[async_trait]
 impl Forgetting for Rows {
     async fn leave(&self, tx: &Db, sites: &[String], now: DateTime<Utc>) -> Result<Vec<String>> {
-        let of_sites = publication::Column::SiteId.is_in(sites.iter().map(String::as_str));
-        leave(tx, of_sites, now).await
+        let rows = publication::Entity::update_many()
+            .col_expr(publication::Column::State, Expr::value(LEAVING))
+            .col_expr(publication::Column::Reason, Expr::value(None::<String>))
+            .col_expr(publication::Column::UpdatedAt, Expr::value(now))
+            .filter(publication::Column::SiteId.is_in(sites.iter().map(String::as_str)))
+            .filter(publication::Column::GoneAt.is_null())
+            .exec_with_returning(tx)
+            .await?;
+        Ok(rows.into_iter().map(|row| row.site_id).collect())
     }
 
     async fn gone(&self, tx: &Db, sites: &[String], now: DateTime<Utc>) -> Result<()> {
@@ -103,35 +131,16 @@ impl Forgetting for Rows {
     }
 }
 
-async fn leave(db: &Db, of: impl IntoCondition, now: DateTime<Utc>) -> Result<Vec<String>> {
-    let rows = publication::Entity::update_many()
-        .col_expr(publication::Column::State, Expr::value(LEAVING))
-        .col_expr(publication::Column::Reason, Expr::value(None::<String>))
-        .col_expr(publication::Column::UpdatedAt, Expr::value(now))
-        .filter(of.into_condition())
-        .filter(publication::Column::GoneAt.is_null())
-        .exec_with_returning(db)
-        .await?;
-    Ok(rows.into_iter().map(|row| row.site_id).collect())
-}
-
 async fn gone(db: &Db, of: impl IntoCondition, now: DateTime<Utc>) -> Result<()> {
     publication::Entity::update_many()
         .col_expr(publication::Column::State, Expr::value(LEAVING))
+        .col_expr(publication::Column::Reason, Expr::value(None::<String>))
         .col_expr(publication::Column::GoneAt, Expr::value(now))
         .col_expr(publication::Column::UpdatedAt, Expr::value(now))
         .filter(of.into_condition())
         .filter(publication::Column::GoneAt.is_null())
         .exec(db)
         .await?;
-    Ok(())
-}
-
-pub(crate) async fn leave_account(call: Call<Id>) -> Result<()> {
-    let account = call.params().to_string();
-    let now = call.require::<dyn Clock>()?.now();
-    let of_account = publication::Column::AccountId.eq(account);
-    leave(call.tx()?, of_account, now).await?;
     Ok(())
 }
 

@@ -12,3 +12,4 @@ repository.workspace = true
 [dependencies]
 keel = { workspace = true }
 keel-containers-publish = { workspace = true }
+keel-system = { workspace = true, features = ["cron"] }

@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::future::BoxFuture;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{Caller, Texts};
 
 pub const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
 pub const DELETED: &str = "containers.publication.deleted";
@@ -118,6 +118,8 @@ pub trait Websites: Send + Sync {
     async fn unpublish(&self, asking: &dyn Asking, site: &str, origin: &str) -> Result<Withdrawn>;
 
     async fn gone(&self, asking: &dyn Asking, sites: &[String]) -> Result<BTreeSet<String>>;
+
+    async fn missing(&self, caller: &dyn Caller, sites: &[String]) -> Result<BTreeSet<String>>;
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>>;
 }

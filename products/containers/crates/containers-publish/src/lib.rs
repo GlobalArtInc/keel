@@ -8,7 +8,7 @@ mod list;
 mod port;
 
 use keel::prelude::*;
-use keel::sdk::system::{PermissionCatalogue, Texts};
+use keel::sdk::system::{Caller, PermissionCatalogue, Texts};
 use keel_containers_core::api::Publications;
 use keel_containers_servers::api::Servers;
 
@@ -34,6 +34,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let keeper = Arc::new(Keeper::default());
     let opening = Arc::clone(&keeper);
     r.require::<dyn api::Websites>()
+        .require::<dyn Caller>()
         .require::<dyn PermissionCatalogue>()
         .require::<dyn Servers>()
         .require::<dyn Texts>()
@@ -52,7 +53,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission(READ, &[])
         .permission(MANAGE, &[])
         .within(ACCOUNT_DELETE, keeper::forget_account)
-        .contribute(AccountLifecycle::new().on_delete(keeper::leave_account))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     Ok(())

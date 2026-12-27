@@ -890,12 +890,17 @@ with its field renamed to the one of the form (`target` is `port`).
   deletes the row of the website, which it does after nginx has let the port go. A website that is
   already missing when it is unpublished gives `gone_at` at once. A container is deleted no sooner than
   60 seconds after `gone_at` ([07-ecosystem.md](07-ecosystem.md)), and its `leaving` rows go in the
-  same transaction; before that the answer is `containers.publication.error.still_leaving`.
+  same transaction; before that the answer is `containers.publication.error.still_leaving`. If a
+  `leaving` row has no `gone_at`, the deletion asks KeelPanel for the website by `hosting.site.get`, and
+  when there is none writes `gone_at` on a connection of its own, since the refused call is rolled back.
+- A container whose deletion is done and whose row the server was not read for again counts as being
+  deleted, so nothing is published on it.
 - A `leaving` row is not a publication: the list shows its port as an ordinary one, and the port can be
   published again, on the same row, once the website is gone. Until then `create` and `edit` answer
   `containers.publication.error.port_leaving` on `port`.
-- A website deleted by a person goes the same way. The removal of the account makes its rows `leaving`
-  and writes `gone_at` after the account itself is deleted, when no module holds a website of it.
+- A website deleted by a person goes the same way. The removal of the account touches its rows only
+  after the account itself is deleted, when no module holds a website of it: they become `leaving` with
+  `gone_at`. A removal that fails leaves them as they were.
 
 The modules are three. `containers_publication` is always loaded and owns the table, the functions
 and the words. The bridge to `panel` loads `containers_publication_local` beside it when KeelPanel is

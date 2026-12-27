@@ -4,11 +4,13 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
+use keel::sdk::system::{Caller, CallerOptions};
 use keel::types::{ErrorCode, FieldError};
 use keel_containers_publish::api::{
     Asking, Certificate, Condition, DELETED, Deed, Forgetting, Look, Place, USER_GONE, Wanted,
     Website, Websites, Withdrawn,
 };
+use keel_system::cron::api::owner;
 
 const COMPONENT: &str = "hosting.site";
 const COMPONENT_TITLE: &str = "hosting.site.component.title";
@@ -239,6 +241,28 @@ impl Websites for Local {
             }
         }
         Ok(gone)
+    }
+
+    async fn missing(&self, caller: &dyn Caller, sites: &[String]) -> Result<BTreeSet<String>> {
+        let mut missing = BTreeSet::new();
+        for site in sites {
+            let answer = caller
+                .call(
+                    owner(),
+                    SITE_GET,
+                    json!({ "id": site }),
+                    CallerOptions::default(),
+                )
+                .await;
+            match answer {
+                Ok(_) => {}
+                Err(error) if error.key() == NOT_FOUND => {
+                    missing.insert(site.clone());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(missing)
     }
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>> {

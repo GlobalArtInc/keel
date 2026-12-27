@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use keel::prelude::*;
+use keel::sdk::system::Caller;
 use keel_containers_publish::api::{
     Asking, Deed, HOSTING_OFF, Look, Place, Wanted, Website, Websites, Withdrawn,
 };
@@ -56,6 +57,10 @@ impl Websites for Off {
     }
 
     async fn gone(&self, _: &dyn Asking, _: &[String]) -> Result<BTreeSet<String>> {
+        Ok(BTreeSet::new())
+    }
+
+    async fn missing(&self, _: &dyn Caller, _: &[String]) -> Result<BTreeSet<String>> {
         Ok(BTreeSet::new())
     }
 
