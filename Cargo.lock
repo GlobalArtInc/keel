@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-publish"
-version = "0.8.0-rc.37"
+version = "0.8.0-rc.38"
 dependencies = [
  "keel",
  "keel-containers-core",
@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-publish-local"
-version = "0.8.0-rc.37"
+version = "0.8.0-rc.38"
 dependencies = [
  "keel",
  "keel-containers-publish",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-publish-off"
-version = "0.8.0-rc.37"
+version = "0.8.0-rc.38"
 dependencies = [
  "keel",
  "keel-containers-publish",
