@@ -215,7 +215,7 @@ fn remove_preview() -> FunctionDef {
             let row = stored(call.db(), &call.params().id).await?;
             let domains = call
                 .require::<dyn Publications>()?
-                .domains(call.db(), &row.server_id, &row.name)
+                .domains(call.db(), call.principal(), &row.server_id, &row.name)
                 .await?;
             let texts = call.require::<dyn Texts>()?;
             let words =

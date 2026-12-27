@@ -38,7 +38,13 @@ pub trait Registries: Send + Sync {
 pub trait Publications: Send + Sync {
     async fn free(&self, db: &Db, server: &str, container: &str) -> Result<()>;
 
-    async fn domains(&self, db: &Db, server: &str, container: &str) -> Result<Vec<String>>;
+    async fn domains(
+        &self,
+        db: &Db,
+        principal: &Principal,
+        server: &str,
+        container: &str,
+    ) -> Result<Vec<String>>;
 
     async fn may_take(
         &self,

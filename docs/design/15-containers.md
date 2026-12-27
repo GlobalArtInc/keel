@@ -1064,7 +1064,8 @@ with its field renamed to the one of the form (`target` is `port`).
   undoes the withdrawal too. A `within` hook of `containers.container.remove` does this; the module of
   containers knows the trait `Publications` and nothing of websites. The confirmation is filled by
   `containers.container.remove.preview`: it names the domains, says what goes with them and adds the
-  parameter by itself.
+  parameter by itself. A caller who may not read `containers.publication.list`, for want of the mask or
+  of the right, gets the preview of a container that is not published.
 - The hook and the creation of a publication both lock the row of the server first, so neither passes
   the other. The order of locks is server, publication, website, zone; the hook takes all publications
   of the container at once, in the order of their ids. The deletion of a website in KeelPanel keeps to

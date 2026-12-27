@@ -548,6 +548,27 @@ async fn a_token_deletes_a_published_container_only_with_masks_for_all_that_goes
         assert_eq!(rows(&harness, SITES).await.len(), 1);
         assert!(rows(&harness, OPERATIONS).await.is_empty());
     }
+
+    let api = picked(&harness, "api").await;
+    let of_containers = "containers.container.*".to_owned();
+    for (scope, is_named) in [
+        (Scope::Functions(vec![of_containers.clone()]), false),
+        (Scope::Functions(vec![of_containers, LIST.to_owned()]), true),
+        (Scope::ReadOnly, true),
+    ] {
+        token.scope = scope;
+        let reply = harness
+            .call_as_principal(&token, PREVIEW, api.clone())
+            .await;
+        let preview = reply.data().expect("the preview");
+        assert!(preview["text"].is_string());
+        assert_eq!(preview.to_string().contains(DOMAIN), is_named, "{preview}");
+        assert_eq!(preview["banner"].is_string(), is_named, "{preview}");
+        assert_eq!(preview["option"].is_object(), is_named, "{preview}");
+    }
+    token.scope = Scope::Functions(vec!["containers.container.*".to_owned()]);
+    let reply = harness.call_as_principal(&token, REMOVE, api).await;
+    assert_eq!(reply.error().expect("a refusal").key, UNPUBLISH_FIRST);
     harness.finish().await;
 }
 

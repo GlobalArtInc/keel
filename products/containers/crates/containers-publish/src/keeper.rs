@@ -6,11 +6,12 @@ use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, ContextExt};
+use keel::sdk::system::{Caller, ContextExt, PermissionCatalogue};
 use keel_containers_core::api::Publications;
 
 use crate::api::{Asking, Forgetting, Standing, Websites};
 use crate::entity::{LEAVING, held_port, publication};
+use crate::list::may_list;
 use crate::{held, port};
 
 const NOT_STARTED: &str = "containers.publication.error.not_started";
@@ -31,6 +32,7 @@ pub(crate) struct Occupied {
 struct Attached {
     websites: Arc<dyn Websites>,
     caller: Arc<dyn Caller>,
+    permissions: Arc<dyn PermissionCatalogue>,
     clock: Arc<dyn Clock>,
     db: Db,
 }
@@ -44,6 +46,7 @@ impl Keeper {
             .set(Attached {
                 websites: ctx.require::<dyn Websites>()?,
                 caller: ctx.require::<dyn Caller>()?,
+                permissions: ctx.require::<dyn PermissionCatalogue>()?,
                 clock: ctx.require::<dyn Clock>()?,
                 db: ctx.db(),
             })
@@ -280,7 +283,16 @@ impl Publications for Keeper {
         forget_rested(db, of_container(server, container), now).await
     }
 
-    async fn domains(&self, db: &Db, server: &str, container: &str) -> Result<Vec<String>> {
+    async fn domains(
+        &self,
+        db: &Db,
+        principal: &Principal,
+        server: &str,
+        container: &str,
+    ) -> Result<Vec<String>> {
+        if !may_list(principal, self.attached()?.permissions.as_ref()) {
+            return Ok(Vec::new());
+        }
         let rows = publication::Entity::find()
             .filter(of_container(server, container))
             .filter(publication::Column::State.ne(LEAVING))
