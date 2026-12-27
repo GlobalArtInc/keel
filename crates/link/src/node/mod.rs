@@ -1,8 +1,10 @@
 mod address;
+pub(crate) mod agent;
 mod enrol;
 mod session;
 #[cfg(test)]
 mod tests;
+mod tunnels;
 
 use std::future::Future;
 use std::io;
@@ -17,6 +19,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep, timeout};
 
 pub use self::address::{Address, Dial, Unreachable, Wire};
+pub use self::agent::{Agent, AgentSocket, AgentWire, Answer};
 pub use self::enrol::{EnrolError, apply};
 
 use crate::message::{Hidden, Refusal};
@@ -68,6 +71,7 @@ pub enum Next {
 #[derive(Clone)]
 pub struct Config {
     pub panel: Address,
+    pub agent: Arc<dyn Agent>,
     pub service: String,
     pub boot: String,
     pub run: String,

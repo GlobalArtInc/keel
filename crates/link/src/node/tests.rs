@@ -4,62 +4,25 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use futures::StreamExt;
+use http::StatusCode;
 use serde_json::json;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
-use tokio::task::{JoinHandle, yield_now};
+use tokio::task::yield_now;
 use tokio::time::{Instant, advance, sleep, timeout};
 
 use super::{Address, Change, Config, Credentials, EnrolError, Next, apply, pause, run};
 use crate::fakes::{INSTANCE, NODE, Office, PEER, TERM, ip, lock, seconds, welcome, welcome_at};
-use crate::http2::{self, SESSION};
+use crate::http2::{self, Alive, Requests, SESSION, TunnelError};
 use crate::message::{Apply, Approved, EnrolRefusal, EnrolReply, Hidden, NodeMessage, Refusal};
 use crate::panel::{Applied, Beaten, Greeting, Limits, Listener, listen};
 use crate::pki::{Authority, NodeKey, PublicKey};
 use crate::talk::{Talk, millis};
+use crate::testing::NetListener;
 use crate::tls::{Accepted, PanelTls};
 
 type Issue = Box<dyn Fn(&[u8]) -> String + Send>;
 
-struct Running {
-    stop: Option<oneshot::Sender<()>>,
-    task: JoinHandle<()>,
-}
-
-impl Running {
-    async fn stop(mut self) {
-        drop(self.stop.take());
-        (&mut self.task).await.unwrap();
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 impl Office {
-    fn node(&self) -> Running {
-        self.node_with(self.config())
-    }
-
-    fn node_with(&self, config: Config) -> Running {
-        let tls = Credentials {
-            current: self.tls(NODE),
-            next: None,
-        };
-        let (stop, stopped) = oneshot::channel::<()>();
-        let side = self.site.clone();
-        let task = tokio::spawn(run(config, tls, side, async {
-            let _ = stopped.await;
-        }));
-        Running {
-            stop: Some(stop),
-            task,
-        }
-    }
-
     fn issuing(&self) -> impl Fn(&[u8]) -> String + Send + use<> {
         let certificate = self.authority.certificate_pem();
         let again = Authority::open(INSTANCE, certificate, &self.authority.key_pem()).unwrap();
@@ -248,6 +211,33 @@ async fn a_number_that_does_not_grow_is_refused() {
     assert!(!office.log.has("keep") && !office.log.has("beat"));
 }
 
+async fn called(listener: &mut NetListener, tls: &PanelTls) -> (Alive, Requests) {
+    let (io, _) = listener.accept().await.unwrap();
+    let Ok(Accepted::Node(shown)) = tls.accept(io, false).await else {
+        panic!("the node did not come back");
+    };
+    http2::client(shown.stream).await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kind_of_tunnel_the_node_does_not_know_is_not_a_place_it_does_not_have() {
+    let office = Office::open();
+    let other = SocketAddr::from(([192, 0, 2, 9], 1501));
+    let mut listener = office.net.listen(other);
+    office.net.name(&[other]);
+    let _node = office.node();
+    let tls = PanelTls::new(&office.authority, office.now.clone()).unwrap();
+    let (_alive, requests) = called(&mut listener, &tls).await;
+    let _session = http2::tunnel(&requests, SESSION, None).await.unwrap();
+    for (kind, status) in [
+        ("peer", StatusCode::NOT_FOUND),
+        (SESSION, StatusCode::TOO_MANY_REQUESTS),
+    ] {
+        let refused = http2::tunnel(&requests, kind, None).await;
+        assert!(matches!(refused, Err(TunnelError::Refused(answer)) if answer == status));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_welcome_changes_neither_the_address_nor_the_root() {
     let office = Office::open();
@@ -257,12 +247,8 @@ async fn a_welcome_changes_neither_the_address_nor_the_root() {
     let _node = office.node();
     let tls = PanelTls::new(&office.authority, office.now.clone()).unwrap();
     for session in 1..3 {
-        let (io, _) = listener.accept().await.unwrap();
-        let Ok(Accepted::Node(shown)) = tls.accept(io, false).await else {
-            panic!("the node did not come back");
-        };
-        let (_alive, requests) = http2::client(shown.stream).await.unwrap();
-        let mut talk = Talk::new(http2::tunnel(&requests, SESSION).await.unwrap());
+        let (_alive, requests) = called(&mut listener, &tls).await;
+        let mut talk = Talk::new(http2::tunnel(&requests, SESSION, None).await.unwrap());
         let hello = talk.next::<NodeMessage>().await.unwrap();
         assert!(matches!(hello, Some(NodeMessage::Hello(_))));
         talk.say(&json!({

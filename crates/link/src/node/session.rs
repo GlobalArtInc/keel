@@ -1,23 +1,18 @@
-use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::pin::{Pin, pin};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use http_body_util::Empty;
-use hyper::body::{Bytes, Incoming};
-use hyper::service::service_fn;
-use hyper::upgrade::OnUpgrade;
-use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
 use serde_json::Value;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 
+use super::tunnels::{Door, Tunnels};
 use super::{Change, Ended, Linked, Next, Node, Wire};
-use crate::http2::{self, SESSION, Tasks, Tunnel};
+use crate::channel::Channel;
+use crate::http2::{self, Tasks};
 use crate::message::{
     AgentState, Beat, Hello, Hidden, LineError, NodeMessage, PanelMessage, REVISION, Refusal,
     TEXT_LIMIT, Welcome, tidy,
@@ -29,8 +24,6 @@ use crate::tls::ClientStream;
 const LAST_WORDS: Duration = Duration::from_secs(1);
 const TERM_AHEAD: i64 = 5 * 60 * 1000;
 const RUN: &str = "run";
-
-type Opening = Mutex<Option<oneshot::Sender<OnUpgrade>>>;
 
 struct Left {
     ended: Ended,
@@ -67,13 +60,16 @@ impl Node {
     ) -> Ended {
         let (_alive, tasks) = Tasks::new();
         let (open, opened) = oneshot::channel();
-        let opening = Mutex::new(Some(open));
-        let service = service_fn(move |request| {
-            let answer = answer(request, &opening);
-            async move { Ok::<_, Infallible>(answer) }
-        });
-        let server = http2::server(tasks).serve_connection(TokioIo::new(stream), service);
-        let mut session = pin!(self.session(opened, stop));
+        let (door, let_in) = watch::channel(Door::Shut);
+        let tunnels = Arc::new(Tunnels::new(
+            self.config.agent.clone(),
+            self.config.timing.agent,
+            tasks,
+            let_in,
+            open,
+        ));
+        let server = http2::serve(stream, move |offer| tunnels.take(offer));
+        let mut session = pin!(self.session(opened, &door, stop));
         let over = tokio::select! {
             biased;
             ended = &mut session => return ended,
@@ -90,16 +86,16 @@ impl Node {
 
     async fn session(
         &mut self,
-        opened: oneshot::Receiver<OnUpgrade>,
+        opened: oneshot::Receiver<Channel>,
+        door: &watch::Sender<Door>,
         mut stop: Pin<&mut (impl Future<Output = ()> + Send)>,
     ) -> Ended {
         let farewell = self.config.timing.farewell;
-        let opening = async { opened.await.ok()?.await.ok() };
         let mut talk = tokio::select! {
             () = &mut stop => return Ended::Stopped,
-            tunnel = timeout(self.config.timing.welcome, opening) => match tunnel {
-                Ok(Some(tunnel)) => Talk::new(TokioIo::new(tunnel)),
-                Ok(None) | Err(_) => {
+            channel = timeout(self.config.timing.welcome, opened) => match channel {
+                Ok(Ok(channel)) => Talk::new(channel),
+                Ok(Err(_)) | Err(_) => {
                     return Ended::Over("the panel opened no session".to_owned());
                 }
             },
@@ -109,8 +105,9 @@ impl Node {
                 ended: Ended::Stopped,
                 word: Some("stopping"),
             },
-            left = self.live(&mut talk) => left,
+            left = self.live(&mut talk, door) => left,
         };
+        door.send_replace(Door::Closed);
         if let Some(word) = left.word {
             let bye = NodeMessage::Bye {
                 reason: word.to_owned(),
@@ -123,8 +120,8 @@ impl Node {
         left.ended
     }
 
-    async fn live(&mut self, talk: &mut Talk<Tunnel>) -> Left {
-        match self.enter(talk).await {
+    async fn live(&mut self, talk: &mut Talk<Channel>, door: &watch::Sender<Door>) -> Left {
+        match self.enter(talk, door).await {
             Ok(told) => match self.hold(talk, told).await {
                 Ok(left) | Err(left) => left,
             },
@@ -132,7 +129,11 @@ impl Node {
         }
     }
 
-    async fn enter(&mut self, talk: &mut Talk<Tunnel>) -> Result<Option<Value>, Left> {
+    async fn enter(
+        &mut self,
+        talk: &mut Talk<Channel>,
+        door: &watch::Sender<Door>,
+    ) -> Result<Option<Value>, Left> {
         let agent = self.facts().await;
         let told = agent.as_ref().map(run);
         self.hello(talk, agent).await?;
@@ -152,6 +153,7 @@ impl Node {
             let reason = "the panel gave a proof longer than this node can show";
             return Err(Left::saying("proof", reason));
         }
+        door.send_replace(Door::Open);
         let kept = Change::Session {
             number: welcome.session,
             proof: welcome.proof.clone(),
@@ -175,7 +177,7 @@ impl Node {
         Ok(told)
     }
 
-    async fn hello(&self, talk: &mut Talk<Tunnel>, agent: Option<Value>) -> Result<(), LineError> {
+    async fn hello(&self, talk: &mut Talk<Channel>, agent: Option<Value>) -> Result<(), LineError> {
         let tls = self.presented();
         let mut hello = Hello {
             node: tls.node().to_owned(),
@@ -202,7 +204,7 @@ impl Node {
 
     async fn hold(
         &mut self,
-        talk: &mut Talk<Tunnel>,
+        talk: &mut Talk<Channel>,
         mut told: Option<Value>,
     ) -> Result<Left, Left> {
         let mut agent = state(told.is_some());
@@ -283,7 +285,7 @@ impl Node {
 
     async fn beat(
         &self,
-        talk: &mut Talk<Tunnel>,
+        talk: &mut Talk<Channel>,
         seq: &mut i64,
         agent: AgentState,
     ) -> Result<(), LineError> {
@@ -297,7 +299,7 @@ impl Node {
         talk.say(&NodeMessage::Beat(beat)).await
     }
 
-    async fn tell(&self, talk: &mut Talk<Tunnel>, agent: Value) -> Result<(), LineError> {
+    async fn tell(&self, talk: &mut Talk<Channel>, agent: Value) -> Result<(), LineError> {
         match talk.say(&NodeMessage::Facts { agent }).await {
             Err(LineError::TooLong) => {
                 tracing::warn!("the facts of the agent do not fit into a message");
@@ -355,7 +357,7 @@ impl Node {
 
     async fn renew(
         &mut self,
-        talk: &mut Talk<Tunnel>,
+        talk: &mut Talk<Channel>,
         id: String,
     ) -> Result<Option<String>, LineError> {
         self.settle().await;
@@ -407,7 +409,7 @@ impl Node {
     }
 }
 
-async fn greeting(talk: &mut Talk<Tunnel>) -> Result<Welcome, Left> {
+async fn greeting(talk: &mut Talk<Channel>) -> Result<Welcome, Left> {
     loop {
         match talk.next::<PanelMessage>().await? {
             Some(PanelMessage::Welcome(welcome)) => return Ok(welcome),
@@ -453,25 +455,4 @@ fn state(alive: bool) -> AgentState {
 
 fn run(facts: &Value) -> Value {
     facts.get(RUN).cloned().unwrap_or_default()
-}
-
-fn answer(mut request: Request<Incoming>, opening: &Opening) -> Response<Empty<Bytes>> {
-    let kind = request.uri().authority().map(|kind| kind.as_str());
-    let is_session = request.method() == Method::CONNECT && kind == Some(SESSION);
-    let open = is_session
-        .then(|| {
-            opening
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-        })
-        .flatten();
-    let opened = open.is_some_and(|open| open.send(hyper::upgrade::on(&mut request)).is_ok());
-    let mut answer = Response::new(Empty::new());
-    *answer.status_mut() = match (opened, is_session) {
-        (true, _) => StatusCode::OK,
-        (false, true) => StatusCode::TOO_MANY_REQUESTS,
-        (false, false) => StatusCode::NOT_FOUND,
-    };
-    answer
 }

@@ -248,7 +248,7 @@ shown a certificate, and every node may have been broken into:
 | `beat` | one in 5 seconds and one to spare, besides those that were asked for; a silence saves up to three more, because a network that stood still delivers what it held back all at once; `facts` the same |
 | messages of an unknown kind | one a second and 60 to spare |
 | the wait for the database | 10 seconds for a beat, which is then not recorded, and 15 for a greeting |
-| HTTP/2 | windows of 256 KiB for a tunnel and 32 MiB for a connection, 8 KiB of headers |
+| HTTP/2 | windows of 256 KiB for a tunnel and 32 MiB for a connection, 8 KiB of headers, 1024 faults against the protocol in the life of a session |
 | `hello.agent` and `facts` | 512 operations with names of up to 128 characters, texts of up to 256 without control characters; the rest is cut off, and the node stays |
 
 A node or a server that goes over a limit of its own connection loses that connection and no other.
@@ -257,7 +257,84 @@ enrols waits for the administrator, does a newer one close an older.
 
 ## Tunnels
 
-Written with its step.
+Every operation on a node is a request of its own over the connection of the session, `CONNECT agent`
+or `CONNECT agent-stream`, and the node joins it to the socket of its agent. Operations share nothing
+but the connection: a slow one does not hold up the next.
+
+**A tunnel opens before anything is said.** The node first connects to `agent.sock` and only then
+answers, so whoever was refused knows that nothing of the request has reached the agent:
+
+| Answer | Why | What the caller is told |
+|--------|-----|-------------------------|
+| 200 | the agent took the connection | the tunnel |
+| 429 | the node has as many tunnels as may be | `Busy` |
+| 503 | the agent does not take a connection within 5 seconds, or the session is over | `Unreachable` |
+| 404 | the node does not know this kind | `Unknown` |
+
+The panel counts too and says `Busy` without asking the node. A node that answers nothing for 10
+seconds, and a session that ended, are `Unreachable`. The node lets no tunnel through to its agent
+before it has checked the welcome, but the tunnels do not wait for the number to reach the disk.
+
+**`agent`** carries bytes both ways as they are: one line there and one line back. When the agent
+closes its connection, the tunnel ends. When the panel ends its side or gives the call up, the node
+closes the connection to the agent at once and breaks the tunnel, so a caller must not end its side
+before it has the answer. An agent may refuse before it has read the whole request; the refusal is
+passed on, and the node reads and throws away the rest for up to ten seconds, so a caller that is
+still writing gets to read why.
+
+**`agent-stream`** begins the same way. The agent answers with a line and hands a descriptor over
+together with it; the node passes the line on, closes the connection to the agent and carries the
+bytes of the descriptor from then on. What the panel sent behind its request goes to the descriptor
+and not to the agent. The node takes exactly one line of up to 64 KiB and at most one descriptor, which
+must be a socket of the stream kind and is closed on exec. An answer of `ok: true` without a descriptor,
+two descriptors and a line that cannot be read break the tunnel, and the line is not passed on. An
+answer of `ok: false` is passed on and ends it.
+
+**The end of the panel gives the rest ten seconds.** When the panel ends its side of a stream, the node
+hands on what has arrived and ends the side of the descriptor. Both directions have ten seconds from
+then, whether anybody reads or not, and what is not through by then is cut off: the node breaks the
+tunnel and lets the descriptor go. The same ten seconds are left to an agent or a product that takes
+nothing more. A caller that drops a tunnel without ending its side breaks it, however much of what it
+wrote is still unread, and the node closes its side at once. A caller that ends its side and then drops
+the tunnel leaves it to finish: what was written goes on to the product for those ten seconds, and what
+comes back is thrown away.
+
+**The end of the product stops nothing the panel still sends.** The panel reads the end and may go on:
+the product gets all of it, however slowly it reads. Only when the panel has sent nothing for ten
+seconds does the node break the tunnel, which is an error to the next write of the panel.
+
+**An end is no proof.** On the panel an end is always one the agent or the product made: a tunnel that
+the node broke off, a connection that broke and a wire that froze, which is noticed within 30 seconds,
+are errors to whoever reads or writes. On the node a socket knows no other word than the end, so the
+agent and the product see an end in every one of these cases. And no end, at either side, says that
+what went the other way has arrived. Hence three rules:
+
+- an answer without the newline at its end is a break and never an answer;
+- whoever carries data of a known length compares the length, and on the node always;
+- whoever has to know that everything arrived does not end its side and waits for the word of the
+  other one, and reads a tunnel to its end before dropping it: what a product has not taken within the
+  ten seconds is lost without an error to a caller that is gone.
+
+| What | Limit |
+|------|-------|
+| operations at a time | 64 of one node |
+| streams at a time | 32 of one node |
+| unread bytes | 256 KiB of a tunnel; all the tunnels together have less than the 32 MiB of their connection |
+
+The last row keeps the session alive: a reader that hangs stops its own tunnel at 256 KiB and leaves
+room for every other and for the beat. Both ends copy what arrives into one buffer of the tunnel at
+once and open its window only as the reader takes the bytes. So a stream that comes in pieces of a
+byte costs what it weighs, and a hostile node cannot make the panel keep more than it may leave
+unread.
+
+The panel and the node both count operations and streams, and the node waits a second for a place,
+because the panel may have closed a tunnel that the node has not let go of yet. A tunnel that was
+ended and dropped keeps its place at the panel until it is over.
+
+The panel may give up any number of tunnels, also while the wire stands still. It remembers the last
+65536 of them for a minute, longer than anything the node sent before it knew can be on its way. What
+still comes for a tunnel that nobody remembers is a fault of the node, and after 1024 faults, counted
+over its whole life, the session ends.
 
 ## Who calls the agent
 

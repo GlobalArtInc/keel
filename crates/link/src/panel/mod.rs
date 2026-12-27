@@ -6,6 +6,7 @@ mod records;
 mod session;
 #[cfg(test)]
 mod tests;
+mod tunnels;
 
 use std::future::Future;
 use std::io;
@@ -21,8 +22,10 @@ use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
 pub use self::session::Session;
+pub use self::tunnels::{Fault, LinkError, Pipe, Tunnel};
 
 use self::places::{Door, Evicted, Guest, Newcomer, Place, Places, door};
+use crate::http2::{CALLS, STREAMS};
 use crate::message::{Apply, Approved, Beat, EnrolRefusal, Hello, Hidden, Refusal};
 use crate::pki::Fingerprint;
 use crate::tls::{Accepted, PanelTls};
@@ -113,6 +116,9 @@ pub struct Limits {
     pub between_beats: Duration,
     pub recording: Duration,
     pub renewal: Duration,
+    pub calls: usize,
+    pub streams: usize,
+    pub opening: Duration,
     pub farewell: Duration,
     pub enrolments: usize,
     pub enrolments_of_network: usize,
@@ -137,6 +143,9 @@ impl Default for Limits {
             between_beats: Duration::from_secs(5),
             recording: Duration::from_secs(10),
             renewal: Duration::from_secs(5 * 60),
+            calls: CALLS,
+            streams: STREAMS,
+            opening: Duration::from_secs(10),
             farewell: Duration::from_secs(5),
             enrolments: 16,
             enrolments_of_network: 4,

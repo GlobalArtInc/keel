@@ -78,12 +78,12 @@ curve25519-dalek = { version = "5.1", default-features = false, features = ["zer
 ed25519-dalek = "3"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 futures = "0.3"
+h2 = "0.4.19"
 hmac = "0.13"
 hostname = "0.4"
 http = "1"
-http-body-util = "0.1"
 httparse = "1"
-hyper = { version = "1", features = ["client", "http2", "server"] }
+hyper = { version = "1", features = ["client", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 idna = "1"
 indexmap = { version = "2", features = ["serde"] }

@@ -1,15 +1,16 @@
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 
+use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::time::{Instant, sleep, timeout};
 
 use super::places::{Door, Evicted, Place, Places, door, newcomer};
-use super::{Applied, Beaten, Greeting, Limits, foreign};
+use super::{Applied, Beaten, Fault, Greeting, Limits, Tunnel, foreign};
 use crate::fakes::{
-    INSTANCE, NODE, Office, PEER, beat, hello, ip, lock, panel_at, seconds, welcome,
+    INSTANCE, NODE, Office, PEER, beat, hello, ip, lock, panel_at, patiently, seconds, welcome,
 };
 use crate::message::{
     Apply, Approved, EnrolRefusal, EnrolReply, EnrolRequest, Hidden, NodeMessage, PanelMessage,
@@ -302,6 +303,25 @@ async fn an_answer_to_a_question_is_a_beat_of_a_node_that_is_still_there() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_answers_of_a_node_that_opens_no_tunnel_are_told_apart() {
+    let office = Office::open();
+    let mut puppet = office.welcomed().await;
+    let session = office.desk.session();
+    for (status, key) in [
+        (StatusCode::NOT_FOUND, Fault::Unknown),
+        (StatusCode::TOO_MANY_REQUESTS, Fault::Busy),
+        (StatusCode::SERVICE_UNAVAILABLE, Fault::Unreachable),
+        (StatusCode::ACCEPTED, Fault::Unreachable),
+    ] {
+        let (refused, ()) = tokio::join!(session.open(Tunnel::Agent), async {
+            let offer = patiently(puppet.offers.recv()).await.unwrap();
+            offer.refuse(status);
+        });
+        assert_eq!(refused.unwrap_err().key, key, "{status}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_node_is_greeted_on_one_connection_at_a_time() {
     let office = Office::open();
     *lock(&office.desk.greet) = Box::new(|_| Greeting::Ask);
@@ -338,6 +358,26 @@ async fn a_node_is_greeted_on_one_connection_at_a_time() {
             reason: Refusal::Copied
         })
     ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_waits_for_the_decision_does_not_give_its_place_to_silent_ones() {
+    let office = Office::open();
+    *lock(&office.desk.greet) = Box::new(|_| Greeting::Ask);
+    let tls = office.tls(NODE);
+    let mut waiting = office.puppet_with(&tls).await;
+    waiting.talk.say(&hello(NODE)).await.unwrap();
+    office.log.first("greet").await;
+    let mut silent = Vec::new();
+    for _ in 0..5 {
+        silent.push(office.puppet_with(&tls).await);
+    }
+    let began = Instant::now();
+    assert!(silent[0].last_word().await.is_none());
+    assert_eq!(began.elapsed().as_secs(), 0);
+    *lock(&office.desk.greet) = Box::new(|(_, hello)| welcome(&hello));
+    let welcomed: Option<PanelMessage> = waiting.talk.next().await.unwrap();
+    assert!(matches!(welcomed, Some(PanelMessage::Welcome(_))));
 }
 
 #[tokio::test(start_paused = true)]
@@ -535,6 +575,21 @@ async fn one_address_does_not_take_the_place_of_a_server_from_another() {
         .unwrap();
     let waiting = server.next::<EnrolReply>().await;
     assert!(matches!(waiting, Ok(Some(EnrolReply::Waiting { .. }))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fifth_silent_connection_of_a_network_takes_the_place_of_its_first() {
+    let office = Office::open();
+    office.desk.enrolling.store(true, Ordering::Relaxed);
+    let mut servers = Vec::new();
+    for _ in 0..5 {
+        servers.push(newcomer_at(&office, ip(2)).await);
+    }
+    let began = Instant::now();
+    for (server, after) in servers.iter_mut().zip([0, 30, 30, 30, 30]) {
+        assert!(!matches!(server.next::<EnrolReply>().await, Ok(Some(_))));
+        assert_eq!(began.elapsed().as_secs(), after);
+    }
 }
 
 #[tokio::test(start_paused = true)]

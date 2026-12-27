@@ -1,30 +1,33 @@
-use std::convert::Infallible;
 use std::fmt::Display;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use http_body_util::Empty;
-use hyper::body::{Bytes, Incoming};
-use hyper::rt::Executor;
-use hyper::service::service_fn;
-use hyper::upgrade::OnUpgrade;
-use hyper::{Request, Response};
-use hyper_util::rt::TokioIo;
+use http::StatusCode;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::io::{
+    AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream,
+    ReadBuf, duplex,
+};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
-use crate::http2::{self, Alive, Tasks, Tunnel};
+use crate::channel::Channel;
+use crate::http2::{self, Alive, Offer, Tasks};
 use crate::message::{
     AgentState, Apply, Beat, EnrolRefusal, Hello, Hidden, NodeMessage, PanelMessage, Refusal,
     Welcome,
 };
-use crate::node::{Address, Change, Config, Linked, NodeSide, Timing};
+use crate::node::{
+    Address, Agent, AgentWire, Answer, Change, Config, Credentials, Linked, NodeSide, Timing, Wire,
+    run,
+};
 use crate::panel::{Applied, Beaten, Gate, Greeting, Limits, Session, Shown, listen};
 use crate::pki::{Authority, NodeKey};
 use crate::talk::Talk;
@@ -47,6 +50,10 @@ pub(crate) fn ip(last: u8) -> IpAddr {
 
 pub(crate) fn seconds(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
+}
+
+pub(crate) async fn patiently<T>(work: impl Future<Output = T>) -> T {
+    timeout(PATIENCE, work).await.expect("it never ends")
 }
 
 #[derive(Clone)]
@@ -99,6 +106,7 @@ pub(crate) struct Desk {
     pub(crate) beat: Hook<Beat, Beaten>,
     pub(crate) renew: Hook<Vec<u8>, Option<String>>,
     pub(crate) apply: Hook<Apply, Applied>,
+    pub(crate) opened: Hook<Session, ()>,
     sessions: Mutex<Vec<Session>>,
     log: Log,
 }
@@ -127,6 +135,7 @@ impl Desk {
             beat: Mutex::new(Box::new(|_| Beaten::Recorded)),
             renew: Mutex::new(Box::new(|_| None)),
             apply: Mutex::new(Box::new(|_| Applied::Refused(EnrolRefusal::Key))),
+            opened: Mutex::new(Box::new(|_| ())),
             sessions: Mutex::new(Vec::new()),
             log,
         }
@@ -183,6 +192,7 @@ impl Gate for Desk {
 
     fn opened(&self, node: &str, session: Session) {
         self.log.note(format!("opened {node}"));
+        self.opened.lock().unwrap()(session.clone());
         self.sessions.lock().unwrap().push(session);
     }
 
@@ -237,11 +247,183 @@ impl NodeSide for Site {
     }
 }
 
+type Handed = Arc<Mutex<Option<Box<dyn Wire>>>>;
+
+pub(crate) struct Called {
+    pub(crate) wire: BufReader<DuplexStream>,
+    handed: Handed,
+}
+
+impl Called {
+    pub(crate) async fn request(&mut self) -> String {
+        let mut line = String::new();
+        patiently(self.wire.read_line(&mut line)).await.unwrap();
+        line
+    }
+
+    pub(crate) async fn answer(&mut self, line: &str) {
+        let line = format!("{line}\n");
+        patiently(self.wire.write_all(line.as_bytes()))
+            .await
+            .unwrap();
+    }
+
+    pub(crate) async fn hand_over(&mut self) -> DuplexStream {
+        let (kernel, product) = duplex(4096);
+        self.hand(kernel).await;
+        product
+    }
+
+    pub(crate) async fn hand(&mut self, descriptor: impl Wire + 'static) {
+        self.request().await;
+        *lock(&self.handed) = Some(Box::new(descriptor));
+        self.answer(r#"{"ok":true}"#).await;
+    }
+
+    pub(crate) async fn closed(&mut self) {
+        let _ = patiently(self.wire.read_to_end(&mut Vec::new())).await;
+    }
+}
+
+struct Calling {
+    wire: Box<dyn Wire>,
+    handed: Handed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mood {
+    Answers,
+    Refuses,
+    Hangs,
+    IsDeaf,
+}
+
+pub(crate) struct Device {
+    pub(crate) drips: usize,
+    pub(crate) is_deaf: bool,
+}
+
+impl AsyncRead for Device {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.drips == 0 {
+            return Poll::Pending;
+        }
+        self.drips -= 1;
+        buffer.put_slice(&[7]);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Device {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(if self.is_deaf {
+            Err(io::ErrorKind::BrokenPipe.into())
+        } else {
+            Ok(bytes.len())
+        })
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+pub(crate) struct Shop {
+    pub(crate) mood: Mutex<Mood>,
+    calls: mpsc::UnboundedSender<Called>,
+}
+
+#[async_trait]
+impl Agent for Shop {
+    async fn connect(&self) -> io::Result<Box<dyn AgentWire>> {
+        let mood = *lock(&self.mood);
+        match mood {
+            Mood::Answers => {}
+            Mood::IsDeaf => {
+                return Ok(Box::new(Calling {
+                    wire: Box::new(Device {
+                        drips: 0,
+                        is_deaf: true,
+                    }),
+                    handed: Handed::default(),
+                }));
+            }
+            Mood::Refuses => return Err(io::ErrorKind::ConnectionRefused.into()),
+            Mood::Hangs => std::future::pending().await,
+        }
+        let (wire, far) = duplex(4096);
+        let handed = Handed::default();
+        let called = Called {
+            wire: BufReader::new(far),
+            handed: handed.clone(),
+        };
+        self.calls.send(called).map_err(io::Error::other)?;
+        Ok(Box::new(Calling {
+            wire: Box::new(wire),
+            handed,
+        }))
+    }
+}
+
+impl AsyncRead for Calling {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.wire).poll_read(cx, buffer)
+    }
+}
+
+impl AsyncWrite for Calling {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.wire).poll_write(cx, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.wire).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.wire).poll_shutdown(cx)
+    }
+}
+
+#[async_trait]
+impl AgentWire for Calling {
+    async fn answer(self: Box<Self>) -> io::Result<Answer> {
+        let mut line = Vec::new();
+        BufReader::new(self.wire)
+            .read_until(b'\n', &mut line)
+            .await?;
+        let stream = lock(&self.handed).take();
+        Ok(Answer { line, stream })
+    }
+}
+
 pub(crate) struct Office {
     pub(crate) net: Net,
     pub(crate) authority: Authority,
     pub(crate) desk: Arc<Desk>,
     pub(crate) site: Arc<Site>,
+    pub(crate) shop: Arc<Shop>,
+    called: tokio::sync::Mutex<mpsc::UnboundedReceiver<Called>>,
     pub(crate) log: Log,
     pub(crate) now: Now,
     pub(crate) listening: JoinHandle<()>,
@@ -255,6 +437,10 @@ impl Drop for Office {
 
 impl Office {
     pub(crate) fn open() -> Self {
+        Self::open_with(Limits::default())
+    }
+
+    pub(crate) fn open_with(limits: Limits) -> Self {
         let (began, wall) = (Instant::now(), SystemTime::now());
         let now: Now = Arc::new(move || wall + began.elapsed());
         let authority = Authority::create(INSTANCE, now()).unwrap();
@@ -271,13 +457,20 @@ impl Office {
             net.listen(panel_at()),
             PanelTls::new(&authority, now.clone()).unwrap(),
             desk.clone(),
-            Limits::default(),
+            limits,
         ));
+        let (calls, called) = mpsc::unbounded_channel();
+        let shop = Arc::new(Shop {
+            mood: Mutex::new(Mood::Answers),
+            calls,
+        });
         Self {
             net,
             authority,
             desk,
             site,
+            shop,
+            called: tokio::sync::Mutex::new(called),
             log,
             now,
             listening,
@@ -303,6 +496,7 @@ impl Office {
     pub(crate) fn config(&self) -> Config {
         Config {
             panel: Address::through("panel.example.com:1501", self.net.from(ip(1))),
+            agent: self.shop.clone(),
             service: "0.9.0".to_owned(),
             boot: "boot 1".to_owned(),
             run: "run 1".to_owned(),
@@ -312,6 +506,36 @@ impl Office {
             now: self.now.clone(),
             timing: Timing::default(),
         }
+    }
+
+    pub(crate) fn node(&self) -> Running {
+        self.node_with(self.config())
+    }
+
+    pub(crate) fn node_with(&self, config: Config) -> Running {
+        let tls = Credentials {
+            current: self.tls(NODE),
+            next: None,
+        };
+        let (stop, stopped) = oneshot::channel::<()>();
+        let side = self.site.clone();
+        let task = tokio::spawn(run(config, tls, side, async {
+            let _ = stopped.await;
+        }));
+        Running {
+            stop: Some(stop),
+            task,
+        }
+    }
+
+    pub(crate) async fn linked(&self) -> Session {
+        self.log.first("linked On").await;
+        self.desk.session()
+    }
+
+    pub(crate) async fn called(&self) -> Called {
+        let mut called = self.called.lock().await;
+        patiently(called.recv()).await.unwrap()
     }
 
     pub(crate) fn last_cable(&self) -> Cable {
@@ -326,18 +550,14 @@ impl Office {
         let wire = self.net.connect(ip(1), panel_at()).unwrap();
         let stream = tls.connect(wire).await.unwrap();
         let (alive, tasks) = Tasks::new();
-        let (opened, mut tunnels) = mpsc::unbounded_channel::<OnUpgrade>();
-        let service = service_fn(move |mut request: Request<Incoming>| {
-            let _ = opened.send(hyper::upgrade::on(&mut request));
-            async { Ok::<_, Infallible>(Response::new(Empty::<Bytes>::new())) }
+        let (offered, mut offers) = mpsc::unbounded_channel();
+        tasks.spawn(async move {
+            let _ = http2::serve(stream, |offer| drop(offered.send(offer))).await;
         });
-        let serving = http2::server(tasks.clone()).serve_connection(TokioIo::new(stream), service);
-        tasks.execute(async move {
-            let _ = serving.await;
-        });
-        let tunnel = tunnels.recv().await.unwrap().await.unwrap();
+        let session = patiently(offers.recv()).await.unwrap();
         Puppet {
-            talk: Talk::new(TokioIo::new(tunnel)),
+            talk: Talk::new(session.accept().unwrap()),
+            offers,
             _alive: alive,
         }
     }
@@ -354,8 +574,27 @@ impl Office {
     }
 }
 
+pub(crate) struct Running {
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<()>,
+}
+
+impl Running {
+    pub(crate) async fn stop(mut self) {
+        drop(self.stop.take());
+        (&mut self.task).await.unwrap();
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 pub(crate) struct Puppet {
-    pub(crate) talk: Talk<Tunnel>,
+    pub(crate) talk: Talk<Channel>,
+    pub(crate) offers: mpsc::UnboundedReceiver<Offer>,
     _alive: Alive,
 }
 
@@ -363,6 +602,8 @@ impl Puppet {
     pub(crate) async fn answer(&mut self, seq: i64) {
         while !matches!(self.talk.next().await.unwrap(), Some(PanelMessage::Ask)) {}
         self.talk.say(&beat(seq)).await.unwrap();
+        let probe = patiently(self.offers.recv()).await.unwrap();
+        probe.refuse(StatusCode::NOT_FOUND);
     }
 
     pub(crate) async fn last_word(&mut self) -> Option<PanelMessage> {

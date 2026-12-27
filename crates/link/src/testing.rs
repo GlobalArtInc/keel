@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -35,7 +36,11 @@ struct State {
 }
 
 #[derive(Clone, Debug)]
-pub struct Cable(Arc<watch::Sender<State>>);
+pub struct Cable {
+    state: Arc<watch::Sender<State>>,
+    there: Arc<AtomicU64>,
+    back: Arc<AtomicU64>,
+}
 
 impl Cable {
     pub fn between<A, B>(near: A, far: B) -> Self
@@ -43,7 +48,11 @@ impl Cable {
         A: AsyncRead + AsyncWrite + Send + 'static,
         B: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let cable = Self(Arc::new(watch::Sender::new(State::default())));
+        let cable = Self {
+            state: Arc::new(watch::Sender::new(State::default())),
+            there: Arc::default(),
+            back: Arc::default(),
+        };
         let (near_reader, near_writer) = split(near);
         let (far_reader, far_writer) = split(far);
         tokio::spawn(cable.clone().carry(near_reader, far_writer, Way::There));
@@ -52,26 +61,37 @@ impl Cable {
     }
 
     pub fn freeze(&self) {
-        self.0.send_modify(|state| state.frozen = true);
+        self.state.send_modify(|state| state.frozen = true);
     }
 
     pub fn thaw(&self) {
-        self.0.send_modify(|state| state.frozen = false);
+        self.state.send_modify(|state| state.frozen = false);
     }
 
     pub fn cut(&self) {
-        self.0.send_modify(|state| state.cut = true);
+        self.state.send_modify(|state| state.cut = true);
     }
 
     pub fn cut_after(&self, way: Way, bytes: u64) {
-        self.0.send_modify(|state| match way {
+        self.state.send_modify(|state| match way {
             Way::There => state.there = Some(bytes),
             Way::Back => state.back = Some(bytes),
         });
     }
 
+    pub fn passed(&self, way: Way) -> u64 {
+        self.counted(way).load(Ordering::Relaxed)
+    }
+
     pub fn delay(&self, delay: Duration) {
-        self.0.send_modify(|state| state.delay = delay);
+        self.state.send_modify(|state| state.delay = delay);
+    }
+
+    fn counted(&self, way: Way) -> &AtomicU64 {
+        match way {
+            Way::There => &self.there,
+            Way::Back => &self.back,
+        }
     }
 
     async fn carry<A, B>(self, from: ReadHalf<A>, to: WriteHalf<B>, way: Way)
@@ -79,7 +99,7 @@ impl Cable {
         A: AsyncRead + AsyncWrite,
         B: AsyncRead + AsyncWrite,
     {
-        let mut over = self.0.subscribe();
+        let mut over = self.state.subscribe();
         tokio::select! {
             biased;
             _ = over.wait_for(|state| state.cut) => {}
@@ -101,13 +121,13 @@ impl Cable {
         A: AsyncRead + AsyncWrite,
         B: AsyncRead + AsyncWrite,
     {
-        let mut thawed = self.0.subscribe();
+        let mut thawed = self.state.subscribe();
         let mut passed = 0_u64;
         let mut chunk = [0; CHUNK];
         loop {
             let mut read = from.read(&mut chunk).await?;
             let _ = thawed.wait_for(|state| !state.frozen).await;
-            let state = self.0.borrow().clone();
+            let state = self.state.borrow().clone();
             if !state.delay.is_zero() {
                 sleep(state.delay).await;
             }
@@ -125,6 +145,7 @@ impl Cable {
             to.write_all(&chunk[..read]).await?;
             to.flush().await?;
             passed += read as u64;
+            self.counted(way).store(passed, Ordering::Relaxed);
             if last.is_some_and(|last| passed >= last) {
                 self.cut();
             }

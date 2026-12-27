@@ -10,8 +10,10 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use super::pace::Pace;
 use super::places::{Guest, Place, guest};
 use super::records::{Record, Recorded, Records};
+use super::tunnels::{LinkError, Pipe, Room, Tunnel};
 use super::{Beaten, Gate, Greeting, Panel, Shown, foreign};
-use crate::http2::{self, Alive, Requests, SESSION, Tunnel, TunnelError};
+use crate::channel::Channel;
+use crate::http2::{self, Alive, Requests, SESSION, TunnelError};
 use crate::message::{
     Hello, Hidden, LineError, NodeMessage, PanelMessage, REVISION, Welcome, tidy,
 };
@@ -37,9 +39,11 @@ struct Inner {
     run: String,
     number: i64,
     requests: Requests,
+    room: Room,
     orders: mpsc::Sender<Order>,
     renewing: Mutex<Option<Renewing>>,
     renewal: Duration,
+    opening: Duration,
     beats: watch::Sender<u64>,
     closing: watch::Sender<Option<String>>,
     over: watch::Sender<bool>,
@@ -66,6 +70,19 @@ impl Session {
 
     pub fn number(&self) -> i64 {
         self.0.number
+    }
+
+    pub async fn open(&self, tunnel: Tunnel) -> Result<Pipe, LinkError> {
+        let place = self.0.room.enter(tunnel)?;
+        let opening = http2::tunnel(&self.0.requests, tunnel.kind(), Some(place));
+        let channel = tokio::select! {
+            biased;
+            reason = self.closing() => return Err(LinkError::over(&reason)),
+            opened = timeout(self.0.opening, opening) => {
+                opened.map_err(|_| LinkError::silent())??
+            }
+        };
+        Ok(Pipe::new(channel))
     }
 
     pub async fn ask(&self, within: Duration) -> bool {
@@ -154,7 +171,7 @@ enum Unwelcome {
     #[error("it did not say hello in time")]
     Late,
     #[error(transparent)]
-    Http(#[from] hyper::Error),
+    Http(#[from] h2::Error),
     #[error("it opened no session: {0}")]
     Tunnel(#[from] TunnelError),
     #[error(transparent)]
@@ -197,7 +214,7 @@ where
 }
 
 struct Entered {
-    talk: Talk<Tunnel>,
+    talk: Talk<Channel>,
     requests: Requests,
     alive: Alive,
     hello: Hello,
@@ -208,7 +225,7 @@ where
     IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let (alive, requests) = http2::client(stream).await?;
-    let mut talk = Talk::new(http2::tunnel(&requests, SESSION).await?);
+    let mut talk = Talk::new(http2::tunnel(&requests, SESSION, None).await?);
     let mut unknown = Pace::of_unknown();
     let mut hello = loop {
         match talk.next::<NodeMessage>().await? {
@@ -310,9 +327,11 @@ async fn open(panel: &Panel, node: String, welcomed: Welcomed, place: Place<Gues
         run: hello.run,
         number,
         requests,
+        room: Room::new(&panel.limits),
         orders,
         renewing: Mutex::new(None),
         renewal: panel.limits.renewal,
+        opening: panel.limits.opening,
         beats: watch::Sender::new(0),
         closing: watch::Sender::new(None),
         over: watch::Sender::new(false),
@@ -338,6 +357,7 @@ async fn open(panel: &Panel, node: String, welcomed: Welcomed, place: Place<Gues
         Err(error) => lost(&error),
     };
     let reason = opened.reason.clone();
+    session.close(&reason);
     drop(opened);
     part(
         &mut talk,
@@ -348,7 +368,7 @@ async fn open(panel: &Panel, node: String, welcomed: Welcomed, place: Place<Gues
     drop(over);
 }
 
-async fn part(talk: &mut Talk<Tunnel>, last: &PanelMessage, patience: Duration) {
+async fn part(talk: &mut Talk<Channel>, last: &PanelMessage, patience: Duration) {
     match timeout(patience, talk.say(last)).await {
         Ok(Ok(())) => talk.farewell(patience).await,
         Ok(Err(error)) => tracing::debug!(%error, "the last word did not reach the node"),
@@ -380,7 +400,7 @@ impl Drop for Over {
 async fn hold(
     panel: &Panel,
     session: &Session,
-    talk: &mut Talk<Tunnel>,
+    talk: &mut Talk<Channel>,
     mut ordered: mpsc::Receiver<Order>,
 ) -> String {
     let mut beats = Pace::one_in(panel.limits.between_beats);
@@ -456,7 +476,7 @@ async fn hold(
     }
 }
 
-async fn answer(panel: &Panel, talk: &mut Talk<Tunnel>, recorded: Recorded) -> Result<(), String> {
+async fn answer(panel: &Panel, talk: &mut Talk<Channel>, recorded: Recorded) -> Result<(), String> {
     let answer = match recorded {
         Recorded::Beat { seq, beaten } => PanelMessage::Ack {
             seq,
