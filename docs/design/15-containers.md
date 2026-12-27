@@ -163,6 +163,7 @@ stricter of the kind column and the last column applies.
 | `adopt` (take under management) | — | yes | no | Podman: yes, the new container gets a range of its own. Docker: no |
 | `update.start` | yes | no, `adopt` first | no | no |
 | `recreate` (the Edit button: a new description, the same path as `update.start`) | yes | no, `adopt` first | no | no |
+| `change` (new ports, new settings files or both, the same path as `update.start`) | yes, outside a stack | no, `adopt` first | no | no |
 | `update.revert` | yes, only to the recorded previous one | no | no | no |
 | `update.state`, `op.state` | yes | — | — | yes |
 | `remove` | yes | only a stopped one | no | yes |
@@ -225,10 +226,10 @@ has access to the engine socket".
 
 ## 7. Before every start
 
-The same for `create`, `start`, `restart`, `update.start`, `recreate`, `update.revert`, `adopt` and
-every start the service of section 11 makes. All of it happens under one server lock, `engine`, the
-engine call included: otherwise another operation attaches a volume between the check and the start.
-`stop`, reads, `logs` and long waits do not take the lock.
+The same for `create`, `start`, `restart`, `update.start`, `recreate`, `change`, `update.revert`,
+`adopt` and every start the service of section 11 makes. All of it happens under one server lock,
+`engine`, the engine call included: otherwise another operation attaches a volume between the check
+and the start. `stop`, reads, `logs` and long waits do not take the lock.
 
 An own container goes through every step and a foreign one through steps 1, 3, 4, 6 and 8. A
 violator goes through step 1 and the reverse rule of section 6 (rule 2) only: root chose its folders
@@ -292,7 +293,23 @@ everything inside them (`/etc/x` too); and any folder that has a forbidden one i
   through a temporary file opened with `O_EXCL | O_NOFOLLOW` and a rename.
 - At most 256 KiB per file and 64 files per owner.
 - Files are mounted into the container read-only, one by one, at the `target` of the description.
-  New content is a new file and a `recreate`, which is confirmed.
+  New content is a new file and a `recreate` or a `change`, which is confirmed.
+- A `change` carries whole files, `{name, target, content, secret}`, and its list takes the place of
+  the former one: a file that is not in it is no longer mounted. The contents are written beside the
+  former ones before the container stops, and the list of the owner is replaced only when the new
+  container has passed its check. After a refusal or a failure the former files are all there and
+  still belong to the container.
+- The files a `recreate` brings are written beside the former ones too. When the new container has
+  passed its check they join the list of the owner, each in the place of the one with its name. A
+  file the description does not mount is not kept.
+- While a container is being changed, `file.put` and `file.remove` of its files are refused with
+  `containers.failed.in_progress`: the end of the change would replace what they have written.
+- The contents of a `change` or a `recreate` that is refused or has failed are dropped as soon as
+  the former container is back, and those of one that was cut before its first step as soon as the
+  service closes it. What a cut has left before the change was recorded goes before the next one
+  that brings files to the same container, or when the service starts for the first time after a
+  boot of the server. The container before the last change keeps its files for as long as it can be
+  brought back.
 - `secret: true` means that no read of the agent gives the content out and that the journal records
   only the size. The file lies on the disk readable by root; there is no encryption here.
 
@@ -329,18 +346,29 @@ new address.
 - A container is always given an explicit address. The default is 127.0.0.1. A port open to the
   world goes past the site, its certificate and the firewall of the server; the screen asks to
   confirm it and the list shows it.
-- Service ports are closed: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432, everything below 1024
-  and everything that already has a listener.
+- Service ports are closed on every address: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432 and
+  everything below 1024. Any other port is refused only when a listener is in its way.
 - A listener is in the way when it has the same number, the same protocol and an address the two
   share: the same one, or one that stands for every address. `0.0.0.0` covers every IPv4 address and
   `::` covers all of both families, because the kernel does not tell whether it takes IPv4 too.
-- Before `update.start`, `recreate` or `update.revert` stops a container, its own listeners are left
-  out of the list: exactly the pairs of address and port the engine names for it, not every listener
-  with the same number. What remains is what the new container finds when it starts, and the former
-  one if it has to return. When either would find its port taken, nothing is stopped.
-- Podman takes the ports of a container as soon as it is prepared, in the state `initialized`, before
-  it runs. A listener found then is the container itself and not a neighbour. A prepared container
-  is stopped without waiting: nothing runs in it yet.
+- Before `update.start`, `recreate`, `change`, `update.revert` or `adopt` stops a container, its own
+  listeners are left out of the list: exactly the pairs of address and port the engine names for it,
+  not every listener with the same number. What remains is what the new container finds when it
+  starts, and the former one if it has to return. When either would find its port taken, nothing is
+  stopped. The step that stops the container asks once more, because the service may have come back
+  long after the request. The ports of a foreign container are the ones the engine names, on every
+  address too. A container in the network of the server is a violator, and its `adopt` is refused
+  before the ports are looked at (`containers.denied.violator`).
+- The rules of a new port are laid before the new container is created and those of the former one
+  stay beside them, so at no moment is a port open wider than its container asks.
+- Podman takes the ports of a container as soon as it is prepared, in the state `initialized`,
+  before it runs. A listener found then is the container itself and not a neighbour. A prepared
+  container is stopped without waiting: nothing runs in it yet. The previous container that a
+  failed `update.revert` left prepared is stopped too, so that the current one finds its ports
+  free. When the answer to that stop is lost and the container is still prepared, it is stopped
+  again, with the pauses of section 11. If the engine has answered and the container keeps its ports
+  all the same, the way back goes on without it and the operation ends with an error; it is not
+  removed.
 - The agent never touches foreign ports or foreign tables: SSH or port 1501 cannot be closed through
   Keel.
 
@@ -453,6 +481,9 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   stop delays neither the rules nor the containers that failed.
 - A restart of an own container whose agent was killed is closed as interrupted on the next pass, as
   soon as nobody holds `leads/<op>`. The container then comes up by the rules of a reboot.
+- A change whose agent was killed after it was recorded and before its first step is closed the
+  same way. Nothing was stopped yet, so the container goes on and is free for the next operation.
+  When the first step cannot be written and the agent lives, the record is taken back at once.
 - A way back is refused before the current container stops when the previous one could not start: a
   network, a file or a folder of it is gone, or its ports were published on another address. An
   update is not held up by an old address, it is what brings the new one.
@@ -491,14 +522,25 @@ connection or a reboot at any step the service continues or brings the previous 
 Unnamed volumes are handed to the new container by name. A rollback does not undo changes to data.
 
 A container the panel creates has its own name as an alias in its network, so its neighbours need
-not know the name the engine gave it. An update or a `recreate` of a container outside a stack adds
-the alias when it is missing. When another container of the network, running or not, has the name
-already, a creation is refused with `containers.refusal.name_taken`, and an update goes on without
-the alias and says so in the journal. In a stack the names are those of its services.
+not know the name the engine gave it. An update, a `recreate` or a `change` of a container outside a
+stack adds the alias when it is missing. When another container of the network, running or not, has
+the name already, a creation is refused with `containers.refusal.name_taken`, and the others go on
+without the alias and say so in the journal. In a stack the names are those of its services.
 
-`recreate` and `adopt` go the same way as `update.start`. In an `adopt` the previous container is
-stopped, renamed and written into the state; the new one is checked; if it does not come up, the
-previous one returns. The previous one is removed only after a successful check.
+`change {op, id, ports, files}` changes an own container without a whole new description. A list
+that is left out stays as it was, one that is given takes the place of the former one, and a request
+without both is refused (`containers.denied.no_target`). The agent takes the rest from its own
+record and the values of the secret variables from the container itself, as in an update, so the
+panel neither knows them nor sends them. The image is the very one the container runs, even when its
+tag has moved since. A container of a stack is refused (`containers.denied.in_stack`): its ports and
+files are changed in the file of the stack. The contents of the files are in no error, in no journal
+and not in `ops/<op>.json`, which holds only the keyed mark of the request. Like any other request,
+it has to fit into the 1 MiB line of the agent. A container that was stopped runs after a `change`,
+as after an update.
+
+`recreate`, `change` and `adopt` go the same way as `update.start`. In an `adopt` the previous
+container is stopped, renamed and written into the state; the new one is checked; if it does not
+come up, the previous one returns. The previous one is removed only after a successful check.
 
 ## 12. Formats
 

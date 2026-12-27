@@ -60,6 +60,9 @@ pub enum Operation<'a> {
     Recreate {
         target: &'a Seen,
     },
+    Change {
+        target: &'a Seen,
+    },
     UpdateRevert {
         target: &'a Seen,
         recorded: Option<&'a str>,
@@ -80,6 +83,7 @@ impl<'a> Operation<'a> {
             Self::Adopt { target }
             | Self::UpdateStart { target }
             | Self::Recreate { target }
+            | Self::Change { target }
             | Self::UpdateRevert { target, .. } => Some(target),
             Self::List
             | Self::Get
@@ -163,7 +167,7 @@ fn rights(operation: Operation<'_>) -> Row {
             VIOLATOR,
             Shared::Podman,
         ),
-        Operation::UpdateStart { .. } | Operation::Recreate { .. } => {
+        Operation::UpdateStart { .. } | Operation::Recreate { .. } | Operation::Change { .. } => {
             row(Cell::Checked, ADOPT_FIRST, VIOLATOR, Shared::No)
         }
         Operation::UpdateRevert { target, recorded } => row(
