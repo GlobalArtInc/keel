@@ -880,10 +880,11 @@ call. It asks for it when a pod or a template of pods anywhere in the text has `
 `hostPID`, `hostIPC`, `hostNetwork`, `hostProcess`, a `hostPath` or the capabilities `ALL` or
 `SYS_ADMIN`; when a PersistentVolume names a folder of a node (`hostPath`, `local`); for a Role, a
 ClusterRole and their bindings; for every object of `admissionregistration.k8s.io`, since a webhook is
-given what is written to the cluster, Secrets among it, and like a policy can change or refuse it; and
-when the object carries a mark of Flux or Argo CD. Keel warns and does not forbid: what may run is for
-the cluster to decide, with Pod Security or a policy, or else no agent of the nodes could be
-installed.
+given what is written to the cluster, Secrets among it, and like a policy can change or refuse it; for
+an APIService with a `spec.service` and a CustomResourceDefinition whose `spec.conversion.strategy` is
+`Webhook`, since both hand the objects of their kinds to another service; and when the object carries
+a mark of Flux or Argo CD. Keel warns and does not forbid: what may run is for the cluster to decide,
+with Pod Security or a policy, or else no agent of the nodes could be installed.
 
 This is a guard against a text pasted without reading and not a limit of `work`. Whoever may create a
 Deployment can give its pods any Secret and any service account of the namespace, also when the switch

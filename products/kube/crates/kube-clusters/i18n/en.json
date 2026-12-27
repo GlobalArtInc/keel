@@ -1199,7 +1199,7 @@
           "whole": "Objects of this kind belong to the whole cluster. Remove the namespace"
         },
         "help": {
-          "agreed": "Needed when the text gives power over the nodes, the rights or the new objects of the cluster, or when Flux or Argo CD manages the object",
+          "agreed": "Needed when the text gives power over the nodes, the rights or the new objects of the cluster, hands its requests to another service, or when Flux or Argo CD manages the object",
           "namespace": "For objects that do not name a namespace themselves",
           "text": "Put a line with --- between them. Up to 50 objects and 512 KiB at a time"
         },
@@ -1230,6 +1230,7 @@
           "host_process_unnamed": "The containers run as processes of the Windows node itself (hostProcess). They get full control of the node",
           "privileged": "The container {container} runs as privileged. It gets full control of every node it runs on, with all that is stored there",
           "privileged_unnamed": "The object asks for privileged. A container with it gets full control of every node it runs on, with all that is stored there",
+          "relay": "The object hands requests of the cluster to another service. That service can see the objects of these kinds and change them",
           "rights": "The object gives rights in the cluster. Look at who gets them and what they allow",
           "sys_admin": "The container {container} gets SYS_ADMIN. With it a container can take over the node",
           "sys_admin_unnamed": "The object asks for SYS_ADMIN. A container with it can take over the node"

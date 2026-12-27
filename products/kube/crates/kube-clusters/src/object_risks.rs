@@ -13,6 +13,9 @@ const OF_RIGHTS: [&str; 4] = [
     "cluster_role_binding",
 ];
 const ADMISSION: &str = "admissionregistration.k8s.io";
+const AGGREGATION: &str = "apiregistration.k8s.io";
+const API_SERVICE: &str = "APIService";
+const WEBHOOK: &str = "Webhook";
 const DEFINITION: &str = "definition";
 const VOLUME: &str = "volume";
 const CAPABILITY: &str = "CAP_";
@@ -35,6 +38,7 @@ pub(crate) enum RiskCode {
     HostNetwork,
     Rights,
     Admission,
+    Relay,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
@@ -46,28 +50,29 @@ pub(crate) struct Risk {
 }
 
 pub(crate) fn of(group: &str, kind: Option<&Entry>, object: &Value) -> BTreeSet<Risk> {
-    let mut found = BTreeSet::new();
-    if group == ADMISSION {
-        found.insert(Risk {
-            code: RiskCode::Admission,
-            container: None,
-        });
-    }
-    let is_of_rights = |entry: &Entry| OF_RIGHTS.contains(&entry.id);
-    if kind.is_some_and(is_of_rights) {
-        found.insert(Risk {
-            code: RiskCode::Rights,
-            container: None,
-        });
-    }
-    let is_volume = kind.is_some_and(|entry| entry.id == VOLUME);
-    if is_volume && object["spec"]["local"].is_object() {
-        found.insert(Risk {
-            code: RiskCode::HostPath,
-            container: None,
-        });
-    }
-    if kind.is_none_or(|entry| entry.id != DEFINITION) {
+    let is = |id: &str| kind.is_some_and(|entry| entry.id == id);
+    let spec = &object["spec"];
+    let is_served_elsewhere =
+        group == AGGREGATION && object["kind"] == API_SERVICE && !spec["service"].is_null();
+    let is_converted_elsewhere = is(DEFINITION) && spec["conversion"]["strategy"] == WEBHOOK;
+    let of_rights = kind.is_some_and(|entry| OF_RIGHTS.contains(&entry.id));
+    let mut found: BTreeSet<Risk> = [
+        (RiskCode::HostPath, is(VOLUME) && spec["local"].is_object()),
+        (RiskCode::Rights, of_rights),
+        (RiskCode::Admission, group == ADMISSION),
+        (
+            RiskCode::Relay,
+            is_served_elsewhere || is_converted_elsewhere,
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, is_met)| *is_met)
+    .map(|(code, _)| Risk {
+        code,
+        container: None,
+    })
+    .collect();
+    if !is(DEFINITION) {
         look(object, None, &mut found);
     }
     found
@@ -133,6 +138,8 @@ mod tests {
     use keel_kube_client::catalog::by_id;
 
     use super::*;
+
+    const CRD: &str = "apiextensions.k8s.io";
 
     fn found(kind: &str, object: &Value) -> Vec<(RiskCode, Option<String>)> {
         let kind = by_id(kind);
@@ -242,5 +249,43 @@ mod tests {
             Some(RiskCode::Admission)
         );
         assert!(of("policy", None, &json!({})).is_empty());
+    }
+
+    #[test]
+    fn what_hands_requests_to_another_service_is_a_risk_and_what_the_cluster_serves_is_not() {
+        let api = |spec: Value| {
+            let object = json!({ "kind": API_SERVICE, "spec": spec });
+            of(AGGREGATION, None, &object)
+        };
+        let definition = |spec: Value| of(CRD, by_id(DEFINITION), &json!({ "spec": spec }));
+        let service = json!({ "name": "metrics", "namespace": "monitoring" });
+        let scheme = json!({ "properties": { "hostPath": { "type": "string" } } });
+        let relay = BTreeSet::from([Risk {
+            code: RiskCode::Relay,
+            container: None,
+        }]);
+        for (found, is_relay) in [
+            (api(json!({ "service": service })), true),
+            (api(json!({ "group": "example.com" })), false),
+            (api(json!({ "service": null })), false),
+            (
+                definition(
+                    json!({ "conversion": { "strategy": "Webhook" }, "versions": [scheme] }),
+                ),
+                true,
+            ),
+            (
+                definition(json!({ "conversion": { "strategy": "None" } })),
+                false,
+            ),
+            (definition(json!({ "versions": [scheme] })), false),
+        ] {
+            let expected = if is_relay {
+                relay.clone()
+            } else {
+                BTreeSet::new()
+            };
+            assert_eq!(found, expected);
+        }
     }
 }
