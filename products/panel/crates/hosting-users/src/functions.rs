@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use keel::prelude::*;
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
@@ -6,6 +8,8 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, SqlErr,
 };
+use keel::sdk::serde_json;
+use keel::types::ErrorCode;
 
 use keel_host::api::{AccountState, HostExecutor, Origin, UserCheck};
 
@@ -33,6 +37,7 @@ const ACCOUNT_SUSPEND: &str = "keel.account.suspend";
 const ACCOUNT_RESUME: &str = "keel.account.resume";
 const PRINCIPAL_ACCOUNT: &str = "hosting.user.error.principal";
 const OPTIONS: &str = "hosting.user.options";
+const ACCOUNT_OPTIONS: &str = "keel.account.options";
 const MAX_OPTIONS: u32 = 100;
 pub(crate) const NAME_ERROR: &str = "hosting.user.error.name";
 const ON_HOST: &str = "hosting.user.error.host";
@@ -320,15 +325,50 @@ pub(crate) fn options() -> FunctionDef {
                 .await?;
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
+            let accounts = account_labels(&call, &rows).await?;
             Ok(Choices {
                 data: rows
                     .into_iter()
-                    .map(|row| Choice::new(row.id, row.name))
+                    .map(|row| {
+                        let choice = Choice::new(row.id, row.name);
+                        match accounts.get(&row.account_id) {
+                            Some(label) => choice.hint(label.as_str()),
+                            None => choice,
+                        }
+                    })
                     .collect(),
                 more,
                 total: None,
             })
         })
+}
+
+async fn account_labels<P>(
+    call: &Call<P>,
+    rows: &[user::Model],
+) -> Result<BTreeMap<String, String>> {
+    let several = matches!(
+        call.account_scope(),
+        AccountScope::All | AccountScope::Subtree(_)
+    );
+    if !several || rows.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let accounts: BTreeSet<&str> = rows.iter().map(|row| row.account_id.as_str()).collect();
+    let answer = match call
+        .invoke(ACCOUNT_OPTIONS, json!({ "values": accounts }))
+        .await
+    {
+        Ok(answer) => answer,
+        Err(error) if error.code() == ErrorCode::Forbidden => return Ok(BTreeMap::new()),
+        Err(error) => return Err(error),
+    };
+    let choices: Choices = serde_json::from_value(answer)?;
+    Ok(choices
+        .data
+        .into_iter()
+        .map(|choice| (choice.value, choice.label))
+        .collect())
 }
 
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
