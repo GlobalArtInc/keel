@@ -5,7 +5,10 @@
         "create": "Back up a site",
         "delete": "Delete",
         "download": "Download",
-        "restore": "Restore"
+        "edit": "Edit",
+        "own": "A rule of its own for a site",
+        "restore": "Restore",
+        "rule": "Edit"
       },
       "apply": {
         "title": "Restore a site"
@@ -16,10 +19,15 @@
         "copies": "Copies",
         "createdAt": "Taken",
         "domain": "Site",
+        "keeps": "Copies kept",
         "lastAt": "Last backup",
+        "nextAt": "Next",
         "reason": "Reason",
         "scheduled": "Scheduled",
-        "state": "State"
+        "scope": "How many",
+        "state": "State",
+        "subject": "For what",
+        "when": "When"
       },
       "component": {
         "backups": "{count} backups",
@@ -78,6 +86,12 @@
         "unfetched": "Backup {id} could not be read from the storage. Try again later; if that does not help, tell the administrator of the server",
         "untagged": "Backup {id} is only in the storage, and nothing proves that this server made it, so it cannot be restored here. It can still be downloaded"
       },
+      "help": {
+        "keepLocal": "Zero: removed from the server as soon as it is sent.",
+        "keepRemote": "Extra ones are removed only after a new copy succeeded.",
+        "storage": "Empty: the copies stay on the server only.",
+        "storageOfSite": "Empty: as in the rule “All sites”."
+      },
       "list": {
         "heading": "Backups of {domain}",
         "only_here": "The backup of {date} is only on the server",
@@ -86,7 +100,11 @@
         "title": "Site backups"
       },
       "menu": {
-        "backup": "Backups"
+        "backup": "Backups",
+        "copies": "Copies",
+        "rules": "Rules",
+        "schedules": "Schedules",
+        "storages": "Storages"
       },
       "overview": {
         "notice": {
@@ -121,13 +139,82 @@
         "title": "Restore a site"
       },
       "rule": {
+        "at": "Time",
+        "at.00:00": "00:00",
+        "at.01:00": "01:00",
+        "at.02:00": "02:00",
+        "at.03:00": "03:00",
+        "at.04:00": "04:00",
+        "at.05:00": "05:00",
+        "at.06:00": "06:00",
+        "at.07:00": "07:00",
+        "at.08:00": "08:00",
+        "at.09:00": "09:00",
+        "at.10:00": "10:00",
+        "at.11:00": "11:00",
+        "at.12:00": "12:00",
+        "at.13:00": "13:00",
+        "at.14:00": "14:00",
+        "at.15:00": "15:00",
+        "at.16:00": "16:00",
+        "at.17:00": "17:00",
+        "at.18:00": "18:00",
+        "at.19:00": "19:00",
+        "at.20:00": "20:00",
+        "at.21:00": "21:00",
+        "at.22:00": "22:00",
+        "at.23:00": "23:00",
+        "day": "Day of the month",
+        "edit": {
+          "title": "The rule “All sites”"
+        },
+        "enabled": "Back up all sites",
         "error": {
           "no_number": "Say how many copies to keep in this storage, or 0 to send none",
           "no_place": "With 0 copies on the server every copy has to go to a storage: choose one and keep at least 1 copy there",
           "no_storage": "Choose the storage the copies go to, or keep 0 copies there",
           "storage_gone": "This storage is not connected any more. Choose another one"
         },
-        "sites": "All sites"
+        "every": "How often",
+        "every.day": "Every day",
+        "every.hour": "Every hour",
+        "every.month": "Every month",
+        "every.own": "Own expression",
+        "every.sixHours": "Every 6 hours",
+        "every.twelveHours": "Every 12 hours",
+        "every.week": "Every week",
+        "keepLocal": "Copies kept on the server",
+        "keepRemote": "Copies kept in the storage",
+        "page": {
+          "keeping": "Where and how many",
+          "when": "When"
+        },
+        "schedule": "Expression",
+        "sites": "All sites",
+        "storage": "Send to a storage",
+        "weekday": "Day of the week",
+        "weekday.friday": "Friday",
+        "weekday.monday": "Monday",
+        "weekday.saturday": "Saturday",
+        "weekday.sunday": "Sunday",
+        "weekday.thursday": "Thursday",
+        "weekday.tuesday": "Tuesday",
+        "weekday.wednesday": "Wednesday"
+      },
+      "rules": {
+        "keeps": {
+          "both": "{local} on the server, {remote} in “{storage}”",
+          "here": "{local} on the server",
+          "there": "{remote} in “{storage}”"
+        },
+        "notice": "A new site is backed up by the rule “All sites” at once.",
+        "scope": {
+          "none": "not backed up",
+          "off": "turned off",
+          "own": "own settings",
+          "sites": "Sites: {count}"
+        },
+        "title": "Backup rules"
       },
       "run": {
         "title": "Site backup"
@@ -138,36 +225,84 @@
           "delete": "Delete",
           "edit": "Edit"
         },
+        "at": "Time",
+        "at.00:00": "00:00",
+        "at.01:00": "01:00",
+        "at.02:00": "02:00",
+        "at.03:00": "03:00",
+        "at.04:00": "04:00",
+        "at.05:00": "05:00",
+        "at.06:00": "06:00",
+        "at.07:00": "07:00",
+        "at.08:00": "08:00",
+        "at.09:00": "09:00",
+        "at.10:00": "10:00",
+        "at.11:00": "11:00",
+        "at.12:00": "12:00",
+        "at.13:00": "13:00",
+        "at.14:00": "14:00",
+        "at.15:00": "15:00",
+        "at.16:00": "16:00",
+        "at.17:00": "17:00",
+        "at.18:00": "18:00",
+        "at.19:00": "19:00",
+        "at.20:00": "20:00",
+        "at.21:00": "21:00",
+        "at.22:00": "22:00",
+        "at.23:00": "23:00",
         "column": {
           "accountId": "Account",
           "domain": "Site",
           "keep": "Keep",
           "nextAt": "Next run",
-          "schedule": "Schedule"
+          "when": "Schedule"
         },
         "create": {
-          "title": "New backup schedule"
+          "title": "A rule of its own for a site"
         },
+        "day": "Day of the month",
         "edit": {
-          "title": "Backup schedule"
+          "title": "A rule of its own for a site"
         },
         "empty": "No backup schedules yet",
         "error": {
           "exists": "The site {site} already has a backup schedule",
-          "expression": "{schedule} is not a schedule: five cron fields, minute hour day month weekday",
+          "expression": "{schedule} is not a schedule: five fields, minute hour day month weekday",
           "id": "There is no backup schedule {id}",
           "ruled": "The administrator decides how the backups of {site} are kept, so only an administrator can delete this schedule",
           "turned_off": "The administrator turned off the scheduled backups of {site}"
         },
-        "keep": "Archives kept, the newest first",
+        "every": "How often",
+        "every.day": "Every day",
+        "every.hour": "Every hour",
+        "every.month": "Every month",
+        "every.own": "Own expression",
+        "every.sixHours": "Every 6 hours",
+        "every.twelveHours": "Every 12 hours",
+        "every.week": "Every week",
+        "keep": "Copies kept",
+        "keepLocal": "Copies kept on the server",
+        "keepRemote": "Copies kept in the storage",
         "list": {
           "title": "Backup schedules"
         },
-        "page": {
-          "main": "Backup schedule"
-        },
-        "schedule": "Schedule in UTC as five cron fields, such as 0 3 * * * for every night at 03:00; checked at the top of every hour",
-        "site": "Site"
+        "mode": "What to do",
+        "mode.off": "Do not back up",
+        "mode.own": "Back up its own way",
+        "page.keeping": "Where and how many",
+        "page.site": "Site",
+        "page.when": "When",
+        "schedule": "Expression",
+        "site": "Site",
+        "storage": "Send to a storage",
+        "weekday": "Day of the week",
+        "weekday.friday": "Friday",
+        "weekday.monday": "Monday",
+        "weekday.saturday": "Saturday",
+        "weekday.sunday": "Sunday",
+        "weekday.thursday": "Thursday",
+        "weekday.tuesday": "Tuesday",
+        "weekday.wednesday": "Wednesday"
       },
       "site": "Site",
       "state": {

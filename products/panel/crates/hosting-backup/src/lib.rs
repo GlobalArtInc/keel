@@ -51,6 +51,7 @@ const KEEP_MAX: u32 = 30;
 const KEEP_REMOTE_MAX: u32 = 365;
 const SITE_DELETE: &str = "hosting.site.delete";
 const STORAGE_DELETE: &str = "backup.storage.delete";
+const STORAGE_LIST: &str = "backup.storage.list";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 const SCHEDULED_EVERY: &str = "0 * * * *";
 
@@ -114,10 +115,24 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new("panel/backup/backups", functions::LIST)
                 .icon("archive")
-                .order(10),
+                .order(10)
+                .label("hosting.backup.menu.copies"),
         )
         .section(
             MenuSection::new("panel/backup", "hosting.backup.menu.backup", "archive").order(60),
+        )
+        .menu(
+            MenuNode::new("panel/backup/rules", rule_list::RULES)
+                .icon("list-checks")
+                .order(20)
+                .label("hosting.backup.menu.rules"),
+        )
+        .menu(
+            MenuNode::new("panel/backup/storages", STORAGE_LIST)
+                .icon("hard-drive")
+                .order(30)
+                .label("hosting.backup.menu.storages")
+                .level(Level::Admin),
         )
         .menu(
             MenuNode::new(
@@ -125,7 +140,9 @@ fn init(r: &mut Registrar) -> Result<()> {
                 "hosting.backup.schedule.list",
             )
             .icon("calendar")
-            .order(20),
+            .order(40)
+            .label("hosting.backup.menu.schedules")
+            .until(Level::Reseller),
         )
         .before(functions::CREATE, run::refuse_early)
         .within(SITE_DELETE, lifecycle::forget_sites)

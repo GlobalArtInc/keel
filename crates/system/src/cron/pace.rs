@@ -140,7 +140,7 @@ impl JsonSchema for Hour {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
 #[schemars(crate = "keel_sdk::schemars")]
 pub struct Pace {

@@ -495,6 +495,11 @@ async fn the_rules_are_the_one_for_all_sites_and_then_the_exceptions() {
             "keepRemote": remote,
             "storage": storage,
             "nextAt": next,
+            "scope": if mode == "on" { format!("Sites: {sites}") } else { "turned off".to_owned() },
+            "when": "Every day at 03:00",
+            "keeps": if remote > 0 { "7 on the server, 14 in “Cellar”" } else { "7 on the server" },
+            "nested": false,
+            "icon": "globe",
         })
     };
     let bare = listed().await;
@@ -502,6 +507,11 @@ async fn the_rules_are_the_one_for_all_sites_and_then_the_exceptions() {
     assert_eq!(
         bare["data"][0],
         first("off", 1, 0, Value::Null, Value::Null)
+    );
+    let asleep = &bare["notice"];
+    assert_eq!(
+        json!([asleep["tone"], asleep["open"]["screen"]]),
+        json!(["warning", "hosting.backup.rule.edit"])
     );
 
     let off = neighbour(&harness, "off.example.org").await;
@@ -513,6 +523,7 @@ async fn the_rules_are_the_one_for_all_sites_and_then_the_exceptions() {
     let off = data(&harness.call(Who::Admin, SCHEDULE_CREATE, off).await)["id"].clone();
     let all = listed().await;
     assert_eq!(all["total"], 3);
+    assert_eq!(all["notice"]["tone"], "info");
     assert_eq!(
         all["data"],
         json!([
@@ -528,6 +539,11 @@ async fn the_rules_are_the_one_for_all_sites_and_then_the_exceptions() {
                 "keepRemote": null,
                 "storage": null,
                 "nextAt": null,
+                "scope": "not backed up",
+                "when": null,
+                "keeps": null,
+                "nested": true,
+                "icon": null,
             },
             {
                 "id": own,
@@ -540,6 +556,11 @@ async fn the_rules_are_the_one_for_all_sites_and_then_the_exceptions() {
                 "keepRemote": 14,
                 "storage": "Cellar",
                 "nextAt": "2026-09-26T05:00:00Z",
+                "scope": "own settings",
+                "when": "Every day at 05:00",
+                "keeps": "2 on the server, 14 in “Cellar”",
+                "nested": true,
+                "icon": null,
             },
         ])
     );

@@ -492,3 +492,64 @@ async fn a_client_moves_its_schedule_and_neither_what_the_administrator_set_nor_
     assert_eq!(rows(&harness, state).await, ["off 0 4 * * * 5 2 1 9999"]);
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_time_chosen_from_the_lists_is_saved_as_its_expression_and_told_in_words() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+
+    let weekly = json!({ "enabled": true, "every": "week", "at": "23:00", "weekday": "sunday", "keepLocal": 3 });
+    let weekly = harness.call(Who::Admin, RULE_EDIT, weekly).await;
+    let weekly = data(&weekly);
+    assert_eq!(
+        json!([
+            weekly["schedule"],
+            weekly["every"],
+            weekly["at"],
+            weekly["weekday"],
+            weekly["keepRemote"]
+        ]),
+        json!(["0 23 * * 0", "week", "23:00", "sunday", 0])
+    );
+
+    let own = json!({ "site": site_id, "every": "sixHours", "keep": 5 });
+    let id = created(&harness, SCHEDULE_CREATE, own).await;
+    let listed = harness
+        .call(Who::A1, "hosting.backup.schedule.list", json!({}))
+        .await;
+    assert_eq!(data(&listed)["data"][0]["when"], "Every 6 hours");
+    let get = "hosting.backup.schedule.get";
+    let opened = harness.call(Who::A1, get, json!({ "id": id })).await;
+    let opened = data(&opened);
+    assert_eq!(
+        json!([opened["schedule"], opened["every"]]),
+        json!(["0 */6 * * *", "sixHours"])
+    );
+
+    let state = "SELECT schedule || ' ' || keep::text || ' ' || coalesce(keep_remote::text, '-') || ' ' || coalesce(storage_id, '-') FROM hosting_backup_schedule";
+    let limits =
+        json!({ "id": id, "every": "day", "at": "05:00", "keepRemote": 3, "storage": STORAGE });
+    data(&harness.call(Who::Admin, SCHEDULE_EDIT, limits).await);
+    assert_eq!(
+        rows(&harness, state).await,
+        [format!("0 5 * * * 5 3 {STORAGE}")]
+    );
+    let cleared = json!({ "id": id, "mode": "off", "storage": null });
+    data(&harness.call(Who::Admin, SCHEDULE_EDIT, cleared).await);
+    assert_eq!(rows(&harness, state).await, ["0 5 * * * 5 - -"]);
+
+    let unsaid = json!({ "id": id, "every": "day", "mode": "own" });
+    let reply = harness.call(Who::Admin, SCHEDULE_EDIT, unsaid).await;
+    let error = reply.error().expect("a time is missing");
+    assert!(
+        error
+            .fields
+            .iter()
+            .any(|field| field.path == "at"
+                && field.key.as_deref() == Some("cron.pace.error.missing")),
+        "{error:?}"
+    );
+    harness.finish().await;
+}

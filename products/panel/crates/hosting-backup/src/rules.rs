@@ -7,18 +7,20 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::serde_json;
 use keel_system::backup::api::{StorageUse, StorageUser, held, leaving};
+use keel_system::cron::api::{Pace, Timing};
 
-use crate::names::{self, SCHEDULE_MAX};
+use crate::names;
 use crate::{KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, rule, schedule};
 
 const GET: &str = "hosting.backup.rule.get";
+const SHOWN_WITH_A_STORAGE: &str = "storage";
 pub(crate) const EDIT: &str = "hosting.backup.rule.edit";
 pub(crate) const ALL_SITES: &str = "hosting.backup.rule.sites";
 const NO_PLACE: &str = "hosting.backup.rule.error.no_place";
 const NO_NUMBER: &str = "hosting.backup.rule.error.no_number";
 const NO_STORAGE: &str = "hosting.backup.rule.error.no_storage";
 const STORAGE_GONE: &str = "hosting.backup.rule.error.storage_gone";
-const EVERY_NIGHT: &str = "0 3 * * *";
+pub(crate) const EVERY_NIGHT: &str = "0 3 * * *";
 const AT_LEAST_ONE: &str = "CASE WHEN keep_local = 0 THEN 1 ELSE keep_local END";
 pub(crate) const STORAGES: &str = "backup.storage.options";
 pub(crate) const STORAGE_MAX: usize = 64;
@@ -33,14 +35,27 @@ struct Nothing {}
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct RuleEdit {
     enabled: bool,
-    #[schemars(length(min = 1, max = SCHEDULE_MAX))]
-    schedule: String,
-    #[schemars(range(min = 0, max = KEEP_MAX))]
+    #[serde(flatten)]
+    timing: Timing,
+    #[schemars(
+        range(min = 0, max = KEEP_MAX),
+        extend("x-ui" = json!({ "help": "hosting.backup.help.keepLocal" }))
+    )]
     keep_local: u32,
-    #[schemars(range(min = 0, max = KEEP_REMOTE_MAX))]
-    keep_remote: u32,
     #[serde(default)]
-    #[schemars(length(min = 1, max = STORAGE_MAX), extend("x-keel" = json!({ "options": STORAGES })))]
+    #[schemars(
+        range(min = 0, max = KEEP_REMOTE_MAX),
+        extend("x-ui" = json!({ "help": "hosting.backup.help.keepRemote" }))
+    )]
+    keep_remote: Option<u32>,
+    #[serde(default)]
+    #[schemars(
+        length(min = 1, max = STORAGE_MAX),
+        extend(
+            "x-keel" = json!({ "options": STORAGES }),
+            "x-ui" = json!({ "help": "hosting.backup.help.storage" })
+        )
+    )]
     storage: Option<String>,
 }
 
@@ -54,6 +69,8 @@ struct RuleEdit {
 pub(crate) struct RuleView {
     pub(crate) enabled: bool,
     pub(crate) schedule: String,
+    #[serde(flatten)]
+    pub(crate) pace: Pace,
     pub(crate) keep_local: i32,
     pub(crate) keep_remote: i32,
     pub(crate) storage: Option<String>,
@@ -65,6 +82,7 @@ impl RuleView {
         match row {
             Some(row) => Self {
                 enabled: row.enabled,
+                pace: Pace::of(&row.schedule),
                 schedule: row.schedule,
                 keep_local: row.keep_local,
                 keep_remote: row.keep_remote,
@@ -74,6 +92,7 @@ impl RuleView {
             None => Self {
                 enabled: false,
                 schedule: EVERY_NIGHT.to_owned(),
+                pace: Pace::of(EVERY_NIGHT),
                 keep_local: i32::try_from(KEEP_DEFAULT).unwrap_or(1),
                 keep_remote: 0,
                 storage: None,
@@ -98,14 +117,15 @@ pub(crate) fn edit() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::Admin, MANAGE)
         .unowned()
+        .ui(form())
         .handler(|call: Call<RuleEdit>| async move {
             let params = call.params();
             let now = call.require::<dyn Clock>()?.now();
-            let (text, next_at) = names::next_run(&params.schedule, now)?;
+            let (text, next_at) = names::next_run(&params.timing.expression()?, now)?;
             let keep_local = stored(params.keep_local);
-            let keep_remote = stored(params.keep_remote);
+            let keep_remote = params.keep_remote.map(stored);
             let storage = params.storage.as_deref();
-            sound(keep_local, Some(keep_remote), storage)?;
+            sound(keep_local, keep_remote, storage)?;
             let tx = call.tx()?;
             if let Some(storage) = storage {
                 hold(tx, storage).await?;
@@ -114,7 +134,7 @@ pub(crate) fn edit() -> FunctionDef {
                 enabled: Set(params.enabled),
                 schedule: Set(text),
                 keep_local: Set(keep_local),
-                keep_remote: Set(keep_remote),
+                keep_remote: Set(keep_remote.unwrap_or(0)),
                 storage_id: Set(params.storage.clone()),
                 next_at: Set(next_at),
                 updated_at: Set(now),
@@ -139,6 +159,18 @@ pub(crate) fn edit() -> FunctionDef {
             };
             Ok(RuleView::of(Some(row)))
         })
+}
+
+fn form() -> Form {
+    let when = std::iter::once("enabled").chain(Timing::FIELDS);
+    Timing::shown(
+        Form::new("hosting.backup.rule.edit.title")
+            .read(GET)
+            .page("when", when)
+            .page("keeping", ["keepLocal", "storage", "keepRemote"]),
+    )
+    .field("keepRemote")
+    .show_if(SHOWN_WITH_A_STORAGE)
 }
 
 pub(crate) fn stored(number: u32) -> i32 {

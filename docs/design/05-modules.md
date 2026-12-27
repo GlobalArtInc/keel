@@ -1642,8 +1642,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   (a task that checks the archive and writes the restore request the next start consumes).
 - The module keeps the storages of copies in the tables `backup_storage` and `backup_storage_key`
   ([04-storage.md](04-storage.md#storages-of-copies)). All functions `backup.storage.*` are for the
-  level `admin` with the permission `backup.storage.manage`, and no menu node leads to their screens
-  yet. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
+  level `admin` with the permission `backup.storage.manage`. The menu node `system/backup-storages`
+  leads to the list and yields, so a product that places the list in a section of its own, as
+  `hosting-backup` does, shows it there only. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
   all copies are on this server, or names the first storage that is not available.
   `backup.storage.create` and `backup.storage.update` are the forms, `backup.storage.get` reads one
   for the form and never gives the secret key, `backup.storage.password` puts all keys of a storage

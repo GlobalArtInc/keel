@@ -6,23 +6,28 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::serde::Deserializer;
 use keel::sdk::serde_json::Map;
+use keel::sdk::system::Texts;
 use keel::types::{ErrorCode, FieldError};
+use keel_system::cron::api::{Pace, Timing};
 
 use crate::functions::SITES;
-use crate::names::{self, SCHEDULE_MAX};
-use crate::rules::{STORAGE_MAX, STORAGES, hold, sound, stored};
+use crate::names;
+use crate::rules::{EVERY_NIGHT, STORAGE_MAX, STORAGES, hold, sound, stored};
 use crate::{KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, run, schedule};
 
 const LIST: &str = "hosting.backup.schedule.list";
 const GET: &str = "hosting.backup.schedule.get";
-const CREATE: &str = "hosting.backup.schedule.create";
-const EDIT: &str = "hosting.backup.schedule.edit";
-const DELETE: &str = "hosting.backup.schedule.delete";
+pub(crate) const CREATE: &str = "hosting.backup.schedule.create";
+pub(crate) const EDIT: &str = "hosting.backup.schedule.edit";
+pub(crate) const DELETE: &str = "hosting.backup.schedule.delete";
 const EXISTS: &str = "hosting.backup.schedule.error.exists";
 const MISSING: &str = "hosting.backup.schedule.error.id";
 const TURNED_OFF: &str = "hosting.backup.schedule.error.turned_off";
 const RULED: &str = "hosting.backup.schedule.error.ruled";
 const LAST_YEAR: i32 = 9999;
+const FOR_ADMINISTRATORS: &str = "$principal.level in ['admin', 'owner']";
+const FOR_EVERYBODY_ELSE: &str = "!($principal.level in ['admin', 'owner'])";
+const COPIED: &str = "mode != 'off'";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -58,22 +63,44 @@ struct Pick {
 struct ScheduleCreate {
     #[schemars(extend("x-keel" = json!({ "options": SITES })))]
     site: Id,
-    #[schemars(length(min = 1, max = SCHEDULE_MAX))]
-    schedule: String,
+    #[serde(flatten)]
+    timing: Timing,
     #[serde(default = "keep_default")]
     #[schemars(range(min = 1, max = KEEP_MAX))]
     keep: u32,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(extend(
+        "default" = "own",
+        "x-keel" = json!({ "level": "admin" }),
+        "x-ui" = json!({ "control": "switcher" })
+    ))]
     mode: Option<Copying>,
     #[serde(default)]
-    #[schemars(range(min = 0, max = KEEP_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(
+        range(min = 0, max = KEEP_MAX),
+        extend(
+            "x-keel" = json!({ "level": "admin" }),
+            "x-ui" = json!({ "help": "hosting.backup.help.keepLocal" })
+        )
+    )]
     keep_local: Option<u32>,
     #[serde(default)]
-    #[schemars(range(min = 0, max = KEEP_REMOTE_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(
+        range(min = 0, max = KEEP_REMOTE_MAX),
+        extend(
+            "x-keel" = json!({ "level": "admin" }),
+            "x-ui" = json!({ "help": "hosting.backup.help.keepRemote" })
+        )
+    )]
     keep_remote: Option<u32>,
     #[serde(default)]
-    #[schemars(length(min = 1, max = STORAGE_MAX), extend("x-keel" = json!({ "level": "admin", "options": STORAGES })))]
+    #[schemars(
+        length(min = 1, max = STORAGE_MAX),
+        extend(
+            "x-keel" = json!({ "level": "admin", "options": STORAGES }),
+            "x-ui" = json!({ "help": "hosting.backup.help.storageOfSite" })
+        )
+    )]
     storage: Option<String>,
 }
 
@@ -82,22 +109,46 @@ struct ScheduleCreate {
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct ScheduleEdit {
     id: Id,
-    #[schemars(length(min = 1, max = SCHEDULE_MAX))]
-    schedule: String,
-    #[serde(default = "keep_default")]
-    #[schemars(range(min = 1, max = KEEP_MAX))]
-    keep: u32,
+    #[serde(flatten)]
+    timing: Timing,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(with = "u32", range(min = 1, max = KEEP_MAX))]
+    keep: Option<u32>,
+    #[serde(default)]
+    #[schemars(extend(
+        "x-keel" = json!({ "level": "admin" }),
+        "x-ui" = json!({ "control": "switcher" })
+    ))]
     mode: Option<Copying>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u32>", range(min = 0, max = KEEP_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(
+        with = "Option<u32>",
+        range(min = 0, max = KEEP_MAX),
+        extend(
+            "x-keel" = json!({ "level": "admin" }),
+            "x-ui" = json!({ "help": "hosting.backup.help.keepLocal" })
+        )
+    )]
     keep_local: Option<Option<u32>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u32>", range(min = 0, max = KEEP_REMOTE_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(
+        with = "Option<u32>",
+        range(min = 0, max = KEEP_REMOTE_MAX),
+        extend(
+            "x-keel" = json!({ "level": "admin" }),
+            "x-ui" = json!({ "help": "hosting.backup.help.keepRemote" })
+        )
+    )]
     keep_remote: Option<Option<u32>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<String>", length(min = 1, max = STORAGE_MAX), extend("x-keel" = json!({ "level": "admin", "options": STORAGES })))]
+    #[schemars(
+        with = "Option<String>",
+        length(min = 1, max = STORAGE_MAX),
+        extend(
+            "x-keel" = json!({ "level": "admin", "options": STORAGES }),
+            "x-ui" = json!({ "help": "hosting.backup.help.storageOfSite" })
+        )
+    )]
     storage: Option<Option<String>>,
 }
 
@@ -163,8 +214,59 @@ fn next_of(mode: &str, next: DateTime<Utc>) -> Result<DateTime<Utc>> {
     }
 }
 
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingBackupScheduleRow")]
+struct Listed {
+    #[serde(flatten)]
+    row: schedule::Model,
+    when: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingBackupScheduleOpened")]
+struct Opened {
+    #[serde(flatten)]
+    row: schedule::Model,
+    #[serde(flatten)]
+    pace: Pace,
+}
+
+struct Listing;
+
+#[async_trait]
+impl ListSource for Listing {
+    type Row = Listed;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let select = call.account_scope().apply(schedule::Entity::find());
+        let page = fetch_page(select, call, spec).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = &call.principal().lang;
+        let data = page
+            .data
+            .into_iter()
+            .map(|row| Listed {
+                when: Pace::said(texts.as_ref(), lang, &row.schedule),
+                row,
+            })
+            .collect();
+        Ok(Page {
+            data,
+            total: page.total,
+            totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
+            footer: page.footer,
+            notice: page.notice,
+            columns: page.columns,
+        })
+    }
+}
+
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<schedule::Model>>(LIST)
+    function::<ListQuery, Page<Listed>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
         .owned::<schedule::Entity>()
@@ -176,7 +278,7 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
-            .column(Column::new("schedule", ColumnType::Text))
+            .column(Column::new("when", ColumnType::Text))
             .column(Column::new("keep", ColumnType::Number))
             .column(Column::new("nextAt", ColumnType::Datetime).sortable())
             .column(
@@ -204,15 +306,19 @@ pub(crate) fn list() -> FunctionDef {
             .empty("hosting.backup.schedule.empty", Some("create"))
             .invalidate_on(["hosting.backup.*"]))
         .default_sort("domain", SortDir::Asc)
-        .source(entity_source::<schedule::Entity>())
+        .source(Listing)
 }
 
 pub(crate) fn get() -> FunctionDef {
-    function::<Pick, schedule::Model>(GET)
+    function::<Pick, Opened>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
         .owned::<schedule::Entity>()
-        .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
+        .handler(|call: Call<Pick>| async move {
+            let row = load(call.db(), &call.params().id).await?;
+            let pace = Pace::of(&row.schedule);
+            Ok(Opened { row, pace })
+        })
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -220,8 +326,9 @@ pub(crate) fn create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
         .owned::<schedule::Entity>()
-        .ui(Form::new("hosting.backup.schedule.create.title")
-            .page("main", ["site", "schedule", "keep"]))
+        .ui(sections(
+            Form::new("hosting.backup.schedule.create.title").page("site", ["site", "mode"]),
+        ))
         .handler(|call: Call<ScheduleCreate>| async move {
             let params = call.params();
             refuse_given(
@@ -234,8 +341,13 @@ pub(crate) fn create() -> FunctionDef {
                 ],
             )?;
             let now = call.require::<dyn Clock>()?.now();
-            let (text, next_at) = names::next_run(&params.schedule, now)?;
             let mode = params.mode.unwrap_or(Copying::Own).as_str();
+            let text = if mode == schedule::OFF && params.timing.is_left_out() {
+                EVERY_NIGHT.to_owned()
+            } else {
+                params.timing.expression()?
+            };
+            let (text, next_at) = names::next_run(&text, now)?;
             let keep = stored(params.keep);
             let keep_local = params.keep_local.map(stored);
             let keep_remote = params.keep_remote.map(stored);
@@ -288,9 +400,12 @@ pub(crate) fn edit() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
         .owned::<schedule::Entity>()
-        .ui(Form::new("hosting.backup.schedule.edit.title")
-            .read(GET)
-            .page("main", ["schedule", "keep"]))
+        .ui(sections(
+            Form::new("hosting.backup.schedule.edit.title")
+                .read(GET)
+                .page("site", ["mode"])
+                .show_if(FOR_ADMINISTRATORS),
+        ))
         .handler(|call: Call<ScheduleEdit>| async move {
             let params = call.params();
             refuse_given(
@@ -303,7 +418,6 @@ pub(crate) fn edit() -> FunctionDef {
                 ],
             )?;
             let now = call.require::<dyn Clock>()?.now();
-            let (text, next_at) = names::next_run(&params.schedule, now)?;
             let tx = call.tx()?;
             if let Some(Some(storage)) = &params.storage {
                 hold(tx, storage).await?;
@@ -319,13 +433,26 @@ pub(crate) fn edit() -> FunctionDef {
             let mode = params
                 .mode
                 .map_or_else(|| row.mode.clone(), |mode| mode.as_str().to_owned());
-            let keep = stored(params.keep);
+            let text = if mode == schedule::OFF && params.timing.is_left_out() {
+                row.schedule.clone()
+            } else {
+                params.timing.expression()?
+            };
+            let (text, next_at) = names::next_run(&text, now)?;
+            let keep = match params.keep {
+                Some(number) => stored(number),
+                None if is_admin(&call) => row.keep,
+                None => stored(keep_default()),
+            };
             let keep_local = match params.keep_local {
                 Some(number) => number.map(stored),
                 None => row.keep_local,
             };
             let keep_remote = match params.keep_remote {
                 Some(number) => number.map(stored),
+                None if params.storage == Some(None) => {
+                    row.keep_remote.filter(|number| *number == 0)
+                }
                 None => row.keep_remote,
             };
             let storage = params
@@ -344,6 +471,18 @@ pub(crate) fn edit() -> FunctionDef {
             row.updated_at = Set(now);
             Ok(row.update(tx).await?)
         })
+}
+
+fn sections(form: Form) -> Form {
+    Timing::shown(
+        form.page("when", Timing::FIELDS)
+            .show_if(COPIED)
+            .page("keeping", ["keepLocal", "storage", "keepRemote", "keep"]),
+    )
+    .field("keepRemote")
+    .show_if("storage")
+    .field("keep")
+    .show_if(FOR_EVERYBODY_ELSE)
 }
 
 pub(crate) fn delete() -> FunctionDef {

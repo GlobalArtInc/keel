@@ -1,14 +1,31 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{EntityTrait, QueryOrder};
+use keel::sdk::system::Texts;
+use keel_system::cron::api::Pace;
 
 use crate::functions::under_the_rule;
 use crate::plan::Plan;
-use crate::rules::{ALL_SITES, RuleView};
+use crate::rules::{self, ALL_SITES, RuleView};
 use crate::seat::Voice;
-use crate::{READ, rule, schedule};
+use crate::{READ, rule, schedule, schedules};
 
-const RULES: &str = "hosting.backup.rules";
+pub(crate) const RULES: &str = "hosting.backup.rules";
+const SITES_UNDER: &str = "hosting.backup.rules.scope.sites";
+const TURNED_OFF: &str = "hosting.backup.rules.scope.off";
+const OWN_SETTINGS: &str = "hosting.backup.rules.scope.own";
+const NOT_COPIED: &str = "hosting.backup.rules.scope.none";
+const KEPT_HERE: &str = "hosting.backup.rules.keeps.here";
+const KEPT_THERE: &str = "hosting.backup.rules.keeps.there";
+const KEPT_BOTH: &str = "hosting.backup.rules.keeps.both";
+const NEW_SITES: &str = "hosting.backup.rules.notice";
+const ASLEEP_TITLE: &str = "hosting.backup.overview.notice.title";
+const ASLEEP_TEXT: &str = "hosting.backup.overview.notice.text";
+const ASLEEP_OPEN: &str = "hosting.backup.overview.notice.open";
+const IS_THE_RULE: &str = "kind == 'rule'";
+const IS_NO_EXCEPTION: &str = "kind != 'exception'";
+const IS_NOT_THE_RULE: &str = "kind != 'rule'";
+const ALL_SITES_ICON: &str = "globe";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -53,13 +70,27 @@ struct RuleRow {
     keep_remote: Option<usize>,
     storage: Option<String>,
     next_at: Option<DateTime<Utc>>,
+    scope: String,
+    when: Option<String>,
+    keeps: Option<String>,
+    nested: bool,
+    icon: Option<String>,
 }
 
 impl RuleRow {
-    fn of_all_sites(voice: &Voice, rule: Option<rule::Model>, sites: usize) -> Self {
+    fn of_all_sites(
+        voice: &Voice,
+        said: &impl Fn(&str) -> String,
+        rule: Option<rule::Model>,
+        sites: usize,
+    ) -> Self {
         let rule = RuleView::of(rule);
+        let keep_local = usize::try_from(rule.keep_local).ok();
         let keep_remote = usize::try_from(rule.keep_remote).unwrap_or(0);
-        let storage = rule.storage.filter(|_| keep_remote > 0);
+        let storage = rule
+            .storage
+            .filter(|_| keep_remote > 0)
+            .map(|storage| named(voice, storage));
         Self {
             id: rule::SITES.to_owned(),
             subject: voice.say(ALL_SITES, Value::Null),
@@ -70,15 +101,34 @@ impl RuleRow {
                 RuleMode::Off
             },
             sites: Some(sites),
+            scope: if rule.enabled {
+                voice.say(SITES_UNDER, json!({ "count": sites }))
+            } else {
+                voice.say(TURNED_OFF, Value::Null)
+            },
+            when: Some(said(&rule.schedule)),
+            keeps: Some(kept(
+                voice,
+                keep_local.unwrap_or(0),
+                keep_remote,
+                storage.as_deref(),
+            )),
             schedule: Some(rule.schedule),
-            keep_local: usize::try_from(rule.keep_local).ok(),
+            keep_local,
             keep_remote: Some(keep_remote),
-            storage: storage.map(|storage| named(voice, storage)),
+            storage,
             next_at: rule.next_at,
+            nested: false,
+            icon: Some(ALL_SITES_ICON.to_owned()),
         }
     }
 
-    fn of_exception(voice: &Voice, rule: Option<&rule::Model>, own: schedule::Model) -> Self {
+    fn of_exception(
+        voice: &Voice,
+        said: &impl Fn(&str) -> String,
+        rule: Option<&rule::Model>,
+        own: schedule::Model,
+    ) -> Self {
         let plan = Plan::of(rule, Some(&own));
         let is_off = own.is_off();
         let off = Self {
@@ -92,16 +142,27 @@ impl RuleRow {
             keep_remote: None,
             storage: None,
             next_at: None,
+            scope: voice.say(NOT_COPIED, Value::Null),
+            when: None,
+            keeps: None,
+            nested: true,
+            icon: None,
         };
         if is_off {
             return off;
         }
+        let keep_remote = plan.remote.as_ref().map_or(0, |remote| remote.keep);
+        let local = plan.local;
+        let storage = plan.storage().map(|storage| named(voice, storage));
         Self {
             mode: RuleMode::Own,
+            scope: voice.say(OWN_SETTINGS, Value::Null),
+            when: Some(said(&own.schedule)),
+            keeps: Some(kept(voice, local, keep_remote, storage.as_deref())),
             schedule: Some(own.schedule),
-            keep_local: Some(plan.local),
-            keep_remote: Some(plan.remote.as_ref().map_or(0, |remote| remote.keep)),
-            storage: plan.storage().map(|storage| named(voice, storage)),
+            keep_local: Some(local),
+            keep_remote: Some(keep_remote),
+            storage,
             next_at: Some(own.next_at),
             ..off
         }
@@ -113,6 +174,26 @@ fn named(voice: &Voice, storage: String) -> String {
         .name_of(&storage)
         .map(str::to_owned)
         .unwrap_or(storage)
+}
+
+fn kept(voice: &Voice, local: usize, remote: usize, storage: Option<&str>) -> String {
+    let params = json!({ "local": local, "remote": remote, "storage": storage });
+    let key = match storage {
+        None => KEPT_HERE,
+        Some(_) if local == 0 => KEPT_THERE,
+        Some(_) => KEPT_BOTH,
+    };
+    voice.say(key, params)
+}
+
+fn notice(voice: &Voice, is_on: bool) -> Notice {
+    if is_on {
+        return Notice::new(voice.say(NEW_SITES, Value::Null)).tone(NoticeTone::Info);
+    }
+    Notice::new(voice.say(ASLEEP_TITLE, Value::Null))
+        .tone(NoticeTone::Warning)
+        .text(voice.say(ASLEEP_TEXT, Value::Null))
+        .open(voice.say(ASLEEP_OPEN, Value::Null), rules::EDIT, [])
 }
 
 struct Rules;
@@ -132,20 +213,24 @@ impl ListSource for Rules {
             .order_by_asc(schedule::Column::Id)
             .all(db)
             .await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = &call.principal().lang;
+        let said = |expression: &str| Pace::said(texts.as_ref(), lang, expression);
+        let is_on = rule.as_ref().is_some_and(|rule| rule.enabled);
         let size = query.page_size as usize;
         let before = size.saturating_mul(query.page.saturating_sub(1) as usize);
         let exceptions = exceptions
             .into_iter()
-            .map(|own| RuleRow::of_exception(&voice, rule.as_ref(), own));
+            .map(|own| RuleRow::of_exception(&voice, &said, rule.as_ref(), own));
         let mut data: Vec<RuleRow> =
-            std::iter::once(RuleRow::of_all_sites(&voice, rule.clone(), sites))
+            std::iter::once(RuleRow::of_all_sites(&voice, &said, rule.clone(), sites))
                 .chain(exceptions)
                 .collect();
         let looked_for = query.search.to_lowercase();
         data.retain(|row| row.subject.to_lowercase().contains(&looked_for));
         let total = data.len() as u64;
         let data = data.into_iter().skip(before).take(size).collect();
-        Ok(Page::new(data, total))
+        Ok(Page::new(data, total).notice(notice(&voice, is_on)))
     }
 }
 
@@ -154,5 +239,55 @@ pub(crate) fn rules() -> FunctionDef {
         .kind(Kind::List)
         .access(Level::Admin, READ)
         .unowned()
+        .key("id")
+        .ui(screen())
         .source(Rules)
+}
+
+fn screen() -> List {
+    List::new("hosting.backup.rules.title")
+        .column(
+            Column::new("subject", ColumnType::Link)
+                .to(schedules::EDIT, [("id", "$id")])
+                .to_if(IS_THE_RULE, rules::EDIT, [])
+                .icon_from("icon")
+                .nested_from("nested")
+                .primary(),
+        )
+        .column(Column::new("scope", ColumnType::Text))
+        .column(Column::new("when", ColumnType::Text))
+        .column(Column::new("keeps", ColumnType::Text))
+        .column(Column::new("nextAt", ColumnType::Datetime))
+        .fixed_if(IS_THE_RULE)
+        .action(
+            Action::new("own", ActionRole::New)
+                .screen(schedules::CREATE)
+                .icon("plus"),
+        )
+        .action(
+            Action::new("rule", ActionRole::Button)
+                .screen(rules::EDIT)
+                .icon("pencil")
+                .row_only()
+                .hidden_if(IS_NOT_THE_RULE),
+        )
+        .action(
+            Action::new("edit", ActionRole::Edit)
+                .screen(schedules::EDIT)
+                .params([("id", "$id")])
+                .default()
+                .hidden_if(IS_NO_EXCEPTION),
+        )
+        .action(
+            Action::new("delete", ActionRole::Delete)
+                .function(schedules::DELETE)
+                .hidden_if(IS_NO_EXCEPTION)
+                .confirm_with(ConfirmDetails {
+                    destructive: true,
+                    items: Some("subject".to_owned()),
+                    ..ConfirmDetails::default()
+                }),
+        )
+        .row_actions(["rule", "edit", "delete"])
+        .invalidate_on(["hosting.backup.*"])
 }

@@ -1444,13 +1444,27 @@ the id `sites` and the number of sites without an exception, also when the rule 
 saved, and then every exception by domain. The numbers and the storage of an exception are those of
 `Plan::of`, so what it takes from the rule is shown with the value of the rule. A row of an exception in
 the mode `off` has no numbers, and `nextAt` is empty for everything that is off. The search looks at the
-name of the row.
+name of the row. The screen shows
+`scope`, `when`, `keeps` and `nextAt`, the first three worded by the server: how many sites the rule
+covers or that it is turned off, or that a site has settings of its own or is not backed up; the time in
+words (`Pace` of `cron`); how many copies stay where. The row of the rule cannot be selected, and its
+own action opens `hosting.backup.rule.edit`. Above the rows stands a line saying that a new site comes
+under the rule at once, or, while the rule is off, the warning that opens it.
+
+**The screens.** The forms of the rule and of a schedule take the time from lists (`Timing` of `cron`); a
+call that gives only `schedule` works too. A schedule may leave the time out in the mode `off`: a new one
+keeps the time of every night, an old one keeps its own. The administrator sees `mode` and the three
+fields of the rule, everybody else `keep`; an `.edit` of an administrator that leaves `keep` out keeps
+the number the client set. An empty storage means "on the server only" in the rule and "as in the rule"
+in an exception. In the menu the section of backups holds the copies, and for an administrator the rules
+and the storages, for everybody else the schedules.
 
 **Whose fields these are.** The rule (`hosting.backup.rule.get` and `hosting.backup.rule.edit`) and, in
 `hosting.backup.schedule.create` and `.edit`, the fields `mode`, `keepLocal`, `keepRemote` and `storage`
 belong to the administrator. A call of anybody else that gives one of them a value is refused. In
 `.edit` a field that is left out stays as it is and `null` makes it that of the rule again, so `null` is
-refused as well; only `mode` knows no `null` and takes it as left out. In `.create` `null` is the same as
+refused as well; only `mode` knows no `null` and takes it as left out. A `keepRemote` above 0 that is
+left out while `storage` is `null` goes back to the rule together with the storage. In `.create` `null` is the same as
 a field that is left out, for everybody. A client changes the time and `keep` of its own schedule and leaves the other fields as they
 are. It can neither change a row in the mode `off` nor delete a row in which the administrator set
 something.

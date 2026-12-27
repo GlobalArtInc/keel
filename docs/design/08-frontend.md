@@ -1411,7 +1411,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `system/settings/general` and `system/settings/brand` of `settings`, `monitor/audit` of
   `audit`, `monitor/tasks` of `tasks`, `monitor/schedule` of `cron`, `monitor/problems`
   and `system/settings/channels` of `notify`, `system/settings/webhooks` of `webhooks`,
-  `system/settings/peers` of `peers`, `system/backups` of `backup`, `system/install/updates` and
+  `system/settings/peers` of `peers`, `system/backups` and `system/backup-storages` of `backup`,
+  `system/install/updates` and
   `system/install/plugins` of `update` and `plugins`. The
   three sections `access/users`, `system/settings` and
   `system/install` are declared by the kernel. The shell adds a
