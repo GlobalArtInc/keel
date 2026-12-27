@@ -32,7 +32,10 @@
         "keel.shell.menu.all",
         "task.menu.queue",
         "backup.storage.done",
-        "backup.storage.error.held"
+        "backup.storage.error.held",
+        "backup.column.products",
+        "backup.column.sources",
+        "backup.column.tables"
       ]
     },
     {
