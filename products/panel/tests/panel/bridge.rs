@@ -6,6 +6,7 @@ use keel::types::{ErrorCode, Scope};
 use keel::{ExitCode, Runtime};
 use keel_testkit::{Builder, Harness, TestDatabase, Who, tokio};
 
+use crate::components::turn_off;
 use crate::support::{Site, composed, create, data, eventually, rows, state_becomes};
 
 const CREATE: &str = "hosting.site.create";
@@ -310,6 +311,31 @@ async fn a_site_an_alias_or_a_mail_domain_in_a_zone_of_another_account_is_refuse
         )
         .await;
     assert_eq!(data(&own_mail)["name"], json!("own.example"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_the_caller_does_not_see_or_of_a_dns_that_is_off_is_not_named() {
+    let site = Site::new();
+    let harness = with_dns(&site).boot().await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    data(
+        &harness
+            .call(Who::Admin, ZONE_CREATE, json!({ "name": "main.example" }))
+            .await,
+    );
+    let asked = json!({ "user": alice, "domain": "app.main.example" });
+    let plain = |reply: &keel_testkit::Reply| {
+        let refused = refused_on(reply, "hosting.site.error.foreign_zone");
+        assert_eq!(refused.path, "domain");
+        assert_eq!(json!(refused.params), json!({ "name": "app.main.example" }));
+    };
+    plain(&harness.call(Who::Reseller, CREATE, asked.clone()).await);
+    let seen = harness.call(Who::Admin, CREATE, asked.clone()).await;
+    let refused = refused_on(&seen, "hosting.site.error.zone_of_account");
+    assert_eq!(refused.params["zone"], json!("main.example"));
+    turn_off(&harness, &["dns"]).await;
+    plain(&harness.call(Who::Admin, CREATE, asked).await);
     harness.finish().await;
 }
 

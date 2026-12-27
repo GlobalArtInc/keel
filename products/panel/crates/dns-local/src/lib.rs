@@ -214,6 +214,9 @@ fn stranger(page: &Value, site: &SiteZone) -> Option<ZoneHolder> {
         .filter_map(|row| Some((row["name"].as_str()?, row)))
         .filter(|(zone, _)| owner_name(&site.name, zone).is_some())
         .max_by_key(|(zone, _)| zone.len())?;
+    if longest(page, site).is_some_and(|own| own.name.len() > zone.len()) {
+        return None;
+    }
     Some(ZoneHolder {
         zone: zone.to_owned(),
         account: row["accountId"].as_str()?.to_owned(),
@@ -455,6 +458,34 @@ mod tests {
             own_account: false,
         };
         assert_eq!(stranger(&unowned, &site), None);
+    }
+
+    #[test]
+    fn a_zone_of_another_account_is_named_unless_a_longer_one_is_of_the_account() {
+        let account = Id::generate();
+        let other = Id::generate();
+        let site = SiteZone {
+            name: "www.shop.example.org".to_owned(),
+            account,
+            own_account: false,
+        };
+        let named = |short: Id, long: Id| {
+            let page = json!({ "data": [
+                { "id": "z1", "name": "example.org", "accountId": short.to_string() },
+                { "id": "z2", "name": "shop.example.org", "accountId": long.to_string() },
+            ], "total": 2 });
+            stranger(&page, &site)
+        };
+        let theirs = ZoneHolder {
+            zone: "shop.example.org".to_owned(),
+            account: other.to_string(),
+        };
+        assert_eq!(named(account, other), Some(theirs));
+        assert_eq!(named(other, account), None);
+    }
+
+    #[test]
+    fn the_zones_around_a_name_are_asked_for_by_whole_labels() {
         assert_eq!(
             enclosing("a.example.org"),
             ["a.example.org", "example.org", "org"]

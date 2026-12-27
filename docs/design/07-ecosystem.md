@@ -920,8 +920,9 @@ of that zone, to a caller who may see both. A refusal then says so,
 `hosting.site.error.zone_of_account` in place of `hosting.site.error.foreign_zone` or
 `hosting.site.error.no_zone`, on the same field, with the account's label of `keel.account.options`.
 It takes `dns.zone.list` and `keel.account.options` with the caller's rights and its token's masks,
-which a nested call does not check by itself; when either refuses or shows nothing, when KeelDNS is
-turned off, or with `dns-peer`, the refusal stays the plain one and names neither.
+which a nested call does not check by itself. When either refuses or shows nothing, when a longer
+zone around the name is of the site's own account, when KeelDNS is turned off, or with `dns-peer`,
+the refusal stays the plain one and names neither.
 
 Two rules keep one customer from taking the names of another on an installation. They compare
 accounts only and prove nothing about who registered a domain. Let T be the account a zone or a
