@@ -5,11 +5,11 @@ mod json;
 use std::collections::BTreeSet;
 
 use keel_sdk::KeelError;
-use keel_types::{Column, Descriptor, ErrorCode, ExportFormat};
+use keel_types::{Column, Descriptor, ErrorCode, ExportFormat, shared_keys};
 use serde_json::{Map, Value};
 
 use crate::loader::i18n::find;
-use crate::loader::keys::{SHARED_PREFIX, entity_prefix};
+use crate::loader::keys::entity_prefix;
 use crate::texts::{self, placeholders};
 
 pub use csv::Csv;
@@ -20,7 +20,6 @@ const BAND_KEY: &str = "keel.error.export_band";
 pub const CSV_TYPE: &str = "text/csv; charset=utf-8";
 pub const JSON_TYPE: &str = "application/json";
 
-const SHARED_DEPTHS: [usize; 2] = [2, 1];
 const REASON: &str = ": ";
 const CUTS: [&str; 2] = [REASON, " ("];
 const FIELD: &str = "at ";
@@ -171,16 +170,6 @@ fn known<'a>(messages: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     })
 }
 
-pub(crate) fn shared_keys(key: &str) -> Vec<String> {
-    let segments: Vec<&str> = key.split('.').collect();
-    SHARED_DEPTHS
-        .iter()
-        .filter(|depth| segments.len() > **depth)
-        .map(|depth| format!("{SHARED_PREFIX}.{}", segments[*depth..].join(".")))
-        .filter(|shared| shared != key)
-        .collect()
-}
-
 fn text_of<'a>(messages: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     find(messages, key).and_then(Value::as_str)
 }
@@ -299,16 +288,6 @@ mod tests {
 
     #[test]
     fn a_column_key_falls_back_to_the_shared_keys_as_the_shell_does() {
-        assert_eq!(
-            shared_keys("note.column.title"),
-            ["keel.title", "keel.column.title"]
-        );
-        assert_eq!(
-            shared_keys("dns.zone.column.name"),
-            ["keel.column.name", "keel.zone.column.name"]
-        );
-        assert_eq!(shared_keys("keel.column.id"), ["keel.id"]);
-        assert!(shared_keys("bare").is_empty());
         let messages = json!({
             "keel": { "name": "Name", "column": { "name": "Full name", "qty": "Quantity" } },
             "note": { "column": { "title": "Title" } }

@@ -322,12 +322,12 @@ check_checklist("M4", ["crates", "products", "bin"])
 check_checklist("M5", ["crates", "products", "bin"])
 check_checklist("M6", ["crates", "products", "bin"])
 
-with open("README.md") as handle:
+with open("docs/development/README.md") as handle:
     readme = handle.read()
 marker = "The checks below are the ones CI runs"
 start = readme.find(marker)
 if start < 0:
-    problems.append("README.md has no check list introduced by 'The checks below are the ones CI runs'")
+    problems.append("docs/development/README.md has no check list introduced by 'The checks below are the ones CI runs'")
     listed = []
 else:
     body = readme[start:]

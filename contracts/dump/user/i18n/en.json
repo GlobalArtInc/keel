@@ -212,7 +212,7 @@
         }
       },
       "confirm": {
-        "count": "Type {count} to confirm",
+        "count": "Type the number {count} to confirm",
         "many": "Continue with {action} for {count} items?",
         "name": "Type {name} to confirm",
         "one": "Continue with {action}?"
@@ -305,6 +305,7 @@
         "internal": "Internal error",
         "internal_only": "The function {function} is internal; it runs through the kernel alone",
         "invocation_unknown": "The call does not know which function it runs",
+        "invoke_not_internal": "The function {function} is not internal; it is invoked as any other",
         "invoke_unavailable": "Nested calls are not available here",
         "invoke_write_outside_transaction": "The write function {function} cannot be invoked from a read call",
         "level": "The level {level} is required",
@@ -1836,6 +1837,7 @@
         "drifted": "The container was changed outside Keel and no longer matches its description",
         "driver": "The driver {driver} is not allowed",
         "engine_restart": "The engine cannot be restarted because of the container {container}: {denied}",
+        "in_stack": "The container belongs to the stack {stack}. Change its ports and files in the file of the stack.",
         "in_use": "The container {container} uses it",
         "neighbour_container": "The container is joined with {resource}, which breaks the policy",
         "neighbour_folder": "The folder {resource} is shared with a container that breaks the policy",

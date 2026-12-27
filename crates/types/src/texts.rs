@@ -1,0 +1,75 @@
+pub const SHARED_PREFIX: &str = "keel";
+
+const SHARED_DEPTHS: [usize; 3] = [2, 1, 3];
+const ENTITY_DEPTH: usize = 3;
+const MEMBER_KINDS: [&str; 7] = [
+    "action", "band", "chart", "column", "confirm", "done", "page",
+];
+const TITLE_TAIL: &str = "title";
+
+pub fn shared_keys(key: &str) -> Vec<String> {
+    let segments: Vec<&str> = key.split('.').collect();
+    SHARED_DEPTHS
+        .into_iter()
+        .filter(|&depth| segments.len() > depth && owns_depth(&segments, depth))
+        .map(|depth| format!("{SHARED_PREFIX}.{}", segments[depth..].join(".")))
+        .filter(|shared| shared != key)
+        .collect()
+}
+
+fn owns_depth(segments: &[&str], depth: usize) -> bool {
+    depth < ENTITY_DEPTH
+        || (!MEMBER_KINDS.contains(&segments[2]) && segments[depth..] != [TITLE_TAIL])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shared_keys_of_a_key_are_those_the_shell_asks_for() {
+        let cases: [(&str, &[&str]); 19] = [
+            ("bare", &[]),
+            ("title", &[]),
+            ("note.title", &["keel.title"]),
+            ("note.column.title", &["keel.title", "keel.column.title"]),
+            (
+                "dns.zone.column.name",
+                &["keel.column.name", "keel.zone.column.name"],
+            ),
+            (
+                "shop.order.line.action.delete",
+                &[
+                    "keel.line.action.delete",
+                    "keel.order.line.action.delete",
+                    "keel.action.delete",
+                ],
+            ),
+            (
+                "shop.order.line.name",
+                &["keel.line.name", "keel.order.line.name", "keel.name"],
+            ),
+            (
+                "shop.order.line.title",
+                &["keel.line.title", "keel.order.line.title"],
+            ),
+            ("a.b.action.x", &["keel.action.x", "keel.b.action.x"]),
+            ("a.b.band.x", &["keel.band.x", "keel.b.band.x"]),
+            ("a.b.chart.x", &["keel.chart.x", "keel.b.chart.x"]),
+            ("a.b.column.x", &["keel.column.x", "keel.b.column.x"]),
+            ("a.b.confirm.x", &["keel.confirm.x", "keel.b.confirm.x"]),
+            ("a.b.done.x", &["keel.done.x", "keel.b.done.x"]),
+            ("a.b.page.x", &["keel.page.x", "keel.b.page.x"]),
+            (
+                "a.b.c.d.name",
+                &["keel.c.d.name", "keel.b.c.d.name", "keel.d.name"],
+            ),
+            ("keel.column.id", &["keel.id"]),
+            ("keel.page.main", &["keel.main"]),
+            ("keel.account.kind", &["keel.kind"]),
+        ];
+        for (key, shared) in cases {
+            assert_eq!(shared_keys(key), shared, "{key}");
+        }
+    }
+}

@@ -74,13 +74,30 @@ export function entityPrefix(func: string): string {
   return dot < 0 ? func : func.slice(0, dot);
 }
 
-const PREFIX_DEPTHS: readonly number[] = [2, 1];
+const PREFIX_DEPTHS: readonly number[] = [2, 1, 3];
+const TITLE_TAIL = 'title';
+const MEMBER_KINDS: readonly string[] = [
+  'action',
+  'band',
+  'chart',
+  'column',
+  'confirm',
+  'done',
+  'page',
+];
 
 export function sharedKeys(key: string): string[] {
   const segments = key.split('.');
-  return PREFIX_DEPTHS.filter((depth) => segments.length > depth)
+  return PREFIX_DEPTHS.filter((depth) => segments.length > depth && ownsDepth(segments, depth))
     .map((depth) => `${SHARED_PREFIX}.${segments.slice(depth).join('.')}`)
     .filter((shared) => shared !== key);
+}
+
+function ownsDepth(segments: readonly string[], depth: number): boolean {
+  return (
+    depth < 3 ||
+    (!MEMBER_KINDS.includes(segments[2] ?? '') && segments.slice(depth).join('.') !== TITLE_TAIL)
+  );
 }
 
 export function sharedKey(key: string): string | undefined {

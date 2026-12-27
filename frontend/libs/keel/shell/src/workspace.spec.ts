@@ -157,10 +157,11 @@ async function refuse(func: string): Promise<void> {
   await settle();
 }
 const lang = signal<string | null>('en');
+const catalogue = signal<Record<string, string>>(MESSAGES);
 const i18nStub = {
   lang,
-  has: (key: string) => lang() !== null && key in MESSAGES,
-  t: (key: string) => (i18nStub.has(key) ? (MESSAGES[key] ?? key) : key),
+  has: (key: string) => lang() !== null && key in catalogue(),
+  t: (key: string) => (i18nStub.has(key) ? (catalogue()[key] ?? key) : key),
 };
 
 function workspace(): KeelWorkspace {
@@ -271,6 +272,7 @@ describe('the open pages workspace', () => {
     questions.clear();
     asked.length = 0;
     lang.set('en');
+    catalogue.set(MESSAGES);
     payload.set(bootAs(ADMIN));
     TestBed.configureTestingModule({
       providers: [
@@ -680,6 +682,23 @@ describe('the open pages workspace', () => {
     await settle();
     expect(ids()).toEqual(['home']);
     expect(url()).toBe('/');
+  });
+
+  it('the overview tab takes its words when the catalogue arrives and with the language', async () => {
+    payload.set(bootAs(ADMIN, WIDGETS));
+    lang.set(null);
+    workspace();
+    await go('/');
+    expect(tab('home').label).toBe('keel.shell.home.title');
+
+    lang.set('en');
+    await settle();
+    expect(tab('home').label).toBe('Overview');
+
+    catalogue.set({ ...MESSAGES, 'keel.shell.home.title': 'Обзор' });
+    lang.set('ru');
+    await settle();
+    expect(tab('home').label).toBe('Обзор');
   });
 
   it('a function of a section opens the tab of the section with its label, and its sibling tabs stay in it', async () => {

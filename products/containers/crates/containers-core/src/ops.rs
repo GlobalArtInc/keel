@@ -8,7 +8,7 @@ use keel::sdk::schemars::{Schema, SchemaGenerator, json_schema};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use keel_containers_agent::{
-    Adopt, Create, EngineRestart, FilePut, FileRemove, FolderCreate, ImagePull, ImageRemove,
+    Adopt, Create, Edit, EngineRestart, FilePut, FileRemove, FolderCreate, ImagePull, ImageRemove,
     LogsRequest, Machine, NetworkCreate, NetworkRemove, One, OperationView, Outcome, Paths,
     Recreate, Refused, Remove, Samples, Server, Start, Stop, UpdateRevert, UpdateStart,
     VolumeCreate, VolumeRemove,
@@ -47,8 +47,10 @@ pub(crate) const OP_CANCEL: &str = "containers.op.cancel";
 pub(crate) const CREATE: &str = "containers.create";
 const ADOPT: &str = "containers.adopt";
 pub(crate) const RECREATE: &str = "containers.recreate";
-const IN_THE_BACKGROUND: [&str; 11] = [
+pub(crate) const CHANGE: &str = "containers.change";
+const IN_THE_BACKGROUND: [&str; 12] = [
     ADOPT,
+    CHANGE,
     CREATE,
     ENGINE_RESTART,
     IMAGE_PULL,
@@ -92,6 +94,7 @@ macro_rules! numbered {
 numbered!(
     Adopt,
     Create,
+    Edit,
     EngineRestart,
     ImagePull,
     Recreate,
@@ -148,6 +151,7 @@ pub(crate) fn all() -> Vec<AgentOp> {
         job(RECREATE, |server, asked: &Recreate, _| {
             server.recreate(asked)
         }),
+        job(CHANGE, |server, asked: &Edit, _| server.change(asked)),
         job(UPDATE_START, |server, asked: &UpdateStart, _| {
             server.update_start(asked)
         }),

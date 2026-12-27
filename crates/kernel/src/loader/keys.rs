@@ -2,11 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keel_types::descriptor::UiAttrs;
 use keel_types::ui::ColumnFilter;
-use keel_types::{Descriptor, X_UI};
+use keel_types::{Descriptor, SHARED_PREFIX, X_UI, shared_keys};
 use schemars::Schema;
 use serde_json::{Map, Value};
-
-pub const SHARED_PREFIX: &str = "keel";
 
 const MAX_DEPTH: usize = 8;
 
@@ -14,7 +12,7 @@ const MAX_DEPTH: usize = 8;
 pub struct DerivedKey {
     pub member: String,
     pub key: String,
-    pub shared: Option<String>,
+    pub shared: Vec<String>,
 }
 
 pub fn of(descriptor: &Descriptor, patched: &BTreeMap<String, String>) -> Vec<DerivedKey> {
@@ -139,10 +137,13 @@ impl Keys {
         if !self.seen.insert(key.clone()) {
             return;
         }
+        let tailed = format!("{SHARED_PREFIX}.{tail}");
+        let mut shared = shared_keys(&key);
+        shared.sort_by_key(|found| *found != tailed);
         self.derived.push(DerivedKey {
             member: member.to_owned(),
             key,
-            shared: Some(format!("{SHARED_PREFIX}.{tail}")),
+            shared,
         });
     }
 
@@ -153,7 +154,7 @@ impl Keys {
         self.derived.push(DerivedKey {
             member: member.to_owned(),
             key: key.to_owned(),
-            shared: None,
+            shared: Vec::new(),
         });
     }
 }
@@ -271,7 +272,7 @@ mod tests {
 
     fn pairs(keys: &[DerivedKey]) -> Vec<(&str, Option<&str>)> {
         keys.iter()
-            .map(|key| (key.key.as_str(), key.shared.as_deref()))
+            .map(|key| (key.key.as_str(), key.shared.first().map(String::as_str)))
             .collect()
     }
 
@@ -297,6 +298,42 @@ mod tests {
             [
                 ("cook.recipe.read", Some("keel.read")),
                 ("cook.right.write", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_derived_key_offers_every_shared_key_of_the_screen_and_its_own_tail_first() {
+        #[derive(Deserialize, Serialize, JsonSchema)]
+        struct Line {
+            name: String,
+            title: String,
+        }
+        let shared = |name: &'static str| {
+            let descriptor = function::<Line, Nothing>(name)
+                .kind(Kind::Form)
+                .unowned()
+                .ui(Form::new("shop.order.line.edit.title"))
+                .handler(|_: Call<Line>| async { Ok(Nothing {}) })
+                .descriptor()
+                .unwrap();
+            of(&descriptor, &BTreeMap::new())
+                .into_iter()
+                .map(|key| key.shared)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shared("shop.order.edit"),
+            [
+                vec!["keel.name", "keel.order.name"],
+                vec!["keel.title", "keel.order.title"],
+            ]
+        );
+        assert_eq!(
+            shared("shop.order.line.edit"),
+            [
+                vec!["keel.name", "keel.line.name", "keel.order.line.name"],
+                vec!["keel.line.title", "keel.order.line.title"],
             ]
         );
     }
@@ -501,7 +538,10 @@ mod tests {
         let notes: Vec<_> = keys
             .iter()
             .filter(|key| key.member.contains("note"))
-            .map(|key| (key.member.as_str(), key.key.as_str(), key.shared.as_deref()))
+            .map(|key| {
+                let shared = key.shared.first().map(String::as_str);
+                (key.member.as_str(), key.key.as_str(), shared)
+            })
             .collect();
         assert_eq!(
             notes,

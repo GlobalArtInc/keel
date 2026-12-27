@@ -130,13 +130,6 @@ impl<'a> Files<'a> {
         self.owner_is_known(owner)?;
         let shelf = self.store.dir(FILES)?.ensure_private(&owner.directory())?;
         let mut index = index_of(&shelf)?;
-        let held = HeldFile {
-            owner: owner.clone(),
-            name: name.clone(),
-            mark: self.store.mark(&content.0)?,
-            size: content.0.len() as u64,
-            secret,
-        };
         let place = index.iter().position(|file| file.name == *name);
         if place.is_none() && index.len() >= FILES_PER_OWNER {
             return Err(Error::TooManyFiles {
@@ -144,7 +137,7 @@ impl<'a> Files<'a> {
                 most: FILES_PER_OWNER,
             });
         }
-        shelf.write(held.mark.as_str(), &content.0, CONTENT_MODE)?;
+        let held = self.written(&shelf, owner, name, content, secret)?;
         match place {
             Some(place) => index[place] = held.clone(),
             None => index.push(held.clone()),
@@ -153,6 +146,72 @@ impl<'a> Files<'a> {
         self.drop_unused(owner, &shelf)?;
         tracing::info!(%owner, %name, size = held.size, secret, "a settings file is written");
         Ok(held)
+    }
+
+    pub(crate) fn put_aside(
+        &self,
+        guard: &Guard<'_>,
+        owner: &Owner,
+        new: &[(&FileName, Content, bool)],
+        staying: usize,
+    ) -> Result<Vec<HeldFile>, Error> {
+        guard.holds(self.store)?;
+        self.owner_is_known(owner)?;
+        if staying + new.len() > FILES_PER_OWNER {
+            return Err(Error::TooManyFiles {
+                owner: owner.clone(),
+                most: FILES_PER_OWNER,
+            });
+        }
+        let shelf = self.store.dir(FILES)?.ensure_private(&owner.directory())?;
+        self.drop_unused(owner, &shelf)?;
+        let mut aside = Vec::new();
+        for (name, content, secret) in new {
+            let held = self.written(&shelf, owner, name, content, *secret)?;
+            tracing::info!(%owner, %name, size = held.size, secret, "a settings file is put aside");
+            aside.push(held);
+        }
+        Ok(aside)
+    }
+
+    pub(crate) fn tidy(&self, guard: &Guard<'_>, owner: &Owner) -> Result<(), Error> {
+        guard.holds(self.store)?;
+        match self.shelf(owner)? {
+            Some(shelf) => self.drop_unused(owner, &shelf),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn name_only(
+        &self,
+        guard: &Guard<'_>,
+        owner: &Owner,
+        files: &[HeldFile],
+    ) -> Result<(), Error> {
+        guard.holds(self.store)?;
+        self.owner_is_known(owner)?;
+        let shelf = self.store.dir(FILES)?.ensure_private(&owner.directory())?;
+        stored::save(&shelf, INDEX, &files)?;
+        self.drop_unused(owner, &shelf)
+    }
+
+    pub(crate) fn name_also(
+        &self,
+        guard: &Guard<'_>,
+        owner: &Owner,
+        files: &[HeldFile],
+    ) -> Result<(), Error> {
+        if files.iter().all(|file| file.owner != *owner) {
+            return self.tidy(guard, owner);
+        }
+        let mut index = self.list(owner)?;
+        for file in files.iter().filter(|file| file.owner == *owner) {
+            match index.iter().position(|known| known.name == file.name) {
+                Some(place) => index[place] = file.clone(),
+                None => index.push(file.clone()),
+            }
+        }
+        self.name_only(guard, owner, &index)
     }
 
     pub fn remove(&self, guard: &Guard<'_>, owner: &Owner, name: &FileName) -> Result<bool, Error> {
@@ -203,6 +262,25 @@ impl<'a> Files<'a> {
             .child(&owner.directory())?
             .map(Dir::private)
             .transpose()
+    }
+
+    fn written(
+        &self,
+        shelf: &Dir,
+        owner: &Owner,
+        name: &FileName,
+        content: &Content,
+        secret: bool,
+    ) -> Result<HeldFile, Error> {
+        let held = HeldFile {
+            owner: owner.clone(),
+            name: name.clone(),
+            mark: self.store.mark(&content.0)?,
+            size: content.0.len() as u64,
+            secret,
+        };
+        shelf.write(held.mark.as_str(), &content.0, CONTENT_MODE)?;
+        Ok(held)
     }
 
     fn owner_is_known(&self, owner: &Owner) -> Result<(), Error> {

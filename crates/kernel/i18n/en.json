@@ -210,7 +210,7 @@
       }
     },
     "confirm": {
-      "count": "Type {count} to confirm",
+      "count": "Type the number {count} to confirm",
       "many": "Continue with {action} for {count} items?",
       "name": "Type {name} to confirm",
       "one": "Continue with {action}?"
@@ -303,6 +303,7 @@
       "internal": "Internal error",
       "internal_only": "The function {function} is internal; it runs through the kernel alone",
       "invocation_unknown": "The call does not know which function it runs",
+      "invoke_not_internal": "The function {function} is not internal; it is invoked as any other",
       "invoke_unavailable": "Nested calls are not available here",
       "invoke_write_outside_transaction": "The write function {function} cannot be invoked from a read call",
       "level": "The level {level} is required",

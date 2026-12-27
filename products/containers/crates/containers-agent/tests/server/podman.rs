@@ -98,6 +98,7 @@ pub fn created(
     inspect["BoundingCaps"] = body["cap_add"].clone();
     inspect["EffectiveCaps"] = body["cap_add"].clone();
     inspect["NetworkSettings"]["Networks"] = joined(id, body, networks);
+    inspect["NetworkSettings"]["Ports"] = ports(body);
     let annotations = match body["init"] == true {
         true => json!({ MARK_OF_INIT: "TRUE" }),
         false => json!({}),

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -2948,4 +2949,235 @@ async fn an_internal_function_admits_the_caller_alone_and_is_absent_from_the_ind
     kernel.stop().await.expect("the kernel stops");
     storage.close().await.expect("the pool closes");
     database.finish().await;
+}
+
+const POUR: &str = "cellar.cask.pour";
+const DOOR: &str = "cellar.door.open";
+const HOLD: &str = "cellar.door.hold";
+
+static HELD: AtomicBool = AtomicBool::new(false);
+
+static CELLAR: ModuleDef = ModuleDef {
+    id: "cellar",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &["shelf"],
+    migrations: None,
+    init: cellar_init,
+};
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Pour {
+    id: Option<Id>,
+    #[schemars(length(max = 8))]
+    title: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Door {
+    way: String,
+    id: Option<Id>,
+    title: String,
+}
+
+fn cellar_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Pour, Value>(POUR)
+            .kind(Kind::Action)
+            .access(Level::User, "cellar.cask.pour")
+            .owned::<book::Entity>()
+            .internal()
+            .handler(|call: Call<Pour>| async move {
+                let title = &call.params().title;
+                call.invoke("shelf.book.edit", json!({ "title": title, "pages": 1 }))
+                    .await?;
+                if title == "spill" {
+                    return Err(KeelError::conflict("cellar.cask.error.spill"));
+                }
+                Ok(json!({ "login": call.principal().login, "via": call.principal().via }))
+            }),
+    )
+    .function(
+        function::<Door, Value>(DOOR)
+            .kind(Kind::Action)
+            .level(Level::User)
+            .unowned()
+            .handler(|call: Call<Door>| async move {
+                let params = call.params();
+                let pour = json!({ "id": params.id, "title": params.title });
+                match params.way.as_str() {
+                    "internal" => call.invoke_internal(POUR, pour).await,
+                    "ordinary" => call.invoke(POUR, pour).await,
+                    "shut" => {
+                        call.invoke_internal(POUR, pour).await?;
+                        Err(KeelError::conflict("cellar.door.error.shut"))
+                    }
+                    _ => call.invoke_internal("shelf.book.probe", json!({})).await,
+                }
+            }),
+    )
+    .function(
+        function::<Pour, Value>(HOLD)
+            .kind(Kind::Action)
+            .level(Level::User)
+            .unowned()
+            .timeout(Duration::from_secs(1))
+            .handler(|call: Call<Pour>| async move {
+                call.invoke_internal(POUR, json!({ "title": call.params().title }))
+                    .await?;
+                HELD.store(true, Ordering::SeqCst);
+                std::future::pending::<Result<Value>>().await
+            }),
+    )
+    .permission("cellar.cask.pour", &[Level::Reseller]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_internal_function_is_invoked_by_name_under_every_other_guard() {
+    let bench = bench_with(Composition::new().module(&CELLAR)).await;
+    let open = async |principal: Principal, way: &str, id: Option<Id>, title: &str| {
+        bench
+            .call_with(
+                principal,
+                DOOR,
+                json!({ "way": way, "id": id, "title": title }),
+                CallOptions::default(),
+            )
+            .await
+    };
+    let reseller = || principal(Level::Reseller, RESELLER);
+    let scoped = |masks: &[&str]| {
+        let mut principal = reseller();
+        principal.scope = Scope::Functions(masks.iter().map(|mask| (*mask).to_owned()).collect());
+        principal
+    };
+    let foreign = bench
+        .save(
+            Level::User,
+            OTHER,
+            json!({ "title": "foreign", "pages": 1 }),
+        )
+        .await;
+
+    let customer = principal(Level::User, CUSTOMER);
+    for (who, way, id, title, key) in [
+        (
+            reseller(),
+            "ordinary",
+            None,
+            "no",
+            "keel.error.internal_only",
+        ),
+        (
+            reseller(),
+            "not internal",
+            None,
+            "no",
+            "keel.error.invoke_not_internal",
+        ),
+        (customer, "internal", None, "no", "keel.error.permission"),
+        (
+            scoped(&[DOOR]),
+            "internal",
+            None,
+            "no",
+            "keel.error.token_scope",
+        ),
+        (
+            reseller(),
+            "internal",
+            Some(foreign),
+            "no",
+            "keel.error.not_found",
+        ),
+        (
+            reseller(),
+            "internal",
+            None,
+            "spill",
+            "cellar.cask.error.spill",
+        ),
+    ] {
+        let refused = open(who, way, id, title).await;
+        assert_eq!(refused.error().expect("the call is refused").key, key);
+    }
+    let long = open(reseller(), "internal", None, "a long title").await;
+    assert_eq!(code(&long), ErrorCode::Validation);
+    assert_eq!(paths(&long), ["title"]);
+    assert_eq!(bench.titles().await, ["foreign"]);
+
+    let admitted = scoped(&[DOOR, POUR]);
+    let reply = bench
+        .call_with(
+            admitted.clone(),
+            DOOR,
+            json!({ "way": "internal", "title": "poured" }),
+            request("poured"),
+        )
+        .await;
+    assert_eq!(
+        reply.data(),
+        Some(&json!({ "login": admitted.login, "via": "http" })),
+        "{:?}",
+        reply.error()
+    );
+    let mut titles = bench.titles().await;
+    titles.sort();
+    assert_eq!(titles, ["foreign", "poured"]);
+    let audited = RECORDER.audit_of("poured");
+    assert_eq!(audited.len(), 1);
+    assert_eq!(audited[0].function, DOOR);
+    assert_eq!(audited[0].principal.id, admitted.id);
+    assert_eq!(audited[0].principal.via, Via::Http);
+    wait_for(|| !RECORDER.after_of("poured").is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(RECORDER.after_of("poured"), ["poured"]);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_internal_function_that_succeeded_leaves_nothing_when_its_caller_fails_or_times_out() {
+    let bench = bench_with(Composition::new().module(&CELLAR)).await;
+    bench
+        .save(
+            Level::User,
+            OTHER,
+            json!({ "title": "foreign", "pages": 1 }),
+        )
+        .await;
+    for (func, params, id, key) in [
+        (
+            DOOR,
+            json!({ "way": "shut", "title": "shut" }),
+            "cellar-shut",
+            "cellar.door.error.shut",
+        ),
+        (
+            HOLD,
+            json!({ "title": "held" }),
+            "cellar-held",
+            "keel.error.timeout",
+        ),
+    ] {
+        let failed = bench
+            .call_with(
+                principal(Level::Reseller, RESELLER),
+                func,
+                params,
+                request(id),
+            )
+            .await;
+        assert_eq!(failed.error().expect("the caller fails").key, key);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(bench.titles().await, ["foreign"], "{func}");
+        assert_eq!(
+            bench.count("SELECT count(*) FROM keel_outbox").await,
+            1,
+            "{func}"
+        );
+        assert!(RECORDER.after_of(id).is_empty(), "{func}");
+    }
+    assert!(HELD.load(Ordering::SeqCst));
+    bench.finish().await;
 }

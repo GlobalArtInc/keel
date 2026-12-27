@@ -24,7 +24,7 @@ const SECOND: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
 const HALF_A_MINUTE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Default)]
-struct Time(Arc<Mutex<Duration>>);
+pub(super) struct Time(Arc<Mutex<Duration>>);
 
 impl Time {
     fn clock(&self) -> Clock {
@@ -43,13 +43,13 @@ impl Time {
     }
 }
 
-fn boot(room: &Room, id: &str) {
+pub(super) fn boot(room: &Room, id: &str) {
     room.make("/proc/sys/kernel/random", 0o755);
     let path = room.base().join("proc/sys/kernel/random/boot_id");
     fs::write(path, format!("{id}\n")).unwrap();
 }
 
-fn begin(room: &Room, time: &Time) -> Result<Keeper, Refused> {
+pub(super) fn begin(room: &Room, time: &Time) -> Result<Keeper, Refused> {
     Keeper::begin(Arc::new(room.server()), time.clock())
 }
 

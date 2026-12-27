@@ -722,7 +722,8 @@ when neither has the key; a string parameter named `error` or `reason` that is i
 catalogue is replaced by its text, one level deep; values are not escaped, the text is text;
 `Caller { call }`, the dispatcher entered outside a request with an
 explicit principal, through which a module runs an internal function of its own or a job's call, so
-the outbox and the audit trail see it as any call; `LiveEvents { publish }`, the in-memory bus of
+the outbox and the audit trail see it as any call, in a transaction of its own
+(`call.invoke_internal` is for the transaction of the caller); `LiveEvents { publish }`, the in-memory bus of
 the frames the event stream carries beside the outbox, `task.progress` and `notification` among
 them; `AdvisoryLock { take }`, the session lock on a pinned connection; `OutboxSubscriber { after,
 newest, latest }`, the only reader of `keel_outbox` ([04-storage.md](04-storage.md)); and
@@ -1857,9 +1858,11 @@ requests of its domain to an application instead of serving its root and running
 as `containers:<id>`, names the application and is never sent to a client. There is no column for the
 kind of a site: `target` is the kind, and such a row has no `php`. The site keeps its hosting user, its
 folder, its certificate, its overrides and its place in `hosting.site.max`. Three functions write the
-pair, all `internal`, so only a module reaches them, through the hidden `Caller`, and a person, a
-token, the control socket, a plugin and a peer get `keel.error.internal_only`; the level, the
-permission and the account of the principal passed are checked on top.
+pair, all `internal`, so only a module reaches them, through `call.invoke_internal`
+([02-functions.md](02-functions.md)) in its own transaction, and a person, a token, the control
+socket, a plugin and a peer get `keel.error.internal_only`; the level, the permission, the token
+scope and the account of the principal are checked on top. The `Caller` is not for them: the site
+would be committed apart from the row of the module that asked for it.
 
 | Function | What it does |
 |----------|--------------|

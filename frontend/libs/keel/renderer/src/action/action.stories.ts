@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import type { Descriptor } from '@globalart/keel/meta';
-import { KEEL_BOOT, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { lookup, type Descriptor } from '@globalart/keel/meta';
+import { KEEL_BOOT, keelDump, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
 import { expect, userEvent, waitFor } from 'storybook/test';
 import { KeelActionRunner } from './runner';
@@ -161,6 +161,80 @@ export const ConfirmFromServer: Story = {
     await expect(dialog.querySelector('phx-banner')).toHaveTextContent(/2 sites keep working/);
     await expect(dialog.querySelectorAll('.item')).toHaveLength(PREVIEW.items.length);
     await expect(dialog.querySelector('.buttons button')).toHaveTextContent('Turn off');
+  },
+};
+
+@Component({
+  selector: 'keel-story-drop-many',
+  template: `<button type="button" (click)="open()">Drop database</button>`,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class DropManyStoryComponent {
+  private readonly runner = inject(KeelActionRunner);
+
+  protected open(): void {
+    void this.runner.run({
+      descriptor: DATABASES,
+      action: {
+        id: 'drop',
+        role: 'delete',
+        function: 'demo.database.drop',
+        confirm: { destructive: true, input: 'count' },
+      },
+      rows: [{ id: '01J8A0000000000000000000D1', name: 'wfs_staging' }],
+    });
+  }
+}
+
+function russianCount(): string {
+  const count = lookup(keelDump('admin').catalogues['ru']?.messages ?? {}, 'keel.confirm.count');
+  if (count === undefined) {
+    throw new Error('the dump has no Russian keel.confirm.count');
+  }
+  return count;
+}
+
+export const ConfirmByCountInRussian: Story = {
+  decorators: [
+    moduleMetadata({ imports: [DropManyStoryComponent] }),
+    (story) =>
+      withKeel({
+        boot: KEEL_BOOT.one,
+        calls: { 'demo.database.drop': okEnvelope({}) },
+        messages: {
+          demo: { database: { action: { drop: 'Drop database' } } },
+          keel: { confirm: { count: russianCount() } },
+        },
+      })(story),
+  ],
+  render: () => ({ template: '<keel-story-drop-many />' }),
+  play: async ({ canvasElement }) => {
+    canvasElement.querySelector('button')?.click();
+    const text = russianCount().replace('{count}', '1');
+    await waitFor(() => expect(document.querySelector('phx-confirm')?.textContent).toContain(text));
+    const labels = [...document.querySelectorAll<HTMLElement>('phx-confirm *')].filter(
+      (node) => node.childElementCount === 0 && node.textContent?.trim() === text,
+    );
+    await expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      await expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    }
+  },
+};
+
+export const ConfirmByCount: Story = {
+  decorators: [
+    moduleMetadata({ imports: [DropManyStoryComponent] }),
+    withKeel({
+      boot: KEEL_BOOT.one,
+      calls: { 'demo.database.drop': okEnvelope({}) },
+      messages: { demo: { database: { action: { drop: 'Drop database' } } } },
+    }),
+  ],
+  render: () => ({ template: '<keel-story-drop-many />' }),
+  play: async ({ canvasElement }) => {
+    canvasElement.querySelector('button')?.click();
+    await waitFor(() => expect(document.querySelector('phx-confirm input')).not.toBeNull());
   },
 };
 

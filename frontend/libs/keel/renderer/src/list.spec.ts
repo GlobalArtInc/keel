@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { ApplicationRef, type Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -43,7 +44,7 @@ import {
   providePhoenixIcons,
   type PhxColumn,
 } from '@globalart/phoenix-ui';
-import { EMPTY, Subject } from 'rxjs';
+import { EMPTY, Subject, of } from 'rxjs';
 import { PREF_GET, PREF_SET, columnsKeyOf } from './list/order';
 import { RELATIVE_TICK_MS } from './list/relative';
 
@@ -2082,9 +2083,109 @@ describe('the relative moments of a full list', () => {
     expect(cleared).toHaveBeenCalledWith(timers.mock.results[index!]!.value);
   });
 
+  it('an empty moment holds an empty element for the dash', async () => {
+    const mock = client({ descriptors: [SEEN] }).answer(
+      'dns.zone.list',
+      page(ZONES.map((zone) => ({ ...zone, seen: null }))),
+    );
+    const element: HTMLElement = (await render(mock, SEEN)).nativeElement;
+    expect(element.querySelector('.body [data-column="seen"] .blank')?.textContent).toBe('');
+  });
+
   it('starts no timer while no relative column is shown', async () => {
     const timers = jest.spyOn(window, 'setInterval');
     await render(client());
     expect(timers.mock.calls.filter(([, delay]) => delay === RELATIVE_TICK_MS)).toEqual([]);
+  });
+});
+
+describe('the cells and the cards of a list', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  function answering(rows: readonly Row[]): KeelMockClient {
+    return client().answer('dns.zone.list', page(rows));
+  }
+
+  function blanks(element: HTMLElement): (string | null)[] {
+    return [...element.querySelectorAll('.body .row [data-column]')]
+      .filter((cell) =>
+        [...cell.querySelectorAll('.value, .remote, .blank, .words')].some(
+          (node) => node.textContent === '',
+        ),
+      )
+      .map((cell) => cell.getAttribute('data-column'));
+  }
+
+  it('an empty cell holds an empty element for the dash, a filled one and a flag do not', async () => {
+    const fixture = await render(
+      answering([
+        { id: 'z1', name: 'a.org', records: null, status: null, dnssec: null, account: '' },
+      ]),
+    );
+    expect(blanks(fixture.nativeElement)).toEqual(['records', 'status', 'account']);
+  });
+
+  it('a collapsed card of a narrow screen says the status of its row', async () => {
+    const narrow = of({ matches: true, breakpoints: {} });
+    const fixture = await render(answering(ZONES), LIST, undefined, [
+      { provide: BreakpointObserver, useValue: { observe: () => narrow, isMatched: () => true } },
+    ]);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(texts(element.querySelectorAll('.card__head .card-state'))).toEqual([
+      'Active',
+      'Suspended',
+    ]);
+    expect(
+      [...element.querySelectorAll('.card__head .card-state__mark')].map((mark) =>
+        mark.getAttribute('data-status'),
+      ),
+    ).toEqual(['success', 'warning']);
+  });
+
+  async function noted(value: string): Promise<Element> {
+    const descriptor: Descriptor = {
+      ...LIST,
+      ui: {
+        ...LIST.ui!,
+        columns: LIST.ui!.columns!.map((column) =>
+          column.key === 'account' ? { key: column.key, type: 'text' as const } : column,
+        ),
+      },
+    };
+    const fixture = await render(
+      answering([
+        { id: 'z1', name: 'a.org', records: 1, status: 'active', dnssec: true, account: value },
+      ]),
+      descriptor,
+    );
+    return must(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-column="account"] .wrapped'),
+      'wrapped cell',
+    );
+  }
+
+  it('a wrapped cell may break at its spaces only, each word being one piece', async () => {
+    const value = '2001:db8:100::/64 of the edge';
+    const cell = await noted(value);
+    expect(cell.textContent).toBe(value);
+    expect(texts(cell.querySelectorAll('.word'))).toEqual([
+      '2001:db8:100::/64',
+      'of',
+      'the',
+      'edge',
+    ]);
+  });
+
+  it('only a word of 48 characters or more may break between its characters', async () => {
+    const cell = await noted(`${'a'.repeat(47)} ${'b'.repeat(48)}`);
+    expect(
+      [...cell.querySelectorAll('.word')].map((word) => word.classList.contains('word_long')),
+    ).toEqual([false, true]);
   });
 });

@@ -181,7 +181,11 @@ describe('a list with bytes, tags and a footer', () => {
     const cells = (column: string) => [
       ...element.querySelectorAll(`keel-compact-table tbody td[data-column="${column}"] .text`),
     ];
-    expect(cells('users').map((cell) => cell.textContent?.trim())).toEqual(['ada, bob', '']);
+    expect(
+      [...element.querySelectorAll('keel-compact-table tbody td[data-column="users"]')].map(
+        (cell) => cell.textContent?.trim(),
+      ),
+    ).toEqual(['ada, bob', '—']);
     expect(cells('size')[0]?.textContent?.trim()).toBe('7,4 МиБ');
     expect(cells('size')[0]?.getAttribute('title')).toBe('7788255');
   });

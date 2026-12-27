@@ -74,7 +74,7 @@ pub use reads::{
 pub use refused::Refused;
 pub use secrets::Secrets;
 pub use server::{Paths, Server};
-pub use steps::{Adopt, Progress, Recreate, Step, UpdateRevert, UpdateStart};
+pub use steps::{Adopt, Edit, EditedFile, Progress, Recreate, Step, UpdateRevert, UpdateStart};
 pub use store::{Broken, Cleaned, Entry, ROOT, Store};
 pub use system::{BusyPorts, System};
 pub use terminal::{OpenTerminal, Session, Size, TerminalOpen};

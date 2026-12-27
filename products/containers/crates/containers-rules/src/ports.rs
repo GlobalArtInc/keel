@@ -52,8 +52,27 @@ pub struct Published {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taken {
+    pub address: IpAddr,
     pub port: u16,
     pub protocol: Protocol,
+}
+
+impl Taken {
+    pub fn is_in_the_way_of(&self, wanted: &Self) -> bool {
+        self.port == wanted.port
+            && self.protocol == wanted.protocol
+            && meet(self.address.to_canonical(), wanted.address.to_canonical())
+    }
+}
+
+impl From<&Published> for Taken {
+    fn from(published: &Published) -> Self {
+        Self {
+            address: published.address,
+            port: published.server_port.get(),
+            protocol: published.protocol,
+        }
+    }
 }
 
 impl Port {
@@ -77,11 +96,12 @@ pub fn taken(published: &[Published], service: &[u16], listening: &[Taken]) -> V
     for (place, port) in published.iter().enumerate() {
         let number = port.server_port.get();
         let field = field_of(place);
+        let wanted = Taken::from(port);
         if is_closed(number) || service.contains(&number) {
             refusals.push(Refusal::new(PORT_CLOSED, field).with("port", number));
         } else if listening
             .iter()
-            .any(|taken| taken.port == number && taken.protocol == port.protocol)
+            .any(|taken| taken.is_in_the_way_of(&wanted))
         {
             refusals.push(
                 Refusal::new("containers.refusal.port_taken", field)
@@ -91,6 +111,17 @@ pub fn taken(published: &[Published], service: &[u16], listening: &[Taken]) -> V
         }
     }
     refusals
+}
+
+fn meet(one: IpAddr, other: IpAddr) -> bool {
+    one == other || covers(one, other) || covers(other, one)
+}
+
+fn covers(every: IpAddr, one: IpAddr) -> bool {
+    match every {
+        IpAddr::V4(every) => every.is_unspecified() && one.is_ipv4(),
+        IpAddr::V6(every) => every.is_unspecified(),
+    }
 }
 
 pub fn table(published: &[Published], policy: &Policy) -> String {

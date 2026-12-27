@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  booleanAttribute,
+  computed,
+  inject,
+  input,
+} from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { lookup, type Descriptor } from '@globalart/keel/meta';
 import {
@@ -100,6 +107,10 @@ export interface PropRow {
     .badge[data-tone='info'] {
       background-color: var(--phx-info-soft-strong);
     }
+    :host(.listed) .items {
+      padding-block: 8px;
+    }
+    phx-prop ::ng-deep .value-text:has(> .items),
     phx-prop ::ng-deep .value-text:has(> .meter) {
       display: block;
       flex: 1 1 auto;
@@ -112,6 +123,7 @@ export interface PropRow {
     .items li {
       position: relative;
       padding-inline-start: 14px;
+      white-space: normal;
       overflow-wrap: anywhere;
     }
     .items li::before {
@@ -135,12 +147,14 @@ export interface PropRow {
       margin-top: 4px;
     }
   `,
+  host: { '[class.listed]': 'listed()' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KeelPropsComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly data = input.required<unknown>();
   readonly bulleted = input(false);
+  readonly listed = input(false, { transform: booleanAttribute });
   readonly stacked = input(false);
 
   private readonly i18n = inject(KeelI18n);
@@ -153,10 +167,10 @@ export class KeelPropsComponent {
       label: this.labelOf(row),
       value: this.valueOf(row.value),
       mono: row.value.kind === 'json',
-      items: this.bulleted() && row.value.kind === 'list' ? row.value.items : null,
+      items: this.itemsOf(row.value),
       meter: row.meter,
-      tone: row.value.kind === 'empty' ? null : row.tone,
-      blank: row.tone !== null && row.value.kind === 'empty',
+      tone: row.tone,
+      blank: row.value.kind === 'empty',
       lines: row.tone === null && row.value.kind === 'text' && row.value.text.trim().includes('\n'),
     })),
   );
@@ -165,6 +179,13 @@ export class KeelPropsComponent {
     const rows = this.props();
     return this.bulleted() && rows.length === 1 ? (rows[0]?.items ?? null) : null;
   });
+
+  private itemsOf(value: ObjectValue): string[] | null {
+    if (value.kind !== 'list') {
+      return null;
+    }
+    return this.bulleted() || (this.listed() && value.items.length > 1) ? value.items : null;
+  }
 
   private labelOf(row: ObjectRow): string {
     const messages = this.i18n.messages();

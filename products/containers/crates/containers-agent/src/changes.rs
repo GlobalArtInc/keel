@@ -13,6 +13,7 @@ use keel_containers_rules::taint::{Seen, Uses};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::check::is_prepared;
 use crate::containers::{Bound, ContainerRecord, Made, Number, Numbered, Pending, Want};
 use crate::error::Error;
 use crate::files::{Content, FileText, Owner};
@@ -23,6 +24,7 @@ use crate::look::{Look, Watched};
 use crate::operations::{Begun, Done, Outcome};
 use crate::refused::Refused;
 use crate::server::{CHANGING, Held, READING, Server};
+use crate::steps::has_no_step;
 use crate::store::Entry;
 
 const GRACE: u32 = 10;
@@ -266,38 +268,37 @@ impl Server {
         self.finish(guard, op, restarted)
     }
 
-    pub(crate) fn close_left_restarts(
-        &self,
-        look: &Look,
-        now: SystemTime,
-    ) -> Result<Vec<Number>, Refused> {
+    pub(crate) fn close_left(&self, look: &Look, now: SystemTime) -> Result<Vec<Number>, Refused> {
         let operations = self.store.operations();
-        let is_open = |op: &OperationId| -> Result<bool, Refused> {
-            let operation = operations.get(op)?;
-            Ok(operation.is_some_and(|one| one.kind.as_str() == RESTART && one.outcome.is_none()))
+        let left = |op: &OperationId| -> Result<Option<_>, Refused> {
+            let open = operations.get(op)?.filter(|one| one.outcome.is_none());
+            Ok(open.filter(|one| one.kind.as_str() == RESTART || has_no_step(one)))
         };
         let mut closed = Vec::new();
         for Numbered { number, container } in &look.records {
             let Some(Pending { operation: op, .. }) = &container.pending else {
                 continue;
             };
-            if !is_open(op)? {
+            if left(op)?.is_none() {
                 continue;
             }
             let _lead = match self.store.lead(op) {
                 Ok(Some(lead)) => lead,
                 Ok(None) => continue,
                 Err(error) => {
-                    tracing::error!(%op, %error, "it is not known whether a restart goes on");
+                    tracing::error!(%op, %error, "it is not known whether an operation goes on");
                     continue;
                 }
             };
             let guard = self.lock()?;
-            if is_open(op)? {
+            if let Some(operation) = left(op)? {
                 let failure = Refused::new("containers.failed.interrupted").failure();
                 operations.finish(&guard, op, Outcome::Failed(failure), now)?;
-                tracing::warn!(%op, container = %number, "a restart nobody carries out is closed");
-                closed.push(*number);
+                let kind = operation.kind.as_str();
+                tracing::warn!(%op, kind, container = %number, "an operation nobody carries out is closed");
+                if kind == RESTART {
+                    closed.push(*number);
+                }
             }
         }
         Ok(closed)
@@ -784,6 +785,9 @@ impl Server {
         if let Owner::Container(number) = owner {
             let entry = look.records.iter().find(|entry| entry.number == *number);
             let record = &entry.ok_or(Error::UnknownContainer(*number))?.container;
+            if let Some(pending) = &record.pending {
+                return Err(in_progress(&pending.operation));
+            }
             if let Some(bound) = &record.current.bound {
                 let container = look.expect(bound.id.as_str())?;
                 return Ok(gate::allowed(
@@ -913,7 +917,9 @@ pub(crate) fn stop(look: &Look, id: &str, grace: Duration) -> Result<(), Refused
     let stopped = look.client.containers(within).stop(id, grace);
     match stopped {
         Err(EngineError::NotFound { .. }) => Ok(()),
-        other => settled(look, id, other, |state| !state.running),
+        other => settled(look, id, other, |state| {
+            !state.running && !is_prepared(look, state)
+        }),
     }
 }
 

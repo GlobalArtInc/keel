@@ -8080,7 +8080,7 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   1.0; a product's crates may move to their own repository after M7 and are pulled into the
   `keel` build as dependencies ([design/01-overview.md](design/01-overview.md)).
 - One task is one PR-sized change; a task is not split across branches.
-- Verify with the same commands CI runs before pushing, which the README lists. CI runs them as
+- Verify with the commands CI runs, which [development/README.md](development/README.md) lists. CI runs them as
   parallel jobs and the job `ci` is green only when every other job passed or was skipped by design.
   The job `lint`: `cargo fmt --all --check`; in `frontend/`, `pnpm install --frozen-lockfile` and
   `pnpm build`, since `cargo build -p keel-bin` embeds `frontend/dist/shell`; then `cargo clippy

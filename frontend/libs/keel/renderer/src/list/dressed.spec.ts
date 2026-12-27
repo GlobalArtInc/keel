@@ -10,6 +10,7 @@ import { KeelListComponent, needsOf, toColumn, type Row } from '@globalart/keel/
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { of } from 'rxjs';
+import { PREF_GET, PREF_SET, columnsKeyOf } from './order';
 
 const CONTRACTS = resolve(__dirname, '../../../../../../contracts');
 
@@ -108,22 +109,73 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   TestBed.inject(ApplicationRef).tick();
 }
 
+const WORDED: Descriptor = {
+  ...METHODS,
+  ui: {
+    title: 'auth.method.list.title',
+    columns: [
+      { key: 'name', type: 'text', primary: true, icon_from: 'icon' },
+      { key: 'lastSignIn', type: 'datetime', empty_text: 'auth.method.never' },
+      { key: 'value', type: 'text' },
+      { key: 'kind', type: 'tag', empty_text: 'auth.method.never' },
+    ],
+  },
+};
+
+const TAGGED: Descriptor = {
+  ...METHODS,
+  ui: {
+    title: 'auth.method.list.title',
+    columns: [
+      { key: 'kind', type: 'tag', empty_text: 'auth.method.never' },
+      { key: 'group', type: 'tag' },
+      { key: 'value', type: 'text' },
+      { key: 'origin', type: 'tag', empty_text: 'auth.method.never' },
+      { key: 'spare', type: 'text' },
+    ],
+  },
+};
+
+const NARROW = {
+  provide: BreakpointObserver,
+  useValue: {
+    observe: () => of({ matches: true, breakpoints: {} }),
+    isMatched: () => true,
+  },
+};
+
+const PREFS: Descriptor[] = [PREF_GET, PREF_SET].map((name) => ({
+  ...SERVED,
+  name,
+  module: 'settings',
+  kind: name === PREF_GET ? 'get' : 'form',
+  mode: name === PREF_GET ? 'read' : 'write',
+  key: null,
+  ui: null,
+}));
+
 async function render(
   descriptor: Descriptor,
   compact: number | null = null,
+  narrow = false,
+  pref: Record<string, string[]> | null = null,
 ): Promise<ComponentFixture<KeelListComponent>> {
   TestBed.configureTestingModule({
     imports: [KeelListComponent],
     providers: [
       providePhoenixIcons(),
       provideRouter([]),
+      ...(narrow ? [NARROW] : []),
       {
         provide: KeelClient,
         useValue: new KeelMockClient({
           boot: BOOT,
-          descriptors: [descriptor],
+          descriptors: pref === null ? [descriptor] : [descriptor, ...PREFS],
           catalogue: { lang: 'en', messages: MESSAGES },
-          answers: { 'auth.method.list': ok({ data: ROWS, total: ROWS.length }) },
+          answers: {
+            'auth.method.list': ok({ data: ROWS, total: ROWS.length }),
+            [PREF_GET]: ok({ key: columnsKeyOf(descriptor.name), value: pref }),
+          },
         }),
       },
       {
@@ -140,6 +192,9 @@ async function render(
   fixture.detectChanges();
   await settle(fixture);
   await settle(fixture);
+  if (pref !== null) {
+    await settle(fixture);
+  }
   return fixture;
 }
 
@@ -269,6 +324,164 @@ describe('the cells and actions of a list with icons, empty words and row only a
     );
     TestBed.resetTestingModule();
     expect(await tagged(descriptor, true)).toEqual([null, 'off']);
+  });
+
+  const stated = (state: Partial<Column> = {}, ...more: Column[]): Descriptor => ({
+    ...METHODS,
+    ui: {
+      title: 'auth.method.list.title',
+      columns: [COLUMNS[0] as Column, { ...(COLUMNS[1] as Column), ...state }, ...more],
+    },
+  });
+
+  async function cardStates(descriptor: Descriptor): Promise<(string | undefined)[]> {
+    const element: HTMLElement = (await render(descriptor, null, true)).nativeElement;
+    expect(element.querySelectorAll('.card__primary')).toHaveLength(2);
+    return [...element.querySelectorAll('.card__head .card-state')].map((state) =>
+      state.textContent?.trim(),
+    );
+  }
+
+  it('a collapsed card says the state on its own line when no status is tagged beside', async () => {
+    expect(await cardStates(stated())).toEqual(['on', 'off']);
+  });
+
+  it('a saved order of the columns keeps the state line of a narrow card', async () => {
+    const signed: Column = { key: 'lastSignIn', type: 'datetime' };
+    const order = ['name', 'lastSignIn', 'state'];
+    const fixture = await render(stated({}, signed), null, true, { order });
+    const element: HTMLElement = fixture.nativeElement;
+    const lines = [...element.querySelectorAll('.card__head .card-state')];
+    expect(lines.map((line) => line.textContent?.trim())).toEqual(['on', 'off']);
+    element.querySelector<HTMLButtonElement>('.card__chevron')?.click();
+    await settle(fixture);
+    const labels = [...element.querySelectorAll('.card_open .card__label')];
+    expect(labels.map((label) => label.textContent?.trim().split('.').at(-1))).toEqual([
+      'lastSignIn',
+      'state',
+    ]);
+  });
+
+  it('a card has no state line when the user hides the state or the state heads the card', async () => {
+    const hidden = await render(stated(), null, true, { hidden: ['state'] });
+    const element: HTMLElement = hidden.nativeElement;
+    expect(element.querySelectorAll('.card__primary')).toHaveLength(2);
+    expect(element.querySelector('.card-state')).toBeNull();
+    TestBed.resetTestingModule();
+    const heading: Column = { ...(COLUMNS[1] as Column), primary: true };
+    const name: Column = { key: 'name', type: 'text' };
+    expect(
+      await cardStates({
+        ...METHODS,
+        ui: { title: 'auth.method.list.title', columns: [heading, name] },
+      }),
+    ).toEqual([]);
+  });
+
+  it('a collapsed card says the status column keyed state, else the first status column', async () => {
+    const way: Column = { key: 'icon', type: 'status' };
+    const state = COLUMNS[1] as Column;
+    const listed = (...columns: Column[]): Descriptor => ({
+      ...METHODS,
+      ui: { title: 'auth.method.list.title', columns: [COLUMNS[0] as Column, ...columns] },
+    });
+    expect(await cardStates(listed(way, state))).toEqual(['on', 'off']);
+    TestBed.resetTestingModule();
+    const toned: Column = { ...way, map: { lock: 'warning', facebook: 'success' } };
+    expect(await cardStates(listed(toned, { ...state, key: 'stage' }))).toEqual([
+      'lock',
+      'facebook',
+    ]);
+  });
+
+  it('a first status column standing in for the state has a line only for a tone that is not neutral', async () => {
+    const way: Column = { key: 'icon', type: 'status', map: { lock: 'warning' } };
+    const fixture = await render(
+      { ...METHODS, ui: { title: 'auth.method.list.title', columns: [COLUMNS[0] as Column, way] } },
+      null,
+      true,
+    );
+    const element: HTMLElement = fixture.nativeElement;
+    const lines = [...element.querySelectorAll('.card__head .card-state')];
+    expect(lines.map((line) => line.textContent?.trim())).toEqual(['lock']);
+    element.querySelectorAll<HTMLButtonElement>('.card__chevron')[1]?.click();
+    await settle(fixture);
+    const field = [...element.querySelectorAll('.card_open .card__row')].find((row) =>
+      row.querySelector('.card__label')?.textContent?.endsWith('.icon'),
+    );
+    expect(field?.querySelector('.value')?.textContent?.trim()).toBe('facebook');
+  });
+
+  it('a collapsed card has no state line when any status of the list is tagged beside', async () => {
+    const other: Column = { ...(COLUMNS[1] as Column), key: 'origin', beside: true };
+    expect(await cardStates(stated({}, other))).toEqual([]);
+    TestBed.resetTestingModule();
+    expect(await cardStates(stated({ beside: true }))).toEqual([]);
+  });
+
+  it('the state line of a card takes its word from text_from as the table does', async () => {
+    expect(await cardStates(stated({ text_from: 'stateText' }))).toEqual([
+      'on',
+      'off with Password and every method that needs it',
+    ]);
+  });
+
+  it('a cell with a word for an empty value never carries a dash beside it', async () => {
+    const element: HTMLElement = (await render(WORDED)).nativeElement;
+    for (const key of ['lastSignIn', 'kind']) {
+      expect(cell(element, 1, key).querySelector('.empty')?.textContent).toBe('Never');
+      expect(cell(element, 1, key).querySelector('.blank')).toBeNull();
+    }
+  });
+
+  it('a wrapped text beside an icon is split into words like any wrapped text', async () => {
+    const element: HTMLElement = (await render(WORDED, null, true)).nativeElement;
+    const words = element.querySelectorAll('.card__primary .dressed .wrapped .words .word');
+    expect([...words].map((word) => word.textContent)).toEqual(['Password', 'Facebook']);
+  });
+
+  it('an empty wrapped cell holds an empty element for the dash', async () => {
+    const element: HTMLElement = (await render(WORDED)).nativeElement;
+    expect(cell(element, 1, 'value').querySelector('.words')?.textContent).toBe('');
+  });
+
+  it('a compact list shows the word of a column and a dash only where there is no word', async () => {
+    const element: HTMLElement = (await render(WORDED, 5)).nativeElement;
+    const row = element.querySelectorAll('keel-compact-table tbody tr')[1];
+    const shown = (key: string) => row?.querySelector(`[data-column="${key}"]`);
+    expect(shown('lastSignIn')?.querySelector('.empty')?.textContent).toBe('Never');
+    expect(shown('lastSignIn')?.querySelector('.blank')).toBeNull();
+    expect(shown('value')?.querySelector('[data-column="kind"].empty')?.textContent).toBe('Never');
+    expect(shown('value')?.querySelector('.blank')).toBeNull();
+  });
+
+  it('a compact list shows the word of an empty tag whether it stands alone or beside a text', async () => {
+    const element: HTMLElement = (await render(TAGGED, 5)).nativeElement;
+    const row = element.querySelectorAll('keel-compact-table tbody tr')[1];
+    const shown = (key: string) => row?.querySelector(`[data-column="${key}"]`);
+    expect(shown('kind')?.querySelector('.empty')?.textContent).toBe('Never');
+    expect(shown('kind')?.querySelector('.blank')).toBeNull();
+    expect(shown('group')?.querySelector('.blank')?.textContent).toBe('—');
+    expect(shown('value')?.querySelector('[data-column="origin"].empty')?.textContent).toBe(
+      'Never',
+    );
+    expect(shown('value')?.querySelector('.blank')).toBeNull();
+    expect(shown('spare')?.querySelector('.blank')?.textContent).toBe('—');
+  });
+
+  it('an open card of a narrow screen reads the word of a column without a dash', async () => {
+    const fixture = await render(WORDED, null, true);
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelectorAll<HTMLButtonElement>('.card__chevron')[1]?.click();
+    await settle(fixture);
+    const rows = [...element.querySelectorAll('.card_open .card__row')];
+    for (const key of ['lastSignIn', 'kind']) {
+      const found = rows.find((row) =>
+        row.querySelector('.card__label')?.textContent?.endsWith(`.${key}`),
+      );
+      expect(found?.querySelector('.empty')?.textContent).toBe('Never');
+      expect(found?.querySelector('.blank')).toBeNull();
+    }
   });
 
   const nesting: Descriptor = {

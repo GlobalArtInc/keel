@@ -38,6 +38,8 @@ pub struct World {
     pub shares_ids: bool,
     pub is_podman: bool,
     pub without_names: bool,
+    pub without_images: bool,
+    pub keeps_prepared: bool,
     pub log: String,
     pub started_early: bool,
     pub registries: Option<Value>,
@@ -106,9 +108,7 @@ impl Fake {
             Some((version, rest)) if version.starts_with('v') => rest,
             _ => path,
         };
-        if method == "POST" {
-            self.act_on(path);
-        }
+        self.act_on(path);
         let mut world = self.world();
         if method != "GET" {
             world.calls.push(format!("{method} {path}"));
@@ -381,6 +381,7 @@ impl World {
             .iter()
             .position(|digest| name == format!("{REPOSITORY}@{digest}"))
             .or_else(|| (name == format!("{REPOSITORY}:6")).then_some(0))
+            .filter(|_| !self.without_images)
         else {
             return missing(name);
         };
@@ -427,6 +428,7 @@ impl World {
             }
             ("POST", ["start"]) if running => return (304, Value::Null),
             ("POST", ["stop"]) if inspect["State"]["Status"] == "created" => {}
+            ("POST", ["stop"]) if is_prepared && self.keeps_prepared => {}
             ("POST", ["stop"]) if !running && !is_prepared => return (304, Value::Null),
             ("POST", ["start" | "restart"]) => {
                 let fails = crashing.is_some_and(|image| inspect["Image"] == image);
@@ -476,6 +478,7 @@ impl World {
                     inspect["Config"][field] = value.clone();
                 }
             }
+            inspect["NetworkSettings"]["Ports"] = body["HostConfig"]["PortBindings"].clone();
             let mut every = json!(labels);
             for (label, value) in body["Labels"].as_object().unwrap() {
                 every[label] = value.clone();
@@ -536,14 +539,17 @@ pub fn set_running(inspect: &mut Value, running: bool, code: i64) {
     inspect["State"]["ExitCode"] = json!(code);
 }
 
-fn held_ports(inspect: &Value) -> Vec<Value> {
+fn held_ports(inspect: &Value) -> Vec<(&str, &Value)> {
     let ports = inspect["HostConfig"]["PortBindings"].as_object();
-    let bound = ports.into_iter().flat_map(Map::values);
-    let bound = bound.filter_map(Value::as_array).flatten();
-    bound.map(|one| one["HostPort"].clone()).collect()
+    let held = ports.into_iter().flatten().flat_map(|(inside, places)| {
+        let (_, protocol) = inside.split_once('/').unwrap();
+        let places = places.as_array().into_iter().flatten();
+        places.map(move |place| (protocol, place))
+    });
+    held.collect()
 }
 
-fn bare_name(inspect: &Value) -> &str {
+pub fn bare_name(inspect: &Value) -> &str {
     inspect["Name"].as_str().unwrap().trim_start_matches('/')
 }
 

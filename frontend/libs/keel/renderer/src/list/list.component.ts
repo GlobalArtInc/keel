@@ -84,6 +84,7 @@ import {
   type PhxRowEvent,
   type PhxSort,
   type PhxSortField,
+  type PhxStatusValue,
 } from '@globalart/phoenix-ui';
 import {
   EMPTY,
@@ -161,6 +162,7 @@ import {
 import { bytesText } from './bytes';
 import { chipsOf, namedColumns, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
+import { CARD_STATE_KEY, LONG_WORD_LENGTH, partsOf, stateColumnOf, stateOf } from './cells';
 import { markClosedRows, markCurrentRow, rowElementAt, rowIndexOf } from './current';
 import { withDot } from './dot';
 import { compactColumnsOf, type CompactColumn, type CompactData } from './compact';
@@ -534,7 +536,7 @@ export interface BesideTag {
           [class.table_gone]="tableGone()"
           appearance="sheet"
           columnsMenu
-          [columns]="columns()"
+          [columns]="tableColumns()"
           [fetch]="fetch"
           [paging]="scrolls() ? 'scroll' : 'pages'"
           [scrollStep]="scrollStep"
@@ -547,7 +549,7 @@ export interface BesideTag {
           [(filters)]="tableFilters"
           [hiddenColumns]="shownHidden()"
           (hiddenColumnsChange)="hideColumns($event)"
-          [columnOrder]="shownOrder()"
+          [columnOrder]="tableOrder()"
           (columnOrderChange)="reorder($event)"
           [selectable]="selectable()"
           [selection]="selection()"
@@ -578,17 +580,20 @@ export interface BesideTag {
           }
           @for (key of wrappedKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
-              <span class="wrapped" [attr.data-lines]="linesOf(key)" [attr.title]="value">{{
-                value
-              }}</span>
+              <ng-container
+                *ngTemplateOutlet="
+                  wrappedText;
+                  context: { $implicit: value, title: value, lines: linesOf(key) }
+                "
+              />
             </ng-template>
           }
           @for (key of tagKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
+              @let text = tagText(value);
               @if (emptyOf(key, value); as word) {
                 <span class="empty">{{ word }}</span>
-              }
-              @if (tagText(value); as text) {
+              } @else if (text !== '') {
                 <span
                   class="tag"
                   [attr.data-hue]="tagSlot(key, value)"
@@ -597,6 +602,8 @@ export interface BesideTag {
                   [attr.title]="text"
                   >{{ text }}</span
                 >
+              } @else {
+                <span class="blank"></span>
               }
             </ng-template>
           }
@@ -648,13 +655,21 @@ export interface BesideTag {
                     (click)="followLink($event, column.key, row, value)"
                     >{{ text }}</a
                   >
+                } @else if (wraps(column)) {
+                  <ng-container
+                    *ngTemplateOutlet="
+                      wrappedText;
+                      context: {
+                        $implicit: text,
+                        title: titleOfCell(column, row, text),
+                        lines: linesOf(column.key),
+                      }
+                    "
+                  />
                 } @else {
-                  <span
-                    [class]="wraps(column) ? 'wrapped' : 'plain'"
-                    [attr.data-lines]="wraps(column) ? linesOf(column.key) : null"
-                    [attr.title]="titleOfCell(column, row, text)"
-                    >{{ text }}</span
-                  >
+                  <span class="plain" [attr.title]="titleOfCell(column, row, text)">{{
+                    text
+                  }}</span>
                 }
                 @if (column.key === besideKey()) {
                   @for (tag of besideTagsOf(row); track tag.key) {
@@ -672,6 +687,8 @@ export interface BesideTag {
                 <keel-age class="plain" [age]="moment.age" [full]="moment.full" />
               } @else if (emptyOf(column.key, value)) {
                 <span class="empty">{{ emptyOf(column.key, value) }}</span>
+              } @else {
+                <span class="blank"></span>
               }
             </ng-template>
           }
@@ -699,6 +716,34 @@ export interface BesideTag {
         </phx-data-table>
       }
     }
+    <ng-template #wrappedText let-text let-title="title" let-lines="lines">
+      @if (lines === 1) {
+        <span class="wrapped" data-lines="1" [attr.title]="title">{{ text }}</span>
+      } @else {
+        <span class="wrapped" [attr.data-lines]="lines" [attr.title]="title"
+          ><span class="words">
+            @for (part of parts(text); track $index) {
+              <span [class.word]="part !== ' '" [class.word_long]="part.length >= longWord">{{
+                part
+              }}</span>
+            }
+          </span></span
+        >
+      }
+    </ng-template>
+    <ng-template #cardState let-row="row">
+      @let state = cardStateOf(row);
+      @if (state !== null) {
+        <span class="card-state">
+          <span
+            class="card-state__mark"
+            [attr.data-status]="state.status"
+            aria-hidden="true"
+          ></span>
+          {{ state.label }}
+        </span>
+      }
+    </ng-template>
     <ng-template #bareEmpty let-action>
       <div class="bare">
         <div class="bare-title" role="heading" aria-level="3">
@@ -926,7 +971,6 @@ export interface BesideTag {
       overflow: hidden;
       font: var(--phx-text-14);
       color: var(--phx-ink);
-      overflow-wrap: anywhere;
       -webkit-line-clamp: 6;
       line-clamp: 6;
       -webkit-box-orient: vertical;
@@ -940,6 +984,98 @@ export interface BesideTag {
       margin: 0;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .words {
+      display: block;
+    }
+    .word {
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: top;
+    }
+    .word_long {
+      display: inline;
+      overflow: visible;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    :host ::ng-deep .card_open .wrapped {
+      line-clamp: none;
+      -webkit-line-clamp: none;
+    }
+    :host ::ng-deep .card .word {
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    :host ::ng-deep .card__primary .link,
+    :host ::ng-deep .card__primary .plain,
+    :host ::ng-deep .card__primary .value,
+    :host ::ng-deep .card__primary .remote {
+      padding-block: 6px;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    :host ::ng-deep .cell .value:empty::before,
+    :host ::ng-deep .card .value:empty::before,
+    :host ::ng-deep .cell phx-table-chips:empty::before,
+    .words:empty::before,
+    .wrapped:empty::before,
+    .remote:empty::before,
+    .plain:empty::before,
+    .link:empty::before,
+    .bytes:empty::before,
+    .blank:empty::before {
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+      content: '—';
+    }
+    .card-state {
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+      font: var(--phx-text-14);
+      color: var(--phx-ink);
+    }
+    .card-state__mark {
+      flex: none;
+      width: 8px;
+      height: 8px;
+      background: var(--phx-ink-faint);
+      border-radius: 50%;
+    }
+    .card-state__mark[data-status='success'] {
+      background: var(--phx-success);
+    }
+    .card-state__mark[data-status='warning'] {
+      background: var(--phx-warning);
+    }
+    .card-state__mark[data-status='danger'] {
+      background: var(--phx-danger);
+    }
+    .card-state__mark[data-status='info'] {
+      background: var(--phx-info);
+    }
+    :host ::ng-deep .card:not(.card_open) .card__head:has(.card-state) {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+    :host ::ng-deep .card:not(.card_open) .card__aside:has(> .card-state) {
+      flex-basis: 100%;
+      order: 1;
+      padding-bottom: 8px;
+    }
+    :host
+      ::ng-deep
+      .card:not(.card_open)
+      .card__head:has(> .card__check)
+      .card__aside:has(> .card-state) {
+      padding-inline-start: 31px;
+    }
+    :host ::ng-deep .card_open .card-state {
+      display: none;
     }
     .remote {
       min-width: 0;
@@ -1578,6 +1714,23 @@ export class KeelListComponent {
     rowActionsOf(this.descriptor()).some((action) => (action.hidden_if ?? null) !== null),
   );
   private readonly actionCell = viewChild<TemplateRef<PhxCellContext<Row>>>('actionCell');
+  private readonly cardState = viewChild<TemplateRef<PhxCellContext<Row>>>('cardState');
+  private readonly stateColumn = computed(() =>
+    stateColumnOf(this.descriptor(), this.columns(), this.shownHidden()),
+  );
+  readonly tableColumns = computed<PhxColumn<Row>[]>(() => {
+    const columns = this.columns();
+    const state = this.stateColumn();
+    const template = this.cardState();
+    if (!this.narrow() || state === null || template === undefined) {
+      return columns;
+    }
+    return [...columns, { key: CARD_STATE_KEY, label: state.label, type: 'toggle', template }];
+  });
+  readonly tableOrder = computed(() => {
+    const order = this.shownOrder();
+    return order !== null && this.narrow() ? [...order, CARD_STATE_KEY] : order;
+  });
   readonly compactAction = computed<PhxRowAction<Row> | null>(() => {
     if (this.compact() === null || this.narrow()) {
       return null;
@@ -1625,6 +1778,12 @@ export class KeelListComponent {
     return state.phase === 'loaded' && state.rows.length > 0;
   });
   protected readonly tagSlotOf = (key: string, value: unknown): number => this.tagSlot(key, value);
+  protected readonly parts = partsOf;
+  protected readonly longWord = LONG_WORD_LENGTH;
+
+  protected cardStateOf(row: Row): PhxStatusValue | null {
+    return stateOf(this.stateColumn(), row);
+  }
   readonly defaultAction = computed(() => defaultActionOf(this.descriptor()));
   readonly primaryColumn = computed(
     () => (this.descriptor().ui?.columns ?? []).find((column) => column.primary) ?? null,
