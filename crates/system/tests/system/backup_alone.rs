@@ -1,10 +1,10 @@
 use keel_sdk::prelude::*;
 use keel_sdk::types::Envelope;
-use keel_system::backup::{FUNCTIONS, LIST, MENU_PATH, MODULE};
+use keel_system::backup::{FUNCTIONS, LIST, MENU_PATH, MODULE, storage};
 use keel_testkit::{Harness, tokio};
 
 #[tokio::test]
-async fn backup_alone_boots_on_the_tasks_module_without_a_table_and_lists_an_empty_directory() {
+async fn backup_alone_boots_on_the_tasks_module_with_its_table_and_lists_an_empty_directory() {
     let harness = Harness::new()
         .module(&keel_system::tasks::MODULE)
         .module(&MODULE)
@@ -15,15 +15,22 @@ async fn backup_alone_boots_on_the_tasks_module_without_a_table_and_lists_an_emp
         .database()
         .rows("SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'backup\\_%' OR table_name LIKE 'keel\\_migration\\_backup%' ORDER BY table_name")
         .await;
-    assert!(tables.is_empty(), "{tables:?}");
+    assert_eq!(
+        tables,
+        [
+            "backup_storage",
+            "keel_migration_backup",
+            "keel_migration_backup_checksum"
+        ]
+    );
     let registered: Vec<&str> = harness
         .registry()
         .functions()
         .map(|function| function.name())
         .filter(|name| name.starts_with("backup."))
         .collect();
-    assert_eq!(registered.len(), FUNCTIONS.len());
-    for name in FUNCTIONS {
+    assert_eq!(registered.len(), FUNCTIONS.len() + storage::FUNCTIONS.len());
+    for name in FUNCTIONS.into_iter().chain(storage::FUNCTIONS) {
         assert!(registered.contains(&name), "{name} is registered");
     }
     assert!(

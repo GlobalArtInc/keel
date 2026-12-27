@@ -547,8 +547,8 @@ r.contribute(
   without a state. A link to a screen, or a removal by a function, that no loaded module registers is
   left out, with a warning at start. The words under "Covers" are the module's, under `<component id>.component.program.<program id>`.
 - `program_switch(switch)` lets a person turn off one program of a component and leave the rest of it
-  on. Databases declares one, for MariaDB. A `ProgramSwitch` holds the id of the program, its name as people
-  read it, the declared services that stop with it, the `keeps` key of its dialog and `check`, which
+  on. Databases declares two, for MariaDB and for the PostgreSQL of the clients. A `ProgramSwitch`
+  holds the id of the program, its name as people read it, the declared services that stop with it, the `keeps` key of its dialog and `check`, which
   gets the database and either refuses with an error or answers `ComponentFacts`, whose `<key>_lost`
   texts the dialog lists:
 
@@ -673,6 +673,16 @@ that:
   owed on a server that is off. The version after it finds the record again
   and shows "Off, mariadb is still running": it stops nothing by itself, since only the task of the
   program does that, and Turn off then goes by the same `check`.
+- `hosting.database:postgresql` stops the cluster `postgresql@*-clients` alone, by the same rules. Its
+  server is the one row with `cluster` set: a PostgreSQL added by its address is another server and stays
+  as it is, and the cluster of the panel is in no list of services. The `check` refuses with
+  `hosting.database.engine.postgresql.in_use` and both numbers while a row of a database or of a database
+  user has that server, and refuses a row that is leaving, with
+  `hosting.database.postgresql.error.leaving`, and a missing one, with `.error.absent`. While it is off the
+  row is passed over as that of MariaDB is, taking over its databases is refused with
+  `hosting.database.error.engine_off`, and the hourly job asks it nothing and sets no new password for the
+  login of the panel. A check asked for by its id is refused with `hosting.database.error.engine_off`,
+  before the server is asked and again under the lock of its row, so it writes no state there.
 - `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
   backup when the user of the site has databases on this server, since an archive without them would
   push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
@@ -759,7 +769,8 @@ and `Id` in [04-storage.md](04-storage.md).
 ## keel-system
 
 System modules live in one crate, `keel-system`, with a cargo feature per module. The crate
-depends only on `keel-sdk`, which cargo verifies; the kernel imports neither `keel-system` nor
+depends only on `keel-sdk` and, for the module `backup`, on the library `keel-storage`, which
+`hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
 `keel-host`, which CI verifies on the cargo dependency graph. Layer L3 explicitly excludes
 operations on the OS: `update` talks to the root unit, not to `keel-host`.
 
@@ -1552,9 +1563,8 @@ function attribute ([06-host.md](06-host.md)).
   table that does not carry the module's prefix (`dns_zone` for `dns`). The kernel
   provides `dyn Backups` as a platform service, so the module reaches the archive writer without
   depending on the kernel. The archive has one target, the local directory
-  `<data_dir>/backups/`. The crate `keel-storage` is a client of S3 storages
-  ([04-storage.md](04-storage.md)), but no module uses it yet; remote targets wait for a later
-  milestone, for this module and for `hosting-backup` alike.
+  `<data_dir>/backups/`. Storages in other places can be connected and checked, see below, but no
+  copy is sent to them yet, neither by this module nor by `hosting-backup`.
 - The home page reads the last channel check from the table `update_check`, written by every
   check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
   newest version with a tone, `null` without an answer about the running version, time of the
@@ -1567,6 +1577,22 @@ function attribute ([06-host.md](06-host.md)).
 - The module carries `backup.create` (a task whose archive `task.download` serves),
   `backup.list` (the screen "Backups", the archives with their manifests) and `backup.restore`
   (a task that checks the archive and writes the restore request the next start consumes).
+- The module keeps the storages of copies in the table `backup_storage`
+  ([04-storage.md](04-storage.md#storages-of-copies)). All functions `backup.storage.*` are for the
+  level `admin` with the permission `backup.storage.manage`, and no menu node leads to their screens
+  yet. `backup.storage.list` starts with a fixed row for this server; above the rows it says that all
+  copies are on this server, or names the first storage that is not available.
+  `backup.storage.create` and `backup.storage.update` are the forms, `backup.storage.get` reads one
+  for the form and never gives the secret key, `backup.storage.options` offers the storages to other
+  forms, and `backup.storage.delete` with `backup.storage.preview` disconnects them. A storage that
+  has copies or rules is refused with their numbers; the question is asked in one place, `Held`,
+  and is always answered with zero until there are such tables.
+- A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction
+  may wait for it. So the two forms and the screen `backup.storage.check` are functions of the mode
+  `read` that ask the storage first and then write through internal functions:
+  `backup.storage.connected`, `backup.storage.changed` and `backup.storage.checked`. The journal shows
+  these three and the deletion. A token that only reads is refused before anything is sent.
+- `StorageProbe` in the `api` of the module replaces the client of the storages in tests.
 - `doctor` and the log tail are functions of the kernel module `keel`, `keel.doctor.run` and
   `keel.logs.tail` behind the screen "Health", because the registrar admits a function only
   under its module's prefix. The full procedure, restore and support bundle are in
@@ -2004,9 +2030,9 @@ server `local`; a name stays unique across the panel as well as on its server, s
 previous version keeps writing. The row comes and goes with the program ("MariaDB on this host" below).
 The functions
 `hosting.database.server.{list,get,create,edit,check,delete,forget}` are `Level::Admin`;
-`hosting.database.server.options` gives the id and the name of every server, except a MariaDB that is
-turned off alone, to whoever may create databases. Create, edit and check ask the server in a
-`before` hook on the pool, so no transaction is open while the panel waits on another server; the hook
+`hosting.database.server.options` gives the id and the name of every server, except the MariaDB or the
+PostgreSQL of this host while it is turned off alone, to whoever may create databases. Create, edit and
+check ask the server in a `before` hook on the pool, so no transaction is open while the panel waits on another server; the hook
 has four seconds of the five a hook may take, puts its findings into a parameter the
 schema hides, and the handler refuses to run without
 them or when they were found for another address. A server that cannot be reached, refuses the
@@ -2076,7 +2102,7 @@ on the same road only. The screens of the clients name the server and no address
 row and puts it nowhere else: not into the parameters or the log of the task, the audit or an error.
 One lock around the call and the write, in a task of its own that a cancelled request does not
 cancel, keeps the stored password the last one set. When the server refuses the sign-in, a check and
-the hourly job ask for a new password once and look again.
+the hourly job ask for a new password once and look again, except while the server is turned off alone.
 
 The row works like any other server, for databases, logins, rights, sizes, taking over, suspension
 and deletion of an account. It cannot be edited, deleted or forgotten
@@ -2109,6 +2135,11 @@ the part is stopped the server counts as one of this host, as the local MariaDB 
 sends it nothing but the locks it owes, a lock it does not take waits and so does every unlock, both
 are sent when the part is on again, an account with rows on it cannot be deleted, and a site whose
 user has databases there is neither backed up nor restored.
+
+A PostgreSQL that is turned off alone is neither installed nor removed, with the same two errors as
+under a part that is off, `hosting.database.postgresql.error.off` and `.remove_off`. The removal takes
+the lock of the table and `FOR UPDATE` on the row, counts, and only then asks `recorded_off`, so of a
+removal and a Turn off the second sees the first.
 
 **MariaDB on this host.** `hosting.database.mariadb.install { php }` and
 `hosting.database.mariadb.remove { id }`, for administrators, do for MariaDB what the two functions
@@ -2151,9 +2182,9 @@ somebody presses Remove.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
-outside of any transaction, except a MariaDB that is turned off alone, and lists the databases no row
-of that server names, with the owner on the server, the size and the encoding; reserved and system
-databases, templates and the database of
+outside of any transaction, except a server of this host that is turned off alone, and lists the
+databases no row of that server names, with the owner on the server, the size and the encoding;
+reserved and system databases, templates and the database of
 the panel itself never appear (when the panel or the server cannot tell its identity, a database of
 the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
 At most four servers are asked at a time.
@@ -2166,7 +2197,8 @@ that can be taken over, each with its key as the value and its server as the hin
 the search or in `values` is labelled without asking the server. The form has no field for the
 server, as the keys name it, and opens from the list with `logins` on, which a call that leaves it
 out does not get.
-It reads the server
+A server that is turned off alone is refused with `hosting.database.error.engine_off`, before it is
+asked and again under the lock of its row. It reads the server
 in a `before` hook within four seconds (probe, databases and, for `logins`, logins), the handler
 refuses to run without that finding, when the server row changed meanwhile or when another identity
 answered, and then only inserts rows: `origin = adopted`, `owner_role`, `encoding`, `size`,

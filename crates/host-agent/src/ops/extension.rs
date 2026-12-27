@@ -1,12 +1,13 @@
 use std::iter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::turns::{Object, Turns};
 use super::{Call, Dest};
+use crate::attest::{self, Message};
 use crate::protocol::{ERROR_IO, Failure};
 
 type Handler = dyn Fn(&OperationCall<'_>, Value) -> Result<Value, Failure> + Send + Sync;
@@ -99,6 +100,7 @@ impl Template {
 
 pub struct OperationCall<'a> {
     call: &'a Call<'a>,
+    class: &'a str,
     policy: &'a Value,
 }
 
@@ -126,13 +128,37 @@ impl OperationCall<'_> {
         })
     }
 
-    fn directory(&self, class: &str, root: &str, name: &str) -> Result<PathBuf, Failure> {
+    pub fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], Failure> {
+        attest::authenticate(self.agent_dir(), &self.message(purpose, bytes))
+    }
+
+    pub fn is_authentic(&self, purpose: &str, bytes: &[u8], tag: &[u8]) -> Result<bool, Failure> {
+        attest::is_authentic(self.agent_dir(), &self.message(purpose, bytes), tag)
+    }
+
+    fn agent_dir(&self) -> &Path {
+        &self.call.policy.tools().agent_dir
+    }
+
+    fn message<'m>(&'m self, purpose: &'m str, bytes: &'m [u8]) -> Message<'m> {
+        Message {
+            product: self.product(),
+            class: self.class,
+            purpose,
+            bytes,
+        }
+    }
+
+    fn directory(&self, root: &str, name: &str) -> Result<PathBuf, Failure> {
         let root = self
             .policy
             .get(root)
             .and_then(Value::as_str)
             .ok_or_else(|| {
-                Failure::policy(format!("the policy class {class} names no {root} root"))
+                Failure::policy(format!(
+                    "the policy class {} names no {root} root",
+                    self.class
+                ))
             })?;
         self.resolve(root, name)
     }
@@ -155,7 +181,11 @@ pub(super) fn run(
     } else {
         args.clone()
     };
-    let call = OperationCall { call, policy };
+    let call = OperationCall {
+        call,
+        class: &operation.class,
+        policy,
+    };
     match operation.access_of(&args)? {
         Access::Host => {
             let _agent = turns.agent();
@@ -164,7 +194,7 @@ pub(super) fn run(
         Access::Home { root, name, beside } => {
             let directories = iter::once((root, name))
                 .chain(beside)
-                .map(|(root, name)| call.directory(&operation.class, &root, &name))
+                .map(|(root, name)| call.directory(&root, &name))
                 .collect::<Result<Vec<_>, _>>()?;
             let _turn = turns.take(directories.into_iter().map(Object::Directory));
             (operation.handler)(&call, args)

@@ -20,7 +20,7 @@ use crate::component::servers_off;
 use crate::databases::USERS;
 use crate::host::Effects;
 use crate::names::OWNER;
-use crate::place::Place;
+use crate::place::{Place, refuse_resting};
 use crate::road::Ways;
 use crate::server::{self, LOCAL, VIA_AGENT};
 use crate::servers::{self, Own};
@@ -400,12 +400,16 @@ async fn named<P>(call: &Call<P>, keys: &[String]) -> Result<Vec<Choice>> {
         .collect();
     let ids = parts.iter().map(|(_, server, _)| (*server).to_owned());
     let servers = choices::servers_of(call.db(), ids).await?;
+    let components = call.require::<dyn Components>()?;
+    let off = servers_off(components.as_ref(), call.db()).await?;
     let texts = call.require::<dyn Texts>()?;
     let lang = call.principal().lang.as_str();
     Ok(parts
         .into_iter()
         .filter_map(|(key, server, name)| {
-            let server = servers.get(server).filter(|row| row.via != VIA_AGENT)?;
+            let server = servers
+                .get(server)
+                .filter(|row| row.via != VIA_AGENT && !off.contains(&row.id))?;
             let server = servers::shown_name(texts.as_ref(), lang, server);
             Some(choice_of(key, name, &server))
         })
@@ -517,6 +521,7 @@ pub(crate) async fn probe_adopt(call: Call<Value>) -> Result<Before> {
     if row.via == VIA_AGENT {
         return Err(KeelError::forbidden(ERROR_LOCAL).field("server"));
     }
+    refuse_resting(&call, call.db(), &row).await?;
     let target = servers::target(&row, call.require::<dyn SecretCipher>()?.as_ref())?;
     let client = call.require::<dyn DbClient>()?;
     let wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
@@ -595,6 +600,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
         return Err(KeelError::forbidden(ERROR_LOCAL).field("server"));
     }
     server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
+    refuse_resting(call, tx, &row).await?;
     if row.updated_at != found.seen {
         return Err(KeelError::conflict(ERROR_CHANGED).param("name", row.name.as_str()));
     }

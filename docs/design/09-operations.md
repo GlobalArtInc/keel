@@ -69,9 +69,13 @@ every first-party product, with the one shell build embedded:
   0.8.0 raised it to 60,000,000 for containers and Kubernetes, which took it to 59,636,560 bytes at
   rc.15, and then to 66,000,000: PostgreSQL for the clients brought rc.16 to 60,517,680, and the rest
   of the Kubernetes sections and charts took rc.39 to 65,610,704. The publication of a container on a
-  domain and the client of an S3 storage brought rc.40 to 66,217,264, and `hack/size-cap` holds
-  70,000,000 bytes since: the backups on such a storage and MariaDB from the panel follow.
-  `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
+  domain and the client of an S3 storage brought rc.40 to 66,217,264, and the cap went to
+  70,000,000 bytes for the backups on such a storage and MariaDB from the panel that follow. The
+  release profile then went from fat LTO to thin LTO, both with `codegen-units = 1`, to shorten the
+  release build: on a four-core runner it takes 395 s from nothing and 296 s with the dependencies
+  ready against 796 s and 667 s, and the binary grows from 66.2 MB to 75.6 MB; thin LTO over 16
+  codegen units was slower, 468 s, and larger, 93.1 MB. `hack/size-cap` holds 80,000,000 bytes
+  since. `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
   workflow after `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
   its 40 MB limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes;
@@ -156,6 +160,7 @@ One installation per host; nothing is namespaced by product:
 | `/run/keel/agent.sock`      | host agent socket                                                 |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
 | `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
+| `/var/lib/keel-agent/`      | the key the host agent signs its archives with; owned by root     |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
 | cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
@@ -845,9 +850,9 @@ and the schema versions of the modules. It contains:
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup
 inspect <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose
-archive is offered for download. This local target is the only one: the crate `keel-storage` is a
-client of S3 storages ([04-storage.md](04-storage.md)), but no backup uses it yet, so remote targets
-wait for a later milestone. The per-site backups of
+archive is offered for download. This local target is the only one: an S3 storage can be connected
+and checked ([04-storage.md](04-storage.md#storages-of-copies)), but no backup is sent to it yet.
+The per-site backups of
 `panel` are archives of their own in the agent's root `backups`, taken and restored by
 `hosting-backup` as tasks of that module ([06-host.md](06-host.md)); the installation backup
 carries the module's two tables like every other table and none of the site archives, and its

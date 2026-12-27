@@ -2680,6 +2680,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -3092,6 +3093,7 @@ dependencies = [
  "jsonschema",
  "keel-host",
  "keel-sdk",
+ "keel-storage",
  "keel-testkit",
  "lettre",
  "minijinja",

@@ -5,7 +5,7 @@ use keel_host::api::{
     Host, HostExecutor, SoftwareAction, SoftwareList, SoftwarePresence, follow_software,
 };
 
-use crate::component::{MARIADB, turned_off};
+use crate::component::MARIADB;
 use crate::engine::{
     self, Attempt, CLASS, PhpModule, Program, SEEN, Underway, as_seen, finish_running, origin,
     queued, running_task, shown_release, spoken,
@@ -401,11 +401,5 @@ fn changeable(software: &SoftwareList) -> Result<()> {
 }
 
 async fn refuse_off<P>(call: &Call<P>, db: &Db) -> Result<()> {
-    engine::refuse_off(call, ERROR_OFF)?;
-    let parts = call.require::<dyn Components>()?;
-    if turned_off(parts.as_ref(), db, MARIADB).await? {
-        Err(KeelError::conflict(ERROR_OFF))
-    } else {
-        Ok(())
-    }
+    engine::refuse_off(call, db, MARIADB, ERROR_OFF).await
 }

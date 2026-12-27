@@ -212,6 +212,7 @@ impl Site {
     dpkg_query: {bin}/dpkg-query
     shells: {shells}
     keel: {bin}/keel
+    agent_dir: {agent}
 ",
             www = self.path("www").display(),
             vhosts = self.path("vhosts").display(),
@@ -231,6 +232,7 @@ impl Site {
             backups = self.path("backups").display(),
             bin = bin.display(),
             shells = self.path("shells").display(),
+            agent = self.path("agent").display(),
         )
     }
 

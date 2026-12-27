@@ -272,8 +272,9 @@ failed run leaves in `copy` is not a copy and is to be thrown away.
 ## Backup storages
 
 `keel-storage` is a client of S3 and of the storages that speak the same protocol. It is a library
-without a screen, a table or a task; no module uses it yet, and backups still go to local
-directories ([09-operations.md](09-operations.md)). A ready SDK is too large for the size limit of
+without a screen, a table or a task. The module `backup` connects and checks storages with it
+([below](#storages-of-copies)); backups still go to local directories
+([09-operations.md](09-operations.md)). A ready SDK is too large for the size limit of
 the binary, and only a few calls are needed, so the client is our own.
 
 **What it does.** A `Client` works with one `Place`: an address, a bucket, a prefix, a region and
@@ -347,6 +348,42 @@ the region, the clock, the right, the room, the storage class. Any other is a st
 letters and digits. The text of the storage, the secret key and the signature are in no error and
 in no debug output. The body of an answer is read up to 1 MiB, and a page of a list holds 200 keys
 so that the longest keys fit.
+
+## Storages of copies
+
+The module `backup` keeps the storages an administrator connected in its table `backup_storage`,
+made by its own migrations with the ledger `keel_migration_backup`. The table says where copies can
+go; no copy is sent yet.
+
+| Column | Content |
+|---|---|
+| `id`, `name` | the name is unique without regard to case |
+| `endpoint`, `bucket`, `prefix` | the place; an empty prefix is the root of the bucket |
+| `region`, `style` | what the check found out; `style` is `path`, `host`, or `NULL` while it is not known |
+| `storage_class` | `NULL` for the usual one; the archive classes `GLACIER` and `DEEP_ARCHIVE` are refused, `GLACIER_IR` is not |
+| `access_key`, `secret_sealed` | the secret key is sealed with the data key, see [Secrets](#secrets) |
+| `limit_bytes` | the limit of space for this server, `NULL` without one; the form takes it in GiB |
+| `state`, `error` | `works`, `down` or `full`, and the reason or a warning as the text of an error with its parameters |
+| `checked_at`, `created_at`, `updated_at` | `updated_at` moves on with every change of the settings and not with a check |
+
+**Only a storage that works is kept.** The form checks the storage first, outside a transaction, and
+writes the row after that. When a step up to the upload in parts fails, nothing is written and the
+error stands at the field it is about: the address, the access key, the secret key, the bucket, the
+region or the storage class. A missing right, a full storage and a wrong clock are told for the whole
+form. When only the deletion fails, the storage is kept with a warning in its row. A change that
+leaves the connection as it is, such as a new name or limit, is saved without a check only while the
+storage works and has no warning; otherwise it is checked, and nothing is saved while it fails, the
+new name included. A check from the list notes `full` when the storage has no room left, and `down`
+for any other failure up to the upload in parts.
+
+**A secret does not travel.** The kept secret key is used again only while the address, the bucket and
+the access key stay the same. When one of them changes, the secret key has to be typed again. This is
+looked at before the check and once more under the lock of the row. The secret key is in no answer,
+no error and no journal entry.
+
+**A change in between wins.** The check ends long after the form was sent. The row is then locked and
+its `updated_at` compared with the one seen before the check. If it moved, the form is refused with a
+conflict, and the outcome of a check from the list is not written down.
 
 ## Kernel tables
 

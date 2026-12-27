@@ -54,8 +54,12 @@ built shell, and a change of the documents alone does not run the operator block
 into `dev` leaves the Rust, frontend, storage and containers agent jobs of the workflow `Task check`
 to CI. `main` only takes a `dev` commit that passed, so CI does not run there again.
 
-Every job that compiles `bin/keel` builds the shell first, since
-`cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`; the tests,
+Every job that compiles `bin/keel` provides the shell first, since
+`cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`. The checks take it
+from the action `.github/actions/shell`, which keeps the built directory in the cache under a key of
+the sources in `frontend/`, the dictionaries, `contracts/` and the demo brand, and installs node and
+builds only when no shell of exactly these sources is there; the job `frontend`, the musl release of
+the Build workflow, `release.yml` and `publish-npm.yml` build from the sources every time. The tests,
 `hack/prove-binary.sh`, `hack/conformance.sh`, `hack/descriptors.sh`, `hack/e2e.sh` and
 `hack/peers-e2e.sh` use the Postgres superuser connection in `KEEL_TEST_DATABASE_URL`, from which
 every test creates and drops a database of its own; when the variable is unset, `keel-testkit`
@@ -66,6 +70,10 @@ private registry `@globalart/phoenix-ui` comes from in the user's `~/.npmrc`, th
 `//astrum.globalart.hu/repository/npm-hosted/:_auth=<base64 of user:password>`, which CI writes
 from the secrets `ASTRUM_NPM_USERNAME` and `ASTRUM_NPM_PASSWORD`; `pnpm exec playwright install chromium`
 is needed once for the browser suite.
+
+The `dev` profile, which the tests inherit, compiles the dependencies with `opt-level = 1` and
+without debug information, so that the tests spend less time in them; the first build takes longer
+for it.
 
 The job `lint` needs no database:
 
@@ -98,16 +106,21 @@ env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
 hack/check-test-databases.sh
 ```
 
-The job `bundles` builds the binary with other feature sets:
+The job `bundles` builds the binary with other feature sets, in three groups that run side by
+side, `demo-dns`, `kube-panel` and `containers-plugins`:
 
 ```
 cargo test -p keel-bin --no-default-features
 cargo build -p keel-bin --no-default-features --features demo
 cargo build -p keel-bin --no-default-features --features dns
+cargo build -p keel-bin --no-default-features --features kube
 cargo build -p keel-bin --no-default-features --features panel
+cargo build -p keel-bin --no-default-features --features containers
+cargo check -p keel-bin --features plugins
 ```
 
-The job `build` builds the binary once, and the jobs `binary` and `browser` run it:
+The job `build` builds the binary once, and the jobs `binary`, `conformance` and `browser` run it;
+`conformance` runs `hack/conformance.sh` alone:
 
 ```
 cargo build -p keel-bin
@@ -132,8 +145,8 @@ pnpm test --shard=1/2
 pnpm test --shard=2/2
 ```
 
-The job `frontend` runs the other checks of the workspace in `frontend/`, the last command in
-`frontend/dist/keel` after the version stamp:
+The job `frontend` runs the lint, the format check, the build and the publication dry run of the
+workspace in `frontend/`, the last command in `frontend/dist/keel` after the version stamp:
 
 ```
 pnpm install --frozen-lockfile
@@ -142,12 +155,19 @@ git diff --exit-code
 pnpm lint
 pnpm format
 pnpm build
+node tools/stamp.mjs
+pnpm publish --dry-run --no-git-checks
+```
+
+The job `storybook` builds the static Storybook in `frontend/` and runs every story and its
+accessibility check against it:
+
+```
+pnpm install --frozen-lockfile
 pnpm build-storybook
 pnpm exec http-server storybook-static --port 6006 --silent &
 pnpm exec wait-on http://127.0.0.1:6006/index.json
 pnpm test-storybook
-node tools/stamp.mjs
-pnpm publish --dry-run --no-git-checks
 ```
 
 The job `rehearsal` builds the shell and then `bin/keel` in a throwaway workspace whose `dns`
@@ -189,8 +209,9 @@ workspace, and the sample config parsing. `hack/check-release.sh` runs the relea
 `hack/release.py --dry-run` into a directory, verifies the manifests it signed with `keel-release
 verify`, checks the archive, its digest and the unpacked binary's version, feeds the beta channel
 of the dry run to `keel privileged update --from-request` in a temporary tree with a stub
-`systemctl`, and exercises the refusals. The three builds with `--no-default-features` hold the
-binary with the `demo`, the `dns` and the `panel` bundle alone to compiling. The frame parser
+`systemctl`, and exercises the refusals. The builds with `--no-default-features` hold the
+binary with each of the `demo`, `dns`, `kube`, `panel` and `containers` bundles alone to compiling,
+and `cargo check` with the feature `plugins` the plugin host. The frame parser
 of the host agent and the manifest verifier are fuzzed by bounded property tests inside `cargo
 test`, and so are the template inputs of `panel` and the MariaDB statement
 builder. `hack/check-docs.sh` holds the documents to the code: the names M1 to M6 introduced are
@@ -216,7 +237,10 @@ builds the musl release of the binary with the frontend, measures it with `hack/
 `hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
 refreshed the dictionaries when the translation token is present. On a push to `main` it also compiles the
 workspace into the build cache `task`, the one the jobs of `Task check` restore and never write,
-since a branch reads only its own caches and those of `main`. `release.yml` publishes an
+since a branch reads only its own caches and those of `main`. The key of a build cache does not take
+the profiles of `Cargo.toml` into account. After a change of a profile raise `prefix-key` in
+`.github/actions/rust-setup/action.yml`, `build.yml` and `release.yml`, or every run finds the old
+libraries, builds its own and never keeps them. `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
 `publish-npm.yml` publishes `@globalart/keel` to Astrum on a `keel-v*` tag or by hand, stamped with
 the binary's version. One job installs and builds as the reader; a second one installs nothing,

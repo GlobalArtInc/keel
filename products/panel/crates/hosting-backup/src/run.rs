@@ -168,6 +168,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         databases: dumps_of(&id, databases),
         postgres: postgres_dumps_of(&id, &postgres),
         mailboxes: maildirs(mailboxes),
+        outside: None,
     };
     let work = Work {
         call,
@@ -383,6 +384,7 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         databases: dumps_of(&run, databases),
         postgres: postgres_dumps_of(&run, &postgres),
         mailboxes: maildirs(mailboxes),
+        outside: None,
     };
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(call));

@@ -178,7 +178,7 @@ pub(crate) fn install() -> FunctionDef {
             .field("php")
             .show_if("phpOffered"))
         .handler(|call: Call<Install>| async move {
-            refuse_off(&call, ERROR_OFF)?;
+            refuse_off(&call, call.tx()?, POSTGRESQL, ERROR_OFF).await?;
             let Install { port, php, .. } = call.params();
             let setup = Setup {
                 port: chosen(*port)?,
@@ -189,7 +189,7 @@ pub(crate) fn install() -> FunctionDef {
 }
 
 pub(crate) async fn admit(call: Call<Value>) -> Result<Before> {
-    refuse_off(&call, ERROR_OFF)?;
+    refuse_off(&call, call.db(), POSTGRESQL, ERROR_OFF).await?;
     let given: Install = serde_json::from_value(call.params().clone())?;
     let port = chosen(given.port)?;
     let executor = call.require::<dyn HostExecutor>()?;
@@ -243,7 +243,7 @@ async fn make_ready(
     let found = host.postgres().cluster().await?;
     let running = found.as_ref().is_some_and(|cluster| cluster.running);
     if !running {
-        refuse_off(call, ERROR_OFF)?;
+        refuse_off(call, call.db(), POSTGRESQL, ERROR_OFF).await?;
     }
     let options = SoftwareOptions {
         port: Some(found.map_or(port, |cluster| cluster.port)),
@@ -269,7 +269,7 @@ pub(crate) async fn look(call: Call<Value>) -> Result<Before> {
     if call.params().get(SEEN).is_some() {
         return Err(forged());
     }
-    refuse_off(&call, ERROR_REMOVE_OFF)?;
+    refuse_off(&call, call.db(), POSTGRESQL, ERROR_REMOVE_OFF).await?;
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(&call));
     let seen = PROGRAM.of_the_panel(&host.software().list().await?)?;
@@ -283,10 +283,10 @@ pub(crate) fn remove() -> FunctionDef {
         .key("id")
         .unowned()
         .handler(|call: Call<Pick>| async move {
-            refuse_off(&call, ERROR_REMOVE_OFF)?;
+            let tx = call.tx()?;
+            refuse_off(&call, tx, POSTGRESQL, ERROR_REMOVE_OFF).await?;
             let Pick { id, seen } = call.params();
             let seen = seen.ok_or_else(forged)?;
-            let tx = call.tx()?;
             let marked = if id != POSTGRESQL {
                 Keeper::of(&call)?.leave(tx, id).await?
             } else if local(tx).await?.is_some() {
@@ -356,7 +356,7 @@ async fn removed(
     as_asked(call, now, attempt.begun).await?;
     let gone = now == SoftwarePresence::Absent;
     if !gone {
-        refuse_off(call, ERROR_REMOVE_OFF)?;
+        refuse_off(call, call.db(), POSTGRESQL, ERROR_REMOVE_OFF).await?;
     }
     if let Some(row) = row {
         let tx = begin(call.db()).await?;
@@ -393,7 +393,9 @@ async fn stays(
     attempt: &Attempt,
 ) {
     let found = host.software().list().await;
-    let on = refuse_off(call, ERROR_REMOVE_OFF).is_ok();
+    let on = refuse_off(call, call.db(), POSTGRESQL, ERROR_REMOVE_OFF)
+        .await
+        .is_ok();
     let kept = match found.and_then(|software| PROGRAM.presence(&software)) {
         Ok(SoftwarePresence::Absent) => return,
         Ok(SoftwarePresence::Partial | SoftwarePresence::Foreign) if !attempt.left_no_trace() => {
