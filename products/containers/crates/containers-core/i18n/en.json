@@ -485,6 +485,7 @@
       "started_elsewhere": "Something outside Keel started the container",
       "state": "The host agent could not read or write its records of containers",
       "terminal_size": "The size of the terminal is from 1 to {most} columns and rows",
+      "terminals": "The server already has {most} open terminals, and there can be no more. Close one and try again.",
       "two_engines": "The server runs both Docker and Podman. Name one of them in the policy.",
       "unhealthy": "The container reports that it is unhealthy",
       "user_numbers": "There are no free user numbers for the container",

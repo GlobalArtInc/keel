@@ -103,7 +103,7 @@ impl<'a> Exec<'a> {
         let answer = self
             .engine
             .listen(&request, Patience::Silence, self.within)?;
-        let terminal = Terminal::new(answer.body.into_raw()?, self.within.write)?;
+        let terminal = Terminal::new(answer.body.into_raw()?, self.within.write);
         if self.engine.kind() == Kind::Docker && self.engine.api() < SIZED_START {
             self.resize(id, size).ok();
         }

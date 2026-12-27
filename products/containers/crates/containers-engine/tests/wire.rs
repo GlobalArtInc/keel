@@ -599,17 +599,27 @@ fn a_terminal_carries_bytes_both_ways_after_the_upgrade() {
         assert_eq!(&prompt, b"$ ");
         let silence = terminal.read(&mut prompt).expect_err("nothing was typed");
         assert_eq!(silence.kind(), ErrorKind::TimedOut);
-        let (mut reader, mut writer) = terminal.split();
-        writer.write_all(b"ls\x1b[A").expect("typed");
+        terminal.write_all(b"ls\x1b[A").expect("typed");
         let mut echoed = [0; 5];
-        reader.read_exact(&mut echoed).expect("the echo");
+        terminal.read_exact(&mut echoed).expect("the echo");
         assert_eq!(&echoed, b"ls\x1b[A");
-        drop(writer);
-        assert_eq!(reader.read(&mut echoed).expect("the end"), 0);
     }
     let (_fake, engine) = Fake::docker(vec![chunked(&[b"$ "], true)]);
     let refused = engine.exec(QUICK).start("session", SIZE).err();
     assert!(matches!(refused, Some(Error::Broken { .. })));
+}
+
+#[test]
+fn a_terminal_that_is_handed_over_loses_nothing_that_came_with_the_head() {
+    let head = "HTTP/1.1 101 UPGRADED\r\n\r\n$ ";
+    let (_fake, engine) = Fake::docker(vec![Reply::Echo(head.into())]);
+    let terminal = engine.exec(QUICK).start("session", SIZE);
+    let (said, mut stream) = terminal.expect("a terminal").into_parts();
+    assert_eq!(said, b"$ ");
+    stream.write_all(b"ls").expect("typed");
+    let mut echoed = [0; 2];
+    stream.read_exact(&mut echoed).expect("the echo");
+    assert_eq!(&echoed, b"ls");
 }
 
 #[test]

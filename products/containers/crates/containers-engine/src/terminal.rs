@@ -1,5 +1,4 @@
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -7,56 +6,21 @@ use crate::error::Error;
 use crate::wire::{Wire, write_some};
 
 pub struct Terminal {
-    reader: TerminalReader,
-    writer: TerminalWriter,
-}
-
-pub struct TerminalReader {
     wire: Wire,
-}
-
-pub struct TerminalWriter {
-    stream: UnixStream,
     silence: Duration,
 }
 
 impl Terminal {
-    pub(crate) fn new(wire: Wire, silence: Duration) -> Result<Self, Error> {
-        let stream = wire
-            .stream()
-            .try_clone()
-            .map_err(|_| Error::unread("the terminal cannot be written to"))?;
-        Ok(Self {
-            reader: TerminalReader { wire },
-            writer: TerminalWriter { stream, silence },
-        })
+    pub(crate) fn new(wire: Wire, silence: Duration) -> Self {
+        Self { wire, silence }
     }
 
-    pub fn split(self) -> (TerminalReader, TerminalWriter) {
-        (self.reader, self.writer)
-    }
-
-    pub fn shutdown(&self) -> io::Result<()> {
-        self.writer.shutdown()
+    pub fn into_parts(self) -> (Vec<u8>, UnixStream) {
+        self.wire.into_parts()
     }
 }
 
-impl TerminalWriter {
-    pub fn shutdown(&self) -> io::Result<()> {
-        match self.stream.shutdown(Shutdown::Both) {
-            Err(error) if error.kind() == ErrorKind::NotConnected => Ok(()),
-            done => done,
-        }
-    }
-}
-
-impl Drop for TerminalWriter {
-    fn drop(&mut self) {
-        self.stream.shutdown(Shutdown::Both).ok();
-    }
-}
-
-impl Read for TerminalReader {
+impl Read for Terminal {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
         if into.is_empty() {
             return Ok(0);
@@ -75,10 +39,10 @@ impl Read for TerminalReader {
     }
 }
 
-impl Write for TerminalWriter {
+impl Write for Terminal {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         write_some(
-            &self.stream,
+            self.wire.stream(),
             bytes,
             Instant::now().checked_add(self.silence),
         )
@@ -86,21 +50,5 @@ impl Write for TerminalWriter {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
-    }
-}
-
-impl Read for Terminal {
-    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        self.reader.read(into)
-    }
-}
-
-impl Write for Terminal {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.writer.write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush()
     }
 }
