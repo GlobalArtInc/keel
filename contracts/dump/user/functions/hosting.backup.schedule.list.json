@@ -13,13 +13,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingBackupSchedule",
+    "title": "Page_HostingBackupScheduleRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingBackupSchedule"
+          "$ref": "#/$defs/HostingBackupScheduleRow"
         }
       },
       "total": {
@@ -78,7 +78,7 @@
       "total"
     ],
     "$defs": {
-      "HostingBackupSchedule": {
+      "HostingBackupScheduleRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -101,14 +101,23 @@
             "format": "int32"
           },
           "nextAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          },
+          "updatedAt": {
             "type": "string",
             "format": "date-time"
           },
           "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
             "type": "string",
             "format": "date-time"
           }
@@ -120,9 +129,10 @@
           "domain",
           "schedule",
           "keep",
-          "nextAt",
+          "mode",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "when"
         ]
       },
       "Notice": {
@@ -261,7 +271,7 @@
         "primary": true
       },
       {
-        "key": "schedule",
+        "key": "when",
         "type": "text"
       },
       {

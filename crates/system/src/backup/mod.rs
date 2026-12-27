@@ -18,6 +18,7 @@ pub const RESTORE: &str = "backup.restore";
 pub const FUNCTIONS: [&str; 3] = [LIST, CREATE, RESTORE];
 pub const MENU_PATH: &str = "system/backups";
 pub const MENU_ICON: &str = "save";
+pub const STORAGES_MENU_PATH: &str = "system/backup-storages";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/backup").table("keel_migration_backup");
@@ -44,6 +45,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon(MENU_ICON)
                 .order(20)
                 .label("backup.menu.title"),
+        )
+        .menu(
+            MenuNode::new(STORAGES_MENU_PATH, storage::LIST)
+                .icon("hard-drive")
+                .order(21)
+                .yielding(),
         )
         .i18n("en", include_str!("../../i18n/backup/en.json"))
         .i18n("ru", include_str!("../../i18n/backup/ru.json"));
@@ -73,9 +80,18 @@ mod tests {
             .into_registrations()
             .expect("the registrations are valid");
         assert_eq!(registrations.requires.len(), 7);
-        assert_eq!(registrations.menu.len(), 1);
-        assert_eq!(registrations.menu[0].path(), MENU_PATH);
-        assert_eq!(registrations.menu[0].func(), LIST);
+        let placed: Vec<(&str, &str, bool)> = registrations
+            .menu
+            .iter()
+            .map(|node| (node.path(), node.func(), node.is_yielding()))
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                (MENU_PATH, LIST, false),
+                (STORAGES_MENU_PATH, storage::LIST, true),
+            ]
+        );
         assert_eq!(registrations.i18n.len(), 2);
         assert_eq!(
             MODULE.migrations.map(|migrations| migrations.ledger()),

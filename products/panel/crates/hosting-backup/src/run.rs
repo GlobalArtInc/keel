@@ -7,8 +7,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set,
 };
 use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
 use keel::sdk::{serde_json, tokio};
@@ -18,24 +17,34 @@ use keel_hosting_db::api::{Databases, PostgresBar, PostgresDatabase};
 use keel_hosting_mail::api::{Mailbox, Mailboxes};
 use keel_hosting_web::api::Sites;
 
+use crate::away::{Sent, send};
+use crate::back::{Coming, Found, Landed};
 use crate::backup::{self, Names};
+use crate::count::{Moment, count};
 use crate::functions::CREATE;
 use crate::ops::{Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNPACK};
-use crate::{
-    CLASS, KEEP_DEFAULT, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names, schedule,
-};
+use crate::plan::Plan;
+use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names};
 
-pub(crate) const MISSING: &str = "hosting.backup.error.id";
-pub(crate) const NOT_READY: &str = "hosting.backup.error.not_ready";
+const MISSING: &str = "hosting.backup.error.id";
+const NOT_READY: &str = "hosting.backup.error.not_ready";
 pub(crate) const APPLY: &str = "hosting.backup.apply";
 
+type RunOf = fn(&str) -> Option<Id>;
+
 const SETTLE_PAUSE: Duration = Duration::from_secs(1);
+const STAYS: &str = "the archive stays on this server and did not go to the storage";
 const SITE_GET: &str = "hosting.site.get";
 const MARIADB: &str = "mariadb.exec";
 const POSTGRES_DUMP: &str = "host.postgres.dump";
 const POSTGRES_IMPORT: &str = "host.postgres.import";
 const DUMPS_ROOT: &str = "dumps";
 const ARCHIVES_ROOT: &str = "backups";
+const TRANSFER_ROOT: &str = "transfer";
+pub(crate) const LEFT_BEHIND: [(&str, RunOf); 2] = [
+    (DUMPS_ROOT, names::run_of_dump),
+    (TRANSFER_ROOT, names::run_of_archive),
+];
 const SITE: &str = "hosting.backup.error.site";
 pub(crate) const SITE_ROW: &str = "hosting.backup.error.site_row";
 const SITE_GONE: &str = "hosting.backup.error.site_gone";
@@ -135,6 +144,11 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     let now = clock.now();
     let id = Id::generate().to_string();
     let _turn = call.require::<Taking>()?.begin(&id);
+    let plan = Plan::of_site(db, &view.id).await?;
+    let keep_remote = plan
+        .remote
+        .as_ref()
+        .and_then(|remote| i32::try_from(remote.keep).ok());
     let row = backup::ActiveModel {
         id: Set(id.clone()),
         account_id: Set(view.account_id.clone()),
@@ -153,6 +167,12 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         scheduled: Set(scheduled),
         state: Set(STATE_PENDING.to_owned()),
         error: Set(None),
+        local: Set(true),
+        digest: Set(None),
+        tag: Set(None),
+        storage_id: Set(plan.storage()),
+        keep_remote: Set(keep_remote),
+        unsent: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -193,9 +213,12 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         contents.bytes
     ))
     .await?;
-    let dropped = retain(db, &host, &settled.site_id).await?;
-    if dropped > 0 {
-        work.note(&format!("removed {dropped} older archive(s) of the site"))
+    work.send(&settled).await?;
+    let removed = count(call, &host, &settled.site_id, Moment::NewBackup)
+        .await?
+        .removed;
+    if removed > 0 {
+        work.note(&format!("removed {removed} older archive(s) of the site"))
             .await?;
     }
     Ok(settled)
@@ -295,14 +318,19 @@ pub(crate) async fn interrupt(db: &Db, now: DateTime<Utc>, taking: &Taking) -> R
         .rows_affected)
 }
 
-pub(crate) async fn sweep_dumps(host: &Host<'_>, started: &Id) -> Result<usize> {
+pub(crate) async fn sweep(
+    host: &Host<'_>,
+    root: &str,
+    run_of: RunOf,
+    started: &Id,
+) -> Result<usize> {
     let mut removed = 0;
-    for entry in host.fs().list(DUMPS_ROOT).await? {
-        if names::run_of_dump(&entry.name).is_none_or(|run| run >= *started) {
+    for entry in host.fs().list(root).await? {
+        if run_of(&entry.name).is_none_or(|run| run >= *started) {
             continue;
         }
         host.fs()
-            .remove(&Dest::new(DUMPS_ROOT, &entry.name), false)
+            .remove(&Dest::new(root, &entry.name), false)
             .await?;
         removed += 1;
     }
@@ -311,25 +339,23 @@ pub(crate) async fn sweep_dumps(host: &Host<'_>, started: &Id) -> Result<usize> 
 
 struct Source {
     row: backup::Model,
-    view: SiteView,
     site: Id,
+    coming: Option<Coming>,
 }
 
 async fn source<P>(call: &Call<P>, id: &Id) -> Result<Source> {
-    let row = load(call.db(), id).await?;
-    if row.state != STATE_ACTIVE {
-        return Err(KeelError::conflict(NOT_READY).param("id", id.to_string()));
-    }
+    let row = finished(call.db(), id).await?;
+    let coming = Found::of(call, &row).await?.coming(&row)?;
     let site: Id = row
         .site_id
         .parse()
         .map_err(|_| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))?;
-    let view = site_of(call, &site).await?;
-    Ok(Source { row, view, site })
+    Ok(Source { row, site, coming })
 }
 
 pub(crate) async fn queue_restore<P>(call: &Call<P>, id: &Id) -> Result<TaskRef> {
-    source(call, id).await?;
+    let Source { site, .. } = source(call, id).await?;
+    site_of(call, &site).await?;
     let runner = call.require::<dyn TaskRunner>()?;
     let mut principal = call.principal().clone();
     principal.scope = Scope::Functions(vec![APPLY.to_owned()]);
@@ -351,9 +377,16 @@ pub(crate) async fn queue_restore<P>(call: &Call<P>, id: &Id) -> Result<TaskRef>
     Ok(TaskRef::new(task))
 }
 
-pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
+struct Aim {
+    account: Id,
+    user: Id,
+    request: SiteArchive,
+    passed: Vec<String>,
+}
+
+async fn aimed<P>(call: &Call<P>, row: &backup::Model, site: &Id) -> Result<Aim> {
     let db = call.db();
-    let Source { row, view, site } = source(call, id).await?;
+    let view = site_of(call, site).await?;
     let target = target(call, &view).await?;
     let lookup = call.require::<dyn Databases>()?;
     let databases: Vec<String> = lookup
@@ -377,32 +410,71 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         .filter(|mailbox| row.mailboxes.0.contains(&mailbox.address))
         .collect();
     let run = Id::generate().to_string();
-    let request = SiteArchive {
-        archive: row.file.clone(),
-        domain: row.domain.clone(),
-        home: target.home,
-        root: target.root,
-        databases: dumps_of(&run, databases),
-        postgres: postgres_dumps_of(&run, &postgres),
-        mailboxes: maildirs(mailboxes),
-        outside: None,
+    Ok(Aim {
+        account: target.account,
+        user: target.user,
+        request: SiteArchive {
+            archive: row.file.clone(),
+            domain: row.domain.clone(),
+            home: target.home,
+            root: target.root,
+            databases: dumps_of(&run, databases),
+            postgres: postgres_dumps_of(&run, &postgres),
+            mailboxes: maildirs(mailboxes),
+            outside: None,
+        },
+        passed,
+    })
+}
+
+pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
+    let Source { row, site, coming } = source(call, id).await?;
+    let aim = aimed(call, &row, &site).await?;
+    note(call, &format!("restoring {} from {}", row.domain, row.file)).await?;
+    let Some(coming) = coming else {
+        return put_back(call, &row, &site, aim, None).await;
     };
+    let landed = coming.fetched(call, &row).await?;
+    match aimed_again(call, id, &site, &landed).await {
+        Ok(aim) => put_back(call, &row, &site, aim, Some(landed)).await,
+        Err(refused) => {
+            landed.clear().await;
+            Err(refused)
+        }
+    }
+}
+
+async fn aimed_again<P>(call: &Call<P>, id: &Id, site: &Id, landed: &Landed) -> Result<Aim> {
+    let row = finished(call.db(), id).await?;
+    let aim = aimed(call, &row, site).await?;
+    Ok(Aim {
+        request: landed.instead_of(aim.request),
+        ..aim
+    })
+}
+
+async fn put_back<P>(
+    call: &Call<P>,
+    row: &backup::Model,
+    site: &Id,
+    aim: Aim,
+    landed: Option<Landed>,
+) -> Result<Restored> {
+    let lookup = call.require::<dyn Databases>()?;
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(call));
     let work = Work {
         call,
         host: &host,
         lookup: lookup.as_ref(),
-        account: target.account,
-        user: target.user,
+        account: aim.account,
+        user: aim.user,
     };
-    work.note(&format!("restoring {} from {}", row.domain, row.file))
-        .await?;
-    for line in &passed {
+    for line in &aim.passed {
         work.note(line).await?;
     }
-    let restored = work.unpack(&site, &row.id, &request).await;
-    work.remove_dumps(&request).await?;
+    let restored = work.unpack(site, &row.id, &aim.request, landed).await;
+    work.remove_dumps(&aim.request).await?;
     let restored = restored?;
     work.note(&format!(
         "restored {} file(s), {} database(s) and {} mailbox(es)",
@@ -412,6 +484,13 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
     ))
     .await?;
     Ok(restored)
+}
+
+pub(crate) async fn note<P>(call: &Call<P>, line: &str) -> Result<()> {
+    match call.task() {
+        Some(task) => task.log(line).await,
+        None => Ok(()),
+    }
 }
 
 struct Work<'a, P> {
@@ -424,10 +503,24 @@ struct Work<'a, P> {
 
 impl<P> Work<'_, P> {
     async fn note(&self, line: &str) -> Result<()> {
-        match self.call.task() {
-            Some(task) => task.log(line).await,
-            None => Ok(()),
-        }
+        note(self.call, line).await
+    }
+
+    async fn send(&self, row: &backup::Model) -> Result<()> {
+        let line = match send(self.call, self.host, row).await {
+            Ok(Sent::Nowhere) => return Ok(()),
+            Ok(Sent::Queued) => "the archive waits for its turn to the storage",
+            Ok(Sent::Refused) => STAYS,
+            Err(error) => {
+                tracing::error!(
+                    backup = %row.id,
+                    error = %error,
+                    "it could not be written down why a site backup is not on its way to its storage; the hourly job tries again"
+                );
+                STAYS
+            }
+        };
+        self.note(line).await
     }
 
     async fn holds(&self, database: &str) -> Result<bool> {
@@ -570,8 +663,18 @@ impl<P> Work<'_, P> {
             .ok_or_else(|| KeelError::not_found(SITE_GONE).param("site", site.to_string()))
     }
 
-    async fn unpack(&self, site: &Id, id: &str, request: &SiteArchive) -> Result<Restored> {
-        let contents: Contents = self.host.long_op(UNPACK, request).await?;
+    async fn unpack(
+        &self,
+        site: &Id,
+        id: &str,
+        request: &SiteArchive,
+        landed: Option<Landed>,
+    ) -> Result<Restored> {
+        let unpacked: Result<Contents> = self.host.long_op(UNPACK, request).await;
+        if let Some(landed) = landed {
+            landed.clear().await;
+        }
+        let contents = unpacked?;
         self.stands(site).await?;
         let mut restored = Restored {
             id: id.to_owned(),
@@ -775,32 +878,16 @@ pub(crate) async fn site_of<P>(call: &Call<P>, site: &Id) -> Result<SiteView> {
     })
 }
 
-pub(crate) async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<backup::Model> {
-    backup::Entity::find_by_id(id.to_string())
+pub(crate) async fn finished(db: &Db, id: &Id) -> Result<backup::Model> {
+    let row = backup::Entity::find_by_id(id.to_string())
         .one(db)
         .await?
-        .ok_or_else(|| KeelError::not_found(MISSING).param("id", id.to_string()))
-}
-
-pub(crate) async fn drop_backups<C: ConnectionTrait>(
-    db: &C,
-    filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<Vec<String>> {
-    let condition = filter.into_condition();
-    let files: Vec<String> = backup::Entity::find()
-        .filter(condition.clone())
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|row| row.file)
-        .collect();
-    if !files.is_empty() {
-        backup::Entity::delete_many()
-            .filter(condition)
-            .exec(db)
-            .await?;
+        .ok_or_else(|| KeelError::not_found(MISSING).param("id", id.to_string()))?;
+    if row.state == STATE_ACTIVE {
+        Ok(row)
+    } else {
+        Err(KeelError::conflict(NOT_READY).param("id", id.to_string()))
     }
-    Ok(files)
 }
 
 pub(crate) fn forget_after_commit<P>(call: &Call<P>, files: Vec<String>) -> Result<()> {
@@ -835,34 +922,7 @@ async fn target<P>(call: &Call<P>, view: &SiteView) -> Result<Target> {
     })
 }
 
-async fn retain(db: &Db, host: &Host<'_>, site: &str) -> Result<usize> {
-    let keep = schedule::Entity::find()
-        .filter(schedule::Column::SiteId.eq(site))
-        .one(db)
-        .await?
-        .and_then(|row| usize::try_from(row.keep).ok())
-        .unwrap_or(KEEP_DEFAULT);
-    let older: Vec<backup::Model> = backup::Entity::find()
-        .filter(backup::Column::SiteId.eq(site))
-        .filter(backup::Column::State.eq(STATE_ACTIVE))
-        .order_by_desc(backup::Column::CreatedAt)
-        .order_by_desc(backup::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .skip(keep)
-        .collect();
-    if older.is_empty() {
-        return Ok(0);
-    }
-    let ids: Vec<String> = older.iter().map(|row| row.id.clone()).collect();
-    let files: Vec<String> = older.into_iter().map(|row| row.file).collect();
-    drop_backups(db, backup::Column::Id.is_in(ids)).await?;
-    remove_archives(host, &files).await?;
-    Ok(files.len())
-}
-
-async fn remove_archives(host: &Host<'_>, files: &[String]) -> Result<()> {
+pub(crate) async fn remove_archives(host: &Host<'_>, files: &[String]) -> Result<()> {
     let mut outcome = Ok(());
     for file in files {
         if let Err(error) = host
@@ -936,11 +996,11 @@ fn maildirs(mailboxes: Vec<Mailbox>) -> Vec<MailboxDir> {
         .collect()
 }
 
-fn origin<P>(call: &Call<P>) -> Origin {
+pub(crate) fn origin<P>(call: &Call<P>) -> Origin {
     Origin::new(PRODUCT, call.principal(), call.request_id())
 }
 
-fn detail(error: &KeelError) -> String {
+pub(crate) fn detail(error: &KeelError) -> String {
     error
         .params()
         .get("detail")

@@ -193,26 +193,34 @@
         {
           "path": "panel/backup",
           "label": "hosting.backup.menu.backup",
-          "func": "hosting.backup.list",
+          "func": "hosting.backup.overview",
           "kind": "list",
           "icon": "archive",
           "order": 60,
           "children": [
             {
               "path": "panel/backup/backups",
-              "label": "hosting.backup.list.title",
-              "func": "hosting.backup.list",
+              "label": "hosting.backup.menu.copies",
+              "func": "hosting.backup.overview",
               "kind": "list",
               "icon": "archive",
               "order": 10
             },
             {
-              "path": "panel/backup/backup-schedules",
-              "label": "hosting.backup.schedule.list.title",
-              "func": "hosting.backup.schedule.list",
+              "path": "panel/backup/rules",
+              "label": "hosting.backup.menu.rules",
+              "func": "hosting.backup.rules",
               "kind": "list",
-              "icon": "calendar",
+              "icon": "list-checks",
               "order": 20
+            },
+            {
+              "path": "panel/backup/storages",
+              "label": "hosting.backup.menu.storages",
+              "func": "backup.storage.list",
+              "kind": "list",
+              "icon": "hard-drive",
+              "order": 30
             }
           ]
         },

@@ -99,6 +99,7 @@ const MESSAGES = {
         run: 'Run',
         check: 'Check',
       },
+      done: { check: 'Checked: {count}' },
     },
   },
   keel: {
@@ -1294,6 +1295,66 @@ describe('a function action of a list that takes a param of its screen', () => {
     }
     expect(mock.callsOf('dns.zone.run')).toHaveLength(0);
     expect(mock.callsOf('dns.zone.check')).toHaveLength(0);
+  });
+});
+
+describe('what an action of a list says when it has run', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  async function press(id: string, data: unknown): Promise<{ said: unknown[]; warned: unknown[] }> {
+    const descriptor = withFunctionActions(LIST);
+    const noted: Descriptor = {
+      ...LIST,
+      name: 'dns.zone.check',
+      result: {
+        type: 'object',
+        properties: {
+          notes: { type: 'array', items: { type: 'string' }, 'x-ui': { notice: true } },
+        },
+      },
+    };
+    const mock = client({ descriptors: [descriptor, noted] })
+      .answer('dns.zone.run', ok(data))
+      .answer('dns.zone.check', ok(data));
+    const fixture = await render(mock, descriptor, { source_id: 's1' });
+    const toasts = TestBed.inject(PhxToastService);
+    const success = jest.spyOn(toasts, 'success');
+    const warning = jest.spyOn(toasts, 'warning');
+    must(
+      pill(fixture.nativeElement).find((button) => button.getAttribute('data-action') === id),
+      `${id} button`,
+    ).click();
+    refresh(fixture);
+    if (id === 'run') {
+      must(overlay('phx-confirm .buttons button')[0], 'confirm').click();
+    }
+    await settle(fixture);
+    await settle(fixture);
+    expect(mock.callsOf(`dns.zone.${id}`)).toHaveLength(1);
+    return {
+      said: success.mock.calls.map((call) => call[0]),
+      warned: warning.mock.calls.map((call) => call[0]),
+    };
+  }
+
+  it('says the done text of the action filled with the members of the answer', async () => {
+    expect(await press('check', { count: 0, notes: [] })).toEqual({
+      said: ['Checked: 0'],
+      warned: [],
+    });
+  });
+
+  it('says nothing without the key or without a member the text names', async () => {
+    expect(await press('run', { count: 2 })).toEqual({ said: [], warned: [] });
+    TestBed.resetTestingModule();
+    expect(await press('check', {})).toEqual({ said: [], warned: [] });
+  });
+
+  it('leaves the word to the notice of the answer', async () => {
+    expect(await press('check', { count: 0, notes: ['Nothing was checked'] })).toEqual({
+      said: [],
+      warned: ['Nothing was checked'],
+    });
   });
 });
 

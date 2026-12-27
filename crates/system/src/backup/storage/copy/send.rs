@@ -22,9 +22,11 @@ use super::archive::{Archive, Unopened, opened};
 use super::clean::{aborted, erase, or_left};
 use super::describe::{Origin, described, name_of};
 use super::entity::{ActiveModel, Column, Entity};
-use super::room::{Taken, locked, noted, shortage, take};
+use super::room::{Picked, Taken, locked, noted, shortage, take};
 use super::service::Ledger;
-use super::{DELETING, ERROR, QUEUED, SEND, SENDING, STORED, begin, brief, commit, halt, later};
+use super::{
+    DELETING, ERROR, QUEUED, SEND, SENDING, STORED, TOLD, begin, brief, commit, halt, later,
+};
 use crate::backup::storage::check::{examined, state_after};
 use crate::backup::storage::files::{Present, lay, turn};
 use crate::backup::storage::given::Reached;
@@ -32,7 +34,7 @@ use crate::backup::storage::key;
 use crate::backup::storage::probe::Reach;
 use crate::backup::storage::reason::{Reason, kept};
 use crate::backup::storage::seal::{self, ERROR_KEY_SEALED};
-use crate::backup::storage::{DOWN, FULL, ID_MAX, MANAGE, WORKS, entity as storage};
+use crate::backup::storage::{DOWN, FULL, ID_MAX, MANAGE, WORKS, entity as storage, record};
 
 const WATCH: Duration = Duration::from_secs(2);
 const GLANCE: Duration = Duration::from_millis(500);
@@ -177,7 +179,11 @@ async fn sending(call: &Call<Due>) -> Result<Sent> {
     let mut failed = None;
     loop {
         halt(call)?;
-        let Some(taken) = take(call.db(), &ledger, &due.storage, due.again).await? else {
+        let Picked { taken, refused } = take(call.db(), &ledger, &due.storage, due.again).await?;
+        for copy in &refused {
+            told(call, copy, QUEUED).await;
+        }
+        let Some(taken) = taken else {
             break;
         };
         let shipment = Shipment {
@@ -243,6 +249,17 @@ async fn note(call: &Call<Due>, line: &str) {
     }
 }
 
+async fn told(call: &Call<Due>, copy: &str, state: &str) {
+    let outcome = json!({ "id": copy, "state": state });
+    if let Err(error) = record(call, call.principal().clone(), TOLD, outcome).await {
+        tracing::warn!(
+            copy = %copy,
+            error = %error,
+            "what became of a copy could not be told, so the open lists show it only when they are read again"
+        );
+    }
+}
+
 impl Shipment<'_> {
     async fn shipped(&self) -> Result<Shipped> {
         let cipher = self.means.cipher.as_ref();
@@ -256,6 +273,10 @@ impl Shipment<'_> {
         };
         let settled = self.settled_twice(&end).await?;
         let failure = end.err();
+        if settled == Settled::Written {
+            let state = failure.as_ref().map_or(STORED, |failure| failure.state);
+            told(self.call, &self.taken.row.id, state).await;
+        }
         if let Some(reach) = &reach {
             let is_stored = failure.as_ref().is_some_and(|failure| failure.is_stored);
             let left = failure.as_ref().and_then(|failure| failure.left.as_deref());

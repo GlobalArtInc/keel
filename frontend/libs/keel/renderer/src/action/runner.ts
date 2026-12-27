@@ -46,7 +46,7 @@ import { KeelDownloads } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
 import { KeelNotices } from '../tasks/notices';
 import { KEEL_WORKSPACE } from '../workspace';
-import { confirmKeyOf, filledText, type Facts } from './facts';
+import { confirmKeyOf, doneTextOf, filledText, type Facts } from './facts';
 
 export const ROW_PLACEHOLDER = '$id';
 export const SCREEN_PARAM_PREFIX = '$screen.params.';
@@ -324,7 +324,10 @@ export class KeelActionRunner {
       return envelope;
     }
     this.expectRestart(envelope);
-    await this.notices.tell(func, envelope.data, label, request.descriptor);
+    const told = await this.notices.tell(func, envelope.data, label, request.descriptor);
+    if (!told) {
+      this.tellDone(request, envelope.data);
+    }
     if (func === AUTH_SU && this.switchSession !== null) {
       await this.switchSession();
     }
@@ -372,13 +375,26 @@ export class KeelActionRunner {
     if (rows.length > 1) {
       return `${label}: ${rows.length}`;
     }
-    const column = request.descriptor.ui?.columns?.find((candidate) => candidate.primary === true);
+    const column = request.descriptor.ui?.columns?.find(
+      (candidate) => candidate.primary === true && candidate.type !== 'datetime',
+    );
     if (rows.length === 0 || column === undefined) {
       return label;
     }
     const value = rows[0][column.key];
     const name = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
     return name === '' ? label : `${label}: ${name}`;
+  }
+
+  private tellDone(request: ActionRequest, data: unknown): void {
+    const { descriptor, action } = request;
+    if (descriptor.kind !== 'list') {
+      return;
+    }
+    const text = doneTextOf(this.i18n, descriptor.name, action.id, data);
+    if (text !== null) {
+      this.toasts.success(text);
+    }
   }
 
   private expectRestart(outcome: ActionOutcome): void {

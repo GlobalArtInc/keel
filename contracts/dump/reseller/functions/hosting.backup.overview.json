@@ -1,0 +1,391 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.overview",
+  "module": "hosting_backup",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.backup.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_HostingBackupOverview",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingBackupOverview"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "HostingBackupOverview": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/HostingBackupSubject"
+          },
+          "state": {
+            "$ref": "#/$defs/HostingBackupStanding"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "copies": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "icon": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "domain",
+          "kind",
+          "state",
+          "places",
+          "copies",
+          "icon"
+        ]
+      },
+      "HostingBackupSubject": {
+        "type": "string",
+        "enum": [
+          "site"
+        ]
+      },
+      "HostingBackupStanding": {
+        "type": "string",
+        "enum": [
+          "failed",
+          "unsent",
+          "waiting",
+          "running",
+          "sending",
+          "first",
+          "ok",
+          "off"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.backup.overview.title",
+    "search": [
+      "domain"
+    ],
+    "columns": [
+      {
+        "key": "domain",
+        "type": "link",
+        "to": {
+          "screen": "hosting.backup.site.list",
+          "params": {
+            "site": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true,
+        "icon_from": "icon"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "failed": "danger",
+          "first": "neutral",
+          "off": "neutral",
+          "ok": "success",
+          "running": "info",
+          "sending": "info",
+          "unsent": "warning",
+          "waiting": "warning"
+        },
+        "filter": {
+          "options": [
+            "attention",
+            "off"
+          ]
+        },
+        "pinned": "hosting.backup.overview.every_state"
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "message": true
+      },
+      {
+        "key": "lastAt",
+        "type": "datetime",
+        "sortable": true,
+        "relative": true,
+        "empty_text": "hosting.backup.overview.never"
+      },
+      {
+        "key": "places",
+        "type": "tags"
+      },
+      {
+        "key": "copies",
+        "type": "number",
+        "sortable": true
+      },
+      {
+        "key": "size",
+        "type": "bytes"
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "hosting.backup.create",
+        "icon": "plus"
+      },
+      {
+        "id": "dates",
+        "role": "button",
+        "screen": "hosting.backup.list",
+        "icon": "calendar"
+      },
+      {
+        "id": "refresh",
+        "role": "refresh"
+      },
+      {
+        "id": "copies",
+        "role": "button",
+        "screen": "hosting.backup.site.list",
+        "icon": "archive",
+        "params": {
+          "site": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "copy",
+        "role": "button",
+        "screen": "hosting.backup.create",
+        "icon": "plus",
+        "params": {
+          "site": "$id"
+        },
+        "row_only": true
+      }
+    ],
+    "row_actions": [
+      "copies",
+      "copy"
+    ],
+    "invalidate_on": [
+      "hosting.backup.*",
+      "hosting.site.*",
+      "backup.copy.settled"
+    ]
+  }
+}

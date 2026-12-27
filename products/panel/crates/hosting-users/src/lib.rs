@@ -25,7 +25,7 @@ use keel::sdk::limit::Unit;
 use keel::sdk::system::TaskRunner;
 use keel_host::api::HostExecutor;
 
-use api::{HostNaming, HostingHomes, HostingUserFigure, HostingUsers};
+use api::{HostNaming, HostingHomes, HostingTransfer, HostingUserFigure, HostingUsers};
 use asked::Asked;
 use config::{HostingConfig, SECTION};
 use form::Offered;
@@ -65,11 +65,13 @@ fn init(r: &mut Registrar) -> Result<()> {
     let counting = Arc::clone(&figures);
     let homes = Arc::new(files::Homes::default());
     let housing = Arc::clone(&homes);
+    let transfer = Arc::clone(&homes);
     r.require::<dyn HostExecutor>()
         .require::<dyn TaskRunner>()
         .provide::<dyn HostingUsers>(Arc::new(Lookup))
         .provide::<dyn HostNaming>(policy)
         .provide::<dyn HostingHomes>(homes)
+        .provide::<dyn HostingTransfer>(transfer)
         .provide::<Making>(Arc::new(Making::default()))
         .function(functions::list(figures))
         .function(functions::get())

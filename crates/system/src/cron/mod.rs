@@ -3,6 +3,7 @@ pub mod api;
 mod entity;
 mod functions;
 mod leader;
+mod pace;
 mod prune;
 mod schedule;
 mod scheduler;

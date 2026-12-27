@@ -21910,7 +21910,31 @@
                           "type": [
                             "string",
                             "null"
-                          ]
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "local": {
+                          "type": "boolean"
+                        },
+                        "storageId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "unsent": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
                         },
                         "createdAt": {
                           "type": "string",
@@ -21931,6 +21955,7 @@
                         "mailboxes",
                         "scheduled",
                         "state",
+                        "local",
                         "createdAt",
                         "updatedAt"
                       ]
@@ -21982,6 +22007,10 @@
                       "$ref": "#/components/schemas/Id"
                     },
                     "minItems": 1
+                  },
+                  "everywhere": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
@@ -22014,6 +22043,126 @@
                       },
                       "required": [
                         "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.delete.preview": {
+      "post": {
+        "operationId": "hosting.backup.delete.preview",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Batch",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
                       ]
                     },
                     "meta": {
@@ -22208,13 +22357,133 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Page_HostingBackup",
+                      "title": "Page_HostingBackupRow",
                       "type": "object",
                       "properties": {
                         "data": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/HostingBackup"
+                            "$ref": "#/components/schemas/HostingBackupRow"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "columns": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/PageColumns"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.overview": {
+      "post": {
+        "operationId": "hosting.backup.overview",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_HostingBackupOverview",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupOverview"
                           }
                         },
                         "total": {
@@ -22483,6 +22752,582 @@
         }
       }
     },
+    "/api/v1/call/hosting.backup.rule.edit": {
+      "post": {
+        "operationId": "hosting.backup.rule.edit",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "RuleEdit",
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day"
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronHour"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "03:00",
+                    "x-ui": {
+                      "help": "cron.pace.help.at"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
+                  "schedule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "default": null,
+                    "x-ui": {
+                      "help": "cron.pace.help.schedule"
+                    }
+                  },
+                  "keepLocal": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 30,
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepLocal"
+                    }
+                  },
+                  "keepRemote": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 365,
+                    "default": null,
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepRemote",
+                      "unlimited": false
+                    }
+                  },
+                  "storage": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "default": null,
+                    "x-keel": {
+                      "options": "backup.storage.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.storage",
+                      "clearable": true
+                    }
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "keepLocal"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupRule",
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "keepLocal": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "keepRemote": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "nextAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "schedule",
+                        "every",
+                        "keepLocal",
+                        "keepRemote"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.rule.get": {
+      "post": {
+        "operationId": "hosting.backup.rule.get",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupRule",
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "keepLocal": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "keepRemote": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "nextAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "schedule",
+                        "every",
+                        "keepLocal",
+                        "keepRemote"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.rules": {
+      "post": {
+        "operationId": "hosting.backup.rules",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_HostingBackupRuleRow",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupRuleRow"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "columns": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/PageColumns"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.rules.run": {
+      "post": {
+        "operationId": "hosting.backup.rules.run",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Chosen",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Begun",
+                      "type": "object",
+                      "properties": {
+                        "started": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "notices": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "x-ui": {
+                            "notice": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "started",
+                        "notices"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.backup.schedule.create": {
       "post": {
         "operationId": "hosting.backup.schedule.create",
@@ -22511,10 +23356,66 @@
                       "options": "hosting.backup.sites"
                     }
                   },
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day"
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronHour"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "03:00",
+                    "x-ui": {
+                      "help": "cron.pace.help.at"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
                   "schedule": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 1,
-                    "maxLength": 100
+                    "maxLength": 100,
+                    "default": null,
+                    "x-ui": {
+                      "help": "cron.pace.help.schedule"
+                    }
                   },
                   "keep": {
                     "type": "integer",
@@ -22522,11 +23423,78 @@
                     "minimum": 1,
                     "maximum": 30,
                     "default": 7
+                  },
+                  "mode": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingBackupMode"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "own",
+                    "x-keel": {
+                      "level": "admin"
+                    },
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "keepLocal": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 30,
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepLocal",
+                      "unlimited": false
+                    }
+                  },
+                  "keepRemote": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 365,
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepRemote",
+                      "unlimited": false
+                    }
+                  },
+                  "storage": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin",
+                      "options": "backup.storage.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.storage",
+                      "clearable": true
+                    }
                   }
                 },
                 "required": [
-                  "site",
-                  "schedule"
+                  "site"
                 ]
               }
             }
@@ -22570,6 +23538,38 @@
                           "type": "string",
                           "format": "date-time"
                         },
+                        "mode": {
+                          "type": "string"
+                        },
+                        "keepLocal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32",
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "keepRemote": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32",
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time"
@@ -22587,6 +23587,7 @@
                         "schedule",
                         "keep",
                         "nextAt",
+                        "mode",
                         "createdAt",
                         "updatedAt"
                       ]
@@ -22716,22 +23717,145 @@
                   "id": {
                     "$ref": "#/components/schemas/Id"
                   },
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day"
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronHour"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "03:00",
+                    "x-ui": {
+                      "help": "cron.pace.help.at"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
                   "schedule": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "minLength": 1,
-                    "maxLength": 100
+                    "maxLength": 100,
+                    "default": null,
+                    "x-ui": {
+                      "help": "cron.pace.help.schedule"
+                    }
                   },
                   "keep": {
                     "type": "integer",
                     "format": "uint32",
                     "minimum": 1,
                     "maximum": 30,
-                    "default": 7
+                    "default": null
+                  },
+                  "mode": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingBackupMode"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    },
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "keepLocal": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 30,
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepLocal",
+                      "unlimited": false
+                    }
+                  },
+                  "keepRemote": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 365,
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepRemote",
+                      "unlimited": false
+                    }
+                  },
+                  "storage": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin",
+                      "options": "backup.storage.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.storage",
+                      "clearable": true
+                    }
                   }
                 },
                 "required": [
-                  "id",
-                  "schedule"
+                  "id"
                 ]
               }
             }
@@ -22775,6 +23899,38 @@
                           "type": "string",
                           "format": "date-time"
                         },
+                        "mode": {
+                          "type": "string"
+                        },
+                        "keepLocal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32",
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "keepRemote": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32",
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time"
@@ -22792,8 +23948,158 @@
                         "schedule",
                         "keep",
                         "nextAt",
+                        "mode",
                         "createdAt",
                         "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.schedule.fresh": {
+      "post": {
+        "operationId": "hosting.backup.schedule.fresh",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupScheduleFresh",
+                      "type": "object",
+                      "properties": {
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "keep": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "mode": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/HostingBackupMode"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "keepLocal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint",
+                          "minimum": 0,
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "keepRemote": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32",
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        }
+                      },
+                      "required": [
+                        "schedule",
+                        "every",
+                        "keep"
                       ]
                     },
                     "meta": {
@@ -22860,7 +24166,7 @@
                       "const": true
                     },
                     "data": {
-                      "title": "HostingBackupSchedule",
+                      "title": "HostingBackupScheduleOpened",
                       "type": "object",
                       "properties": {
                         "id": {
@@ -22886,6 +24192,38 @@
                           "type": "string",
                           "format": "date-time"
                         },
+                        "mode": {
+                          "type": "string"
+                        },
+                        "keepLocal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32",
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "keepRemote": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32",
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time"
@@ -22893,6 +24231,38 @@
                         "updatedAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
                         }
                       },
                       "required": [
@@ -22903,8 +24273,10 @@
                         "schedule",
                         "keep",
                         "nextAt",
+                        "mode",
                         "createdAt",
-                        "updatedAt"
+                        "updatedAt",
+                        "every"
                       ]
                     },
                     "meta": {
@@ -22962,13 +24334,214 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Page_HostingBackupSchedule",
+                      "title": "Page_HostingBackupScheduleRow",
                       "type": "object",
                       "properties": {
                         "data": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/HostingBackupSchedule"
+                            "$ref": "#/components/schemas/HostingBackupScheduleRow"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "columns": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/PageColumns"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.send": {
+      "post": {
+        "operationId": "hosting.backup.send",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Batch",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Asked",
+                      "type": "object",
+                      "properties": {
+                        "sent": {
+                          "type": "integer",
+                          "format": "uint",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "sent"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.site.list": {
+      "post": {
+        "operationId": "hosting.backup.site.list",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_HostingBackupRow",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupRow"
                           }
                         },
                         "total": {
@@ -67214,6 +68787,59 @@
           }
         }
       },
+      "CronEvery": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "sixHours",
+          "twelveHours",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "CronHour": {
+        "type": "string",
+        "enum": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ]
+      },
+      "CronWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      },
       "DatabaseServerKind": {
         "type": "string",
         "enum": [
@@ -67701,7 +69327,74 @@
           "undeclared"
         ]
       },
-      "HostingBackup": {
+      "HostingBackupMode": {
+        "type": "string",
+        "enum": [
+          "own",
+          "off"
+        ]
+      },
+      "HostingBackupOverview": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HostingBackupSubject"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HostingBackupStanding"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "copies": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "icon": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "domain",
+          "kind",
+          "state",
+          "places",
+          "copies",
+          "icon"
+        ]
+      },
+      "HostingBackupRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -67751,7 +69444,31 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-keel": {
+              "level": "admin"
+            }
+          },
+          "local": {
+            "type": "boolean"
+          },
+          "storageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-keel": {
+              "level": "admin"
+            }
+          },
+          "unsent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-keel": {
+              "level": "admin"
+            }
           },
           "createdAt": {
             "type": "string",
@@ -67760,6 +69477,40 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/HostingBackupStage"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostingBackupSending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sendable": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": "string"
           }
         },
         "required": [
@@ -67772,11 +69523,124 @@
           "mailboxes",
           "scheduled",
           "state",
+          "local",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "stage",
+          "places",
+          "sendable",
+          "available",
+          "icon"
         ]
       },
-      "HostingBackupSchedule": {
+      "HostingBackupRuleKind": {
+        "type": "string",
+        "enum": [
+          "rule",
+          "exception"
+        ]
+      },
+      "HostingBackupRuleMode": {
+        "type": "string",
+        "enum": [
+          "on",
+          "own",
+          "off"
+        ]
+      },
+      "HostingBackupRuleRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HostingBackupRuleKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/HostingBackupRuleMode"
+          },
+          "sites": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "schedule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keepLocal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "keepRemote": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "storage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "when": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keeps": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nested": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "kind",
+          "mode",
+          "scope",
+          "nested"
+        ]
+      },
+      "HostingBackupScheduleRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -67799,8 +69663,43 @@
             "format": "int32"
           },
           "nextAt": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "keepLocal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "x-keel": {
+              "level": "admin"
+            }
+          },
+          "keepRemote": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "x-keel": {
+              "level": "admin"
+            }
+          },
+          "storage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-keel": {
+              "level": "admin"
+            }
           },
           "createdAt": {
             "type": "string",
@@ -67809,6 +69708,9 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "when": {
+            "type": "string"
           }
         },
         "required": [
@@ -67818,9 +69720,49 @@
           "domain",
           "schedule",
           "keep",
-          "nextAt",
+          "mode",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "when"
+        ]
+      },
+      "HostingBackupSending": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "sending",
+          "waiting",
+          "failed"
+        ]
+      },
+      "HostingBackupStage": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "failed",
+          "unsent",
+          "waiting",
+          "sending",
+          "ready"
+        ]
+      },
+      "HostingBackupStanding": {
+        "type": "string",
+        "enum": [
+          "failed",
+          "unsent",
+          "waiting",
+          "running",
+          "sending",
+          "first",
+          "ok",
+          "off"
+        ]
+      },
+      "HostingBackupSubject": {
+        "type": "string",
+        "enum": [
+          "site"
         ]
       },
       "HostingCertificate": {

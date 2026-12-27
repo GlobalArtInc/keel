@@ -71,7 +71,10 @@ impl Reason {
                 Self::new("backup.storage.error.denied", None).with("right", right)
             }
             (Fault::NoRoom, _) => Self::new("backup.storage.error.no_room", None),
-            (Fault::Mismatch, _) => Self::new("backup.storage.error.mismatch", None),
+            (Fault::Mismatch | Fault::Replaced, _) => {
+                Self::new("backup.storage.error.mismatch", None)
+            }
+            (Fault::NoRange, _) => Self::new("backup.storage.error.no_range", None),
             (
                 Fault::Refused {
                     status,
@@ -195,6 +198,8 @@ mod tests {
             (Fault::Denied, None),
             (Fault::NoRoom, None),
             (Fault::Mismatch, None),
+            (Fault::Replaced, None),
+            (Fault::NoRange, None),
             (refused(Some("Teapot")), None),
             (refused(None), None),
             (Fault::Missing, None),

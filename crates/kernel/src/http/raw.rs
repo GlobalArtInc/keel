@@ -5,7 +5,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::multipart::{Field, Multipart, MultipartError};
 use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::header::{
-    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE,
+    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -419,6 +419,7 @@ fn stream(download: Download) -> Response {
     let Download {
         filename,
         content_type,
+        size,
         body,
     } = download;
     let mut response = Body::from_stream(body).into_response();
@@ -431,6 +432,9 @@ fn stream(download: Download) -> Response {
     );
     if let Ok(value) = HeaderValue::from_str(&disposition(&filename)) {
         headers.insert(CONTENT_DISPOSITION, value);
+    }
+    if let Some(size) = size {
+        headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
     }
     headers.insert(CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
     response

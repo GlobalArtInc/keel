@@ -16,22 +16,145 @@
       "id": {
         "$ref": "#/$defs/Id"
       },
+      "every": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronEvery"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "day"
+      },
+      "at": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronHour"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "03:00",
+        "x-ui": {
+          "help": "cron.pace.help.at"
+        }
+      },
+      "weekday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronWeekday"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "monday"
+      },
+      "day": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 1,
+        "maximum": 28,
+        "default": 1,
+        "x-ui": {
+          "unlimited": false
+        }
+      },
       "schedule": {
-        "type": "string",
+        "type": [
+          "string",
+          "null"
+        ],
         "minLength": 1,
-        "maxLength": 100
+        "maxLength": 100,
+        "default": null,
+        "x-ui": {
+          "help": "cron.pace.help.schedule"
+        }
       },
       "keep": {
         "type": "integer",
         "format": "uint32",
         "minimum": 1,
         "maximum": 30,
-        "default": 7
+        "default": null
+      },
+      "mode": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HostingBackupMode"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "level": "admin"
+        },
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "keepLocal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 30,
+        "default": null,
+        "x-keel": {
+          "level": "admin"
+        },
+        "x-ui": {
+          "help": "hosting.backup.help.keepLocal",
+          "unlimited": false
+        }
+      },
+      "keepRemote": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 365,
+        "default": null,
+        "x-keel": {
+          "level": "admin"
+        },
+        "x-ui": {
+          "help": "hosting.backup.help.keepRemote",
+          "unlimited": false
+        }
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "default": null,
+        "x-keel": {
+          "level": "admin",
+          "options": "backup.storage.options"
+        },
+        "x-ui": {
+          "help": "hosting.backup.help.storage",
+          "clearable": true
+        }
       }
     },
     "required": [
-      "id",
-      "schedule"
+      "id"
     ],
     "$defs": {
       "Id": {
@@ -39,6 +162,66 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "CronEvery": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "sixHours",
+          "twelveHours",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "CronHour": {
+        "type": "string",
+        "enum": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ]
+      },
+      "CronWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      },
+      "HostingBackupMode": {
+        "type": "string",
+        "enum": [
+          "own",
+          "off"
+        ]
       }
     }
   },
@@ -69,6 +252,38 @@
         "type": "string",
         "format": "date-time"
       },
+      "mode": {
+        "type": "string"
+      },
+      "keepLocal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32",
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "keepRemote": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32",
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "admin"
+        }
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"
@@ -86,6 +301,7 @@
       "schedule",
       "keep",
       "nextAt",
+      "mode",
       "createdAt",
       "updatedAt"
     ]
@@ -95,12 +311,107 @@
     "read": "hosting.backup.schedule.get",
     "pages": [
       {
-        "id": "main",
+        "id": "site",
         "fields": [
-          "schedule",
+          "mode"
+        ],
+        "show_if": {
+          "in": [
+            "$principal.level",
+            [
+              "admin",
+              "owner"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "when",
+        "fields": [
+          "every",
+          "at",
+          "weekday",
+          "day",
+          "schedule"
+        ],
+        "show_if": {
+          "ne": [
+            "mode",
+            "off"
+          ]
+        }
+      },
+      {
+        "id": "keeping",
+        "fields": [
+          "keepLocal",
+          "storage",
+          "keepRemote",
           "keep"
-        ]
+        ],
+        "show_if": {
+          "ne": [
+            "mode",
+            "off"
+          ]
+        }
       }
-    ]
+    ],
+    "fields": {
+      "at": {
+        "show_if": {
+          "in": [
+            "every",
+            [
+              "day",
+              "week",
+              "month"
+            ]
+          ]
+        }
+      },
+      "day": {
+        "show_if": {
+          "eq": [
+            "every",
+            "month"
+          ]
+        }
+      },
+      "keep": {
+        "show_if": {
+          "not": {
+            "in": [
+              "$principal.level",
+              [
+                "admin",
+                "owner"
+              ]
+            ]
+          }
+        }
+      },
+      "keepRemote": {
+        "show_if": {
+          "truthy": "storage"
+        }
+      },
+      "schedule": {
+        "show_if": {
+          "eq": [
+            "every",
+            "own"
+          ]
+        }
+      },
+      "weekday": {
+        "show_if": {
+          "eq": [
+            "every",
+            "week"
+          ]
+        }
+      }
+    }
   }
 }

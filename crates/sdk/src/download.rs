@@ -15,6 +15,7 @@ pub type Body = BoxStream<'static, io::Result<Bytes>>;
 pub struct Download {
     pub filename: String,
     pub content_type: String,
+    pub size: Option<u64>,
     pub body: Body,
 }
 
@@ -36,7 +37,15 @@ impl Download {
         Self {
             filename: filename.into(),
             content_type: content_type.into(),
+            size: None,
             body: body.boxed(),
+        }
+    }
+
+    pub fn sized(self, size: u64) -> Self {
+        Self {
+            size: Some(size),
+            ..self
         }
     }
 
@@ -123,6 +132,7 @@ impl fmt::Debug for Download {
         f.debug_struct("Download")
             .field("filename", &self.filename)
             .field("content_type", &self.content_type)
+            .field("size", &self.size)
             .finish_non_exhaustive()
     }
 }
@@ -155,6 +165,9 @@ mod tests {
         let download = Download::bytes("a.csv", "text/csv", "a,b\n");
         assert_eq!(download.info(), DownloadFile::new("a.csv", "text/csv"));
         assert!(format!("{download:?}").starts_with("Download { filename: \"a.csv\""));
+        assert_eq!(download.size, None);
+        let download = download.sized(4);
+        assert_eq!(download.size, Some(4));
         assert_eq!(download.collect().await.unwrap(), b"a,b\n");
 
         let dir = tempfile::tempdir().unwrap();

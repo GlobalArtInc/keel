@@ -274,6 +274,7 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
                     [multiple]="multiple()"
                     [display]="multiple() ? 'chips' : 'summary'"
                     [remote]="remote() !== null"
+                    [clearable]="clearable()"
                     [loading]="loading()"
                     [more]="more()"
                     (searchChange)="search($event)"
@@ -718,6 +719,14 @@ export class KeelFieldComponent {
     () => member(this.mapping(), 'phx-password')?.generate ?? false,
   );
   protected readonly remote = computed(() => member(this.mapping(), 'phx-select')?.remote ?? null);
+  protected readonly clearable = computed(
+    () =>
+      this.field().ui.clearable === true &&
+      this.field().nullable &&
+      !this.required() &&
+      !this.multiple() &&
+      this.remote() !== null,
+  );
   private readonly optionsSource = computed(
     () =>
       this.field().options?.func ??

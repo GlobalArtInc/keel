@@ -1,0 +1,54 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.rules.run",
+  "module": "hosting_backup",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.manage"
+  },
+  "key": "ids",
+  "params": {
+    "title": "Chosen",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "minItems": 1
+      }
+    },
+    "required": [
+      "ids"
+    ]
+  },
+  "result": {
+    "title": "Begun",
+    "type": "object",
+    "properties": {
+      "started": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      }
+    },
+    "required": [
+      "started",
+      "notices"
+    ]
+  }
+}

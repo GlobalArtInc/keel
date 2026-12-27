@@ -2,12 +2,16 @@ mod archive;
 mod clean;
 mod describe;
 mod entity;
+mod fetch;
+mod open;
 mod pass;
 mod place;
 mod problems;
+mod read;
 mod room;
 mod send;
 mod service;
+mod tell;
 
 use std::time::Duration as Span;
 
@@ -18,8 +22,11 @@ use keel_sdk::system::Installation;
 use keel_storage::Fault;
 use tokio::time::timeout;
 
+use super::uses::StorageUse;
 use crate::cron::api::CronJob;
 
+pub use fetch::Fetched;
+pub use open::Opened;
 pub(super) use pass::awake;
 pub(super) use place::{followed, movable};
 use service::Ledger;
@@ -28,7 +35,8 @@ pub use service::{Copies, CopyFault, CopyKind, CopyState, CopyView, Parcel};
 pub const SEND: &str = "backup.copy.send";
 pub const CLEAN: &str = "backup.copy.clean";
 pub const PASS: &str = "backup.copy.pass";
-pub const FUNCTIONS: [&str; 3] = [SEND, CLEAN, PASS];
+pub const TOLD: &str = "backup.copy.told";
+pub const FUNCTIONS: [&str; 4] = [SEND, CLEAN, PASS, TOLD];
 pub const HOURLY: &str = "backup.copy.hourly";
 pub const DAILY: &str = "backup.copy.daily";
 const EVERY_HOUR: &str = "23 * * * *";
@@ -50,6 +58,7 @@ pub(super) fn register(r: &mut Registrar) {
         .function(send::send())
         .function(clean::clean())
         .function(pass::pass())
+        .function(tell::told())
         .contribute(CronJob::new(HOURLY, EVERY_HOUR, |run| async move {
             run.invoke(PASS, json!({ "daily": false })).await.map(drop)
         }))
@@ -67,6 +76,10 @@ pub(super) async fn count(db: &Db, storage: &str) -> Result<u64> {
         .filter(entity::Column::State.is_in([STORED, DELETING]))
         .count(db)
         .await?)
+}
+
+pub(super) fn uses<P>(call: &Call<P>) -> Result<Vec<StorageUse>> {
+    Ok(call.require::<Ledger>()?.parts()?.uses.clone())
 }
 
 fn later(now: DateTime<Utc>) -> DateTime<Utc> {

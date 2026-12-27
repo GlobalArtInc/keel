@@ -48,12 +48,23 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administra
     let http = harness.http().await;
     let mut seen = Vec::new();
     let mut server = Vec::new();
+    let mut settings = Vec::new();
     for who in [Who::Admin, Who::A1, Who::Reseller] {
         let answer = http.get(who, "/api/v1/boot").await;
         assert_eq!(answer.status, 200, "{}", answer.body);
         let boot = answer.json();
+        let copies = boot["menu"]
+            .as_array()
+            .expect("groups")
+            .iter()
+            .flat_map(|group| group["items"].as_array().into_iter().flatten())
+            .flat_map(|item| item["children"].as_array().into_iter().flatten())
+            .find(|entry| entry["path"] == "panel/backup/backups")
+            .expect("the copies are in the menu");
+        assert_eq!(copies["func"], "hosting.backup.overview", "{who:?}");
         seen.push(items_of(&boot, "panel"));
         server.push(items_of(&boot, "monitor"));
+        settings.push(boot["menu"].to_string());
     }
     http.stop().await.expect("the server stops");
     harness.finish().await;
@@ -78,7 +89,11 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administra
             ),
             (
                 "panel/backup",
-                &["panel/backup/backups", "panel/backup/backup-schedules"]
+                &[
+                    "panel/backup/backups",
+                    "panel/backup/rules",
+                    "panel/backup/storages"
+                ]
             ),
             ("panel/users", &[]),
         ])
@@ -113,7 +128,20 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administra
             "panel/users"
         ]
     );
+    assert!(
+        settings
+            .iter()
+            .all(|menu| !menu.contains("system/backup-storages"))
+    );
     for below in [&user, &reseller] {
+        let backup = below
+            .iter()
+            .find(|(path, _)| path == "panel/backup")
+            .expect("the backup section");
+        assert_eq!(
+            backup.1,
+            ["panel/backup/backups", "panel/backup/backup-schedules"]
+        );
         let db = below
             .iter()
             .find(|(path, _)| path == "panel/db")

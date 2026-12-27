@@ -76,19 +76,25 @@ pub(super) struct Taken<'a> {
     _turn: Turn<'a>,
 }
 
+#[derive(Default)]
+pub(super) struct Picked<'a> {
+    pub taken: Option<Taken<'a>>,
+    pub refused: Vec<String>,
+}
+
 pub(super) async fn take<'a>(
     db: &Db,
     ledger: &'a Ledger,
     storage_id: &str,
     again: bool,
-) -> Result<Option<Taken<'a>>> {
+) -> Result<Picked<'a>> {
     let parts = ledger.parts()?;
     let tx = begin(db).await?;
     let Some(storage) = locked(&tx, storage_id).await? else {
-        return Ok(None);
+        return Ok(Picked::default());
     };
     if storage.state != WORKS && !again {
-        return Ok(None);
+        return Ok(Picked::default());
     }
     let now = parts.clock.now();
     let used = used(&tx, storage_id).await?;
@@ -103,11 +109,13 @@ pub(super) async fn take<'a>(
         .all(&tx)
         .await?;
     let mut full = None;
+    let mut refused = Vec::new();
     for row in due {
         let kind = CopyKind::of(&row)?;
         let plan = Plan::of(&storage, parts.instance, kind, &row.id, row.size)
             .and_then(|plan| plan.fits(&storage, used));
         let attempts = row.attempts;
+        let earlier = row.error.clone();
         let mut taken: ActiveModel = row.into();
         taken.updated_at = Set(now);
         match plan {
@@ -124,18 +132,25 @@ pub(super) async fn take<'a>(
                     None => storage,
                 };
                 commit(tx).await?;
-                return Ok(Some(Taken {
+                let taken = Taken {
                     row,
                     storage,
                     plan,
                     _turn: turn,
-                }));
+                };
+                return Ok(Picked {
+                    taken: Some(taken),
+                    refused,
+                });
             }
             Err(error) => {
                 let text = kept(&error);
                 taken.error = Set(Some(text.clone()));
                 taken.next_at = Set(later(now));
-                taken.update(&tx).await?;
+                let row = taken.update(&tx).await?;
+                if earlier.as_ref() != Some(&text) {
+                    refused.push(row.id);
+                }
                 if error.key() == ERROR_FULL {
                     full = Some(text);
                 }
@@ -146,7 +161,10 @@ pub(super) async fn take<'a>(
         noted(&tx, storage, FULL, Some(error), now).await?;
     }
     commit(tx).await?;
-    Ok(None)
+    Ok(Picked {
+        taken: None,
+        refused,
+    })
 }
 
 pub(super) async fn locked(tx: &Db, storage: &str) -> Result<Option<storage::Model>> {

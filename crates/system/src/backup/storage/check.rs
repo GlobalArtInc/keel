@@ -215,9 +215,12 @@ pub(super) fn state_after(failed: Option<&(Step, Fault)>) -> &'static str {
 fn done(words: &Words, line: Line, place: &Place, region: &str) -> String {
     match line {
         Line::Address => address_of(place.endpoint()).to_owned(),
-        Line::Key => words.say("backup.storage.done.key", json!({ "region": region })),
+        Line::Key => words.say("backup.storage.passed.key", json!({ "region": region })),
         Line::List => within(place, ""),
-        _ => words.say(&format!("backup.storage.done.{}", line.name()), Value::Null),
+        _ => words.say(
+            &format!("backup.storage.passed.{}", line.name()),
+            Value::Null,
+        ),
     }
 }
 

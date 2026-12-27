@@ -31,6 +31,13 @@ pub(crate) fn run_of_dump(name: &str) -> Option<Id> {
     run.parse().ok()
 }
 
+pub(crate) fn run_of_archive(name: &str) -> Option<Id> {
+    name.strip_prefix(PREFIX)?
+        .strip_suffix(ARCHIVE_SUFFIX)?
+        .parse()
+        .ok()
+}
+
 pub(crate) fn download_of(domain: &str, at: DateTime<Utc>) -> String {
     format!("{domain}-{}{ARCHIVE_SUFFIX}", at.format("%Y%m%dT%H%M%SZ"))
 }
@@ -102,6 +109,15 @@ mod tests {
             "keel-panel-shop-1.sql".to_owned(),
         ] {
             assert_eq!(run_of_dump(&foreign), None, "{foreign}");
+        }
+        assert_eq!(run_of_archive(&archive_of(&run.to_string())), Some(run));
+        for foreign in [
+            format!("keel-panel-upload-{run}"),
+            format!("keel-panel-upload-{run}.tar.zst"),
+            format!("keel-panel-{run}.tar.zst.part"),
+            "keel-panel-shop.tar.zst".to_owned(),
+        ] {
+            assert_eq!(run_of_archive(&foreign), None, "{foreign}");
         }
         assert_eq!(
             download_of("a.org", at("2026-09-26T03:30:05Z")),
