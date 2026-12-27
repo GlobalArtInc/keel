@@ -655,8 +655,8 @@ The backup of the installation, `keel backup`, does not hold the PostgreSQL data
 
 Copies that lie only on this server are lost together with it. The panel can be connected to an S3
 storage in another place and sends the backups of sites there. The backups of the panel itself are not
-sent yet, so keep copying those archives off the host yourself. The screen is not in the menu: open
-`/f/backup.storage.list` at the address of the panel as an administrator.
+sent yet, so keep copying those archives off the host yourself. An
+administrator opens the storages from the menu, or at `/f/backup.storage.list` of the panel.
 
 Prepare at the provider of the storage:
 
