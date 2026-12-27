@@ -117,14 +117,17 @@ pub(crate) async fn underway<P>(call: &Call<P>) -> Result<Vec<operation::Model>>
     Ok(alive)
 }
 
-pub(crate) async fn orphaned(db: &Db, runner: &dyn TaskRunner) -> Result<Vec<operation::Model>> {
+pub(crate) async fn orphaned(
+    db: &Db,
+    runner: &dyn TaskRunner,
+) -> Result<Vec<(operation::Model, TaskState)>> {
     let waiting = unfinished().filter(operation::Column::State.eq(State::Waiting.as_str()));
     let mut orphaned = Vec::new();
     for row in waiting.all(db).await? {
-        if let Some(TaskState::Done | TaskState::Failed | TaskState::Cancelled) =
+        if let Some(state @ (TaskState::Done | TaskState::Failed | TaskState::Cancelled)) =
             task_state(&row, runner).await?
         {
-            orphaned.push(row);
+            orphaned.push((row, state));
         }
     }
     Ok(orphaned)

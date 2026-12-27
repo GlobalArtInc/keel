@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, tokio};
 
-use crate::create::{SEALED, ended, new_digest, nowhere};
+use crate::create::{SEALED, ended, new_digest, nowhere, reason};
 use crate::support::{
     Agent, Answer, container, done, eventually, failed, hex, listed, listing, own, polled, record,
     refused, rows, running,
@@ -648,6 +648,8 @@ async fn an_apply_cancelled_before_it_begins_is_closed_by_the_poll() {
 
     polled(&shop.harness).await;
     assert_eq!(rows(&shop.harness, STATES).await, ["cancelled"]);
+    let key = reason(&shop.harness).await["key"].clone();
+    assert_eq!(key, json!("containers.container.error.cancelled"));
     assert_eq!(rows(&shop.harness, LEFT).await, ["-"]);
     assert!(shop.done_since(before).is_empty());
     shop.apply().await;

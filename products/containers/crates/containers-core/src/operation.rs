@@ -12,7 +12,7 @@ use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, SecretCipher, TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio::time::{Instant, sleep};
 use keel::sdk::{TaskHandle, TaskStop};
-use keel::types::{ErrorCode, Scope, TaskLink};
+use keel::types::{ErrorCode, Scope, TaskLink, TaskState};
 use keel_containers_rules::names::{Digest, ImageRef, Name};
 use keel_containers_rules::spec::{Spec, Variable};
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
@@ -1276,10 +1276,15 @@ async fn close(voice: &Voice, closing: Closing) -> Result<()> {
 
 pub(crate) async fn close_orphaned(run: &JobRun, runner: &dyn TaskRunner) -> Result<()> {
     let db = run.db();
-    for row in busy::orphaned(&db, runner).await? {
+    for (row, task) in busy::orphaned(&db, runner).await? {
+        let reason = if task == TaskState::Cancelled {
+            CANCELLED
+        } else {
+            EXPIRED
+        };
         let closing = Closing {
             only_waiting: true,
-            ..Closing::of(&row, State::Cancelled, Some(Reason::plain(CANCELLED)))
+            ..Closing::of(&row, State::Cancelled, Some(Reason::plain(reason)))
         };
         if let Err(error) = run.invoke(CLOSE, serde_json::to_value(closing)?).await {
             tracing::warn!(
