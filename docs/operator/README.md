@@ -794,7 +794,8 @@ runuser -u keel -- keel ctl backup.list
 - **The secret key** of the panel is in a copy that goes to a storage, sealed. The text of the opened key
   file of the storage opens it. Restore with the flag `--with-secret-key`: without it the command looks
   neither at the key in the archive nor at `KEEL_BACKUP_PASSPHRASE`. A copy taken without a storage has
-  no secret key. With the service stopped:
+  no secret key. `keel backup fetch` does the opening for you, see
+  [When the server is gone](#when-the-server-is-gone). By hand, with the service stopped:
 
   ```
   KEEL_BACKUP_PASSPHRASE="$(age -d keel-copies-<id>.age)" runuser -u keel -- keel restore <archive> --with-secret-key
@@ -813,13 +814,64 @@ runuser -u keel -- keel ctl backup.list
 - The schedule never sends or removes archives you make yourself. An archive that waits for its restore
   at the next start is not removed either, and cannot be deleted.
 
+## When the server is gone
+
+The scheduled copies of the panel in the storage bring the panel back on another server. You need the
+address of the storage, the bucket and the folder, the two parts of the access key and the password of
+the copies. The databases, letters and files of the customers come back from the backups of their sites,
+unless the copy was made with `customerData=true`.
+
+1. Turn the old server off, or make sure that it stays off. Two servers with the same installation send to
+   the same place in the storage and delete the copies of each other.
+2. Install Keel on the new server with the same products, in the version of the old one or a newer one.
+   Neither an account nor a storage has to be set up there.
+3. Fetch the newest copy. The command asks for what it is not told, and shows neither the key nor the
+   password while you type:
+
+   ```
+   runuser -u keel -- keel backup fetch --url https://s3.example.com --bucket copies --folder server1
+   ```
+
+   It works without the database and the service and changes nothing in the storage. The archive gets into
+   `/var/lib/keel/backups/`, and beside it lies a file with `.passphrase` at the end that holds the
+   passphrase of the secret key. Whoever has this file can also read the copies in the storage.
+4. Run the commands it prints at the end, as root and in this order:
+
+   ```
+   systemctl stop keel.service
+   runuser -u keel -- keel restore <archive> --with-secret-key --passphrase-file <archive>.passphrase
+   rm <archive>.passphrase
+   systemctl start keel.service
+   ```
+
+   When `keel restore` names a tree with `agent.yaml`, copy that file to `/etc/keel` as root and restart
+   `keel-privileged.service` before the start.
+
+Other ways to call it:
+
+- `--list` shows the copies: the time, the server, the version of Keel, the size, whether the data of
+  customers is in it, and the id. A copy that cannot be read is shown with the reason, and the others stay
+  usable. `--id <id>` fetches one of them.
+- When several servers send to one folder, the command names them and fetches nothing. Choose with
+  `--server <name>`.
+- `--out` and `--passphrase-file` name other places for the two files. Nothing is ever overwritten.
+- `--region` is needed only when the storage does not tell its region, and `--ca <file>` for a storage whose
+  certificate comes from an authority of your own.
+- Without a terminal the address, the bucket and the folder have to be given, and the secrets come from
+  `KEEL_STORAGE_ACCESS_KEY`, `KEEL_STORAGE_SECRET_KEY` and `KEEL_STORAGE_PASSWORD`. They are not taken as
+  arguments, because others on the server can see those.
+
+The disk needs room for two archives and 1 GiB more. A copy made by a newer version of Keel is refused
+before it is fetched: update Keel on the new server first.
+
 ## Run it
 
 | Task | How |
 |---|---|
 | See the health of the host | the screen Health, or `runuser -u keel -- keel doctor` |
 | Take a backup | `runuser -u keel -- keel backup`; add `--with-secret-key` to include the data key, sealed under a passphrase from `KEEL_BACKUP_PASSPHRASE` |
-| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, with `--with-secret-key` when the archive has the key, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
+| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, with `--with-secret-key` when the archive has the key, whose passphrase comes from `--passphrase-file`, `KEEL_BACKUP_PASSPHRASE` or the terminal, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
+| Bring the panel back on another server | `runuser -u keel -- keel backup fetch`, see [When the server is gone](#when-the-server-is-gone) |
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
@@ -859,6 +911,7 @@ keel --version
 keel product --help
 keel doctor --help
 keel backup --help
+keel backup fetch --help
 keel restore --help
 keel update --help
 keel support-bundle --help

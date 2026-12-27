@@ -30,7 +30,8 @@ use keel_sdk::system::{Caller, CallerOptions, SecretCipher, TaskRunner};
 use keel_sdk::types::TaskState;
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{
-    Checked, Copies, CopyKind, Fault, Fetched, Keys, Opened, Parcel, Place, StorageProbe, Style,
+    Checked, Copies, CopyKind, Fault, Fetched, Keys, Opened, Parcel, Place, StorageAccess,
+    StorageProbe, Style,
 };
 use keel_system::backup::storage::copy::{CLEAN, PASS, SEND};
 use keel_system::backup::storage::{CHECK, CREATE, DELETE, PASSWORD as REPLACE, PREVIEW, UPDATE};
@@ -40,6 +41,7 @@ use keel_system::tasks::api::Drain;
 use keel_testkit::{Builder, Harness, Who, tokio};
 use ring::digest::{SHA256, digest};
 use tokio::net::TcpListener;
+use zeroize::Zeroizing;
 
 use crate::backup_storages::{data, given, lock, refused, with};
 
@@ -53,6 +55,7 @@ const TRIES: usize = 600;
 const LIMIT: Duration = Duration::from_secs(120);
 const LONG: usize = 17 << 20;
 const TAIL: usize = 64 << 10;
+const PAGE: usize = 3;
 const STATES: &str = "SELECT concat_ws('|', source_id, state, split_part(error, ' ', 2)) FROM backup_copy ORDER BY source_id";
 const BEGUN: &str = "SELECT (upload IS NOT NULL)::text FROM backup_copy WHERE state = 'sending'";
 const STORAGE: &str = "SELECT state FROM backup_storage";
@@ -183,6 +186,21 @@ impl Shelf {
         lock(&self.uploads).insert(id.to_owned(), upload);
     }
 
+    fn contents(&self, within: &str, after: &str) -> String {
+        let mut names = self.names(within);
+        names.retain(|name| name.as_str() > after);
+        let is_cut = names.len() > PAGE;
+        names.truncate(PAGE);
+        let entries: String = names
+            .iter()
+            .map(|name| {
+                let size = self.object(name).len();
+                format!("<Contents><Key>{name}</Key><Size>{size}</Size></Contents>")
+            })
+            .collect();
+        format!("<ListBucketResult><IsTruncated>{is_cut}</IsTruncated>{entries}</ListBucketResult>")
+    }
+
     fn listed(&self, within: &str) -> String {
         let uploads: String = lock(&self.uploads)
             .iter()
@@ -269,7 +287,9 @@ async fn answered(
         ("GET", None) if key.is_empty() && asked("uploads").is_some() => {
             shelf.listed(&within).into_response()
         }
-        ("GET", None) if key.is_empty() => "<ListBucketResult/>".into_response(),
+        ("GET", None) if key.is_empty() => shelf
+            .contents(&within, &asked("start-after").unwrap_or_default())
+            .into_response(),
         ("GET", None) => shelf.given(&key, &headers),
         ("HEAD", None) => lock(&shelf.objects).get(&key).map_or_else(lost, |object| {
             [(CONTENT_LENGTH, object.len().to_string())].into_response()
@@ -441,7 +461,7 @@ impl Stand {
         Db::from_transaction(self.harness.db().begin().await.expect("a transaction"))
     }
 
-    async fn queue(&self, parcel: Parcel) -> Result<Id> {
+    pub async fn queue(&self, parcel: Parcel) -> Result<Id> {
         let storage = self.id.as_str().expect("the id of the storage");
         let tx = self.begin().await;
         let id = self
@@ -490,7 +510,7 @@ impl Stand {
         panic!("the copy is not being read");
     }
 
-    fn refusal<T: Debug>(&self, answer: Result<T>) -> String {
+    pub fn refusal<T: Debug>(&self, answer: Result<T>) -> String {
         let error = answer.expect_err("is refused");
         let said = format!("{error:?} {error}");
         let secret = self.form["secretKey"].as_str().expect("a secret");
@@ -548,6 +568,41 @@ impl Stand {
 
     pub fn copies(&self) -> Vec<String> {
         self.shelf.names(&self.within())
+    }
+
+    pub fn access(&self) -> StorageAccess {
+        let told = |name: &str| self.form[name].as_str().expect("a text").to_owned();
+        StorageAccess {
+            endpoint: told("endpoint"),
+            bucket: told("bucket"),
+            folder: told("folder"),
+            region: None,
+            ca: None,
+            access_key: Zeroizing::new(told("accessKey")),
+            secret_key: Zeroizing::new(told("secretKey")),
+        }
+    }
+
+    pub fn shelved(&self) -> BTreeMap<String, Vec<u8>> {
+        let objects = lock(&self.shelf.objects);
+        let own = |name: &String| {
+            name.strip_prefix(FOLDER)?
+                .strip_prefix('/')
+                .map(str::to_owned)
+        };
+        objects
+            .iter()
+            .filter_map(|(name, object)| Some((own(name)?, object.clone())))
+            .collect()
+    }
+
+    pub fn shelve(&self, name: &str, object: Option<Vec<u8>>) {
+        let name = format!("{FOLDER}/{name}");
+        let mut objects = lock(&self.shelf.objects);
+        match object {
+            Some(object) => objects.insert(name, object),
+            None => objects.remove(&name),
+        };
     }
 
     pub fn damage(&self) {
@@ -671,7 +726,7 @@ fn noise(length: usize) -> Vec<u8> {
     std::iter::repeat_with(next).take(length).collect()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

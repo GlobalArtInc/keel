@@ -3,6 +3,7 @@ mod clean;
 mod describe;
 mod entity;
 mod fetch;
+mod found;
 mod open;
 mod pass;
 mod place;
@@ -18,7 +19,7 @@ use std::time::Duration as Span;
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
-use keel_sdk::system::Installation;
+use keel_sdk::system::{Installation, PanelCopies};
 use keel_storage::Fault;
 use tokio::time::timeout;
 
@@ -27,6 +28,7 @@ use crate::cron::api::CronJob;
 
 pub(in crate::backup) use archive::hex;
 pub use fetch::Fetched;
+use found::Finder;
 pub use open::Opened;
 pub(super) use pass::awake;
 pub(super) use place::{followed, movable};
@@ -58,6 +60,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.require::<Installation>()
         .provide::<Ledger>(ledger.clone())
         .provide::<dyn Copies>(ledger)
+        .provide::<dyn PanelCopies>(Arc::new(Finder))
         .function(send::send())
         .function(clean::clean())
         .function(pass::pass())

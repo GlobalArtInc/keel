@@ -99,6 +99,6 @@ fn is_refusal(fault: &Fault) -> bool {
     !fault.is_passing() && *fault != Fault::NotStorage
 }
 
-fn names(key_id: &str) -> [String; FILES] {
+pub(super) fn names(key_id: &str) -> [String; FILES] {
     ["copy.age", "age"].map(|end| format!("v1/keys/{key_id}.{end}"))
 }

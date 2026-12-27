@@ -20,7 +20,7 @@ const USED: &str = "backup.delete.error.used";
 const AWAITED: &str = "backup.delete.error.awaited";
 const NOON: &str = "2026-09-21T12:10:00Z";
 
-async fn standing() -> Stand {
+pub async fn standing() -> Stand {
     let builder = modules().clock(NOON.parse().expect("an instant"));
     let stand = Stand::of(builder, sealing()).await;
     let key = format!("{}\n", stand.harness.key().to_hex());
@@ -48,7 +48,7 @@ async fn tended(stand: &Stand) {
     stand.call(TEND, json!({})).await.expect("tends");
 }
 
-async fn sent(stand: &Stand) -> PathBuf {
+pub async fn sent(stand: &Stand) -> PathBuf {
     arrived(stand, 1).await;
     directory(stand).join(stand.rows(FILES).await.remove(0))
 }

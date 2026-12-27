@@ -229,8 +229,11 @@ Two backups carry `secret.key`, and only sealed under a passphrase with Argon2id
 ([09-operations.md](09-operations.md#backup-and-restore)). The passphrase of the scheduled one is the
 text of the open key of the storage, the key new copies are sealed with at that moment, so the key file
 of the storage and its password open it, and `keel restore --with-secret-key` takes that text as its
-passphrase. Without the flag the restore looks at neither. One function inside the module `backup` hands this text over.
-It is wiped from the memory after use and is in no answer, error, task or log. A copy taken for no
+passphrase. Without the flag the restore looks at neither. One function inside the module `backup` hands
+this text over to the schedule, and another one, after the password was given, to `keel backup fetch`, which
+writes it into a file of the mode 0600
+([Finding copies without the database](#finding-copies-without-the-database)). It is wiped from the memory
+after use and is in no answer, error, task or log. A copy taken for no
 storage has no key in it, and neither has one whose storage key cannot be read. When the storage is
 disconnected while the copy is being taken, the archive stays on this server with the key in it, sealed
 under the same passphrase.
@@ -792,6 +795,47 @@ can be sent. The error is told in the words of the check of a storage.
 
 **What is not told.** The key of the copy and the secret key of the storage are in no error and in no
 line of the log.
+
+## Finding copies without the database
+
+On a new server there is no row of a copy, so the descriptions in the storage are all there is. The
+service `PanelCopies` of `keel_sdk::system`, provided by the module `backup`, reads them. It needs neither
+the database nor a storage that is connected, only the address, the access key and the password. It
+writes and deletes nothing. `keel backup fetch` is its caller
+([09-operations.md](09-operations.md#backup-and-restore)). Only copies of the panel are looked for.
+
+**The connection** takes the first two steps of the check of a storage: the address with its certificate,
+and a listing. So a wrong address is told in seconds, and the region and the kind of the address are
+found out.
+
+**The listing.** The installations are found under `v1/` by jumping over the objects of each one. Under
+`v1/<installation>/panel/` an object and its description belong together by the id in their names.
+More than 200 installations, 10,000 copies, 64 MiB of descriptions or 64 keys are refused as too many. One
+copy named by its id is found without reading the others. At most 16 descriptions are read at a time,
+each of at most 64 KiB; one of a real copy has about 3 KiB.
+
+**The key.** `keyId` is read before the signature can be checked, and only as an id: it chooses the file
+`v1/keys/<keyId>.age`, and the signature shows whether the choice was right. When this file is damaged or
+missing, `.copy.age` takes its place. The password opens every key once.
+
+**The order.** First the signature over the bytes of `body`, then that `id`, `kind`, `instance` and `keyId`
+fit the name the description lies under and that `bytes` is the length of the object, and only then
+`sealed`. The name of the archive has to be one an archive in the backup directory can have, so it does
+not lead anywhere else. A description without a signature or a key is refused: the panel never sends an
+open copy of itself.
+
+**One bad copy does not hide the others.** An unknown format, a wrong signature, fields that cannot be read,
+an object without a description and a description without an object each give a row with the reason. A
+storage that does not answer in the middle ends the search instead: the newest copy could be the one that
+is missing.
+
+**The archive** comes through the same reading as any copy, with its pauses, its room on the disk and its
+check of the length and the SHA-256. It is written under a hidden name in the same directory, brought to
+the disk and gets its name with a hard link, so that a file of this name stays as it is. An error and a
+stop remove the hidden file.
+
+**The passphrase of `secret.key`** is the text of the key `details.keyId` names, which can be another one than
+the key of the copy. When it cannot be opened, the archive is fetched all the same and the caller is told.
 
 ## Kernel tables
 

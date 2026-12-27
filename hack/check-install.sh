@@ -303,7 +303,10 @@ for subcommand in backup restore; do
   check "the subcommand $subcommand is in keel --help" lists_subcommand "$help" "$subcommand"
   check "the flag --with-secret-key of $subcommand is in keel $subcommand --help" lists_flag "$("$keel" "$subcommand" --help)" --with-secret-key
 done
-check "backup inspect is in keel backup --help" lists_subcommand "$("$keel" backup --help)" inspect
+for subcommand in inspect fetch; do
+  check "backup $subcommand is in keel backup --help" lists_subcommand "$("$keel" backup --help)" "$subcommand"
+done
+check "the flag --passphrase-file of restore is in keel restore --help" lists_flag "$("$keel" restore --help)" --passphrase-file
 check "the flag --out of backup is in keel backup --help" lists_flag "$("$keel" backup --help)" --out
 check "uninstall.sh --keep-backups is documented in its usage" grep -qE '^\s+--keep-backups\s' deploy/uninstall.sh
 check "uninstall.sh keeps the backup directory when asked" grep -qF 'if [ "$keep_backups" -eq 1 ] && [ -d "$LIB/backups" ]; then' deploy/uninstall.sh

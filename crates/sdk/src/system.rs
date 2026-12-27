@@ -672,6 +672,99 @@ pub trait Backups: Send + Sync {
     async fn prune_dumps(&self, written: &Path) -> Result<Vec<String>>;
 }
 
+#[derive(Clone)]
+pub struct StorageAccess {
+    pub endpoint: String,
+    pub bucket: String,
+    pub folder: String,
+    pub region: Option<String>,
+    pub ca: Option<String>,
+    pub access_key: Zeroizing<String>,
+    pub secret_key: Zeroizing<String>,
+}
+
+impl fmt::Debug for StorageAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StorageAccess")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("folder", &self.folder)
+            .field("region", &self.region)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundCopy {
+    pub id: Id,
+    pub instance: Id,
+    pub server: String,
+    pub at: DateTime<Utc>,
+    pub taken_at: DateTime<Utc>,
+    pub keel: String,
+    pub products: Vec<String>,
+    pub file: String,
+    pub size: u64,
+    pub customer_data: bool,
+    pub secret_key: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadCopy {
+    pub object: String,
+    pub why: Unreadable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Unreadable {
+    #[error("it has a name copies do not have")]
+    Name,
+    #[error("it has no description")]
+    NotDescribed,
+    #[error("the object it describes is not there")]
+    Gone,
+    #[error("its description is too long")]
+    Long,
+    #[error("the storage does not give it back at once")]
+    Archived,
+    #[error("its description has a format this version of keel does not know")]
+    Format,
+    #[error("its description cannot be read")]
+    Fields,
+    #[error("it is not encrypted, and the panel never sends such a copy of itself")]
+    Open,
+    #[error("the file of its key is not in the storage or is damaged")]
+    Key,
+    #[error("the password does not open the file of its key")]
+    Password,
+    #[error("the signature of its description does not fit")]
+    Signature,
+    #[error("its description belongs to another copy")]
+    Place,
+    #[error("the object has another length than its description tells")]
+    Length,
+}
+
+#[async_trait]
+pub trait PanelCopies: Send + Sync {
+    async fn look(&self, access: StorageAccess, only: Option<Id>) -> Result<Box<dyn FoundCopies>>;
+}
+
+#[async_trait]
+pub trait FoundCopies: Send + Sync {
+    fn is_locked(&self) -> bool;
+    async fn unlock(&mut self, password: &Zeroizing<String>) -> Result<bool>;
+    fn copies(&self) -> Vec<FoundCopy>;
+    fn unread(&self) -> Vec<UnreadCopy>;
+    fn passphrase(&self, id: Id) -> Option<Zeroizing<String>>;
+    async fn fetch(
+        &self,
+        id: Id,
+        into: &Path,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<()>;
+}
+
 #[async_trait]
 pub trait OutboxSubscriber: Send + Sync {
     async fn after(&self, seq: u64, limit: u32) -> Result<Vec<Event>>;

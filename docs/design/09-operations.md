@@ -879,6 +879,26 @@ carries the module's three tables like every other table and none of the site ar
 `hosting_database.dumps` and `hosting_mail.maildirs` read their configuration from `BackupDir` and reach
 the host agent through the attach hook, so `keel backup` carries them without starting any module.
 
+**A copy on a new server.** `keel backup fetch` brings a copy of the panel from its storage to a server
+where only the binary is installed. It opens neither the database nor the control socket, takes no lock,
+and reads the configuration only for `data_dir`. It asks for the address, the bucket and the folder on the
+terminal when they are not given, and without a terminal the error names the argument. The access key, the
+secret key and the password come from `KEEL_STORAGE_ACCESS_KEY`, `KEEL_STORAGE_SECRET_KEY` and
+`KEEL_STORAGE_PASSWORD` or a hidden answer, and are never arguments. A wrong password can be typed three
+times. How the copies are found and checked is in
+[04-storage.md](04-storage.md#finding-copies-without-the-database).
+
+Without `--id` it takes the newest copy by the time in its description, and says so when an earlier copy
+holds an archive that was taken later. Copies of several installations are refused with their names until
+`--server` chooses one. The rule of `keel restore` about versions is applied before the download. The
+archive goes to `<data_dir>/backups/` or `--out`, and the passphrase of `secret.key` to a file of the mode
+0600 beside it or to `--passphrase-file`; neither replaces a file, and the passphrase is not printed. At
+the end the command prints what to run: stop the service, restore, remove the file with the passphrase and
+start the service. `keel restore --passphrase-file <path>` takes that file, before
+`KEEL_BACKUP_PASSPHRASE`, and warns when others can read it. The files belong to the user who runs the
+command, so it is run as `keel`; started as root it warns and adds the change of the owner to the
+commands.
+
 **The schedule of the panel.** `backup.schedule.get`, `backup.schedule.edit` and `backup.schedule.run`
 are for the level `admin`, and `backup.schedule.storages` offers the storages with a password. The
 schedule is off until somebody turns it on. No copy on this server is allowed only with a storage, and

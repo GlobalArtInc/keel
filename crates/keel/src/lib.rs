@@ -4,6 +4,7 @@ mod cli;
 mod command;
 mod doctor;
 mod error;
+mod fetch;
 mod notify;
 mod privileged;
 mod products;

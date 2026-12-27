@@ -21,6 +21,7 @@ use crate::agent;
 use crate::backup::{self, BackupCliError, RESTORE_CLI, describe_manifest};
 use crate::doctor::SupportCliError;
 use crate::error::{Error, describe};
+use crate::fetch::FetchArgs;
 use crate::privileged::{
     self, HostPolicy, PrivilegedError, Report, Request, RequestError, Runner, Source,
 };
@@ -69,7 +70,9 @@ pub(crate) enum Command {
         about = "The console of root on this host: ask the agent and run the commands the products bring, without the panel"
     )]
     Agent(AgentArgs),
-    #[command(about = "Write a backup archive of the installation, or inspect the manifest of one")]
+    #[command(
+        about = "Write a backup archive of the installation, inspect the manifest of one, or fetch a copy from a storage"
+    )]
     Backup(BackupArgs),
     #[command(about = "Restore a backup archive while the service is stopped")]
     Restore(RestoreArgs),
@@ -243,6 +246,10 @@ pub(crate) enum BackupAction {
         #[arg(value_name = "ARCHIVE")]
         archive: PathBuf,
     },
+    #[command(
+        about = "Fetch a copy of the panel from its storage, to restore it on this server; needs neither the database nor the service"
+    )]
+    Fetch(Box<FetchArgs>),
 }
 
 #[derive(Debug, Args)]
@@ -251,9 +258,16 @@ pub(crate) struct RestoreArgs {
     pub(crate) archive: PathBuf,
     #[arg(
         long,
-        help = "Restore secret.key from the archive, opened with the passphrase from KEEL_BACKUP_PASSPHRASE or the terminal"
+        help = "Restore secret.key from the archive, opened with the passphrase from --passphrase-file, KEEL_BACKUP_PASSPHRASE or the terminal"
     )]
     pub(crate) with_secret_key: bool,
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "with_secret_key",
+        help = "The file with the passphrase of secret.key, as keel backup fetch writes it"
+    )]
+    pub(crate) passphrase_file: Option<PathBuf>,
     #[arg(long, env = keel_kernel::backup::PASSPHRASE_VARIABLE, hide = true, hide_env_values = true)]
     pub(crate) passphrase: Option<String>,
 }
@@ -648,7 +662,10 @@ impl Runtime {
                 }
                 Command::Backup(args) => {
                     let config = load(cli.config.as_deref())?;
-                    Ok(report(self.backup_command(&config, args).await))
+                    Ok(report(
+                        self.backup_command(&config, cli.config.as_deref(), args)
+                            .await,
+                    ))
                 }
                 Command::Restore(args) => {
                     let config = load(cli.config.as_deref())?;
@@ -689,19 +706,25 @@ impl Runtime {
     async fn backup_command(
         &self,
         config: &Config,
+        named: Option<&Path>,
         args: BackupArgs,
     ) -> Result<(), BackupCliError> {
-        if let Some(BackupAction::Inspect { archive }) = args.action {
-            let manifest =
-                tokio::task::spawn_blocking(move || keel_kernel::backup::read_manifest(&archive))
-                    .await
-                    .map_err(|error| BackupCliError::Terminal(std::io::Error::other(error)))??;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&manifest)
-                    .unwrap_or_else(|_| describe_manifest(&manifest))
-            );
-            return Ok(());
+        match args.action {
+            Some(BackupAction::Inspect { archive }) => {
+                let manifest = tokio::task::spawn_blocking(move || {
+                    keel_kernel::backup::read_manifest(&archive)
+                })
+                .await
+                .map_err(|error| BackupCliError::Terminal(std::io::Error::other(error)))??;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&manifest)
+                        .unwrap_or_else(|_| describe_manifest(&manifest))
+                );
+                return Ok(());
+            }
+            Some(BackupAction::Fetch(fetch)) => return self.fetch(config, named, *fetch).await,
+            None => {}
         }
         let passphrase = if args.with_secret_key {
             Some(backup::passphrase("seal", args.passphrase)?)
@@ -725,10 +748,10 @@ impl Runtime {
         config: &Config,
         args: RestoreArgs,
     ) -> Result<(), BackupCliError> {
-        let passphrase = if args.with_secret_key {
-            Some(backup::passphrase("open", args.passphrase)?)
-        } else {
-            None
+        let passphrase = match &args.passphrase_file {
+            Some(path) => Some(backup::passphrase_of(path)?),
+            None if args.with_secret_key => Some(backup::passphrase("open", args.passphrase)?),
+            None => None,
         };
         let restored = self
             .restore(config, &args.archive, passphrase.as_ref(), RESTORE_CLI)
@@ -1051,7 +1074,7 @@ fn applied(names: &[String]) -> String {
     }
 }
 
-async fn signals() {
+pub(crate) async fn signals() {
     let mut terminate = match signal(SignalKind::terminate()) {
         Ok(terminate) => Some(terminate),
         Err(error) => {
@@ -1488,11 +1511,58 @@ mod tests {
         assert_eq!(args.archive, PathBuf::from("/tmp/site.tar.zst"));
         assert!(args.with_secret_key);
         assert!(args.passphrase.is_none());
+        assert!(args.passphrase_file.is_none());
         assert!(Cli::try_parse_from(["keel", "restore"]).is_err());
         assert!(Cli::try_parse_from(["keel", "backup", "inspect"]).is_err());
         assert!(Cli::try_parse_from(["keel", "backup", "--out"]).is_err());
         assert_eq!(list_or_none(&[]), "none");
         assert_eq!(list_or_none(&["a".into(), "b".into()]), "a, b");
+    }
+
+    #[test]
+    fn a_fetch_takes_one_choice_and_no_secrets() {
+        const ID: &str = "01J8A0000000000000000000A1";
+        let fetch = |line: &str| {
+            let words = ["keel", "backup", "fetch"].into_iter();
+            Cli::try_parse_from(words.chain(line.split_whitespace()))
+        };
+        let taken = |line: &str| match fetch(line).unwrap().command {
+            Command::Backup(BackupArgs {
+                action: Some(BackupAction::Fetch(args)),
+                ..
+            }) => *args,
+            other => panic!("expected a fetch: {other:?}"),
+        };
+        let bare = taken("");
+        assert!(!bare.list && !bare.latest && bare.id.is_none() && bare.url.is_none());
+        let given = taken(
+            "--url https://s3.example.com --bucket copies --folder server1 --region eu --ca /tmp/ca.pem --latest --server one --out /tmp/a.tar.zst --passphrase-file /tmp/phrase",
+        );
+        assert_eq!(given.url.as_deref(), Some("https://s3.example.com"));
+        assert_eq!(given.server.as_deref(), Some("one"));
+        assert_eq!(given.passphrase_file, Some(PathBuf::from("/tmp/phrase")));
+        let by_id = taken(&format!("--id {ID}"));
+        assert_eq!(by_id.id.unwrap().to_string(), ID);
+        assert!(taken("--list --server one").list);
+        for bad in [
+            "--list --latest",
+            &format!("--list --id {ID}"),
+            &format!("--latest --id {ID}"),
+            &format!("--server one --id {ID}"),
+            "--list --out /tmp/a.tar.zst",
+            "--id first",
+            "--access-key ACCESS1",
+            "--secret-key hunter2",
+            "--password hunter2",
+        ] {
+            assert!(fetch(bad).is_err(), "{bad}");
+        }
+        let restore = |words: &[&str]| {
+            let head = ["keel", "restore", "/tmp/a.tar.zst", "--passphrase-file"];
+            Cli::try_parse_from(head.iter().chain(words)).is_ok()
+        };
+        assert!(restore(&["/tmp/phrase", "--with-secret-key"]));
+        assert!(!restore(&["/tmp/phrase"]));
     }
 
     #[test]

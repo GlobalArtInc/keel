@@ -9,7 +9,7 @@ use super::archive::hex;
 use super::entity::Model;
 use crate::backup::storage::seal::written;
 
-const FORMAT: u32 = 1;
+pub(super) const FORMAT: u32 = 1;
 
 #[derive(Serialize)]
 #[serde(crate = "keel_sdk::serde")]

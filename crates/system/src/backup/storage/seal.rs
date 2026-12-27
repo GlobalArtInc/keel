@@ -3,7 +3,7 @@ use std::str;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use keel_age::{Identity, seal_with_passphrase};
+use keel_age::{Identity, open_with_passphrase, seal_with_passphrase};
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, Set};
@@ -121,6 +121,22 @@ pub(super) async fn wrapped(identity: &Identity, password: &Secret) -> Result<Ve
     })
     .await
     .map_err(internal)?
+    .map_err(internal)
+}
+
+pub(super) async fn unwrapped(
+    file: Vec<u8>,
+    password: Zeroizing<String>,
+) -> Result<Result<Identity, keel_age::Error>> {
+    let turn = SCRYPT.lock().await;
+    task::spawn_blocking(move || {
+        let _turn = turn;
+        let text = open_with_passphrase(&file, &password)?;
+        str::from_utf8(&text)
+            .map_err(|_| keel_age::Error::KeyText)?
+            .parse::<Identity>()
+    })
+    .await
     .map_err(internal)
 }
 

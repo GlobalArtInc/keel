@@ -112,6 +112,23 @@ impl Given {
     }
 }
 
+pub(super) fn place(
+    endpoint: &str,
+    bucket: &str,
+    folder: &str,
+    region: Option<&str>,
+    style: Style,
+) -> Result<Place, Invalid> {
+    let endpoint = endpoint.trim();
+    let endpoint = if endpoint.contains("://") {
+        endpoint.to_owned()
+    } else {
+        format!("{HTTPS}{endpoint}")
+    };
+    let folder = folder.trim().trim_matches('/');
+    Place::new(&endpoint, bucket.trim(), folder, typed(region), style)
+}
+
 pub(super) struct Wanted {
     pub name: String,
     pub place: Place,
@@ -129,22 +146,11 @@ impl Wanted {
         if name.is_empty() || name.chars().any(char::is_control) {
             return Err(KeelError::validation(ERROR_NAME).field("name"));
         }
-        let endpoint = given.endpoint.trim();
-        let endpoint = if endpoint.contains("://") {
-            endpoint.to_owned()
-        } else {
-            format!("{HTTPS}{endpoint}")
-        };
         let region = typed(given.region.as_deref());
-        let place = Place::new(
-            &endpoint,
-            given.bucket.trim(),
-            given
-                .folder
-                .as_deref()
-                .unwrap_or_default()
-                .trim()
-                .trim_matches('/'),
+        let place = place(
+            &given.endpoint,
+            &given.bucket,
+            given.folder.as_deref().unwrap_or_default(),
             region,
             given.addressing.style(),
         )
