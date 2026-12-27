@@ -13,12 +13,12 @@ use crate::support::{
     Agent, Answer, done, eventually, failed, hex, id_of, listing, own, polled, rows, running,
 };
 
-const CREATE: &str = "containers.container.create";
+pub(crate) const CREATE: &str = "containers.container.create";
 const PULL: &str = "containers.image.pull";
 const VOLUME: &str = "containers.volume.create";
 const NETWORK: &str = "containers.network.create";
 const NETWORKS: &str = "containers.network.list";
-const MAKE: &str = "containers.create";
+pub(crate) const MAKE: &str = "containers.create";
 const WAIT: &str = "containers.op.wait";
 const STEPS: [&str; 4] = [PULL, VOLUME, NETWORK, MAKE];
 const PASSWORD: &str = "hunter2-of-the-registry";
@@ -71,7 +71,7 @@ impl RegistryProbe for Gate {
     }
 }
 
-async fn booted(agent: &Agent) -> Harness {
+pub(crate) async fn booted(agent: &Agent) -> Harness {
     let harness = agent.boot_with(&PROBER).await;
     polled(&harness).await;
     harness
@@ -180,7 +180,7 @@ fn magazine() -> Value {
     })
 }
 
-fn ready(agent: &Agent) {
+pub(crate) fn ready(agent: &Agent) {
     agent.answers(PULL, done(json!({ "image": new_digest() })));
     agent.answers(VOLUME, Answer::Gives(json!({ "container": null })));
     agent.answers(NETWORK, Answer::Gives(json!({ "container": null })));
