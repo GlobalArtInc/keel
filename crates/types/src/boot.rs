@@ -206,6 +206,8 @@ pub struct BootMenuItem {
     pub narrowed: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub divided: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub growth: Option<BootMenuGrowth>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<BootMenuItem>,
 }
@@ -238,6 +240,15 @@ pub struct BootSwitcherNarrow {
     pub param: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BootMenuGrowth {
+    pub func: String,
+    pub to: String,
+    pub param: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub narrowed: bool,
 }
 
 fn is_zero(order: &i32) -> bool {
@@ -300,6 +311,7 @@ mod tests {
                     scoped: false,
                     narrowed: false,
                     divided: false,
+                    growth: None,
                     children: Vec::new(),
                 }],
             }],
@@ -545,6 +557,7 @@ mod tests {
             scoped: false,
             narrowed: false,
             divided: false,
+            growth: None,
             children: Vec::new(),
         };
         let wire = serde_json::to_value(&item).unwrap();
@@ -571,6 +584,7 @@ mod tests {
             scoped: false,
             narrowed: false,
             divided: false,
+            growth: None,
             children: Vec::new(),
         };
         let section = BootMenuItem {
@@ -586,6 +600,7 @@ mod tests {
             scoped: false,
             narrowed: false,
             divided: false,
+            growth: None,
             children: vec![tab],
         };
         let wire = serde_json::to_value(&section).unwrap();
@@ -654,6 +669,31 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_names_the_function_it_grows_from_and_is_narrowed_only_when_it_says_so() {
+        for (narrowed, growth) in [
+            (
+                false,
+                json!({ "func": "note.tag.options", "to": "note.list", "param": "tag" }),
+            ),
+            (
+                true,
+                json!({ "func": "note.tag.options", "to": "note.list", "param": "tag", "narrowed": true }),
+            ),
+        ] {
+            let wire = json!({
+                "path": "demo/notes/tags", "label": "note.menu.tags", "func": "note.tag.list",
+                "growth": growth
+            });
+            let branch = serde_json::from_value::<BootMenuItem>(wire.clone()).unwrap();
+            assert_eq!(
+                branch.growth.as_ref().map(|growth| growth.narrowed),
+                Some(narrowed)
+            );
+            assert_eq!(serde_json::to_value(&branch).unwrap(), wire);
+        }
+    }
+
+    #[test]
     fn a_menu_item_order_is_left_off_the_wire_at_zero_and_read_back_as_zero_when_missing() {
         let mut item = BootMenuItem {
             path: "panel/web".into(),
@@ -668,6 +708,7 @@ mod tests {
             scoped: false,
             narrowed: false,
             divided: false,
+            growth: None,
             children: Vec::new(),
         };
         let wire = serde_json::to_value(&item).unwrap();
