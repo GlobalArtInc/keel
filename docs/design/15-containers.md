@@ -998,8 +998,16 @@ compares it with the one on the screen before confirming the server.
   authority and the registry passwords are sealed in the database of the panel. After a break-in
   into the panel the authority is replaced and the servers are connected again. After a break-in
   into a server it is revoked and the passwords that were sent to it are changed.
-- **The poll.** The job `containers.container.poll` reads a server every minute, and once right after
-  the panel has started. The start does not wait for it, and two runs never overlap. The load of a
+- **The poll.** The job `containers.container.poll` reads every server it can reach once a minute, and
+  once right after the panel has started. The start does not wait for it, and two runs never overlap.
+  Up to eight servers are read at once, those that answered the last time first. A reading that takes
+  longer than 40 seconds counts as no answer; what was read is always written to the end. One server
+  is never read twice at the same time: the job passes by a server that is being read, and the reading
+  after an operation waits for its turn. A failure of one server does not stop the others, and the job
+  fails only when no server could be polled. `containers.container.polled` is called once for every
+  server that has changed, with its number in `serverId`, and the events of the lists carry the same
+  `serverId`. The minute that comes while the job still runs is skipped, so more than eight servers
+  that hang until the deadline make every poll rarer than once a minute. The load of a
   processor needs two readings: until the second one a running container shows `…`. The last thing it
   asks is `containers.addresses`, for `site` and `panel_known` (section 18). When a server refuses it,
   the rest of the reading is taken all the same and the former two stay; an agent too old to tell them

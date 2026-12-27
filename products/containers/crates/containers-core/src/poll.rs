@@ -1,21 +1,25 @@
-use std::sync::OnceLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::TaskHandle;
+use keel::sdk::futures::future::BoxFuture;
+use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions, TaskRunner, Texts};
-use keel::sdk::tokio::sync::Mutex;
-use keel::sdk::tokio::time::sleep;
-use keel_containers_servers::api::{Server, Servers};
+use keel::sdk::tokio::sync::Mutex as Exclusive;
+use keel::sdk::tokio::time::{sleep, timeout};
+use keel_containers_servers::api::{Fault, FaultKind, Server, Servers, is_agent_answering};
 use keel_host::api::HostExecutor;
 use keel_system::cron::api::{
-    CronJob, ERROR_NOT_LEADER, ERROR_RUNNING, JobRun, JobRunExt, Scheduler,
+    CronJob, ERROR_NOT_LEADER, ERROR_RUNNING, JobRun, JobRunExt, Scheduler, owner,
 };
 
 use crate::operation;
-use crate::reach::Reach;
-use crate::read::{self, Former};
+use crate::reach::{self, Reach};
+use crate::read::{self, Former, Reading};
 use crate::store::{self, Changed};
 
 pub(crate) const PRODUCT: &str = "containers";
@@ -23,12 +27,14 @@ const JOB: &str = "containers.container.poll";
 pub(crate) const POLLED: &str = "containers.container.polled";
 const EVERY_MINUTE: &str = "* * * * *";
 const LEADER_PAUSE: Duration = Duration::from_millis(250);
+const AT_ONCE: usize = 8;
+const PER_READING: Duration = Duration::from_secs(40);
 pub(crate) const NOT_STARTED: &str = "containers.container.error.not_started";
 
 #[derive(Default)]
 pub(crate) struct Poller {
     attached: OnceLock<Attached>,
-    former: Mutex<Former>,
+    lanes: Lanes,
 }
 
 struct Attached {
@@ -45,6 +51,46 @@ pub(crate) struct Voice {
     pub(crate) request_id: String,
     pub(crate) caller: Arc<dyn Caller>,
     pub(crate) task: Option<TaskHandle>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersPolled",
+    rename_all = "camelCase"
+)]
+pub(crate) struct Polled {
+    server_id: String,
+    #[serde(flatten)]
+    changed: Changed,
+}
+
+type Outcome<T> = std::result::Result<T, Fault>;
+
+#[async_trait]
+trait Visitor: Send + Sync {
+    type Found: Send;
+
+    async fn read(&self, server: &Server, former: &mut Former) -> Result<Outcome<Self::Found>>;
+
+    async fn write(&self, server: &Server, outcome: Outcome<Self::Found>) -> Result<()>;
+}
+
+struct Visits<'a> {
+    attached: &'a Attached,
+    db: &'a Db,
+    voice: &'a Voice,
+}
+
+#[derive(Default)]
+struct Lanes {
+    known: Mutex<HashMap<String, Arc<Lane>>>,
+}
+
+struct Lane {
+    former: Exclusive<Former>,
+    is_silent: AtomicBool,
 }
 
 impl Poller {
@@ -77,30 +123,35 @@ impl Poller {
             return Ok(());
         }
         operation::close_orphaned(&run, attached.runner.as_ref()).await?;
-        let Ok(mut former) = self.former.try_lock() else {
-            return Ok(());
-        };
         let db = run.db();
-        let Some(server) = attached.servers.local(&db).await? else {
-            return Ok(());
+        let servers = attached.servers.list(&db).await?;
+        self.lanes.keep(&servers);
+        let reachable: Vec<&Server> = servers
+            .iter()
+            .filter(|server| reach::is_reachable(server))
+            .collect();
+        let voice = Voice {
+            principal: owner(),
+            request_id: run.request_id(),
+            caller: run.caller(),
+            task: None,
         };
-        let reach = Reach::of_installation(&attached.host, &server, &run.request_id())?;
-        let changed = attached.visit(&db, &server, &reach, &mut former).await?;
-        if changed.any() {
-            run.invoke(POLLED, serde_json::to_value(changed)?).await?;
-        }
-        Ok(())
+        let visits = Visits {
+            attached,
+            db: &db,
+            voice: &voice,
+        };
+        go_round(&self.lanes, &reachable, &visits).await
     }
 
     pub(crate) async fn refresh(&self, db: &Db, server: &Server, voice: &Voice) -> Result<()> {
-        let attached = self.attached()?;
-        let mut former = self.former.lock().await;
-        let reach = Reach::of_installation(&attached.host, server, &voice.request_id)?;
-        let changed = attached.visit(db, server, &reach, &mut former).await?;
-        if changed.any() {
-            voice.tell(POLLED, serde_json::to_value(changed)?).await?;
-        }
-        Ok(())
+        let visits = Visits {
+            attached: self.attached()?,
+            db,
+            voice,
+        };
+        let lane = self.lanes.of(server);
+        lane.wait_and_poll(&visits, server).await
     }
 
     fn attached(&self) -> Result<&Attached> {
@@ -110,30 +161,135 @@ impl Poller {
     }
 }
 
-impl Attached {
-    async fn visit(
-        &self,
-        db: &Db,
-        server: &Server,
-        reach: &Reach,
-        former: &mut Former,
-    ) -> Result<Changed> {
-        let outcome = read::read(&reach.host(), former, self.texts.as_ref()).await;
-        if let Err(fault) = &outcome {
-            tracing::warn!(
-                server = server.name,
-                key = fault.key,
-                "the containers of a server were not read; the former rows stay"
-            );
+impl Lanes {
+    fn of(&self, server: &Server) -> Arc<Lane> {
+        let mut known = self.held();
+        let lane = known
+            .entry(server.id.clone())
+            .or_insert_with(|| Arc::new(Lane::of(server)));
+        Arc::clone(lane)
+    }
+
+    fn keep(&self, servers: &[Server]) {
+        let ids: HashSet<&str> = servers.iter().map(|server| server.id.as_str()).collect();
+        self.held()
+            .retain(|id, lane| ids.contains(id.as_str()) || Arc::strong_count(lane) > 1);
+    }
+
+    fn held(&self) -> MutexGuard<'_, HashMap<String, Arc<Lane>>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Lane {
+    fn of(server: &Server) -> Self {
+        Self {
+            former: Exclusive::default(),
+            is_silent: AtomicBool::new(!is_agent_answering(&server.state)),
         }
-        store::write(
-            db,
-            self.servers.as_ref(),
+    }
+
+    async fn wait_and_poll<V: Visitor>(&self, visitor: &V, server: &Server) -> Result<()> {
+        let mut former = self.former.lock().await;
+        self.poll(visitor, server, &mut former).await
+    }
+
+    async fn poll_if_free<V: Visitor>(&self, visitor: &V, server: &Server) -> Result<bool> {
+        let Ok(mut former) = self.former.try_lock() else {
+            return Ok(false);
+        };
+        self.poll(visitor, server, &mut former).await?;
+        Ok(true)
+    }
+
+    async fn poll<V: Visitor>(
+        &self,
+        visitor: &V,
+        server: &Server,
+        former: &mut Former,
+    ) -> Result<()> {
+        let outcome = match timeout(PER_READING, visitor.read(server, former)).await {
+            Ok(outcome) => outcome?,
+            Err(_) => Err(read::no_answer()),
+        };
+        let is_silent = match &outcome {
+            Ok(_) => false,
+            Err(fault) => {
+                tracing::warn!(
+                    server = server.name,
+                    key = fault.key,
+                    "the containers of a server were not read; the former rows stay"
+                );
+                fault.kind == FaultKind::Silent
+            }
+        };
+        self.is_silent.store(is_silent, Ordering::Relaxed);
+        visitor.write(server, outcome).await
+    }
+}
+
+async fn go_round<V: Visitor>(lanes: &Lanes, servers: &[&Server], visitor: &V) -> Result<()> {
+    let mut stops: Vec<(Arc<Lane>, &Server)> = servers
+        .iter()
+        .map(|server| (lanes.of(server), *server))
+        .collect();
+    stops.sort_by_key(|(lane, _)| lane.is_silent.load(Ordering::Relaxed));
+    let mut waiting: Vec<BoxFuture<'_, (&Server, Result<bool>)>> = Vec::with_capacity(stops.len());
+    for (lane, server) in &stops {
+        waiting.push(Box::pin(async move {
+            (*server, lane.poll_if_free(visitor, server).await)
+        }));
+    }
+    let mut visits = stream::iter(waiting).buffer_unordered(AT_ONCE);
+    let mut is_any_polled = false;
+    let mut failure = None;
+    while let Some((server, outcome)) = visits.next().await {
+        match outcome {
+            Ok(is_polled) => is_any_polled |= is_polled,
+            Err(error) => {
+                tracing::warn!(
+                    server = server.name,
+                    %error,
+                    "the poll of a server failed; the other servers are polled all the same"
+                );
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    match failure {
+        Some(error) if !is_any_polled => Err(error),
+        _ => Ok(()),
+    }
+}
+
+#[async_trait]
+impl Visitor for Visits<'_> {
+    type Found = Reading;
+
+    async fn read(&self, server: &Server, former: &mut Former) -> Result<Outcome<Reading>> {
+        let reach = Reach::of_installation(&self.attached.host, server, &self.voice.request_id)?;
+        Ok(read::read(&reach.host(), former, self.attached.texts.as_ref()).await)
+    }
+
+    async fn write(&self, server: &Server, outcome: Outcome<Reading>) -> Result<()> {
+        let changed = store::write(
+            self.db,
+            self.attached.servers.as_ref(),
             &server.id,
             outcome,
-            self.clock.now(),
+            self.attached.clock.now(),
         )
-        .await
+        .await?;
+        if changed.any() {
+            let polled = Polled {
+                server_id: server.id.clone(),
+                changed,
+            };
+            self.voice
+                .tell(POLLED, serde_json::to_value(polled)?)
+                .await?;
+        }
+        Ok(())
     }
 }
 
@@ -171,13 +327,14 @@ pub(crate) async fn first(scheduler: Arc<Scheduler>) {
 }
 
 pub(crate) fn polled() -> FunctionDef {
-    function::<Changed, Changed>(POLLED)
+    function::<Polled, Polled>(POLLED)
         .kind(Kind::Action)
         .level(Level::Admin)
         .unowned()
         .internal()
-        .handler(|call: Call<Changed>| async move {
-            let changed = *call.params();
+        .handler(|call: Call<Polled>| async move {
+            let polled = call.params().clone();
+            let changed = polled.changed;
             for (kind, is_changed) in [
                 ("containers.server.polled", changed.server),
                 ("containers.container.polled", changed.container),
@@ -186,9 +343,183 @@ pub(crate) fn polled() -> FunctionDef {
                 ("containers.network.polled", changed.network),
             ] {
                 if is_changed {
-                    call.emit(kind, &json!({}))?;
+                    call.emit(kind, &json!({ "serverId": polled.server_id }))?;
                 }
             }
-            Ok(changed)
+            Ok(polled)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+
+    use keel_containers_servers::api::STATE_CONNECTED;
+    use tokio::time::Instant;
+
+    use super::*;
+
+    const PACE: Duration = Duration::from_secs(5);
+
+    struct Fake {
+        hangs: &'static str,
+        breaks: &'static [&'static str],
+        started: Instant,
+        notes: Mutex<Notes>,
+    }
+
+    #[derive(Default)]
+    struct Notes {
+        read: Vec<String>,
+        going: usize,
+        most: usize,
+        written: Vec<(String, Option<String>, u64)>,
+    }
+
+    impl Fake {
+        fn new(hangs: &'static str, breaks: &'static [&'static str]) -> Self {
+            Self {
+                hangs,
+                breaks,
+                started: Instant::now(),
+                notes: Mutex::default(),
+            }
+        }
+
+        fn notes(&self) -> MutexGuard<'_, Notes> {
+            self.notes.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    #[async_trait]
+    impl Visitor for Fake {
+        type Found = ();
+
+        async fn read(&self, server: &Server, _: &mut Former) -> Result<Outcome<()>> {
+            {
+                let mut notes = self.notes();
+                notes.read.push(server.id.clone());
+                notes.going += 1;
+                notes.most = notes.most.max(notes.going);
+            }
+            if self.hangs == server.id {
+                pending::<()>().await;
+            }
+            sleep(PACE).await;
+            Ok(Ok(()))
+        }
+
+        async fn write(&self, server: &Server, outcome: Outcome<()>) -> Result<()> {
+            let mut notes = self.notes();
+            notes.going -= 1;
+            if self.breaks.contains(&server.id.as_str()) {
+                return Err(KeelError::unavailable(NOT_STARTED));
+            }
+            let key = outcome.err().map(|fault| fault.key);
+            let at = self.started.elapsed().as_secs();
+            notes.written.push((server.id.clone(), key, at));
+            Ok(())
+        }
+    }
+
+    fn server(id: &str) -> Server {
+        Server {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            node: None,
+            local: true,
+            engine: None,
+            state: STATE_CONNECTED.to_owned(),
+            site_told: None,
+            site_address: None,
+            panel_known: false,
+        }
+    }
+
+    fn written(id: &str, key: Option<&str>, at: u64) -> (String, Option<String>, u64) {
+        (id.to_owned(), key.map(str::to_owned), at)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_hangs_holds_back_only_itself_and_only_until_the_deadline() {
+        let (a, b) = (server("a"), server("b"));
+        let visitor = Fake::new("a", &[]);
+        go_round(&Lanes::default(), &[&a, &b], &visitor)
+            .await
+            .expect("the round");
+        assert_eq!(
+            visitor.notes().written,
+            [
+                written("b", None, 5),
+                written("a", Some("containers.server.error.no_answer"), 40),
+            ]
+        );
+        assert_eq!(visitor.started.elapsed().as_secs(), 40);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_scheduled_poll_passes_a_busy_server_by_and_one_after_an_operation_waits() {
+        let (lanes, a) = (Lanes::default(), server("a"));
+        let visitor = Fake::new("", &[]);
+        let lane = lanes.of(&a);
+        let (first, passed, second) = tokio::join!(
+            lane.wait_and_poll(&visitor, &a),
+            go_round(&lanes, &[&a], &visitor),
+            lane.wait_and_poll(&visitor, &a),
+        );
+        first.and(passed).and(second).expect("the polls");
+        let notes = visitor.notes();
+        assert_eq!(
+            notes.written,
+            [written("a", None, 5), written("a", None, 10)]
+        );
+        assert_eq!(notes.most, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn eight_servers_are_read_at_once_and_a_silent_one_goes_last_the_next_time() {
+        let servers: Vec<Server> = (0..10)
+            .map(|number| server(&format!("s{number}")))
+            .collect();
+        let servers: Vec<&Server> = servers.iter().collect();
+        let lanes = Lanes::default();
+        let hanging = Fake::new("s0", &[]);
+        let answering = Fake::new("", &[]);
+        for visitor in [&hanging, &answering] {
+            go_round(&lanes, &servers, visitor)
+                .await
+                .expect("the round");
+            assert_eq!(visitor.notes().most, AT_ONCE);
+        }
+        assert_eq!(hanging.notes().read[0], "s0");
+        assert_eq!(answering.notes().read[9], "s0");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_of_one_server_is_not_a_failure_of_the_round_until_all_fail() {
+        let (a, b) = (server("a"), server("b"));
+        let one = Fake::new("", &["a"]);
+        go_round(&Lanes::default(), &[&a, &b], &one)
+            .await
+            .expect("the round");
+        assert_eq!(one.notes().written, [written("b", None, 5)]);
+        let both = Fake::new("", &["a", "b"]);
+        let error = go_round(&Lanes::default(), &[&a, &b], &both)
+            .await
+            .expect_err("nothing was written");
+        assert_eq!(error.key(), NOT_STARTED);
+    }
+
+    #[test]
+    fn a_removed_server_is_forgotten_once_nobody_polls_it() {
+        let (lanes, a, b) = (Lanes::default(), server("a"), server("b"));
+        lanes.of(&a);
+        let polled = lanes.of(&b);
+        let left = [a];
+        lanes.keep(&left);
+        assert_eq!(lanes.held().len(), 2);
+        drop(polled);
+        lanes.keep(&left);
+        assert_eq!(lanes.held().keys().collect::<Vec<_>>(), ["a"]);
+    }
 }

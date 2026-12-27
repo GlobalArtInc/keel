@@ -16,6 +16,7 @@ const STATE: &str = "SELECT state FROM containers_server";
 const SITE: &str = "SELECT concat_ws('|', state, coalesce(site_told, '-'), coalesce(site_address, '-'), coalesce(panel_known::text, '-')) FROM containers_server";
 const CLAIMS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(health, '-'), coalesce(want, '-'), coalesce(length(service)::text, '-'), coalesce(to_char(started_at, 'YYYY'), '-'), to_char(seen_at, 'YYYY')) FROM containers_container ORDER BY name";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'containers.%' ORDER BY type";
+const SERVERS_OF_EVENTS: &str = "SELECT DISTINCT (SELECT name FROM containers_server WHERE id = data_json->>'serverId') FROM keel_outbox WHERE type LIKE 'containers.%'";
 const KERNEL: &str = include_str!("../../../../crates/kernel/i18n/en.json");
 const POLICY: &str = "containers.failed.policy";
 const TROUBLES: &str = "SELECT DISTINCT concat_ws('|', one->>'key', one->'params'->>'key') FROM containers_server, jsonb_array_elements(problems) AS one";
@@ -135,6 +136,7 @@ async fn a_poll_fills_the_lists_and_announces_only_what_changed() {
             "containers.volume.polled",
         ]
     );
+    assert_eq!(rows(&harness, SERVERS_OF_EVENTS).await, ["local"]);
     assert!(
         notes(&harness, "containers.container.list")
             .await

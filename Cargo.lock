@@ -2450,6 +2450,7 @@ dependencies = [
  "keel-host",
  "keel-registry",
  "keel-system",
+ "tokio",
  "tracing",
 ]
 

@@ -190,7 +190,7 @@ pub(crate) fn fault(error: &KeelError, texts: &dyn Texts) -> Fault {
     let Some(mut told) = Told::by_the_agent(error) else {
         return match error.key() {
             "host.error.policy" => plain(FaultKind::NoPolicy, NO_SECTION),
-            _ if error.code() == ErrorCode::Unavailable => plain(FaultKind::Silent, NO_ANSWER),
+            _ if error.code() == ErrorCode::Unavailable => no_answer(),
             _ => plain(FaultKind::Broken, BAD_ANSWER),
         };
     };
@@ -209,6 +209,10 @@ pub(crate) fn fault(error: &KeelError, texts: &dyn Texts) -> Fault {
         key: told.key,
         params: told.params,
     }
+}
+
+pub(crate) fn no_answer() -> Fault {
+    plain(FaultKind::Silent, NO_ANSWER)
 }
 
 fn plain(kind: FaultKind, key: &str) -> Fault {
@@ -322,7 +326,90 @@ fn whole(bytes: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use keel::sdk::serde_json;
+    use keel_containers_agent::{ContainerView, Listed, PortView, RecordView, Want};
+    use keel_containers_rules::kind::Kind;
+    use keel_containers_rules::names::{AdoptedName, Digest, ImageRef};
+
     use super::*;
+
+    const MOST_FOR_ONE_ANSWER: usize = 3 * 1024 * 1024;
+
+    fn ordinary(number: u16) -> ContainerView {
+        let name = format!("shop-production-backend-{number:03}");
+        let image = format!("registry.example.com/shop/production/backend-{number:03}:1.24.3");
+        let labels = [
+            ("com.docker.compose.project", "shop-production"),
+            ("com.docker.compose.service", "backend"),
+            ("org.opencontainers.image.created", "2026-01-02T03:04:05Z"),
+            (
+                "org.opencontainers.image.description",
+                "The backend of the shop with its queue and its scheduled jobs",
+            ),
+            (
+                "org.opencontainers.image.revision",
+                "0123456789abcdef0123456789abcdef01234567",
+            ),
+            (
+                "org.opencontainers.image.source",
+                "https://git.example.com/shop/production/backend",
+            ),
+            ("org.opencontainers.image.title", "backend"),
+            ("org.opencontainers.image.version", "1.24.3"),
+        ];
+        ContainerView {
+            id: format!("{number:064x}"),
+            name: name.clone(),
+            kind: Kind::Own,
+            reasons: Vec::new(),
+            shares_ids: false,
+            drifted: false,
+            is_previous: false,
+            status: "running".to_owned(),
+            running: true,
+            health: Some("healthy".to_owned()),
+            exit_code: 0,
+            created: "2026-01-02T03:04:05.123456789Z".to_owned(),
+            started_at: "2026-01-02T03:04:06.123456789Z".to_owned(),
+            finished_at: "0001-01-01T00:00:00Z".to_owned(),
+            restarts: 0,
+            image: image.clone(),
+            labels: labels
+                .map(|(label, value)| (label.to_owned(), value.to_owned()))
+                .into(),
+            volumes: vec![format!("{name}-data"), format!("{name}-cache")],
+            networks: vec!["shop-production_default".to_owned()],
+            ports: (0..5)
+                .map(|port| PortView {
+                    address: "192.168.100.100".to_owned(),
+                    server_port: 20_000 + number * 5 + port,
+                    container_port: format!("{}/tcp", 8080 + port),
+                })
+                .collect(),
+            record: Some(RecordView {
+                number: serde_json::from_value(json!(number)).expect("a number"),
+                stack: AdoptedName::new("shop-production").ok(),
+                service: AdoptedName::new("backend").ok(),
+                name,
+                want: Want::Running,
+                reference: ImageRef::new(image).expect("an image"),
+                image: Digest::new(format!("sha256:{number:064x}")).expect("a digest"),
+                has_previous: true,
+                operation: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn five_hundred_ordinary_containers_fit_into_one_answer_of_a_server() {
+        let listed = Listed {
+            containers: (1..=500).map(ordinary).collect(),
+            missing: Vec::new(),
+            broken: Vec::new(),
+        };
+        let size = serde_json::to_vec(&listed).expect("the listing").len();
+        assert!(size < MOST_FOR_ONE_ANSWER, "{size} bytes");
+    }
 
     #[test]
     fn the_load_is_counted_between_two_samples_and_without_the_file_cache() {
