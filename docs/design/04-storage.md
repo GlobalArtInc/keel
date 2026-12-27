@@ -241,6 +241,33 @@ function schema are the same fields that audit, logs and the support bundle mask
 module stores only their SHA-256 hashes, so a backup contains no usable token
 ([05-modules.md](05-modules.md)).
 
+## Encrypted copies
+
+A backup copy that leaves for somebody else's storage is to be sealed on the server first. The
+library `keel-age` does it in the [age v1 format](https://c2sp.org/age), so a copy opens without
+Keel. It turns bytes into bytes in portions of any size, with thin wrappers over `Write` and `Read`,
+and knows neither files nor the network. No backup uses it yet.
+
+- **Recipients.** A copy is sealed to the public half of an identity (the stanza `X25519`), a small
+  secret such as the key file to a passphrase (the stanza `scrypt`, always alone in its header). A
+  file that names other recipients too opens when one of its stanzas is ours. ASCII armor, SSH keys,
+  plugins and the hybrid recipient are not read.
+- **Chunks.** Text is sealed and opened in chunks of 64 KiB. A chunk is handed out only after its tag
+  has been verified, and a file that ends before its last chunk is an error. A sealed copy is 184
+  bytes and 16 for every chunk longer than the text, so its size is known before the first byte.
+- **The price of a passphrase.** One try takes 64 MiB (`log2(N)` is 16). A file that asks for more
+  than 256 MiB (18) is refused before anything is computed. The library runs a try where it is
+  called, so the caller sees to it that tries do not run side by side.
+- **The author.** The format does not say who wrote a file: whoever knows the public half can make
+  one. The description that lies beside a copy is therefore signed with HMAC-SHA-256 under a key
+  derived from the secret half with HKDF-SHA-256 and the label `keel backup description v1`.
+
+The `age` utility opens a copy with the key file and asks for its passphrase:
+
+```
+age -d -i key.age copy.age > copy
+```
+
 ## Kernel tables
 
 The kernel owns exactly eight tables. Everything else belongs to a module and carries the module's
