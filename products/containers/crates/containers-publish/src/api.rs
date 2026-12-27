@@ -31,6 +31,13 @@ pub enum Deed {
     Publish,
     Retarget,
     Unpublish,
+    Record,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Addresses {
+    pub ip: Option<String>,
+    pub ip6: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +47,7 @@ pub struct Wanted {
     pub aliases: Vec<String>,
     pub target: String,
     pub origin: String,
+    pub record: Option<Addresses>,
     pub lets_encrypt: bool,
 }
 

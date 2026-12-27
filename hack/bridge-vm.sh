@@ -32,7 +32,7 @@ root from a checkout of the repository.
 
 "install" installs bind9 with its tools, nginx, php-fpm and curl, includes
 $INDEX from $NAMED_LOCAL, prepares $WWW, then runs deploy/install.sh
---product dns,panel --binary <archive> --yes.
+--product dns,panel --listen 127.0.0.1:1500 --binary <archive> --yes.
 
 "run" proves the running installation over the control socket as the user
 keel. It creates a user account, the hosting user $NAME in it and the site
@@ -95,7 +95,7 @@ install_keel() {
   install -d -m 0755 -o root -g root "$WWW"
   local log
   log=$(mktemp)
-  if ! bash deploy/install.sh --product dns,panel --binary "$archive" --yes 2>&1 | tee "$log"; then
+  if ! bash deploy/install.sh --product dns,panel --listen 127.0.0.1:1500 --binary "$archive" --yes 2>&1 | tee "$log"; then
     fail "deploy/install.sh failed; its output is in $log"
   fi
   check "$UNIT is active" systemctl is-active --quiet "$UNIT"

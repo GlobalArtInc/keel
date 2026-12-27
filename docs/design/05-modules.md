@@ -216,7 +216,10 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
   into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
   and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
-  lower level and changes nothing about who may call its function. A node of three segments,
+  lower level and changes nothing about who may call its function. A node marked `.yielding()` is
+  left out of the menu of a caller who is shown the same function by a node without the mark, so a
+  screen that is placed a second time stands in one place; with no such node it is served as any
+  other. A node of three segments,
   `system/settings/webhooks`, belongs to the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
   the shell shows a section without `own_menu()` as a branch of the menu of its area, its nodes the
@@ -1812,7 +1815,7 @@ for them: the site would be committed apart from the row of the module that aske
 
 | Function | What it does |
 |----------|--------------|
-| `hosting.site.publish` | makes the site for `account`, `domain`, `aliases`, `target` and `origin`, with `dnsZone` and `letsEncrypt` as in the wizard; `user` names the hosting user and may be left out where the account has exactly one. A repeat with the same `origin`, domain, aliases and address answers the site that is there, at the limit too: one in `error` is rendered again, and a zone or a certificate asked for the first time is made then, once, as the columns `zone_asked` and `certificate_asked` remember, and a zone the account already has counts as made while one of another account is refused; the domain with anything else is refused as taken |
+| `hosting.site.publish` | makes the site for `account`, `domain`, `aliases`, `target` and `origin`, with `dnsZone` and `letsEncrypt` as in the wizard and with `ip` and `ip6` for the records of `domain` in a zone that is there already ([07-ecosystem.md](07-ecosystem.md)); `user` names the hosting user and may be left out where the account has exactly one. A repeat with the same `origin`, domain, aliases and address answers the site that is there, at the limit too: one in `error` is rendered again, and a zone or a certificate asked for the first time is made then, once, as the columns `zone_asked` and `certificate_asked` remember, and a zone the account already has counts as made while one of another account is refused; the domain with anything else is refused as taken |
 | `hosting.site.retarget` | moves the site `id` of `origin` to another address |
 | `hosting.site.unpublish` | deletes the site `id` of `origin` through `hosting.site.delete`, so its certificate, its FTP accounts and its backups go with it, and answers `{ state: "removing" }`; a repeat is allowed until the site is gone and tries again |
 | `hosting.site.admitted` | answers which of up to 100 `targets` a site may forward to, by the rule `publish` applies, so the module that offers an address does not repeat the list of the reserved ports |

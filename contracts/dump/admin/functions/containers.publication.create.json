@@ -71,6 +71,47 @@
           "caption": "containers.publication.caption.lets_encrypt",
           "help": "containers.publication.hint.lets_encrypt"
         }
+      },
+      "dnsRecord": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "containers.publication.caption.dns_record",
+          "help": "containers.publication.hint.dns_record"
+        }
+      },
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-keel": {
+          "check": "ipv4"
+        },
+        "x-ui": {
+          "help": "containers.publication.hint.ip"
+        }
+      },
+      "ip6": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-keel": {
+          "check": "ipv6"
+        },
+        "x-ui": {
+          "help": "containers.publication.hint.ip6"
+        }
+      },
+      "dnsOffered": {
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     },
     "additionalProperties": false,
@@ -129,12 +170,33 @@
           "letsEncrypt"
         ],
         "hint_from": "noUser"
+      },
+      {
+        "id": "dns",
+        "fields": [
+          "dnsRecord",
+          "ip",
+          "ip6"
+        ],
+        "show_if": {
+          "truthy": "dnsOffered"
+        }
       }
     ],
     "fields": {
       "container": {
         "readonly_if": {
           "truthy": "$screen.params.container"
+        }
+      },
+      "ip": {
+        "show_if": {
+          "truthy": "dnsRecord"
+        }
+      },
+      "ip6": {
+        "show_if": {
+          "truthy": "dnsRecord"
         }
       }
     },

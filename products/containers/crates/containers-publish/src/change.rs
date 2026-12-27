@@ -5,7 +5,9 @@ use keel::sdk::sea_orm::{
 use keel_containers_core::api::{Subject, subject, subject_named};
 use keel_containers_servers::api::Servers;
 
-use crate::api::{Asking, DELETED, Forgetting, HOSTING_OFF, Wanted, Website, Websites, Withdrawn};
+use crate::api::{
+    Addresses, Asking, DELETED, Deed, Forgetting, HOSTING_OFF, Wanted, Website, Websites, Withdrawn,
+};
 use crate::asker::Asker;
 use crate::entity::{ACTIVE, origin, publication};
 use crate::held::keep_port;
@@ -30,6 +32,7 @@ const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 const PORT_TCP: &str = "containers.publication.error.port_tcp";
 const PORT_MISSING: &str = "containers.publication.error.port_missing";
 const PORT_ADDRESS: &str = "containers.publication.error.port_address";
+const NO_ADDRESS: &str = "containers.publication.error.address";
 const NO_USER: &str = "containers.publication.hint.no_user";
 
 const CREATED: &str = "containers.publication.created";
@@ -37,6 +40,9 @@ const CHANGED: &str = "containers.publication.changed";
 
 const FIELD_CONTAINER: &str = "container";
 const FIELD_PORT: &str = "port";
+const FIELD_IP: &str = "ip";
+const FIELD_IP6: &str = "ip6";
+const FIELD_RECORD: &str = "dnsRecord";
 const ID_MAX: usize = 64;
 const DOMAIN_MAX: usize = 253;
 const ALIASES_MAX: usize = 50;
@@ -68,6 +74,32 @@ struct NewPublication {
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "containers.publication.caption.lets_encrypt", "help": "containers.publication.hint.lets_encrypt" })))]
     lets_encrypt: bool,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "containers.publication.caption.dns_record", "help": "containers.publication.hint.dns_record" })))]
+    dns_record: bool,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv4" }), "x-ui" = json!({ "help": "containers.publication.hint.ip" })))]
+    ip: Option<String>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv6" }), "x-ui" = json!({ "help": "containers.publication.hint.ip6" })))]
+    ip6: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dns_offered: Option<bool>,
+}
+
+impl NewPublication {
+    fn record(&self) -> Result<Option<Addresses>> {
+        if !self.dns_record {
+            return Ok(None);
+        }
+        if self.ip.is_none() && self.ip6.is_none() {
+            return Err(KeelError::validation(NO_ADDRESS).field(FIELD_IP));
+        }
+        Ok(Some(Addresses {
+            ip: self.ip.clone(),
+            ip6: self.ip6.clone(),
+        }))
+    }
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -101,6 +133,7 @@ pub(crate) struct Nothing {}
 struct Defaults {
     user: Option<String>,
     lets_encrypt: bool,
+    dns_offered: bool,
     no_user: Option<String>,
 }
 
@@ -142,13 +175,20 @@ pub(crate) fn create() -> FunctionDef {
             )
             .page("hosting", ["user", "letsEncrypt"])
             .hint_from("noUser")
+            .page("dns", [FIELD_RECORD, FIELD_IP, FIELD_IP6])
+            .show_if("dnsOffered")
             .field(FIELD_CONTAINER)
-            .readonly_if("$screen.params.container"))
+            .readonly_if("$screen.params.container")
+            .field(FIELD_IP)
+            .show_if(FIELD_RECORD)
+            .field(FIELD_IP6)
+            .show_if(FIELD_RECORD))
         .handler(|call: Call<NewPublication>| async move { publish(&call).await.map(Shown::from) })
 }
 
 async fn publish(call: &Call<NewPublication>) -> Result<publication::Model> {
     let params = call.params();
+    let record = params.record()?;
     let tx = call.tx()?;
     let seen = subject(call, &params.container).await?;
     hold(call, &seen.server).await?;
@@ -183,6 +223,7 @@ async fn publish(call: &Call<NewPublication>) -> Result<publication::Model> {
                 aliases: params.aliases.clone(),
                 target: opening.target.clone(),
                 origin: origin(&id),
+                record,
                 lets_encrypt: params.lets_encrypt,
             },
         )
@@ -247,6 +288,7 @@ pub(crate) fn defaults() -> FunctionDef {
                     _ => None,
                 },
                 lets_encrypt: true,
+                dns_offered: websites.may(&asker, Deed::Record),
             })
         })
 }

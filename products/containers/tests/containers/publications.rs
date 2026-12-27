@@ -39,6 +39,8 @@ const MOVES: &str =
 const LEAVE: &str = "UPDATE containers_publication SET state = 'leaving'";
 const COMPONENT_OFF: &str = "keel.error.component_off";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
+const NO_ZONE: &str = "hosting.site.error.no_zone";
+const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id";
 const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
 const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
@@ -57,6 +59,17 @@ fn with_panel(transfer: &Path) -> Builder {
         .module(&keel_system::settings::MODULE)
         .module(&keel_system::stats::MODULE)
         .section("hosting", json!({ "transfer_dir": transfer }))
+}
+
+fn with_dns(transfer: &Path) -> Builder {
+    with_panel(transfer).product(&keel_dns::MANIFEST)
+}
+
+fn recorded(mut wanted: Value, domain: &str) -> Value {
+    wanted["domain"] = json!(domain);
+    wanted["dnsRecord"] = json!(true);
+    wanted["ip"] = json!("192.0.2.1");
+    wanted
 }
 
 fn port(address: &str, server_port: u16, container_port: &str) -> Value {
@@ -1155,6 +1168,99 @@ async fn a_website_that_cannot_follow_does_not_keep_the_next_one_back() {
     assert_eq!(
         rows(&harness, SITES).await,
         ["shop.example http://127.0.0.1:8091"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_publication_adds_the_record_when_it_is_asked_to_and_a_refusal_leaves_nothing() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_dns(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let defaults = data(&harness, DEFAULTS, json!({})).await;
+    assert_eq!(defaults["dnsOffered"], json!(true));
+    let account = harness.fixtures().accounts.a1;
+    let zone = json!({ "name": DOMAIN, "account": account });
+    data(&harness, "dns.zone.create", zone).await;
+
+    let plain = asked(&harness, "api", &user, "80/tcp", "www.shop.example").await;
+    let mut unaddressed = plain.clone();
+    unaddressed["dnsRecord"] = json!(true);
+    assert_eq!(
+        on_field(&harness, CREATE, unaddressed).await,
+        at("ip", "containers.publication.error.address")
+    );
+    assert_eq!(
+        on_field(&harness, CREATE, recorded(plain.clone(), "app.example")).await,
+        at("domain", NO_ZONE)
+    );
+    assert!(rows(&harness, PUBLICATION).await.is_empty());
+    assert!(rows(&harness, SITES).await.is_empty());
+
+    let mut unasked = plain.clone();
+    unasked["ip"] = json!("192.0.2.1");
+    data(&harness, CREATE, unasked).await;
+    assert!(rows(&harness, RECORDS).await.is_empty());
+    data(&harness, CREATE, recorded(plain, "www.shop.example")).await;
+    assert_eq!(
+        rows(&harness, RECORDS).await,
+        ["shop.example www A 192.0.2.1"]
+    );
+    let id = rows(&harness, PUBLICATION).await.remove(0);
+    data(&harness, DELETE, json!({ "id": id })).await;
+    assert_eq!(rows(&harness, RECORDS).await.len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_record_needs_a_mask_of_its_own_and_keeldns_that_is_on() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_dns(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let account = harness.fixtures().accounts.a1;
+    let zone = json!({ "name": DOMAIN, "account": account });
+    data(&harness, "dns.zone.create", zone).await;
+    let plain = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
+    let wanted = recorded(plain, DOMAIN);
+
+    let mut token = harness.principal(Who::Admin).clone();
+    token.scope = Scope::Functions(vec!["containers.*".to_owned(), "hosting.*".to_owned()]);
+    let reply = harness
+        .call_as_principal(&token, CREATE, wanted.clone())
+        .await;
+    let refused = reply.error().expect("the token has no mask for the record");
+    assert_eq!(refused.key, TOKEN_SCOPE);
+    assert_eq!(refused.params["function"], json!("dns.record.create"));
+    let reply = harness.call_as_principal(&token, DEFAULTS, json!({})).await;
+    let defaults = reply.data().expect("the defaults");
+    assert_eq!(defaults["dnsOffered"], json!(false));
+
+    let off = json!({ "ids": ["dns"], "hide": true });
+    data(&harness, crate::OFF, off).await;
+    eventually("the component is off", async || {
+        harness.registry().components().off().contains("dns")
+    })
+    .await;
+    let refused = error(&harness, CREATE, wanted).await;
+    assert_eq!(refused.key, COMPONENT_OFF);
+    assert_eq!(refused.params["component"], json!("dns"));
+    let defaults = data(&harness, DEFAULTS, json!({})).await;
+    assert_eq!(defaults["dnsOffered"], json!(false));
+    assert!(rows(&harness, PUBLICATION).await.is_empty());
+    assert!(rows(&harness, SITES).await.is_empty());
+    assert!(rows(&harness, RECORDS).await.is_empty());
+    let database = harness.stop().await;
+
+    let alone = with_dns(transfer.path()).enabled([MANIFEST.id, keel_panel::MANIFEST.id]);
+    let harness = agent.boot_on_of(database, alone).await;
+    let defaults = data(&harness, DEFAULTS, json!({})).await;
+    assert_eq!(defaults["dnsOffered"], json!(false));
+    let plain = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
+    assert_eq!(
+        on_field(&harness, CREATE, recorded(plain, DOMAIN)).await,
+        at("domain", "dns_peer.error.elsewhere")
     );
     harness.finish().await;
 }
