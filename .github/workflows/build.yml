@@ -36,6 +36,7 @@ jobs:
       - name: Cache the build
         uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v1-rust
           shared-key: musl-release
           cache-on-failure: true
 

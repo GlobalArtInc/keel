@@ -237,7 +237,10 @@ builds the musl release of the binary with the frontend, measures it with `hack/
 `hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
 refreshed the dictionaries when the translation token is present. On a push to `main` it also compiles the
 workspace into the build cache `task`, the one the jobs of `Task check` restore and never write,
-since a branch reads only its own caches and those of `main`. `release.yml` publishes an
+since a branch reads only its own caches and those of `main`. The key of a build cache does not take
+the profiles of `Cargo.toml` into account. After a change of a profile raise `prefix-key` in
+`.github/actions/rust-setup/action.yml`, `build.yml` and `release.yml`, or every run finds the old
+libraries, builds its own and never keeps them. `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
 `publish-npm.yml` publishes `@globalart/keel` to Astrum on a `keel-v*` tag or by hand, stamped with
 the binary's version. One job installs and builds as the reader; a second one installs nothing,

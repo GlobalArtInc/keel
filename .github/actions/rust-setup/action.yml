@@ -23,6 +23,7 @@ runs:
     - name: Cache the build
       uses: Swatinem/rust-cache@v2
       with:
+        prefix-key: v1-rust
         shared-key: ${{ inputs.shared-key }}
         save-if: ${{ inputs.save-if }}
         cache-on-failure: true
