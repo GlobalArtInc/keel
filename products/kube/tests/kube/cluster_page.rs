@@ -154,7 +154,8 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
         page["account"],
         json!({ "own": false, "access": "work", "namespaces": ["shop"], "secrets": false,
                 "terminal": false,
-                "granted": { "see": true, "change": true, "secrets": false, "terminal": false } })
+                "granted": { "see": true, "change": true, "secrets": false, "terminal": false,
+                             "everything": true, "elsewhere": true } })
     );
     assert_eq!(
         page["nodes"],
@@ -468,7 +469,29 @@ fn granting(grants: impl Fn(&str, &str, &str) -> bool + Send + Sync + 'static) -
 async fn granted(harness: &Harness, fake: &Fake, access: &str, namespaces: &str) -> Value {
     attach(harness, fake, access, namespaces).await;
     let page = page(harness).await;
-    json!([page["account"]["granted"], page["unread"]])
+    let granted = &page["account"]["granted"];
+    json!([
+        { "see": granted["see"], "change": granted["change"], "secrets": granted["secrets"],
+          "terminal": granted["terminal"] },
+        page["unread"],
+    ])
+}
+
+async fn left(harness: &Harness, fake: &Fake, access: &str, namespaces: &str) -> Value {
+    attach(harness, fake, access, namespaces).await;
+    let page = page(harness).await;
+    let granted = &page["account"]["granted"];
+    json!([granted["everything"], granted["elsewhere"], page["unread"]])
+}
+
+fn silent_about(resource: &'static str) -> Fake {
+    Fake::start(move |seen| {
+        let asked = &seen.body["spec"]["resourceAttributes"];
+        if seen.path == REVIEWS && asked["resource"] == resource {
+            return Answer::Json(500, json!({ "message": "broken" }));
+        }
+        office(seen)
+    })
 }
 
 #[tokio::test]
@@ -539,18 +562,57 @@ async fn what_the_cluster_allows_is_told_whatever_was_chosen() {
 }
 
 #[tokio::test]
+async fn rights_left_beyond_the_choice_are_told_and_the_widest_choice_asks_of_none() {
+    let harness = seeded().await;
+    let shop = "[\"shop\"]";
+    let admin = granting(|_, _, _| true);
+    let worker = granting(|_, resource, _| resource != "*");
+    let applied = granting(|verb, resource, namespace| {
+        !["*", "secrets", "pods/exec"].contains(&resource)
+            && (["get", "list"].contains(&verb) || namespace == "shop")
+    });
+    let listed = json!({ "verb": "list", "group": "apps", "resource": "deployments" });
+    let former = Fake::start(move |seen| match seen.path.as_str() {
+        REVIEWS => reviewed(seen.body["spec"]["resourceAttributes"] == listed),
+        _ => office(seen),
+    });
+    let narrow = granting(|_, _, namespace| namespace == "shop");
+    for (case, fake, access, namespaces, everything, elsewhere) in [
+        ("admin", &admin, "work", "null", true, None),
+        ("worker", &worker, "work", "null", false, None),
+        ("admin", &admin, "work", shop, true, Some(true)),
+        ("admin", &admin, "full", shop, true, Some(true)),
+        ("worker", &worker, "work", shop, false, Some(true)),
+        ("applied", &applied, "work", shop, false, Some(false)),
+        ("former", &former, "view", shop, false, Some(true)),
+        ("narrow", &narrow, "view", shop, false, Some(false)),
+    ] {
+        assert_eq!(
+            left(&harness, fake, access, namespaces).await,
+            json!([everything, elsewhere, []]),
+            "{case} {access} {namespaces}"
+        );
+    }
+
+    let owner = granting(|_, _, _| true);
+    let answer = left(&harness, &owner, "full", "null").await;
+    assert_eq!(answer, json!([null, null, []]));
+    let mut stars = owner.seen();
+    stars.retain(|seen| seen.body["spec"]["resourceAttributes"]["verb"] == "*");
+    assert_eq!(stars.len(), 1, "everything is asked once");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_right_the_cluster_did_not_tell_of_is_neither_given_nor_refused() {
     let harness = seeded().await;
-    let silent = Fake::start(|seen| {
-        let asked = &seen.body["spec"]["resourceAttributes"];
-        if seen.path == REVIEWS && asked["resource"] == "secrets" {
-            return Answer::Json(500, json!({ "message": "broken" }));
-        }
-        office(seen)
-    });
     assert_eq!(
-        granted(&harness, &silent, "work", "null").await,
+        granted(&harness, &silent_about("secrets"), "work", "null").await,
         json!([{ "see": true, "change": true, "secrets": null, "terminal": false }, ["rights"]])
+    );
+    assert_eq!(
+        left(&harness, &silent_about("*"), "work", "[\"shop\"]").await,
+        json!([null, true, ["rights"]])
     );
 
     let fake = Fake::start(office);
@@ -590,7 +652,8 @@ async fn reading_is_asked_of_the_whole_cluster_and_every_namespace_takes_one_que
     };
     assert_eq!(places("list", "pods"), [Value::Null]);
     assert_eq!(places("list", "ingresses"), [Value::Null]);
-    assert_eq!(places("patch", "deployments").len(), 20);
+    let patched = places("patch", "deployments");
+    assert_eq!((patched.len(), patched.last()), (21, Some(&Value::Null)));
     assert_eq!(places("update", "services"), [json!("n0")]);
     harness.finish().await;
 }

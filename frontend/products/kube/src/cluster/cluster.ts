@@ -132,6 +132,8 @@ export interface GrantedView {
   change?: boolean | null;
   secrets?: boolean | null;
   terminal?: boolean | null;
+  everything?: boolean | null;
+  elsewhere?: boolean | null;
 }
 
 export interface AccountView {

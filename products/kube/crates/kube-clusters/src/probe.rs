@@ -49,6 +49,7 @@ const CHANGES: (&str, (&str, &str)) = ("patch", ("apps", "deployments"));
 const OPENS: (&str, (&str, &str)) = ("list", ("", "secrets"));
 const ENTERS: (&str, (&str, &str)) = ("create", ("", "pods/exec"));
 const HOLDS_ALL: (&str, (&str, &str)) = ("*", ("*", "*"));
+const LISTS: (&str, (&str, &str)) = ("list", ("apps", "deployments"));
 const RIGHT: &str = "kube.cluster.error.right";
 const METRICS: &str = "kube.cluster.error.metrics";
 const ANSWER: &str = "kube.cluster.error.answer";
@@ -149,6 +150,9 @@ pub(crate) struct Held {
     pub change: Judged,
     pub secrets: Judged,
     pub terminal: Judged,
+    pub everything: Judged,
+    pub elsewhere: Judged,
+    pub is_complete: bool,
 }
 
 struct Right {
@@ -544,6 +548,10 @@ impl Right {
         }
     }
 
+    fn remaining(asked @ (verb, resource): (&str, (&str, &str))) -> Self {
+        Self::new(false, &Scope::All, &[verb], &[resource], asked)
+    }
+
     fn with_whole(mut self, resources: &[(&str, &str)]) -> Self {
         let whole = asking(&LIST, resources, None);
         self.in_first += whole.len();
@@ -578,15 +586,35 @@ fn rights(granted: &Granted, kinds: &Resources) -> [Right; 4] {
     ]
 }
 
-fn fitting(rights: [Right; 4]) -> [Option<Right>; 4] {
+fn remains(granted: &Granted) -> [Option<Right>; 2] {
+    let is_named = matches!(granted.scope, Scope::Named(_));
+    let elsewhere = match granted.rights {
+        Rights::View => LISTS,
+        Rights::Work | Rights::Full => CHANGES,
+    };
+    [
+        (is_named || granted.rights != Rights::Full).then(|| Right::remaining(HOLDS_ALL)),
+        is_named.then(|| Right::remaining(elsewhere)),
+    ]
+}
+
+fn due(granted: &Granted, kinds: &Resources) -> [Option<Right>; 6] {
+    let [change, secrets, terminal, see] = rights(granted, kinds).map(Some);
+    let [everything, elsewhere] = remains(granted);
+    [change, secrets, terminal, see, everything, elsewhere]
+}
+
+fn fitting(rights: [Option<Right>; 6]) -> [Option<Right>; 6] {
     let mut left = QUESTIONS_CAP;
     rights.map(|right| {
-        let count = right.questions.len();
-        let fits = (1..=PLACES_CAP).contains(&right.places) && (1..=left).contains(&count);
-        if fits {
-            left -= count;
-        }
-        fits.then_some(right)
+        right.filter(|right| {
+            let count = right.questions.len();
+            let fits = (1..=PLACES_CAP).contains(&right.places) && (1..=left).contains(&count);
+            if fits {
+                left -= count;
+            }
+            fits
+        })
     })
 }
 
@@ -597,19 +625,27 @@ async fn judged(client: &Client, right: Option<Right>, until: Instant) -> Judged
 }
 
 pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
-    let [change, secrets, terminal, see] =
-        fitting(rights(granted, &kinds::resources(&granted.permitted())));
-    let (change, secrets, terminal, see) = tokio::join!(
+    let due = due(granted, &kinds::resources(&granted.permitted()));
+    let count = due.iter().flatten().count();
+    let asked = fitting(due);
+    let is_complete = asked.iter().flatten().count() == count;
+    let [change, secrets, terminal, see, everything, elsewhere] = asked;
+    let (change, secrets, terminal, see, everything, elsewhere) = tokio::join!(
         judged(client, change, until),
         judged(client, secrets, until),
         judged(client, terminal, until),
         judged(client, see, until),
+        judged(client, everything, until),
+        judged(client, elsewhere, until),
     );
     Held {
         see,
         change,
         secrets,
         terminal,
+        everything,
+        elsewhere,
+        is_complete,
     }
 }
 
@@ -827,19 +863,36 @@ mod tests {
     #[test]
     fn a_right_that_does_not_fit_the_limits_is_not_asked() {
         for (rights, namespaces, kinds, expected) in [
-            (Rights::View, 20, 70, [true, true, true, true]),
-            (Rights::Work, 20, 70, [true, true, true, true]),
-            (Rights::Full, 20, 70, [true, true, true, true]),
-            (Rights::Work, 21, 70, [false, false, false, true]),
-            (Rights::View, 21, 70, [false, false, false, false]),
-            (Rights::View, 1, 201, [true, true, true, false]),
-            (Rights::View, 0, 70, [false, false, false, false]),
+            (Rights::View, 20, 70, [true, true, true, true, true, true]),
+            (Rights::Work, 20, 70, [true, true, true, true, true, true]),
+            (Rights::Full, 20, 70, [true, true, true, true, true, true]),
+            (
+                Rights::Work,
+                21,
+                70,
+                [false, false, false, true, true, true],
+            ),
+            (
+                Rights::View,
+                21,
+                70,
+                [false, false, false, false, true, true],
+            ),
+            (Rights::View, 1, 201, [true, true, true, false, true, true]),
+            (Rights::View, 1, 194, [true, true, true, true, false, false]),
+            (Rights::View, 1, 193, [true, true, true, true, true, false]),
+            (
+                Rights::View,
+                0,
+                70,
+                [false, false, false, false, true, true],
+            ),
         ] {
             let resources = Resources {
                 placed: vec![("", "pods"); kinds],
                 ..Resources::default()
             };
-            let asked = super::rights(&granted(rights, namespaces), &resources);
+            let asked = due(&granted(rights, namespaces), &resources);
             let fits = fitting(asked).map(|right| right.is_some());
             assert_eq!(fits, expected, "{rights:?} {namespaces} {kinds}");
         }
@@ -849,8 +902,8 @@ mod tests {
     fn every_right_is_asked_at_the_limit_and_a_kind_without_a_namespace_once() {
         for rights in [Rights::View, Rights::Work, Rights::Full] {
             let granted = granted(rights, PLACES_CAP);
-            let asked = super::rights(&granted, &kinds::resources(&granted.permitted()));
-            let [.., see] = &asked;
+            let kinds = kinds::resources(&granted.permitted());
+            let [.., see] = super::rights(&granted, &kinds);
             let places = |plural: &str| -> Vec<Option<&Namespace>> {
                 let own = see
                     .questions
@@ -861,7 +914,8 @@ mod tests {
             assert_eq!(places("nodes"), [None], "{rights:?}");
             let outside = usize::from(rights != Rights::View);
             assert_eq!(places("persistentvolumes").len(), outside, "{rights:?}");
-            assert!(fitting(asked).iter().all(Option::is_some), "{rights:?}");
+            let asked = fitting(due(&granted, &kinds));
+            assert!(asked.iter().all(Option::is_some), "{rights:?}");
         }
     }
 

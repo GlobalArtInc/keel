@@ -1,11 +1,32 @@
+use std::future::pending;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::ConnectInfo;
+use axum::http::Request;
+use futures::future::join_all;
+use futures::stream;
 use keel_kernel::http::HttpOptions;
 use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Endpoint, EndpointRequest};
-use keel_testkit::{Harness, Who};
+use keel_testkit::{Harness, PRINCIPAL_HEADER, Who};
+use tokio::sync::{Barrier, mpsc};
+use tokio::time::timeout;
+use tower::ServiceExt;
 
 const ECHO: &str = "/api/v1/x/relay/echo";
 const STATUS: &str = "/api/v1/x/relay/status";
+const GATHER: &str = "/api/v1/x/relay/gather";
+const GATHERING: usize = 5;
+const NEIGHBOUR: &str = "203.0.113.9:40001";
+const ANOTHER: &str = "203.0.113.10:40001";
+
+static GATHERED: LazyLock<Barrier> = LazyLock::new(|| Barrier::new(GATHERING));
 
 static RELAY: ModuleDef = ModuleDef {
     id: "relay",
@@ -39,7 +60,11 @@ fn init(r: &mut Registrar) -> Result<()> {
             }
             Ok(json!({ "data": [], "next": 7 }))
         },
-    ));
+    ))
+    .contribute(Endpoint::post("gather", |_: EndpointRequest| async {
+        GATHERED.wait().await;
+        Ok(json!({}))
+    }));
     Ok(())
 }
 
@@ -161,5 +186,82 @@ async fn an_endpoint_sees_the_authenticated_caller_and_its_body_is_capped() {
         .await;
     assert_eq!(forged.status, 401, "{}", forged.body);
     http.stop().await.unwrap();
+    harness.finish().await;
+}
+
+async fn posted(router: Router, path: &str, who: Who, from: &str, body: Body) -> (u16, Value) {
+    let addr: SocketAddr = from.parse().expect("an address");
+    let request = Request::post(path)
+        .header(PRINCIPAL_HEADER, who.login())
+        .extension(ConnectInfo(addr))
+        .body(body)
+        .expect("a request");
+    let response = router.oneshot(request).await.expect("an answer");
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await;
+    let body = serde_json::from_slice(&bytes.expect("a body")).expect("JSON");
+    (status, body)
+}
+
+#[tokio::test]
+async fn an_endpoint_reads_four_guest_bodies_of_an_address_at_once_and_none_of_them_for_long() {
+    let harness = boot().await;
+    let router = harness.router_with(HttpOptions::default());
+    let echoed = |who, from, body| posted(router.clone(), ECHO, who, from, body);
+    let (reading, mut begun) = mpsc::unbounded_channel();
+    let silent = || {
+        let reading = reading.clone();
+        Body::from_stream(stream::once(async move {
+            reading.send(()).expect("the test listens");
+            pending::<io::Result<Vec<u8>>>().await
+        }))
+    };
+    let held = join_all((0..4).map(|_| echoed(Who::Guest, NEIGHBOUR, silent())));
+    let meanwhile = async {
+        for _ in 0..4 {
+            begun.recv().await.expect("a body is being read");
+        }
+        let (status, refused) = echoed(Who::Guest, NEIGHBOUR, Body::from("{}")).await;
+        assert_eq!(status, 503, "{refused}");
+        assert_eq!(refused["error"]["key"], json!("keel.error.unavailable"));
+        let (status, taken) = echoed(Who::Guest, ANOTHER, Body::from("{}")).await;
+        assert_eq!(status, 200, "{taken}");
+        let (status, taken) = echoed(Who::Admin, NEIGHBOUR, Body::from("{}")).await;
+        assert_eq!(status, 200, "{taken}");
+    };
+    tokio::select! {
+        answers = held => panic!("a silent body was answered: {answers:?}"),
+        () = meanwhile => {}
+    }
+    let (status, taken) = echoed(Who::Guest, NEIGHBOUR, Body::from("{}")).await;
+    assert_eq!(status, 200, "{taken}");
+
+    let hurried = harness.router_with(HttpOptions {
+        guest_patience: Duration::from_millis(50),
+        ..HttpOptions::default()
+    });
+    let (status, late) = posted(hurried, ECHO, Who::Guest, NEIGHBOUR, silent()).await;
+    assert_eq!(status, 503, "{late}");
+    assert_eq!(late["error"]["key"], json!("keel.error.timeout"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_endpoint_gives_the_place_of_a_guest_back_before_its_handler_runs() {
+    let harness = boot().await;
+    let router = harness.router_with(HttpOptions::default());
+    let gathered = join_all((0..GATHERING).map(|_| {
+        posted(
+            router.clone(),
+            GATHER,
+            Who::Guest,
+            NEIGHBOUR,
+            Body::from("{}"),
+        )
+    }));
+    let answers = timeout(Duration::from_secs(10), gathered).await;
+    for (status, answer) in answers.expect("every handler runs at the same time") {
+        assert_eq!(status, 200, "{answer}");
+    }
     harness.finish().await;
 }

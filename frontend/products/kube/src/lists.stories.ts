@@ -1,4 +1,4 @@
-import type { PageColumns } from '@globalart/keel/meta';
+import type { Page } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelScreenComponent } from '@globalart/keel/renderer';
 import { okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
@@ -32,7 +32,7 @@ interface ListArgs {
 
 interface ListedOptions {
   params?: Record<string, string>;
-  page?: { heading: string; columns: PageColumns };
+  page?: Partial<Pick<Page<unknown>, 'heading' | 'columns' | 'notice' | 'footer'>>;
 }
 
 const meta: Meta<ListArgs> = {
@@ -79,6 +79,25 @@ export const Events: Story = listed('kube.event.list', EVENTS);
 export const Pods: Story = listed('kube.pod.list', PODS);
 
 export const Deployments: Story = listed('kube.deployment.list', DEPLOYMENTS);
+
+export const DeploymentsUnread: Story = listed('kube.deployment.list', [], {
+  page: {
+    notice: {
+      tone: 'warning',
+      title: 'The cluster could not be read',
+      text: 'The cluster did not answer in time. Try again in a moment',
+      open: {
+        label: 'Open the cluster',
+        screen: 'kube.cluster.overview',
+        params: { cluster: CLUSTER },
+      },
+    },
+  },
+});
+
+export const DeploymentsStale: Story = listed('kube.deployment.list', DEPLOYMENTS, {
+  page: { footer: 'The cluster did not answer in time. The list shows what was read before' },
+});
 
 export const ConfigMaps: Story = listed('kube.config_map.list', CONFIG_MAPS);
 

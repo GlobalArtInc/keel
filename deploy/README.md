@@ -698,7 +698,7 @@ lists there. The kernel starts without the file, and an empty file is the same a
 | `data_dir` | `/var/lib/keel` | `secret.key`, `instance.id` and everything the kernel stores outside the database |
 | `database` | `postgres:///keel?host=/run/postgresql` | connection URL; peer authentication on the unix socket, or a TCP URL with `${KEEL_DB_PASS}` substituted from the environment |
 | `tls` | `{ cert: "", key: "", acme: "" }` | `cert` and `key` name an operator's PEM pair, both or neither; empty means the pair the binary generates under `<data_dir>/tls` at first start; a non-empty `acme` fails the start, since ACME is left to a later milestone |
-| `trusted_proxies` | `[]` | CIDRs of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Host` the kernel believes; a bare address stands for its `/32` or `/128` |
+| `trusted_proxies` | `[]` | CIDRs of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Host` the kernel believes; a bare address stands for its `/32` or `/128`; a reverse proxy in front of the panel has to be listed, or all its visitors share the connections of one address |
 | `log` | `{ level: info, format: json }` | `tracing` level and output format; `json` lines go to the journal under systemd, `text` is for a terminal |
 
 Unknown top-level keys are sections for modules (`ConfigSection`): `update: { channel_url,
@@ -736,8 +736,11 @@ addresses, so a host reached by another address gets a name warning as well. A `
 `ssh -L 1500:127.0.0.1:1500 root@host` and then `https://localhost:1500/`; a `listen` of
 `0.0.0.0:1500` is opened directly at `https://<host name>:1500/`. Behind a reverse proxy,
 `trusted_proxies` in `config.yaml` lists the proxy addresses, and the proxy speaks TLS to the
-listener with the certificate or its own trust. The setup link the installer printed creates
-the first administrator and signs them in; the same login over the API afterwards:
+listener with the certificate or its own trust. The entry is required: a proxy left out of the list
+counts as one client, so everybody behind it shares the places of one address, at most 64 connections
+and 16 bodies of calls without a sign-in at the same time, and the panel turns the rest away. The
+setup link the installer printed creates the first administrator and signs them in; the same login
+over the API afterwards:
 
 ```
 curl -sS --cacert /var/lib/keel/tls/cert.pem -X POST https://127.0.0.1:1500/api/v1/call/auth.login \
