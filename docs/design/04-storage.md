@@ -19,10 +19,8 @@ database, distinguished by their module prefix; there is nothing per product in 
 Database access goes through sea-orm 1.1 (`sqlx-postgres`, `runtime-tokio-rustls`); modules
 contain no raw sqlx. The connection pool belongs to `keel-kernel`. `keel-sdk` knows nothing about
 the pool: a module receives only the transaction of the current call through `call.tx()`. The
-`keel-storage` crate, the library of remote backup targets (S3) the design foresees, has nothing to
-do with the database and is not built: backups, the per-site archives of M5 included, are written
-to local directories without it, and remote targets wait for a later milestone, see
-[09-operations.md](09-operations.md).
+crate `keel-storage` has nothing to do with the database: it is the client of remote storages for
+backups, see [Backup storages](#backup-storages).
 
 A single engine for the whole line means one SQL dialect, one migrator without extensions, and one
 test matrix instead of the whole class of tests that would have to run against two engines. The
@@ -241,6 +239,115 @@ function schema are the same fields that audit, logs and the support bundle mask
 module stores only their SHA-256 hashes, so a backup contains no usable token
 ([05-modules.md](05-modules.md)).
 
+## Encrypted copies
+
+A backup copy that leaves for somebody else's storage is to be sealed on the server first. The
+library `keel-age` does it in the [age v1 format](https://c2sp.org/age), so a copy opens without
+Keel. It turns bytes into bytes in portions of any size, with thin wrappers over `Write` and `Read`,
+and knows neither files nor the network. No backup uses it yet.
+
+- **Recipients.** A copy is sealed to the public half of an identity (the stanza `X25519`), a small
+  secret such as the key file to a passphrase (the stanza `scrypt`, always alone in its header). A
+  file that names other recipients too opens when one of its stanzas is ours. ASCII armor, SSH keys,
+  plugins and the hybrid recipient are not read.
+- **Chunks.** Text is sealed and opened in chunks of 64 KiB. A chunk is handed out only after its tag
+  has been verified, and a file that ends before its last chunk is an error. A sealed copy is 184
+  bytes and 16 for every chunk longer than the text, so its size is known before the first byte.
+- **The price of a passphrase.** One try takes 64 MiB (`log2(N)` is 16). A file that asks for more
+  than 256 MiB (18) is refused before anything is computed. The library runs a try where it is
+  called, so the caller sees to it that tries do not run side by side.
+- **The author.** The format does not say who wrote a file: whoever knows the public half can make
+  one. The description that lies beside a copy is therefore signed with HMAC-SHA-256 under a key
+  derived from the secret half with HKDF-SHA-256 and the label `keel backup description v1`.
+
+The `age` utility opens a copy with the key file and asks for its passphrase:
+
+```
+age -d -i key.age copy.age > copy
+```
+
+On a copy that is cut or damaged it writes the chunks it could verify and exits with an error. What a
+failed run leaves in `copy` is not a copy and is to be thrown away.
+
+## Backup storages
+
+`keel-storage` is a client of S3 and of the storages that speak the same protocol. It is a library
+without a screen, a table or a task; no module uses it yet, and backups still go to local
+directories ([09-operations.md](09-operations.md)). A ready SDK is too large for the size limit of
+the binary, and only a few calls are needed, so the client is our own.
+
+**What it does.** A `Client` works with one `Place`: an address, a bucket, a prefix, a region and
+the way the bucket is named, in the path or in the host name. It writes, reads, measures, lists and
+deletes objects, and it starts, fills, finishes, cancels and lists uploads in parts. Every request
+is signed with Signature Version 4, and the hash of the body is always the real one. Every key is
+taken under the prefix. A key from a list that is outside the prefix or cannot be asked for is left
+out and counted. A list goes on by the token of the storage, and by the last key when the storage
+gives none. `list_all` and `uploads_all` walk every page up to a limit of the caller; more than
+that is an error of its own and never a shortened list. A 404 counts as "no such object" only when
+the storage says so in its own words, or in the answer to `HEAD`, which has no words. `get` tells
+the size the storage announces, and the time allowed for the reading grows with that size, so the
+caller compares `size()` with the size it expects before it reads.
+
+**Storage class.** A client can be given a storage class, for example a colder and cheaper one. The
+signed header `x-amz-storage-class` goes with the write of an object, also the one of the check,
+and with the start of an upload in parts, and with nothing else. When the storage does not know the
+class, or the class does not let an object be read back, the error is `Class`.
+
+**Sending a file.** `send` takes a source of a known length. Below 16 MiB it is one request; from
+there on it goes in parts of 16 MiB, or larger ones when there would be more than 9000 parts. Two
+parts travel at a time, and no more than two are in memory. The caller gets the source back before
+the object is finished and says in `confirm` whether it is right, for example whether the hash of
+the archive fits. A source of another length, a refusal, a stop and a dropped call cancel the
+upload. When the cancelling fails too, the first failure is told together with the id of the upload
+that stays. After the end the size of the object is compared; the ETag is not, because it means
+something else at every storage.
+
+**Unfinished uploads.** `begun` gives the caller the id of an upload before the first part goes
+out, so the id can be written down and the upload cancelled after a crash; when it answers `false`,
+nothing is sent and the upload is cancelled. It is not called for an object that goes in one
+request. The written id is the main way to clean up. `uploads` is the spare one, for an id that
+never arrived because the answer to the start was lost: some storages list unfinished uploads only
+when they are asked for the full name of the object, not for a prefix.
+
+**A stop and an unknown end.** A stop takes effect at once until `confirm` has answered. After that
+the write is brought to its end, but for no longer than 10 seconds after the stop is noticed. When
+the answer to the end of an upload is lost, the client looks at the object: with the right size,
+and no object of that size there before, the sending has succeeded. In every other failure `stored`
+says whether an object of ours may be under the key: it is true when the write went out and its
+outcome is unknown, or when the size is wrong. The caller then deletes the object or writes over
+it. It is false when the storage clearly refused or nothing was written.
+
+**Repeats.** A lost connection, a 5xx answer other than 501, 505 and 507, `SlowDown` and
+`RequestTimeout` are repeated up to five times after 1, 4, 15, 60 and 120 seconds. Any other
+refusal ends the call at once. Every request has a time limit that grows with its size.
+
+**Addresses.** The address is `https` and holds no login, query or fragment. Link-local addresses,
+the metadata services of clouds, multicast, the zero network and broadcast are refused. A private
+network and the server itself are allowed, because a storage often stands there. `http` is allowed
+only when every address of the name is private or the server itself. Each new connection looks the
+name up again and goes only to addresses that passed these rules (`keel_types::net`). Redirects are
+not followed, and a proxy from the environment is not used. A certificate is always checked; an own
+CA can be added to the ones the server trusts.
+
+**Region.** The client starts with `us-east-1`. When the storage names another region in a header,
+in `<Region>` or in `<Endpoint>`, the request is repeated once with it, at the same address: the
+address from the answer is never used.
+
+**The check.** `check` walks the steps address, TLS, list, write, read, parts and delete, and tells
+which one failed. It returns the region and the way of naming the bucket that worked, so the caller
+can keep them. All steps together have 60 seconds; when they are over, the check ends at the step
+it has reached with `Slow`. The addresses of a name share the time for the first connection, so a
+silent one does not hide the next. The object it writes, `<prefix>/check/<id>`, is removed also
+when a step fails, the time is over or the caller leaves, and the removal has 15 seconds of its
+own. When that is not possible, the answer says so. A deletion the storage has accepted counts,
+also when the key is not allowed to look afterwards.
+
+**Errors.** Every known refusal has a name of its own: the access key, the secret key, the bucket,
+the region, the clock, the right, the room, the storage class. Any other is a status and a code of
+letters and digits. The text of the storage, the secret key and the signature are in no error and
+in no debug output. The body of an answer is read up to 1 MiB, and a page of a list holds 200 keys
+so that the longest keys fit.
+
 ## Kernel tables
 
 The kernel owns exactly eight tables. Everything else belongs to a module and carries the module's
@@ -329,7 +436,9 @@ instance-level value consulted once at boot, like the instance id.
 
 `components` holds the components a person turned off, `{ "<id>": { "at": "<RFC 3339>", "by":
 "<login>", "mode": "stopped" | "hidden", "stopped": ["<service>"] } }`, and nothing about the ones
-that are off only because they need one of those ([05-modules.md](05-modules.md)). `stopped` names
+that are off only because they need one of those ([05-modules.md](05-modules.md)). A program that is
+turned off alone has a record of its own under `<component id>:<program id>`, always `stopped`; an
+earlier version ignores and keeps it. `stopped` names
 the services that were told to stop with it, its own and those of the components that need it, and
 is left out when there are none. A record without `mode`, as 0.8.0-rc.2 wrote it, is `hidden`, and
 that version reads a newer record and ignores both fields. Turning on or off is one

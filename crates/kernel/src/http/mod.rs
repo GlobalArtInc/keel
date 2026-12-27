@@ -14,6 +14,7 @@ mod lines;
 mod live;
 mod opening;
 mod pipe;
+mod plain;
 mod proxy;
 mod raw;
 mod reply;
@@ -55,6 +56,7 @@ use gate::Gate;
 use live::Live;
 use opening::Prefaced;
 use pipe::Pipes;
+use plain::Greeted;
 use seats::Seats;
 
 pub use assets::Frontend;
@@ -84,6 +86,7 @@ const GUEST_DELIVERIES: usize = 16;
 const GUEST_DELIVERIES_PER_ADDRESS: usize = 4;
 const CONNECTION_WINDOW: u32 = 4 * 1024 * 1024;
 const CONNECTION_STREAMS: u32 = 100;
+const CONNECTION_HANDSHAKE: Duration = Duration::from_secs(10);
 const CONNECTION_IDLE: Duration = Duration::from_secs(150);
 const CONNECTION_PING: Duration = Duration::from_secs(60);
 const CONNECTION_PONG: Duration = Duration::from_secs(120);
@@ -335,9 +338,15 @@ impl Http {
         let handle = axum_server::Handle::new();
         let config = RustlsConfig::from_config(config);
         let gate = Gate::new(&self.state.options.trusted_proxies);
-        let server = secured(listener, config, gate, CONNECTION_IDLE)
-            .map_err(HttpError::Serve)?
-            .handle(handle.clone());
+        let server = secured(
+            listener,
+            config,
+            gate,
+            CONNECTION_HANDSHAKE,
+            CONNECTION_IDLE,
+        )
+        .map_err(HttpError::Serve)?
+        .handle(handle.clone());
         let service = self
             .router()
             .into_make_service_with_connect_info::<SocketAddr>();
@@ -397,10 +406,13 @@ fn secured(
     listener: std::net::TcpListener,
     config: RustlsConfig,
     gate: Gate,
+    handshake: Duration,
     idle: Duration,
 ) -> io::Result<Server<SocketAddr, Prefaced>> {
-    let mut server = axum_server::from_tcp_rustls(listener, config)?
-        .map(|acceptor| Prefaced(acceptor.acceptor(gate)));
+    let mut server = axum_server::from_tcp_rustls(listener, config)?.map(|acceptor| Prefaced {
+        acceptor: acceptor.acceptor(Greeted(gate)),
+        patience: handshake,
+    });
     let builder = server.http_builder();
     builder
         .http1()

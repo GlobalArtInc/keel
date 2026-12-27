@@ -57,7 +57,8 @@ pub use call::{AfterContext, Call};
 pub use clock::Clock;
 pub use component::{
     ComponentDef, ComponentFacts, ComponentPrograms, ComponentServices, ProgramNow, ProgramOpen,
-    ProgramRemoval, ProgramState, ProgramTarget, ServiceNow, ServiceOutcome, ServiceTarget,
+    ProgramRemoval, ProgramState, ProgramSwitch, ProgramTarget, ServiceNow, ServiceOutcome,
+    ServiceTarget,
 };
 pub use config::ConfigSection;
 pub use context::Context;
@@ -68,8 +69,8 @@ pub use error::{KeelError, Result};
 pub use function::{FunctionBuilder, FunctionDef, function};
 pub use guard::Guard;
 pub use host::{
-    AgentAccess, AgentCaller, AgentCommand, AgentConsole, AgentContact, AgentJobs, AgentOp,
-    AgentOpError, AgentScope, AgentStream, ConfigTemplate,
+    AgentAccess, AgentCaller, AgentCommand, AgentConsole, AgentContact, AgentHome, AgentJobs,
+    AgentOp, AgentOpError, AgentScope, AgentStream, ConfigTemplate,
 };
 pub use instance::InstanceInfoSource;
 pub use keel_types::{

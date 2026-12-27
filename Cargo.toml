@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "products/*", "products/*/crates/*", "bin/*"]
 
 [workspace.package]
-version = "0.8.0-rc.38"
+version = "0.8.0-rc.40"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -11,12 +11,16 @@ repository = "https://github.com/GlobalArtInc/keel"
 
 [workspace.dependencies]
 keel = { path = "crates/keel" }
+keel-age = { path = "crates/age" }
 keel-client = { path = "crates/client" }
 keel-containers = { path = "products/containers" }
 keel-containers-agent = { path = "products/containers/crates/containers-agent" }
 keel-containers-compose = { path = "products/containers/crates/containers-compose" }
 keel-containers-core = { path = "products/containers/crates/containers-core" }
 keel-containers-engine = { path = "products/containers/crates/containers-engine" }
+keel-containers-publish = { path = "products/containers/crates/containers-publish" }
+keel-containers-publish-local = { path = "products/containers/crates/containers-publish-local" }
+keel-containers-publish-off = { path = "products/containers/crates/containers-publish-off" }
 keel-containers-rules = { path = "products/containers/crates/containers-rules" }
 keel-containers-servers = { path = "products/containers/crates/containers-servers" }
 keel-containers-stacks = { path = "products/containers/crates/containers-stacks" }
@@ -51,6 +55,7 @@ keel-panel = { path = "products/panel" }
 keel-registry = { path = "crates/registry" }
 keel-release = { path = "crates/release" }
 keel-sdk = { path = "crates/sdk" }
+keel-storage = { path = "crates/storage" }
 keel-system = { path = "crates/system", default-features = false }
 keel-testkit = { path = "crates/testkit" }
 keel-types = { path = "crates/types" }
@@ -69,6 +74,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
+curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
 ed25519-dalek = "3"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 futures = "0.3"
@@ -101,6 +107,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-platform-verifier = "0.7"
 saphyr-parser = "0.4.1"
 schemars = { version = "1", features = ["chrono04"] }
+scrypt = { version = "0.12", default-features = false }
 sea-orm = { version = "1.1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "postgres-array", "with-chrono", "with-json"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
@@ -144,6 +151,9 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+[profile.release.package.keel-age]
+opt-level = "s"
+
 [profile.release.package.keel-containers]
 opt-level = "s"
 
@@ -157,6 +167,15 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-containers-engine]
+opt-level = "s"
+
+[profile.release.package.keel-containers-publish]
+opt-level = "s"
+
+[profile.release.package.keel-containers-publish-local]
+opt-level = "s"
+
+[profile.release.package.keel-containers-publish-off]
 opt-level = "s"
 
 [profile.release.package.keel-containers-rules]
@@ -241,6 +260,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-registry]
+opt-level = "s"
+
+[profile.release.package.keel-storage]
 opt-level = "s"
 
 [profile.release.package.keel-system]

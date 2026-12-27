@@ -5,7 +5,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use super::{Call, Statement, exec};
+use super::{Call, Statement, exec_held};
 use crate::policy::Policy;
 use crate::protocol::{ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
 
@@ -51,7 +51,7 @@ impl Live {
             jobs: &crate::ops::jobs::Table::default(),
         };
         let statement: Statement = serde_json::from_value(args).unwrap();
-        exec(&call, statement)
+        exec_held(&call, statement)
     }
 
     fn client(&self, login: &[&str], sql: &str) -> Result<String, String> {

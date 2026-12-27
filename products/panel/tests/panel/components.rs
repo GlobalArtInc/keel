@@ -4,14 +4,18 @@ use std::fs;
 use keel::prelude::*;
 use keel::sdk::runtime::CallBuilder;
 use keel::sdk::{ServiceKindDef, serde_json};
-use keel::types::Via;
+use keel::types::{ErrorCode, Via};
 use keel_kernel::http::Projection;
 use keel_system::cron::api::CronJob;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::bridge::with_dns;
+use crate::db_drops::gone_from;
+use crate::db_network::{refused, state_of};
+use crate::stops::{preview, switch};
 use crate::support::{
-    Site, composed_ftp, create, data, eventually, panel, rows, run_job, state_becomes,
+    Site, composed_data, composed_ftp, create, data, eventually, panel, rows, run_job,
+    state_becomes,
 };
 
 const OFF: &str = "keel.component.off";
@@ -24,6 +28,9 @@ const ORDERED: &str =
     "SELECT count(*)::text FROM task_job WHERE function = 'hosting.certificate.issue'";
 const SITE_CREATE: &str = "hosting.site.create";
 const SOFTWARE: &str = "hosting.service.software";
+const MARIADB: &str = "hosting.database:mariadb";
+const DATABASE_CREATE: &str = "hosting.database.create";
+const DATABASE_USER_CREATE: &str = "hosting.database.user.create";
 const PROVISION: &str = "hosting.user.provision";
 const PASSWORD: &str = "kV7r-p2Qx-9mTz-LwE4";
 const LIMITS: &str = "SELECT account_id || ' ' || key || ' ' || value::text FROM keel_limit WHERE key LIKE 'hosting.%.max' OR key = 'dns.zones' ORDER BY 1";
@@ -55,7 +62,7 @@ async fn switched(site: &Site) -> Harness {
     with_dns(site).boot().await
 }
 
-async fn turn_off(harness: &Harness, ids: &[&str]) {
+pub(crate) async fn turn_off(harness: &Harness, ids: &[&str]) {
     data(&harness.call(Who::Admin, OFF, json!({ "ids": ids })).await);
     let components = harness.registry().components();
     eventually("the components are off", async || {
@@ -920,5 +927,128 @@ async fn a_service_of_a_component_that_is_off_shows_only_when_installed_and_rais
     assert_eq!(fields(&card["state"]["body"]["data"]), left);
     run_job(&harness, "notify.problems.poll").await;
     assert_eq!(rows(&harness, OPEN_DOWN).await, ["named"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn mariadb_turns_off_alone_without_databases_of_the_panel_and_leaves_the_other_servers() {
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    active_user(&harness, "alice").await;
+    rows(&harness, REMOTE).await;
+    let held = async |databases: u64, logins: u64| {
+        for function in ["keel.component.preview", OFF] {
+            let ids = json!({ "ids": [MARIADB] });
+            let reply = harness.call(Who::Admin, function, ids).await;
+            let error = reply
+                .error()
+                .expect("MariaDB still holds rows of the panel");
+            assert_eq!(error.key, "hosting.database.engine.mariadb.in_use");
+            assert_eq!(error.params["databases"], json!(databases));
+            assert_eq!(error.params["logins"], json!(logins));
+        }
+    };
+    let delete = async |function: &str, id: &str| {
+        data(
+            &harness
+                .call(Who::A1, function, json!({ "ids": [id] }))
+                .await,
+        );
+    };
+    let base = json!({ "name": "hp_alice_wp" });
+    let id = made(&harness, DATABASE_CREATE, base.clone()).await;
+    state_of(&harness, "hosting_database", &id, "active").await;
+    held(1, 0).await;
+    delete("hosting.database.delete", &id).await;
+    gone_from(&harness, "hosting_database", &id).await;
+    let login = json!({ "name": "hp_alice_app", "password": PASSWORD });
+    let id = made(&harness, DATABASE_USER_CREATE, login.clone()).await;
+    state_of(&harness, "hosting_database_user", &id, "active").await;
+    held(0, 1).await;
+    delete("hosting.database.user.delete", &id).await;
+    gone_from(&harness, "hosting_database_user", &id).await;
+
+    let marked = "UPDATE hosting_database_server SET unassigned_count = 2, state = 'error' WHERE id = 'local' RETURNING id";
+    rows(&harness, marked).await;
+    let told = preview(&harness, MARIADB).await;
+    assert_eq!(told["title"], "Turn off MariaDB");
+    assert_eq!(
+        told["banner"],
+        "mariadb stops now and stays stopped after a restart of the server. The data and settings of MariaDB are kept. Databases on other servers and the database of the panel keep working."
+    );
+    assert_eq!(
+        told["items"],
+        json!([
+            "New databases and database users cannot be created on this server",
+            "MariaDB leaves the list of database servers until it is turned on",
+            "Databases on this server that are not in the panel stop too",
+        ])
+    );
+    let servers = async |function: &str, field: &str| {
+        let reply = harness.call(Who::Admin, function, json!({})).await;
+        listed(&data(&reply)["data"], field)
+    };
+    let named = async |id: &str| {
+        let search = json!({ "search": id });
+        let function = "hosting.database.server.options";
+        let reply = harness.call(Who::A1, function, search).await;
+        listed(&data(&reply)["data"], "value")
+    };
+    let proposed = async || {
+        let function = "hosting.database.defaults";
+        let reply = harness.call(Who::A1, function, json!({})).await;
+        data(&reply)["server"].clone()
+    };
+    assert_eq!(proposed().await, "local");
+    assert_eq!(named("local").await, ["local"]);
+    assert_eq!(switch(&harness, "off", MARIADB).await, json!(["mariadb"]));
+    assert_eq!(proposed().await, "remote");
+    assert!(named("local").await.is_empty());
+    let mut commands = site.calls();
+    commands.retain(|call| call.contains("--now"));
+    assert_eq!(commands, ["systemctl disable --now mariadb"]);
+    for (function, field) in [
+        ("hosting.database.server.list", "id"),
+        ("hosting.database.server.options", "value"),
+    ] {
+        assert_eq!(servers(function, field).await, ["remote"], "{function}");
+    }
+    let facts = ComponentFacts::new()
+        .package("MariaDB", "11.8.3".to_owned())
+        .holds("hosting.database.component.servers", 1)
+        .holds("hosting.database.component.databases", 0)
+        .affects("hosting.database.component.here", 0)
+        .affects("hosting.database.component.outside", 0)
+        .affects("hosting.database.component.copies", 0)
+        .affects("hosting.database.component.dumps", 0);
+    assert_eq!(gathered(&harness, "hosting.database").await, facts);
+    let counted = harness
+        .call(Who::Admin, "hosting.database.unassigned.count", json!({}))
+        .await;
+    assert_eq!(data(&counted)["count"], Value::Null);
+    run_job(&harness, "notify.problems.poll").await;
+    let down = "SELECT subject FROM notify_problem WHERE key = 'hosting.database.server.down'";
+    assert!(rows(&harness, down).await.is_empty());
+    for (function, params) in [(DATABASE_CREATE, &base), (DATABASE_USER_CREATE, &login)] {
+        let reply = harness.call(Who::A1, function, params.clone()).await;
+        assert_eq!(
+            refused(&reply),
+            (
+                ErrorCode::Validation,
+                "hosting.database.error.engine_off".to_owned(),
+                Some("server".to_owned())
+            )
+        );
+    }
+
+    let unreached =
+        "UPDATE hosting_database_server SET state = 'error' WHERE id = 'remote' RETURNING id";
+    rows(&harness, unreached).await;
+    assert_eq!(proposed().await, Value::Null);
+
+    assert_eq!(switch(&harness, "on", MARIADB).await, json!(["mariadb"]));
+    let on = servers("hosting.database.server.options", "value").await;
+    assert_eq!(on, ["local", "remote"]);
+    made(&harness, DATABASE_CREATE, base).await;
     harness.finish().await;
 }

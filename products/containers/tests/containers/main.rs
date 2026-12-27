@@ -2,6 +2,7 @@ mod create;
 mod page;
 mod panel;
 mod poll;
+mod publications;
 mod registries;
 mod stack_steps;
 mod stacks;
@@ -28,7 +29,7 @@ const OPTIONS: &str = "containers.server.options";
 const NETWORK_OPTIONS: &str = "containers.network.options";
 const OFF: &str = "keel.component.off";
 const ALL_OF_THEM: usize = 100;
-const TABLES: [&str; 10] = [
+const TABLES: [&str; 12] = [
     "containers_server",
     "containers_container",
     "containers_operation",
@@ -36,6 +37,8 @@ const TABLES: [&str; 10] = [
     "containers_volume",
     "containers_network",
     "containers_registry",
+    "containers_publication",
+    "containers_publication_port",
     "containers_stack",
     "containers_stack_variable",
     "containers_stack_file",

@@ -1,4 +1,6 @@
 use std::fs::{self, Permissions};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -8,7 +10,7 @@ use keel_containers_agent::{
 };
 use keel_containers_rules::names::{AdoptedName, Folder, Name};
 use keel_containers_rules::policy::Policy;
-use keel_containers_rules::ports::{Port, Published, TABLE};
+use keel_containers_rules::ports::{Port, Protocol, Published, TABLE, Taken};
 use serde_json::{Value, json};
 
 const STRANGER: u32 = 1000;
@@ -111,13 +113,76 @@ fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
     let machine = Machine::new(policy.clone(), "/");
     assert!(!machine.has_guards().unwrap());
     machine
-        .guard_ports(&[port("10.20.0.5", "tcp"), port("10.20.0.5", "udp")])
+        .guard_ports(&[port("10.20.0.5", "tcp"), port("10.20.0.5", "udp")], &[])
         .unwrap();
     assert!(machine.has_guards().unwrap());
-    machine.guard_ports(&[port("10.20.0.5", "udp")]).unwrap();
+    machine
+        .guard_ports(&[port("10.20.0.5", "udp")], &[])
+        .unwrap();
     let kept = nft(&["list", "table", "inet", TABLE]).whole().unwrap().out;
     assert_eq!(kept.matches("udp dport 18080").count(), 2, "{kept}");
-    assert!(!kept.contains("tcp dport"), "{kept}");
+    assert!(!kept.contains("tcp dport 18080"), "{kept}");
     assert!(kept.contains("127.0.0.0/8"), "{kept}");
+
+    let here = Ipv4Addr::LOCALHOST;
+    let listener = TcpListener::bind((here, 0)).unwrap();
+    let place = listener.local_addr().unwrap();
+    let closed = [IpAddr::V4(here), IpAddr::V6(Ipv6Addr::LOCALHOST)].map(|address| {
+        [Protocol::Tcp, Protocol::Udp].map(|protocol| Taken {
+            address,
+            port: place.port(),
+            protocol,
+        })
+    });
+    let ear = UdpSocket::bind(place).unwrap();
+    ear.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mouth = UdpSocket::bind((here, 0)).unwrap();
+    let mut live = TcpStream::connect(place).unwrap();
+    let (mut accepted, _) = listener.accept().unwrap();
+    machine.guard_ports(&[], closed.as_flattened()).unwrap();
+    let kept = nft(&["list", "table", "inet", TABLE]).whole().unwrap().out;
+    assert_eq!(kept.matches("reject").count(), 2, "{kept}");
+    let refused = TcpStream::connect(place).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+    mouth.send_to(b"heard", place).unwrap();
+    assert_eq!(ear.recv(&mut [0; 8]).unwrap(), 5);
+    live.write_all(b"the live one goes on").unwrap();
+    drop(live);
+    let mut said = String::new();
+    accepted.read_to_string(&mut said).unwrap();
+    assert_eq!(said, "the live one goes on");
+
+    for _ in 0..2 {
+        machine.close_ports(&[], closed.as_flattened()).unwrap();
+        drop(TcpStream::connect(place).unwrap());
+    }
+    machine.close_ports(closed.as_flattened(), &[]).unwrap();
+    let elsewhere = Taken {
+        port: 1024,
+        ..closed[0][0]
+    };
+    machine.close_ports(&[], &[elsewhere]).unwrap();
+    let kept = nft(&["list", "table", "inet", TABLE]).whole().unwrap().out;
+    assert_eq!(kept.matches("reject").count(), 2, "{kept}");
+    let refused = TcpStream::connect(place).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+
+    for gone in [
+        ["flush", "chain", "inet", TABLE, "closed"],
+        ["delete", "chain", "inet", TABLE, "closed"],
+        ["delete", "set", "inet", TABLE, "closed_ip"],
+        ["delete", "set", "inet", TABLE, "closed_ip6"],
+    ] {
+        assert!(nft(&gone).is_success(), "{gone:?}");
+    }
+    drop(TcpStream::connect(place).unwrap());
+    machine.close_ports(closed.as_flattened(), &[]).unwrap();
+    let refused = TcpStream::connect(place).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+    machine.close_ports(&[], closed.as_flattened()).unwrap();
+    drop(TcpStream::connect(place).unwrap());
+
+    machine.guard_ports(&[], &[]).unwrap();
+    drop(TcpStream::connect(place).unwrap());
     assert!(nft(&["delete", "table", "inet", TABLE]).is_success());
 }

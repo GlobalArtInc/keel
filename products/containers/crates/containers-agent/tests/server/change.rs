@@ -29,7 +29,7 @@ fn with_files() -> Value {
     spec
 }
 
-fn standing(server: &Server) -> ContainerId {
+pub(super) fn standing(server: &Server) -> ContainerId {
     let files = json!([
         { "name": "app.conf", "content": "first of them" },
         { "name": "key.pem", "content": KEY, "secret": true },
@@ -62,7 +62,7 @@ fn shape(room: &Room, id: &str) -> Shape {
     }
 }
 
-fn port(number: u16) -> Value {
+pub(super) fn port(number: u16) -> Value {
     json!({ "server_port": number, "container_port": number - 18_000, "protocol": "tcp" })
 }
 
@@ -70,7 +70,7 @@ fn file(content: &str) -> Value {
     json!({ "name": "app.conf", "target": "/etc/app.conf", "content": content })
 }
 
-fn change(
+pub(super) fn change(
     server: &Server,
     number: usize,
     id: &ContainerId,

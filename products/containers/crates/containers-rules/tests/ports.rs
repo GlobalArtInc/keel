@@ -3,7 +3,7 @@ mod support;
 use keel_containers_rules::images::{label_is_open, refusal, without_tls};
 use keel_containers_rules::names::ImageRef;
 use keel_containers_rules::policy::Policy;
-use keel_containers_rules::ports::{Port, Protocol, Published, Taken, table, taken};
+use keel_containers_rules::ports::{Port, Protocol, Published, Taken, closing, table, taken};
 use serde_json::{Value, json};
 use support::{keys, policy, spec, with};
 
@@ -193,7 +193,7 @@ fn the_table_closes_the_site_address_on_both_ways_in() {
         ..published[0]
     });
     published.push(published[0]);
-    insta::assert_snapshot!("table_remote", table(&published, &remote));
+    insta::assert_snapshot!("table_remote", table(&published, &[], &remote));
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn the_table_of_a_local_server_closes_only_the_loopback() {
     let local = policy(json!({}));
     let published =
         [on(None, 8080), on(Some("203.0.113.7"), 8443)].map(|port| port.published(&local));
-    insta::assert_snapshot!("table_local", table(&published, &local));
+    insta::assert_snapshot!("table_local", table(&published, &[], &local));
 }
 
 #[test]
@@ -209,11 +209,64 @@ fn a_port_published_before_the_policy_changed_stays_closed() {
     let before = [on(None, 8080).published(&remote())];
     let moved = policy(json!({ "site_address": "10.20.0.6", "panel_addresses": ["10.20.0.1"] }));
     let rule = "ip daddr 10.20.0.5 tcp dport 8080 ip saddr != { 10.20.0.1 } drop";
-    assert_eq!(table(&before, &moved).matches(rule).count(), 2);
+    assert_eq!(table(&before, &[], &moved).matches(rule).count(), 2);
     let nobody = policy(json!({ "site_address": "fd00::5" }));
-    assert!(table(&before, &nobody).contains("ip daddr 10.20.0.5 tcp dport 8080 drop"));
+    assert!(table(&before, &[], &nobody).contains("ip daddr 10.20.0.5 tcp dport 8080 drop"));
     let sixth = [on(None, 8080).published(&nobody)];
-    assert!(table(&sixth, &nobody).contains("ip6 daddr fd00::5 tcp dport 8080 drop"));
+    assert!(table(&sixth, &[], &nobody).contains("ip6 daddr fd00::5 tcp dport 8080 drop"));
+}
+
+#[test]
+fn a_port_nobody_answers_on_is_refused_only_on_the_loopback() {
+    let at = |address: &str, port, protocol| Taken {
+        address: address.parse().unwrap(),
+        port,
+        protocol,
+    };
+    let (tcp, udp) = (Protocol::Tcp, Protocol::Udp);
+    let closed = [
+        at("127.0.0.1", 18081, tcp),
+        at("127.0.0.1", 18080, tcp),
+        at("127.0.0.1", 18080, tcp),
+        at("127.0.0.1", 18053, udp),
+        at("::1", 18080, tcp),
+        at("127.0.0.2", 18082, tcp),
+        at("203.0.113.7", 18083, tcp),
+        at("0.0.0.0", 18084, tcp),
+        at("127.0.0.1", 443, tcp),
+        at("127.0.0.1", 5432, tcp),
+    ];
+    let elements = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.contains(" element "));
+        lines.map(str::to_owned).collect()
+    };
+    assert_eq!(
+        elements(&table(&[], &closed, &policy(json!({})))),
+        [
+            "add element inet keel_containers closed_ip { 18080, 18081 }",
+            "add element inet keel_containers closed_ip6 { 18080 }",
+        ]
+    );
+
+    let lifted = [
+        at("127.0.0.1", 18080, tcp),
+        at("127.0.0.1", 18085, tcp),
+        at("0.0.0.0", 18086, tcp),
+        at("::", 18087, tcp),
+        at("127.0.0.1", 18088, udp),
+        at("192.0.2.10", 18089, tcp),
+    ];
+    let text = closing(&closed, &lifted);
+    assert_eq!(
+        elements(&text),
+        [
+            "add element inet keel_containers closed_ip { 18080, 18081, 18085, 18086, 18087 }",
+            "delete element inet keel_containers closed_ip { 18085, 18086, 18087 }",
+            "add element inet keel_containers closed_ip6 { 18080, 18087 }",
+            "delete element inet keel_containers closed_ip6 { 18087 }",
+        ]
+    );
+    assert!(!text.contains("flush table") && !text.contains("flush set"));
 }
 
 #[test]

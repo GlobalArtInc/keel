@@ -18,6 +18,7 @@ use crate::actions::{
     ERROR_NETWORK_ID, ERROR_NETWORK_NAME, ERROR_REFERENCE, ERROR_SERVER, ERROR_VOLUME_NAME, MANAGE,
     NAME_MAX, REFERENCE_MAX, local, whole,
 };
+use crate::api::Publications;
 use crate::busy::{Busy, IN_PROGRESS, of_network, of_new, of_volume};
 use crate::entity::{container, network, operation as orders, volume};
 use crate::network::OPTIONS as NETWORKS;
@@ -39,6 +40,7 @@ const NAME_TAKEN: &str = "containers.refusal.name_taken";
 const PORT_CLOSED: &str = "containers.refusal.port_closed";
 const TARGET_TWICE: &str = "containers.refusal.target_twice";
 const SECRETS: &str = "secrets";
+const SERVER_PORT: &str = "serverPort";
 const NUMBER_MAX: usize = 256;
 const PATH_MAX: usize = 1024;
 const VARIABLE_MAX: usize = 128;
@@ -173,11 +175,11 @@ pub(crate) fn create() -> FunctionDef {
         .ui(Form::new("containers.container.create.title")
             .submit("containers.container.create.submit")
             .page("container", ["image", "name"])
-            .page("access", ["network", "port", "serverPort"])
+            .page("access", ["network", "port", SERVER_PORT])
             .page("settings", ["variables", "secrets"])
             .page("files", ["volumes"])
             .page("limits", ["memory", "cpu", "restart"])
-            .field("serverPort")
+            .field(SERVER_PORT)
             .show_if("port"))
         .audit_result()
         .handler(|call: Call<NewContainer>| async move {
@@ -194,6 +196,13 @@ pub(crate) fn create() -> FunctionDef {
                 return Err(KeelError::conflict(ERROR_TAKEN)
                     .field("name")
                     .param("name", spec.name.as_str()));
+            }
+            let publications = call.require::<dyn Publications>()?;
+            for port in &spec.ports {
+                let port = port.server_port.get();
+                publications
+                    .may_take(tx, &server.id, spec.name.as_str(), port, SERVER_PORT)
+                    .await?;
             }
             let volumes = missing(tx, &server.id, &busy, &spec.volumes).await?;
             let chosen = call.params().network.as_deref();
@@ -402,7 +411,7 @@ fn ports(asked: &NewContainer) -> Result<Vec<Port>> {
     };
     let server = asked.server_port.unwrap_or_else(|| usual_port(inside));
     if is_closed(server) {
-        return Err(KeelError::validation(PORT_CLOSED).field("serverPort"));
+        return Err(KeelError::validation(PORT_CLOSED).field(SERVER_PORT));
     }
     Ok(vec![Port {
         address: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),

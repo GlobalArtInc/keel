@@ -9,12 +9,16 @@ use serde_json::{Value, json};
 
 use self::address::LOCALHOST;
 use self::journal::{Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, USER, account};
+use super::locks::{Claim, Held, Locks};
+use super::turns::Object;
 use super::{Call, Dest, seal};
+use crate::policy::Policy;
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
 
 mod address;
 mod journal;
+pub(crate) mod server;
 
 const CLIENT: &str = "mariadb";
 const DUMP: &str = "mariadb-dump";
@@ -108,6 +112,34 @@ pub(super) enum Statement {
     Import { database: String, source: Dest },
 }
 
+impl Statement {
+    fn object(&self, scope: &Scope<'_>) -> Result<Option<Object>, Failure> {
+        let database = match self {
+            Self::DatabaseCreate { database } | Self::DatabaseDrop { database } => {
+                let database = scope.name(database)?;
+                client(scope.call)?;
+                database
+            }
+            Self::Dump { database, dest } => {
+                let database = scope.name(database)?;
+                dumps_root(dest)?;
+                entry(scope.call, DUMP)?;
+                scope.call.resolve(dest)?;
+                database
+            }
+            Self::Import { database, source } => {
+                let database = scope.name(database)?;
+                dumps_root(source)?;
+                client(scope.call)?;
+                scope.call.resolve(source)?;
+                database
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(Object::MariadbDatabase(database.to_owned())))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Privileges {
     read: bool,
@@ -142,8 +174,26 @@ pub(super) fn copies(args: &Value) -> bool {
     )
 }
 
-pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
+pub(super) fn claim(
+    call: &Call<'_>,
+    locks: &Locks,
+    statement: &Statement,
+) -> Result<Claim, Failure> {
     let scope = Scope::of(call)?;
+    Ok(match (statement, statement.object(&scope)?) {
+        (_, None) => locks.host(),
+        (Statement::Dump { .. } | Statement::Import { .. }, Some(object)) => locks.copy(object),
+        (_, Some(object)) => locks.host_and(object),
+    })
+}
+
+pub(super) fn exec(
+    call: &Call<'_>,
+    held: &mut Held,
+    statement: Statement,
+) -> Result<Value, Failure> {
+    let scope = Scope::of(call)?;
+    statement.object(&scope)?;
     match statement {
         Statement::DatabaseCreate { database } => scope.create_database(&database),
         Statement::DatabaseDrop { database } => scope.drop_database(&database),
@@ -179,12 +229,12 @@ pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failu
         ),
         Statement::Dump { database, dest } => {
             let database = scope.reachable(&database)?;
+            held.release_host();
             dump(call, database, &dest)
         }
         Statement::Import { database, source } => {
-            let database = scope.name(&database)?;
-            dumps_root(&source)?;
-            scope.reachable(database)?;
+            let database = scope.reachable(&database)?;
+            held.release_host();
             import(call, database, &source)
         }
     }
@@ -669,13 +719,13 @@ fn unhex(value: &str) -> Result<String, Failure> {
     String::from_utf8(bytes).map_err(|_| unreadable())
 }
 
-fn dumps_root(source: &Dest) -> Result<(), Failure> {
-    if source.root == DUMPS_ROOT {
+fn dumps_root(dump: &Dest) -> Result<(), Failure> {
+    if dump.root == DUMPS_ROOT {
         Ok(())
     } else {
         Err(Failure::policy(format!(
-            "an import reads a dump of the root {DUMPS_ROOT}, not of {}",
-            source.root
+            "a dump of a database lies in the root {DUMPS_ROOT}, not in {}",
+            dump.root
         )))
     }
 }
@@ -735,8 +785,11 @@ fn pinned(base: &[String], flags: &[&str]) -> Vec<String> {
 }
 
 fn entry<'a>(call: &'a Call<'_>, name: &str) -> Result<(&'a Path, &'a [String]), Failure> {
-    let argv = call
-        .policy
+    command(call.policy, name)
+}
+
+fn command<'p>(policy: &'p Policy, name: &str) -> Result<(&'p Path, &'p [String]), Failure> {
+    let argv = policy
         .exec(name)
         .ok_or_else(|| Failure::policy(format!("{name} is not an entry of exec_allow")))?;
     let (program, rest) = argv
@@ -878,6 +931,13 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
 }
 
 #[cfg(test)]
+fn exec_held(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
+    let claim = claim(call, &Locks::default(), &statement)?;
+    let mut held = super::locks::held(&claim, call.policy.timeout(CLIENT))?;
+    exec(call, &mut held, statement)
+}
+
+#[cfg(test)]
 mod fuzz;
 
 #[cfg(test)]
@@ -891,6 +951,10 @@ mod tests {
     use crate::policy::Policy;
     use crate::protocol::ERROR_ARGS;
     use crate::stub::write_tool;
+
+    fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
+        exec_held(call, statement)
+    }
 
     #[test]
     fn names_carry_the_prefix_and_only_the_characters_that_need_no_quoting() {

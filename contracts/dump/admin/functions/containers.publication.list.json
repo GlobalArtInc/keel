@@ -1,0 +1,393 @@
+{
+  "keel": 1,
+  "name": "containers.publication.list",
+  "module": "containers_publication",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.publication.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ContainersPublicationRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersPublicationRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ContainersPublicationRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "port": {
+            "type": "string"
+          },
+          "publication": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "certificate": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContainersPublicationCertificate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "certificateUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "canPublish": {
+            "type": "boolean"
+          },
+          "canEdit": {
+            "type": "boolean"
+          },
+          "canUnpublish": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "container",
+          "port",
+          "canPublish",
+          "canEdit",
+          "canUnpublish"
+        ]
+      },
+      "ContainersPublicationCertificate": {
+        "type": "string",
+        "enum": [
+          "none",
+          "pending",
+          "issued",
+          "failed"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.publication.list.title",
+    "scope": [
+      "container"
+    ],
+    "columns": [
+      {
+        "key": "port",
+        "type": "text",
+        "primary": true
+      },
+      {
+        "key": "domain",
+        "type": "text",
+        "empty_text": "containers.publication.not_published"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "active": "success",
+          "error": "danger",
+          "waiting": "warning"
+        }
+      },
+      {
+        "key": "note",
+        "type": "text",
+        "message": true
+      },
+      {
+        "key": "certificate",
+        "type": "status",
+        "map": {
+          "failed": "warning",
+          "issued": "success",
+          "none": "neutral",
+          "pending": "info"
+        }
+      },
+      {
+        "key": "certificateUntil",
+        "type": "datetime"
+      }
+    ],
+    "actions": [
+      {
+        "id": "publish",
+        "role": "button",
+        "screen": "containers.publication.create",
+        "icon": "globe",
+        "params": {
+          "container": "$container",
+          "port": "$port"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canPublish"
+          }
+        }
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "containers.publication.edit",
+        "icon": "pencil",
+        "params": {
+          "id": "$publication"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canEdit"
+          }
+        }
+      },
+      {
+        "id": "unpublish",
+        "role": "button",
+        "function": "containers.publication.delete",
+        "icon": "unlink",
+        "params": {
+          "id": "$publication"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "domain"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canUnpublish"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "publish",
+      "edit",
+      "unpublish"
+    ],
+    "empty": {
+      "title": "containers.publication.empty"
+    },
+    "invalidate_on": [
+      "containers.publication.*",
+      "containers.container.*",
+      "hosting.site.*",
+      "hosting.certificate.*"
+    ]
+  }
+}

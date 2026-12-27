@@ -208,10 +208,12 @@ pub struct ServiceOwner {
     pub turn_on_titles: Vec<String>,
 }
 
+#[async_trait]
 pub trait Components: Send + Sync {
     fn shown(&self, key: &str) -> bool;
     fn paused(&self, key: &str) -> bool;
     fn owner_of(&self, service: &str) -> Option<ServiceOwner>;
+    async fn recorded_off(&self, db: &Db, id: &str) -> Result<bool>;
 }
 
 #[derive(Clone, Debug)]

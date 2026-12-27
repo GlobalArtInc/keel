@@ -16,6 +16,7 @@ use keel_dbclient::api::{Database, DbClient, Login};
 use keel_host::api::Origin;
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
+use crate::component::servers_off;
 use crate::databases::USERS;
 use crate::host::Effects;
 use crate::names::OWNER;
@@ -242,7 +243,9 @@ struct Gathered {
 
 async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Result<Gathered> {
     let db = call.db();
+    let parts = call.require::<dyn Components>()?;
     let servers = server::Entity::find()
+        .filter(server::Column::Id.is_not_in(servers_off(parts.as_ref(), db).await?))
         .order_by_asc(server::Column::Name)
         .all(db)
         .await?;
@@ -1024,7 +1027,10 @@ pub(crate) fn count() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .handler(|call: Call<Nothing>| async move {
+            let parts = call.require::<dyn Components>()?;
+            let off = servers_off(parts.as_ref(), call.db()).await?;
             let count = server::Entity::find()
+                .filter(server::Column::Id.is_not_in(off))
                 .select_only()
                 .column_as(server::Column::UnassignedCount.sum(), "count")
                 .into_tuple::<Option<i64>>()

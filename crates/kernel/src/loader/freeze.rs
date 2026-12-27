@@ -42,8 +42,8 @@ use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
 use crate::keel::{
-    COMPONENT_LIST, ProgramLinks, SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals,
-    link_programs,
+    COMPONENT_LIST, COMPONENT_REMOVAL, ProgramLinks, SetupHandle, StoredAccounts, StoredLimits,
+    StoredPrincipals, link_programs,
 };
 use crate::menu::{
     BRANCH_DEPTH, ENTRY_DEPTH, PLATFORM_GROUPS, SECTION_DEPTH, depth_of, group_of,
@@ -59,11 +59,10 @@ use crate::texts::Dictionaries;
 const PLATFORM: &str = "the platform";
 const READ_BY_ITS_VIEW: &str = "settings.set";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum LinkPlace {
     Install,
     Modules,
-    Remove,
+    Remove { window: String },
 }
 
 pub struct Frozen {
@@ -2286,7 +2285,10 @@ impl Freezer {
                 ));
             }
         }
-        let mut links = ProgramLinks::default();
+        let mut links = ProgramLinks {
+            switches: defs.iter().any(|def| !def.program_switches().is_empty()),
+            ..ProgramLinks::default()
+        };
         for def in &defs {
             let Some(programs) = def.program_source() else {
                 continue;
@@ -2305,31 +2307,32 @@ impl Freezer {
                 };
                 (place, open.screen)
             });
-            let removals = programs.removals().into_iter();
-            let removals = removals.map(|removal| (LinkPlace::Remove, removal.function));
+            let removals = programs.removals().into_iter().map(|removal| {
+                let window = removal
+                    .preview
+                    .unwrap_or_else(|| COMPONENT_REMOVAL.to_owned());
+                (LinkPlace::Remove { window }, removal.function)
+            });
             for (place, target) in opens.chain(removals) {
-                let screen = place != LinkPlace::Remove && self.views.contains_key(&target);
-                if !screen && !self.known.contains_key(&target) {
+                let (screen, window) = match &place {
+                    LinkPlace::Remove { window } => (false, Some(window)),
+                    _ => (self.views.contains_key(&target), None),
+                };
+                let missing = if !screen && !self.known.contains_key(&target) {
+                    Some(&target)
+                } else {
+                    window.filter(|window| !self.known.contains_key(*window))
+                };
+                if let Some(missing) = missing {
                     tracing::warn!(
                         component = def.id(),
-                        missing = %target,
+                        missing = %missing,
                         "a program names a screen or a function that is not registered, so its row does not offer it"
                     );
                     continue;
                 }
-                let (taken, action) = match place {
-                    LinkPlace::Install => (&mut links.install, "Install"),
-                    LinkPlace::Modules => (&mut links.modules, "Modules"),
-                    LinkPlace::Remove => (&mut links.remove, "Remove"),
-                };
-                match taken {
-                    Some(other) if *other != target => faults.push((
-                        def.id().to_owned(),
-                        format!(
-                            "names {target} for {action} of a program, while the list of components already has {other} there"
-                        ),
-                    )),
-                    _ => *taken = Some(target),
+                if let Some(fault) = self.link(&mut links, place, target) {
+                    faults.push((def.id().to_owned(), fault));
                 }
             }
         }
@@ -2341,6 +2344,48 @@ impl Freezer {
         let list = self.functions.get_mut(COMPONENT_LIST);
         if let Some(ui) = list.and_then(|list| list.descriptor.ui.as_mut()) {
             link_programs(ui, &links);
+        }
+    }
+
+    fn link(&self, links: &mut ProgramLinks, place: LinkPlace, target: String) -> Option<String> {
+        match place {
+            LinkPlace::Install => {
+                links.install.insert(target);
+                None
+            }
+            LinkPlace::Modules => match &links.modules {
+                Some(other) if *other != target => Some(format!(
+                    "names {target} for Modules of a program, while the list of components already has {other} there"
+                )),
+                _ => {
+                    links.modules = Some(target);
+                    None
+                }
+            },
+            LinkPlace::Remove { window } => {
+                if self.known.get(&window) != Some(&Kind::Get) {
+                    return Some(format!(
+                        "asks {window} before {target} removes a program, which is not a get function"
+                    ));
+                }
+                if let Some(other) = links.remove.get(&target) {
+                    return (*other != window).then(|| {
+                        format!(
+                            "asks {window} before {target} removes a program, while the list of components already asks {other} there"
+                        )
+                    });
+                }
+                if window == COMPONENT_REMOVAL
+                    && let Some((other, _)) =
+                        links.remove.iter().find(|(_, asked)| **asked == window)
+                {
+                    return Some(format!(
+                        "names {target} for Remove of a program without a window of its own, while {other} is already removed that way"
+                    ));
+                }
+                links.remove.insert(target, window);
+                None
+            }
         }
     }
 
@@ -2455,6 +2500,13 @@ impl Freezer {
                 required.push((
                     format!("component {} when it stops", def.id()),
                     keeps.to_owned(),
+                    Vec::new(),
+                ));
+            }
+            for switch in def.program_switches() {
+                required.push((
+                    format!("component {} when {} stops", def.id(), switch.program()),
+                    switch.keeps_key().to_owned(),
                     Vec::new(),
                 ));
             }
@@ -2721,6 +2773,9 @@ impl References<'_> {
                     .and_then(Value::as_object)
                     .is_some_and(|properties| properties.contains_key(key)) =>
             {
+                return;
+            }
+            Some(_) if ui.multi.is_empty() && self.reads_without_params(ui.read.as_deref()) => {
                 return;
             }
             Some(key) => format!("the key {key}, which is not a parameter"),
@@ -5723,7 +5778,12 @@ mod tests {
             Ok(Vec::new())
         }
 
-        async fn bring(&self, _: Call<()>, _: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+        async fn bring(
+            &self,
+            _: Call<()>,
+            _: ServiceTarget,
+            _: &[String],
+        ) -> Result<Vec<ServiceOutcome>> {
             Ok(Vec::new())
         }
     }
@@ -5827,16 +5887,81 @@ mod tests {
         );
     }
 
-    struct Installer(&'static str);
+    fn loose_init(r: &mut Registrar) -> Result<()> {
+        let alone = |program, service: &str| {
+            ProgramSwitch::new(program, program, [service], "loose.keeps", |_| async {
+                Ok(ComponentFacts::new())
+            })
+        };
+        r.function(get("loose.one.get"))
+            .function(get("loose.two.get"))
+            .contribute(
+                ComponentDef::new("loose.one", "yard.component.title")
+                    .program_switch(alone("a", "a")),
+            )
+            .contribute(
+                ComponentDef::new("loose.two", "yard.component.title")
+                    .switch("yard.component.title", Idle)
+                    .may_carry_panel()
+                    .program_switch(alone("a", "s"))
+                    .program_switch(alone("b", "s")),
+            );
+        Ok(())
+    }
+
+    module!(LOOSE, "loose", [], loose_init);
+
+    static LOOSE_YARD: &[&keel_sdk::ModuleDef] = &[&YARD, &LOOSE];
+
+    #[test]
+    fn a_program_turned_off_alone_belongs_to_its_part_with_services_of_its_own() {
+        assert_eq!(
+            problems(&[&HALL_WAY], &[yard_bundle(LOOSE_YARD)]),
+            [
+                "the component loose.one lets a be turned off alone, but has no services to stop itself",
+                "the component loose.two lets a be turned off alone, but the panel may be reached through it",
+                "the component loose.two lets a be turned off alone, which is not one of its programs",
+                "the component loose.two stops s with a, which is not one of its services",
+                "the component loose.two lets b be turned off alone, but the panel may be reached through it",
+                "the component loose.two lets b be turned off alone, which is not one of its programs",
+                "the component loose.two stops s with b, which is not one of its services",
+                "the component loose.two stops s with b and with a",
+                "component loose.one when a stops: the en dictionary has no entry for loose.keeps",
+                "component loose.two when a stops: the en dictionary has no entry for loose.keeps",
+                "component loose.two when b stops: the en dictionary has no entry for loose.keeps",
+            ]
+        );
+    }
+
+    struct Installer {
+        modules: &'static str,
+        install: &'static str,
+        removals: &'static [(&'static str, Option<&'static str>)],
+    }
 
     #[async_trait]
     impl ComponentPrograms for Installer {
         fn opens(&self) -> Vec<ProgramOpen> {
-            vec![ProgramOpen {
-                when: ProgramState::Absent,
+            let open = |when, screen: &str| ProgramOpen {
+                when,
                 label_key: "yard.component.title".to_owned(),
-                screen: self.0.to_owned(),
-            }]
+                screen: screen.to_owned(),
+            };
+            vec![
+                open(ProgramState::Absent, self.install),
+                open(ProgramState::Running, self.modules),
+            ]
+        }
+
+        fn removals(&self) -> Vec<ProgramRemoval> {
+            self.removals
+                .iter()
+                .map(|&(function, preview)| ProgramRemoval {
+                    function: function.to_owned(),
+                    confirm_key: "yard.component.title".to_owned(),
+                    preview: preview.map(str::to_owned),
+                })
+                .collect()
         }
 
         async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
@@ -5845,13 +5970,42 @@ mod tests {
     }
 
     fn twin_init(r: &mut Registrar) -> Result<()> {
-        let part = |id: &str, screen| {
-            ComponentDef::new(id, "yard.component.title").programs(Installer(screen))
+        let part = |id: &str, programs: Installer| {
+            ComponentDef::new(id, "yard.component.title").programs(programs)
         };
-        r.function(get("twin.one.get"))
-            .function(get("twin.two.get"))
-            .contribute(part("twin.one", "twin.one.get"))
-            .contribute(part("twin.two", "twin.two.get"));
+        r.function(get("twin.a.get"))
+            .function(get("twin.a.edit"))
+            .function(get("twin.b.get"))
+            .function(get("twin.b.edit"))
+            .function(get("twin.c.get"))
+            .function(options("twin.c.options"))
+            .contribute(part(
+                "twin.a",
+                Installer {
+                    modules: "twin.a.edit",
+                    install: "twin.a.get",
+                    removals: &[("twin.a.get", None)],
+                },
+            ))
+            .contribute(part(
+                "twin.b",
+                Installer {
+                    modules: "twin.b.edit",
+                    install: "twin.b.get",
+                    removals: &[("twin.b.get", None)],
+                },
+            ))
+            .contribute(part(
+                "twin.c",
+                Installer {
+                    modules: "twin.a.edit",
+                    install: "twin.c.get",
+                    removals: &[
+                        ("twin.c.get", Some("twin.c.options")),
+                        ("twin.a.get", Some("twin.b.get")),
+                    ],
+                },
+            ));
         Ok(())
     }
 
@@ -5860,11 +6014,14 @@ mod tests {
     static TWIN_YARD: &[&keel_sdk::ModuleDef] = &[&YARD, &TWIN];
 
     #[test]
-    fn the_list_of_components_has_one_install_so_a_second_screen_for_it_fails_freeze() {
+    fn the_list_of_components_takes_many_installations_and_only_removals_it_can_ask_about() {
         assert_eq!(
             problems(&[&HALL_WAY], &[yard_bundle(TWIN_YARD)]),
             [
-                "the component twin.two names twin.two.get for Install of a program, while the list of components already has twin.one.get there"
+                "the component twin.b names twin.b.edit for Modules of a program, while the list of components already has twin.a.edit there",
+                "the component twin.b names twin.b.get for Remove of a program without a window of its own, while twin.a.get is already removed that way",
+                "the component twin.c asks twin.c.options before twin.c.get removes a program, which is not a get function",
+                "the component twin.c asks twin.b.get before twin.a.get removes a program, while the list of components already asks keel.component.removal there",
             ]
         );
     }
@@ -5903,6 +6060,22 @@ mod tests {
                     .ui(Form::new("keyless.item.edit.title").read("keyless.item.get"))
                     .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
             )
+            .function(
+                function::<Nothing, Nothing>("keyless.item.create")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .owned::<piped::Entity>()
+                    .ui(Form::new("keyless.item.edit.title").read("keyless.settings.get"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("keyless.item.copy")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .owned::<piped::Entity>()
+                    .ui(Form::new("keyless.item.edit.title").read("keyless.item.get"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
             .i18n(
                 "en",
                 r#"{ "keyless": { "settings": { "edit": { "title": "S" } }, "item": { "edit": { "title": "I" } } } }"#,
@@ -5913,10 +6086,12 @@ mod tests {
     module!(KEYLESS, "keyless", [], keyless_init);
 
     #[test]
-    fn a_form_without_a_key_may_read_through_a_get_without_required_parameters_and_no_other() {
+    fn a_form_without_its_key_among_the_parameters_reads_through_a_get_without_required_ones_only()
+    {
         assert_eq!(
             problems(&[&KEYLESS], &[]),
             [
+                "function keyless.item.copy: ui.read loads the form by the key id, which is not a parameter",
                 "function keyless.item.edit: ui.read loads the form by a key, which the function does not name"
             ]
         );

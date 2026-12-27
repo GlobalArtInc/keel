@@ -1,0 +1,43 @@
+{
+  "keel": 1,
+  "name": "containers.publication.defaults",
+  "module": "containers_publication",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.publication.manage"
+  },
+  "params": {
+    "title": "ContainersPublicationNothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "ContainersPublicationDefaults",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "letsEncrypt": {
+        "type": "boolean"
+      },
+      "dnsOffered": {
+        "type": "boolean"
+      },
+      "noUser": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "letsEncrypt",
+      "dnsOffered"
+    ]
+  }
+}

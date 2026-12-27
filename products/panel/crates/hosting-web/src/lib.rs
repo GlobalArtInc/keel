@@ -12,6 +12,7 @@ mod overrides;
 mod page;
 mod problems;
 mod publish;
+mod record;
 mod service;
 mod site;
 mod stats;
@@ -68,6 +69,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(publish::publish(Arc::clone(&turn)))
         .function(publish::retarget(Arc::clone(&turn)))
         .function(publish::unpublish())
+        .function(publish::admitted())
         .function(functions::open_zone())
         .function(functions::php())
         .function(modules::page())

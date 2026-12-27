@@ -164,7 +164,7 @@ impl Menu<'_> {
             .map(|node| Slot {
                 place: (node.order_value(), node.path()),
                 divided: node.is_divided(),
-                item: self.entry(node, params),
+                item: self.entry(node, params).filter(|_| !self.gives_way(node)),
             });
         let sections = self
             .registry
@@ -288,6 +288,15 @@ impl Menu<'_> {
             })
             .map(|function| function.name().to_owned())
             .collect()
+    }
+
+    fn gives_way(&self, node: &MenuNode) -> bool {
+        node.is_yielding()
+            && self.registry.menu().iter().any(|other| {
+                !other.is_yielding()
+                    && other.func() == node.func()
+                    && self.entry(other, Params::default()).is_some()
+            })
     }
 
     fn entry(&self, node: &MenuNode, params: Params<'_>) -> Option<BootMenuItem> {
@@ -722,6 +731,74 @@ mod tests {
             .filter_map(|(name, divided)| divided.then_some(name))
             .collect();
         assert_eq!(admin, ["a", "c", "g"]);
+    }
+
+    fn twins_init(r: &mut Registrar) -> Result<()> {
+        r.function(reading("twins.shared", Level::User))
+            .function(reading("twins.sealed", Level::Admin))
+            .function(reading("twins.pair", Level::User))
+            .function(reading("twins.lone", Level::User))
+            .function(reading("twins.plain", Level::User))
+            .section(
+                MenuSection::new("system/spare", "twins.menu.twins", "users")
+                    .own_menu()
+                    .order(2),
+            )
+            .i18n("en", r#"{ "twins": { "menu": { "twins": "Twins" } } }"#);
+        let node = |path: &str, func: &str, order: i32| {
+            MenuNode::new(&format!("system/{path}"), func)
+                .label("twins.menu.twins")
+                .order(order)
+        };
+        r.menu(node("first", "twins.plain", 1))
+            .menu(node("spare/copy", "twins.shared", 1).yielding())
+            .menu(node("copy", "twins.shared", 3).yielding().divided())
+            .menu(node("next", "twins.plain", 4))
+            .menu(node("home", "twins.shared", 5).level(Level::Reseller))
+            .menu(node("sealed", "twins.sealed", 6).yielding())
+            .menu(node("vault", "twins.sealed", 7))
+            .menu(node("left", "twins.pair", 8).yielding())
+            .menu(node("right", "twins.pair", 9).yielding())
+            .menu(node("lone", "twins.lone", 10).yielding());
+        Ok(())
+    }
+
+    module!(TWINS, "twins", [], twins_init);
+
+    #[test]
+    fn a_yielding_entry_gives_way_only_to_a_plain_entry_of_its_function_that_the_caller_is_shown() {
+        let twins = |level: Level| -> Vec<(String, bool)> {
+            served(&TWINS, level)
+                .into_iter()
+                .filter(|item| item.func.starts_with("twins."))
+                .map(|item| (item.path.replace("system/", ""), item.divided))
+                .collect()
+        };
+        let entry = |name: &str, divided: bool| (name.to_owned(), divided);
+        assert_eq!(
+            twins(Level::User),
+            [
+                entry("first", false),
+                entry("spare", false),
+                entry("copy", true),
+                entry("next", false),
+                entry("left", false),
+                entry("right", false),
+                entry("lone", false),
+            ]
+        );
+        assert_eq!(
+            twins(Level::Admin),
+            [
+                entry("first", false),
+                entry("next", true),
+                entry("home", false),
+                entry("vault", false),
+                entry("left", false),
+                entry("right", false),
+                entry("lone", false),
+            ]
+        );
     }
 
     #[test]

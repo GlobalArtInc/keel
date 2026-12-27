@@ -27,6 +27,7 @@ use crate::place::Place;
 use crate::release::USER_RELEASE;
 use crate::road::{Engine, Ways, gone};
 use crate::server::{self, LOCAL, VIA_NETWORK};
+use crate::servers::DEFAULTS;
 use crate::{PRODUCT, database, grant, limit, login, servers};
 
 pub(crate) const LIST: &str = "hosting.database.user.list";
@@ -587,17 +588,19 @@ pub(crate) fn create() -> FunctionDef {
         .access(Level::User, MANAGE)
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.create.title")
+            .read(DEFAULTS)
             .submit("hosting.database.create.submit")
             .page("main", ["server", "name", "owner", "password", "hosts"])
             .page("grants", ["rights"])
             .field("server")
+            .required_if("$mode == 'create'")
             .recompute(RECOMPUTE)
             .field("owner")
             .recompute(RECOMPUTE))
         .handler(|call: Call<DatabaseUserCreate>| async move {
             let params = call.params();
             let tx = call.tx()?;
-            let place = Place::held(tx, &params.server).await?;
+            let place = Place::held(&call, &params.server).await?;
             let (fresh, owner) = Fresh::checked(
                 &call,
                 &place,
@@ -651,7 +654,7 @@ pub(crate) fn edit() -> FunctionDef {
             }
             let tx = call.tx()?;
             let seen = load(tx, &params.id).await?;
-            let place = Place::held(tx, &seen.server_id).await?;
+            let place = Place::held(&call, &seen.server_id).await?;
             let account = account_of(&seen)?;
             let hosts = match &params.hosts {
                 Some(hosts) => Some(place.hosts(Some(hosts))?),

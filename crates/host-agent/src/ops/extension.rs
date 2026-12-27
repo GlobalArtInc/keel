@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::iter;
 use std::os::fd::OwnedFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -7,6 +9,8 @@ use std::time::Duration;
 use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::Value;
 
+use super::locks::{Claim, Locks};
+use super::turns::Object;
 use super::{Call, Dest, Jobs};
 use crate::peer::{Caller, Peer};
 use crate::policy::Product;
@@ -38,6 +42,11 @@ pub enum Access {
     Read,
     Host,
     Object(String),
+    Home {
+        root: String,
+        name: String,
+        beside: Vec<(String, String)>,
+    },
 }
 
 pub struct Operation {
@@ -121,15 +130,12 @@ impl Operation {
         matches!(self.handler, Answering::Stream(_))
     }
 
-    pub(super) fn access_of(&self, args: &Value) -> Result<Access, Failure> {
+    pub fn access_of(&self, args: &Value) -> Result<Access, Failure> {
         let args = given(args);
         catch_unwind(AssertUnwindSafe(|| (self.access)(&args))).unwrap_or_else(|_| {
             Err(Failure::new(
                 ERROR_IO,
-                format!(
-                    "{} panicked while it named the object it changes",
-                    self.name
-                ),
+                format!("{} panicked while it named what it works on", self.name),
             ))
         })
     }
@@ -215,6 +221,43 @@ impl OperationCall<'_> {
     }
 }
 
+pub(super) fn claim(
+    call: &Call<'_>,
+    locks: &Locks,
+    operation: &Operation,
+    args: &Value,
+) -> Result<Claim, Failure> {
+    let policy = operation.granted(call.product, call.product_id)?;
+    Ok(match operation.access_of(args)? {
+        Access::Read => locks.read(&operation.name),
+        Access::Host => locks.host(),
+        Access::Object(key) => locks.objects([Object::Named {
+            class: operation.class.clone(),
+            key,
+        }]),
+        Access::Home { root, name, beside } => {
+            let directory = |(root, name): (String, String)| {
+                let root = policy.get(&root).and_then(Value::as_str).ok_or_else(|| {
+                    Failure::policy(format!(
+                        "the policy class {} names no {root} root",
+                        operation.class
+                    ))
+                })?;
+                let dest = Dest {
+                    root: root.to_owned(),
+                    name,
+                };
+                call.resolve(&dest).map(Object::Directory)
+            };
+            let directories = iter::once((root, name))
+                .chain(beside)
+                .map(directory)
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            locks.objects(directories)
+        }
+    })
+}
+
 pub(super) fn run(
     call: &Call<'_>,
     peer: Peer,
@@ -256,7 +299,7 @@ mod tests {
 
     use rustix::io::fcntl_getfd;
 
-    use super::super::{Context, run};
+    use super::super::{Context, answered};
     use super::*;
     use crate::policy::Policy;
     use crate::protocol::{Actor, Request};
@@ -283,11 +326,7 @@ mod tests {
             product: "demo".to_owned(),
             args: Value::Null,
         };
-        let peer = Peer {
-            uid: 0,
-            caller: Caller::Kernel,
-        };
-        let stream = run(&context, peer, &request).unwrap().stream.unwrap();
+        let stream = answered(&context, &request).unwrap().stream.unwrap();
         assert_eq!(fcntl_getfd(&stream).unwrap(), FdFlags::CLOEXEC);
     }
 }

@@ -116,20 +116,14 @@ fn operation(op: AgentOp) -> Operation {
         Operation::stream(&name, &class, move |call, args| {
             op.open(&Scope(call), args)
                 .map(|(data, stream)| (data, OwnedFd::from(stream)))
-                .map_err(|error| Failure::new(error.key(), error.detail()))
+                .map_err(refused)
         })
     } else {
         Operation::new(&name, &class, move |call, args| {
-            op.run(&Scope(call), args)
-                .map_err(|error| Failure::new(error.key(), error.detail()))
+            op.run(&Scope(call), args).map_err(refused)
         })
     };
-    let operation = operation.access(move |args| match named.access(args) {
-        Ok(AgentAccess::Read) => Ok(Access::Read),
-        Ok(AgentAccess::Host) => Ok(Access::Host),
-        Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),
-        Err(error) => Err(Failure::new(error.key(), error.detail())),
-    });
+    let operation = operation.access(move |args| named.access(args).map(access).map_err(refused));
     let operation = if at_console {
         operation.at_console()
     } else {
@@ -141,18 +135,37 @@ fn operation(op: AgentOp) -> Operation {
     }
 }
 
+fn access(access: AgentAccess) -> Access {
+    match access {
+        AgentAccess::Read => Access::Read,
+        AgentAccess::Host => Access::Host,
+        AgentAccess::Object(key) => Access::Object(key),
+        AgentAccess::Home(home) => Access::Home {
+            root: home.root().to_owned(),
+            name: home.name().to_owned(),
+            beside: home.beside().to_vec(),
+        },
+    }
+}
+
+fn refused(error: AgentOpError) -> Failure {
+    Failure::new(error.key(), error.detail())
+}
+
 fn template(template: &ConfigTemplate) -> Template {
     Template::new(template.id(), template.text(), template.check())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::Path;
     use std::sync::{Mutex, mpsc};
 
     use keel_host_agent::{Agent, Policy};
+    use keel_sdk::AgentHome;
     use keel_sdk::serde_json::{self, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
@@ -300,5 +313,22 @@ mod tests {
 
         stop.send(()).unwrap();
         agent.await.unwrap();
+    }
+
+    #[test]
+    fn an_operation_in_a_home_names_its_directories_to_the_agent() {
+        let home = |args: &BTreeMap<String, String>| {
+            AgentHome::new("homes", &args["home"]).and("maildirs", &args["maildir"])
+        };
+        let op = AgentOp::in_home::<BTreeMap<String, String>, ()>("note.copy", home, |_, _| Ok(()));
+        let named = operation(op).access_of(&json!({ "home": "a", "maildir": "m1" }));
+        assert_eq!(
+            named,
+            Ok(Access::Home {
+                root: "homes".to_owned(),
+                name: "a".to_owned(),
+                beside: vec![("maildirs".to_owned(), "m1".to_owned())],
+            })
+        );
     }
 }

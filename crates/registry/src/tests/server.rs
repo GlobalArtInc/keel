@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use keel_types::net;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::ring::default_provider;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 
-use crate::address;
 use crate::client::{Client, LIMIT, LookUp};
 use crate::reference::Host;
 use crate::tls;
@@ -130,7 +130,7 @@ impl Fake {
     }
 
     pub(super) fn strict_client(&self, places: Vec<IpAddr>) -> Client {
-        Self::client_at(&[self], places, LIMIT, address::is_closed)
+        Self::client_at(&[self], places, LIMIT, net::is_closed)
     }
 
     fn client_at(
@@ -159,7 +159,7 @@ impl Fake {
             Box::pin(async move { Ok(places) })
         });
         Self::client_with(trusted, look_up, LIMIT, |place| {
-            place != IpAddr::V4(Ipv4Addr::LOCALHOST) && address::is_closed(place)
+            place != IpAddr::V4(Ipv4Addr::LOCALHOST) && net::is_closed(place)
         })
     }
 

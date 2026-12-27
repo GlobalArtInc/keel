@@ -3,6 +3,7 @@ use keel::sdk::sea_orm::EntityTrait;
 use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
 
+use crate::api::Publications;
 use crate::busy::{self, ENGINE, of_container, of_image, of_network, of_volume};
 use crate::entity::{container, image, network, volume};
 use crate::offers;
@@ -172,6 +173,13 @@ fn remove() -> FunctionDef {
         .handler(|call: Call<One>| async move {
             let row = container_of(&call, |may| may.remove).await?;
             let server = server_of(&call, &row.server_id).await?;
+            let tx = call.tx()?;
+            if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
+                return Err(KeelError::not_found(ERROR_SERVER));
+            }
+            call.require::<dyn Publications>()?
+                .free(tx, &server.id, &row.name)
+                .await?;
             operation::start(
                 &call,
                 Order {

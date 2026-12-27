@@ -1,0 +1,164 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
+
+use keel::prelude::*;
+use keel::sdk::system::Caller;
+use keel::types::ErrorCode;
+use keel_containers_core::api::{HostPort, Subject};
+
+use crate::api::{Asking, Deed, Websites};
+
+const TCP: &str = "tcp";
+const TARGETS_AT_ONCE: usize = 100;
+
+pub(crate) fn inside(text: &str) -> Option<u16> {
+    let (number, protocol) = text.split_once('/')?;
+    let port: u16 = number.parse().ok()?;
+    (protocol == TCP && port > 0 && number == port.to_string()).then_some(port)
+}
+
+pub(crate) fn shown(port: u16) -> String {
+    format!("{port}/{TCP}")
+}
+
+pub(crate) fn number(stored: i32) -> u16 {
+    u16::try_from(stored).unwrap_or_default()
+}
+
+pub(crate) fn tcp(subject: &Subject) -> BTreeMap<u16, Option<String>> {
+    let mut found: BTreeMap<u16, Option<String>> = BTreeMap::new();
+    for port in &subject.ports {
+        if let Some(inside) = inside(&port.container_port) {
+            let target = found.entry(inside).or_default();
+            if target.is_none() {
+                *target = target_of(port);
+            }
+        }
+    }
+    found
+}
+
+pub(crate) fn leads(subject: &Subject, port: u16, target: &str) -> bool {
+    subject.ports.iter().any(|one| {
+        inside(&one.container_port) == Some(port) && target_of(one).as_deref() == Some(target)
+    })
+}
+
+fn target_of(port: &HostPort) -> Option<String> {
+    (port.address == Ipv4Addr::LOCALHOST.to_string()).then(|| target(port.server_port))
+}
+
+pub(crate) fn target(server_port: u16) -> String {
+    format!("http://{}:{server_port}", Ipv4Addr::LOCALHOST)
+}
+
+pub(crate) fn on_server(target: &str) -> Result<u16> {
+    let port = target.rsplit(':').next().unwrap_or_default();
+    port.parse::<u16>()
+        .map_err(|error| KeelError::new(ErrorCode::Internal).source(error))
+}
+
+pub(crate) async fn open(
+    websites: &dyn Websites,
+    asking: &dyn Asking,
+    caller: &dyn Caller,
+    is_local: bool,
+    subject: &Subject,
+) -> Result<BTreeSet<u16>> {
+    if websites.may(asking, Deed::Publish) {
+        fit(websites, caller, is_local, subject).await
+    } else {
+        Ok(BTreeSet::new())
+    }
+}
+
+pub(crate) async fn fit(
+    websites: &dyn Websites,
+    caller: &dyn Caller,
+    is_local: bool,
+    subject: &Subject,
+) -> Result<BTreeSet<u16>> {
+    if !is_local || !subject.stands_alone {
+        return Ok(BTreeSet::new());
+    }
+    let targets: Vec<(u16, String)> = tcp(subject)
+        .into_iter()
+        .filter_map(|(port, target)| Some((port, target?)))
+        .collect();
+    let mut fit = BTreeSet::new();
+    for some in targets.chunks(TARGETS_AT_ONCE) {
+        let asked = some.iter().map(|(_, target)| target.clone()).collect();
+        let admitted = websites.admitted(caller, asked).await?;
+        fit.extend(
+            some.iter()
+                .filter(|(_, target)| admitted.contains(target))
+                .map(|(port, _)| *port),
+        );
+    }
+    Ok(fit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(address: &str, server_port: u16, container_port: &str) -> HostPort {
+        HostPort {
+            address: address.to_owned(),
+            server_port,
+            container_port: container_port.to_owned(),
+        }
+    }
+
+    #[test]
+    fn only_a_tcp_port_with_the_loopback_address_has_somewhere_to_send_a_website() {
+        let subject = Subject {
+            id: "c".to_owned(),
+            server: "s".to_owned(),
+            name: "web".to_owned(),
+            is_own: true,
+            is_changed: false,
+            stands_alone: true,
+            is_leaving: false,
+            is_busy: false,
+            is_running: true,
+            ports: vec![
+                at("", 8080, "80/tcp"),
+                at("127.0.0.1", 8081, "80/tcp"),
+                at("192.0.2.1", 9000, "9000/tcp"),
+                at("::1", 9001, "9001/tcp"),
+                at("127.0.0.1", 5353, "53/udp"),
+            ],
+        };
+        assert_eq!(
+            tcp(&subject),
+            BTreeMap::from([
+                (80, Some("http://127.0.0.1:8081".to_owned())),
+                (9000, None),
+                (9001, None),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_port_of_the_server_is_read_back_from_the_target() {
+        assert_eq!(on_server(&target(8081)).ok(), Some(8081));
+        assert!(on_server("http://127.0.0.1").is_err());
+    }
+
+    #[test]
+    fn a_port_inside_is_a_plain_number_and_tcp() {
+        assert_eq!(inside("8080/tcp"), Some(8080));
+        for text in [
+            "",
+            "8080",
+            "8080/udp",
+            "08080/tcp",
+            "+80/tcp",
+            "0/tcp",
+            "70000/tcp",
+        ] {
+            assert_eq!(inside(text), None, "{text}");
+        }
+    }
+}

@@ -1,6 +1,7 @@
 mod accounts;
 mod changes;
 mod check;
+mod closed;
 mod containers;
 mod create;
 mod describe;
@@ -39,6 +40,7 @@ mod stored;
 mod system;
 mod terminal;
 mod touched;
+mod vacated;
 
 pub use changes::{
     EngineRestart, FilePut, FileRemove, FolderCreate, NetworkCreate, NetworkRemove, Remove, Start,

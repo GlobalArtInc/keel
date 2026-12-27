@@ -15,6 +15,9 @@ keel = { workspace = true }
 keel-containers-agent = { workspace = true }
 keel-containers-core = { workspace = true }
 keel-containers-engine = { workspace = true }
+keel-containers-publish = { workspace = true }
+keel-containers-publish-local = { workspace = true }
+keel-containers-publish-off = { workspace = true }
 keel-containers-rules = { workspace = true }
 keel-containers-servers = { workspace = true }
 keel-containers-stacks = { workspace = true }
@@ -24,6 +27,8 @@ saphyr-parser = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-keel-system = { workspace = true, features = ["audit", "cron", "tasks"] }
+keel-dns = { workspace = true }
+keel-panel = { workspace = true }
+keel-system = { workspace = true, features = ["audit", "auth", "cron", "notify", "settings", "stats", "tasks"] }
 keel-testkit = { workspace = true }
 tempfile = { workspace = true }

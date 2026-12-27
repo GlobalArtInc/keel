@@ -81,7 +81,7 @@ impl Server {
         let container = look.expect(request.id.as_str())?;
         self.is_at_rest(look, container)?;
         match container.seen.verdict.kind {
-            Kind::Foreign => self.before_start(look, container, Operation::Terminal)?,
+            Kind::Foreign => self.before_start(&held, container, Operation::Terminal)?,
             Kind::Own | Kind::Violator => gate::allowed(
                 Operation::Terminal,
                 &container.seen,

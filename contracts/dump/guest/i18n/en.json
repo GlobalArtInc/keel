@@ -142,6 +142,8 @@
           "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
           "not_started": "{services} did not start. The log of the task says why",
           "not_stopped": "{services} did not stop. The log of the task says why",
+          "program_absent": "{name} is not installed on this server, so there is nothing to turn off",
+          "program_hide": "{name} can be turned off but not hidden",
           "stored": "The state of the components cannot be written: {reason}",
           "unknown": "No component {id} in this installation",
           "unreadable": "The state of the components cannot be read: {reason}"
@@ -1756,13 +1758,19 @@
         "variables": "Variables",
         "view": {
           "address": {
+            "actions": "Actions",
             "address": "Address",
+            "certificateFailed": "The certificate could not be issued",
+            "certificateNone": "No certificate",
+            "certificatePending": "The certificate is being issued",
+            "certificateUntil": "Certificate until {date}",
             "inside": "Port inside",
             "internet": "The whole internet",
             "open": "Open to",
             "panel": "The panel",
             "server": "This server only",
-            "title": "Address"
+            "title": "Address",
+            "unread": "The domains could not be read: {reason}"
           },
           "health": {
             "checks": "Checks",
@@ -1909,6 +1917,8 @@
         "other_engine": "The policy expects {expected}, and the server runs {found}",
         "other_user_numbers": "The user numbers of the new version differ, its data would become foreign to it",
         "policy": "The containers section of the host agent policy is not valid: {reason}",
+        "port_answered": "Another program on the server answers on the port {address} of the container {name}. If the port is published on a domain, the visitors of the website get the answers of that program. Stop it, remove the container or give it another port.",
+        "port_held": "The port {address} of the container {name} is taken by another program on the server, so the container will not start. Stop that program, remove the container or give it another port.",
         "port_rules": "The ports of the container could not be guarded, so it was not started",
         "port_taken": "The port {port}/{protocol} is taken by another program on the server. Free it or choose another port.",
         "previous_container": "It is the previous version kept for a rollback",
@@ -2182,6 +2192,116 @@
         "page": {
           "main": "Volume"
         }
+      },
+      "publication": {
+        "action": {
+          "edit": "Change",
+          "publish": "Publish",
+          "unpublish": "Unpublish"
+        },
+        "aliases": "Aliases",
+        "caption": {
+          "dns_record": "Add the DNS record",
+          "lets_encrypt": "Request a Let's Encrypt certificate"
+        },
+        "certificate": {
+          "failed": "Not issued",
+          "issued": "Issued",
+          "none": "No certificate",
+          "pending": "Being issued"
+        },
+        "column": {
+          "certificate": "Certificate",
+          "certificateUntil": "Certificate until",
+          "domain": "Domain",
+          "note": "Note",
+          "port": "Port inside",
+          "state": "State"
+        },
+        "confirm": {
+          "unpublish": "The website is deleted from KeelPanel together with its certificate, FTP accounts and backups, and the domain stops opening the app. The container keeps running."
+        },
+        "container": "Container",
+        "create": {
+          "submit": "Publish",
+          "title": "Publish"
+        },
+        "dnsRecord": "DNS record",
+        "domain": "Domain",
+        "edit": {
+          "title": "Published port"
+        },
+        "empty": "The container opens no TCP ports",
+        "error": {
+          "address": "Enter an IPv4 or an IPv6 address",
+          "answer": "KeelPanel answered in a way this version does not understand",
+          "changed": "{name} was changed outside Keel, so it cannot be published here",
+          "foreign": "{name} was not created by Keel, so it cannot be published here",
+          "gone": "There is no container {name} any more. Unpublish the website or create the container again",
+          "hosting_off": "KeelPanel is off on this server. Turn it on to publish containers on a domain",
+          "in_stack": "{name} belongs to a stack. Containers of stacks cannot be published yet",
+          "leaving": "{name} is being deleted",
+          "not_started": "Publishing has not started yet. Try again in a moment",
+          "port_address": "Port {port} is not open at 127.0.0.1 of the server, so a website cannot reach it",
+          "port_leaving": "Port {port} is still being unpublished from {domain}. Try again in a minute. If that does not help, look at the website in KeelPanel",
+          "port_missing": "The container has no port {port}",
+          "port_tcp": "{port} is not a TCP port such as 8080/tcp",
+          "published": "Port {port} is already published on {domain}. Unpublish it first",
+          "remote": "{name} runs on another server. Only containers of this server can be published",
+          "server_port_rests": "{domain} led to port {port} of the server until recently, and its last requests may still come there. Choose another port or try again in 10 minutes. If that does not help, look at the website in KeelPanel",
+          "server_port_rests_off": "{domain} led to port {port} of the server, and while KeelPanel is off it is not known whether the website let the port go. Choose another port, or turn KeelPanel on and try again in 10 minutes",
+          "server_port_taken": "{domain} leads to port {port} of the server. Choose another port",
+          "still_leaving": "{domain} is still being unpublished from {name}. Try again in a minute. If that does not help, look at the website in KeelPanel",
+          "still_leaving_off": "{domain} is still being unpublished from {name}, and KeelPanel is off. Turn KeelPanel on and try again in a minute",
+          "unpublish_first": "{name} is published on {domain}. Unpublish first",
+          "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",
+          "user": "There is no such hosting user"
+        },
+        "follow": {
+          "title": "Website following its container"
+        },
+        "hint": {
+          "aliases": "Names that open the same app",
+          "dns_record": "It goes to the zone of this domain in KeelDNS. The zone has to belong to the account of the hosting user. Aliases get no record. The record stays when the port is unpublished",
+          "domain": "Its DNS record has to lead to this server",
+          "ip": "The public address visitors reach this server at",
+          "ip6": "Leave it empty if the server has no public IPv6 address",
+          "lets_encrypt": "It is issued after the DNS record leads to this server. Until then the site opens without HTTPS",
+          "no_user": "There is no hosting user yet. Create one in KeelPanel first",
+          "user": "The website belongs to this user and counts in the limit of its account"
+        },
+        "ip": "IPv4",
+        "ip6": "IPv6",
+        "letsEncrypt": "Certificate",
+        "list": {
+          "title": "Published ports"
+        },
+        "not_published": "Not published",
+        "note": {
+          "changed": "{name} was changed outside Keel. The domain still leads to port {port} of the server. If you do not need that, unpublish it",
+          "edit": "The domain stays the same. To change it, unpublish the port and publish it again",
+          "name_taken": "Another container now has the name {name}. The domain still leads to port {port} of the server. If you do not need that, unpublish it",
+          "pending": "The website is being set up",
+          "port_apart": "Port {port} moved to an address a domain cannot lead to, so the domain still leads to port {former} of the server. If you do not need that, unpublish it",
+          "port_gone": "Waits for port {port}",
+          "port_moved": "Port {port} moved to another port of the server. The domain follows it by itself while the container is running",
+          "port_moved_off": "Port {port} moved to another port of the server. The domain follows it by itself once KeelPanel and its component Web server are on",
+          "site": "The website does not work. KeelPanel shows why on its page",
+          "suspended": "The website is suspended together with its account"
+        },
+        "page": {
+          "dns": "DNS",
+          "hosting": "Hosting",
+          "port": "Port",
+          "website": "Website"
+        },
+        "port": "Port inside",
+        "state": {
+          "active": "Published",
+          "error": "Does not work",
+          "waiting": "Waits"
+        },
+        "user": "Hosting user"
       },
       "compose": {
         "alias_loop": "An anchor refers to itself",
@@ -6650,6 +6770,14 @@
           "title": "New database"
         },
         "empty": "No databases yet",
+        "engine": {
+          "mariadb": {
+            "choice_lost": "MariaDB leaves the list of database servers until it is turned on",
+            "create_lost": "New databases and database users cannot be created on this server",
+            "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first, or turn off Databases as a whole",
+            "keeps": "The data and settings of MariaDB are kept. Databases on other servers and the database of the panel keep working."
+          }
+        },
         "error": {
           "account": "The stored account {account} of a database user is not an identifier",
           "account_turned_off": "The account still has {databases} database(s) and {users} database user(s) on this server, and {name} is turned off, so they cannot be removed. Turn it on in Installation → Components, then delete the account again",
@@ -6661,6 +6789,7 @@
           "database_unusable": "The database is not ready on its server, so this right was not sent; retry the database, then apply the rights again",
           "detached": "The database module is not attached to its host or configuration",
           "dropping": "Being deleted on its server; the row goes once the server answers",
+          "engine_off": "{name} is turned off. Turn it on in Installation → Components or choose another server",
           "exists": "The database already exists: {name}",
           "foreign": "Only databases of the same account can be granted",
           "host": "An address is %, localhost, an IP address, an IPv4 subnet or a host name, {max} of them at most",
@@ -6713,7 +6842,7 @@
           "owned_panel": "created by the panel, owner role {role}",
           "owner": "The user the database belongs to",
           "password": "A generated password is shown once; the panel does not store it",
-          "server": "Every server the administrator connected; This server is the local MariaDB"
+          "server": "Every server the administrator connected; the local ones are called \"on this server\""
         },
         "hosts": "Allowed hosts",
         "list": {
@@ -6868,7 +6997,7 @@
         "server.kind.postgresql": "PostgreSQL",
         "server.list.title": "Database servers",
         "server.local_address": "local socket, through the host agent",
-        "server.local_name": "This server",
+        "server.local_name": "MariaDB on this server",
         "server.login": "Login",
         "server.maintenanceDb": "Maintenance database",
         "server.menu": "Servers",
@@ -7088,11 +7217,13 @@
         "empty": "No sites yet",
         "error": {
           "alias_twice": "The alias {name} repeats the domain or another alias",
+          "delegated": "{name} is delegated to other DNS servers, so the record has to be added there",
           "detached": "The site renderer has not started yet",
           "exists": "The name {name} is already served by a site",
           "foreign_zone": "{name} lies in a DNS zone of another account",
           "home": "The home directory {home} is not a plain absolute path",
           "name": "{name} is not a host name",
+          "no_zone": "The account of the hosting user has no zone for this domain",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
           "php_busy": "The installer is busy with another job. Try again when it ends.",
@@ -7103,6 +7234,7 @@
           "php_nothing": "Nothing to change",
           "php_task": "This step runs only as a task",
           "publisher": "The account has no hosting user or has several of them; name the one the site belongs to",
+          "record_taken": "{name} already has another {type} record. Change or delete it in KeelDNS first",
           "removing": "The site {name} is being deleted; wait until it is gone",
           "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
           "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
@@ -7115,7 +7247,9 @@
           "user": "No such hosting user",
           "user_busy": "The user still serves {sites} site(s); delete them first{note}",
           "user_gone": "The hosting user {user} of the site does not exist on the host",
-          "user_pending": "The hosting user {user} is not ready yet"
+          "user_pending": "The hosting user {user} is not ready yet",
+          "zone_and_address": "Ask for a new DNS zone or for a record in a zone that is there, not for both",
+          "zone_of_account": "{name} lies in the zone {zone} of the account {account}. Choose a hosting user of that account or move the zone in KeelDNS"
         },
         "hint": {
           "root": "Inside the user's home directory"

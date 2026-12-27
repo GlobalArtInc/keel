@@ -1,0 +1,27 @@
+{
+  "keel": 1,
+  "name": "hosting.database.defaults",
+  "module": "hosting_database",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.database.manage"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "HostingDatabaseDefaults",
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  }
+}

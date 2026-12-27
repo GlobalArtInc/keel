@@ -895,6 +895,9 @@ pub trait DnsProvider: Send + Sync {
     async fn add_zone(&self, invoke: &Invoke<'_>, after: &AfterCommit<'_>, site: &Id, zone: &SiteZone) -> Result<()>;
     async fn foreign(&self, invoke: &Invoke<'_>, zone: &SiteZone) -> Result<bool>;
     async fn add_records(&self, invoke: &Invoke<'_>, zone: &SiteZone, records: &[ZoneRecord]) -> Result<bool>;
+    async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
+    async fn holder(&self, invoke: &Invoke<'_>, scope: &Scope, site: &SiteZone) -> Result<Option<ZoneHolder>>;
+    async fn add_addresses(&self, invoke: &Invoke<'_>, site: &SiteZone, zone: &HeldZone, addresses: &[IpAddr]) -> Result<Placed>;
     async fn open(&self, db: &Db, zone: &SiteZone) -> Result<String>;
 }
 ```
@@ -909,7 +912,17 @@ a zone is refused (`hosting.site.error.foreign_zone`, `hosting.mail.domain.error
 since the name would otherwise pass the site's ACME challenge and receive the mail this host sends
 there; `add_records` places the MX and SPF records of a mail domain into the zone of that exact
 name within the account and answers `false`, without an error, when there is none; `open` answers
-the address the zone of a site opens at.
+the address the zone of a site opens at. `holding` and `add_addresses` serve a site whose zone is
+there already, "The record of a published site" below.
+
+`holder` names the longest zone around the name that is not of the site's account, and the account
+of that zone, to a caller who may see both. A refusal then says so,
+`hosting.site.error.zone_of_account` in place of `hosting.site.error.foreign_zone` or
+`hosting.site.error.no_zone`, on the same field, with the account's label of `keel.account.options`.
+It takes `dns.zone.list` and `keel.account.options` with the caller's rights and its token's masks,
+which a nested call does not check by itself. When either refuses or shows nothing, when a longer
+zone around the name is of the site's own account, when KeelDNS is turned off, or with `dns-peer`,
+the refusal stays the plain one and names neither.
 
 Two rules keep one customer from taking the names of another on an installation. They compare
 accounts only and prove nothing about who registered a domain. Let T be the account a zone or a
@@ -934,7 +947,7 @@ meaning for sites.
 
 | Implementation | Where DNS lives | How it reaches it |
 |---|---|---|
-| `dns-local` | the `dns` product enabled on the same installation | `call.invoke` of `dns.zone.create`, `dns.zone.list`, `dns.record.create` and the read `dns.zone.claim { name, account? } → { foreign, covered, contested }` inside the hosting call's transaction, under the same principal, so the site and its zone commit together and the zone's after-commit apply runs after the outer commit; the account is passed only when the site belongs to another account than the caller's own (`own_account`), since that parameter of `dns.zone.create` is reserved to resellers and admins; a field error of the zone lands on the hosting form, the zone name on `domain` and any other zone field on `dnsZone`; `open` answers the path `/f/dns.zone.list?search=<domain>` of the installation |
+| `dns-local` | the `dns` product enabled on the same installation | `call.invoke` of `dns.zone.create`, `dns.zone.list`, `dns.record.list`, `dns.record.create` and the read `dns.zone.claim { name, account? } → { foreign, covered, contested }` inside the hosting call's transaction, under the same principal, so the site and its zone commit together and the zone's after-commit apply runs after the outer commit; the account is passed only when the site belongs to another account than the caller's own (`own_account`), since that parameter of `dns.zone.create` is reserved to resellers and admins; a field error of the zone lands on the hosting form, the zone name on `domain` and any other zone field on `dnsZone`; `open` answers the path `/f/dns.zone.list?search=<domain>` of the installation |
 | `dns-peer` | a paired installation offering `dns` | `keel-client` calls to the neighbour with the link's token and `X-Keel-On-Behalf-Of` of the site's customer: a pre-check before the transaction, the zone itself after commit in a task, so the zone is owned by the same customer on both sides; `open` hands the customer over with a one-time key |
 
 A hosting installation always has one of the two, because the bridge falls to `remote` when
@@ -943,7 +956,8 @@ disable dns` on an installation whose `panel` bridges to it locally is refused u
 passes `--switch-remote`, which accepts that hosting DNS operations go to a peer: over the control
 socket `keel.product.disable` takes `switchRemote` and otherwise answers `conflict` with
 `keel.product.error.bridged`, and on a stopped service the facade refuses with
-`ProductsError::Bridged` inside `Error::Products`.
+`ProductsError::Bridged` inside `Error::Products`. Only a bridge with `remote_needs_peer` asks for
+that consent; the bridge of `containers` to `panel` has a remote side that waits for no neighbour.
 
 **The neighbour.** `dns-peer` finds its neighbour on every call through the hidden
 `PeerLinks::offering(product, db)`, which `peers` answers, when it provides it, with the oldest
@@ -1062,6 +1076,8 @@ same person cannot call them. The calling module answers for what the functions 
   ([02-functions.md](02-functions.md)), so the module refuses by itself when it is off or missing;
 - the address belongs to an application of that account. `hosting-web` knows which networks and ports
   are admitted and not who listens there;
+- the token admits `dns.record.create` when a record is asked for with `ip` or `ip6`, since a nested
+  call does not look at the scope, and the component `dns` is on;
 - an address that was given up is not handed to another application while a server block may still
   name it. After `hosting.site.unpublish`, which answers `{ state: "removing" }` before the block is
   replaced, the port is free when the row of the site is gone, and not before; after
@@ -1075,6 +1091,31 @@ application may have several domains, each a site of its own.
 A zone asked for with `dnsZone` goes through `DnsProvider` as for any site. With `dns-peer` its
 pre-check before the transaction is a hook of `hosting.site.create` alone, so what the neighbour
 refuses for a published site shows as the DNS error of the site after the commit.
+
+**The record of a published site.** `hosting.site.publish` with `ip`, `ip6` or both adds an A and an
+AAAA record for `domain`, not for the aliases, to a zone that is there already. The caller names the
+addresses: those of the interfaces are wrong behind NAT, and the root of the zone may lead elsewhere.
+Together with `dnsZone`, which asks for a new zone, they are refused:
+`hosting.site.error.zone_and_address` on `dnsZone`.
+
+- `holding` answers the longest zone of the site's account that holds the name by whole labels, the
+  name of the zone itself included. When any zone around the name belongs to another account there is
+  none, and the refusal, `hosting.site.error.no_zone` on `domain`, is the same as for no zone at all,
+  except to a caller `holder` answers.
+- `add_addresses` looks at the A, AAAA and CNAME records of the name. An address that stands already
+  is left alone. Any other address or a CNAME is never overwritten and gives
+  `hosting.site.error.record_taken` on `domain` with the `type` of that record; its value is not
+  told, since the token may have no mask for `dns.record.list`. An NS record at the name or at a
+  parent of it below the root of the zone gives `hosting.site.error.delegated` with the delegated
+  name: a record added there would not be served. What is missing is added by `dns.record.create`,
+  with its checks, its limit, the serial of the zone and its event. That call locks the zone, and
+  the addresses and the delegation are read once more after it, so a record written in between is
+  seen too.
+- The site and its records commit in one transaction, the records before the certificate is asked
+  for, and an error of one leaves neither. The zone is locked after the site, and nothing in `dns`
+  reaches for a site. A repeat adds what is missing. Withdrawing the site leaves the records, as it
+  leaves a zone.
+- `dns-peer` adds no records: both answer `dns_peer.error.elsewhere` on `domain`.
 
 ## DNS to DNS: secondary servers
 

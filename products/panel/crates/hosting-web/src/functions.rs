@@ -8,15 +8,16 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde_json;
 use keel::sdk::system::AccountSource;
 use keel::types::Scope;
-use keel_hosting_users::api::{HostingUser, HostingUsers};
+use keel_hosting_users::api::{HostingUser, HostingUsers, account_labels};
 
 use crate::api::{Deferred, DnsProvider, SiteCertificates, SiteZone};
 use crate::host::{Effects, Files, Gone, Turn};
 use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
+use crate::record::{self, Record};
 use crate::target::{self, TARGET_MAX};
 use crate::{lifecycle, site};
 
-const READ: &str = "hosting.site.read";
+pub(crate) const READ: &str = "hosting.site.read";
 pub(crate) const MANAGE: &str = "hosting.site.manage";
 const LIST: &str = "hosting.site.list";
 const GET: &str = "hosting.site.get";
@@ -30,6 +31,7 @@ pub(crate) const USER: &str = "hosting.site.error.user";
 const USER_PENDING: &str = "hosting.site.error.user_pending";
 pub(crate) const SITE_ID: &str = "hosting.site.error.site_id";
 const FOREIGN_ZONE: &str = "hosting.site.error.foreign_zone";
+const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
 const TARGET_FIXED: &str = "hosting.site.error.target_fixed";
 const TARGET_PHP: &str = "hosting.site.error.target_php";
 const REMOVING: &str = "hosting.site.error.removing";
@@ -253,6 +255,7 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
                         target: None,
                         origin: None,
                         dns_zone: params.dns_zone,
+                        record: None,
                         lets_encrypt: params.lets_encrypt,
                     },
                 )
@@ -271,6 +274,7 @@ pub(crate) struct NewSite {
     pub(crate) target: Option<String>,
     pub(crate) origin: Option<String>,
     pub(crate) dns_zone: bool,
+    pub(crate) record: Option<Record>,
     pub(crate) lets_encrypt: bool,
 }
 
@@ -312,7 +316,12 @@ pub(crate) async fn place<P: Send + Sync>(
     }
     .insert(tx)
     .await?;
-    ask(call, &id, account, &new.domain, zone, new.lets_encrypt).await?;
+    let asked = Asked {
+        zone,
+        record: new.record.as_ref(),
+        certificate: new.lets_encrypt,
+    };
+    ask(call, &id, account, &new.domain, asked).await?;
     apply_after_commit(call, turn, vec![row.id.clone()], Files::Prepare)?;
     Ok(row)
 }
@@ -332,7 +341,7 @@ pub(crate) async fn has_zone<P: Send + Sync>(
         .await
 }
 
-fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone {
+pub(crate) fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone {
     SiteZone {
         name: domain.to_owned(),
         account,
@@ -340,22 +349,30 @@ fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone {
     }
 }
 
+pub(crate) struct Asked<'a> {
+    pub(crate) zone: bool,
+    pub(crate) record: Option<&'a Record>,
+    pub(crate) certificate: bool,
+}
+
 pub(crate) async fn ask<P: Send + Sync>(
     call: &Call<P>,
     id: &Id,
     account: Id,
     domain: &str,
-    zone: bool,
-    certificate: bool,
+    asked: Asked<'_>,
 ) -> Result<()> {
     let invoke = |func: &str, params: Value| call.invoke(func, params);
-    if zone {
+    if asked.zone {
         let dns = call.require::<dyn DnsProvider>()?;
         let after = |hook: Deferred| call.after_commit(hook);
         dns.add_zone(&invoke, &after, id, &zone_of(call, account, domain))
             .await?;
     }
-    if certificate {
+    if let Some(record) = asked.record {
+        record::add(call, account, domain, record).await?;
+    }
+    if asked.certificate {
         call.require::<dyn SiteCertificates>()?
             .request(&invoke, id)
             .await?;
@@ -456,12 +473,41 @@ async fn refuse_foreign<P: Send + Sync>(
             own_account,
         };
         if dns.foreign(&invoke, &zone).await? {
-            return Err(KeelError::validation(FOREIGN_ZONE)
-                .field(field)
-                .param("name", name));
+            let refusal = named_holder(call, &zone, field).await?;
+            return Err(refusal.unwrap_or_else(|| {
+                KeelError::validation(FOREIGN_ZONE)
+                    .field(field)
+                    .param("name", name)
+            }));
         }
     }
     Ok(())
+}
+
+pub(crate) async fn named_holder<P: Send + Sync>(
+    call: &Call<P>,
+    site: &SiteZone,
+    field: &str,
+) -> Result<Option<KeelError>> {
+    if !zones(call)? {
+        return Ok(None);
+    }
+    let invoke = |func: &str, params: Value| call.invoke(func, params);
+    let Some(holder) = call
+        .require::<dyn DnsProvider>()?
+        .holder(&invoke, &call.principal().scope, site)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let labels = account_labels(call, [holder.account.as_str()]).await?;
+    Ok(labels.get(&holder.account).map(|label| {
+        KeelError::validation(ZONE_OF_ACCOUNT)
+            .field(field)
+            .param("name", site.name.as_str())
+            .param("zone", holder.zone.as_str())
+            .param("account", label.as_str())
+    }))
 }
 
 pub(crate) fn delete(turn: Turn) -> FunctionDef {

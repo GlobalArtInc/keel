@@ -16,6 +16,7 @@ use crate::ours::{self, Ours, OursList};
 use crate::rights::guarded;
 use crate::stored;
 use crate::touched::{self, TouchedList};
+use crate::vacated::VacatedList;
 
 pub const ROOT: &str = "/var/lib/keel-containers";
 
@@ -96,6 +97,10 @@ impl Store {
 
     pub(crate) fn ours(&self) -> OursList<'_> {
         OursList::new(self)
+    }
+
+    pub(crate) fn vacated(&self) -> VacatedList<'_> {
+        VacatedList::new(self)
     }
 
     pub fn files(&self) -> Files<'_> {

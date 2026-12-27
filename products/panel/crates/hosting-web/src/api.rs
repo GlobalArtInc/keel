@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::futures::future::BoxFuture;
+use keel::types::Scope;
 use keel_host::api::Origin;
 
 pub type Invoke<'a> = dyn Fn(&str, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync + 'a;
@@ -23,6 +25,26 @@ pub struct ZoneRecord {
     pub name: String,
     pub value: String,
     pub priority: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldZone {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoneHolder {
+    pub zone: String,
+    pub account: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placed {
+    Here,
+    NoZone,
+    Taken { kind: String },
+    Delegated { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +71,20 @@ pub trait DnsProvider: Send + Sync {
         zone: &SiteZone,
         records: &[ZoneRecord],
     ) -> Result<bool>;
+    async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
+    async fn holder(
+        &self,
+        invoke: &Invoke<'_>,
+        scope: &Scope,
+        site: &SiteZone,
+    ) -> Result<Option<ZoneHolder>>;
+    async fn add_addresses(
+        &self,
+        invoke: &Invoke<'_>,
+        site: &SiteZone,
+        zone: &HeldZone,
+        addresses: &[IpAddr],
+    ) -> Result<Placed>;
     async fn open(&self, db: &Db, zone: &SiteZone) -> Result<String>;
 }
 

@@ -132,7 +132,10 @@ fn bridged_by(
         .find(|manifest| {
             manifest.id != id
                 && set.contains_key(manifest.id)
-                && manifest.bridges.iter().any(|bridge| bridge.to == id)
+                && manifest
+                    .bridges
+                    .iter()
+                    .any(|bridge| bridge.to == id && bridge.remote_needs_peer)
         })
         .map(|manifest| manifest.id)
 }
@@ -164,9 +167,80 @@ fn parse(value: &Value) -> Result<EnabledSet, ProductsError> {
 
 #[cfg(test)]
 mod tests {
+    use keel_sdk::{Brand, Bridge, LevelLabels, ModuleDef, Registrar};
     use serde_json::json;
 
     use super::*;
+
+    static LINK: ModuleDef = ModuleDef {
+        id: "link",
+        version: "0.1.0",
+        sdk: keel_sdk::VERSION,
+        requires: &[],
+        migrations: None,
+        init: no_init,
+    };
+
+    static TO_HOSTING: [Bridge; 1] = [Bridge {
+        to: "hosting",
+        local: &LINK,
+        remote: &LINK,
+        remote_needs_peer: false,
+    }];
+
+    static TO_ZONES: [Bridge; 1] = [Bridge {
+        to: "zones",
+        local: &LINK,
+        remote: &LINK,
+        remote_needs_peer: true,
+    }];
+
+    static BOXES: ProductManifest = product("boxes", &TO_HOSTING);
+    static HOSTING: ProductManifest = product("hosting", &TO_ZONES);
+    static ZONES: ProductManifest = product("zones", &[]);
+
+    fn no_init(_: &mut Registrar) -> keel_sdk::Result<()> {
+        Ok(())
+    }
+
+    const fn product(id: &'static str, bridges: &'static [Bridge]) -> ProductManifest {
+        ProductManifest {
+            id,
+            name: id,
+            version: "0.1.0",
+            api: 1,
+            brand: Brand {
+                logo: "logo",
+                hue: 0,
+                chroma: 0.0,
+            },
+            modules: &[],
+            companion: false,
+            bridges,
+            menu: &[],
+            levels: LevelLabels {
+                labels: &[],
+                disabled: &[],
+            },
+            account_kinds: &[],
+            i18n: &[],
+            assets: &[],
+        }
+    }
+
+    #[test]
+    fn only_a_bridge_whose_remote_side_needs_a_neighbour_asks_for_consent() {
+        let carried = [&BOXES, &HOSTING, &ZONES];
+        let set = parse(&json!({
+            "boxes": { "enabledAt": "2026-09-12T10:00:00Z", "by": "install" },
+            "hosting": { "enabledAt": "2026-09-12T10:00:00Z", "by": "install" },
+            "zones": { "enabledAt": "2026-09-12T10:00:00Z", "by": "install" }
+        }))
+        .unwrap();
+        assert_eq!(bridged_by(&carried, &set, "zones"), Some("hosting"));
+        assert_eq!(bridged_by(&carried, &set, "hosting"), None);
+        assert_eq!(bridged_by(&carried, &set, "boxes"), None);
+    }
 
     #[test]
     fn the_stored_value_maps_product_ids_to_when_and_by_whom_they_were_enabled() {

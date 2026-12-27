@@ -12,7 +12,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::homedir::{Fresh, Root, entry_owners};
+use super::locks::{Claim, Held, Locks};
 use super::reap::{self, Stopped};
+use super::turns::Object;
 use super::{Call, Dest, OP_USER_DELETE};
 use crate::accounts::{Accounts, User};
 use crate::journal::{self, Stop};
@@ -313,14 +315,58 @@ pub(super) struct Who<'a> {
     pub(super) request_id: &'a str,
 }
 
-pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Value, Failure> {
+fn standing(call: &Call<'_>, name: &str) -> Result<Option<(User, PathBuf)>, Failure> {
+    let Some(user) = call.accounts().user(name)? else {
+        return Ok(None);
+    };
+    call.ours(call.uid_range()?, &user, name)?;
+    let home = canonical_home(Path::new(&user.home))?;
+    Ok(Some((user, home)))
+}
+
+fn canonical_home(home: &Path) -> Result<PathBuf, Failure> {
+    let (Some(parent), Some(name)) = (home.parent(), home.file_name()) else {
+        return Ok(home.to_owned());
+    };
+    match parent.canonicalize() {
+        Ok(parent) => Ok(parent.join(name)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(home.to_owned())
+        }
+        Err(error) => Err(Failure::io(parent.display(), &error)),
+    }
+}
+
+pub(super) fn claim(call: &Call<'_>, locks: &Locks, args: &Delete) -> Result<Claim, Failure> {
+    call.account_name(&args.name)?;
+    call.uid_range()?;
+    let claim = match standing(call, &args.name)? {
+        Some((_, home)) => locks.host_and(Object::Directory(home)),
+        None => locks.host(),
+    };
+    Ok(claim.then(locks.accounts_alone()))
+}
+
+pub(super) fn delete(
+    call: &Call<'_>,
+    held: &Held,
+    who: Who<'_>,
+    args: Delete,
+) -> Result<Option<Value>, Failure> {
     call.account_name(&args.name)?;
     let range = call.uid_range()?;
     let accounts = call.accounts();
-    let Some(user) = accounts.user(&args.name)? else {
-        return Ok(json!({ "removed": false }));
+    let Some((user, home)) = standing(call, &args.name)? else {
+        return Ok(Some(json!({ "removed": false })));
     };
-    call.ours(range, &user, &args.name)?;
+    if !held.covers(&Object::Directory(home)) {
+        return Ok(None);
+    }
     let remove_home = if call.bare() {
         args.remove_home && removable_home(call, &user)?
     } else {
@@ -364,9 +410,11 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
         )?;
     }
     if call.bare() && args.remove_home {
-        return Ok(json!({ "removed": true, "home_removed": remove_home }));
+        return Ok(Some(
+            json!({ "removed": true, "home_removed": remove_home }),
+        ));
     }
-    Ok(json!({ "removed": true }))
+    Ok(Some(json!({ "removed": true })))
 }
 
 pub(crate) fn silence(

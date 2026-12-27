@@ -330,7 +330,7 @@ async fn an_address_of_the_server_itself_is_never_connected_to() {
         "2002:a00:7::1",
         "64:ff9b:1::a00:7",
     ] {
-        assert!(!crate::address::is_closed(open.parse().unwrap()), "{open}");
+        assert!(!keel_types::net::is_closed(open.parse().unwrap()), "{open}");
     }
 }
 

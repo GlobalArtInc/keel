@@ -14,7 +14,11 @@ pub trait System: Send + Sync {
 
     fn busy_ports(&self) -> Result<BusyPorts, String>;
 
-    fn guard_ports(&self, published: &[Published]) -> Result<(), String>;
+    fn guard_ports(&self, published: &[Published], closed: &[Taken]) -> Result<(), String>;
+
+    fn close_ports(&self, _closed: &[Taken], _lifted: &[Taken]) -> Result<(), String> {
+        Err("nobody changes the closed ports alone".to_owned())
+    }
 
     fn restart_engine(&self, engine: Kind) -> Result<(), String>;
 

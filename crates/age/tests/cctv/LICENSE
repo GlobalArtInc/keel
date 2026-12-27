@@ -1,0 +1,19 @@
+The files under testdata are test vectors of the age file format from the directory age/testdata of
+https://github.com/C2SP/CCTV at commit b88c4b206254ac543df240097e0f1fcc6a664821, unchanged. The
+vectors of the ASCII armor and of the hybrid recipient are left out.
+
+They are available under the Zero-Clause BSD, the CC0 1.0 or the Unlicense license, to your choice.
+The Zero-Clause BSD license:
+
+Copyright (c) 2022 The age Authors
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted.
+
+The software is provided "as is" and the author disclaims all warranties with
+regard to this software including all implied warranties of merchantability and
+fitness. In no event shall the author be liable for any special, direct,
+indirect, or consequential damages or any damages whatsoever resulting from loss
+of use, data or profits, whether in an action of contract, negligence or other
+tortious action, arising out of or in connection with the use or performance of
+this software.

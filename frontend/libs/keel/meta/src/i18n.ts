@@ -10,7 +10,7 @@ const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 export interface DerivedKey {
   member: string;
   key: string;
-  shared: string;
+  shared?: string;
 }
 
 export type Messages = Record<string, unknown>;
@@ -38,7 +38,11 @@ export function derivedKeys(descriptor: Descriptor): DerivedKey[] {
     keys.push(`page ${page.id}`, `page.${page.id}`);
   }
   for (const action of ui.actions ?? []) {
-    keys.push(`action ${action.id}`, `action.${action.id}`);
+    if (action.label) {
+      keys.explicit(`action ${action.id}`, action.label);
+    } else {
+      keys.push(`action ${action.id}`, `action.${action.id}`);
+    }
   }
   for (const column of ui.columns ?? []) {
     pushColumn(keys, column);
@@ -177,6 +181,14 @@ class Keys {
     }
     this.seen.add(key);
     this.derived.push({ member, key, shared: `${SHARED_PREFIX}.${tail}` });
+  }
+
+  explicit(member: string, key: string): void {
+    if (this.seen.has(key)) {
+      return;
+    }
+    this.seen.add(key);
+    this.derived.push({ member, key });
   }
 }
 

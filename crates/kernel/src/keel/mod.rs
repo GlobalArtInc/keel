@@ -18,7 +18,9 @@ use keel_sdk::prelude::*;
 use keel_sdk::{MenuSection, ModuleDef, Registrar};
 
 pub use accounts::{RESELLER_KIND, SYSTEM_KIND};
-pub(crate) use components::{LIST as COMPONENT_LIST, ProgramLinks, link_programs};
+pub(crate) use components::{
+    LIST as COMPONENT_LIST, ProgramLinks, REMOVAL as COMPONENT_REMOVAL, link_programs,
+};
 use health::DOCTOR_RUN;
 pub use health::LOGS_TAIL;
 pub use idempotency::PRUNE as IDEMPOTENCY_PRUNE;
@@ -115,7 +117,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(components::removal())
         .function(components::settle())
         .before(components::ON, components::learn)
-        .before(components::OFF, components::learn)
+        .before(components::OFF, components::examine)
         .function(restart::restart())
         .function(idempotency::prune())
         .function(setup::admin())

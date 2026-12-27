@@ -67,8 +67,10 @@ every first-party product, with the one shell build embedded:
   and without a new dependency; sign-in through outside services and passkeys added no crate either,
   and `keel-system` is compiled for size (`opt-level = "s"`) as the crates of the products are.
   0.8.0 raised it to 60,000,000 for containers and Kubernetes, which took it to 59,636,560 bytes at
-  rc.15, and then to the 66,000,000 bytes `hack/size-cap` holds: PostgreSQL for the clients brought
-  rc.16 to 60,517,680, and the rest of the Kubernetes sections and charts follow.
+  rc.15, and then to 66,000,000: PostgreSQL for the clients brought rc.16 to 60,517,680, and the rest
+  of the Kubernetes sections and charts took rc.39 to 65,610,704. The publication of a container on a
+  domain and the client of an S3 storage brought rc.40 to 66,217,264, and `hack/size-cap` holds
+  70,000,000 bytes since: the backups on such a storage and MariaDB from the panel follow.
   `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
   workflow after `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
@@ -397,6 +399,15 @@ a message that names the expiry and says to try later or to use another channel;
 a `--version` never expires. The installer creates no administrator; it prints the setup
 link the first start logs, and the page behind it calls `keel.setup.admin`.
 
+Without `--listen` the installer writes `listen: "0.0.0.0:1500"`, so the panel opens over the
+network as soon as the installation ends; the kernel's own default stays on the loopback address.
+An installation on a server that answers on the loopback address alone looks broken to the person
+who just made it, and the way in is guarded without that restriction: TLS from the first start, a
+one-time setup link with a long key, the login limits of `auth` against guessing and the bounds on
+connections ("Configuration" below). `--listen 127.0.0.1:1500` keeps the panel to the server,
+reached through `ssh -L`. The report says when the panel is open on every address and how to close
+it, and prints the `ssh -L` command when it listens on a loopback address.
+
 The M4 acceptance test for this section is: on a clean Debian or Ubuntu,
 `curl | bash -s -- --product dns` installs Keel with `dns` enabled, and no process except the
 privileged unit runs as root; at M5 `keel product enable panel` on the same host yields one login
@@ -407,9 +418,9 @@ that sees both products ([../plan.md](../plan.md)).
 Keel listens on TLS from its very first start. The session cookie carries the `__Host-` prefix
 ([03-access.md](03-access.md)), and a browser does not store such a cookie for a plain HTTP origin —
 a first visit over plain HTTP by IP address would leave the operator unable to log in. There is no
-plain listener and no redirect port: a plain request to the TLS port gets no HTTP answer, so a
-browser reports a protocol error instead of showing a login page whose cookie it would refuse, and a
-second port would be one more thing to open and to explain. The pair is the one `tls.cert` and
+plain listener and no second port, which would be one more thing to open and to explain: the TLS port
+itself answers a plain request with a redirect to `https://` and never with a page, so nobody sees a
+login page whose cookie the browser would refuse. The pair is the one `tls.cert` and
 `tls.key` name in `config.yaml`, or the one the binary generates at first start under
 `<data_dir>/tls` (`cert.pem`, `key.pem` with mode `0600` in a `0700` directory) with rcgen: an ECDSA
 P-256 key and a certificate valid for ten years whose subject alternative names are the host name,
@@ -528,9 +539,9 @@ fill, and a newcomer enters while one is left. An IPv4 address counts as itself,
 mapped into IPv6, and an IPv6 address as its `/64`. The loopback addresses count together, have 64
 places of their own and take none of the 512, so `ssh -L 1500:127.0.0.1:1500 root@host` stays a way
 in while the rest is taken, provided the installation listens on the loopback address or on every
-address. A connection over the limit is closed at once, with no answer and a line in the log at
-debug level; none waits for a place and none is put out for another. One that turned into a
-WebSocket keeps its place until it ends. A connection from `trusted_proxies` is not counted, since a
+address, as it does when `install.sh` is given no `--listen`. A connection over the limit is
+closed at once, with no answer and a line in the log at debug level; none waits for a place and
+none is put out for another. One that turned into a WebSocket keeps its place until it ends. A connection from `trusted_proxies` is not counted, since a
 proxy brings everybody through a few addresses. A reverse proxy therefore has to be listed there, or
 all its visitors share the places of one address, and what its clients may open is for the proxy to
 bound.
@@ -540,13 +551,34 @@ being read and counted in the same way by the address of the client, which behin
 the one the proxy names: 1024 for calls, at most 16 of them for an address, and 16 for endpoints, at
 most 4 of them for an address ([10-contracts.md](10-contracts.md)).
 
-A connection is closed after 10 seconds without a finished TLS handshake. One over HTTP/1.1 is closed
-after 150 seconds without the whole head of a request, counted from the handshake or from the end of
-the answer before, which is also how long an idle one is kept: a proxy that keeps connections to the
-panel open over HTTP/1.1 has to let go of an idle one sooner than that, or it may send a request into
-one that is being closed. Over HTTP/2 a ping goes out every 60 seconds and the connection is closed
-when it is not answered within 120, so one that is idle and answers stays open. A long answer, an
-event stream and a WebSocket are not cut by these limits.
+The port looks at the first byte of a connection that has a place, without taking it. The one a TLS
+handshake begins with goes to the handshake. A capital letter begins a request in plain HTTP: its
+head is read up to 8 KiB, the answer is sent and the connection is closed, and neither a route nor a
+module sees it. `GET` and `HEAD` with one valid `Host` and a target that starts with `/` get
+`307 Temporary Redirect` to `https://`, the same `Host` and the same target, with
+`Cache-Control: no-store`. The redirect is temporary because a browser remembers a permanent one,
+and the port may serve something else one day. The address is the one the client sent and no other,
+whether or not the client is a trusted proxy. A request that carries `Forwarded`, `Via`,
+`X-Forwarded-For`, `X-Forwarded-Proto` or `X-Real-IP`, or that is made over HTTP/1.0, came through a
+proxy, which would hand its visitors a redirect to the address they are at, without end: it gets
+`400` and a line of text that says a proxy has to connect with `https://`. The values of these
+headers are not read. A proxy that speaks HTTP/1.1 and adds none of them cannot be told from a
+browser and gets the redirect. A `Host` is a name, an IPv4 address or an IPv6 address in brackets,
+with an optional port, and a target is printable ASCII. Any other request gets `400` and a line of
+text that says the port speaks HTTPS. The log has one line at debug level with the address of the
+client and nothing of the request, since a target may carry a setup key. Any other first byte closes
+the connection without an answer.
+
+A connection is closed after 10 seconds without a finished TLS handshake, counted from the moment it
+is accepted. The same 10 seconds bound a silent connection and all of a plain request: its head, the
+answer and the wait for the client to close its side, until which the place is held; after 1 MiB
+more from the client the connection is closed without that wait. One over HTTP/1.1 is closed after
+150 seconds without the whole head of a request, counted from the handshake or from the end of the
+answer before, which is also how long an idle one is kept: a proxy that keeps connections to the
+panel open over HTTP/1.1 has to let go of an idle one sooner than that, or it may send a request
+into one that is being closed. Over HTTP/2 a ping goes out every 60 seconds and the connection is
+closed when it is not answered within 120, so one that is idle and answers stays open. A long
+answer, an event stream and a WebSocket are not cut by these limits.
 
 The runtime binds the listener before the kernel boots and attaches the dispatcher after it, so
 `/healthz` answers `{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and
@@ -807,9 +839,9 @@ and the schema versions of the modules. It contains:
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup
 inspect <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose
-archive is offered for download. This local target is the only one: the S3 target, and the crate
-`keel-storage` that is to hold the targets, were moved to M5 with `hosting-backup`, which M5 built
-with local archives only, so remote targets wait for a later milestone. The per-site backups of
+archive is offered for download. This local target is the only one: the crate `keel-storage` is a
+client of S3 storages ([04-storage.md](04-storage.md)), but no backup uses it yet, so remote targets
+wait for a later milestone. The per-site backups of
 `panel` are archives of their own in the agent's root `backups`, taken and restored by
 `hosting-backup` as tasks of that module ([06-host.md](06-host.md)); the installation backup
 carries the module's two tables like every other table and none of the site archives, and its

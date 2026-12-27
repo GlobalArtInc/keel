@@ -160,7 +160,11 @@ admits_rehearsal_http() {
 check "install.sh refuses a plain http channel without --insecure-rehearsal-channel" refuses_plain_http
 check "install.sh admits a plain http channel with --insecure-rehearsal-channel and warns" admits_rehearsal_http
 rendered_config() {
-  bash -c 'set -Eeuo pipefail; source deploy/install.sh; channel_url=$1; insecure_rehearsal_channel=$2; render_config' bash "$@"
+  bash -c 'set -Eeuo pipefail; source deploy/install.sh; listen=$KERNEL_LISTEN; channel_url=$1; insecure_rehearsal_channel=$2; render_config' bash "$@"
+}
+
+rendered_listen() {
+  bash -c 'set -Eeuo pipefail; source deploy/install.sh; parse_args --product demo "$@"; render_config' bash "$@"
 }
 
 refuses_odd_rehearsal_url() {
@@ -179,6 +183,8 @@ check "install.sh refuses a rehearsal channel address with a backslash" refuses_
 check "install.sh refuses a rehearsal channel address with a single quote" refuses_odd_rehearsal_url "http://a'b/"
 check "install.sh refuses a rehearsal channel address with a space" refuses_odd_rehearsal_url 'http://a b/'
 check "install.sh refuses a rehearsal channel address with a dollar sign" refuses_odd_rehearsal_url 'http://a$b/'
+check "install.sh listens on every address without --listen" test "$(rendered_listen)" = 'listen: "0.0.0.0:1500"'
+check "install.sh writes no listen for the kernel's default" test -z "$(rendered_listen --listen 127.0.0.1:1500)"
 check "the deploy README names the rehearsal flag and the setting" test "$(grep -cF -e '--insecure-rehearsal-channel' -e 'insecure_rehearsal_channel' deploy/README.md)" -ge 2
 check "install-vm.sh names its plain http channel as a rehearsal" grep -qF -- '--channel-url "http://127.0.0.1:$CHANNEL_PORT/" --insecure-rehearsal-channel' hack/install-vm.sh
 check "update-vm.sh names its plain http channel as a rehearsal for the kernel and the root side" test "$(grep -cF -e 'insecure_rehearsal_channel: true' -e '--insecure-rehearsal-channel --release-key' hack/update-vm.sh)" = "2"
@@ -234,11 +240,11 @@ check "update-vm.sh --help prints the usage and exits 0" prints_usage hack/updat
 check "backup-vm.sh --help prints the usage and exits 0" prints_usage hack/backup-vm.sh
 check "install-vm.sh --help prints the usage and exits 0" prints_usage hack/install-vm.sh
 check "dns-vm.sh --help prints the usage and exits 0" prints_usage hack/dns-vm.sh
-check "dns-vm.sh installs through install.sh with dns from a local archive" grep -qF 'bash deploy/install.sh --product dns --binary "$archive" --yes' hack/dns-vm.sh
+check "dns-vm.sh installs through install.sh with dns from a local archive" grep -qF 'bash deploy/install.sh --product dns --listen 127.0.0.1:1500 --binary "$archive" --yes' hack/dns-vm.sh
 check "dns-vm.sh asks named for the zones with dig" grep -qF 'check "named answers $CLI_ZONE authoritatively" served "$CLI_ZONE"' hack/dns-vm.sh
 check "dns-vm.sh proves the rollback of a broken template without downtime" grep -qF 'check "named answered every poll during the broken apply"' hack/dns-vm.sh
 check "panel-vm.sh --help prints the usage and exits 0" prints_usage hack/panel-vm.sh
-check "panel-vm.sh installs through install.sh with panel from a local archive" grep -qF 'bash deploy/install.sh --product panel --binary "$archive" --yes' hack/panel-vm.sh
+check "panel-vm.sh installs through install.sh with panel from a local archive" grep -qF 'bash deploy/install.sh --product panel --listen 127.0.0.1:1500 --binary "$archive" --yes' hack/panel-vm.sh
 check "panel-vm.sh proves the lock of a suspended account" grep -qF 'check "the operating-system account is locked and expired while its account is suspended"' hack/panel-vm.sh
 check "panel-vm.sh proves the removal with the account" grep -qF 'check "$USER_NAME and its home are gone"' hack/panel-vm.sh
 check "panel-vm.sh proves nginx serving an issued certificate" grep -qF 'check "nginx serves the issued certificate"' hack/panel-vm.sh

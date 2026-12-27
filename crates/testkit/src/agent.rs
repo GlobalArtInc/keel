@@ -166,20 +166,14 @@ fn operation(op: AgentOp) -> Operation {
         Operation::stream(&name, &class, move |call, args| {
             op.open(&Scope(call), args)
                 .map(|(data, stream)| (data, OwnedFd::from(stream)))
-                .map_err(|error| Failure::new(error.key(), error.detail()))
+                .map_err(refused)
         })
     } else {
         Operation::new(&name, &class, move |call, args| {
-            op.run(&Scope(call), args)
-                .map_err(|error| Failure::new(error.key(), error.detail()))
+            op.run(&Scope(call), args).map_err(refused)
         })
     };
-    let operation = operation.access(move |args| match named.access(args) {
-        Ok(AgentAccess::Read) => Ok(Access::Read),
-        Ok(AgentAccess::Host) => Ok(Access::Host),
-        Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),
-        Err(error) => Err(Failure::new(error.key(), error.detail())),
-    });
+    let operation = operation.access(move |args| named.access(args).map(access).map_err(refused));
     let operation = if at_console {
         operation.at_console()
     } else {
@@ -189,6 +183,23 @@ fn operation(op: AgentOp) -> Operation {
         Some(limit) => operation.answers_within(limit),
         None => operation,
     }
+}
+
+fn access(access: AgentAccess) -> Access {
+    match access {
+        AgentAccess::Read => Access::Read,
+        AgentAccess::Host => Access::Host,
+        AgentAccess::Object(key) => Access::Object(key),
+        AgentAccess::Home(home) => Access::Home {
+            root: home.root().to_owned(),
+            name: home.name().to_owned(),
+            beside: home.beside().to_vec(),
+        },
+    }
+}
+
+fn refused(error: AgentOpError) -> Failure {
+    Failure::new(error.key(), error.detail())
 }
 
 fn template(template: &ConfigTemplate) -> Template {

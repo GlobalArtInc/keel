@@ -432,6 +432,25 @@ jobs:
           path: frontend/storybook-static
           if-no-files-found: ignore
 
+  storage:
+    name: storage
+    needs: scope
+    if: ${{ !cancelled() && contains(needs.scope.outputs.crates, 'keel-storage') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: The client against an S3 server
+        run: crates/storage/tests/live.sh
+
   containers-agent:
     name: containers agent on ${{ matrix.engine }}
     needs: scope

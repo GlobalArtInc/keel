@@ -840,6 +840,7 @@ mod tests {
             to: "dns",
             local: &DNS_LOCAL,
             remote: &DNS_PEER,
+            remote_needs_peer: true,
         }],
         menu: &[],
         levels: keel_sdk::LevelLabels {

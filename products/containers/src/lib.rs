@@ -24,10 +24,16 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_host::MODULE,
         &keel_containers_servers::MODULE,
         &keel_containers_core::MODULE,
+        &keel_containers_publish::MODULE,
         &keel_containers_stacks::MODULE,
     ],
     companion: true,
-    bridges: &[],
+    bridges: &[Bridge {
+        to: "panel",
+        local: &keel_containers_publish_local::MODULE,
+        remote: &keel_containers_publish_off::MODULE,
+        remote_needs_peer: false,
+    }],
     menu: &[MenuGroup {
         id: "containers",
         label: "menu.containers",
@@ -75,6 +81,7 @@ mod tests {
                 "host",
                 "containers_server",
                 "containers",
+                "containers_publication",
                 "containers_stack"
             ]
         );
@@ -98,6 +105,19 @@ mod tests {
                 messages["menu"]["containers"].as_str().map(str::is_empty),
                 Some(false)
             );
+        }
+    }
+
+    #[test]
+    fn publishing_reaches_keelpanel_over_a_bridge_with_a_side_for_its_absence() {
+        assert_eq!(MANIFEST.bridges.len(), 1);
+        let bridge = &MANIFEST.bridges[0];
+        assert_eq!(bridge.to, "panel");
+        assert_eq!(bridge.local.id, "containers_publication_local");
+        assert_eq!(bridge.remote.id, "containers_publication_off");
+        assert!(!bridge.remote_needs_peer);
+        for side in [bridge.local, bridge.remote] {
+            assert!(!MANIFEST.module_ids().any(|id| id == side.id));
         }
     }
 

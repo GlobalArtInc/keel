@@ -132,15 +132,25 @@ struct Resolved {
 }
 
 pub(crate) fn pack_op() -> AgentOp {
-    AgentOp::new::<SiteArchive, Contents>(PACK, pack)
+    AgentOp::in_home::<SiteArchive, Contents>(PACK, home, pack)
         .answers_within(ANSWER_LIMIT)
         .policy(CLASS)
 }
 
 pub(crate) fn unpack_op() -> AgentOp {
-    AgentOp::new::<SiteArchive, Contents>(UNPACK, unpack)
+    AgentOp::in_home::<SiteArchive, Contents>(UNPACK, home_and_maildirs, unpack)
         .answers_within(ANSWER_LIMIT)
         .policy(CLASS)
+}
+
+fn home(args: &SiteArchive) -> AgentHome {
+    AgentHome::new(HOMES, &args.home)
+}
+
+fn home_and_maildirs(args: &SiteArchive) -> AgentHome {
+    args.mailboxes.iter().fold(home(args), |home, mailbox| {
+        home.and(MAILDIRS, &mailbox.maildir)
+    })
 }
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
@@ -406,6 +416,7 @@ fn extract_dump(
     let Some((name, dump)) = found else {
         return Ok(None);
     };
+    seal::remove(dump)?;
     discard(dump)?;
     let mut target = Hashing::new(tree::create_private(dump)?);
     io::copy(entry, &mut target)?;
@@ -856,6 +867,37 @@ mod tests {
             unsealed.detail()
         );
         assert!(!archive.exists());
+    }
+
+    #[test]
+    fn a_dump_a_restore_did_not_finish_keeps_no_digest_of_the_one_before_it() {
+        let scope = Scope::new();
+        let dump = scope.path("dumps/keel-panel-b1-0.sql");
+        sealed(&dump, "SELECT 1;\n");
+        let dumps = BTreeMap::from([("hp_alice_wp", dump.as_path())]);
+        let mut late = Timed::new("SELECT 2;\n".as_bytes(), Instant::now());
+        let file = OsStr::new("hp_alice_wp.sql");
+        let cut = extract_dump(&mut late, file, DUMP_SUFFIX, &dumps).unwrap_err();
+        assert_eq!(cut.kind(), io::ErrorKind::TimedOut);
+        assert!(!scope.path("dumps/.keel-panel-b1-0.sql.sha256").exists());
+    }
+
+    #[test]
+    fn a_backup_names_its_home_and_a_restore_the_maildirs_it_writes_as_well() {
+        let sent = serde_json::to_value(args()).unwrap();
+        let mut unknown = sent.clone();
+        unknown["path"] = json!("/etc");
+        let packed = AgentHome::new("homes", "keel-panel-alice");
+        let unpacked = packed
+            .clone()
+            .and("maildirs", "keel-panel-m1")
+            .and("maildirs", "keel-panel-m2");
+        for (op, named) in [(pack_op(), packed), (unpack_op(), unpacked)] {
+            assert_eq!(op.access(&sent), Ok(AgentAccess::Home(named)));
+            assert_eq!(op.answer_limit(), Some(ANSWER_LIMIT));
+            let refused = op.access(&unknown).unwrap_err();
+            assert_eq!(refused.key(), ERROR_ARGS, "{}", op.name());
+        }
     }
 
     #[test]

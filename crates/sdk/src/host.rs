@@ -162,10 +162,45 @@ impl AgentOpError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentHome {
+    root: String,
+    name: String,
+    beside: Vec<(String, String)>,
+}
+
+impl AgentHome {
+    pub fn new(root: &str, name: &str) -> Self {
+        Self {
+            root: root.to_owned(),
+            name: name.to_owned(),
+            beside: Vec::new(),
+        }
+    }
+
+    pub fn and(mut self, root: &str, name: &str) -> Self {
+        self.beside.push((root.to_owned(), name.to_owned()));
+        self
+    }
+
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn beside(&self) -> &[(String, String)] {
+        &self.beside
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentAccess {
     Read,
     Host,
     Object(String),
+    Home(AgentHome),
 }
 
 pub struct AgentStream(UnixStream);
@@ -273,6 +308,21 @@ impl AgentOp {
     {
         Self {
             access: Arc::new(move |args| object(key(&decoded(args)?))),
+            ..Self::new(name, handler)
+        }
+    }
+
+    pub fn in_home<A, R>(
+        name: &str,
+        home: impl Fn(&A) -> AgentHome + Send + Sync + 'static,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<R, AgentOpError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        Self {
+            access: Arc::new(move |args| Ok(AgentAccess::Home(home(&decoded(args)?)))),
             ..Self::new(name, handler)
         }
     }
@@ -891,6 +941,32 @@ mod tests {
             AgentOpError::new("host.error.policy", "no greeting")
         );
         assert!(format!("{op:?}").contains("vm.libvirt.create"));
+    }
+
+    #[test]
+    fn an_agent_op_takes_the_host_alone_unless_it_names_the_home_it_works_in() {
+        let host = AgentOp::new::<Args, Answer>("vm.libvirt.create", answer);
+        assert_eq!(host.access(&json!({ "name": "a" })), Ok(AgentAccess::Host));
+
+        let home = |args: &Args| AgentHome::new("homes", &args.name).and("mail", "m1");
+        let limit = Duration::from_secs(5);
+        let op = AgentOp::in_home::<Args, Answer>("vm.libvirt.copy", home, answer)
+            .answers_within(limit)
+            .at_console();
+        assert_eq!(op.answer_limit(), Some(limit));
+        assert!(op.is_at_console());
+        let AgentAccess::Home(named) = op.access(&json!({ "name": "a" })).unwrap() else {
+            panic!("the operation names no home");
+        };
+        assert_eq!((named.root(), named.name()), ("homes", "a"));
+        assert_eq!(named.beside(), [("mail".to_owned(), "m1".to_owned())]);
+        let refused = op
+            .access(&json!({ "name": "a", "path": "/etc" }))
+            .unwrap_err();
+        assert_eq!(refused.key(), "host.error.args");
+        let scope = Scope(json!({ "greeting": "hello" }));
+        let answered = op.run(&scope, json!({ "name": "a" })).unwrap();
+        assert_eq!(answered["path"], "/zones/a");
     }
 
     #[derive(Deserialize, JsonSchema)]

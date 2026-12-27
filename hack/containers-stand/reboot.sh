@@ -13,18 +13,20 @@ ships; run.sh puts them there.
 before: with podman on an empty server and with docker beside Docker of Debian,
 keel containers setup prepares the server, its second run changes nothing, and
 the test binary makes six containers: a wanted one with a port on the site address
-and one on 127.0.0.1, an older one that was given no name in its network, one a person
-stopped, one that falls at once, one that ends and one that asks the wanted one by its
-name. Then it updates the wanted and the older one, and both answer by their names after
-that and after the reboot. podman-bind is podman on a server where BIND of Debian took
-the port 53 of every address before the setup. With podman the name server listens on 1003.
+and one on 127.0.0.1, an older one that was given no name in its network, one with a port
+on 127.0.0.1 a person stopped, one with such a port that falls at once, one that ends and one
+that asks the wanted one by its name. Then it updates the wanted and the older one, and both
+answer by their names after that and after the reboot. podman-bind is podman on a server
+where BIND of Debian took the port 53 of every address before the setup. With podman the
+name server listens on 1003.
 Before the containers are made the file with that port is taken away: while a real name
 server runs on another port neither the setup nor the service writes it, and once it is
 gone the service writes it and restarts Podman, as after an update of keel. In between,
 beside BIND, the test binary gets the refusal the file is there to prevent.
 after: the rules stood before the engine started, the wanted container came up,
 the stopped one did not, the falling one became a problem, the port is closed to
-the server itself, the rules come back after they are deleted, and a neighbour of
+the server itself, a process of another user that takes the port of the stopped or of the
+falling one gets no connection until the rules are deleted, they come back, and a neighbour of
 the server reaches neither port and reaches them without the rules. run.sh then
 reaches the port from outside the machine as the address of the panel.
 stranger: the panel gets another address, so run.sh becomes a stranger.
@@ -59,6 +61,8 @@ PANEL=10.0.2.2
 OTHER_PANEL=10.0.2.3
 HOST_IP=10.77.0.1
 NEIGHBOUR_IP=10.77.0.2
+SQUATTED=([18082]="a person stopped" [18083]="keeps falling")
+squatters=()
 SITE=$(ip -4 -o route get "$PANEL" | sed -nE 's/.* src ([0-9.]+).*/\1/p')
 case "$engine" in
   podman) unit=keel-podman.service ;;
@@ -104,10 +108,32 @@ said_at() {
 }
 answers() { said_at "$SITE" 18080; }
 is_closed() { ! answers; }
+squatter_listens() { grep -q . <<<"$(ss -Hltn "sport = :$1")"; }
+squatter_comes() {
+  setpriv --reuid=65534 --regid=65534 --clear-groups \
+    socat "TCP-LISTEN:$1,bind=127.0.0.1,fork,reuseaddr" SYSTEM:'echo answers' \
+    >>"$STAND_LOG" 2>&1 &
+  squatters+=("$!")
+  eventually 10 squatter_listens "$1"
+}
+squatter_is_heard() { said_at 127.0.0.1 "$1"; }
+squatter_is_refused() {
+  local said
+  said=$(timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" 2>&1) && return 1
+  grep -qF "Connection refused" <<<"$said"
+}
+squatters_are_refused() {
+  local port
+  for port in "${!SQUATTED[@]}"; do
+    verdict C6 "the port of the container that ${SQUATTED[$port]}, $1" "refused" \
+      "the other process is reached, or nobody refuses" squatter_is_refused "$port"
+  done
+}
 to_neighbour() { said_at "$1" "$2" ip netns exec nb; }
 not_to_neighbour() { ! to_neighbour "$1" "$2"; }
 has_table() { nft list table inet keel_containers; }
-falls() { jq -e '.content.problems | any(.failure.key == "containers.failed.falls")' "$STATE"; }
+is_told() { jq -e --arg key "$1" '.content.problems | any(.failure.key == $key)' "$STATE"; }
+falls() { is_told containers.failed.falls; }
 listens() {
   local program=$1 port=$2 address=${3:-[^[:space:]]+}
   grep -Eq "[[:space:]]${address}:${port}[[:space:]].*\"$program\"" <<<"$(ss -Hlnup "sport = :$port")"
@@ -223,7 +249,7 @@ neighbour() {
 
 before() {
   run_fact apt-get update -q
-  run_fact apt-get install -y -q --no-install-recommends jq iproute2
+  run_fact apt-get install -y -q --no-install-recommends jq iproute2 socat
   if [ "$engine" = docker ]; then
     run_fact apt-get install -y -q --no-install-recommends docker.io docker-cli
   fi
@@ -293,12 +319,29 @@ after() {
     test "$(started_at)" = "$(cat out/once)"
   verdict C5 "its record" "it is stopped" "it still wants to run" eventually 30 wants_nothing
   verdict C6 "a port on the site address" "closed to the server itself" "open" is_closed
+  verdict C6 "the port of a running container on 127.0.0.1" "the container answers" \
+    "it does not answer" said_at 127.0.0.1 18081
+  local port
+  for port in "${!SQUATTED[@]}"; do
+    verdict C6 "a process of another user" "it takes the port of the container that ${SQUATTED[$port]}" \
+      "it does not listen" squatter_comes "$port"
+  done
+  squatters_are_refused "with another process on it"
+  verdict C6 "the process on the port of a container" "it is a problem" "there is no problem" \
+    eventually 40 is_told containers.failed.port_held
   nft delete table inet keel_containers
+  for port in "${!SQUATTED[@]}"; do
+    verdict C6 "the port of the container that ${SQUATTED[$port]}, without the rules" \
+      "the other process answers, so the rules refuse it" "it does not answer" \
+      squatter_is_heard "$port"
+  done
   verdict C6 "the same port without the rules" "open, so the rules close it" \
     "closed by something else" answers
   verdict C6 "the rules after they are deleted" "back within 35 seconds" "not back" \
     eventually 35 has_table
   verdict C6 "the port after that" "closed" "open" is_closed
+  squatters_are_refused "after that"
+  run_fact kill "${squatters[@]}"
   neighbour
 }
 

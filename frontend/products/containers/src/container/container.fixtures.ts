@@ -1,5 +1,5 @@
 import type { LogLine } from '@globalart/keel/meta';
-import type { ContainerPage } from './container';
+import type { ContainerPage, PublicationRow } from './container';
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -124,6 +124,68 @@ export const SILENT: ContainerPage = {
   image: { ...HEALTHY.image, previous: null },
   ports: [{ address: '10.20.0.21', serverPort: 8000, containerPort: '8080/tcp', reach: null }],
 };
+
+export const SHOP: ContainerPage = {
+  ...HEALTHY,
+  ports: [
+    { address: '127.0.0.1', serverPort: 8080, containerPort: '8080/tcp', reach: 'server' },
+    { address: '127.0.0.1', serverPort: 9090, containerPort: '9090/tcp', reach: 'server' },
+  ],
+};
+
+export const UNPUBLISHED_ROW: PublicationRow = {
+  id: 'ct_1:9090/tcp',
+  container: 'ct_1',
+  port: '9090/tcp',
+  publication: null,
+  domain: null,
+  url: null,
+  state: null,
+  note: null,
+  certificate: null,
+  certificateUntil: null,
+  canPublish: true,
+  canEdit: false,
+  canUnpublish: false,
+};
+
+export const PUBLISHED_ROW: PublicationRow = {
+  id: 'ct_1:8080/tcp',
+  container: 'ct_1',
+  port: '8080/tcp',
+  publication: 'pub_1',
+  domain: 'api.example.com',
+  url: 'https://api.example.com',
+  state: 'active',
+  note: null,
+  certificate: 'issued',
+  certificateUntil: '2027-03-27T12:00:00Z',
+  canPublish: false,
+  canEdit: true,
+  canUnpublish: true,
+};
+
+export const PENDING_ROW: PublicationRow = {
+  ...PUBLISHED_ROW,
+  certificate: 'pending',
+  certificateUntil: null,
+};
+
+export const WAITING_ROW: PublicationRow = {
+  ...PUBLISHED_ROW,
+  id: 'ct_1:3000/tcp',
+  port: '3000/tcp',
+  publication: 'pub_2',
+  domain: 'admin.example.com',
+  url: 'https://admin.example.com',
+  state: 'waiting',
+  note: 'Waits for port 3000/tcp',
+};
+
+export const HOSTING_OFF_ROWS: PublicationRow[] = [
+  { ...PUBLISHED_ROW, url: null, canEdit: false, canUnpublish: false },
+  { ...UNPUBLISHED_ROW, canPublish: false },
+];
 
 export const LOG_LINES: LogLine[] = [
   { at: '2026-12-25T17:38:40Z', level: 'info', text: 'POST /v1/orders 201 79 ms order=48212' },

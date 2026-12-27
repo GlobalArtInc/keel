@@ -1,4 +1,5 @@
 mod cluster;
+mod mariadb;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -21,6 +22,9 @@ use crate::protocol::{
     ERROR_BUSY, ERROR_CONFIG_BROKEN, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE,
     ERROR_NOT_FOUND, ERROR_TIMEOUT, ERROR_UNSUPPORTED, Failure,
 };
+
+pub(crate) use mariadb::startable as mariadb_startable;
+pub(super) use mariadb::unfinished as mariadb_unfinished;
 
 const EXIT_DONE: u8 = 0;
 const EXIT_FAILED: u8 = 1;
@@ -66,6 +70,7 @@ struct Run<'p> {
     services: Services,
     found: BTreeMap<String, Standing>,
     touched: bool,
+    mariadb_at_risk: bool,
 }
 
 enum Checked {
@@ -117,11 +122,15 @@ impl<'p> Run<'p> {
             inherited,
             found: BTreeMap::new(),
             touched: false,
+            mariadb_at_risk: false,
         })
     }
 
     fn work(mut self) -> u8 {
         let mut failures: Vec<Failure> = self.steps().err().into_iter().collect();
+        if self.mariadb_at_risk && !failures.is_empty() {
+            failures.extend(self.abandon_mariadb().err());
+        }
         if self.touched {
             failures.extend(self.raise());
             failures.extend(self.rest());
@@ -169,8 +178,10 @@ impl<'p> Run<'p> {
                 port: self.job.port,
             },
         )?;
-        if order.program.kind == Kind::Cluster {
-            self.check_cluster()?;
+        match order.program.kind {
+            Kind::Cluster => self.check_cluster()?,
+            Kind::Mariadb => self.check_mariadb(&before)?,
+            Kind::Packages | Kind::Php => {}
         }
         self.remember_services(&order, &before)?;
         self.refuse_a_broken_configuration(&order, &before)?;
@@ -195,6 +206,9 @@ impl<'p> Run<'p> {
         }
 
         self.enter(Step::Packages)?;
+        if order.program.kind == Kind::Mariadb {
+            self.open_mariadb(&found)?;
+        }
         if needed {
             self.change(&order, &packages)?;
         } else if kept {
@@ -271,7 +285,13 @@ impl<'p> Run<'p> {
             return Err(Failure::new(ERROR_CONFLICT, detail));
         }
         match self.job.action {
-            Action::Install => offered(order.program, &plan, &inventory),
+            Action::Install => {
+                offered(order.program, &plan, &inventory)?;
+                if order.program.kind == Kind::Mariadb {
+                    self.keep_mariadb_data(&plan)?;
+                }
+                Ok(())
+            }
             Action::Remove => Ok(()),
         }
     }
@@ -300,6 +320,9 @@ impl<'p> Run<'p> {
         let argv = apt::real(self.job.action, packages);
         let output = self.patiently(|run| {
             run.plan(order, packages)?;
+            if order.program.kind == Kind::Mariadb {
+                run.begin_mariadb()?;
+            }
             run.attempt(apt_get, &argv, apt_limit(run.policy))
         })?;
         succeeded(&output)
@@ -307,7 +330,7 @@ impl<'p> Run<'p> {
 
     fn configure(&mut self, order: &Order, after: &Inventory) -> Result<(), Failure> {
         match order.program.kind {
-            Kind::Packages => return Ok(()),
+            Kind::Packages | Kind::Mariadb => return Ok(()),
             Kind::Cluster => return self.configure_cluster(),
             Kind::Php => {}
         }
@@ -434,6 +457,7 @@ impl<'p> Run<'p> {
             Kind::Packages => return Ok(()),
             Kind::Cluster if self.job.action == Action::Install => return self.start_cluster(),
             Kind::Cluster => return Ok(()),
+            Kind::Mariadb => return self.finish_mariadb(),
             Kind::Php => {}
         }
         let mut failures = Vec::new();
@@ -688,7 +712,7 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
     let whole = |name: &str| inventory.state(name) == Some(Held::Whole);
     let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     match action {
-        Action::Install if order.program.kind == Kind::Cluster => order
+        Action::Install if matches!(order.program.kind, Kind::Cluster | Kind::Mariadb) => order
             .program
             .packages
             .iter()
@@ -696,6 +720,11 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
             .map(|name| (*name).to_owned())
             .collect(),
         Action::Remove if order.program.kind == Kind::Cluster => Vec::new(),
+        Action::Remove if order.program.kind == Kind::Mariadb => {
+            let server = order.program.versioned_by;
+            let held = inventory.state(server).is_some();
+            held.then(|| server.to_owned()).into_iter().collect()
+        }
         Action::Install if order.modules.is_empty() => owned(order.program.packages),
         Action::Install => order
             .modules
@@ -776,7 +805,9 @@ fn foreign(
     let removed: Vec<&str> = plan
         .removed
         .iter()
-        .filter(|name| action == Action::Install || !requested.contains(name))
+        .filter(|name| {
+            action == Action::Install || !(requested.contains(name) || program.leaves_with(name))
+        })
         .map(String::as_str)
         .collect();
     let changed: Vec<&str> = plan

@@ -243,7 +243,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.fs.*` | files and directories | path policy from `file_roots`; writes go through a temporary file and rename |
 | `host.template.apply` | render a configuration file from a `ConfigTemplate` | render → swap → validate → reload → rollback, the check running with the file in place; see "Configuration templates" |
 | `host.service.*` | reload, restart, list, and since M5 start, stop and status | only units named in `services`, an entry carrying at most one `*` that stands for a version of digits and dots (`php*-fpm`), expanded over `systemctl list-unit-files`; `systemctl` is executed as a process, without D-Bus, so the binary stays a musl static build; start and reload take an optional check; a reload of a unit that is `inactive` and `disabled` or masked is left out and answers `reload: false`, and any other unit that does not reload is an error; stop and start take an optional `boot`, false by default, which makes them `systemctl disable --now` and `enable --now`, so the service also stays away from or comes back at the next start of the host, and a unit that such a stop leaves `failed` is cleared with `systemctl reset-failed`, so that a unit stopped on purpose never reads as one that broke; `keel-host` sends `boot` only when it is asked for, since an agent before 0.8 refuses it with `host.error.args`; status runs one `systemctl show --timestamp=unix` for `LoadState`, `ActiveState`, `MemoryCurrent`, `ActiveEnterTimestamp` and `UnitFileState` and answers `name`, `state`, `installed`, `memory` in bytes (`null` without accounting), `since`, the start in unix seconds (`null` unless active), and `enabled`, whether the unit starts with the host (`null` when it is neither enabled nor disabled, as a static one, or from an older agent). Whatever `services` lists, no unit of PostgreSQL is ever accepted or listed but `postgresql@17-clients`, the server for clients, which follows the program `postgresql` instead of `services`; see "PostgreSQL for clients" |
-| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; a removal is simulated first and refused with `host.error.policy` when it would take a package `postgresql*` along, since the database of the panel may run on it; install, remove and refresh answer `host.error.busy` while a software job is not finished |
+| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; a removal is simulated first and refused with `host.error.policy` when it would take a package `postgresql*` along, since the database of the panel may run on it, or a package `mariadb-server*`, which an installation may not name either, since only `host.software.*` asks that server first; what an installation brings as a dependency is not looked at; install, remove and refresh answer `host.error.busy` while a software job is not finished |
 | `host.software.*` | programs of a catalogue built into the agent: `list`, `install`, `remove` and `progress`, the work done by a job in a unit of its own | the request carries ids of the catalogue only, never a package, a path or a command; `software.allow` names the programs; `install` takes the optional `port`, 1024 to 65535, for `postgresql` alone; see "The software catalogue" |
 | `host.postgres.*` | the server for clients: `cluster` and `login`, both without arguments | `cluster` answers `{ cluster }`, `null` when there is none, else `version`, `name`, `port`, `running`, `enabled`, `service` and `data_bytes`; `login` needs the program `postgresql` in the policy, sets a new random password for the role `keel` of that server and answers `host`, `port`, `socket` (the directory of the socket), `user` and `password`; see "PostgreSQL for clients" |
 | `host.cron.*` | scheduled jobs on the host | drop-ins in `/etc/cron.d` under the product's `drop_in_prefix`, mode `0644`, written through a temporary file and a rename; a job runs an entry of `exec_allow`, never a command, as `keel` or as one of the product's own users, never as root; five fields or a nickname |
@@ -262,7 +262,7 @@ the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `proces
 
 ### The software catalogue
 
-`host.pkg.install` holds the lock of the agent and has to answer within the time the client waits,
+`host.pkg.install` holds the lock of the host and has to answer within the time the client waits,
 which an installation of a real program does not fit. `host.software.*` splits it: the operation
 checks the request, writes a job down and starts a unit that does the work, and the caller asks for
 its progress.
@@ -270,8 +270,9 @@ its progress.
 The catalogue is code (`crates/host-agent/src/software/catalogue.rs`), not configuration: `nginx`,
 `php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix` and `dovecot`, each with the release of
 Debian 13, its packages, its services, the modules it has and whether the agent installs and removes
-it. This revision installs and removes the server for clients of `postgresql` (see "PostgreSQL for
-clients") and modules of PHP: `bcmath`, `curl`, `gd`, `imagick`, `intl`, `mbstring`, `mysql`,
+it. This revision installs and removes `mariadb` (see "Installing and removing MariaDB"), the server
+for clients of `postgresql` (see "PostgreSQL for clients") and modules of PHP: `bcmath`, `curl`, `gd`,
+`imagick`, `intl`, `mbstring`, `mysql`,
 `pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default package `php-<id>`, which brings
 `php<version>-<id>`. `opcache` is `php<version>-opcache`, which PHP-FPM depends on, so it is never
 removed. The version is that of the installed `php-fpm`, and without that package the newest
@@ -283,13 +284,16 @@ removed. The version is that of the installed `php-fpm`, and without that packag
 | `host.software.install`, `remove` | `{ program, modules }`, and `port` for the installation of `postgresql` | `{ job }` at once |
 | `host.software.progress` | `{ job, from }` | `action`, `program`, `modules`, `state` (`running`, `done`, `failed`, `interrupted`), `started`, `elapsed`, `steps` (`check`, `packages`, `configure`, `start`, each `pending`, `running`, `done` or `failed`), `waiting` (`{ pid, name }` of the program that holds the package system), `space` (`{ needed, free }` in bytes), `error` (`{ key, detail }`) and `log`, whole lines from the byte `from` on, at most 64 KiB, with `next`, the offset to ask from, and `more` |
 
-`missing` is `{ key, add }`: the key of `agent.yaml` and what it lacks. A package that dpkg left
+`missing` is `{ key, add }`: the key of `agent.yaml` and what it lacks, `software.allow` or
+`packages.allow`, and for `mariadb` after those `services` or `exec_allow`. A package that dpkg left
 half-installed or not configured makes its program `partial`. The packages of `postgresql` alone,
 which `packages` shows, leave it `absent`: the panel keeps its own database in a cluster of that
 package, so only the cluster for clients (`17/clients`, the service `postgresql@17-clients`) makes
 the program `installed`. A cluster in its place that the agent did not make or that was changed by
 hand is `foreign`, and `reason`, `null` in every other state, says what is wrong with it: files are
-there, so the panel must not take the program for a removed one.
+there, so the panel must not take the program for a removed one. `mariadb` goes by its server: the
+client alone leaves it `absent`, and a server without the client, or one whose installation or removal
+is not finished, is `partial`.
 
 These operations need the section of the product as every other one does, but take no part in the
 lock of the host; an object of their own keeps two requests from starting two jobs. A request that
@@ -337,8 +341,9 @@ job twice.
    allowed); and the space from `--print-uris` against what is free
    for `/var/cache/apt/archives` and `/usr`, with 100 MB to spare, else `host.error.no_space`.
 2. `packages`: `apt-get install` with `DEBIAN_FRONTEND=noninteractive`, `--no-install-recommends`,
-   `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` without a
-   purge; then dpkg is asked whether the result is there.
+   `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` with
+   `APT::Get::Purge` and `APT::Get::AutomaticRemove` off, whatever the configuration of apt says;
+   then dpkg is asked whether the result is there.
 3. `configure`: for PHP the check `php<version>-fpm.test` of the policy, or `php-fpm<version> -t`, of
    the version the job changes and of those that run. Another installed version with a wrong
    configuration is a line of the log.
@@ -435,8 +440,9 @@ policy constrains the operation: the product's section of `agent.yaml` grants it
 `demo: { drop_in_prefix: keel-demo-, classes: { note: { root: notes } } }`; the handler resolves
 files through the same `file_roots` rules as `host.fs`, and the journal line carries `class=`.
 An operation made with `AgentOp::new` changes the host as a whole. One that changes nothing is made
-with `AgentOp::read`, and one that changes a single object with `AgentOp::on_object`, which takes the
-function that names the object:
+with `AgentOp::read`, one that copies the files of a home with `AgentOp::in_home` (see "Operations in
+a home"), and one that changes a single object with `AgentOp::on_object`, which takes the function that
+names the object:
 
 ```rust
 AgentOp::on_object::<StartArgs, Started>("vm.machine.start", |args| args.id.to_string(), ops::start)
@@ -464,35 +470,67 @@ contributions of the frozen registry of every product the binary carries to them
 
 ### Locks and the answer limit
 
-An operation takes one lock at most, and which one follows from what it does:
+What an operation waits for before it starts follows from what it works on: the objects it names, a
+place among the calls that may run at once, and the lock of the host.
 
-| Access | Lock | Operations |
-|--------|------|------------|
-| read | none; at most 8 calls of one operation run at once, whichever product sends them | `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.software.progress`, `host.postgres.cluster`, `AgentOp::read`, `AgentOp::stream` |
-| host | one for the host | every other operation of the catalogue, `host.postgres.login` and `mariadb.exec` among them, `AgentOp::new` |
-| object | one per policy class and key, independent of the lock of the host; at most 64 changes of objects run at once | `host.software.install` and `remove`, which share one object; `host.postgres.dump` and `import`, one per database; `AgentOp::on_object` |
+| Operation | Objects | Place | Lock of the host |
+|-----------|---------|-------|------------------|
+| a read: `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.software.progress`, `host.postgres.cluster`, `AgentOp::read`, `AgentOp::stream` | none | one of 8 of that operation, whichever product sends it | not taken |
+| `AgentOp::on_object` | its key under its policy class | one of the 64 all changes of objects share | not taken |
+| `AgentOp::in_home`, such as `hosting.backup.pack` and `unpack` | every directory it names | one of the 64 | not taken |
+| `host.software.install` and `remove` | one they share | one of the 64 | not taken |
+| `host.postgres.dump` and `import` | the PostgreSQL database | one of the 64 | not taken |
+| `dump` and `import` of `mariadb.exec` | the MariaDB database | one of the 64 | for the check of the name alone, not for the copy |
+| `database.create` and `database.drop` of `mariadb.exec` | the MariaDB database | none | to the end |
+| `host.fs.remove` with `recursive` | the directory it removes, such as the maildir of a deleted mailbox | none | to the end |
+| `host.user.delete` | the home of the account | none | to the end |
+| every other operation of the catalogue, the other statements of `mariadb.exec` and `host.postgres.login` among them, and `AgentOp::new` | none | none | to the end |
 
-The operations of the catalogue share one lock because they meet on the host: a check such as
-`nginx -t` reads the whole configuration, and accounts live in one file. The software operations only
-start or refuse a job, and the code of a client runs in a copy of its database, so neither holds the
-rest of the host. A product declares an object
-only for work that meets nothing else, such as starting one machine. The key is computed by the agent
-from the decoded arguments, never sent by the kernel, so two spellings of one value give one key;
-bringing equal values to one form, as with letter case, is up to the function. A key is 1 to 256
-bytes. A read may see the moment between two steps of a change beside it, so a handler of a read
-expects an entry it listed to be gone.
+The operations of the catalogue share the lock of the host because they meet on it: a check such as
+`nginx -t` reads the whole configuration, and accounts live in one file. The software operations
+only start or refuse a job, and a copy of a site or a database runs far longer than another request
+waits, so none of them holds the rest of the host. The price is that an operation on the whole host
+does not wait for a copy. A restart of MariaDB or an installation of software during a restore
+breaks the import. PostgreSQL loses nothing by that, since its import fills a copy beside the
+present database, but MariaDB loads into the database itself, which then stays part old and part new
+until the restore is repeated.
+
+An operation takes its objects first, then its place, then the lock of the host, never in another
+order. It takes several objects in one step when all of them are free, and holds none of them while
+it waits. So no two operations wait for each other, and one that waits for an object holds nobody
+back. Everything is given back when the operation returns, after an error and a panic as well.
+
+A product declares an object only for work that meets nothing else, such as starting one machine. The
+key is computed by the agent from the decoded arguments, never sent by the kernel, so two spellings
+of one value give one key; bringing equal values to one form, as with letter case, is up to the
+function. A key is 1 to 256 bytes. A read may see the moment between two steps of a change beside
+it, so a handler of a read expects an entry it listed to be gone.
+
+What the policy or the form of the arguments refuses is answered at once, without a wait: a product
+without a section, an operation the agent does not know, a class not granted, arguments that name no
+object, and the names, the roots and the program of a copy, a removal or a deletion that takes an
+object. What can change meanwhile is checked again after the wait, and what a handler of a product
+checks itself is checked only then.
+
+`host.user.delete` looks the account up, waits for its home and looks again under the lock of the
+host. When the home in `passwd` is another one by then, it gives everything back and waits for the
+new one, within the same limit; when the account is gone, it answers `removed: false`.
+`host.user.modify` changes the shell and the lock of an account, never its home or its uid, so it
+names no object. Neither do `host.home.*` and the rest of `host.fs.*`: a copy walks the tree by
+descriptors, and an operation of the file manager is one more change by the client, whose own
+processes work beside the copy anyway. A directory the client makes while a restore is about to make
+the same one is entered as it is; a link or a file that appears there at that moment fails the
+restore.
 
 `host.home.list` works as a process of the account, and `host.user.delete` first ends every process
 of the account and then runs `userdel`, which refuses while one is left. So the two exclude each
-other: a deletion waits for the lists that run, and a list that comes later waits for the deletion.
+other by a lock of the accounts, which both take last: a deletion waits for the lists that run, and a
+list that comes later waits for the deletion.
 
-What the policy refuses — a product without a section, an operation it does not know, a class not
-granted, arguments that name no object — is refused before any lock is waited for.
-
-Every call is answered within its limit, which covers the wait for the lock and the work:
+Every call is answered within its limit, which covers the wait and the work:
 
 - the operation did not start in time: `host.error.busy`. Nothing was done;
-- it started and has not returned: `host.error.timeout`. It goes on and keeps its lock until it
+- it started and has not returned: `host.error.timeout`. It goes on and keeps what it holds until it
   returns, since its work cannot be taken back halfway, and the end is written to the journal as
   `outcome=returned_late` with the `result` and the time it took. The same key answers a process
   that was killed at its own limit, where the operation is over; in both cases the caller does not
@@ -502,11 +540,47 @@ The limit is `answer_seconds` of the `timeouts` section, by default the longest 
 plus a minute, so with the shipped policy 3660 seconds; `answers_within` gives a product operation
 its own. The copies of databases and the packing and unpacking of a site are answered within 24 hours
 30 minutes whatever the policy says: above the longest limit a process may have, and below the 25
-hours the client waits for them, so that a copy that waits for its turn is not cut and its end is
-heard. The kernel's client waits 60 seconds by default for the rest, less than their limit: a call it gave up on stays
-in the queue of the agent and may still run. `host.plugin.spawn` and `host.plugin.stop` have no limit
-and take no lock. An agent that is told to stop waits for the operations that run, as long as systemd
-lets it, and drops the calls that still wait for a lock.
+hours the client waits for them, so that a copy that waits for its object is not cut and its end is
+heard. A copy of a PostgreSQL database waits for less, see "PostgreSQL dumps". The kernel's client
+waits 60 seconds by default for the rest, less than their limit: a call it gave up on stays in the
+queue of the agent and may still run. `host.plugin.spawn` and `host.plugin.stop` have no limit and
+wait for nothing. An agent that is told to stop waits for the operations that run, as long as
+systemd lets it, and drops the calls that still wait.
+
+### Operations in a home
+
+An operation of a product that copies the files of a home is built with `in_home` and names the home
+it works in:
+
+```rust
+AgentOp::in_home::<SiteArchive, Contents>(
+    "hosting.backup.unpack",
+    |args| {
+        args.mailboxes.iter().fold(AgentHome::new("homes", &args.home), |home, mailbox| {
+            home.and("maildirs", &mailbox.maildir)
+        })
+    },
+    unpack,
+)
+.answers_within(Duration::from_secs(24 * 60 * 60 + 30 * 60))
+.policy("backup")
+```
+
+The first word of `AgentHome::new` is the key of the class section that holds the file root,
+`homes: www` here, and the second is the name of the home in that root. `and` names a directory
+beside the home in the same two words, for an operation that also needs that directory to stay: a
+restore writes the mail of a site, so it names the home and every maildir, while a backup names the
+home alone and passes over a maildir that is gone. The agent resolves each pair by the rules of the
+policy, and these directories are the objects of the operation. They keep out only the operations
+that name the same ones; the client's own processes and `host.home.*` go on working in the home. The
+handler must therefore open the directories through the same keys, stand changes in them at any
+moment and rely on nothing the lock of the host keeps still.
+
+A class the product does not have, arguments that do not parse and a directory the policy refuses
+are answered at once; what the handler checks itself, such as the name of the archive, it checks
+when it runs. `AgentOp::access` tells what an operation asks for: `AgentAccess::Home` for one built
+with `in_home`, `AgentAccess::Host`, the lock of the host, for one built with `new`. For the console
+of the host an operation in a home is a change like any other.
 
 ### Jobs
 
@@ -643,10 +717,10 @@ owner are read from one no-follow handle. A mode is octal up to `1777` for a fil
 a directory; nothing carries the setuid bit, a file carries no setgid bit and never the
 other-write bit, and a directory carries the other-write bit only with the sticky bit. A file the
 agent reads for `host.fs.read`, `host.fs.write` or `host.template.apply` is read up to 8 MiB and
-refused beyond. Changes of the host run one at a time ("Locks and the answer limit"), every tool
-runs with a cleared environment, a fixed `PATH` and a process group of its own, which a timeout kills
-whole, and account lookups go through `getent` as a process, so the static build is not tied to the C
-library's name service. A service name starting with `-` never reaches `systemctl`.
+refused beyond. Every tool runs with a cleared environment, a fixed `PATH` and a process group of its
+own, which a timeout kills whole, and account lookups go through `getent` as a process, so the static
+build is not tied to the C library's name service. A service name starting with `-` never reaches
+`systemctl`. What waits for what is in "Locks and the answer limit".
 
 An agent killed in the middle of a dump leaves the temporary, as large as the database, which no
 operation lists or removes. So a starting agent looks through the root `dumps`, once it holds its
@@ -942,9 +1016,12 @@ client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`) or `'KA00
 anything changes, even under `--force`, and
 the answer carries the reason without the script the client echoes on a failure. A statement over
 every address of a login reads the addresses first, and its block checks that the journal still
-holds exactly those before it acts. `dump` and `import` check in one run and start `mariadb-dump`
-or the client in the next. Between two runs the lock of the host, which serialises every statement, and
-a journal only the agent writes leave nothing that can change the answer. Inside a block an object
+holds exactly those before it acts. `dump` writes into the root `dumps` alone and `import` reads
+from it alone. Both check in one run and start `mariadb-dump` or the client in the next, after they
+gave the lock of the host back. Every other statement runs under that lock to its end, and
+`database.create`, `database.drop`, `dump` and `import` of one database wait for each other besides,
+so between the check and the copy, and while the copy runs, nothing can change the answer: only the
+first two write the row of a database, in a journal only the agent writes. Inside a block an object
 is made before its row and dropped before its row is deleted, so a stop of the server in between
 leaves at worst an object without a row or a row without an object, never a row for something the
 agent did not make. `database.drop` first revokes what the logins of the product's journal hold on
@@ -1052,8 +1129,9 @@ constraint or a materialized view that sleeps would hold every other operation. 
 of its own database instead ("Locks and the answer limit"), so different databases do not wait for
 each other, and what is removed is only what carries the `<key>` of that database. The limit
 `mariadb-dump`, which the dumps of both engines share, so that an `agent.yaml` that names no other
-needs no change, bounds the whole operation from the moment it has its database; the answer limit
-bounds the wait before that.
+needs no change, bounds the whole operation, the wait for the database included: what is waited is
+missing from the time of the copy, and when the limit ends during the wait the answer is
+`host.error.busy`.
 
 One database gets less than that where it is small: 15 minutes and a second for every 2 MiB, at most
 the limit. The size is the present one for a dump and the larger of the present one and `size` for an
@@ -1201,6 +1279,73 @@ request can name another cluster, user or path.
   and `template1` is taken from `PUBLIC`; the databases of clients are closed by the panel as it makes
   them.
 
+### Installing and removing MariaDB
+
+The program `mariadb` is the server of the distribution, `mariadb-server` with `mariadb-client`, and
+the service `mariadb`. The agent makes no second server and takes no port. No branch of the code
+deletes or overwrites anything in `/var/lib/mysql` or `/etc/mysql`; the one file the agent adds there
+is its own.
+
+- **A server that was there before is not touched.** When `mariadb-server` is installed and no mark of
+  an unfinished installation says otherwise, an installation only adds a missing package or finishes
+  a broken one. It writes no settings, asks the server nothing and starts nothing but a server whose
+  removal was cut short (see "Repeats").
+- **Before the packages.** Both operations need `mariadb` in `services` of the policy and the entry
+  `mariadb` in `exec_allow`, since without them the agent could neither stop the server nor ask it;
+  else the program is not `allowed` and a request answers `host.error.policy`. An installation is
+  refused with `host.error.foreign` when another MySQL server is installed, or when `/var/lib/mysql`
+  is a link, not a directory, or does not belong to the user `mysql`, and with `host.error.port` when
+  any address of the host listens on 3306, by `/proc/net/tcp` and `/proc/net/tcp6`. A list that cannot
+  be read ends the job.
+- **Data the package would move.** When `/var/lib/mysql` holds data of a version it cannot take over,
+  `mariadb-server.preinst` of Debian renames that directory and `/etc/mysql/debian.cnf` and starts an
+  empty server. The agent asks the same questions first and answers `host.error.foreign`, saying what
+  it found. The newest `debian-<version>.flag` counts, `5.7` next to the file `undo_001` being 8.0. It
+  may not be newer than the first two numbers of the version apt offers, nor lie between 5.7 and 10.0,
+  and `undo_001` without any flag is refused as data of MySQL 8.0. A flag or an offered version that
+  cannot be read is refused too. The script does not look at `mysql_upgrade_info`, nor does the agent.
+- **Closed from the first start.** The Debian package starts the service inside apt. So right before
+  apt, and only while `mariadb-server` is not installed, the agent writes
+  `/etc/mysql/mariadb.conf.d/70-keel-panel.cnf` with `bind-address = 127.0.0.1`, `root:root` and
+  `0644`, through directory descriptors, without following a link and by a rename. A file of that name
+  that is already there, a link included, stays as it is.
+- **The server is asked.** After `systemctl enable --now` root signs in over the socket and reads
+  `@@bind_address`, `@@skip_networking` and the accounts. Every address has to be a loopback one,
+  unless networking is off, and there may be no nameless account and no `root` of another host. Files
+  in `/etc/mysql` that come later in the alphabet are stronger than the one of the agent, and accounts
+  may come with data an earlier server left, so this is what decides. The agent does not stop at the
+  words of the server: by `/proc/net/tcp` and `/proc/net/tcp6` nobody may listen on 3306 outside the
+  loopback, and `mariadb.socket` has to be off, since systemd would open the port for it at the next
+  start of the host. That unit is named in the reason and left as it is. When something else is found,
+  or the server cannot be asked, the service is stopped and taken out of the start of the host, and
+  the job ends with `host.error.foreign` and the reason. The agent changes no settings and no accounts
+  to get past it.
+- **Remove** takes a running server that holds nothing. The agent asks it for databases besides the
+  system ones and `keel_agent`, and for accounts and roles besides `root`, `mysql`, `mariadb.sys` and
+  `debian-sys-maint` of `localhost`. What is found is `host.error.held` with at most 10 names of each
+  kind, each cut to 64 characters; no password or hash is read. A server that does not run is
+  `host.error.stopped`, except when the mark of an unfinished installation is there: the panel never
+  took that server for its own, so one that is down is removed unasked, while a running one is asked
+  with the mark as without it. apt may remove `mariadb-server` and packages
+  `mariadb-plugin-provider-*` that hang on it; any other one, such as `default-mysql-server`, is
+  `host.error.conflict` with its name. The server is asked once more right before `apt-get remove`.
+- **Not started unchecked.** While the mark `mariadb.installing` is there, during the job and after a
+  failed one, `host.service.start` with and without `boot` and `host.service.restart` answer
+  `host.error.interrupted` for `mariadb` and its aliases `mysql` and `mysqld`, and a mark that cannot
+  be read refuses them too. `stop`, `reload` and `status` work as before.
+- **What stays.** `/var/lib/mysql`, `/etc/mysql` with the file of the agent, `mariadb-client` and the
+  module `mysql` of PHP. A later installation starts on that data.
+- **Repeats.** The marks `mariadb.installing` and `mariadb.removing` in `software_dir` are written
+  before the first change, the first one before the settings and the second one right before
+  `apt-get remove`. The first goes when the server has passed the questions above, the second when the
+  package is gone; both go when a failed job left no server behind. While one is there the program is
+  `partial`. A repeated installation goes through all the checks again; a repeated removal asks a
+  server that runs, and goes on without asking one that is down when the mark of the removal is there
+  and dpkg says that the package is already half removed; a package broken in another way is
+  `host.error.stopped`. An installation over an interrupted removal repairs the package and treats the
+  server as one that was there before: a failure does not stop it or take it out of the start of the
+  host, and a server that starts with the host and is still down after dpkg is started again.
+
 ## Audit
 
 Every operation — accepted or refused — is written to journald with the `actor` and the
@@ -1346,8 +1491,10 @@ what was there, or removes a file that did not exist — when the check or the r
 reloading again after a failed reload. The check runs after the swap because a check such as
 `nginx -t` validates the whole configuration in place and cannot be pointed at one drop-in, which
 the M2 spike showed; a broken file is in place only for the duration of the check and the service
-is reloaded only after the check passes, so a running service never reads it. Operations run one
-at a time, so a swap, its check and its rollback are never interleaved with another request. An
+is reloaded only after the check passes, so a running service never reads it. All of it runs under
+the lock of the host, so a swap, its check and its rollback are never interleaved with another
+operation that takes that lock. The copies that run outside it write only into the roots of the
+dumps and the archives, into homes and into maildirs, where no drop-in of a service lies. An
 apply whose rendered file equals what is there changes nothing and answers `changed: false`. The
 response reports whether the file changed (`changed`).
 
@@ -1478,12 +1625,25 @@ record of every operation.
 What a compromised panel gains from `host.software.*` is a choice among the modules the catalogue
 lists and the policy allows: it can install and remove those modules of PHP, each time restarting
 PHP-FPM, and so slow down or break sites that need them, and it can install the server for clients
-and remove it while it is empty. It cannot name a package, a version, a source
+and MariaDB, and remove each while it is empty. Through the other operations it can drop the
+databases and logins of its own product first, so emptiness guards what an administrator made by hand,
+and the data directory stays in any case. It cannot name a package, a version, a source
 or an option, reach a program the catalogue does not install, remove a package that depends on a
 module, start a service an administrator stopped, or write what the worker reads, since the jobs are
 the agent's and the worker checks them against the catalogue and the policy again. What it can fill
 is bounded: one job at a time, 20 kept, a log of at most 4 MiB each. The packages themselves are
 trusted as far as apt trusts the sources of the host, and their scripts run as root.
+
+Three things about MariaDB are left open and known. Its package starts the server inside apt, and the
+agent can ask it only when apt is done. Settings an administrator left in `/etc/mysql` that are
+stronger than those of the agent can therefore open port 3306 for that time, and a worker killed in it
+leaves the server running, `partial` in the list, until the installation is repeated. An
+installation takes over a data directory that belongs to `mysql` with every account in it: the agent
+refuses nameless ones and a `root` of another host, while any other login works again with the
+password it had. And a mark an interrupted installation left counts for a MariaDB an administrator
+installs by hand afterwards as well: until the installation is repeated the panel does not start that
+server, the repeat stops it when it answers the network, and a removal takes it unasked while it is
+down, though its data stays.
 
 The review of M4 went over the agent, the root half of the update and the release verifier as an
 adversary would, and every finding it fixed carries a named test in the crate it concerns: the

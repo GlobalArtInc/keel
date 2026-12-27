@@ -6,7 +6,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener as StdUnixListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -19,11 +19,12 @@ use tokio::sync::oneshot;
 
 use crate::accounts::Accounts;
 use crate::journal;
-use crate::ops::{self, Context, Operation, Returned, Template, plugin};
+use crate::ops::{self, Claim, Context, Ended, Held, Operation, Returned, Template, plugin};
 use crate::peer::{self, Peer};
 use crate::policy::Policy;
 use crate::protocol::{
-    Answer, ERROR_FRAME, ERROR_IO, ERROR_TIMEOUT, Failure, LINE_LIMIT, Request, parse_request,
+    Answer, ERROR_BUSY, ERROR_FRAME, ERROR_IO, ERROR_TIMEOUT, Failure, LINE_LIMIT, Request,
+    parse_request,
 };
 
 pub const DEFAULT_TEMPLATES: &str = "/etc/keel/templates";
@@ -375,57 +376,106 @@ async fn execute(
     request: &Request,
     started: Instant,
 ) -> Outcome {
-    let claim = context.claim(request)?;
     let limit = context.answer_limit(request);
     let mut expired = pin!(tokio::time::sleep(limit));
-    let held = claim.hold(limit, expired.as_mut()).await?;
-    let (sender, mut receiver) = oneshot::channel();
-    {
-        let context = Arc::clone(context);
-        let request = request.clone();
-        tokio::task::spawn_blocking(move || {
-            let outcome = unwound(|| ops::run(&context, peer, &request));
-            drop(held);
-            if let Err(outcome) = sender.send(outcome) {
-                let outcome = outcome.map(|Returned { data, stream }| {
-                    drop(stream);
-                    data
-                });
-                journal::returned_late(
-                    peer,
-                    &request,
-                    context.class_of(&request.op),
-                    &outcome,
-                    started.elapsed(),
-                );
-            }
-        });
-    }
-    tokio::select! {
-        biased;
-        sent = &mut receiver => sent.unwrap_or_else(|error| {
-            Err(Failure::new(
-                ERROR_IO,
-                format!("the operation did not finish: {error}"),
-            ))
-        }),
-        () = &mut expired => {
-            receiver.close();
-            receiver.try_recv().unwrap_or_else(|_| {
+    loop {
+        let claim = claimed(context, request, limit, expired.as_mut()).await?;
+        let held = claim.hold(limit, expired.as_mut()).await?;
+        let mut receiver = begun(context, peer, request, started, held);
+        let ended = tokio::select! {
+            biased;
+            sent = &mut receiver => sent.unwrap_or_else(|error| {
                 Err(Failure::new(
-                    ERROR_TIMEOUT,
-                    format!(
-                        "the operation did not return within {limit:?}; it goes on and keeps {} until it returns",
-                        claim.names()
-                    ),
+                    ERROR_IO,
+                    format!("the operation did not finish: {error}"),
                 ))
-            })
+            }),
+            () = &mut expired => {
+                receiver.close();
+                receiver.try_recv().unwrap_or_else(|_| {
+                    Err(Failure::new(
+                        ERROR_TIMEOUT,
+                        format!(
+                            "the operation did not return within {limit:?}; it goes on and keeps {} until it returns",
+                            claim.names()
+                        ),
+                    ))
+                })
+            }
+        };
+        match ended? {
+            Ended::Returned(returned) => return Ok(returned),
+            Ended::Again => {}
         }
     }
 }
 
-fn unwound(operation: impl FnOnce() -> Outcome) -> Outcome {
-    catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|payload| {
+async fn claimed(
+    context: &Arc<Context>,
+    request: &Request,
+    limit: Duration,
+    mut expired: Pin<&mut impl Future<Output = ()>>,
+) -> Result<Claim, Failure> {
+    let mut claiming = {
+        let context = Arc::clone(context);
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || unwound(|| context.claim(&request)))
+    };
+    tokio::select! {
+        biased;
+        () = &mut expired => Err(Failure::new(
+            ERROR_BUSY,
+            format!(
+                "the operation did not start within {limit:?}: the agent was still looking up what it works on"
+            ),
+        )),
+        claim = &mut claiming => claim.unwrap_or_else(|error| {
+            Err(Failure::new(
+                ERROR_IO,
+                format!("the operation did not start: {error}"),
+            ))
+        }),
+    }
+}
+
+fn begun(
+    context: &Arc<Context>,
+    peer: Peer,
+    request: &Request,
+    started: Instant,
+    mut held: Held,
+) -> oneshot::Receiver<Result<Ended, Failure>> {
+    let (sender, receiver) = oneshot::channel();
+    let context = Arc::clone(context);
+    let request = request.clone();
+    tokio::task::spawn_blocking(move || {
+        let ended = unwound(|| ops::run(&context, peer, &request, &mut held));
+        drop(held);
+        if let Err(ended) = sender.send(ended) {
+            let outcome = ended.and_then(|ended| match ended {
+                Ended::Returned(Returned { data, stream }) => {
+                    drop(stream);
+                    Ok(data)
+                }
+                Ended::Again => Err(Failure::new(
+                    ERROR_BUSY,
+                    "nothing was done: what the operation works on changed while it waited",
+                )),
+            });
+            journal::returned_late(
+                peer,
+                &request,
+                context.class_of(&request.op),
+                &outcome,
+                started.elapsed(),
+            );
+        }
+    });
+    receiver
+}
+
+fn unwound<T>(work: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
         let message = payload
             .downcast_ref::<String>()
             .map(String::as_str)

@@ -1,0 +1,16 @@
+[package]
+name = "keel-containers-publish"
+description = "The containers-publish module of KeelContainers: the ports of containers published on a domain"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-containers-core = { workspace = true }
+keel-containers-servers = { workspace = true }
+keel-system = { workspace = true, features = ["cron"] }

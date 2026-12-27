@@ -7,6 +7,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_host::api::Origin;
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
+use crate::component::engine_off;
 use crate::host::{Effects, Errand, begin, commit};
 use crate::server::{self, STATE_CONNECTED, VIA_AGENT};
 use crate::servers::Keeper;
@@ -27,6 +28,7 @@ struct Attached {
     effects: Effects,
     keeper: Keeper,
     clock: Arc<dyn Clock>,
+    parts: Arc<dyn Components>,
 }
 
 impl Sizes {
@@ -36,6 +38,7 @@ impl Sizes {
             keeper: Keeper::at_start(ctx, Arc::clone(&effects.ways))?,
             effects,
             clock: ctx.require::<dyn Clock>()?,
+            parts: ctx.require::<dyn Components>()?,
         });
         Ok(())
     }
@@ -86,6 +89,12 @@ impl Attached {
         let errand = Errand::installation(run.db(), &run.request_id());
         if paused && server::on_this_host(&row) {
             return self.effects.lock_owed(&errand, id).await;
+        }
+        if engine_off(self.parts.as_ref(), &db, &row).await?.is_some() {
+            if row.via == VIA_AGENT {
+                self.send_again(&errand, id).await;
+            }
+            return Ok(());
         }
         if paused && !login::owed(&db, id).await? {
             return Ok(());

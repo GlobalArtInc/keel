@@ -398,7 +398,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::ops::{Context, execute};
+    use crate::ops::{Context, answered};
     use crate::protocol::{Actor, Request};
 
     const STAT_SAMPLE: &str = "cpu  665107 6 672195 104244545 30908 119695 151029 0 0 0\n\
@@ -686,7 +686,7 @@ mod tests {
             product: "host".to_owned(),
             args: Value::Null,
         };
-        let answer = execute(&context, &request).unwrap().data;
+        let answer = answered(&context, &request).unwrap().data;
         let disks = answer["disks"].as_array().unwrap();
         assert_eq!(disks[0]["mount"], "/", "{answer}");
         let mut expected: Vec<_> = [Path::new(ROOT), &first, &second]
@@ -700,7 +700,7 @@ mod tests {
             assert!(disk["total"].as_u64().unwrap() >= disk["used"].as_u64().unwrap());
         }
         assert_eq!(answer["arch"], std::env::consts::ARCH);
-        let refused = execute(
+        let refused = answered(
             &context,
             &Request {
                 args: json!({ "extra": true }),

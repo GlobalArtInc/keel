@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel_dbclient::api::ClientHost;
 
+use crate::component::engine_off;
 use crate::names::bare_name;
 use crate::road::Engine;
 use crate::server::{self, VIA_NETWORK};
@@ -9,6 +10,7 @@ use crate::servers::{self, Own};
 use crate::{database, login};
 
 const UNKNOWN: &str = "hosting.database.error.server";
+const ENGINE_OFF: &str = "hosting.database.error.engine_off";
 const RESERVED: &str = "hosting.database.error.reserved";
 const OWNER_ROLE: &str = "hosting.database.error.owner_role";
 const NO_HOSTS: &str = "hosting.database.error.no_hosts";
@@ -46,7 +48,8 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    pub(crate) async fn held<C: ConnectionTrait>(db: &C, id: &str) -> Result<Self> {
+    pub(crate) async fn held<P>(call: &Call<P>, id: &str) -> Result<Self> {
+        let db = call.tx()?;
         let row = server::Entity::find_by_id(id)
             .lock_shared()
             .one(db)
@@ -57,6 +60,12 @@ impl Place {
                     .param("server", id)
             })?;
         server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
+        let parts = call.require::<dyn Components>()?;
+        if let Some(name) = engine_off(parts.as_ref(), db, &row).await? {
+            return Err(KeelError::conflict(ENGINE_OFF)
+                .field("server")
+                .param("name", name));
+        }
         Self::of(row)
     }
 

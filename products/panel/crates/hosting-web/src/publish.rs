@@ -5,17 +5,20 @@ use keel::sdk::sea_orm::{
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
 use crate::functions::{
-    DELETE, MANAGE, NewSite, SITE_ID, USER, apply_after_commit, ask, has_zone, place, ready,
-    staying, zones,
+    Asked, DELETE, MANAGE, NewSite, READ, SITE_ID, USER, apply_after_commit, ask, has_zone, place,
+    ready, staying, zones,
 };
 use crate::host::{Files, Turn, lacks_root};
 use crate::names::{self, ALIASES_MAX};
+use crate::record::{self, Record};
 use crate::target::{TARGET_MAX, Target};
 use crate::{LIMIT, limit, site};
 
 const PUBLISH: &str = "hosting.site.publish";
 const RETARGET: &str = "hosting.site.retarget";
 const UNPUBLISH: &str = "hosting.site.unpublish";
+const ADMITTED: &str = "hosting.site.admitted";
+const TARGETS_MAX: usize = 100;
 const PUBLISHER: &str = "hosting.site.error.publisher";
 const ORIGIN_MAX: usize = 128;
 const ORIGIN_PATTERN: &str = r"^[a-z][a-z0-9_]*:[A-Za-z0-9._-]+$";
@@ -38,6 +41,12 @@ struct SitePublish {
     origin: String,
     #[serde(default)]
     dns_zone: bool,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv4" })))]
+    ip: Option<String>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv6" })))]
+    ip6: Option<String>,
     #[serde(default)]
     lets_encrypt: bool,
 }
@@ -62,6 +71,14 @@ struct SiteUnpublish {
     origin: String,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Targets {
+    #[schemars(length(max = TARGETS_MAX), inner(length(max = TARGET_MAX)))]
+    targets: Vec<String>,
+}
+
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
@@ -84,9 +101,15 @@ pub(crate) fn publish(turn: Turn) -> FunctionDef {
                 let domain = names::host_name(&params.domain, "domain")?;
                 let aliases = names::aliases(&domain, &params.aliases)?;
                 let root = names::chosen_root(&domain, None)?;
+                let addresses = record::addresses(
+                    params.ip.as_deref(),
+                    params.ip6.as_deref(),
+                    params.dns_zone,
+                )?;
                 let account = call.resolve_account(Some(params.account)).await?;
                 limit::serialise(tx, &account.to_string()).await?;
                 let before = published(tx, account, &domain, &params.origin).await?;
+                let record = record::planned(&call, account, &domain, addresses).await?;
                 if let Some(row) = before.map(staying).transpose()?
                     && row.target.as_deref() == Some(target.as_str())
                     && row.aliases.0 == aliases
@@ -94,7 +117,7 @@ pub(crate) fn publish(turn: Turn) -> FunctionDef {
                         .user
                         .is_none_or(|user| user.to_string() == row.user_id)
                 {
-                    return repeat(&call, &turn, account, row).await;
+                    return repeat(&call, &turn, account, row, record).await;
                 }
                 let owner = publisher(&call, account, params.user).await?;
                 let kept = limit::kept(tx, &account.to_string()).await?;
@@ -112,6 +135,7 @@ pub(crate) fn publish(turn: Turn) -> FunctionDef {
                         target: Some(target),
                         origin: Some(params.origin.clone()),
                         dns_zone: params.dns_zone,
+                        record,
                         lets_encrypt: params.lets_encrypt,
                     },
                 )
@@ -125,12 +149,14 @@ async fn repeat(
     turn: &Turn,
     account: Id,
     row: site::Model,
+    record: Option<Record>,
 ) -> Result<site::Model> {
     let params = call.params();
     let zone = params.dns_zone && !row.zone_asked && zones(call)?;
     let certificate = params.lets_encrypt && !row.certificate_asked;
     let refused = row.state == site::STATE_ERROR;
-    if !(zone || certificate || refused) {
+    let changes = zone || certificate || refused;
+    if !changes && record.is_none() {
         return Ok(row);
     }
     let id = row
@@ -138,7 +164,15 @@ async fn repeat(
         .parse()
         .map_err(|_| KeelError::internal(SITE_ID).param("site", row.id.as_str()))?;
     let missing = zone && !has_zone(call, account, &row.domain).await?;
-    ask(call, &id, account, &row.domain, missing, certificate).await?;
+    let asked = Asked {
+        zone: missing,
+        record: record.as_ref(),
+        certificate,
+    };
+    ask(call, &id, account, &row.domain, asked).await?;
+    if !changes {
+        return Ok(row);
+    }
     let lacking = lacks_root(&row);
     let mut change = site::ActiveModel {
         id: Set(row.id),
@@ -205,6 +239,25 @@ pub(crate) fn unpublish() -> FunctionDef {
             call.invoke(DELETE, json!({ "ids": [row.id] })).await?;
             Ok(Unpublished {
                 state: site::STATE_REMOVING,
+            })
+        })
+}
+
+pub(crate) fn admitted() -> FunctionDef {
+    function::<Targets, Targets>(ADMITTED)
+        .kind(Kind::Get)
+        .access(Level::User, READ)
+        .unowned()
+        .internal()
+        .handler(|call: Call<Targets>| async move {
+            Ok(Targets {
+                targets: call
+                    .params()
+                    .targets
+                    .iter()
+                    .filter(|target| Target::parse(target).is_ok())
+                    .cloned()
+                    .collect(),
             })
         })
 }
