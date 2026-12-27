@@ -53,7 +53,7 @@ const KEEP_REMOTE_DEFAULT: i32 = 14;
 const SITE_DELETE: &str = "hosting.site.delete";
 const STORAGE_DELETE: &str = "backup.storage.delete";
 const STORAGE_LIST: &str = "backup.storage.list";
-const COPY_SENT: &str = "backup.copy.send";
+const COPY_SETTLED: &str = "backup.copy.settled";
 const OWN_CHANGES: &str = "hosting.backup.*";
 const SITE_ICON: &str = "globe";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
@@ -92,6 +92,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Copies>()
         .provide::<run::Taking>(Arc::new(run::Taking::default()))
         .function(functions::list())
+        .function(functions::site_list())
         .function(functions::create())
         .function(functions::restore())
         .function(functions::apply())

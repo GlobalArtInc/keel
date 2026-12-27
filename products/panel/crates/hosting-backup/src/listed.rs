@@ -6,7 +6,7 @@ use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
 use crate::plan::storages_of;
-use crate::seat::{Attempt, Kept, Passage, Seat, Voice, WHEN};
+use crate::seat::{Attempt, Kept, Passage, Remedy, Seat, Voice, WHEN};
 use crate::{SITE_ICON, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup};
 
 pub(crate) const SCOPE_SITE: &str = "site";
@@ -81,10 +81,15 @@ pub(crate) struct Listed {
     sending: Option<Passage>,
     reason: Option<String>,
     sendable: bool,
+    available: bool,
     icon: &'static str,
 }
 
-pub(crate) struct Listing;
+#[derive(Clone, Copy)]
+pub(crate) enum Listing {
+    ByDate,
+    OfASite,
+}
 
 impl Listing {
     async fn domain_of(
@@ -162,13 +167,15 @@ impl ListSource for Listing {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
-        let site = match call.params().scope.get(SCOPE_SITE) {
-            Some(given) => Some(
-                given
-                    .as_str()
+        let site = match self {
+            Self::ByDate => None,
+            Self::OfASite => Some(
+                call.params()
+                    .scope
+                    .get(SCOPE_SITE)
+                    .and_then(Value::as_str)
                     .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?,
             ),
-            None => None,
         };
         let mut select = call.account_scope().apply(backup::Entity::find());
         if let Some(site) = site {
@@ -209,7 +216,10 @@ impl ListSource for Listing {
                     places: voice.places(seat),
                     sending: seat.passage(),
                     reason: voice.reason(seat),
-                    sendable: seat.remedy().is_some(),
+                    sendable: seat.remedy().is_some_and(|remedy| {
+                        !seat.is_archive_gone() && (remedy == Remedy::Hurry || is_sent)
+                    }),
+                    available: seat.is_ready() && (seat.is_stored() || !seat.is_archive_gone()),
                     icon: SITE_ICON,
                     row,
                 }

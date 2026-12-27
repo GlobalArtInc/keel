@@ -150,7 +150,9 @@ async fn a_backup_its_storage_cannot_take_stays_whole_and_is_offered_again_every
     run_job(&harness, SCHEDULED_JOB).await;
     assert_eq!(told(&first).await, "active true false true 0");
     let of_site = json!({ "scope": { "site": site_id } });
-    let page = harness.call(Who::A1, "hosting.backup.list", of_site).await;
+    let page = harness
+        .call(Who::A1, "hosting.backup.site.list", of_site)
+        .await;
     let page = data(&page);
     let gone =
         "The file of this backup is no longer on the server, and it never reached the storage";

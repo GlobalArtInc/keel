@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::chrono_tz::Tz;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_system::backup::api::Copies;
 
@@ -116,6 +118,11 @@ fn previewed(voice: &Voice, tally: &Tally<'_>, items: Vec<String>) -> ConfirmPre
     }
 }
 
+pub(crate) fn dated(domain: &str, created_at: DateTime<Utc>, tz: Tz) -> String {
+    let at = created_at.with_timezone(&tz).format(WHEN);
+    format!("{domain}, {at}")
+}
+
 pub(crate) fn preview() -> FunctionDef {
     function::<Batch, ConfirmPreview>(PREVIEW)
         .kind(Kind::Get)
@@ -150,10 +157,7 @@ pub(crate) fn preview() -> FunctionDef {
             let tz = call.tz();
             let items = rows
                 .iter()
-                .map(|row| {
-                    let at = row.created_at.with_timezone(&tz).format(WHEN);
-                    format!("{}, {at}", row.domain)
-                })
+                .map(|row| dated(&row.domain, row.created_at, tz))
                 .collect();
             Ok(previewed(&voice, &tally, items))
         })

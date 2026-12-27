@@ -1385,7 +1385,8 @@ from `choices`.
 A backup that no storage was ever to get is neither `unsent` nor `waiting`. When the plan of a site names
 no storage, none of its backups is, whatever became of their copies. The list follows the same rule.
 
-`hosting.backup.list` has these fields in every row, made by the same code:
+`hosting.backup.list` and `hosting.backup.site.list` have these fields in every row, made by the same
+code:
 
 | Field | What it says |
 |---|---|
@@ -1393,13 +1394,15 @@ no storage, none of its backups is, whatever became of their copies. The list fo
 | `sending` | `queued`, `sending`, `waiting`, `failed`, or nothing when it arrived or is sent nowhere |
 | `stage` | the row in one word: `pending`, `failed`, `unsent`, `waiting`, `sending` or `ready` |
 | `reason` | why it is `failed`, `unsent` or `waiting` |
-| `sendable` | whether `hosting.backup.send` would take it: whole on this server and not arrived |
+| `sendable` | whether `hosting.backup.send` would take it: whole on this server, not arrived, its archive not found to be gone, and either queued already or of a site whose plan names a storage |
+| `available` | whether there is an archive to take: on this server and not found to be gone, or arrived in a storage; never for a `pending` or `failed` row |
 
 The real reason, the names of the storages and the field `error` are for administrators. Everybody else
 reads a general sentence and "Storage", since a reason can name a path of the server or a bucket.
 
-`site` in the `scope` of the list leaves the backups of one site. The answer then has a `heading` with
-the domain, and a warning above the list when a copy of the site is `waiting` or `failed`, so that the
+`hosting.backup.list` is every backup by date and reads no scope. `hosting.backup.site.list` is the
+backups of one site and is refused without `site` in its `scope`. Its answer has a `heading` with the
+domain, and a warning above the list when a copy of the site is `waiting` or `failed`, so that the
 backup is only on the server. The warning counts all backups of the site, not those of the page, and
 gives the reason of the newest `failed` one, or else of the newest `waiting` one. For a `failed` one an
 administrator also reads how to send it by hand. A copy that failed because the archive is gone from the
@@ -1408,16 +1411,23 @@ else reads a sentence of its own. `unsent` of the row keeps the key `backup.copy
 archive was gone before the copy was queued.
 
 **The screens of the copies.** The entry of the copies in the menu opens `hosting.backup.overview`.
-A row of it names the site, a link to `hosting.backup.list` with `scope.site`, then `state`, `reason`,
-`lastAt`, `places`, `copies` and `size`; the icon comes from `icon` of the row. The filter of the state
-is pinned and offers `attention` and `off`. The toolbar makes a backup and opens the list without a
-scope, and the menu of a row opens the list of the site and the form of a backup filled with it. A
+A row of it names the site, a link to `hosting.backup.site.list` with `scope.site`, then `state`,
+`reason`, `lastAt`, `places`, `copies` and `size`; the icon comes from `icon` of the row. The filter of
+the state is pinned and offers `attention` and `off`. The toolbar makes a backup and opens the list by
+date, and the menu of a row opens the list of the site and the form of a backup filled with it. A
 caller who sees no site at all gets a notice instead of the table, which opens `hosting.site.create`
-when the caller may. The list shows `stage` as its only column of the state, with `places` and
-`reason`, and takes no filter by it; the sites in trouble are found with the filter of the overview.
-A row that is `pending` or `failed` offers neither a download nor a restore, and "Send to the storage"
-stands for a row that is `sendable`, for an administrator alone. Both lists are read again after
-`backup.copy.send`.
+when the caller may. Both lists show `stage` as their only column of the state, with `places` and
+`reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
+list by date names the site in every row; the list of a site has no column for it and begins with
+`createdAt`. They have the same actions. A row that is not `available` offers neither a download nor a
+restore, and "Send to the storage" stands for a row that is `sendable`, for an administrator alone.
+Before a restore or a deletion every chosen backup is named by its site and the time it was made. The
+overview and both lists are read again after `backup.copy.settled`, which says that the sending of a
+copy ended, well or not.
+
+**A site in the form of a backup.** A form asks `hosting.backup.sites` for the site it already holds
+by searching for its id. A search that is an id, and `values`, answer with those of the named sites
+that the caller sees.
 
 **Sending by hand.** `hosting.backup.send` is for administrators. It takes backups that are whole on this
 server and have not arrived:
@@ -1450,7 +1460,8 @@ in the transaction of the call. The rows of the rules are locked, so two calls a
 twice, with two exceptions: while the rule was never saved there is no row to lock, and a task of the
 hourly job can start next to the call. Then a site may be backed up once more than needed, which changes
 neither the schedule nor the number of copies that are kept. `started` is how many began, and `next_at`
-stays as it is. The list of the rules offers it as "Back up now": over the exceptions that are chosen, and
+stays as it is. When none began, `notices` says so in the language of the caller. The list of the rules
+offers it as "Back up now": over the exceptions that are chosen, and
 in the menu of the row of the rule, which cannot be chosen. Both ask first.
 
 **The rules as a list.** `hosting.backup.rules` shows an administrator the rule in the first row, with

@@ -9,13 +9,13 @@ use keel::types::{Filter, FilterOp, FilterValue};
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
-use crate::functions::{CREATE, LIST};
+use crate::functions::{CREATE, LIST, SITE_COPIES};
 use crate::listed::SCOPE_SITE;
 use crate::plan::Plan;
 use crate::rules::EDIT;
 use crate::seat::{Attempt, Kept, Passage, Seat, Voice};
 use crate::{
-    COPY_SENT, OWN_CHANGES, READ, SITE_ICON, STATE_ERROR, STATE_PENDING, backup, rule, schedule,
+    COPY_SETTLED, OWN_CHANGES, READ, SITE_ICON, STATE_ERROR, STATE_PENDING, backup, rule, schedule,
 };
 
 pub(crate) const OVERVIEW: &str = "hosting.backup.overview";
@@ -395,7 +395,7 @@ fn screen() -> List {
         .search([DOMAIN])
         .column(
             Column::new(DOMAIN, ColumnType::Link)
-                .to(LIST, [(SCOPE_SITE, "$id")])
+                .to(SITE_COPIES, [(SCOPE_SITE, "$id")])
                 .icon_from("icon")
                 .sortable()
                 .primary(),
@@ -439,7 +439,7 @@ fn screen() -> List {
         .action(Action::new("refresh", ActionRole::Refresh))
         .action(
             Action::new("copies", ActionRole::Button)
-                .screen(LIST)
+                .screen(SITE_COPIES)
                 .params([(SCOPE_SITE, "$id")])
                 .icon("archive")
                 .row_only(),
@@ -452,7 +452,7 @@ fn screen() -> List {
                 .row_only(),
         )
         .row_actions(["copies", "copy"])
-        .invalidate_on([OWN_CHANGES, SITE_CHANGES, COPY_SENT])
+        .invalidate_on([OWN_CHANGES, SITE_CHANGES, COPY_SETTLED])
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::chrono_tz::Tz;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::serde_json;
@@ -12,11 +13,12 @@ use keel_system::backup::api::Copies;
 use crate::back::{self, Found};
 use crate::run::{self, APPLY, Restored};
 use crate::{
-    CLASS, COPY_SENT, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rule,
+    CLASS, COPY_SETTLED, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rule,
     schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
+pub(crate) const SITE_COPIES: &str = "hosting.backup.site.list";
 pub(crate) const SITES: &str = "hosting.backup.sites";
 pub(crate) const DUE: &str = "hosting.backup.due";
 
@@ -28,7 +30,7 @@ const DOWNLOAD: &str = "hosting.backup.download";
 pub(crate) const RUN: &str = "hosting.backup.run";
 const SITE_LIST: &str = "hosting.site.list";
 const SEND: &str = "hosting.backup.send";
-const WITHOUT_ARCHIVE: &str = "stage == 'pending' || stage == 'failed'";
+const WITHOUT_ARCHIVE: &str = "!available";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 const FROM_HERE: &str = "hosting.backup.confirm.from_here";
@@ -79,8 +81,8 @@ struct Nothing {}
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-pub(crate) struct Started {
-    pub(crate) started: u64,
+struct Started {
+    started: u64,
 }
 
 #[derive(Deserialize)]
@@ -90,78 +92,119 @@ struct SiteChoice {
     domain: String,
 }
 
+fn created_at() -> Column {
+    Column::new("createdAt", ColumnType::Datetime).sortable()
+}
+
+fn stage() -> Column {
+    Column::new("stage", ColumnType::Status).map(listed::STAGE_TONES)
+}
+
+fn bytes() -> Column {
+    Column::new("bytes", ColumnType::Bytes).sortable()
+}
+
+fn places() -> Column {
+    Column::new("places", ColumnType::Tags)
+}
+
+fn reason() -> Column {
+    Column::new("reason", ColumnType::Text).message()
+}
+
+fn scheduled() -> Column {
+    Column::new("scheduled", ColumnType::Boolean)
+}
+
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<listed::Listed>>(LIST)
+    let screen = List::new("hosting.backup.list.title")
+        .search(["domain"])
+        .column(
+            Column::new("domain", ColumnType::Text)
+                .icon_from("icon")
+                .sortable()
+                .primary(),
+        )
+        .column(created_at())
+        .column(stage())
+        .column(places())
+        .column(reason())
+        .column(bytes())
+        .column(scheduled())
+        .column(
+            Column::new("accountId", ColumnType::Text)
+                .level(Level::Reseller)
+                .filter_remote("keel.account.options"),
+        );
+    copies(LIST, screen, listed::Listing::ByDate)
+}
+
+pub(crate) fn site_list() -> FunctionDef {
+    let screen = List::new("hosting.backup.site.list.title")
+        .scope([listed::SCOPE_SITE])
+        .column(created_at().primary())
+        .column(stage())
+        .column(bytes())
+        .column(places())
+        .column(reason())
+        .column(scheduled());
+    copies(SITE_COPIES, screen, listed::Listing::OfASite)
+}
+
+fn copies(name: &str, screen: List, listing: listed::Listing) -> FunctionDef {
+    let screen = screen
+        .action(
+            Action::new("create", ActionRole::New)
+                .screen(CREATE)
+                .params([("site", "$screen.params.site")])
+                .icon("plus"),
+        )
+        .action(
+            Action::new("download", ActionRole::Download)
+                .function(DOWNLOAD)
+                .params([("id", "$id")])
+                .hidden_if(WITHOUT_ARCHIVE),
+        )
+        .action(
+            Action::new("restore", ActionRole::Button)
+                .function(RESTORE)
+                .params([("id", "$id")])
+                .icon("history")
+                .hidden_if(WITHOUT_ARCHIVE)
+                .confirm_with(ConfirmDetails {
+                    destructive: true,
+                    items: Some("domain".to_owned()),
+                    input: None,
+                    from: Some(PREVIEW.to_owned()),
+                }),
+        )
+        .action(
+            Action::new("send", ActionRole::Group)
+                .function(SEND)
+                .icon("upload")
+                .hidden_if("!sendable"),
+        )
+        .action(
+            Action::new("delete", ActionRole::Delete)
+                .function(DELETE)
+                .confirm_with(ConfirmDetails {
+                    destructive: true,
+                    items: Some("domain".to_owned()),
+                    input: Some(ConfirmInput::Count),
+                    from: Some(parting::PREVIEW.to_owned()),
+                }),
+        )
+        .action(Action::new("refresh", ActionRole::Refresh))
+        .row_actions(["download", "restore", "send", "delete"])
+        .empty("hosting.backup.empty", Some("create"))
+        .invalidate_on([OWN_CHANGES, COPY_SETTLED]);
+    function::<ListQuery, Page<listed::Listed>>(name)
         .kind(Kind::List)
         .access(Level::User, READ)
         .owned::<backup::Entity>()
-        .ui(List::new("hosting.backup.list.title")
-            .search(["domain"])
-            .scope([listed::SCOPE_SITE])
-            .column(
-                Column::new("domain", ColumnType::Text)
-                    .icon_from("icon")
-                    .sortable()
-                    .primary(),
-            )
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
-            .column(Column::new("stage", ColumnType::Status).map(listed::STAGE_TONES))
-            .column(Column::new("bytes", ColumnType::Bytes).sortable())
-            .column(Column::new("places", ColumnType::Tags))
-            .column(Column::new("reason", ColumnType::Text).message())
-            .column(Column::new("scheduled", ColumnType::Boolean))
-            .column(
-                Column::new("accountId", ColumnType::Text)
-                    .level(Level::Reseller)
-                    .filter_remote("keel.account.options"),
-            )
-            .action(
-                Action::new("create", ActionRole::New)
-                    .screen(CREATE)
-                    .params([("site", "$screen.params.site")])
-                    .icon("plus"),
-            )
-            .action(
-                Action::new("download", ActionRole::Download)
-                    .function(DOWNLOAD)
-                    .params([("id", "$id")])
-                    .hidden_if(WITHOUT_ARCHIVE),
-            )
-            .action(
-                Action::new("restore", ActionRole::Button)
-                    .function(RESTORE)
-                    .params([("id", "$id")])
-                    .icon("history")
-                    .hidden_if(WITHOUT_ARCHIVE)
-                    .confirm_with(ConfirmDetails {
-                        destructive: true,
-                        items: Some("domain".to_owned()),
-                        input: None,
-                        from: Some(PREVIEW.to_owned()),
-                    }),
-            )
-            .action(
-                Action::new("send", ActionRole::Group)
-                    .function(SEND)
-                    .icon("upload")
-                    .hidden_if("!sendable"),
-            )
-            .action(
-                Action::new("delete", ActionRole::Delete)
-                    .function(DELETE)
-                    .confirm_with(ConfirmDetails {
-                        destructive: true,
-                        items: Some("domain".to_owned()),
-                        input: Some(ConfirmInput::Count),
-                        from: Some(parting::PREVIEW.to_owned()),
-                    }),
-            )
-            .action(Action::new("refresh", ActionRole::Refresh))
-            .row_actions(["download", "restore", "send", "delete"])
-            .empty("hosting.backup.empty", Some("create"))
-            .invalidate_on([OWN_CHANGES, COPY_SENT]))
+        .ui(screen)
         .default_sort("createdAt", SortDir::Desc)
-        .source(listed::Listing)
+        .source(listing)
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -217,7 +260,7 @@ pub(crate) fn preview() -> FunctionDef {
             let texts = call.require::<dyn Texts>()?;
             let lang = &call.principal().lang;
             let stored = coming.map(|coming| coming.bytes);
-            Ok(previewed(row, stored, |key, params| {
+            Ok(previewed(row, call.tz(), stored, |key, params| {
                 texts.text(lang, key, params)
             }))
         })
@@ -225,6 +268,7 @@ pub(crate) fn preview() -> FunctionDef {
 
 fn previewed(
     row: backup::Model,
+    tz: Tz,
     stored: Option<u64>,
     say: impl Fn(&str, &Value) -> Option<String>,
 ) -> ConfirmPreview {
@@ -239,7 +283,7 @@ fn previewed(
         .collect();
     ConfirmPreview {
         text: Some(text.join(" ")),
-        items: vec![row.domain],
+        items: vec![parting::dated(&row.domain, row.created_at, tz)],
         ..ConfirmPreview::default()
     }
 }
@@ -303,6 +347,12 @@ pub(crate) fn sites() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
+            if !query.values.is_empty() {
+                return sites_named(&call, &query.values).await;
+            }
+            if query.search.parse::<Id>().is_ok() {
+                return sites_named(&call, std::slice::from_ref(&query.search)).await;
+            }
             let limit = if query.limit == 0 {
                 CHOICES
             } else {
@@ -324,6 +374,22 @@ pub(crate) fn sites() -> FunctionDef {
                 total: None,
             })
         })
+}
+
+async fn sites_named(call: &Call<OptionsQuery>, ids: &[String]) -> Result<Choices> {
+    let standing = call
+        .require::<dyn Sites>()?
+        .standing_in(call.db(), call.account_scope())
+        .await?;
+    Ok(Choices {
+        data: standing
+            .into_iter()
+            .filter(|site| ids.contains(&site.id))
+            .map(|site| Choice::new(site.id, site.domain))
+            .collect(),
+        more: false,
+        total: None,
+    })
 }
 
 pub(crate) fn scheduled_run() -> FunctionDef {
@@ -511,7 +577,7 @@ mod tests {
 
     #[test]
     fn a_restore_names_the_rights_it_leaves_out_and_where_the_backup_comes_from() {
-        let now = keel::sdk::chrono::Utc::now();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
         let shown = |postgres: &[&str], stored: Option<u64>| {
             let row = backup::Model {
                 id: "b1".to_owned(),
@@ -535,7 +601,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
             };
-            previewed(row, stored, |key, params| {
+            previewed(row, Tz::UTC, stored, |key, params| {
                 Some(format!("<{key}{}>", params["size"]))
             })
         };
@@ -544,7 +610,7 @@ mod tests {
             plain.text,
             Some(format!("<{RESTORES}null> <{FROM_HERE}null>"))
         );
-        assert_eq!(plain.items, ["a.org"]);
+        assert_eq!(plain.items, ["a.org, 1970-01-01 00:00"]);
         assert_eq!(
             shown(&["shop"], Some(1)).text,
             Some(format!(

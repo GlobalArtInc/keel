@@ -170,7 +170,7 @@ impl<'a> Seat<'a> {
         is_held_up && !self.is_archive_gone()
     }
 
-    fn is_archive_gone(self) -> bool {
+    pub(crate) fn is_archive_gone(self) -> bool {
         self.fault().is_some_and(|(key, _)| key == ARCHIVE_GONE)
     }
 

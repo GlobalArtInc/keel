@@ -2,15 +2,16 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-use keel::sdk::system::TaskRunner;
+use keel::sdk::system::{TaskRunner, Texts};
 use keel::types::Scope;
 use keel_system::tasks::api::waiting;
 
-use crate::functions::{CREATE, RUN, Started, ready, run_of, under_the_rule};
+use crate::functions::{CREATE, RUN, ready, run_of, under_the_rule};
 use crate::{CLASS, MANAGE, STATE_PENDING, backup, rule, schedule};
 
 pub(crate) const RUN_NOW: &str = "hosting.backup.rules.run";
 const MISSING: &str = "hosting.backup.schedule.error.id";
+const NONE_STARTED: &str = "hosting.backup.rules.none_started";
 const ID_MAX: usize = 64;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -19,6 +20,15 @@ const ID_MAX: usize = 64;
 struct Chosen {
     #[schemars(length(min = 1), inner(length(min = 1, max = ID_MAX)))]
     ids: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Begun {
+    started: u64,
+    #[schemars(extend("x-ui" = json!({ "notice": true })))]
+    notices: Vec<String>,
 }
 
 async fn sites_of(call: &Call<Chosen>) -> Result<BTreeSet<String>> {
@@ -72,7 +82,14 @@ async fn underway(tx: &Db) -> Result<BTreeSet<String>> {
     Ok(sites)
 }
 
-async fn started(call: &Call<Chosen>) -> Result<Started> {
+fn none_started(call: &Call<Chosen>) -> Result<String> {
+    let texts = call.require::<dyn Texts>()?;
+    Ok(texts
+        .text(&call.principal().lang, NONE_STARTED, &Value::Null)
+        .unwrap_or_else(|| NONE_STARTED.to_owned()))
+}
+
+async fn started(call: &Call<Chosen>) -> Result<Begun> {
     let mut sites = sites_of(call).await?;
     let tx = call.tx()?;
     let underway = underway(tx).await?;
@@ -92,13 +109,19 @@ async fn started(call: &Call<Chosen>) -> Result<Started> {
         }
         Ok(())
     });
-    Ok(Started {
+    let notices = if sites.is_empty() {
+        vec![none_started(call)?]
+    } else {
+        Vec::new()
+    };
+    Ok(Begun {
         started: u64::try_from(sites.len()).unwrap_or(u64::MAX),
+        notices,
     })
 }
 
 pub(crate) fn run() -> FunctionDef {
-    function::<Chosen, Started>(RUN_NOW)
+    function::<Chosen, Begun>(RUN_NOW)
         .kind(Kind::Action)
         .access(Level::Admin, MANAGE)
         .key("ids")

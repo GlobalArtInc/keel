@@ -60,7 +60,7 @@
         "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
         "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
         "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
-        "run": "Back up the chosen sites now?",
+        "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
         "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out."
       },
       "create": {
@@ -78,6 +78,11 @@
         "option_named": "Delete from the storage “{storage}” too",
         "there": "Only in the storage, so tick the box or leave it out: {count}.",
         "there_named": "Only in the storage “{storage}”, so tick the box or leave it out: {count}."
+      },
+      "done": {
+        "run": "Copies started: {started}",
+        "run_all": "Copies started: {started}",
+        "send": "Queued for sending: {sent}"
       },
       "empty": "No site backups yet",
       "error": {
@@ -231,7 +236,8 @@
           "own": "own settings",
           "sites": "Sites: {count}"
         },
-        "title": "Backup rules"
+        "title": "Backup rules",
+        "none_started": "No new copies started: they are already being made or wait in the queue"
       },
       "run": {
         "title": "Site backup"
@@ -326,6 +332,27 @@
         "true": "By a rule"
       },
       "site": "Site",
+      "site.action.create": "Back up a site",
+      "site.action.delete": "Delete",
+      "site.action.download": "Download",
+      "site.action.restore": "Restore",
+      "site.action.send": "Send to the storage",
+      "site.column.bytes": "Size",
+      "site.column.createdAt": "Created",
+      "site.column.places": "Where",
+      "site.column.reason": "Reason",
+      "site.column.scheduled": "How made",
+      "site.column.stage": "State",
+      "site.done.send": "Queued for sending: {sent}",
+      "site.list.title": "Backups of a site",
+      "site.scheduled.false": "By hand",
+      "site.scheduled.true": "By a rule",
+      "site.stage.failed": "Failed",
+      "site.stage.pending": "Being made",
+      "site.stage.ready": "Ready",
+      "site.stage.sending": "Being sent",
+      "site.stage.unsent": "Not sent",
+      "site.stage.waiting": "Waits to be sent",
       "stage": {
         "failed": "Failed",
         "pending": "Being made",
