@@ -4,7 +4,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::TaskHandle;
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, CallerOptions, TaskRunner};
+use keel::sdk::system::{Caller, CallerOptions, TaskRunner, Texts};
 use keel::sdk::tokio::sync::Mutex;
 use keel::sdk::tokio::time::sleep;
 use keel_containers_servers::api::{Server, Servers};
@@ -37,6 +37,7 @@ struct Attached {
     clock: Arc<dyn Clock>,
     components: Arc<dyn Components>,
     runner: Arc<dyn TaskRunner>,
+    texts: Arc<dyn Texts>,
 }
 
 pub(crate) struct Voice {
@@ -54,6 +55,7 @@ impl Poller {
             clock: ctx.require::<dyn Clock>()?,
             components: ctx.require::<dyn Components>()?,
             runner: ctx.require::<dyn TaskRunner>()?,
+            texts: ctx.require::<dyn Texts>()?,
         };
         if self.attached.set(attached).is_err() {
             tracing::warn!("the poll of containers was attached twice; the first one stands");
@@ -116,7 +118,7 @@ impl Attached {
         reach: &Reach,
         former: &mut Former,
     ) -> Result<Changed> {
-        let outcome = read::read(&reach.host(), former).await;
+        let outcome = read::read(&reach.host(), former, self.texts.as_ref()).await;
         if let Err(fault) = &outcome {
             tracing::warn!(
                 server = server.name,

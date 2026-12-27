@@ -23,6 +23,7 @@ use keel_system::tasks::api::Drain;
 use crate::actions::{self, ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
 use crate::api::{Publications, StackLedger};
 use crate::busy::{self, FRESH};
+use crate::clean;
 use crate::create::{self, Creation, Values};
 use crate::entity::{Names, container, operation};
 use crate::files;
@@ -832,8 +833,13 @@ fn of_revert(mut told: Told, row: &operation::Model) -> Told {
 
 fn made_by(row: &operation::Model, answer: Value) -> Option<Made> {
     busy::container_in(row)?;
-    match serde_json::from_value(answer) {
-        Ok(made) => Some(made),
+    match serde_json::from_value::<Made>(answer) {
+        Ok(mut made) => {
+            for text in [&mut made.id, &mut made.image].into_iter().flatten() {
+                clean::plain(text);
+            }
+            Some(made)
+        }
         Err(error) => {
             tracing::warn!(operation = row.id, %error, "it is not told which container was made");
             None
@@ -1050,7 +1056,7 @@ impl Courier<'_> {
                 Ok(Underway {
                     outcome: Some(outcome),
                     ..
-                }) => return Some(settled(outcome)),
+                }) => return Some(settled(outcome, self.texts)),
                 Ok(Underway { step, stuck, .. }) => {
                     unreached = 0;
                     if still.is_over(step.as_ref(), self.clock.now()) {
@@ -1342,14 +1348,16 @@ impl Still {
     }
 }
 
-fn settled(outcome: Outcome) -> Ending {
+fn settled(outcome: Outcome, texts: &dyn Texts) -> Ending {
     match outcome {
         Outcome {
             failed: Some(told), ..
         } if told.key == NOT_RETURNED => Ending::Refused(told),
         Outcome {
-            failed: Some(told), ..
+            failed: Some(mut told),
+            ..
         } => {
+            clean::weighed(&mut told.key, &mut told.params, texts);
             let mut params = told.params;
             params.insert("cause".to_owned(), json!(told.key));
             Ending::Refused(Told {

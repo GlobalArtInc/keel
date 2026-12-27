@@ -6,6 +6,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
+use keel::sdk::system::Texts;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::timeout;
 use keel::types::{ErrorCode, NoteTone};
@@ -15,6 +16,7 @@ use keel_containers_servers::api::{Fault, Server, Servers};
 use crate::actions::{ERROR_OFFER, ERROR_SERVER, MANAGE, offered, stored, without_field};
 use crate::api::{HostPort, Publications};
 use crate::busy::{Busy, IN_PROGRESS, of_container};
+use crate::clean;
 use crate::container::READ;
 use crate::create::{
     PORT_CLOSED, PORT_MAX, SERVER_PORT, SERVER_PORT_MIN, drawn_inside, drawn_on_server,
@@ -191,7 +193,10 @@ struct Ports;
 
 pub(crate) async fn detail<P>(call: &Call<P>, row: &container::Model) -> Result<ContainerDetail> {
     let engine_id = row.engine_id.as_deref().ok_or_else(|| changed(row))?;
-    told(call, row, ops::GET, json!({ "id": engine_id })).await
+    let mut detail = told(call, row, ops::GET, json!({ "id": engine_id })).await?;
+    let texts = call.require::<dyn Texts>()?;
+    clean::detail(&mut detail, texts.as_ref(), &row.server_id);
+    Ok(detail)
 }
 
 pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Recorded> {
@@ -206,7 +211,8 @@ pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Re
 pub async fn server_addresses<P>(call: &Call<P>, server: &Server) -> Result<Vec<IpAddr>> {
     let op = ops::ADDRESSES;
     let found: Result<Addresses> = answered(call, server, op, json!({})).await?;
-    let found = found.map_err(|error| untold(&error, &server.id, op))?;
+    let texts = call.require::<dyn Texts>()?;
+    let found = found.map_err(|error| untold(&error, texts.as_ref(), &server.id, op))?;
     Ok(found.addresses)
 }
 
@@ -226,8 +232,8 @@ async fn answered<P, R: DeserializeOwned>(
         .map_err(|_| KeelError::unavailable(NO_ANSWER))
 }
 
-fn untold(error: &KeelError, subject: &str, op: &str) -> KeelError {
-    let Fault { key, params, .. } = read::fault(error);
+fn untold(error: &KeelError, texts: &dyn Texts, subject: &str, op: &str) -> KeelError {
+    let Fault { key, params, .. } = read::fault(error, texts);
     tracing::warn!(subject, op, key, "the agent refused to answer");
     with_params(KeelError::unavailable(key), params)
 }
@@ -248,7 +254,8 @@ pub(crate) async fn told<P, R: DeserializeOwned>(
     args: Value,
 ) -> Result<R> {
     let heard = heard(call, row, op, args).await?;
-    heard.map_err(|error| untold(&error, &row.name, op))
+    let texts = call.require::<dyn Texts>()?;
+    heard.map_err(|error| untold(&error, texts.as_ref(), &row.name, op))
 }
 
 pub(crate) fn changed(row: &container::Model) -> KeelError {

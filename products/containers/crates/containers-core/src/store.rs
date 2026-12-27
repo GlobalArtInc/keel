@@ -83,7 +83,7 @@ pub(crate) async fn write(
     }
     let changed = match outcome {
         Ok(reading) => {
-            reading.sieve.report(server);
+            reading.losses.report(server);
             filled(&tx, servers, server, reading, now).await?
         }
         Err(fault) => {

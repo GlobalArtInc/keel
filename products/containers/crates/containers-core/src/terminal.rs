@@ -211,7 +211,7 @@ fn unopened(error: &KeelError, name: &str, texts: &dyn Texts, lang: &str) -> Kee
         return Reason::of(told, texts, lang).error();
     }
     tracing::warn!(container = name, %error, "a terminal of a container was not opened");
-    let Fault { key, params, .. } = read::fault(error);
+    let Fault { key, params, .. } = read::fault(error, texts);
     let reason = say(texts, lang, &key, Value::Object(params));
     KeelError::unavailable(ERROR_UNOPENED).param("reason", reason)
 }

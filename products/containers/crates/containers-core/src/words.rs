@@ -46,7 +46,7 @@ impl Reason {
                 params: told.params,
             },
         };
-        clean::weighed(&mut reason.key, &mut reason.params);
+        clean::weighed(&mut reason.key, &mut reason.params, texts);
         reason.worded(texts, lang)
     }
 
@@ -58,7 +58,7 @@ impl Reason {
                 .params
                 .get(name)
                 .and_then(Value::as_str)
-                .filter(|key| clean::is_ours(key))
+                .filter(|key| clean::is_known(key))
                 .and_then(|key| texts.text(lang, key, &known));
             if let Some(words) = words {
                 reason.params.insert(name.to_owned(), json!(words));
@@ -149,6 +149,7 @@ mod tests {
             }
         }
         assert!(keys.len() > 100, "{keys:?}");
+        assert!(keys.iter().all(|key| clean::is_known(key)), "{keys:?}");
         for text in [
             include_str!("../i18n/en.json"),
             include_str!("../i18n/ru.json"),
