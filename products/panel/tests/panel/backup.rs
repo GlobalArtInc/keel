@@ -835,6 +835,59 @@ async fn retention_keeps_the_newest_archives() {
 }
 
 #[tokio::test]
+async fn a_site_without_its_directory_makes_no_backup_and_keeps_the_one_it_has() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, root) = hosted(&harness, &site).await;
+    let schedule = json!({ "site": site_id, "schedule": "0 3 * * *", "keep": 1 });
+    created(&harness, "hosting.backup.schedule.create", schedule).await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    let kept = backed_up(&harness, &site_id).await;
+    let kept = kept["id"].as_str().expect("the backup id").to_owned();
+    let held = fs::read(archive(&site, &kept)).expect("the archive");
+
+    fs::remove_dir_all(&root).expect("the directory of the site is lost");
+    harness.clock().advance(Duration::minutes(1));
+    let reply = harness
+        .call(Who::A1, CREATE, json!({ "site": site_id }))
+        .await;
+    data(&reply);
+    let states =
+        "SELECT state || ' ' || coalesce(error, '-') FROM hosting_backup ORDER BY created_at, id";
+    eventually("the backup of nothing is refused", async || {
+        rows(&harness, states).await == ["active -", "error hosting.backup.error.no_root"]
+    })
+    .await;
+    assert_eq!(
+        fs::read(archive(&site, &kept)).expect("the archive stays"),
+        held
+    );
+    assert_eq!(leftovers(&site, "backups").len(), 2);
+    eventually("the dump of the refused backup goes", async || {
+        leftovers(&site, "dumps").is_empty()
+    })
+    .await;
+    let listed = harness
+        .call(Who::Admin, "hosting.backup.list", json!({}))
+        .await;
+    let reasons: Vec<&Value> = data(&listed)["data"]
+        .as_array()
+        .expect("the backups")
+        .iter()
+        .map(|row| &row["reason"])
+        .collect();
+    assert!(
+        reasons.contains(&&json!(
+            "The directory of the site is not on the server, so no backup was made"
+        )),
+        "{reasons:?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_due_schedule_is_backed_up_by_the_cron_job_and_moves_to_its_next_run() {
     let site = Site::new();
     let start: DateTime<Utc> = "2026-09-26T02:30:00Z".parse().expect("an instant");

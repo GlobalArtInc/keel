@@ -1214,10 +1214,13 @@ other bytes before anything of the home changes and extracts from a root-only co
 hashing, so keel cannot rewrite the archive between the check and the extraction. The archive
 belongs to the admitted uid with mode `0600` inside a root that stays root's with `0711`, for
 which `AgentScope` carries `caller_uid`. Packing and unpacking end at the limit `mariadb-dump` like
-the dump of a database, and an archive given up at it leaves no file. The archive belongs to `keel`,
-which can make it any size, so before the copy starts and after every 64 MiB of it the agent looks at
-the free space of the disk the copy is on, and answers `host.error.no_space` when less than 1 GiB is
-left to ordinary users: the copy is gone, and nothing of the home, the dumps or the mail has changed.
+the dump of a database, and an archive given up at it leaves no file. `pack` refuses a home without
+the document root with `hosting.backup.error.no_root` and leaves no file either, since an archive of
+nothing would count as a backup and push out a good one; an empty root is packed. The archive
+belongs to `keel`, which can make it any size, so before the copy starts and after every 64 MiB of
+it the agent looks at the free space of the disk the copy is on, and answers `host.error.no_space`
+when less than 1 GiB is left to ordinary users: the copy is gone, and nothing of the home, the dumps
+or the mail has changed.
 
 An archive that left the server comes back without the digest beside it, and `keel` cannot say
 which archive is the agent's: the dumps of MariaDB inside are loaded with full rights over the

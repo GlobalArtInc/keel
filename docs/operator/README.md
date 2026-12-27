@@ -613,6 +613,11 @@ as failed and leaves no archive, not even of the files, and the older archives s
 the reason; put the database right or delete it, then back the site up again. Archives made before
 PostgreSQL was supported restore as before.
 
+A site whose directory is missing on the server, for example after a move to a new one, is not backed
+up: the backup is listed as failed and the older ones stay, so an empty copy never takes the place of
+a good one. Restoring a backup of the site brings the directory back. A directory that is there but
+empty is backed up.
+
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the
 restored one is complete, so an error leaves that database as it was. An object only a superuser of

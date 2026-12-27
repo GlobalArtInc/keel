@@ -17,6 +17,7 @@ use crate::tree::{self, Placement};
 pub(crate) const PACK: &str = "hosting.backup.pack";
 pub(crate) const UNPACK: &str = "hosting.backup.unpack";
 pub(crate) const VOUCH: &str = "hosting.backup.vouch";
+pub(crate) const NO_ROOT: &str = "hosting.backup.error.no_root";
 
 const CLASS: &str = "backup";
 const ARCHIVES: &str = "archives";
@@ -151,6 +152,10 @@ struct Described {
     postgres: Vec<PostgresCopy>,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the home of the site has no document root {0}")]
+struct Unrooted(String);
+
 struct Claim {
     digest: [u8; 32],
     tag: [u8; 32],
@@ -265,15 +270,14 @@ fn write(
     let described = serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?;
     tree::append_bytes(&mut builder, Path::new(MANIFEST), &described, 0)?;
     let home = tree::open_dir(&resolved.home)?;
-    let files = match tree::descend(&home, &resolved.root, None)? {
-        Some(root) => tree::pack(
-            &mut builder,
-            &root,
-            Path::new(FILES_DIR),
-            tree::owner(&home)?,
-        )?,
-        None => 0,
-    };
+    let root = tree::descend(&home, &resolved.root, None)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, Unrooted(args.root.clone())))?;
+    let files = tree::pack(
+        &mut builder,
+        &root,
+        Path::new(FILES_DIR),
+        tree::owner(&home)?,
+    )?;
     let databases = append_dumps(&mut builder, DATABASES_DIR, DUMP_SUFFIX, &resolved.dumps)?;
     append_dumps(
         &mut builder,
@@ -674,6 +678,10 @@ fn unopened(path: &Path, name: &str, error: &io::Error) -> AgentOpError {
     }
 }
 
+fn unrooted(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Unrooted>())
+}
+
 fn failed(path: &Path, error: &io::Error) -> AgentOpError {
     if error.kind() == io::ErrorKind::TimedOut {
         return AgentOpError::new(
@@ -688,6 +696,8 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
         ERROR_POLICY
     } else if room::lacking(error) {
         ERROR_NO_SPACE
+    } else if unrooted(error) {
+        NO_ROOT
     } else {
         ERROR_IO
     };
@@ -1169,6 +1179,29 @@ mod tests {
             fs::read_to_string(scope.path("maildirs/keel-panel-m1/Maildir/cur/1.eml")).unwrap(),
             "Subject: hi\n"
         );
+    }
+
+    #[test]
+    fn a_site_without_its_document_root_is_not_packed_and_one_with_an_empty_root_is() {
+        let scope = Scope::new();
+        site(&scope);
+        pack(&scope, args()).unwrap();
+        let archive = scope.path("backups").join(ARCHIVE);
+        let before = fs::read(&archive).unwrap();
+        let next = || SiteArchive {
+            archive: "keel-panel-b2.tar.zst".to_owned(),
+            ..args()
+        };
+        let root = scope.path("www/keel-panel-alice/public_html");
+
+        fs::remove_dir_all(&root).unwrap();
+        let refused = pack(&scope, next()).unwrap_err();
+        assert_eq!(refused.key(), NO_ROOT, "{}", refused.detail());
+        assert_eq!(fs::read(&archive).unwrap(), before);
+        assert_eq!(fs::read_dir(scope.path("backups")).unwrap().count(), 2);
+
+        fs::create_dir(&root).unwrap();
+        assert_eq!(pack(&scope, next()).unwrap().files, 0);
     }
 
     #[test]
