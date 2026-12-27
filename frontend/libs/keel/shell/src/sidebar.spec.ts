@@ -461,6 +461,46 @@ describe('the menu on the home page', () => {
     expect(menuFolded(fixture)).toBe(true);
   });
 
+  it('drops a focus the mouse left in the menu, so arriving there folds it', async () => {
+    const fixture = await render(twoProducts());
+    await visit(fixture, '/f/dns.zone.list');
+    const item = one(fixture, 'phx-sidebar-item[data-func="dns.zone.list"] a') as HTMLElement;
+    const matches = item.matches.bind(item);
+    jest
+      .spyOn(item, 'matches')
+      .mockImplementation((selector: string) => selector !== ':focus-visible' && matches(selector));
+    item.focus();
+    expect(document.activeElement).toBe(item);
+
+    await visit(fixture, '/');
+    expect(document.activeElement).not.toBe(item);
+    expect(menuFolded(fixture)).toBe(true);
+  });
+
+  it('keeps a focus from the keyboard, and the menu stays out for it', async () => {
+    const fixture = await render(twoProducts());
+    await visit(fixture, '/f/dns.zone.list');
+    const item = one(fixture, 'phx-sidebar-item[data-func="dns.zone.list"] a') as HTMLElement;
+    item.focus();
+
+    await visit(fixture, '/');
+    expect(document.activeElement).toBe(item);
+    expect(menuFolded(fixture)).toBe(false);
+  });
+
+  it('slides out as the pointer reaches an area of the strip, not the sign', async () => {
+    const fixture = await render(twoProducts());
+    const over = async (selector: string): Promise<void> => {
+      const target = one(fixture, selector) as HTMLElement;
+      target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await settle(fixture);
+    };
+    await over('keel-areas a[data-home]');
+    expect(menuFolded(fixture)).toBe(true);
+    await over('keel-areas a[data-area="dns"] .label');
+    expect(menuFolded(fixture)).toBe(false);
+  });
+
   it('is left as it is with one area, which has no strip', async () => {
     const fixture = await render(oneProduct());
     expect(one(fixture, 'keel-areas')).toBeNull();

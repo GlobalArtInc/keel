@@ -126,6 +126,7 @@ export function plainClick(event: MouseEvent): boolean {
             [home]="home()"
             (openArea)="openArea($event)"
             (openHome)="goHome($event)"
+            (mouseover)="peekOverArea($event)"
           />
         }
         <phx-sidebar
@@ -544,8 +545,8 @@ export class KeelLayoutComponent {
       }
     });
     effect(() => {
-      if (this.home()) {
-        untracked(() => this.sidebar()?.state.closeSidebar());
+      if (this.atHome()) {
+        untracked(() => this.settleAtHome());
       }
     });
     afterRender(() => {
@@ -617,6 +618,12 @@ export class KeelLayoutComponent {
     const state = this.sidebar()?.state;
     if (this.striped() && state?.sidebarCollapsed()) {
       state.openSidebar();
+    }
+  }
+
+  protected peekOverArea(event: Event): void {
+    if (event.target instanceof Element && event.target.closest('a[data-area]') !== null) {
+      this.peek();
     }
   }
 
@@ -735,6 +742,22 @@ export class KeelLayoutComponent {
   private releaseFocus(): void {
     const active = document.activeElement;
     if (active instanceof HTMLElement && this.side()?.nativeElement.contains(active)) {
+      active.blur();
+    }
+  }
+
+  private settleAtHome(): void {
+    const state = this.sidebar()?.state;
+    if (state === undefined || state.mobile()) {
+      return;
+    }
+    state.closeSidebar();
+    const active = this.document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.closest('phx-sidebar') !== null &&
+      !active.matches(':focus-visible')
+    ) {
       active.blur();
     }
   }
