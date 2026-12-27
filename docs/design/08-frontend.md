@@ -1151,7 +1151,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   in the header when there is no strip, is a link to `/`. On the home screen the sign has
   `aria-current="page"`. The menu shows the area opened last, while the strip marks an area, by its
   background and `aria-current`, only when the open screen belongs to it, so on the home screen none
-  is marked.
+  is marked, and with a strip the menu is folded there.
 - A section without `own_menu` of which the caller sees two or more entries is a branch of the menu of
   its area, and so is a section of a section with `own_menu`; `/boot` serves a section without
   `own_menu` that has one visible entry as that entry. A branch header opens and closes the branch and
@@ -1259,6 +1259,10 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   strip stands alone at 100 px and the menu takes no width: it slides over the page while the
   pointer is on the strip or on the menu, or the focus comes into it with Tab, and a press outside
   closes it, a tablet having no hover. Without a strip the collapsed sidebar is the rail of 56 px.
+  On `/` with a strip the menu is folded in that way whatever the pin says, and arriving there closes
+  a menu that had slid out. The header has no pin there and the remembered choice is not written, so
+  a screen of an area shows the menu as it was left. Without a strip and on a phone the home screen
+  folds nothing.
   On a phone both columns are in the sliding menu, 100 and 222 px: a tap on an area keeps it open,
   a tap on an entry, a result, the sign or the name closes it, a branch and the switcher leave it
   open. While a card covers the page the wrapper of the two columns is `inert`. At this width the

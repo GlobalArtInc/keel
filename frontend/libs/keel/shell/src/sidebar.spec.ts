@@ -8,6 +8,7 @@ import type { Boot, BootMenuItem, Level } from '@globalart/keel/meta';
 import {
   KeelLayoutComponent,
   KeelRailComponent,
+  SIDEBAR_STORAGE_KEY,
   brandOf,
   keelProviders,
   levelKey,
@@ -396,5 +397,74 @@ describe('the counts of the menu', () => {
     expect(one(fixture, 'a[data-area="system"] .count')).toBeNull();
     expect(badgeOf('notify.problem.list')).toBe('2');
     expect(badgeOf('hosting.service.list')).toBe('1');
+  });
+});
+
+function menuFolded(fixture: ComponentFixture<unknown>): boolean | undefined {
+  return one(fixture, 'phx-sidebar')?.classList.contains('compact');
+}
+
+function pin(fixture: ComponentFixture<unknown>): HTMLElement | null {
+  return one(fixture, 'phx-sidebar button.pin');
+}
+
+async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+}
+
+describe('the menu on the home page', () => {
+  beforeEach(() => localStorage.clear());
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    localStorage.clear();
+  });
+
+  it('is folded with no pin there and keeps the choice, which a screen of an area brings back', async () => {
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, 'false');
+    const fixture = await render(twoProducts());
+    expect(menuFolded(fixture)).toBe(true);
+    expect(pin(fixture)).toBeNull();
+    expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('false');
+
+    await visit(fixture, '/f/dns.zone.list');
+    expect(menuFolded(fixture)).toBe(false);
+    expect(pin(fixture)).not.toBeNull();
+    expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('false');
+  });
+
+  it('a pin taken out on a screen of an area is written and outlives the layout', async () => {
+    const before = await render(twoProducts());
+    await visit(before, '/f/dns.zone.list');
+    pin(before)?.click();
+    await settle(before);
+    expect(menuFolded(before)).toBe(true);
+    expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('true');
+    TestBed.resetTestingModule();
+
+    const fixture = await render(twoProducts());
+    await visit(fixture, '/f/dns.zone.list');
+    expect(menuFolded(fixture)).toBe(true);
+    expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('true');
+  });
+
+  it('a menu slid out there is folded again after a screen of an area and back', async () => {
+    const fixture = await render(twoProducts());
+    one(fixture, '.side')?.dispatchEvent(new MouseEvent('mouseenter'));
+    await settle(fixture);
+    expect(menuFolded(fixture)).toBe(false);
+
+    await visit(fixture, '/f/dns.zone.list');
+    await visit(fixture, '/');
+    expect(menuFolded(fixture)).toBe(true);
+  });
+
+  it('is left as it is with one area, which has no strip', async () => {
+    const fixture = await render(oneProduct());
+    expect(one(fixture, 'keel-areas')).toBeNull();
+    expect(menuFolded(fixture)).toBe(false);
+    expect(pin(fixture)).not.toBeNull();
   });
 });

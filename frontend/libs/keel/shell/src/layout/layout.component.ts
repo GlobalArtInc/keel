@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectorRef,
   Component,
@@ -103,7 +104,12 @@ export function plainClick(event: MouseEvent): boolean {
   ],
   providers: [KeelProductChoices, KeelProductMenu],
   template: `
-    <phx-layout [storageKey]="storageKey" [class.covered]="raised()" [class.striped]="striped()">
+    <phx-layout
+      [collapsed]="folded()"
+      (collapsedChange)="keepPin($event)"
+      [class.covered]="raised()"
+      [class.striped]="striped()"
+    >
       <div
         #side
         phxSidebar
@@ -125,6 +131,7 @@ export function plainClick(event: MouseEvent): boolean {
         <phx-sidebar
           density="compact"
           [searchable]="false"
+          [pinnable]="!atHome()"
           [label]="menuName()"
           [attr.data-menu]="shownId()"
         >
@@ -478,7 +485,9 @@ export class KeelLayoutComponent {
   private readonly router = inject(Router);
   private readonly su = inject(KeelSu);
   private readonly toasts = inject(PhxToastService);
+  private readonly document = inject(DOCUMENT);
   private readonly busy = signal(false);
+  private readonly tucked = signal(this.readPin());
   protected readonly covered = inject(KeelAsideCover).covered;
   protected readonly raised = inject(KeelAsideCover).raised;
   protected readonly outOfReach = computed(() => (this.covered() ? '' : null));
@@ -493,7 +502,6 @@ export class KeelLayoutComponent {
   protected readonly query = linkedSignal({ source: this.shownId, computation: () => '' });
   protected readonly searching = computed(() => this.query().trim() !== '');
   protected readonly hits = computed(() => this.product.find(this.query()));
-  protected readonly storageKey = SIDEBAR_STORAGE_KEY;
   readonly leaving = this.busy.asReadonly();
   readonly brand = computed(() =>
     brandOf(this.boot.brand() ?? NO_BRAND, (key) => this.i18n.t(key)),
@@ -522,6 +530,8 @@ export class KeelLayoutComponent {
     { initialValue: this.router.url },
   );
   protected readonly home = computed(() => this.url().split(/[?#]/)[0] === HOME_URL);
+  protected readonly atHome = computed(() => this.striped() && this.home());
+  protected readonly folded = computed(() => this.atHome() || this.tucked());
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
@@ -531,6 +541,11 @@ export class KeelLayoutComponent {
     effect(() => {
       if (this.searching()) {
         untracked(() => this.product.prepareSearch());
+      }
+    });
+    effect(() => {
+      if (this.home()) {
+        untracked(() => this.sidebar()?.state.closeSidebar());
       }
     });
     afterRender(() => {
@@ -584,6 +599,18 @@ export class KeelLayoutComponent {
     event.preventDefault();
     this.closeOnPhone();
     void this.router.navigateByUrl(HOME_URL);
+  }
+
+  protected keepPin(collapsed: boolean): void {
+    if (this.atHome()) {
+      return;
+    }
+    this.tucked.set(collapsed);
+    try {
+      this.document.defaultView?.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(collapsed));
+    } catch {
+      return;
+    }
   }
 
   protected peek(): void {
@@ -676,8 +703,8 @@ export class KeelLayoutComponent {
   protected showAll(): void {
     const root = this.host.nativeElement;
     const state = this.sidebar()?.state;
-    const tucked = state !== undefined && (state.mobile() || state.sidebarCollapsed());
-    const choice = tucked ? null : root.querySelector<HTMLElement>(NARROW_CHOICE);
+    const away = state !== undefined && (state.mobile() || state.sidebarCollapsed());
+    const choice = away ? null : root.querySelector<HTMLElement>(NARROW_CHOICE);
     const rest = choice ?? root.querySelector<HTMLElement>(ACTIVE_TAB);
     rest?.focus({ preventScroll: true });
     this.product.narrowTo('');
@@ -694,6 +721,14 @@ export class KeelLayoutComponent {
     this.closeOnPhone();
     if (fromKeyboard) {
       void opened.then(() => this.focusHighlighted());
+    }
+  }
+
+  private readPin(): boolean {
+    try {
+      return this.document.defaultView?.localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
     }
   }
 

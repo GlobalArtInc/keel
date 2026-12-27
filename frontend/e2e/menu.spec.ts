@@ -9,6 +9,8 @@ keelTest.describe('menu', () => {
     'the search says where a screen stands and Enter opens the first one found',
     async ({ page, keel }) => {
       await keel.asAdmin();
+      await page.locator('keel-areas').hover();
+      await expect(page.locator('phx-sidebar')).toHaveClass(/\bfloating\b/);
       const search = page.locator('keel-menu-head phx-sidebar-search');
       await search.getByRole('button', { name: 'Search', exact: true }).click();
       const field = search.getByRole('textbox');
