@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::futures::future::BoxFuture;
@@ -26,6 +27,20 @@ pub struct ZoneRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldZone {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placed {
+    Here,
+    NoZone,
+    Taken { kind: String },
+    Delegated { name: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZoneFailure {
     pub site: Id,
     pub account: Id,
@@ -49,6 +64,14 @@ pub trait DnsProvider: Send + Sync {
         zone: &SiteZone,
         records: &[ZoneRecord],
     ) -> Result<bool>;
+    async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
+    async fn add_addresses(
+        &self,
+        invoke: &Invoke<'_>,
+        site: &SiteZone,
+        zone: &HeldZone,
+        addresses: &[IpAddr],
+    ) -> Result<Placed>;
     async fn open(&self, db: &Db, zone: &SiteZone) -> Result<String>;
 }
 

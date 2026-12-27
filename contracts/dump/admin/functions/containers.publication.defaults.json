@@ -25,6 +25,9 @@
       "letsEncrypt": {
         "type": "boolean"
       },
+      "dnsOffered": {
+        "type": "boolean"
+      },
       "noUser": {
         "type": [
           "string",
@@ -33,7 +36,8 @@
       }
     },
     "required": [
-      "letsEncrypt"
+      "letsEncrypt",
+      "dnsOffered"
     ]
   }
 }

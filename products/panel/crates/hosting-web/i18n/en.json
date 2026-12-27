@@ -81,11 +81,13 @@
       "empty": "No sites yet",
       "error": {
         "alias_twice": "The alias {name} repeats the domain or another alias",
+        "delegated": "{name} is delegated to other DNS servers, so the record has to be added there",
         "detached": "The site renderer has not started yet",
         "exists": "The name {name} is already served by a site",
         "foreign_zone": "{name} lies in a DNS zone of another account",
         "home": "The home directory {home} is not a plain absolute path",
         "name": "{name} is not a host name",
+        "no_zone": "The account of the hosting user has no zone for this domain",
         "page": "The first page of the site could not be rendered",
         "php": "{php} is not a PHP version",
         "php_busy": "The installer is busy with another job. Try again when it ends.",
@@ -96,6 +98,7 @@
         "php_nothing": "Nothing to change",
         "php_task": "This step runs only as a task",
         "publisher": "The account has no hosting user or has several of them; name the one the site belongs to",
+        "record_taken": "{name} already has another {type} record. Change or delete it in KeelDNS first",
         "removing": "The site {name} is being deleted; wait until it is gone",
         "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
         "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
@@ -108,7 +111,8 @@
         "user": "No such hosting user",
         "user_busy": "The user still serves {sites} site(s); delete them first{note}",
         "user_gone": "The hosting user {user} of the site does not exist on the host",
-        "user_pending": "The hosting user {user} is not ready yet"
+        "user_pending": "The hosting user {user} is not ready yet",
+        "zone_and_address": "Ask for a new DNS zone or for a record in a zone that is there, not for both"
       },
       "hint": {
         "root": "Inside the user's home directory"
