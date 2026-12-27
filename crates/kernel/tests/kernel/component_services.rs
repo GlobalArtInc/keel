@@ -22,6 +22,7 @@ const LIST: &str = "keel.component.list";
 const ON: &str = "keel.component.on";
 const OFF: &str = "keel.component.off";
 const DROP: &str = "yard.ftp.drop";
+const PURGE: &str = "yard.ftp.purge";
 const PREVIEW: &str = "keel.component.preview";
 const SETTLE: &str = "keel.component.settle";
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -136,11 +137,15 @@ impl ComponentPrograms for Programs {
     }
 
     fn removals(&self) -> Vec<ProgramRemoval> {
-        vec![ProgramRemoval {
-            function: DROP.to_owned(),
+        let removal = |function: &str, preview: Option<&str>| ProgramRemoval {
+            function: function.to_owned(),
             confirm_key: "yard.component.drop".to_owned(),
-            preview: None,
-        }]
+            preview: preview.map(str::to_owned),
+        };
+        vec![
+            removal(DROP, None),
+            removal(PURGE, Some("yard.later.removal")),
+        ]
     }
 
     async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
@@ -165,12 +170,18 @@ impl ComponentPrograms for Programs {
                 ..program("vsftpd", ProgramState::Running, Some("3.0.5"), None)
             },
             program("extra", ProgramState::Absent, None, Some("yard.ftp.list")),
-            program(
-                "later",
-                ProgramState::Unknown,
-                None,
-                Some("yard.later.install"),
-            ),
+            ProgramNow {
+                removal: Some(ProgramTarget {
+                    function: PURGE.to_owned(),
+                    id: "server-2".to_owned(),
+                }),
+                ..program(
+                    "later",
+                    ProgramState::Unknown,
+                    None,
+                    Some("yard.later.install"),
+                )
+            },
         ])
     }
 }
@@ -198,6 +209,13 @@ fn init(r: &mut Registrar) -> Result<()> {
             MenuNode::new(&format!("monitor/yard-{key}"), name).label(&format!("yard.menu.{key}")),
         );
     }
+    r.function(
+        function::<Nothing, Nothing>(PURGE)
+            .kind(Kind::Action)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+    );
     r.function(
         function::<Nothing, Nothing>(DROP)
             .kind(Kind::Action)

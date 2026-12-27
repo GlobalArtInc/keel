@@ -1664,6 +1664,7 @@ export class KeelListComponent {
     selectionActionsOf(this.descriptor(), this.multiEdit()),
   );
   protected readonly selectionButtons = computed<SelectionButton[]>(() => {
+    this.shownRows();
     const alike = new Map<string, Action[]>();
     for (const action of this.selectionActions()) {
       const key = labelKeyOf(this.descriptor(), action);
@@ -2961,7 +2962,6 @@ export class KeelListComponent {
     this.wantLabels(page.data);
     const current = this.table()?.page() ?? 1;
     this.shownPage.set(current);
-    this.shownRows.set(page.data);
     if (this.notice() !== null && page.data.length === 0) {
       this.clearSelection();
     }
@@ -2970,6 +2970,7 @@ export class KeelListComponent {
       const value = row[key];
       this.known.set(typeof value === 'number' ? value : String(value), row);
     }
+    this.shownRows.set(page.data);
     this.arrivals.next(current);
     this.restorePage();
   }

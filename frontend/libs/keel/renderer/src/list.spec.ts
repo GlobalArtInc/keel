@@ -873,10 +873,38 @@ describe('the list renderer', () => {
     expect(availability(element)).toEqual(['remove_2:on']);
     expect(texts(pill(element))).toEqual(['Remove']);
 
+    const first = () =>
+      must(rows(element)[0].querySelector<HTMLInputElement>('.cell_check input'), 'first row');
+    first().click();
+    fixture.detectChanges();
+    expect(availability(element)).toEqual(['remove:off']);
+    first().click();
+    fixture.detectChanges();
+
     pill(element)[0].click();
     await settle(fixture);
     expect(mock.callsOf('dns.beta.remove').map((call) => call.params)).toEqual([{ id: 'z2' }]);
     expect(mock.callsOf('dns.alpha.remove')).toEqual([]);
+  });
+
+  it('the button over a selection follows the state a reload brings to the selected row', async () => {
+    const descriptor = withTwoRemovals(LIST);
+    const mock = client({ descriptors: [descriptor] });
+    const fixture = await render(mock, descriptor);
+    const element: HTMLElement = fixture.nativeElement;
+
+    must(
+      rows(element)[1].querySelector<HTMLInputElement>('.cell_check input'),
+      'second row',
+    ).click();
+    fixture.detectChanges();
+    expect(availability(element)).toEqual(['remove_2:on']);
+
+    mock.answer('dns.zone.list', page([ZONES[0], { ...ZONES[1], name: 'a.org' }]));
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+    expect(fixture.componentInstance.selection()).toEqual(new Set(['z2']));
+    expect(availability(element)).toEqual(['remove:on']);
   });
 
   it('a sort chosen in the header sorts the fetch', async () => {

@@ -42,6 +42,7 @@ struct State {
     held: u64,
     absent: bool,
     beta_absent: bool,
+    partial: bool,
 }
 
 impl Engines {
@@ -114,26 +115,27 @@ impl ComponentPrograms for Programs {
     }
 
     async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
+        let (absent, beta_absent, partial) = {
+            let state = self.0.state();
+            (state.absent, state.beta_absent, state.partial)
+        };
         let program = |id: &str, title: &str, service: &str, absent: bool| ProgramNow {
             id: id.to_owned(),
             title: title.to_owned(),
-            state: match (absent, self.0.now(service).running) {
-                (true, _) => ProgramState::Absent,
-                (false, true) => ProgramState::Running,
-                (false, false) => ProgramState::Stopped,
+            state: match (partial, absent, self.0.now(service).running) {
+                (true, ..) => ProgramState::Partial,
+                (false, true, _) => ProgramState::Absent,
+                (false, false, true) => ProgramState::Running,
+                (false, false, false) => ProgramState::Stopped,
             },
             version: None,
             note: None,
-            open: absent.then(|| installation(id)),
+            open: (absent || partial).then(|| installation(id)),
             count: None,
             removal: (!absent).then(|| ProgramTarget {
                 function: format!("depot.{id}.drop"),
                 id: id.to_owned(),
             }),
-        };
-        let (absent, beta_absent) = {
-            let state = self.0.state();
-            (state.absent, state.beta_absent)
         };
         Ok(vec![
             program("alpha", "Alpha", "alphad", absent),
@@ -443,13 +445,26 @@ async fn each_program_is_offered_its_own_installation_and_removal() {
             Some("keel.component.action.remove"),
         ]
     );
-    for (absent, beta_absent, alpha, beta) in [
-        (true, false, ["install"].as_slice(), ["remove_2"].as_slice()),
-        (false, true, &["off", "remove"], &["install_2"]),
+    for (absent, beta_absent, partial, alpha, beta) in [
+        (
+            true,
+            false,
+            false,
+            ["install"].as_slice(),
+            ["remove_2"].as_slice(),
+        ),
+        (false, true, false, &["off", "remove"], &["install_2"]),
+        (
+            false,
+            false,
+            true,
+            &["install", "remove"],
+            &["install_2", "remove_2"],
+        ),
     ] {
         {
             let mut state = depot.engines.state();
-            (state.absent, state.beta_absent) = (absent, beta_absent);
+            (state.absent, state.beta_absent, state.partial) = (absent, beta_absent, partial);
         }
         let reply = depot.harness.call(Who::Admin, LIST, json!({})).await;
         let rows = reply.data().expect("the list")["data"].clone();
