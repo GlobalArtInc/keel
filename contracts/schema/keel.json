@@ -380,6 +380,28 @@
         "items"
       ]
     },
+    "BootMenuGrowth": {
+      "type": "object",
+      "properties": {
+        "func": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "narrowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "func",
+        "to",
+        "param"
+      ]
+    },
     "BootMenuItem": {
       "type": "object",
       "properties": {
@@ -443,6 +465,16 @@
         },
         "divided": {
           "type": "boolean"
+        },
+        "growth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootMenuGrowth"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "children": {
           "type": "array",
@@ -888,6 +920,12 @@
           }
         },
         "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
           "type": [
             "string",
             "null"
