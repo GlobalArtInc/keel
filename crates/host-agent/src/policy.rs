@@ -24,6 +24,7 @@ const DEFAULT_REPQUOTA: &str = "repquota";
 const DEFAULT_CRON_DIR: &str = "/etc/cron.d";
 const DEFAULT_KILL: &str = "kill";
 const DEFAULT_KEEL: &str = "/proc/self/exe";
+const SETPRIV: &str = "/usr/bin/setpriv";
 const VERSION_WILDCARD: char = '*';
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -131,6 +132,8 @@ pub struct Policy {
     packages: Packages,
     #[serde(skip)]
     source: Option<PathBuf>,
+    #[serde(skip)]
+    setpriv: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -385,6 +388,11 @@ impl Policy {
         Ok(policy)
     }
 
+    pub fn with_setpriv(mut self, program: PathBuf) -> Self {
+        self.setpriv = Some(program);
+        self
+    }
+
     pub(crate) fn parse(text: &str) -> Result<Self, PolicyError> {
         let file: File = serde_yaml_ng::from_str(text).map_err(PolicyError::Parse)?;
         let policy = file.policy;
@@ -570,6 +578,10 @@ impl Policy {
         &self.tools
     }
 
+    pub(crate) fn setpriv(&self) -> &Path {
+        self.setpriv.as_deref().unwrap_or(Path::new(SETPRIV))
+    }
+
     pub(crate) fn timeout(&self, tool: &str) -> Duration {
         Duration::from_secs(
             self.timeouts
@@ -741,6 +753,7 @@ policy:
             Some(Path::new("/var/lib/keel-panel-transfer"))
         );
         assert_eq!(policy.tools().keel, Path::new("/proc/self/exe"));
+        assert_eq!(policy.setpriv(), Path::new("/usr/bin/setpriv"));
         assert_eq!(policy.plugins(), None);
         assert_eq!(
             policy

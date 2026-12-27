@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
@@ -20,6 +20,8 @@ const KILL_WAIT: Duration = Duration::from_secs(5);
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 const OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
+
+type Source = Box<dyn Read + Send>;
 
 enum Fault {
     Start(io::Error),
@@ -129,29 +131,30 @@ pub(crate) fn feed(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
-        Some(input.to_vec()),
+        Some(Box::new(Cursor::new(input.to_vec()))),
         timeout,
     )
     .map_err(|fault| failure(program, fault, unavailable))?;
     checked(program, output)
 }
 
-pub(crate) fn from_file(
+pub(crate) fn streamed(
     program: &Path,
     args: &[String],
-    input: File,
+    env: &[(&str, &str)],
+    source: Source,
     timeout: Duration,
 ) -> Result<Output, Failure> {
-    let output = execute(
+    execute(
         command(program, args)
-            .stdin(Stdio::from(input))
+            .envs(env.iter().copied())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
-        None,
+        Some(source),
         timeout,
     )
-    .map_err(|fault| failure(program, fault, unavailable))?;
-    checked(program, output)
+    .map_err(|fault| failure(program, fault, unavailable))
 }
 
 pub(crate) fn into_file(
@@ -200,7 +203,7 @@ where
 
 fn execute(
     command: &mut Command,
-    input: Option<Vec<u8>>,
+    input: Option<Source>,
     timeout: Duration,
 ) -> Result<Output, Fault> {
     let deadline = Instant::now()
@@ -250,7 +253,7 @@ fn execute(
     }
 }
 
-fn start(mut child: Child, input: Option<Vec<u8>>, sender: &Sender<Event>) -> io::Result<usize> {
+fn start(mut child: Child, input: Option<Source>, sender: &Sender<Event>) -> io::Result<usize> {
     let mut pending = 1;
     if let Some(pipe) = child.stdout.take() {
         background(sender, move |events| drain(pipe, Stream::Out, events))?;
@@ -260,9 +263,9 @@ fn start(mut child: Child, input: Option<Vec<u8>>, sender: &Sender<Event>) -> io
         background(sender, move |events| drain(pipe, Stream::Err, events))?;
         pending += 1;
     }
-    if let (Some(pipe), Some(bytes)) = (child.stdin.take(), input) {
+    if let (Some(pipe), Some(source)) = (child.stdin.take(), input) {
         background(sender, move |events| {
-            let _ = events.send(Event::Fed(write_all(pipe, &bytes)));
+            let _ = events.send(Event::Fed(pour(source, pipe)));
         })?;
         pending += 1;
     }
@@ -307,10 +310,20 @@ fn drain(mut pipe: impl Read, stream: Stream, events: &Sender<Event>) {
     }
 }
 
-fn write_all(mut pipe: ChildStdin, bytes: &[u8]) -> io::Result<()> {
-    match pipe.write_all(bytes) {
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        other => other,
+fn pour(mut source: Source, mut pipe: ChildStdin) -> io::Result<()> {
+    let mut buffer = vec![0; CHUNK];
+    loop {
+        let read = match source.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        match pipe.write_all(&buffer[..read]) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -513,10 +526,11 @@ mod tests {
         let file = File::create(&target).unwrap();
         into_file(&tool, &["a b".to_owned()], file, LIMIT).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "a b|");
-        let output = from_file(
+        let output = redirected(
             &tool,
             &["-y".to_owned()],
             File::open(&target).unwrap(),
+            Stdio::piped(),
             LIMIT,
         )
         .unwrap();
@@ -526,6 +540,40 @@ mod tests {
         assert_eq!(failure.detail, "refused");
         let failure = feed(&dir.path().join("absent"), &[], b"x", LIMIT).unwrap_err();
         assert_eq!(failure.key, ERROR_UNAVAILABLE);
+    }
+
+    struct Broken(usize);
+
+    impl Read for Broken {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if self.0 == 0 {
+                return Err(io::Error::other("the disk went away"));
+            }
+            let read = self.0.min(out.len());
+            out[..read].fill(b'x');
+            self.0 -= read;
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn a_stream_is_fed_to_its_end_and_a_source_that_breaks_fails_the_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("tool");
+        write_tool(
+            &tool,
+            "#!/bin/sh\nprintf '%s|%s|' \"$TOKEN\" \"$LC_ALL\"\nwc -c | tr -d ' '\n",
+        );
+        let fed = |source: Source| streamed(&tool, &[], &[("TOKEN", "given")], source, LIMIT);
+        let output = fed(Box::new(io::repeat(b'x').take(300_000))).unwrap();
+        assert_eq!(stdout(&output), "given|C|300000\n");
+        let failure = fed(Box::new(Broken(100_000))).unwrap_err();
+        assert_eq!(failure.key, ERROR_EXEC_FAILED);
+        assert!(
+            failure.detail.ends_with("the disk went away"),
+            "{}",
+            failure.detail
+        );
     }
 
     #[test]

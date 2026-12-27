@@ -10,10 +10,14 @@ use super::{Call, Dest, seal};
 use crate::process;
 use crate::protocol::Failure;
 
+mod definer;
+mod loader;
+
 const CLIENT: &str = "mariadb";
 const DUMP: &str = "mariadb-dump";
 const DUMPS_ROOT: &str = "dumps";
 const SANDBOX: &str = "--sandbox";
+const BINARY_MODE: &str = "--binary-mode";
 const CHARSET: &str = "--default-character-set=utf8mb4";
 const SKIP_COMMENTS: &str = "--skip-comments";
 const HOST: &str = "localhost";
@@ -64,8 +68,9 @@ pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failu
         Statement::DatabaseDrop { database } => run(
             call,
             &format!(
-                "DROP DATABASE IF EXISTS {};",
-                database_of(&database, prefix)?
+                "DROP DATABASE IF EXISTS {};\nDROP USER IF EXISTS {};",
+                database_of(&database, prefix)?,
+                loader::definer(&database)
             ),
             None,
         ),
@@ -157,7 +162,6 @@ fn import(call: &Call<'_>, database: &str, source: &Dest) -> Result<Value, Failu
             source.root
         )));
     }
-    let (program, mut args) = client(call)?;
     let path = call.resolve(source)?;
     let mut file = OpenOptions::new()
         .read(true)
@@ -165,14 +169,13 @@ fn import(call: &Call<'_>, database: &str, source: &Dest) -> Result<Value, Failu
         .open(&path)
         .map_err(|error| Failure::io(path.display(), &error))?;
     seal::verify(&path, &mut file)?;
-    args.push(database.to_owned());
-    process::from_file(program, &args, file, call.policy.timeout(CLIENT))?;
+    loader::import(call, database, file)?;
     Ok(json!({}))
 }
 
 fn client<'a>(call: &'a Call<'_>) -> Result<(&'a Path, Vec<String>), Failure> {
     let (program, base) = entry(call, CLIENT)?;
-    Ok((program, pinned(base, &[SANDBOX, CHARSET])))
+    Ok((program, pinned(base, &[SANDBOX, BINARY_MODE, CHARSET])))
 }
 
 fn pinned(base: &[String], flags: &[&str]) -> Vec<String> {
@@ -282,6 +285,9 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
 mod fuzz;
 
 #[cfg(test)]
+mod live;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -298,6 +304,7 @@ mod tests {
         assert!(!valid_name("hp_a'b", "hp_"));
         assert!(!valid_name("hp_a b", "hp_"));
         assert!(!valid_name("hp_a.b", "hp_"));
+        assert!(!valid_name("keel.definer.hp_a", "keel"));
         assert!(!valid_name("hp_a;b", "hp_"));
     }
 
@@ -325,15 +332,21 @@ mod tests {
     fn the_client_reads_every_statement_as_utf8mb4_and_a_dump_carries_no_comment() {
         let policy = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
         assert_eq!(
-            pinned(&policy(&["--batch"]), &[SANDBOX, CHARSET]),
-            ["--batch", SANDBOX, CHARSET]
+            pinned(&policy(&["--batch"]), &[SANDBOX, BINARY_MODE, CHARSET]),
+            ["--batch", SANDBOX, BINARY_MODE, CHARSET]
         );
         assert_eq!(
             pinned(
-                &policy(&["--default-character-set=gbk", SANDBOX]),
-                &[SANDBOX, CHARSET]
+                &policy(&["--default-character-set=gbk", "--binary-mode=0", SANDBOX]),
+                &[SANDBOX, BINARY_MODE, CHARSET]
             ),
-            ["--default-character-set=gbk", SANDBOX, CHARSET]
+            [
+                "--default-character-set=gbk",
+                "--binary-mode=0",
+                SANDBOX,
+                BINARY_MODE,
+                CHARSET
+            ]
         );
         assert_eq!(
             pinned(

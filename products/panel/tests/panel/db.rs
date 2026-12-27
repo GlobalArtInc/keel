@@ -11,7 +11,7 @@ use crate::support::{
 };
 
 const CLIENT: &str =
-    "mariadb --batch --sandbox --skip-column-names --default-character-set=utf8mb4";
+    "mariadb --batch --sandbox --skip-column-names --binary-mode --default-character-set=utf8mb4";
 const PASSWORD: &str = "it's a \"pass\\word\"";
 
 fn statements(site: &Site) -> Vec<String> {
@@ -230,7 +230,7 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
     eventually("hp_alice_blog is dropped", async || {
         statements(&site)
             .last()
-            .is_some_and(|line| line == "DROP DATABASE IF EXISTS `hp_alice_blog`;")
+            .is_some_and(|line| line.starts_with("DROP USER IF EXISTS 'keel.definer."))
     })
     .await;
     assert_eq!(
@@ -241,6 +241,7 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
             "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
             CLIENT,
             "DROP DATABASE IF EXISTS `hp_alice_blog`;",
+            "DROP USER IF EXISTS 'keel.definer.hp_alice_blog'@'localhost';",
         ]
     );
     harness.finish().await;

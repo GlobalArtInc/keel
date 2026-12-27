@@ -30,11 +30,14 @@ pub(crate) struct InProcessAgent {
 }
 
 impl Prepared {
-    pub(crate) fn new(policy: &str) -> Result<Self, Error> {
+    pub(crate) fn new(policy: &str, setpriv: Option<PathBuf>) -> Result<Self, Error> {
         let dir = tempfile::tempdir().map_err(Error::AgentDirectory)?;
         let path = dir.path().join(POLICY_FILE);
         fs::write(&path, policy).map_err(Error::AgentDirectory)?;
-        let policy = Policy::load(&path)?;
+        let mut policy = Policy::load(&path)?;
+        if let Some(setpriv) = setpriv {
+            policy = policy.with_setpriv(setpriv);
+        }
         let uid = fs::metadata(dir.path())
             .map_err(Error::AgentDirectory)?
             .uid();
