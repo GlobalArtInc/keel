@@ -1,4 +1,6 @@
-use std::io::{self, IsTerminal, Write};
+use std::fs::File;
+use std::io::{self, IsTerminal, Read as _, Write};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use keel_kernel::backup::{
@@ -9,13 +11,18 @@ use keel_kernel::loader::{BootError, Sections};
 use keel_kernel::secret::Key;
 use keel_kernel::{Config, Storage};
 use keel_sdk::system::BackupManifest;
+use zeroize::Zeroizing;
 
 use crate::error::Error;
+use crate::fetch::FetchError;
 use crate::products::refuse_while_running;
 use crate::runtime::Runtime;
 
 pub(crate) const RESTORE_CLI: &str = "keel restore";
 const RESTORE_BOOT: &str = "keel serve";
+const PHRASE_MAX: u64 = 4 << 10;
+const PHRASE_ROOM: usize = 8 << 10;
+const OTHERS: u32 = 0o077;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BackupCliError {
@@ -27,7 +34,11 @@ pub(crate) enum BackupCliError {
         "a passphrase is needed to {action} the secret key: set {PASSPHRASE_VARIABLE} or answer the prompt on a terminal"
     )]
     NoPassphrase { action: &'static str },
-    #[error("the passphrase could not be read from the terminal: {0}")]
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
+    #[error("could not take a passphrase from {path}: {reason}")]
+    PassphraseFile { path: PathBuf, reason: String },
+    #[error("the answer could not be read from the terminal: {0}")]
     Terminal(#[source] io::Error),
 }
 
@@ -273,25 +284,59 @@ pub(crate) fn passphrase(
     if text.is_empty() {
         return Err(BackupCliError::NoPassphrase { action });
     }
-    Ok(Passphrase::new(text))
+    Ok(Passphrase::from(text))
 }
 
-mod terminal {
+pub(crate) fn passphrase_of(path: &Path) -> Result<Passphrase, BackupCliError> {
+    let refused = |reason: String| BackupCliError::PassphraseFile {
+        path: path.to_owned(),
+        reason,
+    };
+    let failed = |error: io::Error| refused(error.to_string());
+    let file = File::open(path).map_err(failed)?;
+    let mode = file.metadata().map_err(failed)?.permissions().mode();
+    if mode & OTHERS != 0 {
+        eprintln!(
+            "warning: {} is open to others than its owner; remove it after the restore",
+            path.display()
+        );
+    }
+    let mut text = Zeroizing::new(String::with_capacity(PHRASE_ROOM));
+    file.take(PHRASE_MAX + 1)
+        .read_to_string(&mut text)
+        .map_err(failed)?;
+    if text.len() as u64 > PHRASE_MAX {
+        return Err(refused("it is too long for one".to_owned()));
+    }
+    let length = text.trim_end_matches(['\r', '\n']).len();
+    text.truncate(length);
+    if text.is_empty() {
+        return Err(refused("it is empty".to_owned()));
+    }
+    Ok(Passphrase::from(text))
+}
+
+pub(crate) mod terminal {
     use std::io::{self, BufRead, Stdin};
     use std::os::fd::AsFd;
 
     use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
+    use zeroize::Zeroizing;
 
-    pub(super) fn read_hidden(stdin: &Stdin) -> io::Result<String> {
+    const LINE: usize = 4 << 10;
+
+    pub(crate) fn read_hidden(stdin: &Stdin) -> io::Result<Zeroizing<String>> {
         let original = tcgetattr(stdin.as_fd())?;
         let mut hidden = original.clone();
         hidden.local_flags.remove(LocalFlags::ECHO);
         tcsetattr(stdin.as_fd(), SetArg::TCSANOW, &hidden)?;
-        let mut line = String::new();
+        let mut line = Zeroizing::new(String::with_capacity(LINE));
         let read = stdin.lock().read_line(&mut line);
         tcsetattr(stdin.as_fd(), SetArg::TCSANOW, &original)?;
         read?;
-        Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+        let length = line.trim_end_matches(['\r', '\n']).len();
+        line.truncate(length);
+        Ok(line)
     }
 }
 
@@ -348,6 +393,22 @@ mod tests {
     }
 
     #[test]
+    fn a_passphrase_is_the_line_of_its_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("phrase");
+        std::fs::write(&path, "secret words\n").unwrap();
+        let given = passphrase_of(&path).unwrap();
+        assert_eq!(given, Passphrase::new("secret words"));
+        for bad in ["\n".to_owned(), "secret".repeat(1 << 10)] {
+            std::fs::write(&path, &bad).unwrap();
+            let error = passphrase_of(&path).unwrap_err().to_string();
+            assert!(!error.contains("secret"), "{error}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(passphrase_of(&path).is_err());
+    }
+
+    #[test]
     fn a_manifest_is_described_in_one_line() {
         let manifest = BackupManifest {
             keel: "0.1.0".into(),
@@ -367,6 +428,7 @@ mod tests {
             modules: Vec::new(),
             tables: Vec::new(),
             sources: vec!["dns.zonefiles".into()],
+            omitted: Vec::new(),
             config: vec!["config.yaml".into()],
             data: Vec::new(),
             secret_key: true,

@@ -286,7 +286,33 @@ describe('a value the options do not hold yet', () => {
     options.resolve('acme-1');
     const calls = client.callsOf('keel.account.options');
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.params).toEqual({ limit: OPTIONS_LIMIT, search: 'acme-1', scope: SCOPE });
+    expect(calls[0]?.params).toEqual({
+      limit: OPTIONS_LIMIT,
+      search: 'acme-1',
+      scope: SCOPE,
+      values: ['acme-1'],
+    });
+    expect(options.options()).toEqual([{ value: 'acme-1', label: 'ACME-1' }]);
+  });
+
+  it('a function that answers on values labels the chosen value', () => {
+    class ValuesClient extends KeelMockClient {
+      override call<T = unknown>(
+        func: string,
+        params: unknown = {},
+        options: CallOptions = {},
+      ): Observable<Envelope<T>> {
+        this.calls.push({ func, params, options });
+        const values = (params as { values?: string[] }).values ?? [];
+        return new Observable<Envelope>((subscriber) => {
+          subscriber.next(page(values, false));
+          subscriber.complete();
+        }) as Observable<Envelope<T>>;
+      }
+    }
+    const client = new ValuesClient();
+    const options = new RemoteOptions(client, 'keel.account.options', SCOPE);
+    options.resolve('acme-1');
     expect(options.options()).toEqual([{ value: 'acme-1', label: 'ACME-1' }]);
   });
 

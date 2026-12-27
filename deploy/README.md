@@ -809,12 +809,14 @@ run at the same time as a backup of the running service. `secret.key` is include
 terminal; API tokens and sessions are stored as hashes, so an archive without the key holds nothing
 that opens a session, and only `Secret` values (the second factor's seed, channel passwords) need it.
 `keel backup inspect <archive>`
-prints the manifest. The same backup runs from the screen "Backups" of the system group or with
+prints the manifest. `keel backup fetch` brings a scheduled copy of the panel from its storage to a
+server that has nothing but the binary, see "When the server is gone" in
+[docs/operator/README.md](../docs/operator/README.md#when-the-server-is-gone). The same backup runs from the screen "Backups" of the system group or with
 `keel ctl backup.create` as a task that writes under `/var/lib/keel/backups/` and offers the
 archive for download. Archives stay in that local directory; copying them off the host is the
 operator's until the S3 target of M5.
 
-`keel restore <archive> [--with-secret-key]` runs as the user `keel` with the service stopped.
+`keel restore <archive> [--with-secret-key [--passphrase-file <path>]]` runs as the user `keel` with the service stopped.
 It refuses an archive of another major version or one newer than the binary, and one naming a
 product bundle the binary does not carry. It applies the binary's migrations for the products
 the manifest names, truncates every table of the schema except the migration ledgers and loads

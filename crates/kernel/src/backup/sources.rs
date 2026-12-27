@@ -7,15 +7,26 @@ use keel_sdk::{BackupDir, BackupSource, Db};
 
 use super::BackupError;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourcesWritten {
+    pub written: Vec<String>,
+    pub omitted: Vec<String>,
+}
+
 pub async fn write_all(
     contributions: &Contributions,
     services: &Arc<Services>,
     db: &DatabaseConnection,
     into: &Path,
     data_dir: &Path,
-) -> Result<Vec<String>, BackupError> {
-    let mut written = Vec::new();
+    customer_data: bool,
+) -> Result<SourcesWritten, BackupError> {
+    let mut outcome = SourcesWritten::default();
     for source in contributions.of::<BackupSource>() {
+        if source.has_customer_data() && !customer_data {
+            outcome.omitted.push(source.name().to_owned());
+            continue;
+        }
         let dir = into.join(source.name());
         tokio::fs::create_dir_all(&dir)
             .await
@@ -29,17 +40,19 @@ pub async fn write_all(
             Db::from_connection(db.clone()),
             data_dir,
             Arc::clone(services),
-        );
+        )
+        .with_customer_data(customer_data);
         (source.write_hook())(handle)
             .await
             .map_err(|error| BackupError::Source {
                 name: source.name().to_owned(),
                 source: error,
             })?;
-        written.push(source.name().to_owned());
+        outcome.written.push(source.name().to_owned());
     }
-    written.sort();
-    Ok(written)
+    outcome.written.sort();
+    outcome.omitted.sort();
+    Ok(outcome)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -132,10 +145,11 @@ mod tests {
         let db = DatabaseConnection::Disconnected;
         let services = Arc::new(Services::new());
         let staging = dir.path().join("sources");
-        let written = write_all(&contributions, &services, &db, &staging, dir.path())
+        let written = write_all(&contributions, &services, &db, &staging, dir.path(), true)
             .await
             .unwrap();
-        assert_eq!(written, ["dns.zonefiles", "mail.spool"]);
+        assert_eq!(written.written, ["dns.zonefiles", "mail.spool"]);
+        assert!(written.omitted.is_empty());
         assert_eq!(
             std::fs::read_to_string(staging.join("dns.zonefiles/a.zone")).unwrap(),
             "zone a"
@@ -162,7 +176,7 @@ mod tests {
         failing.add(BackupSource::new("x.fails", |_: BackupDir| async {
             Err(KeelError::internal("x.error.boom"))
         }));
-        let error = write_all(&failing, &services, &db, &staging, dir.path())
+        let error = write_all(&failing, &services, &db, &staging, dir.path(), true)
             .await
             .unwrap_err();
         assert!(
@@ -182,5 +196,40 @@ mod tests {
             .unwrap(),
             SourcesRestored::default()
         );
+    }
+
+    #[tokio::test]
+    async fn a_source_with_customer_data_is_left_out_and_named_and_the_others_are_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut contributions = Contributions::default();
+        contributions.add(
+            BackupSource::new("mail.letters", |_: BackupDir| async {
+                Err(KeelError::internal("mail.error.asked"))
+            })
+            .customer_data(),
+        );
+        contributions.add(BackupSource::new(
+            "mail.left",
+            |dir: BackupDir| async move {
+                std::fs::write(dir.path().join("told"), dir.customer_data().to_string())
+                    .map_err(|error| KeelError::internal("mail.error.write").source(error))
+            },
+        ));
+        let staging = dir.path().join("sources");
+        let written = write_all(
+            &contributions,
+            &Arc::new(Services::new()),
+            &DatabaseConnection::Disconnected,
+            &staging,
+            dir.path(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(written.written, ["mail.left"]);
+        assert_eq!(written.omitted, ["mail.letters"]);
+        assert!(!staging.join("mail.letters").exists());
+        let told = std::fs::read_to_string(staging.join("mail.left").join("told")).unwrap();
+        assert_eq!(told, "false");
     }
 }

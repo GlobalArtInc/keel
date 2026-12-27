@@ -1,8 +1,9 @@
 use std::path::Path;
 
+use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::system::Backups;
-use keel_sdk::types::ScreenResult;
+use keel_sdk::types::{Platform, ScreenResult};
 
 use super::CREATE;
 use super::list::ARCHIVE_SUFFIX;
@@ -12,7 +13,7 @@ pub const ERROR_INLINE: &str = "backup.error.inline";
 pub const ERROR_LINK: &str = "backup.error.link";
 pub const PROGRESS_ARCHIVE: &str = "backup.progress.archive";
 pub const PROGRESS_LINK: &str = "backup.progress.link";
-const CONTENT_TYPE: &str = "application/zstd";
+pub(super) const CONTENT_TYPE: &str = "application/zstd";
 const STEPS: u64 = 2;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -47,12 +48,8 @@ pub(super) fn create() -> FunctionDef {
                 .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
             let backups = call.require::<dyn Backups>()?;
             let now = call.require::<dyn Clock>()?.now();
-            let platform = call.require::<keel_sdk::types::Platform>()?;
-            let file = format!(
-                "keel-{}-{}{ARCHIVE_SUFFIX}",
-                platform.version,
-                now.format("%Y%m%dT%H%M%SZ")
-            );
+            let platform = call.require::<Platform>()?;
+            let file = archive_name(&platform, now);
             let archive = backups.directory().join(&file);
             task.progress(0, Some(STEPS), Some(PROGRESS_ARCHIVE))
                 .await?;
@@ -94,6 +91,11 @@ pub(super) fn create() -> FunctionDef {
                 config: u32::try_from(manifest.config.len()).unwrap_or(u32::MAX),
             })
         })
+}
+
+pub(super) fn archive_name(platform: &Platform, now: DateTime<Utc>) -> String {
+    let at = now.format("%Y%m%dT%H%M%SZ");
+    format!("keel-{}-{at}{ARCHIVE_SUFFIX}", platform.version)
 }
 
 fn link_output(archive: &Path, output: &Path) -> Result<()> {

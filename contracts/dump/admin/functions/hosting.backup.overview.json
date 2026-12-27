@@ -151,6 +151,7 @@
           "waiting",
           "running",
           "sending",
+          "incomplete",
           "first",
           "ok",
           "off"
@@ -299,6 +300,7 @@
         "map": {
           "failed": "danger",
           "first": "neutral",
+          "incomplete": "warning",
           "off": "neutral",
           "ok": "success",
           "running": "info",

@@ -129,7 +129,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for Archive<R> {
     }
 }
 
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub(in crate::backup) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

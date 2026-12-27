@@ -23,7 +23,7 @@ use crate::backup::{self, Names};
 use crate::count::{Moment, count};
 use crate::functions::CREATE;
 use crate::ops::{
-    Contents, DatabaseDump, MailboxDir, NO_ROOT, PACK, PostgresDump, SiteArchive, UNPACK,
+    Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNFIT, UNPACK,
 };
 use crate::plan::Plan;
 use crate::sites::OfASite;
@@ -176,6 +176,8 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         storage_id: Set(plan.storage()),
         keep_remote: Set(keep_remote),
         unsent: Set(None),
+        left_out: Set(None),
+        left_out_first: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -216,6 +218,9 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         contents.bytes
     ))
     .await?;
+    if let Some(line) = left_out(&contents) {
+        work.note(&line).await?;
+    }
     work.send(&settled).await?;
     let shelf = OfASite(&settled.site_id);
     let removed = count(call, &shelf, &host, Moment::NewBackup).await?.removed;
@@ -275,6 +280,10 @@ async fn settle(
                     .collect(),
             )),
             mailboxes: Set(Names(contents.mailboxes.clone())),
+            left_out: Set(contents
+                .left_out
+                .map(|files| i64::try_from(files).unwrap_or(i64::MAX))),
+            left_out_first: Set(contents.left_out_first.clone()),
             updated_at: Set(now),
             ..Default::default()
         },
@@ -655,10 +664,10 @@ impl<P> Work<'_, P> {
         self.wanted(id).await?;
         let packed: Result<Contents> = self.host.long_op(PACK, &archive).await;
         packed.map_err(|error| {
-            if error.key() == NO_ROOT {
-                KeelError::conflict(NO_ROOT)
-            } else {
-                error
+            let told = UNFIT.into_iter().find(|key| error.key() == *key);
+            match told {
+                Some(key) => KeelError::conflict(key),
+                None => error,
             }
         })
     }
@@ -950,6 +959,14 @@ fn named(databases: &[PostgresDatabase]) -> Vec<String> {
         .iter()
         .map(|database| database.name.clone())
         .collect()
+}
+
+fn left_out(contents: &Contents) -> Option<String> {
+    let files = contents.left_out.filter(|files| *files > 0)?;
+    let first = contents.left_out_first.as_deref().unwrap_or_default();
+    Some(format!(
+        "left out {files} file(s) of another user of the system, the first of them {first}"
+    ))
 }
 
 fn skipped(kind: &str, database: &str, why: &str) -> String {

@@ -531,8 +531,10 @@ A column of the full list that shares the free width (a `text`, `link` or `tags`
 primary column of any type) is as wide as what it shows (`list/widths.ts`): the longest shown value
 is remembered while the list is open with these columns and never shrinks, so a refresh does not
 move them. Up to 16 characters the column holds its value whole, at 8 px a character plus the cell
-padding and what stands beside the value, and takes one share of the free room; a longer one asks
-for 160 px and takes two shares up to 32 characters, three up to 48 and four beyond that. The pill
+padding and what stands beside the value, and takes one share of the free room; a longer one takes
+two shares up to 32 characters, three up to 48 and four beyond that, and asks for 160 px, but never
+for less than a value of 16 characters with the same beside it would. The primary column holds its
+value whole up to 24 characters. The pill
 of a `tag` and the pills of `tags` are measured with their padding. The header does not count
 towards the length: it only sets the width the column never goes below, measured glyph by glyph with
 room for the sort and the filter. A column of a set width, a width set by the person and the card of

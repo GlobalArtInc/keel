@@ -241,6 +241,34 @@ async fn archives_leave_the_server_once_they_are_stored_and_a_storage_that_is_do
 }
 
 #[tokio::test]
+async fn the_newest_full_backup_outlives_the_incomplete_ones_until_a_full_one_is_made() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    ruled(&harness, 1, 0).await;
+    let full = taken(&harness, &site_id).await;
+    for sql in [
+        "CREATE FUNCTION leave_out() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.left_out := 3; NEW.left_out_first := 'a.jpg'; RETURN NEW; END $$",
+        "CREATE TRIGGER leave_out BEFORE UPDATE ON hosting_backup FOR EACH ROW WHEN (OLD.state = 'pending') EXECUTE FUNCTION leave_out()",
+    ] {
+        execute(&harness, sql).await;
+    }
+    for _ in 0..3 {
+        let last = taken(&harness, &site_id).await;
+        assert_eq!(
+            rows(&harness, KEPT).await,
+            [format!("{full} true"), format!("{last} true")]
+        );
+        assert!(archive(&site, &full).exists());
+    }
+    execute(&harness, "DROP TRIGGER leave_out ON hosting_backup").await;
+    let fresh = taken(&harness, &site_id).await;
+    assert_eq!(rows(&harness, KEPT).await, [format!("{fresh} true")]);
+    assert!(!archive(&site, &full).exists());
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_smaller_number_in_the_storage_waits_for_a_new_copy_to_arrive() {
     let site = Site::new();
     let harness = started(&site).await;
@@ -697,5 +725,41 @@ async fn an_exception_with_nothing_on_the_server_opens_with_nothing_while_the_ru
         .call(Who::Admin, SCHEDULE_GET, json!({ "id": id }))
         .await;
     assert_eq!(data(&opened)["keepLocal"], 0);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn this_server_counts_the_copy_of_a_site_until_it_has_left_for_the_storage() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 0, 1).await;
+    let here = async || {
+        let page = harness
+            .call(Who::Admin, "backup.storage.list", json!({}))
+            .await;
+        data(&page)["data"][0].clone()
+    };
+
+    let one = taken(&harness, &site_id).await;
+    let sql = format!("SELECT bytes::text FROM hosting_backup WHERE id = '{one}'");
+    let bytes: u64 = rows(&harness, &sql).await[0].parse().expect("a size");
+    let row = here().await;
+    assert_eq!(
+        json!([row["copies"], row["used"]]),
+        json!([1, bytes]),
+        "{row}"
+    );
+    let directory = site.path("backups").display().to_string();
+    let place = row["place"].as_str().expect("a place");
+    assert!(place.ends_with(&format!(" · {directory}")), "{place}");
+
+    run_job(&harness, SCHEDULED_JOB).await;
+    arrived(&harness, &one).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert!(!archive(&site, &one).exists());
+    let row = here().await;
+    assert_eq!(json!([row["copies"], row["used"]]), json!([0, 0]), "{row}");
     harness.finish().await;
 }

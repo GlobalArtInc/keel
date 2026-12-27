@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm;
+use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
     ColumnTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -46,6 +47,8 @@ pub(crate) async fn copied(db: &Db) -> Result<BTreeMap<(String, String), Copied>
             Field::Bytes,
             Field::CreatedAt,
         ])
+        .column_as(Expr::cust("NULL::BIGINT"), "left_out")
+        .column_as(Expr::cust("NULL::TEXT"), "left_out_first")
         .order_by_desc(Field::CreatedAt)
         .order_by_desc(Field::Id)
         .into_model::<OfOne>()
@@ -105,6 +108,8 @@ pub(super) fn attempt_of(row: &Model) -> Attempt {
         storage_id: row.storage_id.clone(),
         unsent: row.unsent.clone(),
         bytes: row.bytes,
+        left_out: None,
+        left_out_first: None,
         created_at: row.created_at,
     }
 }

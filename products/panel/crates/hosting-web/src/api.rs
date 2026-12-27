@@ -3,8 +3,11 @@ use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::futures::future::BoxFuture;
+use keel::sdk::system::PermissionCatalogue;
 use keel::types::Scope;
 use keel_host::api::Origin;
+
+use crate::functions::{LIST, READ};
 
 pub type Invoke<'a> = dyn Fn(&str, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync + 'a;
 
@@ -133,4 +136,28 @@ pub trait Sites: Send + Sync {
     async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()>;
     async fn zone_failed(&self, db: &Db, site: &Id, error: Option<&str>) -> Result<()>;
     async fn zone_failures(&self, db: &Db) -> Result<Vec<ZoneFailure>>;
+}
+
+pub async fn site_choices<P>(call: &Call<P>, ids: &[String]) -> Result<Choices> {
+    let principal = call.principal();
+    let may_list = principal.scope.admits(LIST)
+        && call
+            .require::<dyn PermissionCatalogue>()?
+            .holds(principal, READ);
+    if !may_list {
+        return Ok(Choices::default());
+    }
+    let standing = call
+        .require::<dyn Sites>()?
+        .standing_in(call.db(), call.account_scope())
+        .await?;
+    Ok(Choices {
+        data: standing
+            .into_iter()
+            .filter(|site| ids.contains(&site.id))
+            .map(|site| Choice::new(site.id, site.domain))
+            .collect(),
+        more: false,
+        total: None,
+    })
 }

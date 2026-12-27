@@ -104,10 +104,13 @@ fn init(r: &mut Registrar) -> Result<()> {
             )
             .validate(DOVECOT_CHECK),
         )
-        .contribute(BackupSource::new(BACKUP, move |dir: BackupDir| {
-            let archived = Arc::clone(&archived);
-            async move { archived.archive(&dir).await }
-        }))
+        .contribute(
+            BackupSource::new(BACKUP, move |dir: BackupDir| {
+                let archived = Arc::clone(&archived);
+                async move { archived.archive(&dir).await }
+            })
+            .customer_data(),
+        )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .attach(move |ctx| async move { attached.attach(&ctx) });

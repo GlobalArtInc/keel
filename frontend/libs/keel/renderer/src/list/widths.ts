@@ -30,6 +30,7 @@ export const GLYPH_WIDTH = 8;
 export const SHORT_TEXT_LENGTH = 16;
 export const LONG_TEXT_MIN_WIDTH = 160;
 export const LONG_TEXT_MAX_SHARE = 4;
+const PRIMARY_TEXT_LENGTH = 24;
 const FIRST_CELL_PADDING = 16;
 const CELL_PADDING = 10;
 export const CELL_FIELDS = FIRST_CELL_PADDING + CELL_PADDING;
@@ -103,9 +104,11 @@ export function sizedColumns(
       ? Math.min(LONG_TEXT_MAX_SHARE, Math.ceil(text.length / SHORT_TEXT_LENGTH))
       : 1;
     const header = headerWidthOf(column);
+    const held = Math.min(text.length, column.primary ? PRIMARY_TEXT_LENGTH : SHORT_TEXT_LENGTH);
+    const value = held * GLYPH_WIDTH + CELL_FIELDS + text.beside;
     const width = Math.max(
       fromPage.has(column.key) ? Math.min(header, PAGE_LABEL_MAX_WIDTH) : header,
-      long ? LONG_TEXT_MIN_WIDTH : text.length * GLYPH_WIDTH + CELL_FIELDS + text.beside,
+      long ? Math.max(LONG_TEXT_MIN_WIDTH, value) : value,
     );
     return { ...column, width: `minmax(${width}px, ${share}fr)`, minWidth: width };
   });

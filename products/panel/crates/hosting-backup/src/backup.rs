@@ -51,8 +51,20 @@ pub struct Model {
     pub keep_remote: Option<i32>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     pub unsent: Option<String>,
+    pub left_out: Option<i64>,
+    pub left_out_first: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
+}
+
+impl Model {
+    pub(crate) fn is_incomplete(&self) -> bool {
+        has_left_out(self.left_out)
+    }
+}
+
+pub(crate) fn has_left_out(files: Option<i64>) -> bool {
+    files.is_some_and(|files| files > 0)
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

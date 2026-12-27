@@ -5,6 +5,7 @@ use super::copy;
 use super::entity::{Column, Entity};
 use super::uses::StorageUser;
 use super::{DELETE, EVENT_DELETED, ID_MAX, MANAGE, PREVIEW, Words};
+use crate::backup::schedule::without;
 
 const MAX_BATCH: usize = 100;
 const TITLE: &str = "backup.storage.confirm.title";
@@ -98,6 +99,7 @@ pub(super) fn delete() -> FunctionDef {
                 .all(tx)
                 .await?;
             let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+            without(tx, call.require::<dyn Clock>()?.now(), &ids).await?;
             let deleted = Entity::delete_many()
                 .filter(Column::Id.is_in(ids.iter().copied()))
                 .exec(tx)

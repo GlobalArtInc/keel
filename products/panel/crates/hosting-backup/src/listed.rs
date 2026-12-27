@@ -29,15 +29,17 @@ pub(crate) enum Stage {
     Unsent,
     Waiting,
     Sending,
+    Incomplete,
     Ready,
 }
 
-pub(crate) const STAGE_TONES: [(&str, Tone); 6] = [
+pub(crate) const STAGE_TONES: [(&str, Tone); 7] = [
     (Stage::Pending.as_str(), Tone::Info),
     (Stage::Failed.as_str(), Tone::Danger),
     (Stage::Unsent.as_str(), Tone::Warning),
     (Stage::Waiting.as_str(), Tone::Warning),
     (Stage::Sending.as_str(), Tone::Info),
+    (Stage::Incomplete.as_str(), Tone::Warning),
     (Stage::Ready.as_str(), Tone::Success),
 ];
 
@@ -49,6 +51,7 @@ impl Stage {
             Self::Unsent => "unsent",
             Self::Waiting => "waiting",
             Self::Sending => "sending",
+            Self::Incomplete => "incomplete",
             Self::Ready => "ready",
         }
     }
@@ -61,6 +64,7 @@ impl Stage {
                 Some(Passage::Failed) => Self::Unsent,
                 Some(Passage::Waiting) => Self::Waiting,
                 Some(Passage::Queued | Passage::Sending) => Self::Sending,
+                None if seat.is_incomplete() => Self::Incomplete,
                 None => Self::Ready,
             },
         }

@@ -21,10 +21,11 @@ use crate::secret::KeyError;
 pub use archive::read_manifest;
 pub use dump::DataKey;
 pub use files::KEPT_SUFFIX;
+pub use manifest::compatible;
 pub use prechange::{MANIFEST as DUMP_MANIFEST, PreChange};
 pub use restore::{Note, Request, Restore};
-pub use seal::{PASSPHRASE_VARIABLE, Passphrase};
-pub use service::{Created, Handle, Site};
+pub use seal::{FILE as SEALED_KEY_FILE, PASSPHRASE_VARIABLE, Passphrase, SealedKey};
+pub use service::{Created, DIRECTORY, Handle, Site};
 
 const ERROR_ARCHIVE: &str = "keel.error.backup_archive";
 const ERROR_INCOMPATIBLE: &str = "keel.error.backup_incompatible";

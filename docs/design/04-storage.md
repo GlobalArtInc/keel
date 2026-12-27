@@ -224,6 +224,20 @@ regenerated key, or a database restored next to the wrong data directory) fails 
 instead of silently starting an installation that cannot read its own secrets. A `secret.key`
 readable by group or others is refused the same way.
 
+Two backups carry `secret.key`, and only sealed under a passphrase with Argon2id: the one of
+`keel backup --with-secret-key`, and a scheduled copy of the panel that goes to a storage
+([09-operations.md](09-operations.md#backup-and-restore)). The passphrase of the scheduled one is the
+text of the open key of the storage, the key new copies are sealed with at that moment, so the key file
+of the storage and its password open it, and `keel restore --with-secret-key` takes that text as its
+passphrase. Without the flag the restore looks at neither. One function inside the module `backup` hands
+this text over to the schedule, and another one, after the password was given, to `keel backup fetch`, which
+writes it into a file of the mode 0600
+([Finding copies without the database](#finding-copies-without-the-database)). It is wiped from the memory
+after use and is in no answer, error, task or log. A copy taken for no
+storage has no key in it, and neither has one whose storage key cannot be read. When the storage is
+disconnected while the copy is being taken, the archive stays on this server with the key in it, sealed
+under the same passphrase.
+
 The data key also yields the key of the request fingerprints in `keel_idempotency`: HMAC-SHA-256 of
 the fixed label `keel idempotency fingerprint v1` under the data key. The derived key lives only in
 memory, is wiped when its last holder, the dispatcher or the kernel's service registry, drops it,
@@ -481,7 +495,8 @@ the file a password can be guessed at leisure.
 The table `backup_copy` holds one row for every copy of an archive in a storage. A module that has an
 archive hands it over with the service `Copies` in its own transaction, so the row of the archive and
 the row of the copy are written together or not at all. `hosting-backup` does it with the archives of
-sites ([06-host.md](06-host.md)).
+sites ([06-host.md](06-host.md)), and so do the scheduled copies of the panel
+([below](#scheduled-copies-of-the-panel)).
 
 | Column | Content |
 |---|---|
@@ -616,12 +631,111 @@ password or the key of the copies is in an answer, an error, the parameters of a
 `backup.storage.problem.full` with the number of copies that wait. The problem is over when the storage
 works again.
 
+## Scheduled copies of the panel
+
+`backup_schedule` has one row, `panel`: whether the schedule is on, five fields of a time in UTC,
+whether the data of customers goes along, how many copies stay on this server, the storage and how many
+stay there, the next and the last run, and the error of the last one as a key with its parameters.
+`backup_archive` has a row for every archive the schedule made: `file`, `bytes`, `digest`, whether the
+key and the data of customers are in it, the storage, `keep_remote` as it was agreed on when the archive
+was made, `unsent` with the reason the storage refused it before the sending, and `details`. An archive
+made by hand has no row, is sent nowhere and is never removed by the schedule. When a storage is
+disconnected, both tables lose it. In the same transaction `keep_remote` of the schedule becomes 0 and
+`keep_local` at least 1, so the schedule goes on with copies on this server. A schedule with a storage
+always keeps at least one copy there: `backup.schedule.edit` refuses 0 on the field `keepRemote`.
+
+**The screens.** `backup.schedule.edit` is a form. It takes the time either as the fields `every`, `at`,
+`weekday` and `day` or as the five fields in `schedule`, and reads `backup.schedule.get`, which gives
+both. While no storage is chosen, `get` suggests 30 copies for one; while there is no storage with a
+password, it gives in `storageHint` where to connect one. Above the copies `backup.list` has one notice:
+a warning when the schedule is off, a warning with the reason when its last copy failed, and otherwise
+the time, the numbers and the next run in the time zone of the reader. A copy that did not reach its
+storage has the words of that reason in `reason`, from the error of the copy or else from `unsent`.
+
+**The file decides.** No column says whether an archive is on this server. After a restore on another
+machine the table would name files that are not there, so the panel looks for a plain file of the right
+length each time. When a file of another length has the name of a scheduled copy that is in a storage, the
+list shows both of them; a download takes the copy from the storage, and a restore, which would take it
+from there too, is refused until the file is moved away.
+
+**`details`** are enough to know a copy without the panel that made it: `keel`, `products`, `takenAt`,
+`secretKey`, `customerData`, the numbers of `tables` and `sources`, and `keyId`, the key of the storage
+whose text is the passphrase of `secret.key`. When the password was changed because strangers learned it
+while a copy waited, the copy itself is sealed to the new key, and only `keyId` names the earlier one.
+
+**The error of the last run.** Before a copy is taken the row gets the error `stopped`, so that a panel
+that dies in the middle leaves a trace. The dump is made after that, so the mark is in every scheduled
+copy. The backup source `backup.schedule.state` writes nothing and only names `error` and `error_params`
+as columns a restore forgets. When a person stops the task, `last_at` and the error are put back as they
+were before the copy; when the panel is stopped, the error stays and is a problem in the centre of
+problems. A copy cut that way is not made again before the next time of the schedule.
+
+**Taking a copy.** The archive is written under a hidden name and its SHA-256 is counted from the disk.
+Then one transaction locks the storage, hands the archive over with `Copies::queue`, writes the row and
+gives the archive its name with a hard link. A name that is taken is an error and nothing is
+overwritten. An archive the storage refuses stays on this server and is offered again every hour. The
+schedule as it was before the dump decides only what goes into the archive and to which storage. The
+numbers of copies are read again under the lock of the schedule, when the row is written and when the
+older copies are gone through, so a number changed during a long dump counts at once. When the storage
+itself was changed during the dump, the copy still goes to the earlier one and its row keeps the number
+agreed on for that one, so the number of the new storage removes nothing from the earlier one.
+
+**What is kept** is decided by the function `surplus` in the `api` of the module, from the places of the
+copies, the numbers and the moment. It touches neither the database nor the disk:
+
+- on this server only copies beyond the number that have arrived in the storage are removed;
+- the newest whole copy always stays in at least one place;
+- a smaller number for the storage counts from the first copy that arrives after the change;
+- while the storage does not take copies, at most two that did not arrive stay beyond the number.
+
+An archive that `<data_dir>/restore.request` names is not removed while the request is there: the next
+start needs it. The writing of the request and the removal of the archives take turns inside the
+process, so a request never names an archive that is just being removed. A request that cannot be read
+stops the removal.
+
+**An archive in use.** `Copies` holds nothing while a copy is read, so the module keeps a list of its
+own, in memory: the names of the archives that are being restored or are streamed out of a storage. A
+name is put on it in the turn of the archives and before the archive is looked for, and leaves it when
+the task or the stream ends. An archive named by a `backup.restore.apply` that waits in the queue of the
+tasks or runs counts as in use too, so it is held from the moment the restore is asked for. The
+schedule passes over such an archive, and a deletion is refused. An archive on this server is opened
+before the answer to a download begins, while its name is on the list, and the open file is given, so
+its removal does not cut the download off.
+
+**A copy that comes back.** `backup.restore.apply` looks for the archive on this server and then in the
+storage. A copy from the storage is fetched under a hidden name `.staging-*` with the mode 0600; the
+length and the digest are checked on the way. Then it gets the name of the archive with a hard link, in
+the turn of the archives, so a file that has the name already is never overwritten: that is an error.
+From then on the archive is an ordinary one of this server, and stays here under the numbers of the
+schedule. A failure or a stop before the link removes the hidden file and writes no request. What a crash
+leaves is removed with the other `.staging-*` that are older than a day.
+
+**Deleting an archive.** `backup.delete` takes up to a hundred names and deletes all of them or none. In
+one transaction it locks what it needs, looks at the request and at the archives in use, hands the copies
+to `Copies::forget` and deletes the rows. The storage is not asked, so one that does not answer holds
+nothing up; the objects go in the task of the copies. The files go only after the commit, and the turn
+of the archives is held from the check until then, so nothing begins to use a file that is about to go.
+In this order a rollback leaves everything as it was, and a row never stays without its file. When the
+panel dies between the commit and the removal, or the removal fails, the file stays in the list as an
+archive made by hand and can be deleted again.
+
+Locks are taken in the order of the module: storages, then `backup_schedule`, then `backup_archive`,
+then the turn of the archives, and `backup_copy` last, when copies are forgotten. Handing an archive over
+locks `backup_copy` earlier. The transaction that writes a new archive down does so right after the
+schedule, before it adds its row to `backup_archive`, and never takes the turn. `backup.schedule.tend`,
+and a new copy when it goes through the older ones, offer again what a storage refused after
+`backup_archive` and before they take the turn. This cannot end in a deadlock, because all of these and a
+deletion hold the row of the schedule by then and so go one after another. The turn is taken before it is
+looked which archives are on this server and what goes. Whoever holds the turn without a transaction does
+not ask the database.
+
 ## Reading a copy back
 
 The service `Copies` gives a copy back in two ways. `fetch` puts the archive into a file on this server,
 so that the agent can restore from it. `open` gives the archive as a stream, so that a person can
 download it. Both take the id of the copy. `hosting-backup` calls both of them
-([06-host.md](06-host.md#what-panel-places-on-the-host)).
+([06-host.md](06-host.md#what-panel-places-on-the-host)), and `backup.restore.apply` and
+`backup.download` call them for the copies of the panel.
 
 **Who may read a copy is decided by the caller.** The service does not look at the principal, the
 account or the module the copy belongs to, and trusts the id it gets. A function that calls it has to
@@ -681,6 +795,61 @@ can be sent. The error is told in the words of the check of a storage.
 
 **What is not told.** The key of the copy and the secret key of the storage are in no error and in no
 line of the log.
+
+## Finding copies without the database
+
+On a new server there is no row of a copy, so the descriptions in the storage are all there is. The
+service `PanelCopies` of `keel_sdk::system`, provided by the module `backup`, reads them. It needs neither
+the database nor a storage that is connected, only the address, the access key and the password. It
+writes and deletes nothing. `keel backup fetch` is its caller
+([09-operations.md](09-operations.md#backup-and-restore)). Only copies of the panel are looked for.
+
+**The connection** takes the first two steps of the check of a storage: the address with its certificate,
+and a listing. So a wrong address is told in seconds, and the region and the kind of the address are
+found out.
+
+**The listing.** The installations are found under `v1/` by jumping over the objects of each one. Under
+`v1/<installation>/panel/` an object and its description belong together by the id in their names.
+More than 200 installations, 10,000 copies or 64 MiB of descriptions are refused as too many, and so are more
+than 16 keys for one password. For one copy named by its id only its description and its keys are read, but
+the installations are still gone through, because the id does not tell which of them the copy belongs to.
+One installation named by its id is read alone, without a look at the others. The name of a server is sealed
+in the descriptions, so it narrows nothing before the password is given. At most 16 descriptions are read at
+a time, each of at most 64 KiB; one of a real copy has about 3 KiB.
+
+**The key.** `keyId` is read before the signature can be checked, and only as an id: it chooses the file
+`v1/keys/<keyId>.age`, and the signature shows whether the choice was right. When this file is damaged or
+missing, `.copy.age` takes its place. The password opens every key once.
+
+**The choice of the newest copy.** Whoever writes to the bucket sets both `keyId` and `at`, and somebody who
+kept an earlier key file can sign a description of his own with a time later than any other. So the bucket
+does not tell which key is the last one. `keel backup fetch` takes the newest copy of a server by itself only
+when one identity opens all copies of this server that can be read, and none of its copies is left out because
+of its key, the password or its signature. Identities are compared by their public halves: one identity under two
+`keyId` is one key. Otherwise the command lists the copies, numbers the keys and asks for `--id`. Without
+`--server` and `--id` it chooses only when the folder has copies of one server, and a server whose copies
+cannot be read, for whatever reason, counts as well, so damage to one server does not put another in its
+place. One case stays open: when the new key and all copies under it are deleted from the bucket, only the
+earlier ones are left, and nothing there shows that others existed.
+
+**The order.** First the signature over the bytes of `body`, then that `id`, `kind`, `instance` and `keyId`
+fit the name the description lies under and that `bytes` is the length of the object, and only then
+`sealed`. The name of the archive has to be one an archive in the backup directory can have, so it does
+not lead anywhere else. Control and bidirectional signs are refused in it, and shown as spaces in the other
+names. A description without a signature or a key is refused: the panel never sends an open copy of itself.
+
+**One bad copy does not hide the others.** An unknown format, a wrong signature, fields that cannot be read,
+an object without a description and a description without an object each give a row with the reason. A
+storage that does not answer in the middle ends the search instead: the newest copy could be the one that
+is missing.
+
+**The archive** comes through the same reading as any copy, with its pauses, its room on the disk and its
+check of the length and the SHA-256. It is written under a hidden name in the same directory, brought to
+the disk and gets its name with a hard link, so that a file of this name stays as it is. An error and a
+stop remove the hidden file.
+
+**The passphrase of `secret.key`** is the text of the key `details.keyId` names, which can be another one than
+the key of the copy. When it cannot be opened, the archive is fetched all the same and the caller is told.
 
 ## Kernel tables
 

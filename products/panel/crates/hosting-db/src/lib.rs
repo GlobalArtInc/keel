@@ -187,14 +187,19 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(servers::problems(watch))
         .contribute(sizes.job())
         .contribute(
-            BackupSource::new(undumped::SOURCE, |_| async { Ok(()) })
-                .restore(|dir: BackupDir| async move { undumped::mark(&dir).await })
-                .forget("hosting_database", "undumped"),
+            BackupSource::new(undumped::SOURCE, |dir: BackupDir| async move {
+                undumped::write(&dir).await
+            })
+            .restore(|dir: BackupDir| async move { undumped::mark(&dir).await })
+            .forget("hosting_database", "undumped"),
         )
-        .contribute(BackupSource::new(BACKUP, move |dir: BackupDir| {
-            let dumps = Arc::clone(&dumps);
-            async move { dumps.write(&dir).await }
-        }))
+        .contribute(
+            BackupSource::new(BACKUP, move |dir: BackupDir| {
+                let dumps = Arc::clone(&dumps);
+                async move { dumps.write(&dir).await }
+            })
+            .customer_data(),
+        )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .attach(move |ctx| async move {

@@ -17,6 +17,7 @@ pub struct BackupSource {
     write: SourceHook,
     restore: Option<SourceHook>,
     forget: Vec<(String, String)>,
+    has_customer_data: bool,
 }
 
 impl BackupSource {
@@ -30,7 +31,17 @@ impl BackupSource {
             write: Arc::new(move |dir| Box::pin(write(dir))),
             restore: None,
             forget: Vec::new(),
+            has_customer_data: false,
         }
+    }
+
+    pub fn customer_data(mut self) -> Self {
+        self.has_customer_data = true;
+        self
+    }
+
+    pub fn has_customer_data(&self) -> bool {
+        self.has_customer_data
     }
 
     pub fn restore<F, Fut>(mut self, restore: F) -> Self
@@ -82,6 +93,7 @@ impl fmt::Debug for BackupSource {
             .field("name", &self.name)
             .field("restores", &self.restores())
             .field("forgets", &self.forget)
+            .field("customer_data", &self.has_customer_data)
             .finish()
     }
 }
@@ -93,6 +105,7 @@ pub struct BackupDir {
     db: Db,
     data_dir: Arc<Path>,
     services: Arc<Services>,
+    customer_data: bool,
 }
 
 impl BackupDir {
@@ -110,7 +123,18 @@ impl BackupDir {
             db,
             data_dir: Arc::from(data_dir),
             services,
+            customer_data: true,
         }
+    }
+
+    #[doc(hidden)]
+    pub fn with_customer_data(mut self, customer_data: bool) -> Self {
+        self.customer_data = customer_data;
+        self
+    }
+
+    pub fn customer_data(&self) -> bool {
+        self.customer_data
     }
 
     pub fn source(&self) -> &str {
@@ -177,7 +201,7 @@ mod tests {
         assert!(source.restore_hook().is_none());
         assert_eq!(
             format!("{source:?}"),
-            "BackupSource { name: \"dns.zonefiles\", restores: false, forgets: [] }"
+            "BackupSource { name: \"dns.zonefiles\", restores: false, forgets: [], customer_data: false }"
         );
         assert!(source.forgotten().is_empty());
         let source = source.restore(move |dir: BackupDir| {
@@ -191,6 +215,7 @@ mod tests {
             }
         });
         assert!(source.restores());
+        assert!(!source.has_customer_data());
         let source = source
             .forget("dns_zone", "transfer_digest")
             .forget("dns_replica", "loaded");
@@ -209,6 +234,8 @@ mod tests {
             Arc::new(Services::new()),
         );
         assert!(!dir.db().is_transaction());
+        assert!(dir.customer_data());
+        assert!(!dir.clone().with_customer_data(false).customer_data());
         assert!(format!("{dir:?}").starts_with("BackupDir { source: \"dns.zonefiles\""));
         (source.write_hook())(dir.clone()).await.unwrap();
         (source.restore_hook().expect("a restore hook"))(dir)
@@ -224,6 +251,11 @@ mod tests {
         assert_eq!(
             BackupSource::new("bare", |_| async { Ok(()) }).module(),
             "bare"
+        );
+        assert!(
+            BackupSource::new("bare", |_| async { Ok(()) })
+                .customer_data()
+                .has_customer_data()
         );
     }
 

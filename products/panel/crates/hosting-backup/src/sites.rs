@@ -18,6 +18,7 @@ pub(crate) struct OfASite<'a>(pub(crate) &'a str);
 fn standing(row: backup::Model) -> Standing {
     Standing {
         is_made: row.state == STATE_ACTIVE,
+        is_full: !row.is_incomplete(),
         id: row.id,
         label: row.domain,
         file: row.file,

@@ -41,6 +41,7 @@ pub(crate) fn label_of(row: &Model) -> String {
 pub(crate) fn standing(row: Model) -> Standing {
     Standing {
         is_made: row.state == STATE_ACTIVE,
+        is_full: true,
         label: label_of(&row),
         id: row.id,
         file: row.file,

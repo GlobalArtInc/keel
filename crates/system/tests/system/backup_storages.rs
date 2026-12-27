@@ -3,10 +3,13 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::ConnectionTrait;
 use keel_sdk::system::{AuditEvent, AuditSink};
 use keel_sdk::types::{ErrorCode, Scope};
 use keel_system::backup::MODULE;
-use keel_system::backup::api::{Checked, Fault, Keys, Place, Step, StorageProbe, Style};
+use keel_system::backup::api::{
+    Checked, Fault, Held, HeldCopies, Keys, Place, Step, StorageProbe, Style,
+};
 use keel_system::backup::storage::{
     CHANGED, CHECK, CHECKED, CONNECTED, CREATE, DELETE, GET, KEY, LIST, OPTIONS, PASSWORD, PREVIEW,
     REKEYED, UPDATE,
@@ -35,6 +38,40 @@ static WATCHER: ModuleDef = ModuleDef {
         Ok(())
     },
 };
+
+static SHELVES: ModuleDef = ModuleDef {
+    id: "shelves",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.contribute(HeldCopies::new(
+            "shelves.second",
+            |_| Ok("/srv/second".to_owned()),
+            |_| async { Ok(shelved(2, 100, "2100-01-01T00:00:00Z")) },
+        ))
+        .contribute(HeldCopies::new(
+            "shelves.broken",
+            |_| Ok("/srv/broken".to_owned()),
+            |_| async { Err(KeelError::unavailable("keel.error.unavailable")) },
+        ))
+        .contribute(HeldCopies::new(
+            "shelves.first",
+            |_| Ok("/srv/first".to_owned()),
+            |_| async { Ok(shelved(1, 7, "2099-01-01T00:00:00Z")) },
+        ));
+        Ok(())
+    },
+};
+
+fn shelved(copies: u64, bytes: u64, last_at: &str) -> Held {
+    Held {
+        copies,
+        bytes,
+        last_at: last_at.parse().ok(),
+    }
+}
 
 #[derive(Default)]
 pub struct Watch {
@@ -599,6 +636,76 @@ async fn the_list_starts_with_this_server_and_warns_above_the_rows() {
     assert_eq!(checked["notes"].as_array().map(Vec::len), Some(1));
     let listed = data(&harness, LIST, json!({})).await;
     assert!(listed.get("notice").is_none(), "{listed}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_tells_what_its_copies_take() {
+    let harness = boot().await;
+    let limited = data(&harness, CREATE, given("a-copies")).await;
+    let unlimited = with(given("b-copies"), json!({ "limitGib": null }));
+    data(&harness, CREATE, unlimited).await;
+    let id = limited["id"].as_str().expect("an id");
+    let copies = format!(
+        "INSERT INTO backup_copy (id, storage_id, kind, source, source_id, label, path, digest, \
+         size, object, bytes, details, state, attempts, next_at, created_at, stored_at, updated_at) \
+         SELECT 'copy-' || n, '{id}', 'site', 'test', n::text, 'shop.example.com', \
+         '/srv/shop.tar.zst', '', 1, 'object-' || n, bytes, '{{}}', state, 0, '2100-01-01', now(), \
+         stored_at::timestamptz, now() \
+         FROM (VALUES (1, 100, 'stored', '2026-01-02T03:04:05Z'), \
+         (2, 20, 'stored', '2026-01-01T00:00:00Z'), (3, 3, 'deleting', '2026-01-01T00:00:00Z'), \
+         (4, 7, 'sending', NULL), (5, 1000, 'queued', NULL), (6, 5000, 'error', NULL)) \
+         AS given(n, bytes, state, stored_at)"
+    );
+    harness
+        .db()
+        .execute_unprepared(&copies)
+        .await
+        .expect("the copies are written");
+
+    let listed = data(&harness, LIST, json!({})).await;
+    let numbers = |at: usize| {
+        ["used", "limit", "copies", "sentAt"].map(|name| listed["data"][at][name].clone())
+    };
+    assert_eq!(
+        numbers(1),
+        [
+            json!(130),
+            json!(1_u64 << 40),
+            json!(2),
+            json!("2026-01-02T03:04:05Z")
+        ]
+    );
+    assert_eq!(numbers(2), [json!(0), Value::Null, json!(0), Value::Null]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn this_server_sums_the_backups_of_the_panel_and_what_modules_hold() {
+    let harness = Harness::new()
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
+        .module(&keel_system::tasks::MODULE)
+        .module(&MODULE)
+        .module(&WATCHER)
+        .module(&SHELVES)
+        .boot()
+        .await;
+    let made = crate::backup::run(&harness, keel_system::backup::CREATE, json!({})).await;
+    let panel = made["result"]["bytes"].as_u64().expect("a size");
+
+    let listed = data(&harness, LIST, json!({})).await;
+    let row = &listed["data"][0];
+    assert_eq!(
+        json!([row["used"], row["copies"], row["sentAt"]]),
+        json!([panel + 107, 4, "2100-01-01T00:00:00Z"])
+    );
+    let directory = harness.data_dir().join("backups");
+    let places = format!(
+        "{} · /srv/broken · /srv/first · /srv/second",
+        directory.display()
+    );
+    assert_eq!(row["place"], json!(places));
     harness.finish().await;
 }
 

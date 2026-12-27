@@ -150,6 +150,36 @@ fn init(r: &mut Registrar) -> Result<()> {
     Ok(())
 }
 
+static ARCHIVE: ModuleDef = ModuleDef {
+    id: "vault_archive",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: archive,
+};
+
+fn archive(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Nothing, DownloadFile>("vault.archive.fetch")
+            .level(Level::User)
+            .unowned()
+            .download(|call: Call<Nothing>| async move {
+                let body = format!("packed for {}\n", call.principal().login);
+                Ok(Download::bytes("a.txt", "text/plain", body).into())
+            }),
+    )
+    .function(
+        function::<Nothing, DownloadFile>("vault.archive.seal")
+            .level(Level::Admin)
+            .unowned()
+            .download(|_: Call<Nothing>| async {
+                Ok(Download::bytes("a.txt", "text/plain", "sealed\n").into())
+            }),
+    );
+    Ok(())
+}
+
 async fn boot() -> Harness {
     Harness::new().module(&VAULT).boot().await
 }
@@ -363,6 +393,44 @@ async fn a_guest_is_refused_on_the_raw_route() {
         not_a_download.json()["error"]["key"],
         json!("keel.error.route_not_found")
     );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_function_of_a_two_word_module_answers_the_same_under_its_module_and_under_its_name() {
+    let harness = Harness::new().module(&VAULT).module(&ARCHIVE).boot().await;
+    let http = harness.http().await;
+    for (who, verb, status, told) in [
+        (Who::A1, "fetch", 200, "packed for a1\n"),
+        (Who::Guest, "fetch", 401, "keel.error.unauthenticated"),
+        (Who::A1, "seal", 403, "keel.error.level"),
+        (Who::Admin, "seal", 200, "sealed\n"),
+    ] {
+        let mut bodies = Vec::new();
+        for route in [
+            format!("{RAW_PREFIX}/vault_archive/{verb}"),
+            format!("{RAW_PREFIX}/vault/archive.{verb}"),
+        ] {
+            let headers = [
+                (PRINCIPAL_HEADER, who.login()),
+                ("x-keel-request-id", "req-address"),
+            ];
+            let answer = http.request("GET", &route, &headers, None).await;
+            assert_eq!(answer.status, status, "{route} {}", answer.body);
+            assert!(answer.body.contains(told), "{route} {}", answer.body);
+            bodies.push(answer.body);
+        }
+        assert_eq!(bodies[0], bodies[1]);
+    }
+    let audited = RECORDER.of("vault.archive.fetch");
+    assert_eq!(audited.len(), 2);
+    assert!(audited.iter().all(|event| event.outcome.is_committed()));
+
+    let neither = http
+        .get(Who::A1, &format!("{RAW_PREFIX}/vault.archive/fetch"))
+        .await;
+    assert_eq!(neither.status, 404, "{}", neither.body);
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

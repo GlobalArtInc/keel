@@ -191,10 +191,25 @@ async fn a_database_the_restored_backup_has_no_dump_of_fails_only_when_the_serve
     restore(dir).await.expect("the databases are marked");
     let states =
         "SELECT concat_ws(' ', name, state, error, undumped) FROM hosting_database ORDER BY name";
-    assert_eq!(
-        rows(&harness, states).await,
-        ["hp_alice_here active t", "hp_alice_lost active t"]
-    );
+    let marked = ["hp_alice_here active t", "hp_alice_lost active t"];
+    assert_eq!(rows(&harness, states).await, marked);
+
+    let unmark = "UPDATE hosting_database SET undumped = false RETURNING id";
+    assert_eq!(rows(&harness, unmark).await.len(), 2);
+    let without = tempfile::tempdir().expect("the sources of an archive without customer data");
+    let (undumped, dir) = source(&harness, without.path(), UNDUMPED);
+    let dir = dir.with_customer_data(false);
+    (undumped.write_hook())(dir.clone())
+        .await
+        .expect("the databases are listed");
+    let list = fs::read(dir.path().join("databases.json")).expect("the list");
+    let list: Value = serde_json::from_slice(&list).expect("a list in JSON");
+    assert_eq!(list, json!({ "reason": "omitted", "databases": left }));
+    let restore = undumped.restore_hook().expect("a restore hook");
+    restore(dir).await.expect("the databases are marked again");
+    assert_eq!(rows(&harness, states).await, marked);
+    let (dumps, _) = source(&harness, without.path(), DUMPS);
+    assert!(dumps.has_customer_data());
 
     let here = hex("hp_alice_here");
     let answer = format!("keel-row\tunassigned\t{here}\t4096\nkeel-end\n");

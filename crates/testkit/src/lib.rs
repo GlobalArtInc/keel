@@ -13,6 +13,7 @@ pub mod snapshots;
 pub mod socket;
 pub mod software;
 
+pub use keel_kernel::backup::{Passphrase, Restore, SEALED_KEY_FILE, SealedKey};
 pub use keel_kernel::http::SESSION_COOKIE;
 pub use keel_kernel::secret::Key;
 pub use keel_kernel::{CallOptions, Clock, Dispatcher, HttpOptions, Registry, Reply};

@@ -154,6 +154,19 @@
               "level": "admin"
             }
           },
+          "leftOut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "leftOutFirst": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -225,6 +238,7 @@
           "unsent",
           "waiting",
           "sending",
+          "incomplete",
           "ready"
         ]
       },
@@ -377,6 +391,7 @@
         "type": "status",
         "map": {
           "failed": "danger",
+          "incomplete": "warning",
           "pending": "info",
           "ready": "success",
           "sending": "info",
