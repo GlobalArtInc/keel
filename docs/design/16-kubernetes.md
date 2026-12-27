@@ -421,13 +421,17 @@ where nothing is only when all the chosen namespaces were read; the lists of sto
 for that at the last poll that got an answer (`workloads_read`), and the list of releases at its own
 last poll, which is kept in memory; one failure after a good answer is forgiven, and until there is
 an answer the list says that the releases could not be read. When none of the chosen namespaces may
-be read, the lists of stored rows say why, in the words of the gate. The choice narrows a list as a
-search does, so an unread list of releases keeps its table and its note. A name that is gone from
-the cluster stays in the choice. The Namespace filter is offered only where no cluster is chosen;
-the functions still take it and show what both of them name. Kinds without a namespace are not
-touched: the sections that have no other kind do not take the parameter, and in a section of several
-kinds they stay in sight. An event is shown when both the namespace it lies in and the one of its
-object are chosen, so an event about a node is seen with `default`.
+be read, the lists of stored rows say why, in the words of the gate. When the chosen cluster is not
+`connected`, a list of stored workloads that has nothing to show gives the reason in place of the
+table, with a button to the page of the cluster; rows that are there, and an empty list that is
+searched, filtered or hides system namespaces, come with the reason and the words that the list
+shows what was read before. The choice narrows a list as a search does, so an unread list of
+releases keeps its table and its note. A name that is gone from the cluster stays in the choice. The
+Namespace filter is offered only where no cluster is chosen; the functions still take it and show
+what both of them name. Kinds without a namespace are not touched: the sections that have no other
+kind do not take the parameter, and in a section of several kinds they stay in sight. An event is
+shown when both the namespace it lies in and the one of its object are chosen, so an event about a
+node is seen with `default`.
 
 The search looks through the whole snapshot, not only the loaded rows, and only among the rows of
 the namespaces chosen in the menu: at the name, the namespace, the columns of text, the kind in a
