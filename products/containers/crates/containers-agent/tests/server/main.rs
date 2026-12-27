@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fake::{DIGESTS, Fake, REMAP, REPOSITORY};
-use keel_containers_agent::{BusyPorts, Create, NameServer, Paths, Refused, Server, System};
+use keel_containers_agent::{
+    BusyPorts, Create, Interface, NameServer, Paths, Refused, Server, System,
+};
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
 use keel_containers_rules::policy::{Policy, Span};
@@ -29,6 +31,7 @@ const STACKS: &str = "/srv/containers";
 
 #[derive(Clone, Default)]
 struct Ports {
+    interfaces: Arc<Mutex<Option<Vec<Interface>>>>,
     busy: Arc<Mutex<Vec<Taken>>>,
     guarded: Arc<Mutex<Vec<Published>>>,
     closed: Arc<Mutex<Vec<Taken>>>,
@@ -44,6 +47,11 @@ struct Ports {
 impl System for Ports {
     fn addresses_of(&self, _: &str) -> Result<Vec<IpAddr>, String> {
         Ok(vec![IpAddr::from([192, 0, 2, 10])])
+    }
+
+    fn interfaces(&self) -> Result<Vec<Interface>, String> {
+        let interfaces = self.interfaces.lock().unwrap().clone();
+        interfaces.ok_or_else(|| "the interfaces are not read".to_owned())
     }
 
     fn busy_ports(&self) -> Result<BusyPorts, String> {

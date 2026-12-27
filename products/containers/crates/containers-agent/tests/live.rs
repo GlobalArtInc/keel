@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_agent::{
-    BusyPorts, Keeper, Machine, Moment, Outcome, Paths, Progress, Refused, Server, System,
-    VolumeView, Which,
+    BusyPorts, Interface, Keeper, Machine, Moment, Outcome, Paths, Progress, Refused, Server,
+    System, VolumeView, Which,
 };
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
@@ -26,6 +26,10 @@ struct Nothing(Machine);
 impl System for Nothing {
     fn addresses_of(&self, _: &str) -> Result<Vec<IpAddr>, String> {
         Ok(Vec::new())
+    }
+
+    fn interfaces(&self) -> Result<Vec<Interface>, String> {
+        self.0.interfaces()
     }
 
     fn busy_ports(&self) -> Result<BusyPorts, String> {
@@ -130,6 +134,19 @@ impl Live {
         let mut volumes = self.server.volume_list().unwrap().into_iter();
         volumes.find(|volume| volume.name == name)
     }
+}
+
+fn the_bridge_of_a_network_is_not_among_the_addresses_of_the_server(live: &Live) {
+    let format = match live.engine.as_str() {
+        "podman" => "{{(index .Subnets 0).Gateway}}",
+        _ => "{{(index .IPAM.Config 0).Gateway}}",
+    };
+    let bridge = live.cli(&["network", "inspect", "--format", format, "shop"]);
+    let bridge: IpAddr = bridge.parse().unwrap();
+    TcpListener::bind((bridge, 0)).unwrap();
+    let addresses = live.server.addresses().unwrap().addresses;
+    assert!(!addresses.is_empty());
+    assert!(!addresses.contains(&bridge), "{addresses:?}");
 }
 
 fn op(number: u32) -> OperationId {
@@ -343,6 +360,7 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
     assert_eq!(server.create(&asked(request)).unwrap(), done);
     let first = done.id.unwrap();
     assert_eq!(live.running(), [first.as_str()]);
+    the_bridge_of_a_network_is_not_among_the_addresses_of_the_server(&live);
 
     let neighbour = TcpListener::bind(("127.0.0.2", 18080)).unwrap();
     let update = json!({ "op": op(4), "id": first, "digest": live.digest("3.21") });

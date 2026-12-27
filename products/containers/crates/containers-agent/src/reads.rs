@@ -1,10 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 
 use keel_containers_engine::{Kind as EngineKind, Stats, Usage};
 use keel_containers_rules::gate::{self, EngineOperation, Operation as Wanted};
 use keel_containers_rules::images::label_is_open;
 use keel_containers_rules::kind::{Kind, Reason};
 use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, ImageRef, OperationId};
+use keel_containers_rules::policy::is_private;
 use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
@@ -24,6 +26,11 @@ const MOST_SAMPLES: usize = 256;
 const RESTART_POLICY: &str = "/HostConfig/RestartPolicy/Name";
 const UNIT_LABEL: &str = "PODMAN_SYSTEMD_UNIT";
 const NO_RESTARTS: [&str; 2] = ["", "no"];
+const BRIDGE: &str = "bridge";
+const BRIDGE_OF_DOCKER: &str = "docker0";
+const BRIDGE_MODE: &str = "mode";
+const NOT_OF_THE_ENGINE: &str = "unmanaged";
+const SHORT_ID: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EngineView {
@@ -229,6 +236,11 @@ pub struct NetworkView {
     pub internal: bool,
     pub is_ours: bool,
     pub used_by: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Addresses {
+    pub addresses: Vec<IpAddr>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -472,6 +484,26 @@ impl Server {
             .collect())
     }
 
+    pub fn addresses(&self) -> Result<Addresses, Refused> {
+        let look = self.look()?;
+        gate::allowed_on_engine(EngineOperation::NetworkList, &look.taint)?;
+        let interfaces = self.system.interfaces().map_err(|message| {
+            Refused::new("containers.failed.refused").with("message", message)
+        })?;
+        let bridges = bridges_of(&look);
+        let site = self.policy.site_address();
+        let found: BTreeSet<(bool, IpAddr)> = interfaces
+            .into_iter()
+            .filter(|one| !bridges.contains(&one.name))
+            .map(|one| one.address)
+            .filter(|address| *address != site && is_reached_from_outside(*address))
+            .map(|address| (is_private(address), address))
+            .collect();
+        Ok(Addresses {
+            addresses: found.into_iter().map(|(_, address)| address).collect(),
+        })
+    }
+
     pub fn op_state(&self, op: &OperationId) -> Result<OperationView, Refused> {
         let operation = self.store.operations().get(op)?;
         let operation = operation.ok_or_else(|| Error::UnknownOperation(op.clone()))?;
@@ -551,6 +583,29 @@ impl Server {
 fn names_of(look: &Look, is_used: impl Fn(&Watched) -> bool) -> Vec<String> {
     let containers = look.containers.iter().filter(|one| is_used(one));
     containers.map(|one| one.seen.name.clone()).collect()
+}
+
+fn bridges_of(look: &Look) -> BTreeSet<String> {
+    let bridges = look.networks.iter().filter(|network| {
+        let mode = network.options.get(BRIDGE_MODE);
+        network.driver == BRIDGE && mode.is_none_or(|mode| mode != NOT_OF_THE_ENGINE)
+    });
+    let named = bridges.filter_map(|network| match look.client.kind() {
+        EngineKind::Docker => Some(format!("br-{}", network.id.get(..SHORT_ID)?)),
+        EngineKind::Podman => network.interface.clone(),
+    });
+    named.chain([BRIDGE_OF_DOCKER.to_owned()]).collect()
+}
+
+fn is_reached_from_outside(address: IpAddr) -> bool {
+    let is_of_the_link = match address {
+        IpAddr::V4(address) => address.is_link_local(),
+        IpAddr::V6(address) => address.is_unicast_link_local(),
+    };
+    !is_of_the_link
+        && !address.is_loopback()
+        && !address.is_unspecified()
+        && !address.is_multicast()
 }
 
 fn restart_policy_of(inspect: &Value) -> Option<String> {

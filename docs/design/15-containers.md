@@ -350,6 +350,21 @@ new address.
 - A container is always given an explicit address. The default is 127.0.0.1. A port open to the
   world goes past the site, its certificate and the firewall of the server; the screen asks to
   confirm it and the list shows it.
+- A port open to the world stands on one exact address of the server; `0.0.0.0` and `::` are refused.
+  The panel learns the addresses from the agent, with the operation `containers.addresses`. Like
+  `network.list` it only reads and is always allowed. It answers the addresses the interfaces have
+  now, first the public ones and then the private ones, IPv4 before IPv6. A server behind NAT has
+  private ones only. When the interfaces cannot be read, the operation is refused; an empty list
+  would say that the server has no address.
+- Left out are the addresses no port is opened to the world on: loopback, link-local
+  (`169.254.0.0/16`, `fe80::/10`), unspecified and multicast ones; `site_address`, where a port is
+  seen by the panel alone; and the bridges of the engine: `docker0`, `br-` with the first 12
+  characters of the number of a network of Docker, and the interface Podman names for a network. A
+  bridge is never left out for its name alone, because `br0` or `vmbr0` often has the address of the
+  server itself. For the same reason the interface of a network of Podman counts only when Podman
+  makes it: with `macvlan`, or a bridge in the mode `unmanaged`, it is one of the server.
+- The address is recorded with the container. When it goes from the server later, the engine cannot
+  take the port there, and the container does not start until the port is closed to the world.
 - Service ports are closed on every address: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432 and
   everything below 1024. Any other port is refused only when a listener is in its way.
 - A listener is in the way when it has the same number, the same protocol and an address the two

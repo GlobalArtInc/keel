@@ -84,6 +84,10 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
         assert_eq!(machine(place).restarts_at_boot().ok(), expected, "{place}");
     }
 
+    let interfaces = machine("").interfaces().unwrap();
+    assert!(interfaces.iter().any(|one| one.address.is_loopback()));
+    assert!(interfaces.iter().all(|one| !one.name.is_empty()));
+
     let line = |port: &str, state: &str| format!("   0: 0100007F:{port} 00000000:0000 {state} 0\n");
     let six = "   0: 00000000000000000000000000000000:0050 0:0000 0A 0\n";
     let tcp = [HEAD, &line("1F90", "0A"), &line("1F91", "01")].concat();

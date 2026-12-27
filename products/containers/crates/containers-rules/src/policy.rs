@@ -490,7 +490,7 @@ fn panel_address(field: &str, value: &Value) -> Result<IpAddr, PolicyError> {
     }
 }
 
-fn is_private(address: IpAddr) -> bool {
+pub fn is_private(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => {
             let [first, second, ..] = address.octets();

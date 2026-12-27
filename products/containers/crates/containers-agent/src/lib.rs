@@ -69,8 +69,8 @@ pub use programs::{Answer, Program, ProgramError, Programs};
 pub use pull::{Credentials, ImagePull};
 pub use ranges::Ranges;
 pub use reads::{
-    BrokenView, ContainerView, Detail, EngineView, EnvValue, FileView, ImageView, Listed,
-    NetworkView, One, OperationView, PortView, RecordView, SampleView, Samples, UsageView,
+    Addresses, BrokenView, ContainerView, Detail, EngineView, EnvValue, FileView, ImageView,
+    Listed, NetworkView, One, OperationView, PortView, RecordView, SampleView, Samples, UsageView,
     VolumeView,
 };
 pub use refused::Refused;
@@ -78,6 +78,6 @@ pub use secrets::Secrets;
 pub use server::{Paths, Server};
 pub use steps::{Adopt, Edit, EditedFile, Progress, Recreate, Step, UpdateRevert, UpdateStart};
 pub use store::{Broken, Cleaned, Entry, ROOT, Store};
-pub use system::{BusyPorts, System};
+pub use system::{BusyPorts, Interface, System};
 pub use terminal::{OpenTerminal, Session, Size, TerminalOpen};
 pub use touched::TouchedList;
