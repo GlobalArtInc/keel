@@ -14,8 +14,8 @@ use keel_system::backup::api::Copies;
 use crate::config::BackupConfig;
 use crate::run::{self, APPLY, NOT_READY, Restored};
 use crate::{
-    CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, names, part, rule,
-    schedule,
+    CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, listed, names, part,
+    rule, schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
@@ -87,12 +87,13 @@ struct SiteChoice {
 }
 
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<backup::Model>>(LIST)
+    function::<ListQuery, Page<listed::Listed>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
         .owned::<backup::Entity>()
         .ui(List::new("hosting.backup.list.title")
             .search(["domain"])
+            .scope([listed::SCOPE_SITE])
             .column(Column::new("domain", ColumnType::Text).sortable().primary())
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .column(Column::new("bytes", ColumnType::Number).sortable())
@@ -149,7 +150,7 @@ pub(crate) fn list() -> FunctionDef {
             .empty("hosting.backup.empty", Some("create"))
             .invalidate_on(["hosting.backup.*"]))
         .default_sort("createdAt", SortDir::Desc)
-        .source(entity_source::<backup::Entity>())
+        .source(listed::Listing)
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -390,7 +391,7 @@ async fn rule_came_due(tx: &Db, now: DateTime<Utc>) -> Result<bool> {
     Ok(true)
 }
 
-async fn under_the_rule<P>(call: &Call<P>, tx: &Db) -> Result<Vec<String>> {
+pub(crate) async fn under_the_rule<P>(call: &Call<P>, tx: &Db) -> Result<Vec<String>> {
     let excepted: BTreeSet<String> = schedule::Entity::find()
         .select_only()
         .column(schedule::Column::SiteId)

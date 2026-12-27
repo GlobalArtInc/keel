@@ -5,17 +5,23 @@ mod config;
 mod count;
 mod functions;
 mod lifecycle;
+mod listed;
 mod names;
 mod ops;
+mod overview;
 mod part;
+mod parting;
 mod plan;
 mod room;
 mod rule;
+mod rule_list;
 mod rules;
 mod run;
 mod schedule;
 mod schedules;
 mod seal;
+mod seat;
+mod send;
 mod tend;
 mod tree;
 
@@ -85,7 +91,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::sites())
         .function(functions::scheduled_run())
         .function(functions::due())
+        .function(overview::overview())
+        .function(send::send())
+        .function(parting::preview())
         .function(tend::tend())
+        .function(rule_list::rules())
         .function(rules::get())
         .function(rules::edit())
         .function(schedules::list())

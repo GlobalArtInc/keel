@@ -14,7 +14,7 @@ use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_users::api::{HostingHomes, HostingUsers, NOT_A_DIRECTORY};
 use keel_system::cron::api::owner;
 
-use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, ZoneFailure};
+use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, StandingSite, ZoneFailure};
 use crate::problems::Outdated;
 use crate::target::Target;
 use crate::{PRODUCT, functions, names, overrides, page, site};
@@ -797,6 +797,23 @@ impl Sites for Renderer {
             .into_tuple()
             .all(db)
             .await?)
+    }
+
+    async fn standing_in(&self, db: &Db, scope: &AccountScope) -> Result<Vec<StandingSite>> {
+        let sites: Vec<(String, String)> = scope
+            .apply(site::Entity::find())
+            .select_only()
+            .column(site::Column::Id)
+            .column(site::Column::Domain)
+            .filter(site::Column::State.ne(site::STATE_REMOVING))
+            .order_by_asc(site::Column::Domain)
+            .into_tuple()
+            .all(db)
+            .await?;
+        Ok(sites
+            .into_iter()
+            .map(|(id, domain)| StandingSite { id, domain })
+            .collect())
     }
 
     async fn taken(&self, db: &Db, names: &[String]) -> Result<Option<String>> {

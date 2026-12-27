@@ -1310,6 +1310,58 @@ sent from then on, and 0 copies on the server become 1. The hourly job does the 
 name of a storage that is not there any more. A backup that was not queued yet when the plan of its site
 stopped sending is not sent.
 
+Without `everywhere` a backup that is only in the storage is refused with
+`hosting.backup.error.only_there`, and nothing of the whole call is deleted.
+`hosting.backup.delete.preview` takes the same `ids` and answers how many of them are only on this
+server, how many only in the storage and how many in both, with `everywhere` as the option of the
+question. When all of them are only in the storage, the option is `always`. When none of them is there,
+there is no option.
+
+**The state of every site.** `hosting.backup.overview` has a row for every site the caller may see,
+also for one that was never backed up. The sites come from `Sites::standing_in` of `hosting-web`, which
+takes the account scope of the call, and the backups and the exceptions are read in the same scope. The
+number of queries does not depend on the number of sites. `state` is the first of these that holds:
+
+| `state` | When |
+|---|---|
+| `failed` | the last attempt ended with an error |
+| `unsent` | the plan names a storage, the newest ready backup is not in one, and there is a reason |
+| `running` | the last attempt is being made |
+| `sending` | the newest ready backup waits for its storage or is being sent, without a reason |
+| `ok` | the rule or an exception backs the site up |
+| `off` | nothing backs the site up |
+
+`lastAt`, `places` and `size` are those of the newest ready backup, one that is whole on the server or
+in the storage, and `copies` counts the ready ones. The rows come in the order of the table and then by
+domain. The filter of `state` takes `attention`, which is `failed` and `unsent`, `off`, any other state
+and `all`. The footer counts all sites the caller sees, whatever the filter. While the rule is off or
+missing and a site without an exception is `off`, an administrator gets a warning that opens
+`hosting.backup.rule.edit`.
+
+A copy that waits because its storage is down has no reason of its own, so its site is `sending`; the
+state of the storage is told where the storages are.
+
+`hosting.backup.list` has `places`, `sending` (`waiting`, `sending`, `failed` or nothing) and `reason`
+in every row, made by the same code, and `site` in its `scope` leaves the backups of one site. The real
+reason and the names of the storages are for administrators. Everybody else reads a general sentence and
+"Storage", since a reason can name a path of the server or a bucket.
+
+**Sending by hand.** `hosting.backup.send` is for administrators and deletes nothing. It takes backups
+that are whole on this server and have not arrived: those whose copy is in `error`, those with a reason
+in `unsent` and those that were never meant for a storage. The storage is the one the plan of the site
+names now; without one the call is refused with `hosting.backup.error.plan_without_storage`. A copy in
+`error` is queued again at once through `Copies::queue`. The others get the storage in their row, and
+`hosting.backup.tend` runs as a task to queue them, since only the agent can vouch for the archive. What
+is stored, sent or queued already is passed over, and when nothing is left the answer is
+`hosting.backup.error.nothing_to_send`. `keep_remote` of the row stays as it is, so a backup sent by hand
+never brings a smaller number into force.
+
+**The rules as a list.** `hosting.backup.rules` shows an administrator the rule in the first row, with
+the id `sites` and the number of sites without an exception, also when the rule is off or was never
+saved, and then every exception by domain. The numbers and the storage of an exception are those of
+`Plan::of`, so what it takes from the rule is shown with the value of the rule. A row of an exception in
+the mode `off` has no numbers, and `nextAt` is empty for everything that is off.
+
 **Whose fields these are.** The rule (`hosting.backup.rule.get` and `hosting.backup.rule.edit`) and, in
 `hosting.backup.schedule.create` and `.edit`, the fields `mode`, `keepLocal`, `keepRemote` and `storage`
 belong to the administrator. A call of anybody else that gives one of them a value is refused. In

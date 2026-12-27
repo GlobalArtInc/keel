@@ -29,6 +29,18 @@ pub(crate) enum Away {
     Stored,
 }
 
+impl Away {
+    pub(crate) const fn of(state: CopyState) -> Option<Self> {
+        match state {
+            CopyState::Queued => Some(Self::Queued),
+            CopyState::Sending => Some(Self::Sending),
+            CopyState::Stored => Some(Self::Stored),
+            CopyState::Error => Some(Self::Failed),
+            CopyState::Deleting => None,
+        }
+    }
+}
+
 pub(crate) enum Sent {
     Nowhere,
     Queued,
@@ -41,12 +53,8 @@ impl Places {
     pub(crate) fn of(copies: &[CopyView]) -> Self {
         let mut places = BTreeMap::new();
         for copy in copies {
-            let away = match copy.state {
-                CopyState::Queued => Away::Queued,
-                CopyState::Sending => Away::Sending,
-                CopyState::Stored => Away::Stored,
-                CopyState::Error => Away::Failed,
-                CopyState::Deleting => continue,
+            let Some(away) = Away::of(copy.state) else {
+                continue;
             };
             let place = places.entry(copy.source_id.clone()).or_insert(away);
             *place = away.max(*place);
@@ -199,7 +207,7 @@ fn is_due(row: &backup::Model, storage: &str) -> bool {
     row.local && row.state == STATE_ACTIVE && row.storage_id.as_deref() == Some(storage)
 }
 
-fn parcel(row: &backup::Model, vouched: &Vouched, path: PathBuf) -> Result<Parcel> {
+pub(crate) fn parcel(row: &backup::Model, vouched: &Vouched, path: PathBuf) -> Result<Parcel> {
     let account: Id = row
         .account_id
         .parse()
