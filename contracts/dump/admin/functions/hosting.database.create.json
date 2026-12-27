@@ -248,6 +248,7 @@
   },
   "ui": {
     "title": "hosting.database.create.title",
+    "read": "hosting.database.defaults",
     "pages": [
       {
         "id": "main",
@@ -353,6 +354,12 @@
         }
       },
       "server": {
+        "required_if": {
+          "eq": [
+            "$mode",
+            "create"
+          ]
+        },
         "recompute": "hosting.database.recompute"
       },
       "write": {

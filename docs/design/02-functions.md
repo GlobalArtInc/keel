@@ -106,7 +106,7 @@ What the `ui` block carries, as seen in the two examples in this document set:
 | action      | `title`; `result` when the call does not answer inline: `task` opens the progress modal on the `TaskRef` the dispatcher answers ([10-contracts.md](10-contracts.md)); `after`, `{ function }`, the screen to go to once the action has succeeded, set by `ActionScreen::after(func)` |
 
 A form is therefore a pair: the `get` function named in `ui.read` supplies the values, and the
-form function itself performs the write. A form with a key is read by that key. A form without a key may still name a `ui.read`, when that `get` has no required parameters (the settings form of a server, one per installation): the screen then calls it once, without parameters, when it opens, and the freeze refuses a keyless form whose reader is not a `get` or has required parameters, with the same message as a missing key. Parameters that the screen needs from the URL
+form function itself performs the write. A form with a key is read by that key. A form without a key may still name a `ui.read`, when that `get` has no required parameters (the settings form of a server, one per installation): the screen then calls it once, without parameters, when it opens, and the freeze refuses a keyless form whose reader is not a `get` or has required parameters, with the same message as a missing key. The same holds for a form whose key is not among its parameters, the key an owned function that creates a row has for the journal: such a form only creates, so its reader gives the first values and has to answer without the key, and `ui.multi` is refused on it. Parameters that the screen needs from the URL
 (`zone_id` of a child list) arrive through `params` of the action and are visible to conditions
 as `$screen.params.*`.
 
@@ -335,7 +335,7 @@ the kernel:
 - validates every descriptor (enum membership, icons against the embedded icon set of
   `contracts/icons.json`, every function, action and permission it names is registered, `ui.read`
   is a `get` and `x-keel.options` an `options` function, a function with `ui.read` names a key
-  among its parameters to call that `get` with, `settings.set`, which a view of its own opens,
+  among its parameters to call that `get` with, or reads a `get` without required parameters, `settings.set`, which a view of its own opens,
   being the one exception) and checks that i18n keys exist at least for `en`;
 - checks the task rules: a `result: task` function needs a module providing the `TaskRunner`, a
   function that can become a job — `result: task`, or a `batch_threshold` — carries no `secret`

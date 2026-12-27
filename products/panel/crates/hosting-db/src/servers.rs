@@ -2,6 +2,7 @@ mod cluster;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -11,8 +12,8 @@ use keel::sdk::futures::future::join_all;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement,
 };
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
 use keel::sdk::{serde_json, tokio};
@@ -23,6 +24,7 @@ use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 pub(crate) use cluster::{Gate, Keeper, local};
 
+use crate::component::servers_off;
 use crate::databases::{Deleted, MANAGE, taken_or};
 use crate::server::{
     self, KIND_MARIADB, KIND_POSTGRESQL, LOCAL, STATE_CONNECTED, STATE_ERROR, TLS_OFF, TLS_VERIFY,
@@ -39,6 +41,8 @@ pub(crate) const DELETE: &str = "hosting.database.server.delete";
 pub(crate) const FORGET: &str = "hosting.database.server.forget";
 pub(crate) const CHECK: &str = "hosting.database.server.check";
 const OPTIONS: &str = "hosting.database.server.options";
+pub(crate) const DEFAULTS: &str = "hosting.database.defaults";
+const DETACHED: &str = "hosting.database.error.detached";
 pub(crate) const DOWN: &str = "hosting.database.server.down";
 const ERROR_NAME: &str = "hosting.database.server.error.name";
 const ERROR_LOGIN: &str = "hosting.database.server.error.login";
@@ -574,7 +578,10 @@ impl ListSource for Listing {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
-        let page = fetch_page(server::Entity::find(), call, spec).await?;
+        let parts = call.require::<dyn Components>()?;
+        let off = servers_off(parts.as_ref(), call.db()).await?;
+        let select = server::Entity::find().filter(server::Column::Id.is_not_in(off));
+        let page = fetch_page(select, call, spec).await?;
         let counts = counts(call.db()).await?;
         let own = own(call.db()).await?;
         let texts = call.require::<dyn Texts>()?;
@@ -1037,6 +1044,27 @@ impl Held {
     }
 }
 
+pub(crate) async fn unused(
+    db: &Db,
+    server: Select<server::Entity>,
+    refusal: &str,
+) -> Result<Option<server::Model>> {
+    let server = if db.is_transaction() {
+        server.lock_exclusive()
+    } else {
+        server
+    };
+    let Some(row) = server.one(db).await? else {
+        return Ok(None);
+    };
+    let held = Held::on(db, &row.id).await?;
+    if held.is_empty() {
+        Ok(Some(row))
+    } else {
+        Err(held.refusal(refusal, &row))
+    }
+}
+
 fn refuse_unfinished(databases: &[database::Model], logins: &[login::Model]) -> Result<()> {
     let unfinished = databases
         .iter()
@@ -1189,6 +1217,57 @@ fn tell<P>(call: &Call<P>, forgotten: Vec<Forgotten>) -> Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingDatabaseDefaults")]
+struct Defaults {
+    server: Option<String>,
+}
+
+async fn offered<P>(call: &Call<P>) -> Result<Select<server::Entity>> {
+    let parts = call.require::<dyn Components>()?;
+    let off = servers_off(parts.as_ref(), call.db()).await?;
+    Ok(server::Entity::find().filter(server::Column::Id.is_not_in(off)))
+}
+
+pub(crate) fn defaults() -> FunctionDef {
+    function::<Nothing, Defaults>(DEFAULTS)
+        .kind(Kind::Get)
+        .access(Level::User, MANAGE)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let offered = offered(&call).await?;
+            let local = offered
+                .clone()
+                .filter(server::Column::Id.eq(LOCAL))
+                .one(call.db())
+                .await?;
+            let chosen = match local {
+                Some(local) => Some(local),
+                None => {
+                    offered
+                        .filter(server::Column::State.eq(STATE_CONNECTED))
+                        .filter(
+                            server::Column::Error
+                                .is_null()
+                                .or(server::Column::Error.ne(server::LEAVING)),
+                        )
+                        .order_by_asc(server::Column::Id)
+                        .one(call.db())
+                        .await?
+                }
+            };
+            Ok(Defaults {
+                server: chosen.map(|row| row.id),
+            })
+        })
+}
+
 pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(OPTIONS)
         .kind(Kind::Options)
@@ -1197,10 +1276,14 @@ pub(crate) fn options() -> FunctionDef {
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
             let limit = query.limit.clamp(1, MAX_OPTIONS);
-            let mut select = server::Entity::find();
+            let mut select = offered(&call).await?;
             if !query.search.is_empty() {
                 let pattern = format!("%{}%", escape_like(&query.search));
-                select = select.filter(Expr::col(server::Column::Name).ilike(pattern.as_str()));
+                select = select.filter(
+                    Condition::any()
+                        .add(Expr::col(server::Column::Name).ilike(pattern.as_str()))
+                        .add(server::Column::Id.eq(query.search.as_str())),
+                );
             }
             if let Some(cursor) = &query.cursor {
                 select = select.filter(server::Column::Id.gt(cursor.as_str()));
@@ -1396,9 +1479,22 @@ pub(crate) async fn answers_as_itself(
     }
 }
 
-pub(crate) fn problems() -> ProblemSource {
-    ProblemSource::new(DOWN, |db: Db| async move {
+#[derive(Default)]
+pub(crate) struct Watch(OnceLock<Arc<dyn Components>>);
+
+impl Watch {
+    pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
+        let _ = self.0.set(ctx.require::<dyn Components>()?);
+        Ok(())
+    }
+
+    async fn down(&self, db: &Db) -> Result<Vec<Raise>> {
+        let parts = self
+            .0
+            .get()
+            .ok_or_else(|| KeelError::unavailable(DETACHED))?;
         server::Entity::find()
+            .filter(server::Column::Id.is_not_in(servers_off(parts.as_ref(), db).await?))
             .filter(server::Column::State.eq(STATE_ERROR))
             .filter(
                 server::Column::Error
@@ -1406,13 +1502,20 @@ pub(crate) fn problems() -> ProblemSource {
                     .or(server::Column::Error.ne(server::LEAVING)),
             )
             .order_by_asc(server::Column::Id)
-            .all(&db)
+            .all(db)
             .await?
             .into_iter()
             .map(|row| {
                 Raise::new(DOWN, &row.id, Severity::Critical).params(Down { name: row.name })
             })
             .collect()
+    }
+}
+
+pub(crate) fn problems(watch: Arc<Watch>) -> ProblemSource {
+    ProblemSource::new(DOWN, move |db: Db| {
+        let watch = Arc::clone(&watch);
+        async move { watch.down(&db).await }
     })
 }
 

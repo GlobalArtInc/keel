@@ -11,7 +11,10 @@ use crate::db_drops::{LOGINS, login, opens, turn};
 use crate::db_network::{made, state_of};
 use crate::db_remote::ready;
 use crate::remote::{PASSWORD, Remote, can_log_in, clean, count, execute, on_postgres, settled};
-use crate::support::{Site, composed, create, data, eventually, rows, run_job, state_becomes};
+use crate::stops::switch;
+use crate::support::{
+    Site, composed, composed_data, create, data, eventually, rows, run_job, state_becomes,
+};
 
 const USER_CREATE: &str = "hosting.database.user.create";
 const CHECK: &str = "hosting.database.server.check";
@@ -315,5 +318,28 @@ async fn after_three_silences_in_a_row_the_next_login_waits_for_the_next_hour() 
         assert_eq!(can_log_in(&harness, name).await, "false", "{name}");
     }
     clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_hourly_job_asks_mariadb_nothing_while_it_is_turned_off_alone() {
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    let measured = || {
+        let calls = site.calls();
+        let asked = calls
+            .iter()
+            .filter(|call| call.contains("max_statement_time"));
+        asked.count()
+    };
+    run_job(&harness, SIZES).await;
+    let before = measured();
+    assert!(before > 0);
+    switch(&harness, "off", "hosting.database:mariadb").await;
+    run_job(&harness, SIZES).await;
+    assert_eq!(measured(), before);
+    switch(&harness, "on", "hosting.database:mariadb").await;
+    run_job(&harness, SIZES).await;
+    assert!(measured() > before);
     harness.finish().await;
 }

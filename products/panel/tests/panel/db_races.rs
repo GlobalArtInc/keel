@@ -4,12 +4,15 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::db::statements;
 use crate::db_drops::{LOGINS, delete_login, gone_from, login, opens, turn};
+use crate::db_network::refused;
 use crate::db_remote::{answer, ready};
 use crate::remote::{
     PASSWORD, WAITING_ROWS, can_log_in, clean, count, databases, execute, on_postgres, row_held,
     settled, waits_on_server,
 };
-use crate::support::{Site, composed, create, data, eventually, panel, rows, state_becomes};
+use crate::support::{
+    Site, composed, composed_data, create, data, eventually, panel, rows, state_becomes,
+};
 
 const CREATE: &str = "hosting.database.create";
 const USER_CREATE: &str = "hosting.database.user.create";
@@ -406,5 +409,85 @@ async fn a_restart_locks_the_unfinished_logins_of_a_suspended_account_and_lets_t
         assert_eq!(can_log_in(&harness, name).await, "");
     }
     clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn of_a_new_database_and_turning_its_server_off_only_the_first_goes_through() {
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let create = async || {
+        harness
+            .call(Who::A1, CREATE, json!({ "name": "hp_alice_wp" }))
+            .await
+    };
+    let off = async || {
+        let ids = json!({ "ids": ["hosting.database:mariadb"] });
+        harness.call(Who::Admin, "keel.component.off", ids).await
+    };
+    let hold = async || {
+        let held = harness.db().begin().await.expect("a transaction");
+        held.execute(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT id FROM hosting_database_server WHERE id = 'local' FOR UPDATE",
+        ))
+        .await
+        .expect("the row of the server is held");
+        held
+    };
+    let waiting = async |calls: &str| {
+        eventually("the calls wait for the row of the server", async || {
+            count(&harness, WAITING_ROWS).await == calls
+        })
+        .await;
+    };
+
+    let held = hold().await;
+    let (made, late, ()) = tokio::join!(
+        create(),
+        async {
+            waiting("1").await;
+            off().await
+        },
+        async {
+            waiting("2").await;
+            held.rollback().await.expect("the row is let go");
+        }
+    );
+    let base = data(&made)["id"].as_str().expect("an id").to_owned();
+    assert_eq!(refused(&late).1, "hosting.database.engine.mariadb.in_use");
+    state_of(&harness, "hosting_database", &base, "active").await;
+    data(
+        &harness
+            .call(Who::A1, "hosting.database.delete", json!({ "ids": [base] }))
+            .await,
+    );
+    gone_from(&harness, "hosting_database", &base).await;
+
+    let held = hold().await;
+    let (pressed, late, ()) = tokio::join!(
+        off(),
+        async {
+            waiting("1").await;
+            create().await
+        },
+        async {
+            waiting("2").await;
+            held.rollback().await.expect("the row is let go");
+        }
+    );
+    assert_eq!(data(&pressed)["changed"], json!(true));
+    assert_eq!(refused(&late).1, "hosting.database.error.engine_off");
+    assert!(
+        rows(&harness, "SELECT id FROM hosting_database")
+            .await
+            .is_empty()
+    );
+    eventually("mariadb stops", async || {
+        site.path("stopped-mariadb").exists()
+    })
+    .await;
     harness.finish().await;
 }

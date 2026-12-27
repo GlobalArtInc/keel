@@ -1289,6 +1289,12 @@ mod tests {
         );
         let refused = press(&base, &mut record.clone(), &["base:pg"], &Press::On).unwrap_err();
         assert!(matches!(refused, ComponentsError::Needs { needs, .. } if needs == "base"));
+        let mut alone = record.clone();
+        assert_eq!(
+            press(&base, &mut alone, &["base"], &Press::On).unwrap(),
+            turned(&["base"], &["base"], &["mysqld"])
+        );
+        assert!(alone.contains_key("base:pg"));
         assert_eq!(
             press(&base, &mut record, &["base", "base:pg"], &Press::On).unwrap(),
             turned(&["base", "base:pg"], &["base"], &["mysqld", "pg@17"])

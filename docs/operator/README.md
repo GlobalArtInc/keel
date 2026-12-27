@@ -275,9 +275,10 @@ Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, Mari
 BIND, Postfix and Dovecot, each with its state and version. A program that is not installed reads
 `Not installed`; PostgreSQL then offers `Install`. Installed PHP leads to the page of its modules.
 When the host agent does not answer, or is of a version before the software catalogue, the programs
-are listed without a state. A part is turned off and on as a whole, so `Turn on` and `Turn off` are not
-for the rows of programs. With one program selected, `Install` opens the installation of a program that
-is not there and `Remove` removes one that is, after a question; both are also in the menu of the row.
+are listed without a state. A part is turned off and on as a whole; of the programs only MariaDB has
+`Turn off` and `Turn on` of its own, described below. With one program selected, `Install`
+opens the installation of a program that is not there and `Remove` removes one that is, after a question; both are
+also in the menu of the row.
 A program the panel cannot install or remove has neither. `Modules` in the menu of the row of PHP opens
 the page of its modules. While its part is off or hidden, a program offers nothing.
 
@@ -346,6 +347,34 @@ the panel keeps running, and so do databases on other servers. While it is off:
   once when it did not stop;
 - an account with databases or database users here cannot be deleted; turn the part on first.
 
+MariaDB can be turned off alone, in its own row or from the shell:
+
+```
+runuser -u keel -- keel ctl keel.component.off ids='["hosting.database:mariadb"]'
+```
+
+This is for a server whose databases live elsewhere. It stops `mariadb` and takes it out of the start of
+the server. Databases stays in the menu, PostgreSQL for clients and other servers keep working, and
+MariaDB leaves the list of database servers and the forms until it is turned on in the same row; the
+forms propose the first other server that answered its last check. Its data and settings are kept. How it differs from turning Databases off:
+
+- it is refused while the panel has a database or a database user on MariaDB, with the number of both:
+  delete them first or turn off Databases as a whole. Databases on this MariaDB that are not in the panel
+  do not prevent it; they stop too, and the dialog says so when the panel has seen any;
+- it cannot be only hidden, and nothing about the other servers changes: they are checked and
+  measured as before;
+- turning Databases on does not start a MariaDB that was turned off alone. Its row in Services says
+  "MariaDB is turned off" and offers Turn on.
+
+A call that names no server, such as `keel ctl hosting.database.create name=hp_alice_wp`, still means
+MariaDB and is refused while it is off: add `server=<id>` of another server.
+
+A version of the panel before this one does not know that MariaDB is off. After going back to it, the
+row of Databases says that `mariadb` is stopped and Turn on starts it. After the update to a version that
+knows, the row of MariaDB says "Off, mariadb is still running": the panel does not stop it by
+itself. Press Turn off once more to stop it, or Turn on to keep it; when databases were made on it
+meanwhile, Turn off is refused until they are deleted.
+
 Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
 servers retry theirs for some days. Mail that sites send through `sendmail` waits in the queue; a site
 that connects to port 25 of this server gets an error. If the panel sends its own mail through this
@@ -379,7 +408,8 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 ```
 
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
-`hosting.mail` and `hosting.backup`; `keel ctl keel.component.list` shows the state of each.
+`hosting.mail` and `hosting.backup`, and `hosting.database:mariadb` for MariaDB alone;
+`keel ctl keel.component.list` shows the state of each.
 
 ## PHP modules
 

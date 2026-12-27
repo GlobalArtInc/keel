@@ -6767,6 +6767,14 @@
           "title": "New database"
         },
         "empty": "No databases yet",
+        "engine": {
+          "mariadb": {
+            "choice_lost": "MariaDB leaves the list of database servers until it is turned on",
+            "create_lost": "New databases and database users cannot be created on this server",
+            "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first, or turn off Databases as a whole",
+            "keeps": "The data and settings of MariaDB are kept. Databases on other servers and the database of the panel keep working."
+          }
+        },
         "error": {
           "account": "The stored account {account} of a database user is not an identifier",
           "account_turned_off": "The account still has {databases} database(s) and {users} database user(s) on this server, and {name} is turned off, so they cannot be removed. Turn it on in Installation → Components, then delete the account again",
@@ -6778,6 +6786,7 @@
           "database_unusable": "The database is not ready on its server, so this right was not sent; retry the database, then apply the rights again",
           "detached": "The database module is not attached to its host or configuration",
           "dropping": "Being deleted on its server; the row goes once the server answers",
+          "engine_off": "{name} is turned off. Turn it on in Installation → Components or choose another server",
           "exists": "The database already exists: {name}",
           "foreign": "Only databases of the same account can be granted",
           "host": "An address is %, localhost, an IP address, an IPv4 subnet or a host name, {max} of them at most",

@@ -213,7 +213,7 @@ catalogue. `show_if`, `readonly_if`, the error of the server and the reset work 
 errors and help of all of them stand under the row. The named field is a checkbox of the same page
 or section, declared earlier and not beside another itself; the freeze refuses anything else.
 
-A form with a `ui.read` loads its values when it opens: by its key when it has one, and, when it has none, by calling the reader once without parameters (`loadValues` in `forms/src/load.ts`); the form is not shown, and so not savable, until the answer arrives, and a failed read lands on the same error state in both cases. A form without a `ui.read` loads nothing.
+A form with a `ui.read` loads its values when it opens: by its key when its parameters have one, and, when it has none or the key is not among its parameters (a form that only creates), by calling the reader once without parameters (`loadValues` in `forms/src/load.ts`); the form is not shown, and so not savable, until the answer arrives, and a failed read lands on the same error state in both cases. A form without a `ui.read` loads nothing.
 
 A form opened to create something takes the initial value of every field whose name is a parameter
 of its screen, not only the key, unless the form already has a value for it, so a link such as
