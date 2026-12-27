@@ -22,7 +22,6 @@ import {
 import type { PhxIconName } from '@globalart/phoenix-ui';
 import { filter, firstValueFrom } from 'rxjs';
 import {
-  EVENT_MASKS,
   FILE_ACTIONS,
   FILE_ADD,
   FILE_LIST,
@@ -157,13 +156,12 @@ export class Listing<Row> {
   constructor(
     private readonly func: string,
     private readonly scope: () => PublicationScope | null,
-    masks: readonly string[] = PUBLICATION_MASKS,
   ) {
     effect(() => {
       this.scope();
       untracked(() => this.refresh());
     });
-    invalidations(inject(KeelEvents).dataInvalidate$, () => masks)
+    invalidations(inject(KeelEvents).dataInvalidate$, () => PUBLICATION_MASKS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.refresh());
     const router = inject(Router);
@@ -394,7 +392,7 @@ export class Ports extends Listing<PortRow> {
 
 export class Files extends Listing<FileRow> {
   constructor(scope: () => ContainerScope) {
-    super(FILE_LIST, scope, EVENT_MASKS);
+    super(FILE_LIST, scope);
   }
 
   act(action: Action, row: FileRow): Promise<void> {

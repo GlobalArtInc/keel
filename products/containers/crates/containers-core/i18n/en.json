@@ -164,7 +164,7 @@
         "label": {
           "file_content": "File {number}: content",
           "file_name": "File {number}: name",
-          "file_secret": "File {number}: secret",
+          "file_secret": "File {number}. Secret: never show the content",
           "file_target": "File {number}: path in the container",
           "hide_secret": "Hide secret {number}",
           "remove_file": "Remove file {number}",
@@ -295,7 +295,7 @@
           "unread": "The domains could not be read: {reason}"
         },
         "files": {
-          "actions": "Actions with the file",
+          "actions": "Actions with {name}",
           "in_stack": "These files are changed in the file of the stack",
           "none": "The container has no settings files",
           "title": "Files"

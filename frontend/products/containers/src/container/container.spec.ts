@@ -833,7 +833,24 @@ describe('the page of a container', () => {
     expect(other.find('.files')).toBeNull();
   });
 
-  it('reads files that could not be read again on demand and hides the card without a right', async () => {
+  it('reads the files once when an event makes the page read again', async () => {
+    const list = pageEnvelope([OPEN_FILE_ROW]);
+    const { client, events, fixture } = await render(
+      FILED,
+      true,
+      [{ ...FILED }],
+      null,
+      REMOVE_UNPUBLISHED,
+      { list },
+    );
+    events.next({ type: 'containers.container.updated' } as KeelEvent);
+    await new Promise((done) => setTimeout(done, 300));
+    await settle(fixture);
+    expect(client.callsOf(CONTAINER_GET)).toHaveLength(2);
+    expect(client.callsOf(FILE_LIST)).toHaveLength(2);
+  });
+
+  it('reads files that could not be read again on demand, with or without a right', async () => {
     const failed = errorEnvelope({ code: 'unavailable', key: 'keel.error.unavailable' });
     const owned = await renderFiles(FILED, [failed, pageEnvelope([OPEN_FILE_ROW])]);
     expect(owned.find('.files .none')).toBeNull();
@@ -844,7 +861,8 @@ describe('the page of a container', () => {
     TestBed.resetTestingModule();
 
     const other = await renderFiles(HEALTHY, failed);
-    expect(other.find('.files')).toBeNull();
+    expect(other.find('.files .unread button')).not.toBeNull();
+    expect(other.find('.files [data-action="add"]')).toBeNull();
   });
 
   it('does not repeat a secret file among the secrets', async () => {

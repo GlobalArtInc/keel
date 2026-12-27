@@ -36,7 +36,7 @@ interface Headings {
     PhxIconButtonComponent,
   ],
   template: `
-    @if (lines().length || page().canChangeFiles) {
+    @if (lines().length || page().canChangeFiles || failure()) {
       <keel-containers-card class="files" [heading]="t(keys.files)">
         @if (lines().length) {
           <table>
@@ -67,8 +67,8 @@ interface Headings {
                             class="more"
                             icon="ellipsis-vertical"
                             size="small"
-                            [label]="t(keys.fileActions)"
-                            [title]="t(keys.fileActions)"
+                            [label]="t(keys.fileActions, { name: line.row.name })"
+                            [title]="t(keys.fileActions, { name: line.row.name })"
                             [active]="menu.open()"
                             [disabled]="acting() !== null"
                             [loading]="acting() === line.row.id"
@@ -79,7 +79,7 @@ interface Headings {
                             menu
                             align="end"
                             mobileSheet
-                            [label]="t(keys.fileActions)"
+                            [label]="t(keys.fileActions, { name: line.row.name })"
                           >
                             @for (entry of line.menu; track entry.action.id) {
                               <phx-dropdown-item
@@ -120,12 +120,12 @@ interface Headings {
               {{ entry.label }}
             </button>
           }
-          @if (failure(); as error) {
-            <div class="unread">
-              <span>{{ describe(error) }}</span>
-              <button phxButton type="button" class="again" (click)="load()">{{ t(retry) }}</button>
-            </div>
-          }
+        }
+        @if (failure(); as error) {
+          <div class="unread">
+            <span>{{ describe(error) }}</span>
+            <button phxButton type="button" class="again" (click)="load()">{{ t(retry) }}</button>
+          </div>
         }
       </keel-containers-card>
     }
@@ -206,8 +206,8 @@ export class ContainersFilesComponent {
     return this.files.add(entry.action);
   }
 
-  protected t(key: string): string {
-    return this.i18n.t(key);
+  protected t(key: string, params?: Record<string, unknown>): string {
+    return this.i18n.t(key, params);
   }
 
   protected describe(error: CallError): string {

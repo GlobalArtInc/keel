@@ -164,7 +164,7 @@
         "label": {
           "file_content": "Файл {number}: содержимое",
           "file_name": "Файл {number}: имя",
-          "file_secret": "Файл {number}: секретный",
+          "file_secret": "Файл {number}. Секретный: никогда не показывать содержимое",
           "file_target": "Файл {number}: путь в контейнере",
           "hide_secret": "Скрыть секрет {number}",
           "remove_file": "Убрать файл {number}",
@@ -295,7 +295,7 @@
           "unread": "Не удалось прочитать домены: {reason}"
         },
         "files": {
-          "actions": "Действия с файлом",
+          "actions": "Действия с {name}",
           "in_stack": "Эти файлы меняются в файле набора",
           "none": "У контейнера нет файлов настроек",
           "title": "Файлы"

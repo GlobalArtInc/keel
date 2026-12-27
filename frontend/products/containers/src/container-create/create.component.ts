@@ -193,7 +193,10 @@ function fileOf(row: SettingsFileRow): NewFile {
 function totalOf(sent: Sent): number {
   return bytesOf(
     JSON.stringify({
-      variables: [...sent.variables, ...sent.secrets].map(pairOf),
+      variables: [
+        ...sent.variables.map((row) => ({ ...pairOf(row), secret: false })),
+        ...sent.secrets.map((row) => ({ ...pairOf(row), secret: true })),
+      ],
       files: sent.files.map(fileOf).map(({ name, content, secret }) => ({ name, content, secret })),
     }),
   );
