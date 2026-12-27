@@ -371,8 +371,8 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
                 @for (refusal of refusals(); track $index) {
                   <li>
                     <span>{{ refusalText(refusal) }}</span>
-                    @if (refusal.file === null && refusal.line > 0) {
-                      <button phxButton type="button" class="goto" (click)="goTo(refusal.line)">
+                    @if (refusal.line > 0 && (refusal.file === null || inForm(refusal.file))) {
+                      <button phxButton type="button" class="goto" (click)="goTo(refusal, inputs)">
                         {{ t(keys.goToLine, { line: refusal.line }) }}
                       </button>
                     }
@@ -431,6 +431,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
                 <keel-containers-stack-members [members]="saved.containers" />
               }
               <keel-containers-stack-inputs
+                #inputs
                 [form]="form"
                 [saved]="detail()"
                 [services]="result()?.checked?.services ?? []"
@@ -911,7 +912,15 @@ export class ContainersStackComponent {
     }
   }
 
-  protected goTo(line: number): void {
+  protected inForm(file: string): boolean {
+    return this.form.draft().files.some((row) => row.name.trim() === file);
+  }
+
+  protected goTo({ file, line }: Refusal, inputs: StackInputsComponent): void {
+    if (file !== null) {
+      inputs.reveal(file, line);
+      return;
+    }
     this.mode.set('whole');
     afterNextRender(
       () => {

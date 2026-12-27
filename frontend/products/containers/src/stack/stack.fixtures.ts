@@ -41,6 +41,20 @@ export const SHOP: StackDetail = {
   canDelete: false,
 };
 
+export const SHOP_WITH_ENV: StackDetail = {
+  ...SHOP,
+  files: [
+    ...SHOP.files,
+    {
+      name: 'app.env',
+      content: 'APP_MODE=production\nAPP_PORT 8080\n',
+      size: 34,
+      secret: false,
+      set: true,
+    },
+  ],
+};
+
 export const CLEAN: Checked = {
   applicable: true,
   refusals: [],
@@ -107,7 +121,7 @@ export const REFUSED: Checked = {
   changes: null,
   refusals: [
     { file: null, line: 4, column: 5, key: 'containers.compose.build', params: {} },
-    { file: 'nginx.conf', line: 1, column: 1, key: 'containers.compose.tab', params: {} },
+    { file: 'app.env', line: 2, column: 1, key: 'containers.compose.bad_env_line', params: {} },
   ],
 };
 
