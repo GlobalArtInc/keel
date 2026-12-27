@@ -26,6 +26,7 @@ const LIMIT_EXCEEDED_KEY: &str = "keel.error.limit_exceeded";
 const SERVICE_MISSING_KEY: &str = "keel.error.service_missing";
 const ACCOUNT_NOT_FOUND_KEY: &str = "keel.error.account_not_found";
 const ACCOUNT_DELETING_KEY: &str = "keel.account.error.deleting";
+const INVOKE_UNAVAILABLE_KEY: &str = "keel.error.invoke_unavailable";
 const ACCOUNT_FIELD: &str = "account";
 const SIGNED_IN_CHARS: usize = 64;
 
@@ -117,6 +118,21 @@ pub trait Invoker: Send + Sync {
         func: &str,
         params: Value,
     ) -> BoxFuture<'static, Result<Value>>;
+
+    fn invoke_internal(
+        &self,
+        _call: CallHandle,
+        _func: &'static str,
+        _params: Value,
+    ) -> BoxFuture<'static, Result<Value>> {
+        unavailable()
+    }
+}
+
+fn unavailable() -> BoxFuture<'static, Result<Value>> {
+    Box::pin(std::future::ready(Err(KeelError::internal(
+        INVOKE_UNAVAILABLE_KEY,
+    ))))
 }
 
 impl<P> Call<P> {
@@ -204,9 +220,18 @@ impl<P> Call<P> {
     pub fn invoke(&self, func: &str, params: Value) -> BoxFuture<'static, Result<Value>> {
         match &self.state.invoker {
             Some(invoker) => invoker.invoke(CallHandle(self.state.clone()), func, params),
-            None => Box::pin(std::future::ready(Err(KeelError::internal(
-                "keel.error.invoke_unavailable",
-            )))),
+            None => unavailable(),
+        }
+    }
+
+    pub fn invoke_internal(
+        &self,
+        func: &'static str,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value>> {
+        match &self.state.invoker {
+            Some(invoker) => invoker.invoke_internal(CallHandle(self.state.clone()), func, params),
+            None => unavailable(),
         }
     }
 

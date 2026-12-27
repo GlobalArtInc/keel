@@ -394,6 +394,8 @@ impl Server {
                 &look.facts.bounds,
             )?;
             self.still_fits(look, &entry.container, made, recorded)?;
+            let former = &entry.container.current.published;
+            self.ports_pass_on(look, container, former, &made.published)?;
             let mut record = entry.container.clone();
             record.pending = Some(Pending {
                 operation: op.clone(),
@@ -628,11 +630,6 @@ impl Server {
         if !refusals.is_empty() {
             return Err(refusals.into());
         }
-        let own = match holds_its_ports(look, old.container) {
-            true => old.made.published.as_slice(),
-            false => &[],
-        };
-        self.ports_are_free(&self.published(&spec.ports), own)?;
         let files = match &request.files {
             Some(files) => {
                 let new = files.iter().map(|file| {
@@ -659,7 +656,9 @@ impl Server {
     ) -> Result<Number, Refused> {
         let look = &held.look;
         let Old {
-            container, entry, ..
+            container,
+            entry,
+            made,
         } = old;
         let image = self.image(look, &spec.image)?;
         let ids = self.recorded_ids(&entry.container)?;
@@ -671,6 +670,7 @@ impl Server {
             &look.taint,
             &look.facts.bounds,
         )?;
+        self.ports_pass_on(look, container, &made.published, &ready.published())?;
         let mut record = entry.container.clone();
         record.pending = Some(Pending {
             operation: op.clone(),

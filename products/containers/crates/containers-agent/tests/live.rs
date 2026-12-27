@@ -235,8 +235,10 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
     let first = done.id.unwrap();
     assert_eq!(live.running(), [first.as_str()]);
 
+    let neighbour = TcpListener::bind(("127.0.0.2", 18080)).unwrap();
     let update = json!({ "op": op(4), "id": first, "digest": live.digest("3.21") });
     let second = live.finish(4, server.update_start(&asked(update)));
+    drop(neighbour);
     assert_eq!(live.running(), [second.as_str()]);
     let release = ["exec", second.as_str(), "cat", "/etc/alpine-release"];
     assert!(live.cli(&release).starts_with("3.21."));

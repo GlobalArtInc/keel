@@ -4,11 +4,10 @@ use std::time::SystemTime;
 
 use keel_containers_agent::{Edit, FILE_LIMIT, Outcome, Refused, Server};
 use keel_containers_rules::names::ContainerId;
-use keel_containers_rules::ports::{Protocol, Taken};
 use serde_json::{Value, json};
 
 use super::steps::{NEW, OLD, cut, cut_has_come, failed, finish, new_id, only_running};
-use super::{Room, SECRET, asked, key, op, shop, shop_on_podman, spec};
+use super::{Room, SECRET, asked, key, listens, op, shop, shop_on_podman, spec};
 
 const KEY: &str = "a key nobody sees";
 const TOKEN: &str = "a token nobody sees";
@@ -162,11 +161,8 @@ fn a_wrong_change_is_refused_before_anything_stops_and_its_own_port_is_free() {
     let room = shop();
     let server = room.server();
     let old = standing(&server);
-    let taken = |port| Taken {
-        port,
-        protocol: Protocol::Tcp,
-    };
-    *room.ports.busy.lock().unwrap() = vec![taken(18080), taken(18090)];
+    let taken = [18080, 18090].map(|port| listens("127.0.0.1", port));
+    *room.ports.busy.lock().unwrap() = taken.to_vec();
     room.fake.calls();
     let at = |address: &str| {
         let mut port = port(18081);

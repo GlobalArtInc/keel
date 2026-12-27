@@ -52,8 +52,17 @@ pub struct Published {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taken {
+    pub address: IpAddr,
     pub port: u16,
     pub protocol: Protocol,
+}
+
+impl Taken {
+    fn is_in_the_way_of(&self, wanted: &Published) -> bool {
+        self.port == wanted.server_port.get()
+            && self.protocol == wanted.protocol
+            && meet(self.address.to_canonical(), wanted.address.to_canonical())
+    }
 }
 
 impl Port {
@@ -79,10 +88,7 @@ pub fn taken(published: &[Published], service: &[u16], listening: &[Taken]) -> V
         let field = field_of(place);
         if is_closed(number) || service.contains(&number) {
             refusals.push(Refusal::new(PORT_CLOSED, field).with("port", number));
-        } else if listening
-            .iter()
-            .any(|taken| taken.port == number && taken.protocol == port.protocol)
-        {
+        } else if listening.iter().any(|taken| taken.is_in_the_way_of(port)) {
             refusals.push(
                 Refusal::new("containers.refusal.port_taken", field)
                     .with("port", number)
@@ -91,6 +97,17 @@ pub fn taken(published: &[Published], service: &[u16], listening: &[Taken]) -> V
         }
     }
     refusals
+}
+
+fn meet(one: IpAddr, other: IpAddr) -> bool {
+    one == other || covers(one, other) || covers(other, one)
+}
+
+fn covers(every: IpAddr, one: IpAddr) -> bool {
+    match every {
+        IpAddr::V4(every) => every.is_unspecified() && one.is_ipv4(),
+        IpAddr::V6(every) => every.is_unspecified(),
+    }
 }
 
 pub fn table(published: &[Published], policy: &Policy) -> String {

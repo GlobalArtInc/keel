@@ -535,7 +535,8 @@ The guard stage runs the checks a function's `access` and its registrations impl
   of [07-ecosystem.md](07-ecosystem.md): a customer a peer acts for above the token's level
   answers `keel.error.token_level`, and an actor whose token lacks `onBehalf`
   `keel.error.token_on_behalf`. The guard runs for the entered call only: a nested
-  `invoke` belongs to a call the guard already admitted, the same rule as module guards.
+  `invoke` belongs to a call the guard already admitted, the same rule as module guards. The one
+  exception is `call.invoke_internal`, which checks the scope for the internal function as well.
 - **Module guards.** Guards contributed by modules, such as the `auth` module's IP rules and
   rate limit; they stand before a raw route and a byte stream as before any call. A module
   registers one with `r.guard(Arc<dyn Guard>)`; the guard receives the function name and the
@@ -664,6 +665,37 @@ answers `internal`. A module reads another module's data only through `call.invo
 the other module provides; direct SQL across module prefixes is forbidden (see
 [04-storage.md](04-storage.md)). The M0 acceptance list includes the test that a nested
 `invoke` reuses the caller's transaction.
+
+`call.invoke` refuses an `internal` function to a person like any call from outside, since the name
+it takes may come from outside: a plugin and an export pass one. A module that has to run an
+internal function of another module inside its own transaction uses `call.invoke_internal(name,
+params)`. The name is a `&'static str`, so it is written in the code and never read from a request.
+Only the check of `internal` is lifted. The level, the permission, the ownership, the schema of the
+parameters and the hooks work as in `call.invoke`, the principal keeps its `via`, and the scope of a
+token is checked too, which a nested `invoke` does not do: `keel.error.token_scope` names the
+internal function. A function that is not `internal` is refused with
+`keel.error.invoke_not_internal`, so this is not a second `invoke`. The method belongs to modules
+compiled into the binary; the bridge of the plugins and the export keep to `call.invoke`.
+
+What a nested call is to the rest of the kernel is the same for both methods:
+
+- **On whose behalf.** The principal of the outer call, unchanged: the same person or token, the
+  same `via` and the same account scope. Nothing raises it to `internal`.
+- **What it does not pass.** The guards that modules register, the component guard and the external
+  hooks look at calls that enter from outside, and they have seen the outer call by its own name
+  alone. A component of the inner function that a person turned off therefore stops nothing here: a
+  module that invokes a function of another component asks `Components::shown` itself and refuses.
+- **Audit.** One event, of the outer function with its parameters and its outcome; the inner function
+  is not named in it. A module that invokes an internal function therefore takes what matters, such
+  as the domain, as a parameter of its own function.
+- **Its end.** It takes none of the places for writes and has no time limit of its own: it runs in the
+  task, under the limit and in the transaction of the outer call. A client that goes away stops
+  neither when the outer call is a write; a read that stays in the request is cancelled with it. When
+  the outer call fails, runs out of its time or is cut by a stop, everything the inner function wrote
+  is rolled back with it and no `after_commit` callback of either runs.
+- **Its error.** There is no savepoint. A handler that catches the error of a nested write and goes on
+  commits what the inner function had written and loses its `after_commit` callbacks, so the error is
+  passed on: its text or its field may be changed, the call still fails.
 
 ### Outbox
 
