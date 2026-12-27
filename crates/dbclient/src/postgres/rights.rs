@@ -58,7 +58,7 @@ const SCHEMAS: &str = concat!(
 );
 const LARGE_OBJECTS: &str = "SELECT pg_get_userbyid(m.owner)::text, m.held, \
     COALESCE((SELECT EXISTS (SELECT 1 FROM pg_roles g WHERE (g.rolsuper OR g.rolcreaterole \
-    OR g.rolreplication OR g.rolbypassrls \
+    OR g.rolcreatedb OR g.rolreplication OR g.rolbypassrls \
     OR (g.rolname LIKE 'pg\\_%' AND g.rolname <> 'pg_database_owner')) \
     AND pg_has_role(r.oid, g.oid, 'MEMBER')) FROM pg_roles r WHERE r.oid = m.owner), true) \
     FROM (SELECT o.lomowner AS owner, count(*) AS held FROM pg_largeobject_metadata o \

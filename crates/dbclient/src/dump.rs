@@ -18,7 +18,9 @@ use self::files::{Desk, Draft, blocking, local};
 use self::process::{Ended, Running};
 use self::program::{Program, Programs};
 use crate::api::{DbDumps, Dumped, Server, ServerKind, Tls, Watch};
-use crate::error::{self, DUMP_SPACE, DUMP_STOPPED, DUMP_VERSION, INTERNAL, TIMEOUT, UNSUPPORTED};
+use crate::error::{
+    self, DUMP_SPACE, DUMP_STOPPED, DUMP_TIMEOUT, DUMP_VERSION, INTERNAL, UNSUPPORTED,
+};
 use crate::{name, network};
 
 mod fault;
@@ -26,6 +28,7 @@ mod files;
 mod process;
 mod program;
 
+const SYSTEM_ROOTS: &str = "/etc/ssl/certs/ca-certificates.crt";
 const TOGETHER: usize = 2;
 const BASE: Duration = Duration::from_secs(15 * 60);
 const RATE: u64 = 2 * 1024 * 1024;
@@ -65,6 +68,7 @@ pub(crate) trait Gauge: Send + Sync {
 pub(crate) struct Dumps {
     gauge: Arc<dyn Gauge>,
     programs: Programs,
+    roots: PathBuf,
     slots: Arc<Slots>,
     base: Duration,
     free: Free,
@@ -97,6 +101,7 @@ impl Dumps {
         Self {
             gauge,
             programs: Programs::default(),
+            roots: PathBuf::from(SYSTEM_ROOTS),
             slots: Arc::new(Slots {
                 all: Arc::new(Semaphore::new(TOGETHER)),
                 servers: Mutex::new(HashMap::new()),
@@ -234,9 +239,10 @@ impl Errand {
             ));
         }
         let (host, addresses) = network::checked(&self.server).await?;
-        let (into, tls, free) = (self.into.clone(), self.server.tls.clone(), self.dumps.free);
+        let (into, tls) = (self.into.clone(), self.server.tls.clone());
+        let (roots, free) = (self.dumps.roots.clone(), self.dumps.free);
         let (desk, draft) = blocking(move || {
-            let desk = Desk::open(&tls)?;
+            let desk = Desk::open(&tls, &roots)?;
             let draft = Draft::create(into)?;
             roomy(free, draft.path())?;
             Ok((desk, draft))
@@ -391,10 +397,11 @@ fn time_for(base: Duration, size: u64) -> Duration {
 
 fn late(time: Duration, size: u64) -> KeelError {
     error::failure(
-        TIMEOUT,
+        DUMP_TIMEOUT,
         format!(
-            "the dump did not finish in the time it gets, {} s: 15 minutes and a second for every 2 MiB of the {size} bytes of the database, at most a day",
-            time.as_secs()
+            "{} min for a database of {} MiB",
+            time.as_secs().div_ceil(60),
+            size.div_ceil(1024 * 1024)
         ),
     )
 }

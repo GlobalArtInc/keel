@@ -1911,16 +1911,24 @@ and the version; without `CONNECT` it stops there. Then, in one session of the d
 Each count comes with the first twenty names. MariaDB answers `dbclient.error.unsupported`.
 
 `Readable::remedies` turns the answer into commands for the administrator of that server, every name
-quoted as an identifier: `GRANT CONNECT ON DATABASE`, `GRANT pg_read_all_data` for tables, sequences
-and schemas, `ALTER ROLE ... BYPASSRLS` only when a table is guarded, and for large objects, which
-`pg_read_all_data` does not read, `GRANT <owner> TO <login>`, which also lets the login write as that
-owner. A remedy is `ByHand`, names without a command, when the owner of large objects is privileged,
-that is, it is or can become a superuser or a role with `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or
-is a member of a `pg_` role other than `pg_database_owner`, because membership in it would give the
+quoted as an identifier. Most give more than the one dump needs, and a screen that shows a command
+says what it gives:
+
+- `GRANT CONNECT ON DATABASE <database>` lets the login into that database;
+- `GRANT pg_read_all_data`, for tables, sequences and schemas, lets it read every database of that
+  server. Rights on the named objects alone are enough for a dump, until a new table arrives;
+- `ALTER ROLE <login> BYPASSRLS`, only when a table is guarded, takes the login past row-level
+  security in every database of that server;
+- `GRANT <owner> TO <login>`, for large objects, which `pg_read_all_data` does not read, gives the
+  login every right of that owner, `ALTER` and `DROP` of all it owns included.
+
+A remedy is `ByHand`, names without a command, when the owner of large objects is privileged, that is,
+it is or can become a superuser or a role with `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`,
+or is a member of a `pg_` role other than `pg_database_owner`, because membership in it would give the
 panel's login those rights. The same is told for a server older than PostgreSQL 14, which has no
-`pg_read_all_data`, though `readable` itself refuses such a server as every other call does. `SUPERUSER` is
-never proposed. The commands help a login that inherits the rights of its roles, as logins do by
-default.
+`pg_read_all_data`, though `readable` itself refuses such a server as every other call does.
+`SUPERUSER` is never proposed. The commands help a login that inherits the rights of its roles, as
+logins do by default.
 
 `DbDumps::dump(server, database, into, watch)` writes the copy into a file and answers its size and
 SHA-256.
@@ -1938,28 +1946,33 @@ SHA-256.
   `HOME`, the service file, the password file and the client certificate point into an empty
   directory made for the one dump.
 - The address passes the checks of every other connection, and `PGHOSTADDR` carries the checked
-  addresses, so `pg_dump` resolves nothing. `Verify` is `verify-full`. A pasted CA is the only root
-  then; without one the roots are the ones of the system,
-  `/etc/ssl/certs/ca-certificates.crt`, not the bundled ones of the driver. `Off` is `disable`. The
-  ways to sign in are those the driver accepts, set by `PGREQUIREAUTH`, which libpq knows from 16.
-- `keel` creates the file, mode 0600, and refuses one that is already there. Whatever goes wrong, the
-  file is removed. A server behind a socket is refused: it is the one of this host, and the agent dumps
-  its databases.
-- A dump gets 15 minutes and a second for every 2 MiB of the database, at most a day. It stops when
-  less than 1 GiB stays free where the file lies. `Watch` carries a question whether to stop, asked
-  twice a second, and hears the bytes written so far.
+  addresses, so `pg_dump` resolves nothing. `Verify` is `verify-full`, `Off` is `disable`. The ways to
+  sign in are those the driver accepts, set by `PGREQUIREAUTH`, which libpq knows from 16.
+- The roots are the ones of the system, `/etc/ssl/certs/ca-certificates.crt`, where the driver has its
+  own bundled ones. A pasted CA is trusted beside them, as the driver does, and alone on a host without
+  that file. An intermediate certificate pasted in place of the root satisfies the driver but not libpq,
+  which wants the chain up to a root; the error `tls` then carries the words of `pg_dump` whole.
+- `keel` creates the file, mode 0600, and refuses one that is already there. After any failure `keel`
+  itself outlives the file is removed; what stays after the end of `keel` is removed by the caller. A
+  server behind a socket is refused: it is the one of this host, and the agent dumps its databases.
+- A dump gets 15 minutes and a second for every 2 MiB of the database, at most a day; one that needs
+  more ends with `dump_timeout`, which names the time and the size, while `timeout` stays for a server
+  that does not answer. A dump also stops when less than 1 GiB stays free where the file lies. `Watch`
+  carries a question whether to stop, asked twice a second, and hears the bytes written so far.
 - A stop, the end of the time, the lack of space and a caller that went away kill the process group
   and wait for its end before the file is removed. When `keel` itself dies, systemd ends the program
-  with the service.
+  with the service, and a `pg_dump` ended by SIGTERM before `keel` is `dump_stopped`.
 - Two dumps run at once, one on a server; the others wait, and a waiting one can be stopped. A dump is
   a connection beside the four of the client.
 
 Any exit status but zero is an error; there is no partial success. The words of `pg_dump` choose the
-key: `denied`, `row_security`, `dump_version`, `dump_space`, `busy`, `connect`, `auth`, `tls`,
-`not_found` or `dump_failed`. The words of the server inside them come in its `lc_messages`, which the
-login may not change, so on a server that speaks another language a refusal may arrive as
-`dump_failed` with the same text. At most 1000 characters are shown, from the first error on, and
-nothing when the text carries the password.
+key: `denied`, `row_security`, `dump_version`, `dump_space`, `dump_stopped`, `busy`, `connect`, `auth`,
+`tls`, `not_found` or `dump_failed`. While it connects, names in quotes and the name of the server
+choose nothing. The words of the server inside them come in its `lc_messages`, which the login may
+not change, so on a server that speaks another language a refusal may arrive as `connect` or
+`dump_failed` with the same text. The last megabyte of the words is kept, and at most 1000
+characters are shown, from the first error on, with the signal that ended the program if one did,
+and nothing of them when the text carries the password.
 
 ## The panel bundle
 

@@ -13,7 +13,6 @@ use tempfile::TempDir;
 use crate::api::{Dumped, Tls};
 use crate::error::{self, DUMP_SPACE, INTERNAL};
 
-const SYSTEM_ROOTS: &str = "/etc/ssl/certs/ca-certificates.crt";
 const CHUNK: usize = 1024 * 1024;
 
 pub(super) struct Desk {
@@ -38,7 +37,7 @@ impl Drop for Cut {
 }
 
 impl Desk {
-    pub(super) fn open(tls: &Tls) -> Result<Self> {
+    pub(super) fn open(tls: &Tls, system: &Path) -> Result<Self> {
         let failed = |source| local(&std::env::temp_dir(), &source);
         let held = tempfile::Builder::new()
             .prefix("keel-dump-")
@@ -49,11 +48,12 @@ impl Desk {
         fs::create_dir(&home).map_err(failed)?;
         let roots = match tls {
             Tls::Off => None,
-            Tls::Verify { ca: None } => Some(PathBuf::from(SYSTEM_ROOTS)),
+            Tls::Verify { ca: None } => Some(system.to_owned()),
             Tls::Verify { ca: Some(ca) } => {
                 let path = held.path().join("roots.pem");
+                let trusted = beside(ca, system).map_err(|source| local(system, &source))?;
                 own(&path)
-                    .and_then(|mut file| file.write_all(ca.as_bytes()))
+                    .and_then(|mut file| file.write_all(&trusted))
                     .map_err(failed)?;
                 Some(path)
             }
@@ -115,6 +115,18 @@ impl Drop for Draft {
             tracing::error!(file = %self.path.display(), error = %source, "the file of a failed dump stays behind");
         }
     }
+}
+
+fn beside(ca: &str, system: &Path) -> io::Result<Vec<u8>> {
+    let mut trusted = format!("{ca}\n").into_bytes();
+    match fs::read(system) {
+        Ok(roots) => trusted.extend(roots),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            tracing::warn!(file = %system.display(), "the system has no roots, and a dump trusts the pasted CA alone");
+        }
+        Err(source) => return Err(source),
+    }
+    Ok(trusted)
 }
 
 fn own(path: &Path) -> io::Result<File> {

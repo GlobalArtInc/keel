@@ -10,6 +10,7 @@
       "dump_program": "This host has no pg_dump to copy the database with: {detail}",
       "dump_space": "This host has no room for the copy of the database: {detail}",
       "dump_stopped": "The copy of the database was stopped: {detail}",
+      "dump_timeout": "The copy of the database did not finish in the time it gets: {detail}",
       "dump_version": "The database server is newer than pg_dump on this host: {detail}",
       "environment": "The environment of the panel would change connections to database servers: {detail}",
       "exists": "This already exists on the database server: {detail}",

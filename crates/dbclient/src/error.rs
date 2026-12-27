@@ -20,6 +20,7 @@ pub(crate) const DUMP_FAILED: &str = "dbclient.error.dump_failed";
 pub(crate) const DUMP_PROGRAM: &str = "dbclient.error.dump_program";
 pub(crate) const DUMP_SPACE: &str = "dbclient.error.dump_space";
 pub(crate) const DUMP_STOPPED: &str = "dbclient.error.dump_stopped";
+pub(crate) const DUMP_TIMEOUT: &str = "dbclient.error.dump_timeout";
 pub(crate) const DUMP_VERSION: &str = "dbclient.error.dump_version";
 pub(crate) const ENVIRONMENT: &str = "dbclient.error.environment";
 pub(crate) const EXISTS: &str = "dbclient.error.exists";
@@ -77,7 +78,7 @@ fn code(key: &str) -> ErrorCode {
         EXISTS | BUSY | OWNS | RIGHTS_LEFT | MIXED => ErrorCode::Conflict,
         NOT_FOUND => ErrorCode::NotFound,
         CONNECT | LOST | AUTH | TLS | TIMEOUT | ENVIRONMENT | DUMP_PROGRAM | DUMP_SPACE
-        | DUMP_STOPPED => ErrorCode::Unavailable,
+        | DUMP_STOPPED | DUMP_TIMEOUT => ErrorCode::Unavailable,
         _ => ErrorCode::Internal,
     }
 }

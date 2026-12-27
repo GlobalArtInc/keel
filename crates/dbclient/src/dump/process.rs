@@ -12,7 +12,7 @@ use tokio::time::timeout;
 
 use crate::error::{self, INTERNAL};
 
-const KEPT: u64 = 1024 * 1024;
+const KEPT: usize = 1024 * 1024;
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const KILL_WAIT: Duration = Duration::from_secs(10);
 
@@ -101,15 +101,21 @@ fn failed(source: io::Error) -> KeelError {
     error::failure(INTERNAL, format!("pg_dump: {source}"))
 }
 
-async fn kept(mut pipe: impl AsyncRead + Unpin) -> io::Result<String> {
-    let mut kept = Vec::new();
-    (&mut pipe).take(KEPT).read_to_end(&mut kept).await?;
-    if tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await? > 0 {
-        let whole = kept
+pub(super) async fn kept(mut pipe: impl AsyncRead + Unpin) -> io::Result<String> {
+    let mut kept = Vec::<u8>::new();
+    let mut is_cut = false;
+    while pipe.read_buf(&mut kept).await? > 0 {
+        if kept.len() > 2 * KEPT {
+            kept.drain(..kept.len() - KEPT);
+            is_cut = true;
+        }
+    }
+    if is_cut {
+        let partial = kept
             .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(0, |last| last + 1);
-        kept.truncate(whole);
+            .position(|byte| *byte == b'\n')
+            .map_or(kept.len(), |end| end + 1);
+        kept.drain(..partial);
     }
     Ok(String::from_utf8_lossy(&kept).trim().to_owned())
 }

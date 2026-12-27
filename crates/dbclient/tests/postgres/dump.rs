@@ -11,6 +11,12 @@ use super::*;
 
 const PROGRAMS: &str = "KEEL_TEST_POSTGRESQL_BIN";
 const DENIED: &str = "dbclient.error.denied";
+const EXTENSION: &str = "CREATE EXTENSION pg_stat_statements; \
+    CREATE TABLE member (id int); CREATE TABLE settings (id int); \
+    ALTER EXTENSION pg_stat_statements ADD TABLE member; \
+    ALTER EXTENSION pg_stat_statements ADD TABLE settings; \
+    UPDATE pg_extension SET extconfig = ARRAY['settings'::regclass::oid], \
+    extcondition = ARRAY[''] WHERE extname = 'pg_stat_statements'";
 
 struct Shop {
     cluster: Cluster,
@@ -123,15 +129,10 @@ async fn the_commands_of_the_answer_open_the_database_and_the_dump_restores_the_
             "CREATE TABLE orders (id int PRIMARY KEY, note text); \
             INSERT INTO orders SELECT n, md5(n::text) FROM generate_series(1, 5000) n; \
             CREATE SEQUENCE numbers; \
-            CREATE SCHEMA hidden; CREATE TABLE hidden.notes (id int); \
-            CREATE EXTENSION pg_stat_statements; \
-            CREATE TABLE member (id int); CREATE TABLE settings (id int); \
-            ALTER EXTENSION pg_stat_statements ADD TABLE member; \
-            ALTER EXTENSION pg_stat_statements ADD TABLE settings; \
-            UPDATE pg_extension SET extconfig = ARRAY['settings'::regclass::oid], \
-            extcondition = ARRAY[''] WHERE extname = 'pg_stat_statements'",
+            CREATE SCHEMA hidden; CREATE TABLE hidden.notes (id int)",
         )
         .await;
+        shop.sql(EXTENSION).await;
         let name = &shop.database;
         shop.sql(&format!(
             "REVOKE CONNECT ON DATABASE \"{name}\" FROM PUBLIC"
@@ -220,6 +221,41 @@ async fn the_commands_of_the_answer_open_the_database_and_the_dump_restores_the_
 
 #[tokio::test]
 #[ignore = "runs pg_dump against a live server"]
+async fn the_rights_on_the_named_objects_alone_are_enough_for_a_dump() {
+    with_cluster(|cluster| async move {
+        let database = cluster.name("named");
+        let shop = Shop::open(cluster, database).await;
+        shop.sql(
+            "CREATE TABLE orders (id serial PRIMARY KEY, note text); \
+            INSERT INTO orders (note) VALUES ('one'); \
+            CREATE VIEW seen AS SELECT * FROM orders; \
+            CREATE MATERIALIZED VIEW counted AS SELECT count(*) FROM orders; \
+            CREATE TABLE parts (id int) PARTITION BY RANGE (id); \
+            CREATE TABLE part PARTITION OF parts DEFAULT; INSERT INTO parts VALUES (1); \
+            CREATE SCHEMA hidden; \
+            CREATE TABLE hidden.\"odd name\" (id int GENERATED ALWAYS AS IDENTITY)",
+        )
+        .await;
+        shop.sql(EXTENSION).await;
+        let lacking = shop.readable().await;
+        let login = &shop.cluster.server.login;
+        shop.sql(&format!(
+            "GRANT SELECT ON {} TO {login}; GRANT SELECT ON SEQUENCE {} TO {login}; \
+            GRANT USAGE ON SCHEMA {} TO {login}",
+            lacking.tables.names.join(", "),
+            lacking.sequences.names.join(", "),
+            lacking.schemas.names.join(", ")
+        ))
+        .await;
+        let whole = shop.readable().await;
+        assert!(whole.is_complete(), "{whole:?}");
+        shop.dump(unwatched()).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "runs pg_dump against a live server"]
 async fn row_security_is_told_before_the_dump_and_refuses_it() {
     with_cluster(|cluster| async move {
         let database = cluster.name("rows");
@@ -256,19 +292,18 @@ async fn row_security_is_told_before_the_dump_and_refuses_it() {
 #[ignore = "runs pg_dump against a live server"]
 async fn a_large_object_is_reached_through_its_owner_unless_the_owner_is_privileged() {
     with_cluster(|cluster| async move {
-        let (plain, creator, member) = (
-            cluster.name("a_plain"),
-            cluster.name("b_creator"),
-            cluster.name("c_member"),
-        );
+        let [plain, creator, member, maker] =
+            ["a_plain", "b_creator", "c_member", "d_maker"].map(|role| cluster.name(role));
         let database = cluster.name("objects");
         let shop = Shop::open(cluster, database).await;
         shop.sql(&format!(
             "CREATE ROLE {plain}; CREATE ROLE {creator} CREATEROLE; CREATE ROLE {member}; \
+            CREATE ROLE {maker} CREATEDB; \
             GRANT {creator} TO {member}; ALTER DATABASE {} OWNER TO {plain}; \
             SET ROLE {plain}; SELECT lo_from_bytes(0, 'one'), lo_from_bytes(0, 'two'); \
             SET ROLE {creator}; SELECT lo_from_bytes(0, 'three'); \
             SET ROLE {member}; SELECT lo_from_bytes(0, 'four'); \
+            SET ROLE {maker}; SELECT lo_from_bytes(0, 'six'); \
             RESET ROLE; SELECT lo_from_bytes(0, 'five')",
             shop.database
         ))
@@ -288,6 +323,7 @@ async fn a_large_object_is_reached_through_its_owner_unless_the_owner_is_privile
                 held(&plain, 2, true),
                 held(&creator, 1, false),
                 held(&member, 1, false),
+                held(&maker, 1, false),
                 held(&root, 1, false),
             ]
         );
@@ -296,10 +332,10 @@ async fn a_large_object_is_reached_through_its_owner_unless_the_owner_is_privile
             lack: Lack::LargeObjects,
             names: vec![names.to_owned()],
         };
-        for owner in [&creator, &member, &root] {
+        for owner in [&creator, &member, &maker, &root] {
             assert!(remedies.contains(&by_hand(owner)), "{remedies:?}");
         }
-        assert_eq!(shop.readable().await.large_objects.len(), 3);
+        assert_eq!(shop.readable().await.large_objects.len(), 4);
         assert_eq!(shop.refused().await.key(), DENIED);
         shop.sql(&format!(
             "SELECT lo_unlink(oid) FROM pg_largeobject_metadata \

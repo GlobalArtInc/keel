@@ -1,7 +1,8 @@
 use std::fs::{self, Permissions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::process::{Command, Stdio};
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
@@ -13,6 +14,7 @@ use crate::testing::server_from;
 
 const SECRET: &str = "hunter2-very-secret";
 const WRITES: &str = "for last; do :; done\nprintf PGDMP > \"${last#--file=}\"\n";
+const RECORDS: &str = "/usr/bin/env > \"${0%/*}/env\"\nprintf '%s\\n' \"$@\" > \"${0%/*}/args\"\n";
 const HANGS: &str = "/bin/sleep 60 &\necho $! > \"${0%/*}/child\"\n\
     for last; do :; done\nprintf PGDMP > \"${last#--file=}\"\nwait\n";
 
@@ -108,6 +110,11 @@ fn server(port: u16) -> Server {
     }
 }
 
+fn variable<'env>(env: &'env str, name: &str) -> Option<&'env str> {
+    env.lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+}
+
 fn unwatched() -> Watch {
     Watch::new(|| false, |_| ())
 }
@@ -159,10 +166,7 @@ async fn a_newer_server_is_refused_before_the_program_runs() {
 
 #[tokio::test]
 async fn the_password_and_the_name_of_the_database_reach_the_program_by_its_environment_alone() {
-    let body = format!(
-        "/usr/bin/env > \"${{0%/*}}/env\"\nprintf '%s\\n' \"$@\" > \"${{0%/*}}/args\"\n{WRITES}"
-    );
-    let bench = Bench::with(&[17], &body);
+    let bench = Bench::with(&[17], &format!("{RECORDS}{WRITES}"));
     let secured = Server {
         host: "LocalHost".to_owned(),
         tls: Tls::Verify {
@@ -190,11 +194,7 @@ async fn the_password_and_the_name_of_the_database_reach_the_program_by_its_envi
     expected.extend([ZSTD, into.as_str()]);
     assert_eq!(args.lines().collect::<Vec<_>>(), expected);
     let env = read("env");
-    let value = |name: &str| {
-        env.lines()
-            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("{name} is set"))
-    };
+    let value = |name| variable(&env, name).unwrap_or_else(|| panic!("{name} is set"));
     assert_eq!(value("PGDATABASE"), database);
     assert_eq!(value("PGPASSWORD"), SECRET);
     assert_eq!(value("PGSSLMODE"), "verify-full");
@@ -208,10 +208,59 @@ async fn the_password_and_the_name_of_the_database_reach_the_program_by_its_envi
         value("PGHOST"),
         vec!["localhost"; addresses.len()].join(",")
     );
-    assert!(value("PGPASSFILE").starts_with(value("HOME")));
+    assert_eq!(value("PGREQUIREAUTH"), "none,password,md5,scram-sha-256");
+    assert_eq!(value("PGGSSENCMODE"), "disable");
+    assert_eq!(value("PGSYSCONFDIR"), value("HOME"));
+    for file in ["PGPASSFILE", "PGSERVICEFILE", "PGSSLCERT", "PGSSLCRL"] {
+        assert_eq!(
+            Path::new(value(file)).parent(),
+            Some(Path::new(value("HOME"))),
+            "{file}"
+        );
+    }
+    assert!(value("PGSSLROOTCERT").ends_with("/roots.pem"));
     assert!(!Path::new(value("HOME")).exists());
     let inherited = env.lines().find(|line| line.starts_with("CARGO"));
     assert_eq!(inherited, None);
+}
+
+#[tokio::test]
+async fn a_connection_without_tls_names_no_roots() {
+    let bench = Bench::with(&[17], &format!("{RECORDS}{WRITES}"));
+    dump(&bench.dumps(17), &bench).await.unwrap();
+    let env = fs::read_to_string(bench.bin(17).join("env")).unwrap();
+    assert_eq!(variable(&env, "PGSSLMODE"), Some("disable"));
+    assert_eq!(variable(&env, "PGSSLROOTCERT"), None);
+}
+
+#[test]
+fn a_pasted_ca_is_trusted_beside_the_roots_of_the_system() {
+    let root = tempfile::tempdir().unwrap();
+    let system = root.path().join("system.crt");
+    let pasted = Tls::Verify {
+        ca: Some("a pasted CA".to_owned()),
+    };
+    let trusted = |tls: &Tls| {
+        let desk = Desk::open(tls, &system).unwrap();
+        fs::read_to_string(desk.roots().unwrap()).unwrap()
+    };
+    assert_eq!(trusted(&pasted), "a pasted CA\n");
+    fs::write(&system, "the roots of the system").unwrap();
+    assert_eq!(trusted(&pasted), "a pasted CA\nthe roots of the system");
+    assert_eq!(
+        trusted(&Tls::Verify { ca: None }),
+        "the roots of the system"
+    );
+}
+
+#[tokio::test]
+async fn the_last_words_of_the_program_are_kept_and_begin_with_a_whole_line() {
+    let mut said = format!("{SECRET}\n").repeat(200_000);
+    said.push_str("pg_dump: error: the end");
+    let kept = process::kept(said.as_bytes()).await.unwrap();
+    assert!(kept.len() < said.len());
+    assert!(kept.starts_with(&format!("{SECRET}\n")));
+    assert!(kept.ends_with("pg_dump: error: the end"));
 }
 
 #[tokio::test]
@@ -262,7 +311,10 @@ async fn a_stop_the_time_the_space_and_a_lost_caller_end_the_whole_group_and_rem
         base: Duration::from_secs(1),
         ..dumps.clone()
     };
-    assert_eq!(dump(&hurried, &bench).await.unwrap_err().key(), TIMEOUT);
+    assert_eq!(
+        dump(&hurried, &bench).await.unwrap_err().key(),
+        DUMP_TIMEOUT
+    );
     assert!(bench.is_empty_and_quiet(17).await);
 
     let full = Dumps {
@@ -315,19 +367,22 @@ fn the_time_of_a_dump_grows_with_the_database_up_to_a_day() {
     assert_eq!(time_for(BASE, RATE - 1), BASE);
     assert_eq!(time_for(BASE, RATE), BASE + Duration::from_secs(1));
     assert_eq!(time_for(BASE, u64::MAX), LONGEST);
+    let size = 1200 * RATE;
+    let told = error::detail(&late(time_for(BASE, size), size));
+    assert_eq!(told, "35 min for a database of 2400 MiB");
 }
 
 #[test]
 fn the_words_of_the_program_choose_the_error_and_never_show_the_password() {
-    let status = Command::new("false").status().unwrap();
     let password = Password::new(SECRET);
-    let of = |said: &str| {
+    let ended = |status, said: &str| {
         let ended = Ended {
-            status,
+            status: ExitStatus::from_raw(status),
             said: said.to_owned(),
         };
         fault::of(&ended, &password)
     };
+    let of = |said: &str| ended(1 << 8, said);
     let door = "connection to server at \"db.example\" (10.0.0.5), port 5432 failed:";
     for (said, key) in [
         ("query failed: ERROR:  permission denied for table orders".to_owned(), DENIED),
@@ -342,13 +397,21 @@ fn the_words_of_the_program_choose_the_error_and_never_show_the_password() {
         (format!("{door} FATAL:  password authentication failed for user \"x\""), AUTH),
         (format!("{door} FATAL:  permission denied for database \"shop\""), DENIED),
         (format!("{door} FATAL:  database \"shop\" does not exist"), NOT_FOUND),
-        (format!("{door} SSL error: certificate verify failed"), TLS),
+        (format!("{door} FATAL:  database \"certificate\" does not exist"), NOT_FOUND),
+        (format!("{door} FATAL:  the \"SSL error\" database speaks « certificate »"), CONNECT),
+        (format!("{door} FATAL:  pg_hba.conf rejects connection for host \"10.0.0.9\", user \"x\", database \"certificate\", no encryption"), AUTH),
+        (format!("{door} FATAL:  role \"x\" is not permitted to log in"), AUTH),
+        ("connection to server at \"certificate.example\" (10.0.0.5), port 5432 failed: Connection refused".to_owned(), CONNECT),
+        (format!("{door} Connection refused\n{door} SSL error: certificate verify failed"), TLS),
+        (format!("{door} server certificate for \"other.example\" does not match host name \"db.example\""), TLS),
+        (format!("{door} root certificate file \"/etc/roots.crt\" does not exist"), TLS),
+        (format!("{door} server does not support SSL, but SSL was required"), TLS),
         ("something else".to_owned(), DUMP_FAILED),
     ] {
         let failed = of(&format!("pg_dump: warning: a remark\npg_dump: error: {said}"));
         assert_eq!(failed.key(), key, "{said}");
-        let detail = error::detail(&failed);
-        assert!(detail.starts_with("pg_dump: error: "), "{detail}");
+        let whole = format!("pg_dump: error: {said}").replace('\n', " ");
+        assert_eq!(error::detail(&failed), whole);
     }
     let named = of("pg_dump: error: query failed: ERROR:  permission denied for table orders");
     assert!(named.to_string().contains("table orders"), "{named}");
@@ -358,6 +421,16 @@ fn the_words_of_the_program_choose_the_error_and_never_show_the_password() {
     assert_eq!(long.chars().count(), 1000);
     assert!(long.ends_with("the end"));
     assert!(of("").to_string().contains("said nothing"));
+    let terminated = "pg_dump: warning: a remark\npg_dump: terminated by user";
+    assert_eq!(of(terminated).key(), DUMP_STOPPED);
+    assert_eq!(ended(15, "").key(), DUMP_STOPPED);
+    let killed = ended(9, "pg_dump: warning: a remark");
+    assert_eq!(killed.key(), DUMP_FAILED);
+    let detail = error::detail(&killed);
+    assert!(
+        detail.contains("a remark") && detail.contains("signal: 9"),
+        "{detail}"
+    );
 }
 
 #[tokio::test]
