@@ -1,0 +1,108 @@
+{
+  "keel": 1,
+  "name": "containers.container.port.edit",
+  "module": "containers",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.container.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersPortEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "port": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 65535,
+        "x-ui": {
+          "unlimited": false,
+          "help": "containers.container.hint.port"
+        }
+      },
+      "serverPort": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1024,
+        "maximum": 65535,
+        "x-ui": {
+          "unlimited": false,
+          "help": "containers.container.hint.server_port"
+        }
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "port",
+      "serverPort"
+    ]
+  },
+  "result": {
+    "title": "ContainersAccepted",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      },
+      "operation": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "task",
+      "operation",
+      "name",
+      "server"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.container.port.action.edit",
+    "read": "containers.container.port.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "port",
+          "serverPort"
+        ],
+        "note": {
+          "text": "containers.container.port.note.remade"
+        }
+      }
+    ]
+  }
+}

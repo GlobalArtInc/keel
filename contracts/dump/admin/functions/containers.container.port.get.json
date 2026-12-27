@@ -1,0 +1,59 @@
+{
+  "keel": 1,
+  "name": "containers.container.port.get",
+  "module": "containers",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.container.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersPortPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersPort",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "port": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "serverPort": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "address": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "port",
+      "serverPort"
+    ]
+  }
+}
