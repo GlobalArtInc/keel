@@ -40,6 +40,11 @@ ip netns exec nb sysctl -wq net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.veth-n.r
 
 reach_nb() { ip netns exec nb curl -s -o /dev/null -m 4 -w '%{http_code}' "$1" 2>>"$STAND_LOG" || true; }
 reach_srv() { curl -s -o /dev/null -m 4 -w '%{http_code}' "$1" 2>>"$STAND_LOG" || true; }
+fate_of() {
+  local code=0
+  curl -s -o /dev/null -m 4 "$1" 2>>"$STAND_LOG" || code=$?
+  printf '%s' "$code"
+}
 
 run_fact "$CLI" run -d --name stand_lo -p "127.0.0.1:$LOOP_PORT:80" "$IMG_NGINX"
 run_fact "$CLI" run -d --name stand_site -p "$HOST_IP:$SITE_PORT:80" "$IMG_NGINX"
@@ -119,6 +124,19 @@ if [ "$srv_pre" = 200 ]; then
 else
   not_proven C6 "the output chain closes the server" \
     "the server did not reach the site port before the output chain (got '$srv_pre')"
+fi
+
+lo_running=$(fate_of "http://127.0.0.1:$LOOP_PORT/")
+nft add rule inet keel_containers output ip daddr 127.0.0.1 tcp dport "{ $LOOP_PORT }" \
+  tcp flags "& (fin | syn | rst | ack) == syn" reject with tcp reset
+lo_refused=$(fate_of "http://127.0.0.1:$LOOP_PORT/")
+if [ "$lo_running" = 0 ]; then
+  verdict C6 "the output chain refuses a 127.0.0.1 port before the engine redirects it" \
+    "a new connection to a running container is refused (curl 0 before, $lo_refused after)" \
+    "the engine is reached before the rule (curl $lo_refused)" test "$lo_refused" = 7
+else
+  not_proven C6 "the output chain refuses a 127.0.0.1 port" \
+    "the server did not reach the port before the rule (curl $lo_running)"
 fi
 
 nft add element inet keel_containers panel "{ $NB_IP }"
