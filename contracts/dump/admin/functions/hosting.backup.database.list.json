@@ -205,6 +205,7 @@
           "unsent",
           "waiting",
           "sending",
+          "incomplete",
           "ready"
         ]
       },
@@ -340,6 +341,10 @@
       "database",
       "serverName"
     ],
+    "scope": [
+      "server",
+      "database"
+    ],
     "columns": [
       {
         "key": "database",
@@ -367,6 +372,7 @@
         "type": "status",
         "map": {
           "failed": "danger",
+          "incomplete": "warning",
           "pending": "info",
           "ready": "success",
           "sending": "info",
@@ -394,6 +400,16 @@
       }
     ],
     "actions": [
+      {
+        "id": "copy",
+        "role": "new",
+        "function": "hosting.backup.database.run",
+        "icon": "plus",
+        "params": {
+          "server": "$screen.params.server",
+          "database": "$screen.params.database"
+        }
+      },
       {
         "id": "download",
         "role": "download",

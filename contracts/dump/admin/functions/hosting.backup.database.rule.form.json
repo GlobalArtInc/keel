@@ -1,0 +1,288 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.database.rule.form",
+  "module": "hosting_backup",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.read"
+  },
+  "params": {
+    "title": "OfServer",
+    "type": "object",
+    "properties": {
+      "server": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "server"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "HostingBackupDatabaseRuleForm",
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": "string"
+      },
+      "serverName": {
+        "type": "string"
+      },
+      "which": {
+        "$ref": "#/$defs/HostingBackupDatabaseWhich"
+      },
+      "databases": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingBackupDatabaseTick"
+        }
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "schedule": {
+        "type": "string"
+      },
+      "every": {
+        "$ref": "#/$defs/CronEvery"
+      },
+      "at": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronHour"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "weekday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronWeekday"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "day": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "keepLocal": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "keepRemote": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "nextAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "errorAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Notice"
+        }
+      }
+    },
+    "required": [
+      "server",
+      "serverName",
+      "which",
+      "databases",
+      "enabled",
+      "schedule",
+      "every",
+      "keepLocal",
+      "keepRemote",
+      "notes"
+    ],
+    "$defs": {
+      "HostingBackupDatabaseWhich": {
+        "type": "string",
+        "enum": [
+          "all",
+          "chosen"
+        ]
+      },
+      "HostingBackupDatabaseTick": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63,
+            "x-ui": {
+              "key": true
+            }
+          },
+          "copy": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "database"
+        ]
+      },
+      "CronEvery": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "sixHours",
+          "twelveHours",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "CronHour": {
+        "type": "string",
+        "enum": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ]
+      },
+      "CronWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      }
+    }
+  }
+}

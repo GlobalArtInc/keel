@@ -22,13 +22,21 @@
           "minLength": 1,
           "maxLength": 63
         },
-        "minItems": 1,
-        "maxItems": 1000
+        "maxItems": 1000,
+        "default": []
+      },
+      "database": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 63,
+        "default": null
       }
     },
     "required": [
-      "server",
-      "databases"
+      "server"
     ],
     "$defs": {
       "Id": {
