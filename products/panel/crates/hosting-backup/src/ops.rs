@@ -135,11 +135,17 @@ pub(crate) fn pack_op() -> AgentOp {
 }
 
 pub(crate) fn unpack_op() -> AgentOp {
-    AgentOp::in_home::<SiteArchive, Contents>(UNPACK, home, unpack).policy(CLASS)
+    AgentOp::in_home::<SiteArchive, Contents>(UNPACK, home_and_maildirs, unpack).policy(CLASS)
 }
 
 fn home(args: &SiteArchive) -> AgentHome {
     AgentHome::new(HOMES, &args.home)
+}
+
+fn home_and_maildirs(args: &SiteArchive) -> AgentHome {
+    args.mailboxes.iter().fold(home(args), |home, mailbox| {
+        home.and(MAILDIRS, &mailbox.maildir)
+    })
 }
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
@@ -865,12 +871,16 @@ mod tests {
     }
 
     #[test]
-    fn both_operations_work_in_the_home_their_arguments_name() {
+    fn a_backup_names_its_home_and_a_restore_the_maildirs_it_writes_as_well() {
         let sent = serde_json::to_value(args()).unwrap();
         let mut unknown = sent.clone();
         unknown["path"] = json!("/etc");
-        for op in [pack_op(), unpack_op()] {
-            let named = AgentHome::new("homes", "keel-panel-alice");
+        let packed = AgentHome::new("homes", "keel-panel-alice");
+        let unpacked = packed
+            .clone()
+            .and("maildirs", "keel-panel-m1")
+            .and("maildirs", "keel-panel-m2");
+        for (op, named) in [(pack_op(), packed), (unpack_op(), unpacked)] {
             assert_eq!(op.access(&sent), Ok(AgentAccess::Home(named)));
             let refused = op.access(&unknown).unwrap_err();
             assert_eq!(refused.key(), ERROR_ARGS, "{}", op.name());

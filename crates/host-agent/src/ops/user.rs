@@ -325,7 +325,9 @@ impl<'t> Leaving<'t> {
     fn of(call: &Call<'_>, turns: &'t Turns, name: &str) -> Result<Option<Self>, Failure> {
         let mut expected = standing(call, name)?.map(|(_, home)| home);
         loop {
-            let turn = expected.clone().map(|home| turns.take(Object::Home(home)));
+            let turn = expected
+                .clone()
+                .map(|home| turns.take([Object::Directory(home)]));
             let agent = turns.agent();
             let Some((user, home)) = standing(call, name)? else {
                 return Ok(None);

@@ -427,20 +427,32 @@ names the home it works in:
 
 ```rust
 AgentOp::in_home::<SiteArchive, Contents>(
-    "hosting.backup.pack",
-    |args| AgentHome::new("homes", &args.home),
-    pack,
+    "hosting.backup.unpack",
+    |args| {
+        args.mailboxes.iter().fold(AgentHome::new("homes", &args.home), |home, mailbox| {
+            home.and("maildirs", &mailbox.maildir)
+        })
+    },
+    unpack,
 )
 .policy("backup")
 ```
 
-The first word of `AgentHome` is the key of the class section that holds the file root, `homes: www`
-here, and the second is the name of the home in that root. The agent resolves the two by the rules
-of the policy, waits until no other operation works in that home and runs the handler outside the
-lock of the agent. The handler must therefore open its home through the same key and rely on nothing
-the lock of the agent keeps still. A class the product does not have, arguments that do not parse
-and a home the policy refuses are answered at once, without a wait; a wait has no limit and no error
-of its own. `AgentOp::access` tells what an operation asks for, and one built with `new` answers
+The first word of `AgentHome::new` is the key of the class section that holds the file root,
+`homes: www` here, and the second is the name of the home in that root. `and` names a directory
+beside the home in the same two words, for an operation that also needs that directory to stay: a
+restore writes the mail of a site, so it names the home and every maildir, while a backup names the
+home alone and passes over a maildir that is gone. The agent resolves each pair by the rules of the
+policy, waits until it can have the turn on all of these directories at once and runs the handler
+outside the lock of the agent. The turn keeps out only the operations that take one (see "Policy:
+agent.yaml"); the client's own processes and `host.home.*` go on working in the home. The handler
+must therefore open the directories through the same keys, stand changes in them at any moment and
+rely on nothing the lock of the agent keeps still.
+
+A class the product does not have, arguments that do not parse and a directory the policy refuses
+are answered at once, without a wait. What the handler checks itself, such as the name of the
+archive, it checks when its turn has come. A wait has no limit and no error of its own.
+`AgentOp::access` tells what an operation asks for, and one built with `new` answers
 `AgentAccess::Host`, the lock of the agent.
 
 ## Policy: agent.yaml
@@ -507,21 +519,28 @@ it either, so what copies a site or a database waits for its turn on that object
 | a database of PostgreSQL | `host.postgres.dump` and `import` (see "PostgreSQL dumps") | not taken |
 | a database of MariaDB | `dump` and `import` of `mariadb.exec` | for the check of the name alone, not for the copy |
 | | `database.create` and `database.drop` | to the end |
-| a home | a product operation built with `in_home`, such as `hosting.backup.pack` and `unpack` | not taken |
-| | `host.user.delete` | to the end |
+| a directory | a product operation built with `in_home`: `hosting.backup.pack` on the home, `hosting.backup.unpack` on the home and the maildirs it restores | not taken |
+| | `host.user.delete` on the home of the account | to the end |
+| | `host.fs.remove` with `recursive` on what it removes, such as the maildir of a deleted mailbox | to the end |
 
-An operation takes the turn first and the lock of the agent second, never the other way round, so
-the two cannot wait for each other and a request that waits for a turn holds nobody back. The turn
-ends with the operation, on an error and a panic as well. The wait has no limit of its own outside
-PostgreSQL; the client stops waiting at its own limit, and the operation still runs when its turn
-comes. The policy and the arguments are checked before the wait.
+An operation takes the turn first and the lock of the agent second, never the other way round. One
+that needs several directories takes them in one step when all are free and holds none while it
+waits. So no two operations can wait for each other, and a request that waits for a turn holds
+nobody back. The turn ends with the operation, on an error and a panic as well. The wait has no
+limit of its own outside PostgreSQL; the client stops waiting at its own limit, and the operation
+still runs when its turn comes. The form of the arguments, the names and roots of what the turn is
+on and, for a product operation, its policy class are checked before the wait. What can change
+meanwhile is checked again after it, and what a handler of a product checks itself is checked only
+then.
 
 `host.user.delete` looks the account up, waits for its home and looks again under the lock of the
 agent. When the home in `passwd` is another one by then, it gives both back and waits for the new
 one. `host.user.modify` changes the shell and the lock of an account, never its home or its uid, so
-it takes no turn, and neither do `host.home.*` and `host.fs.*`: a copy walks the tree by descriptors
-and stands changes by the client at any moment, and an operation of the file manager is one more of
-those.
+it takes no turn, and neither do `host.home.*` and the rest of `host.fs.*`: a copy walks the tree by
+descriptors, and an operation of the file manager is one more change by the client, whose own
+processes work beside the copy anyway. A directory the client makes while a restore is about to make
+the same one is entered as it is; a link or a file that appears there at that moment fails the
+restore.
 
 The price is that an operation on the whole host no longer waits for a copy. A restart of MariaDB or
 an installation of software during a restore breaks the import. PostgreSQL loses nothing by that,
@@ -822,14 +841,15 @@ client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`) or `'KA00
 anything changes, even under `--force`, and
 the answer carries the reason without the script the client echoes on a failure. A statement over
 every address of a login reads the addresses first, and its block checks that the journal still
-holds exactly those before it acts. `dump` and `import` check in one run and start `mariadb-dump`
-or the client in the next, outside the lock of the agent. Every other statement runs under that lock
-to its end, and `database.create`, `database.drop`, `dump` and `import` of one database wait for each
-other besides, so between the check and the copy, and while the copy runs, nothing can change the
-answer: only the first two write the row of a database, in a journal only the agent writes. Inside a
-block an object is made before its row and dropped before its row is deleted, so a stop of the server
-in between leaves at worst an object without a row or a row without an object, never a row for something the
-agent did not make. `database.drop` first revokes what the logins of the product's journal hold on
+holds exactly those before it acts. `dump` writes into the root `dumps` alone and `import` reads
+from it alone. Both check in one run and start `mariadb-dump` or the client in the next, outside the
+lock of the agent. Every other statement runs under that lock to its end, and `database.create`,
+`database.drop`, `dump` and `import` of one database wait for each other besides, so between the
+check and the copy, and while the copy runs, nothing can change the answer: only the first two write
+the row of a database, in a journal only the agent writes. Inside a block an object is made before
+its row and dropped before its row is deleted, so a stop of the server in between leaves at worst an
+object without a row or a row without an object, never a row for something the agent did not make.
+`database.drop` first revokes what the logins of the product's journal hold on
 the database, then drops it; grants other accounts hold on it stay, and a later create of that name is
 refused until the administrator removes them. Every script that reads or writes the journal sets
 `NO_AUTO_CREATE_USER`, so none of its `GRANT` statements makes an account; the fixed session mode of
@@ -1229,7 +1249,8 @@ reloading again after a failed reload. The check runs after the swap because a c
 the M2 spike showed; a broken file is in place only for the duration of the check and the service
 is reloaded only after the check passes, so a running service never reads it. All of it runs under
 the lock of the agent, so a swap, its check and its rollback are never interleaved with another
-request that changes a file of the host. An
+operation that takes that lock. The copies that run outside it write only into the roots of the
+dumps and the archives, into homes and into maildirs, where no drop-in of a service lies. An
 apply whose rendered file equals what is there changes nothing and answers `changed: false`. The
 response reports whether the file changed (`changed`).
 

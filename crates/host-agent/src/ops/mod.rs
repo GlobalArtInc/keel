@@ -250,6 +250,9 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         };
         return user::delete(&call, &context.turns, who, parse(args)?);
     }
+    if request.op == OP_FS_REMOVE {
+        return fs::remove(&call, &context.turns, parse(args)?);
+    }
     if request.op == OP_MARIADB_EXEC {
         return mariadb::exec(&call, &context.turns, parse(args)?);
     }
@@ -273,7 +276,6 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_GROUP_LIST => group::list(&call, parse::<Empty>(args).map(drop)?),
         OP_FS_WRITE => fs::write(&call, parse(args)?),
         OP_FS_READ => fs::read(&call, parse(args)?),
-        OP_FS_REMOVE => fs::remove(&call, parse(args)?),
         OP_FS_MKDIR => fs::mkdir(&call, parse(args)?),
         OP_FS_LIST => fs::list(&call, parse(args)?),
         OP_HOME_LIST => home::list(&call, parse(args)?),

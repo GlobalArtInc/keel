@@ -7,7 +7,7 @@ use std::time::Instant;
 pub(super) enum Object {
     PostgresDatabase(String),
     MariadbDatabase(String),
-    Home(PathBuf),
+    Directory(PathBuf),
 }
 
 #[derive(Default)]
@@ -20,7 +20,7 @@ pub(super) struct Turns {
 #[must_use]
 pub(super) struct Turn<'t> {
     turns: &'t Turns,
-    object: Object,
+    objects: BTreeSet<Object>,
 }
 
 impl Turns {
@@ -28,15 +28,16 @@ impl Turns {
         self.agent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn take(&self, object: Object) -> Turn<'_> {
+    pub(super) fn take(&self, objects: impl IntoIterator<Item = Object>) -> Turn<'_> {
+        let objects = objects.into_iter().collect::<BTreeSet<_>>();
         let mut taken = self
             .freed
-            .wait_while(self.taken(), |taken| taken.contains(&object))
+            .wait_while(self.taken(), |taken| !taken.is_disjoint(&objects))
             .unwrap_or_else(PoisonError::into_inner);
-        taken.insert(object.clone());
+        taken.extend(objects.iter().cloned());
         Turn {
             turns: self,
-            object,
+            objects,
         }
     }
 
@@ -51,7 +52,7 @@ impl Turns {
             .unwrap_or_else(PoisonError::into_inner);
         taken.insert(object.clone()).then(|| Turn {
             turns: self,
-            object,
+            objects: BTreeSet::from([object]),
         })
     }
 
@@ -62,13 +63,16 @@ impl Turns {
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        self.turns.taken().remove(&self.object);
+        self.turns
+            .taken()
+            .retain(|object| !self.objects.contains(object));
         self.turns.freed.notify_all();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
     use std::time::Duration;
 
     use super::*;
@@ -84,13 +88,32 @@ mod tests {
     #[test]
     fn a_turn_holds_back_its_own_object_and_no_other() {
         let turns = Turns::default();
-        let shop = turns.take(postgres("shop"));
+        let shop = turns.take([postgres("shop")]);
         assert!(turns.take_by(postgres("shop"), soon()).is_none());
         assert!(turns.take_by(postgres("shop"), soon()).is_none());
         assert!(turns.take_by(postgres("blog"), soon()).is_some());
         let mariadb = Object::MariadbDatabase("shop".to_owned());
         assert!(turns.take_by(mariadb, soon()).is_some());
         drop(shop);
+        assert!(turns.take_by(postgres("shop"), soon()).is_some());
+    }
+
+    #[test]
+    fn a_turn_on_several_objects_holds_none_of_them_until_all_are_free() {
+        let turns = Turns::default();
+        let shop = turns.take([postgres("shop")]);
+        thread::scope(|scope| {
+            let both = scope.spawn(|| turns.take([postgres("blog"), postgres("shop")]));
+            assert!(turns.take_by(postgres("blog"), soon()).is_some());
+            thread::sleep(Duration::from_millis(50));
+            assert!(turns.take_by(postgres("blog"), soon()).is_some());
+            drop(shop);
+            let both = both.join().unwrap();
+            assert!(turns.take_by(postgres("blog"), soon()).is_none());
+            assert!(turns.take_by(postgres("shop"), soon()).is_none());
+            drop(both);
+        });
+        assert!(turns.take_by(postgres("blog"), soon()).is_some());
         assert!(turns.take_by(postgres("shop"), soon()).is_some());
     }
 }

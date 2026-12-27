@@ -1,3 +1,4 @@
+use std::iter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,7 +15,11 @@ type Accessor = dyn Fn(&Value) -> Result<Access, Failure> + Send + Sync;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Access {
     Host,
-    Home { root: String, name: String },
+    Home {
+        root: String,
+        name: String,
+        beside: Vec<(String, String)>,
+    },
 }
 
 pub struct Operation {
@@ -54,7 +59,7 @@ impl Operation {
         &self.class
     }
 
-    fn access_of(&self, args: &Value) -> Result<Access, Failure> {
+    pub fn access_of(&self, args: &Value) -> Result<Access, Failure> {
         catch_unwind(AssertUnwindSafe(|| (self.access)(args))).unwrap_or_else(|_| {
             Err(Failure::new(
                 ERROR_IO,
@@ -121,7 +126,7 @@ impl OperationCall<'_> {
         })
     }
 
-    fn home(&self, class: &str, root: &str, name: &str) -> Result<PathBuf, Failure> {
+    fn directory(&self, class: &str, root: &str, name: &str) -> Result<PathBuf, Failure> {
         let root = self
             .policy
             .get(root)
@@ -156,9 +161,12 @@ pub(super) fn run(
             let _agent = turns.agent();
             (operation.handler)(&call, args)
         }
-        Access::Home { root, name } => {
-            let home = call.home(&operation.class, &root, &name)?;
-            let _turn = turns.take(Object::Home(home));
+        Access::Home { root, name, beside } => {
+            let directories = iter::once((root, name))
+                .chain(beside)
+                .map(|(root, name)| call.directory(&operation.class, &root, &name))
+                .collect::<Result<Vec<_>, _>>()?;
+            let _turn = turns.take(directories.into_iter().map(Object::Directory));
             (operation.handler)(&call, args)
         }
     }

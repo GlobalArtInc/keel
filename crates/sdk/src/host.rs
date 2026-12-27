@@ -58,6 +58,7 @@ impl AgentOpError {
 pub struct AgentHome {
     root: String,
     name: String,
+    beside: Vec<(String, String)>,
 }
 
 impl AgentHome {
@@ -65,7 +66,13 @@ impl AgentHome {
         Self {
             root: root.to_owned(),
             name: name.to_owned(),
+            beside: Vec::new(),
         }
+    }
+
+    pub fn and(mut self, root: &str, name: &str) -> Self {
+        self.beside.push((root.to_owned(), name.to_owned()));
+        self
     }
 
     pub fn root(&self) -> &str {
@@ -74,6 +81,10 @@ impl AgentHome {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn beside(&self) -> &[(String, String)] {
+        &self.beside
     }
 }
 
@@ -533,10 +544,13 @@ mod tests {
         let host = AgentOp::new::<Args, Answer>("vm.libvirt.create", answer);
         assert_eq!(host.access(&json!({ "name": "a" })), Ok(AgentAccess::Host));
 
-        let home = |args: &Args| AgentHome::new("homes", &args.name);
+        let home = |args: &Args| AgentHome::new("homes", &args.name).and("mail", "m1");
         let op = AgentOp::in_home::<Args, Answer>("vm.libvirt.copy", home, answer);
-        let named = op.access(&json!({ "name": "a" })).unwrap();
-        assert_eq!(named, AgentAccess::Home(AgentHome::new("homes", "a")));
+        let AgentAccess::Home(named) = op.access(&json!({ "name": "a" })).unwrap() else {
+            panic!("the operation names no home");
+        };
+        assert_eq!((named.root(), named.name()), ("homes", "a"));
+        assert_eq!(named.beside(), [("mail".to_owned(), "m1".to_owned())]);
         let refused = op
             .access(&json!({ "name": "a", "path": "/etc" }))
             .unwrap_err();

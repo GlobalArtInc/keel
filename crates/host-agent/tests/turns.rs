@@ -15,14 +15,14 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const WORK: &str = "probe.work";
 const CLASS: &str = "probe";
 const DELETE: &str = "host.user.delete";
-const MARIADB: &str = "mariadb.exec";
 const ALICE: &str = "keel-demo-alice";
 const BOB: &str = "keel-demo-bob";
 const GETENT: &str = "[ \"$1\" = passwd ] || exit 2\nfound=$(grep \"^$3:\" ROOT/passwd) || exit 2\necho \"getent $3\" >> ROOT/calls\necho \"$found\"\n";
 const USERMOD: &str = "for last; do :; done\necho \"usermod $last\" >> ROOT/calls\n";
 const USERDEL: &str = "for last; do :; done\necho \"userdel $last\" >> ROOT/calls\ngrep -v \"^$last:\" ROOT/passwd > ROOT/passwd.new\nmv ROOT/passwd.new ROOT/passwd\n";
-const CLIENT: &str = "cat >> ROOT/calls\nprintf 'k\\nkeel-end\\n'\n";
-const DUMP: &str = "for last; do :; done\n: > ROOT/dumping\nwhile [ ! -e ROOT/finish ]; do sleep 0.05; done\necho \"dumped $last\" >> ROOT/calls\necho '-- a dump'\n";
+const HOLD: &str = ": > ROOT/$copy-runs\nwhile [ ! -e ROOT/$copy-ends ]; do sleep 0.05; done\necho \"$copy $last\" >> ROOT/calls\n";
+const CLIENT: &str = "for last; do :; done\ncase $last in\nkd_*) copy=import ;;\n*) cat >> ROOT/calls; printf 'k\\nkeel-end\\n'; exit 0 ;;\nesac\nHOLD";
+const DUMP: &str = "for last; do :; done\ncopy=dump\nHOLDecho '-- a dump'\n";
 
 #[derive(Default)]
 struct Events {
@@ -74,9 +74,14 @@ fn work(events: &Arc<Events>) -> Operation {
         let name = args["home"]
             .as_str()
             .ok_or_else(|| Failure::new("host.error.args", "no home is named"))?;
+        let maildir = args["maildir"].as_str();
         Ok(Access::Home {
             root: "homes".to_owned(),
             name: name.to_owned(),
+            beside: maildir
+                .map(|name| ("maildirs".to_owned(), name.to_owned()))
+                .into_iter()
+                .collect(),
         })
     })
 }
@@ -115,7 +120,7 @@ impl Site {
     fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        for sub in ["www", "dumps", "bin", "spool"] {
+        for sub in ["www", "maildirs", "dumps", "bin", "spool"] {
             fs::create_dir(root.join(sub)).unwrap();
         }
         symlink(root.join("www"), root.join("homes")).unwrap();
@@ -132,7 +137,7 @@ impl Site {
             tool(root, name, body);
         }
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000009 }}\n  file_roots: {{ www: {root}/www, dumps: {root}/dumps }}\n  exec_allow: [{{ mariadb: [{root}/bin/mariadb] }}, {{ mariadb-dump: [{root}/bin/mariadb-dump] }}]\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ probe: {{ homes: www }} }} }}\n    dns: {{ drop_in_prefix: keel-dns- }}\n  tools: {{ getent: {root}/bin/getent, usermod: {root}/bin/usermod, userdel: {root}/bin/userdel, cron_spool: {root}/spool }}\n",
+            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000009 }}\n  file_roots: {{ www: {root}/www, maildirs: {root}/maildirs, dumps: {root}/dumps }}\n  exec_allow: [{{ mariadb: [{root}/bin/mariadb] }}, {{ mariadb-dump: [{root}/bin/mariadb-dump] }}]\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ probe: {{ homes: www, maildirs: maildirs }} }} }}\n    dns: {{ drop_in_prefix: keel-dns- }}\n  tools: {{ getent: {root}/bin/getent, usermod: {root}/bin/usermod, userdel: {root}/bin/userdel, cron_spool: {root}/spool }}\n",
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).unwrap();
@@ -238,7 +243,9 @@ impl Drop for Site {
 
 fn tool(root: &Path, name: &str, body: &str) {
     let source = root.join(name);
-    let body = body.replace("ROOT", &root.display().to_string());
+    let body = body
+        .replace("HOLD", HOLD)
+        .replace("ROOT", &root.display().to_string());
     fs::write(&source, format!("#!/bin/sh\n{body}")).unwrap();
     let installed = Command::new("install")
         .args(["-m", "755"])
@@ -319,8 +326,12 @@ fn a_request_the_policy_or_its_arguments_refuse_does_not_wait_for_the_home() {
     assert_eq!(ungranted.refused(), "host.error.policy");
     let unnamed = site.demo(WORK, json!({ "mark": "refused" }));
     assert_eq!(unnamed.refused(), "host.error.args");
-    let outside = site.demo(WORK, json!({ "home": "kd_alice", "mark": "refused" }));
-    assert_eq!(outside.refused(), "host.error.policy");
+    for outside in [
+        json!({ "home": "kd_alice", "mark": "refused" }),
+        json!({ "home": ALICE, "maildir": "m1", "mark": "refused" }),
+    ] {
+        assert_eq!(site.demo(WORK, outside).refused(), "host.error.policy");
+    }
     assert_eq!(site.events.at("enter refused"), None);
     site.open("work");
     working.done();
@@ -340,29 +351,67 @@ fn a_home_is_free_again_after_an_error_and_after_a_panic() {
 }
 
 #[test]
-fn a_dump_of_mariadb_holds_back_the_removal_of_its_own_database_alone() {
+fn a_mailbox_is_removed_after_the_work_that_named_it_and_no_other_removal_waits() {
     let site = Site::start();
-    let dump = site.demo(
-        MARIADB,
-        json!({ "statement": "dump", "database": "kd_shop", "dest": { "root": "dumps", "name": "keel-demo-1.sql" } }),
-    );
-    site.eventually("the dump runs", || site.dir.path().join("dumping").exists());
-    let listed = site.demo(MARIADB, json!({ "statement": "database.list" }));
-    assert_eq!(listed.done(), json!({ "databases": [], "unassigned": [] }));
+    let maildirs = site.dir.path().join("maildirs");
+    for mailbox in ["keel-demo-m1", "keel-demo-m2"] {
+        fs::create_dir_all(maildirs.join(mailbox).join("cur")).unwrap();
+    }
+    let args = json!({ "home": ALICE, "maildir": "keel-demo-m1", "mark": "work", "end": "open" });
+    let working = site.demo(WORK, args);
+    site.events.until("enter work");
 
-    let remove = |database: &str| {
-        let args = json!({ "statement": "database.drop", "database": database });
-        site.demo(MARIADB, args)
+    let remove = |mailbox: &str| {
+        let dest = json!({ "root": "maildirs", "name": mailbox });
+        site.demo("host.fs.remove", json!({ "dest": dest, "recursive": true }))
     };
-    let shop = remove("kd_shop");
-    remove("kd_blog").done();
-    assert_eq!(site.called("DROP DATABASE IF EXISTS `kd_blog`;"), 1);
-    assert_eq!(site.called("DROP DATABASE IF EXISTS `kd_shop`;"), 0);
+    let named = remove("keel-demo-m1");
+    let other = remove("keel-demo-m2");
+    assert_eq!(other.done(), json!({ "removed": true }));
+    assert!(maildirs.join("keel-demo-m1/cur").exists());
 
-    fs::write(site.dir.path().join("finish"), "").unwrap();
-    assert_eq!(dump.done()["bytes"], 10);
-    shop.done();
-    let calls = site.calls();
-    let at = |call: &str| calls.iter().position(|line| line == call).unwrap();
-    assert!(at("dumped kd_shop") < at("DROP DATABASE IF EXISTS `kd_shop`;"));
+    site.open("work");
+    working.done();
+    assert_eq!(named.done(), json!({ "removed": true }));
+    assert!(!maildirs.join("keel-demo-m1").exists());
+}
+
+#[test]
+fn a_copy_of_mariadb_holds_back_the_creation_and_the_removal_of_its_own_database_alone() {
+    let site = Site::start();
+    let root = site.dir.path();
+    let mariadb = |args: Value| site.demo("mariadb.exec", args);
+    let place = json!({ "root": "dumps", "name": "keel-demo-1.sql" });
+    for (copy, side) in [("dump", "dest"), ("import", "source")] {
+        let args = json!({ "statement": copy, "database": "kd_shop", side: place });
+        let copying = mariadb(args);
+        site.eventually(copy, || root.join(format!("{copy}-runs")).exists());
+        let listed = mariadb(json!({ "statement": "database.list" })).done();
+        assert_eq!(listed, json!({ "databases": [], "unassigned": [] }));
+        let elsewhere = json!({ "root": "www", "name": "keel-demo-1.sql" });
+        let refused = json!({ "statement": copy, "database": "kd_shop", side: elsewhere });
+        assert_eq!(mariadb(refused).refused(), "host.error.policy", "{copy}");
+
+        let changed = ["database.create", "database.drop"]
+            .map(|statement| mariadb(json!({ "statement": statement, "database": "kd_shop" })));
+        mariadb(json!({ "statement": "database.drop", "database": "kd_blog" })).done();
+        let changes = || {
+            let calls = site.calls();
+            let own = calls.iter().position(|line| line.contains("`kd_shop`"));
+            (
+                own,
+                calls.iter().position(|line| line.ends_with(" kd_shop")),
+            )
+        };
+        assert_eq!(changes(), (None, None), "{copy}");
+
+        fs::write(root.join(format!("{copy}-ends")), "").unwrap();
+        copying.done();
+        for change in changed {
+            change.done();
+        }
+        let (changed, copied) = changes();
+        assert!(copied.is_some() && copied < changed, "{:?}", site.calls());
+        fs::remove_file(root.join("calls")).unwrap();
+    }
 }

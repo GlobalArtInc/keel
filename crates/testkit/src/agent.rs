@@ -129,6 +129,7 @@ fn operation(op: AgentOp) -> Operation {
             AgentAccess::Home(home) => Access::Home {
                 root: home.root().to_owned(),
                 name: home.name().to_owned(),
+                beside: home.beside().to_vec(),
             },
         })
     })

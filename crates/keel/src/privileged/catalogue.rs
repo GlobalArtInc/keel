@@ -77,6 +77,7 @@ fn operation(op: AgentOp) -> Operation {
             AgentAccess::Home(home) => Access::Home {
                 root: home.root().to_owned(),
                 name: home.name().to_owned(),
+                beside: home.beside().to_vec(),
             },
         })
     })
@@ -88,4 +89,31 @@ fn failed(error: AgentOpError) -> Failure {
 
 fn template(template: &ConfigTemplate) -> Template {
     Template::new(template.id(), template.text(), template.check())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use keel_sdk::AgentHome;
+    use keel_sdk::serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_operation_in_a_home_names_its_directories_to_the_agent() {
+        let home = |args: &BTreeMap<String, String>| {
+            AgentHome::new("homes", &args["home"]).and("maildirs", &args["maildir"])
+        };
+        let op = AgentOp::in_home::<BTreeMap<String, String>, ()>("note.copy", home, |_, _| Ok(()));
+        let named = operation(op).access_of(&json!({ "home": "a", "maildir": "m1" }));
+        assert_eq!(
+            named,
+            Ok(Access::Home {
+                root: "homes".to_owned(),
+                name: "a".to_owned(),
+                beside: vec![("maildirs".to_owned(), "m1".to_owned())],
+            })
+        );
+    }
 }

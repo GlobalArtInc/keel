@@ -119,6 +119,7 @@ impl Statement {
             }
             Self::Dump { database, dest } => {
                 let database = scope.name(database)?;
+                dumps_root(dest)?;
                 entry(scope.call, DUMP)?;
                 scope.call.resolve(dest)?;
                 database
@@ -165,7 +166,7 @@ enum Mode<'a> {
 
 pub(super) fn exec(call: &Call<'_>, turns: &Turns, statement: Statement) -> Result<Value, Failure> {
     let scope = Scope::of(call)?;
-    let _turn = statement.object(&scope)?.map(|object| turns.take(object));
+    let _turn = statement.object(&scope)?.map(|object| turns.take([object]));
     let agent = turns.agent();
     match statement {
         Statement::DatabaseCreate { database } => scope.create_database(&database),
@@ -692,13 +693,13 @@ fn unhex(value: &str) -> Result<String, Failure> {
     String::from_utf8(bytes).map_err(|_| unreadable())
 }
 
-fn dumps_root(source: &Dest) -> Result<(), Failure> {
-    if source.root == DUMPS_ROOT {
+fn dumps_root(dump: &Dest) -> Result<(), Failure> {
+    if dump.root == DUMPS_ROOT {
         Ok(())
     } else {
         Err(Failure::policy(format!(
-            "an import reads a dump of the root {DUMPS_ROOT}, not of {}",
-            source.root
+            "a dump of a database lies in the root {DUMPS_ROOT}, not in {}",
+            dump.root
         )))
     }
 }
