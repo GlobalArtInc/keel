@@ -3,6 +3,8 @@ mod asker;
 mod change;
 mod choices;
 mod entity;
+mod follow;
+mod held;
 mod keeper;
 mod list;
 mod port;
@@ -17,6 +19,8 @@ use keeper::Keeper;
 pub(crate) const READ: &str = "containers.publication.read";
 pub(crate) const MANAGE: &str = "containers.publication.manage";
 const ACCOUNT_DELETE: &str = "keel.account.delete";
+const POLLED: &str = "containers.container.polled";
+const OPERATION_CLOSE: &str = "containers.container.operation.close";
 
 static MIGRATIONS: migrator::Migrations = migrator::embed!("$CARGO_MANIFEST_DIR/migrations")
     .table("keel_migration_containers_publication");
@@ -25,7 +29,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "containers_publication",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["containers", "containers_server"],
+    requires: &["containers", "containers_server", "cron"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -33,6 +37,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let keeper = Arc::new(Keeper::default());
     let opening = Arc::clone(&keeper);
+    let job = follow::job(Arc::clone(&keeper));
     r.require::<dyn api::Websites>()
         .require::<dyn Caller>()
         .require::<dyn PermissionCatalogue>()
@@ -50,9 +55,14 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(choices::containers())
         .function(choices::ports())
         .function(choices::users())
+        .function(follow::follow())
+        .function(follow::behind())
         .permission(READ, &[])
         .permission(MANAGE, &[])
         .within(ACCOUNT_DELETE, keeper::forget_account)
+        .within(POLLED, follow::after_poll)
+        .within(OPERATION_CLOSE, follow::after_operation)
+        .contribute(job)
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     Ok(())

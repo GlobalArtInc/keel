@@ -20,6 +20,7 @@ const NOTE_CHANGED: &str = "containers.publication.note.changed";
 const NOTE_NAME_TAKEN: &str = "containers.publication.note.name_taken";
 const NOTE_PORT_GONE: &str = "containers.publication.note.port_gone";
 const NOTE_PORT_MOVED: &str = "containers.publication.note.port_moved";
+const NOTE_PORT_APART: &str = "containers.publication.note.port_apart";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -45,6 +46,7 @@ struct Listed {
 }
 
 struct Rights {
+    follows: BTreeSet<u16>,
     open: BTreeSet<u16>,
     can_edit: bool,
     can_unpublish: bool,
@@ -92,10 +94,12 @@ impl ListSource for Publications {
         let can_edit = !open.is_empty()
             && asker.may_call(EDIT, MANAGE)
             && websites.may(&asker, Deed::Retarget);
+        let follows = open.clone();
         if !asker.may_call(CREATE, MANAGE) {
             open.clear();
         }
         let rights = Rights {
+            follows,
             open,
             can_edit,
             can_unpublish: asker.may_call(DELETE, MANAGE) && websites.may(&asker, Deed::Unpublish),
@@ -130,7 +134,8 @@ fn listed(
         listed.push(match published.remove(port) {
             Some(row) => {
                 let look = looks.remove(&row.site_id);
-                let waits = waits(found, &row, Some(target.as_deref()), say);
+                let follows = rights.follows.contains(port);
+                let waits = waits(found, &row, Some(target.as_deref()), follows, say);
                 shown(found, row, look, waits, rights, say)
             }
             None => Listed {
@@ -141,7 +146,7 @@ fn listed(
     }
     for row in published.into_values() {
         let look = looks.remove(&row.site_id);
-        let waits = waits(found, &row, None, say);
+        let waits = waits(found, &row, None, false, say);
         listed.push(shown(found, row, look, waits, rights, say));
     }
     listed
@@ -170,24 +175,27 @@ fn waits(
     found: &Subject,
     row: &publication::Model,
     target: Option<Option<&str>>,
+    follows: bool,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Option<String> {
     let port = port::shown(port::number(row.port));
+    let on_server = row.target.rsplit(':').next();
     if !found.stands_alone {
         let key = if found.is_changed {
             NOTE_CHANGED
         } else {
             NOTE_NAME_TAKEN
         };
-        let on_server = row.target.rsplit(':').next();
         return Some(say(key, json!({ "name": found.name, "port": on_server })));
     }
     match target {
         None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),
-        Some(target) if target != Some(row.target.as_str()) => {
-            Some(say(NOTE_PORT_MOVED, json!({ "port": port })))
+        Some(target) if target == Some(row.target.as_str()) => None,
+        Some(_) if follows => Some(say(NOTE_PORT_MOVED, json!({ "port": port }))),
+        Some(_) => {
+            let params = json!({ "port": port, "former": on_server });
+            Some(say(NOTE_PORT_APART, params))
         }
-        Some(_) => None,
     }
 }
 

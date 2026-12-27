@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 
 use keel::prelude::*;
+use keel::types::ErrorCode;
 use keel_containers_core::api::{HostPort, Subject};
 
 use crate::api::{Asking, Deed, Websites};
@@ -37,8 +38,17 @@ pub(crate) fn tcp(subject: &Subject) -> BTreeMap<u16, Option<String>> {
 }
 
 fn target_of(port: &HostPort) -> Option<String> {
-    (port.address == Ipv4Addr::LOCALHOST.to_string())
-        .then(|| format!("http://{}:{}", port.address, port.server_port))
+    (port.address == Ipv4Addr::LOCALHOST.to_string()).then(|| target(port.server_port))
+}
+
+pub(crate) fn target(server_port: u16) -> String {
+    format!("http://{}:{server_port}", Ipv4Addr::LOCALHOST)
+}
+
+pub(crate) fn on_server(target: &str) -> Result<u16> {
+    let port = target.rsplit(':').next().unwrap_or_default();
+    port.parse::<u16>()
+        .map_err(|error| KeelError::new(ErrorCode::Internal).source(error))
 }
 
 pub(crate) async fn open(
@@ -89,6 +99,7 @@ mod tests {
             is_changed: false,
             stands_alone: true,
             is_leaving: false,
+            is_busy: false,
             ports: vec![
                 at("", 8080, "80/tcp"),
                 at("127.0.0.1", 8081, "80/tcp"),
@@ -105,6 +116,12 @@ mod tests {
                 (9001, None),
             ])
         );
+    }
+
+    #[test]
+    fn the_port_of_the_server_is_read_back_from_the_target() {
+        assert_eq!(on_server(&target(8081)).ok(), Some(8081));
+        assert!(on_server("http://127.0.0.1").is_err());
     }
 
     #[test]

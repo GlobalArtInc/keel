@@ -2454,6 +2454,7 @@ dependencies = [
  "keel",
  "keel-containers-core",
  "keel-containers-servers",
+ "keel-system",
 ]
 
 [[package]]

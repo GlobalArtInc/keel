@@ -38,6 +38,12 @@ pub(crate) fn container_in(row: &operation::Model) -> Option<&str> {
     row.object.as_deref()?.strip_prefix(CONTAINER)
 }
 
+pub(crate) fn is_about(one: &operation::Model, row: &container::Model) -> bool {
+    let own = of_container(row);
+    one.server_id == row.server_id
+        && objects_of(one).any(|object| own.iter().any(|mine| mine == object))
+}
+
 pub(crate) fn of_new(name: &str) -> String {
     format!("new-container:{name}")
 }

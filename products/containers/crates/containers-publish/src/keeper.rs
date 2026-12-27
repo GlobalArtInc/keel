@@ -11,12 +11,15 @@ use keel_containers_core::api::Publications;
 
 use crate::api::{Asking, Forgetting, Websites};
 use crate::entity::{LEAVING, publication};
+use crate::{held, port};
 
 const NOT_STARTED: &str = "containers.publication.error.not_started";
 const PUBLISHED: &str = "containers.publication.error.unpublish_first";
 const PUBLISHED_OFF: &str = "containers.publication.error.unpublish_first_off";
 const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
 const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
+const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken";
+const SERVER_PORT_RESTS: &str = "containers.publication.error.server_port_rests";
 const REST: TimeDelta = TimeDelta::seconds(60);
 
 struct Attached {
@@ -40,6 +43,42 @@ impl Keeper {
             })
             .map_err(|_| KeelError::internal(NOT_STARTED))
     }
+
+    fn attached(&self) -> Result<&Attached> {
+        self.0
+            .get()
+            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
+    }
+
+    pub(crate) async fn forget_ports(&self) -> Result<()> {
+        let attached = self.attached()?;
+        held::forget_ports(&attached.db, attached.clock.now()).await
+    }
+}
+
+impl Attached {
+    async fn confirm(&self, unconfirmed: &[&publication::Model]) -> Result<()> {
+        if unconfirmed.is_empty() {
+            return Ok(());
+        }
+        let sites: Vec<String> = unconfirmed.iter().map(|row| row.site_id.clone()).collect();
+        let missing = self.websites.missing(self.caller.as_ref(), &sites).await?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let of_missing = Condition::all()
+            .add(publication::Column::SiteId.is_in(missing))
+            .add(publication::Column::State.eq(LEAVING));
+        gone(&self.db, of_missing, self.clock.now()).await
+    }
+}
+
+fn unconfirmed(rows: &[publication::Model]) -> Vec<&publication::Model> {
+    rows.iter().filter(|row| row.gone_at.is_none()).collect()
+}
+
+pub(crate) fn is_resting(row: &publication::Model, now: DateTime<Utc>) -> bool {
+    row.gone_at.is_none_or(|gone| now - gone < REST)
 }
 
 #[async_trait]
@@ -54,15 +93,8 @@ impl Publications for Keeper {
         if rows.is_empty() {
             return Ok(());
         }
-        let Attached {
-            websites,
-            caller,
-            clock,
-            db,
-        } = self
-            .0
-            .get()
-            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))?;
+        let attached = self.attached()?;
+        let is_here = attached.websites.is_here();
         let refused = |key: &str, holding: &[&publication::Model]| {
             let domains: Vec<&str> = holding.iter().map(|row| row.domain.as_str()).collect();
             Err(KeelError::conflict(key)
@@ -71,33 +103,17 @@ impl Publications for Keeper {
         };
         let live: Vec<&publication::Model> = rows.iter().filter(|row| !row.is_leaving()).collect();
         if !live.is_empty() {
-            let key = if websites.is_here() {
-                PUBLISHED
-            } else {
-                PUBLISHED_OFF
-            };
+            let key = if is_here { PUBLISHED } else { PUBLISHED_OFF };
             return refused(key, &live);
         }
-        let unconfirmed: Vec<&publication::Model> =
-            rows.iter().filter(|row| row.gone_at.is_none()).collect();
-        if !unconfirmed.is_empty() {
-            if !websites.is_here() {
-                return refused(STILL_LEAVING_OFF, &unconfirmed);
-            }
-            let sites: Vec<String> = unconfirmed.iter().map(|row| row.site_id.clone()).collect();
-            let missing = websites.missing(caller.as_ref(), &sites).await?;
-            if !missing.is_empty() {
-                let of_missing = Condition::all()
-                    .add(publication::Column::SiteId.is_in(missing))
-                    .add(publication::Column::State.eq(LEAVING));
-                gone(db, of_missing, clock.now()).await?;
-            }
+        let unconfirmed = unconfirmed(&rows);
+        if !unconfirmed.is_empty() && !is_here {
+            return refused(STILL_LEAVING_OFF, &unconfirmed);
         }
-        let now = clock.now();
-        let resting: Vec<&publication::Model> = rows
-            .iter()
-            .filter(|row| row.gone_at.is_none_or(|gone| now - gone < REST))
-            .collect();
+        attached.confirm(&unconfirmed).await?;
+        let now = attached.clock.now();
+        let resting: Vec<&publication::Model> =
+            rows.iter().filter(|row| is_resting(row, now)).collect();
         if !resting.is_empty() {
             return refused(STILL_LEAVING, &resting);
         }
@@ -106,6 +122,45 @@ impl Publications for Keeper {
             .exec(tx)
             .await?;
         Ok(())
+    }
+
+    async fn may_take(
+        &self,
+        tx: &Db,
+        server: &str,
+        container: &str,
+        port: u16,
+        field: &str,
+    ) -> Result<()> {
+        let refused = |key: &str, domain: &str| {
+            Err(KeelError::conflict(key)
+                .field(field)
+                .param("port", port.to_string())
+                .param("domain", domain))
+        };
+        let of_another = Condition::any()
+            .add(publication::Column::Container.is_null())
+            .add(publication::Column::Container.ne(container));
+        let rows = publication::Entity::find()
+            .filter(publication::Column::ServerId.eq(server))
+            .filter(publication::Column::Target.eq(port::target(port)))
+            .filter(of_another)
+            .order_by_asc(publication::Column::Domain)
+            .all(tx)
+            .await?;
+        if let Some(row) = rows.iter().find(|row| !row.is_leaving()) {
+            return refused(SERVER_PORT_TAKEN, &row.domain);
+        }
+        let attached = self.attached()?;
+        attached.confirm(&unconfirmed(&rows)).await?;
+        let now = attached.clock.now();
+        if let Some(row) = rows.iter().find(|row| is_resting(row, now)) {
+            return refused(SERVER_PORT_RESTS, &row.domain);
+        }
+        match held::domain_on(tx, server, container, port, now).await? {
+            Some(domain) => refused(SERVER_PORT_RESTS, &domain),
+            None => Ok(()),
+        }
     }
 }
 

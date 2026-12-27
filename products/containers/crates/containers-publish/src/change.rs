@@ -8,7 +8,8 @@ use keel_containers_servers::api::Servers;
 use crate::api::{Asking, DELETED, Forgetting, HOSTING_OFF, Wanted, Website, Websites, Withdrawn};
 use crate::asker::Asker;
 use crate::entity::{ACTIVE, origin, publication};
-use crate::keeper::{Rows, confirmed_gone};
+use crate::held::keep_port;
+use crate::keeper::{Rows, confirmed_gone, is_resting};
 use crate::{MANAGE, READ, choices, port};
 
 pub(crate) const CREATE: &str = "containers.publication.create";
@@ -17,7 +18,7 @@ pub(crate) const DELETE: &str = "containers.publication.delete";
 const DEFAULTS: &str = "containers.publication.defaults";
 const GET: &str = "containers.publication.get";
 
-const NOT_FOUND: &str = "keel.error.not_found";
+pub(crate) const NOT_FOUND: &str = "keel.error.not_found";
 const FOREIGN: &str = "containers.publication.error.foreign";
 const CHANGED_OUTSIDE: &str = "containers.publication.error.changed";
 const IN_STACK: &str = "containers.publication.error.in_stack";
@@ -81,14 +82,14 @@ struct Moved {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersPublicationPick")]
-struct Pick {
-    id: Id,
+pub(crate) struct Pick {
+    pub(crate) id: Id,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersPublicationNothing")]
-struct Nothing {}
+pub(crate) struct Nothing {}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -122,9 +123,9 @@ impl From<publication::Model> for Shown {
     }
 }
 
-struct Opening {
-    port: u16,
-    target: String,
+pub(crate) struct Opening {
+    pub(crate) port: u16,
+    pub(crate) target: String,
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -187,6 +188,9 @@ async fn publish(call: &Call<NewPublication>) -> Result<publication::Model> {
         )
         .await?;
     let now = call.require::<dyn Clock>()?.now();
+    if let Some(row) = before.as_ref().filter(|row| is_resting(row, now)) {
+        keep_port(tx, row, &found.name, &opening.target, now).await?;
+    }
     let is_new = before.is_none();
     let row = publication::ActiveModel {
         id: Set(id),
@@ -280,19 +284,37 @@ async fn retarget(call: &Call<Moved>) -> Result<publication::Model> {
             return Err(published(&other));
         }
         vacant(websites.as_ref(), &asker, &other).await?;
+        let now = call.require::<dyn Clock>()?.now();
+        if is_resting(&other, now) {
+            keep_port(tx, &other, name, &opening.target, now).await?;
+        }
         publication::Entity::delete_by_id(other.id).exec(tx).await?;
     }
+    lead(call, websites.as_ref(), &asker, row, found, opening).await
+}
+
+pub(crate) async fn lead<P>(
+    call: &Call<P>,
+    websites: &dyn Websites,
+    asking: &dyn Asking,
+    row: publication::Model,
+    found: Subject,
+    to: Opening,
+) -> Result<publication::Model> {
+    let tx = call.tx()?;
+    let now = call.require::<dyn Clock>()?.now();
     websites
-        .retarget(&asker, &row.site_id, &row.origin(), &opening.target)
+        .retarget(asking, &row.site_id, &row.origin(), &to.target)
         .await?;
+    keep_port(tx, &row, &found.name, &to.target, now).await?;
     let row = publication::ActiveModel {
         id: Set(row.id),
         container_id: Set(Some(found.id)),
-        port: Set(i32::from(opening.port)),
-        target: Set(opening.target),
+        port: Set(i32::from(to.port)),
+        target: Set(to.target),
         state: Set(ACTIVE.to_owned()),
         reason: Set(None),
-        updated_at: Set(call.require::<dyn Clock>()?.now()),
+        updated_at: Set(now),
         ..Default::default()
     }
     .update(tx)
@@ -352,7 +374,7 @@ async fn hold<P>(call: &Call<P>, server: &str) -> Result<()> {
     }
 }
 
-async fn held<P>(call: &Call<P>, id: &Id) -> Result<publication::Model> {
+pub(crate) async fn held<P>(call: &Call<P>, id: &Id) -> Result<publication::Model> {
     let tx = call.tx()?;
     let seen = stored(tx, id).await?;
     hold(call, &seen.server_id).await?;
