@@ -1,0 +1,92 @@
+{
+  "containers": {
+    "publication": {
+      "action": {
+        "edit": "Change",
+        "publish": "Publish",
+        "unpublish": "Unpublish"
+      },
+      "aliases": "Aliases",
+      "caption": {
+        "lets_encrypt": "Request a Let's Encrypt certificate"
+      },
+      "certificate": {
+        "failed": "Not issued",
+        "issued": "Issued",
+        "none": "No certificate",
+        "pending": "Being issued"
+      },
+      "column": {
+        "certificate": "Certificate",
+        "certificateUntil": "Certificate until",
+        "domain": "Domain",
+        "note": "Note",
+        "port": "Port inside",
+        "state": "State"
+      },
+      "confirm": {
+        "unpublish": "The website is deleted from KeelPanel and the domain stops opening the app. The container keeps running."
+      },
+      "container": "Container",
+      "create": {
+        "submit": "Publish",
+        "title": "Publish"
+      },
+      "domain": "Domain",
+      "edit": {
+        "title": "Published port"
+      },
+      "empty": "The container opens no TCP ports",
+      "error": {
+        "answer": "KeelPanel answered in a way this version does not understand",
+        "foreign": "{name} was not created by Keel, so it cannot be published here",
+        "gone": "There is no container {name} any more. Unpublish the website or create the container again",
+        "hosting_off": "KeelPanel is off on this server. Turn it on to publish containers on a domain",
+        "in_stack": "{name} belongs to a stack. Containers of stacks cannot be published yet",
+        "leaving": "{name} is being deleted",
+        "not_started": "Publishing has not started yet. Try again in a moment",
+        "port_address": "Port {port} is not open at 127.0.0.1 of the server, so a website cannot reach it",
+        "port_missing": "The container has no port {port}",
+        "port_tcp": "{port} is not a TCP port such as 8080/tcp",
+        "published": "Port {port} is already published on {domain}. Unpublish it first",
+        "remote": "{name} runs on another server. Only containers of this server can be published",
+        "unpublish_first": "{name} is published on {domain}. Unpublish first",
+        "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",
+        "user": "There is no such hosting user"
+      },
+      "hint": {
+        "aliases": "Names that open the same app",
+        "domain": "Its DNS record has to lead to this server",
+        "lets_encrypt": "It is issued after the DNS record leads to this server. Until then the site opens without HTTPS",
+        "no_user": "There is no hosting user yet. Create one in KeelPanel first",
+        "user": "The website belongs to this user and counts in the limit of its account"
+      },
+      "letsEncrypt": "Certificate",
+      "list": {
+        "title": "Published ports"
+      },
+      "not_published": "Not published",
+      "note": {
+        "edit": "The domain stays the same. To change it, unpublish the port and publish it again",
+        "name_taken": "Another container now has the name {name}. The website does not lead to it",
+        "pending": "The website is being set up",
+        "port_gone": "Waits for port {port}",
+        "port_moved": "Port {port} moved to another port of the server. Choose it again",
+        "site": "The website does not work. KeelPanel shows why on its page",
+        "suspended": "The website is suspended together with its account"
+      },
+      "page": {
+        "hosting": "Hosting",
+        "port": "Port",
+        "website": "Website"
+      },
+      "port": "Port inside",
+      "state": {
+        "active": "Published",
+        "error": "Does not work",
+        "waiting": "Waits"
+      },
+      "user": "Hosting user"
+    }
+  }
+}

@@ -854,6 +854,49 @@ network, port of the container. The port is closed to everyone but the panel ser
 is written on that server and not in an operation. This leg is not encrypted, so only a private
 network or WireGuard is used; a public address is refused.
 
+### Publications
+
+A publication ties one TCP port inside a container to one website. It is a row of
+`containers_publication`, and the `origin` of its website is `containers:<id of the publication>`, so
+no other publication and no other module can move or withdraw that website. The row and the website
+are written in one transaction, and an error of KeelPanel undoes both. A website is never written
+without its row or the other way round, so an error of a nested call is always passed on, at most
+with its field renamed to the one of the form (`target` is `port`).
+
+- Only a container Keel made itself, outside a stack and on the server of the panel, is published,
+  and only a port with the address `127.0.0.1`. Ports the server needs itself are refused by
+  KeelPanel, which `hosting.site.admitted` answers beforehand.
+- The key is the server, the name of the container and the port inside, so an update, which makes the
+  container again under the same name, keeps the publication. If the name now belongs to a container
+  Keel did not make or to a service of a stack, or the port is gone or moved, the row is `waiting`,
+  the website is not redirected by itself, and a container of another kind is offered nothing but
+  Unpublish.
+- A repeat with the same container, port, domain and user answers the publication there is. Another
+  domain on the same port is refused on `port`.
+- Deleting a published container is refused until it is unpublished. The module of containers asks
+  through the trait `Publications` and knows nothing of websites. Creating a publication and deleting
+  a container both lock the row of the server first, so neither passes the other. The order of locks is
+  server, publication, website.
+- A website deleted by a person takes its publication with it, in the same transaction, and so does
+  the removal of the account.
+
+The modules are three. `containers_publication` is always loaded and owns the table, the functions
+and the words. The bridge to `panel` loads `containers_publication_local` beside it when KeelPanel is
+enabled and `containers_publication_off` when it is not. With KeelPanel off the rows are listed with
+their domains and without links or actions, nothing can be published, and a published container cannot
+be deleted: KeelPanel has to be turned on and the port unpublished first.
+
+The websites are reached inside the call, where neither the switch of the component nor the scope of
+a token is looked at for ordinary functions, so the local side does it itself before anything is
+written:
+
+- A token needs a mask for the function of KeelPanel too: `hosting.site.publish`, `.retarget` or
+  `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`.
+- While the component Web server is off, publishing and moving are refused with
+  `keel.error.component_off`. Unpublishing is allowed: the website goes to `removing`, and KeelPanel
+  repeats the deletion of its files until it succeeds. A server where nginx is not installed is not
+  told apart: the website is made and its row says that it does not work.
+
 ## 19. Modules, tables, functions, permissions
 
 | Crate | Module | Functions | `requires` |
@@ -861,11 +904,15 @@ network or WireGuard is used; a public address is refused.
 | `containers-servers` | `containers_server` | `containers.server.*` | — |
 | `containers-core` | `containers` | `containers.container.*`, `containers.image.*`, `containers.volume.*`, `containers.network.*`, `containers.registry.*` | `containers_server` |
 | `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers` |
+| `containers-publish` | `containers_publication` | `containers.publication.*` | `containers_server`, `containers` |
+| `containers-publish-local` | `containers_publication_local` | none: the websites through KeelPanel of this installation | `containers_publication`, `hosting`, `hosting_site` |
+| `containers-publish-off` | `containers_publication_off` | none: the same trait while KeelPanel is off | `containers_publication` |
 
 The crates `containers-engine` (the client), `containers-rules` (pure functions: formats, policy,
 description, request body, kinds, taint, the table of section 5, port rules) and
-`containers-compose` (the reader of section 17) are libraries without modules. The bridge to
-KeelPanel is part of the product; `containers_account` comes with the second release.
+`containers-compose` (the reader of section 17) are libraries without modules. The last two modules
+are the sides of the bridge to KeelPanel (section 18) and are not in the list of modules of the
+product; `containers_account` comes with the second release.
 
 `containers.container.create` is one task: it downloads the image, makes the missing volumes, the
 network if there is none yet, then the container. The values of variables and secrets wait for it in
@@ -881,6 +928,20 @@ The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check
 `.remove`. `.check` changes nothing, but a new value for a secret of a saved stack goes to the audit
 log by its name: otherwise a secret could be guessed without a trace.
 
+The functions of `containers_publication` are `containers.publication.list`, `.create`, `.edit` (the
+port inside), `.get`, `.delete` (Unpublish), `.defaults` (what the form opens with) and the choices
+`.containers`, `.ports` and `.users`. The list takes the container in `scope.container` and answers a
+row for each of its TCP ports, published or not, then the publications whose port is gone:
+
+| Member | Meaning |
+|--------|---------|
+| `id`, `container`, `port` | `<container>:<port>`, the container, the port inside such as `8080/tcp` |
+| `publication`, `domain`, `url` | null while the port is not published; `url` is null too when the website cannot be opened |
+| `state` | `active`, `waiting` or `error` |
+| `note` | why it waits or does not work, or why there is no certificate, in the language of the caller |
+| `certificate`, `certificateUntil` | `none`, `pending`, `issued` or `failed`, and the end of its term |
+| `canPublish`, `canEdit`, `canUnpublish` | what the caller may do with the row now |
+
 Every table that belongs to a server has `server_id` from the first day, so remote servers arrive
 without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Migrations only add.
 
@@ -895,12 +956,13 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last with the marks of the services, sealed whole), `applying_sealed` (the same for an apply that is under way), `expected` (how many services have to run: those of the applied text, and after a failed apply those that stayed together with those it was to make), `state` (what was asked for last: `draft`, `running` or `stopped`; the shown state is counted from the containers when it is read, and is `unknown` while the server does not answer), `error` (why the last operation failed), `revision` (a save names the one it started from, so two windows do not overwrite each other) |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
+| `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (for services of stacks, not used yet), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`), `reason` |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,
 `containers.container.read`, `.operate`, `.manage`, `.terminal` and `.secrets`,
 `containers.image.read` and `.manage`, `containers.volume.read` and `.manage`,
 `containers.network.read` and `.manage`, `containers.registry.read` and `.manage`,
-`containers.stack.read` and `.manage`. The terminal, showing a secret and every change go to the
+`containers.stack.read` and `.manage`, `containers.publication.read` and `.manage`. The terminal, showing a secret and every change go to the
 audit log; what is typed in a terminal is not recorded, and a session closes after 30 minutes
 without typing.
 

@@ -2373,10 +2373,14 @@ dependencies = [
  "keel-containers-agent",
  "keel-containers-core",
  "keel-containers-engine",
+ "keel-containers-publish",
+ "keel-containers-publish-local",
+ "keel-containers-publish-off",
  "keel-containers-rules",
  "keel-containers-servers",
  "keel-containers-stacks",
  "keel-host",
+ "keel-panel",
  "keel-system",
  "keel-testkit",
  "rustix",
@@ -2441,6 +2445,31 @@ dependencies = [
  "socket2",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "keel-containers-publish"
+version = "0.8.0-rc.36"
+dependencies = [
+ "keel",
+ "keel-containers-core",
+ "keel-containers-servers",
+]
+
+[[package]]
+name = "keel-containers-publish-local"
+version = "0.8.0-rc.36"
+dependencies = [
+ "keel",
+ "keel-containers-publish",
+]
+
+[[package]]
+name = "keel-containers-publish-off"
+version = "0.8.0-rc.36"
+dependencies = [
+ "keel",
+ "keel-containers-publish",
 ]
 
 [[package]]

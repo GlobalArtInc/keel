@@ -232,10 +232,6 @@ impl Shown {
             server.name.clone()
         };
         let (name, tag) = parts(&row.image);
-        let ports: Vec<Port> = serde_json::from_value(row.ports.clone()).unwrap_or_else(|error| {
-            tracing::warn!(container = row.name, %error, "the recorded ports are not read");
-            Vec::new()
-        });
         Self {
             id: row.id.clone(),
             engine_id: row.engine_id.clone(),
@@ -268,7 +264,7 @@ impl Shown {
             memory_limit: None,
             restarts_after_failure: None,
             starts_with_server: None,
-            ports: ports
+            ports: recorded_ports(row)
                 .into_iter()
                 .map(|port| {
                     let reach = reach(&port, &[]);
@@ -372,6 +368,13 @@ impl Shown {
         }
         Ok(())
     }
+}
+
+pub(crate) fn recorded_ports(row: &container::Model) -> Vec<Port> {
+    serde_json::from_value(row.ports.clone()).unwrap_or_else(|error| {
+        tracing::warn!(container = row.name, %error, "the recorded ports are not read");
+        Vec::new()
+    })
 }
 
 fn stays_down(row: &container::Model, detail: &ContainerDetail) -> bool {

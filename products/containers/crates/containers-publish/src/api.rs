@@ -1,0 +1,120 @@
+use std::collections::{BTreeSet, HashMap};
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::futures::future::BoxFuture;
+use keel::sdk::system::Texts;
+
+pub const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
+pub const DELETED: &str = "containers.publication.deleted";
+pub const USER_GONE: &str = "containers.publication.error.user";
+pub const SITE_TROUBLE: &str = "containers.publication.note.site";
+pub const SITE_PENDING: &str = "containers.publication.note.pending";
+pub const SITE_SUSPENDED: &str = "containers.publication.note.suspended";
+
+pub trait Asking: Send + Sync {
+    fn principal(&self) -> &Principal;
+    fn holds(&self, permission: &str) -> bool;
+    fn components(&self) -> &dyn Components;
+    fn texts(&self) -> &dyn Texts;
+    fn now(&self) -> DateTime<Utc>;
+    fn invoke(&self, func: &'static str, params: Value) -> BoxFuture<'static, Result<Value>>;
+    fn invoke_internal(
+        &self,
+        func: &'static str,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value>>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Publish,
+    Retarget,
+    Unpublish,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub user: Id,
+    pub domain: String,
+    pub aliases: Vec<String>,
+    pub target: String,
+    pub origin: String,
+    pub lets_encrypt: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Website {
+    pub id: String,
+    pub account: String,
+    pub user: String,
+    pub domain: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub site: String,
+    pub domain: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    Serving,
+    Pending,
+    Suspended,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersPublicationCertificate",
+    rename_all = "lowercase"
+)]
+pub enum Certificate {
+    None,
+    Pending,
+    Issued,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub condition: Condition,
+    pub url: String,
+    pub certificate: Certificate,
+    pub certificate_until: Option<DateTime<Utc>>,
+    pub certificate_reason: Option<String>,
+}
+
+#[async_trait]
+pub trait Websites: Send + Sync {
+    fn is_here(&self) -> bool;
+
+    fn may(&self, asking: &dyn Asking, deed: Deed) -> bool;
+
+    async fn admitted(&self, asking: &dyn Asking, targets: Vec<String>)
+    -> Result<BTreeSet<String>>;
+
+    async fn users(&self, asking: &dyn Asking, query: &OptionsQuery) -> Result<Choices>;
+
+    async fn publish(&self, asking: &dyn Asking, wanted: Wanted) -> Result<Website>;
+
+    async fn retarget(
+        &self,
+        asking: &dyn Asking,
+        site: &str,
+        origin: &str,
+        target: &str,
+    ) -> Result<()>;
+
+    async fn unpublish(&self, asking: &dyn Asking, site: &str, origin: &str) -> Result<()>;
+
+    async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>>;
+}
+
+#[async_trait]
+pub trait Forgetting: Send + Sync {
+    async fn of_sites(&self, tx: &Db, sites: &[String]) -> Result<bool>;
+}

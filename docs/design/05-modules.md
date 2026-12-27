@@ -49,7 +49,7 @@ product's lib crate as `pub static MANIFEST`:
 | `assets`        | `&[Asset { id, content_type, bytes }]`: the files the bundle ships, embedded at compile time, the logo `Brand.logo` names among them; `ProductManifest::asset(id)` and `logo()` read them, the kernel serves the logo at `/brand/<id>/logo.svg` for every compiled-in bundle, enabled or not, since the products screen lists disabled bundles with their logo, and the freeze refuses an id shipped twice. A leading enabled product without the asset its brand names answers `404` on `/brand/logo.svg`; the kernel's own logo and mark stand for the platform brand alone. The optional asset `product.<id>.mark` is the product's sign, a single-colour drawing the shell paints in the accent colour and sets beside the name; `ProductManifest::mark()` reads it and the kernel serves it at `/brand/<id>/mark.svg`. A product without it is shown by its logo. |
 | `modules`       | `&[&ModuleDef]`: the definitions of the modules the product enables, `host` included when its modules need the agent; the composition learns a bundle's modules from here and lists only the platform modules itself. |
 | `companion`     | `true` for a product that goes along with another one, as `kube` and `containers` do: while a product that is not a companion is enabled, companions take no part in choosing the leading product ([08-frontend.md](08-frontend.md)). |
-| `bridges`       | `Bridge { to, local, remote }`: the pair of modules through which this product reaches product `to`; `local` is loaded when `to` is enabled on the same installation, `remote` otherwise. The sides are `&ModuleDef`s rather than ids, so a side cannot name a module the binary lacks, and they stay out of `modules`; the loader attributes the chosen side to the bridging bundle. The first bridge is the `panel` bundle's bridge to `dns`, since M5. |
+| `bridges`       | `Bridge { to, local, remote }`: the pair of modules through which this product reaches product `to`; `local` is loaded when `to` is enabled on the same installation, `remote` otherwise. The sides are `&ModuleDef`s rather than ids, so a side cannot name a module the binary lacks, and they stay out of `modules`; the loader attributes the chosen side to the bridging bundle. The first bridge is the `panel` bundle's bridge to `dns`, since M5; the second is the `containers` bundle's bridge to `panel`, over which a container is published on a domain ([15-containers.md](15-containers.md)). |
 | `menu`          | Menu groups (`id`, `label`, `icon`, `order`) under which the modules' `MenuNode`s are placed; group ids are unique across enabled bundles and differ from the platform groups `access`, `monitor` and `system`. |
 | `levels`        | `LevelLabels { labels, disabled }`: level labels and disabled levels ([03-access.md](03-access.md)). |
 | `account_kinds` | The account kinds the product creates ([03-access.md](03-access.md)): identifiers, never `system`. |
@@ -2402,7 +2402,11 @@ fn main() -> keel::ExitCode {
 The panel bundle differs in its bridge, `bridges: &[Bridge { to: "dns", local:
 &keel_dns_local::MODULE, remote: &keel_dns_peer::MODULE }]`, which is how `DnsProvider` is served
 in-process when `dns` is enabled on the same installation and through a peer otherwise
-([07-ecosystem.md](07-ecosystem.md)); the field joined `ProductManifest` with that bundle in M5. The ids of the `dns-records` and `dns-templates`
+([07-ecosystem.md](07-ecosystem.md)); the field joined `ProductManifest` with that bundle in M5. The
+containers bundle bridges to `panel` the same way: `containers_publication_local` serves the trait
+`Websites` by nested calls of `hosting.site.publish`, `.retarget`, `.unpublish` and `.admitted`, and
+`containers_publication_off` serves it while `panel` is not enabled, when publications are only shown.
+So `disable panel` needs `--switch-remote` while `containers` is enabled. The ids of the `dns-records` and `dns-templates`
 modules above are illustrative. The composition lists the system modules, which no bundle
 names, and every first-party bundle; each bundle names its own module crates, `keel-host`
 included where a product manages the host, so `.module()` never repeats what a manifest says.
