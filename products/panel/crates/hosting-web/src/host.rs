@@ -788,6 +788,17 @@ impl Sites for Renderer {
         }))
     }
 
+    async fn standing(&self, db: &Db) -> Result<Vec<String>> {
+        Ok(site::Entity::find()
+            .select_only()
+            .column(site::Column::Id)
+            .filter(site::Column::State.ne(site::STATE_REMOVING))
+            .order_by_asc(site::Column::Domain)
+            .into_tuple()
+            .all(db)
+            .await?)
+    }
+
     async fn taken(&self, db: &Db, names: &[String]) -> Result<Option<String>> {
         functions::held(db, None, names).await
     }

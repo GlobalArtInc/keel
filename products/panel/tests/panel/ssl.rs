@@ -694,6 +694,7 @@ async fn the_support_bundle_carries_no_secret_value() {
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
         .module(&keel_system::stats::MODULE)
+        .module(&keel_system::backup::MODULE)
         .product(&keel_dns::MANIFEST)
         .product(&keel_panel::MANIFEST);
     let exit = tokio::task::spawn_blocking(move || runtime.run_from(args))

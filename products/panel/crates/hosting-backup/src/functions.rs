@@ -1,16 +1,21 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio;
+use keel_hosting_web::api::Sites;
+use keel_system::backup::api::Copies;
 
 use crate::config::BackupConfig;
 use crate::run::{self, APPLY, NOT_READY, Restored};
 use crate::{
-    CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, names, schedule,
+    CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, names, part, rule,
+    schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
@@ -51,6 +56,8 @@ struct SitePick {
 struct Batch {
     #[schemars(length(min = 1))]
     ids: Vec<Id>,
+    #[serde(default)]
+    everywhere: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -223,11 +230,21 @@ pub(crate) fn delete() -> FunctionDef {
         .key("ids")
         .owned::<backup::Entity>()
         .handler(|call: Call<Batch>| async move {
-            let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let files = run::drop_backups(call.tx()?, backup::Column::Id.is_in(ids)).await?;
-            let deleted = u64::try_from(files.len()).unwrap_or(u64::MAX);
-            run::forget_after_commit(&call, files)?;
-            Ok(Deleted { deleted })
+            let params = call.params();
+            let ids: Vec<String> = params.ids.iter().map(ToString::to_string).collect();
+            let chosen = backup::Column::Id.is_in(ids);
+            let copies = call.require::<dyn Copies>()?;
+            let tx = call.tx()?;
+            let parted = if params.everywhere {
+                part::everywhere(tx, copies.as_ref(), chosen).await?
+            } else {
+                let now = call.require::<dyn Clock>()?.now();
+                part::here(tx, copies.as_ref(), now, chosen).await?
+            };
+            run::forget_after_commit(&call, parted.files)?;
+            Ok(Deleted {
+                deleted: parted.backups,
+            })
         })
 }
 
@@ -315,11 +332,15 @@ pub(crate) fn due() -> FunctionDef {
                     "site backups whose tasks are over were still pending; their outcome could not be written"
                 );
             }
-            let due = schedule::Entity::find()
+            let is_rule_due = rule_came_due(tx, now).await?;
+            let mut due = schedule::Entity::find()
+                .filter(schedule::Column::Mode.eq(schedule::OWN))
                 .filter(schedule::Column::NextAt.lte(now))
-                .order_by_asc(schedule::Column::NextAt)
+                .order_by_asc(schedule::Column::Id)
+                .lock_exclusive()
                 .all(tx)
                 .await?;
+            due.sort_by_key(|row| row.next_at);
             let mut sites = Vec::with_capacity(due.len());
             for row in due {
                 let (_, next) = names::next_run(&row.schedule, now)?;
@@ -330,6 +351,9 @@ pub(crate) fn due() -> FunctionDef {
                     .exec(tx)
                     .await?;
                 sites.push(row.site_id);
+            }
+            if is_rule_due {
+                sites.extend(under_the_rule(&call, tx).await?);
             }
             if call.require::<dyn Components>()?.paused(DUE) {
                 tracing::info!(
@@ -343,6 +367,39 @@ pub(crate) fn due() -> FunctionDef {
             spawn_after_commit(&call, sites)?;
             Ok(Started { started })
         })
+}
+
+async fn rule_came_due(tx: &Db, now: DateTime<Utc>) -> Result<bool> {
+    let Some(rule) = rule::of_sites()
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .filter(|rule| rule.enabled && rule.next_at <= now)
+    else {
+        return Ok(false);
+    };
+    let (_, next) = names::next_run(&rule.schedule, now)?;
+    rule::Entity::update_many()
+        .col_expr(rule::Column::NextAt, Expr::value(next))
+        .col_expr(rule::Column::UpdatedAt, Expr::value(now))
+        .filter(rule::Column::Id.eq(rule.id.as_str()))
+        .exec(tx)
+        .await?;
+    Ok(true)
+}
+
+async fn under_the_rule<P>(call: &Call<P>, tx: &Db) -> Result<Vec<String>> {
+    let excepted: BTreeSet<String> = schedule::Entity::find()
+        .select_only()
+        .column(schedule::Column::SiteId)
+        .into_tuple::<String>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .collect();
+    let mut sites = call.require::<dyn Sites>()?.standing(tx).await?;
+    sites.retain(|site| !excepted.contains(site));
+    Ok(sites)
 }
 
 async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
@@ -429,6 +486,11 @@ mod tests {
                 scheduled: false,
                 state: STATE_ACTIVE.to_owned(),
                 error: None,
+                local: true,
+                digest: None,
+                tag: None,
+                storage_id: None,
+                unsent: None,
                 created_at: now,
                 updated_at: now,
             };

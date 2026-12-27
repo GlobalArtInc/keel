@@ -4,3 +4,4 @@ pub use super::storage::StorageProbe;
 pub use super::storage::copy::{
     Copies, CopyFault, CopyKind, CopyState, CopyView, Fetched, Opened, Parcel,
 };
+pub use super::storage::uses::{StorageChoice, StorageUse, StorageUser, choices, held, leaving};

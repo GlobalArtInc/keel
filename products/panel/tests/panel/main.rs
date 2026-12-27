@@ -1,4 +1,5 @@
 mod backup;
+mod backup_rules;
 mod bridge;
 mod components;
 mod config;
