@@ -137,8 +137,9 @@ One installation per host; nothing is namespaced by product:
 
 | Path                        | Contents                                                          |
 |-----------------------------|-------------------------------------------------------------------|
-| `/opt/keel/versions/<ver>/` | one unpacked release per version                                  |
+| `/opt/keel/versions/<ver>/` | one unpacked release per version; an update leaves three          |
 | `/opt/keel/bin/current`     | symlink to the active version; switched by the update             |
+| `/opt/keel/bin/previous`    | symlink to the version before it, the one a rollback returns to   |
 | `/etc/keel/config.yaml`     | startup configuration; may be absent                              |
 | `/etc/keel/agent.yaml`      | host agent policy, one file with a section per product            |
 | `/etc/keel/templates/`      | operator overrides of `ConfigTemplate` contributions              |
@@ -697,6 +698,14 @@ An update runs in two halves separated by the privilege boundary:
    an installation that was cut after the switch: the root side verifies the signature of the
    installed manifest, refreshes the unit files and restarts the services without reading the
    channel.
+
+   Once the services have restarted, the root side leaves three versions in `versions/`: the one
+   `bin/current` points at, the one `bin/previous` points at, whatever its age, and the newest of
+   the others. So a rollback to `bin/previous` always has its files; an older version is in the
+   channel only. Only a directory whose name is exactly a version is removed, never a link, a
+   file or another name. When either link is broken nothing is removed. A directory that cannot be
+   removed is a warning in the journal and the update still counts as done. A failed restart and a
+   rollback remove nothing.
 
    How the run ended is left in `/run/keel-update/result.json` as `{"version","requested_by",
    "finished_at","ok","error"}`, before the services are restarted when it succeeded. Root creates
