@@ -1,0 +1,103 @@
+Template: debian-installer/keel-setup/title
+Type: text
+Description: Choose what Keel installs
+
+Template: keel-setup/looking
+Type: text
+Description: Looking for the newest releases of Keel...
+
+Template: keel-setup/products
+Type: multiselect
+Choices-C: ${IDS}
+Choices: KeelPanel: sites and mail and databases, KeelDNS: name server, KeelContainers: Docker and Podman containers, KeelKube: Kubernetes clusters
+Default: panel
+Description: Products to install:
+ Choose at least one. More products can be turned on later in the panel, under
+ Settings, Installation, Products.
+ .
+ A version of Keel may not have every product. If the version you choose next
+ has no such product, the console of the installed server says so and tells how
+ to choose again.
+ .
+ KeelContainers needs one more command as root on the installed server: keel
+ containers setup.
+
+Template: keel-setup/version
+Type: select
+Choices-C: stable, beta, exact
+Choices: Newest release ${STABLE}, Newest test release ${BETA}, Another version typed by hand
+Default: stable
+Description: Version of Keel to install:
+ A test release has the newest features, but it may fail or lose data. Do not
+ use it for anything you need.
+ .
+ Keel is downloaded on the first start of the installed server, and its
+ signature is verified before anything is unpacked.
+
+Template: keel-setup/exact-version
+Type: string
+Description: Version number:
+ Type the version exactly as it was published, for example 0.6.0 or
+ 0.8.0-rc.40. A version with a suffix is a test release and may fail or lose
+ data.
+
+Template: keel-setup/ssh-key
+Type: string
+Description: SSH key of root (optional):
+ With an SSH key its owner signs in over the network as root. Without one, root
+ signs in only on the console of this server, unless you allow the password
+ over SSH on the next screen.
+ .
+ Enter an https:// address that returns the public key, or the key itself.
+ Leave this empty if you have no key.
+
+Template: keel-setup/ssh-password
+Type: boolean
+Default: false
+Description: Allow root to sign in over SSH with the password?
+ ${ACCESS}
+ .
+ Leave this off unless you need it: anyone who reaches this server can try to
+ guess the password.
+
+Template: keel-setup/access-key
+Type: text
+Description: You gave an SSH key, so its owner can sign in over SSH either way.
+
+Template: keel-setup/access-none
+Type: text
+Description: You gave no SSH key. If you answer No, nobody can sign in to this server over SSH: root signs in only on its console.
+
+Template: keel-setup/error-products
+Type: error
+Description: No product is chosen
+ Choose at least one of panel, dns, containers and kube.
+
+Template: keel-setup/error-version
+Type: error
+Description: This is not a version number
+ "${VERSION}" is not a version of Keel. A version looks like 0.6.0 or
+ 0.8.0-rc.40.
+
+Template: keel-setup/error-not-published
+Type: error
+Description: This version is not published
+ The release channel has no Keel ${VERSION}. Check the number, or choose the
+ newest release.
+
+Template: keel-setup/error-key
+Type: error
+Description: No SSH key was found
+ ${REASON}
+ .
+ A public key is one line that starts with ssh-ed25519, ssh-rsa, ecdsa-sha2- or
+ sk-. A private key is never accepted.
+
+Template: keel-setup/error-target
+Type: error
+Description: Keel was not prepared on the installed system
+ Debian is installed, but the files that install Keel on the first start could
+ not be written. The system log has the reason, tag keel-setup.
+ .
+ After the restart, sign in on the console as root and install Keel with the
+ command from its documentation.

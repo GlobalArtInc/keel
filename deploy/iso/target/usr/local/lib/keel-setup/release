@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+wanted_channel=${1:?the channel}
+wanted_version=${2-}
+out=${3:?the directory}
+. "$(dirname "$0")/install.sh"
+
+LATER=75
+
+later() {
+  printf '%s\n' "$1" >&2
+  exit "$LATER"
+}
+
+refuse() {
+  printf '%s\n' "$1" >&2
+  exit 1
+}
+
+fetch() {
+  local url=$1 file=$2 status
+  if download "$url" "$file" 2>"$tmp/reason"; then
+    return 0
+  fi
+  status=$(curl -sS -o /dev/null -w '%{http_code}' --proto '=https' --proto-redir '=https' -L "$url" 2>/dev/null) || true
+  if [ "$status" = 404 ] && [ -n "$wanted_version" ]; then
+    refuse "the release channel has no Keel $wanted_version"
+  fi
+  later "$url cannot be read: $(tail -n 1 "$tmp/reason")"
+}
+
+rm -rf "$out"
+install -d -m 0700 "$out"
+tmp=$(mktemp -d "$out/fetch.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+if [ -n "$wanted_version" ]; then
+  manifest=${DEFAULT_CHANNEL_URL}versions/$wanted_version/manifest.json
+else
+  manifest=${DEFAULT_CHANNEL_URL}$wanted_channel/manifest.json
+fi
+fetch "$manifest" "$tmp/manifest.json"
+if ! reason=$(verify_signed "$tmp/manifest.json" "$RELEASE_KEY" "$tmp/payload.json" 2>&1); then
+  refuse "the manifest $manifest is refused: $reason"
+fi
+if [ -z "$wanted_version" ] && ! reason=$(check_head_fresh "$tmp/payload.json" "$(date +%s)" "$wanted_channel" 2>&1); then
+  later "${reason#install.sh: }"
+fi
+found=$(json_string "$tmp/payload.json" version)
+sha256=$(json_string "$tmp/payload.json" sha256)
+if ! [[ $found =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || ! [[ $sha256 =~ ^[0-9a-f]{64}$ ]]; then
+  refuse "the signed manifest $manifest names no version or no sha256"
+fi
+if [ -n "$wanted_version" ] && [ "$found" != "$wanted_version" ]; then
+  refuse "the manifest of $wanted_version names the version $found"
+fi
+name=keel-$found-$ARCHIVE_TARGET.tar.zst
+fetch "${DEFAULT_CHANNEL_URL}versions/$found/$name" "$tmp/$name"
+if ! (cd "$tmp" && printf '%s  %s\n' "$sha256" "$name" | sha256sum -c --strict --quiet >/dev/null 2>&1); then
+  later "$name does not match the sha256 of its signed manifest"
+fi
+zstd -d -q -c "$tmp/$name" | tar -x --no-same-owner -C "$out" deploy
+for file in install.sh uninstall.sh; do
+  [ -f "$out/deploy/$file" ] || refuse "Keel $found carries no deploy/$file and cannot be installed this way"
+done
+printf '%s\n' "$found" >"$out/version"

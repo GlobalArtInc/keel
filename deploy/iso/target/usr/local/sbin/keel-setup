@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+. /usr/local/lib/keel-setup/common.sh
+
+PAUSE=30
+RELEASE=$STATE/release
+
+usage() {
+  cat <<EOF
+usage: keel-setup link
+       keel-setup retry [--products <id>[,<id>]] [--channel stable|beta | --version <version>]
+       keel-setup run
+
+Installs Keel on the first start of a server made with the Keel installer.
+Run as root.
+
+  link     print the one-time link that creates the first administrator
+  retry    remove what an unfinished installation left and install again, with
+           the same choice or with the one given here
+  run      what keel-setup.service does: fetch the chosen release, verify its
+           signature and run the install.sh it carries
+
+The products are panel, dns, containers and kube. The choice is kept in
+$ANSWERS, the log is journalctl -u keel-setup.
+EOF
+}
+
+clean() {
+  [ ! -e /opt/keel ] && [ ! -e /etc/keel ] && [ ! -e /var/lib/keel ] && ! getent passwd keel >/dev/null
+}
+
+stopped() {
+  put step "$1"
+  put reason "$2"
+  put state failed
+  say "failed: $1: $2" >&2
+  exit 1
+}
+
+wait_and_say() {
+  put reason "$1"
+  put state waiting
+  say "$1; trying again in $PAUSE s"
+  sleep "$PAUSE"
+}
+
+write_curlrc() {
+  printf '%s\n' 'connect-timeout = 20' 'speed-limit = 1024' 'speed-time = 60' >"$SHOWN/.curlrc"
+  export CURL_HOME=$SHOWN
+}
+
+read_locale() {
+  local LANG=""
+  if [ -r /etc/default/locale ]; then
+    . /etc/default/locale
+  fi
+  printf '%s\n' "${LANG:-C.UTF-8}"
+}
+
+fetch_release() {
+  local channel=$1 version=$2 reason code
+  while :; do
+    say "fetching the release: channel $channel${version:+, version $version}"
+    code=0
+    reason=$("$TOOLS/release" "$channel" "$version" "$RELEASE" 2>&1) || code=$?
+    case $code in
+      0) return 0 ;;
+      1) stopped "fetching the release" "${reason:-the release was refused}" ;;
+      *) wait_and_say "${reason:-the release cannot be fetched (exit $code)}" ;;
+    esac
+  done
+}
+
+follow() {
+  local line previous="" said=0
+  : >"$SHOWN/cause"
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+    case $line in
+      '==> '*)
+        put step "${line#==> }"
+        ;;
+      'install.sh: failed during: '*)
+        if [ "$said" -eq 0 ]; then
+          said=1
+          put cause "${previous:-${line#install.sh: }}"
+        fi
+        ;;
+      'install.sh: '*)
+        if [ "$said" -eq 0 ]; then
+          said=1
+          put cause "${line#install.sh: }"
+        fi
+        ;;
+      *[![:space:]]*)
+        previous=$line
+        ;;
+    esac
+  done
+}
+
+finished() {
+  touch "$STATE/done"
+  rm -rf "$RELEASE" "$STATE/started" "$STATE/failure"
+  put state ready
+}
+
+run() {
+  local products channel version code cause
+  [ "$(id -u)" -eq 0 ] || fail "run as root"
+  install -d -m 0700 "$STATE" "$SHOWN"
+  exec 9>"$SHOWN/lock"
+  flock -n 9 || fail "keel-setup is already running"
+  if [ -e "$STATE/done" ]; then
+    say "Keel is installed already"
+    return 0
+  fi
+  products=$(answer products)
+  channel=$(answer channel)
+  version=$(answer version)
+  if ! [[ $products =~ $PRODUCTS_FORM ]] || ! [[ $channel =~ ^(stable|beta)$ ]] \
+    || { [ -n "$version" ] && ! [[ $version =~ $VERSION_FORM ]]; }; then
+    stopped "reading $ANSWERS" "the choice of products and version is damaged; give it again with keel-setup retry"
+  fi
+  if [ -e "$STATE/started" ]; then
+    if systemctl is-enabled --quiet keel.service 2>/dev/null && systemctl start keel.service && administrator_exists; then
+      finished
+      return 0
+    fi
+    if [ -s "$STATE/failure" ]; then
+      stopped "an earlier attempt" "$(cat "$STATE/failure")"
+    fi
+    stopped "an earlier attempt" "the server was restarted in the middle of the installation"
+  fi
+
+  trap 'stopped "$(shown step)" "line $LINENO of keel-setup failed"' ERR
+  LANG=$(read_locale)
+  export LANG
+  write_curlrc
+  rm -f "$SHOWN/version"
+  put started "$(date '+%Y-%m-%d %H:%M %Z')"
+  put step "fetching the release"
+  put state installing
+  while :; do
+    fetch_release "$channel" "$version"
+    put version "$(cat "$RELEASE/version")"
+    put step "starting"
+    put state installing
+    touch "$STATE/started"
+    sync -f "$STATE/started"
+    code=0
+    bash "$RELEASE/deploy/install.sh" --product "$products" --channel "$channel" \
+      --version "$(cat "$RELEASE/version")" --listen "$LISTEN" --yes </dev/null 2>&1 9>&- | follow || code=${PIPESTATUS[0]}
+    if [ "$code" -eq 0 ]; then
+      break
+    fi
+    cause=$(shown cause)
+    cause=${cause:-install.sh ended with $code}
+    if clean; then
+      rm -f "$STATE/started"
+      wait_and_say "$cause"
+      continue
+    fi
+    printf '%s\n' "$cause" >"$STATE/failure"
+    stopped "$(shown step)" "$cause"
+  done
+  finished
+}
+
+retry() {
+  local products channel version
+  [ "$(id -u)" -eq 0 ] || fail "run as root"
+  [ ! -e "$STATE/done" ] || fail "Keel is installed; there is nothing to try again"
+  if [ -r "$ANSWERS" ]; then
+    products=$(answer products)
+    channel=$(answer channel)
+    version=$(answer version)
+  fi
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || fail "$1 needs a value"
+    case $1 in
+      --products) products=$2 ;;
+      --channel) channel=$2; version="" ;;
+      --version)
+        version=$2
+        case $version in
+          *-*) channel=beta ;;
+          *) channel=stable ;;
+        esac
+        ;;
+      *) usage >&2; fail "unknown argument: $1" ;;
+    esac
+    shift 2
+  done
+  [[ ${products:-} =~ $PRODUCTS_FORM ]] || fail "--products takes ids such as panel,dns, not \"${products:-}\""
+  [[ ${channel:-} =~ ^(stable|beta)$ ]] || fail "--channel is stable or beta, not \"${channel:-}\""
+  [ -z "${version:-}" ] || [[ $version =~ $VERSION_FORM ]] || fail "--version is a version such as 0.6.0, not \"$version\""
+
+  if [ "$(shown state)" = installing ] && [ "$(systemctl show -p ActiveState --value keel-setup.service)" = activating ]; then
+    fail "the installation is running; see journalctl -fu keel-setup"
+  fi
+  if administrator_exists; then
+    fail "Keel is running on this server and has an administrator; nothing was removed"
+  fi
+  systemctl stop keel-setup.service
+  if [ -e "$STATE/started" ] && ! clean; then
+    [ -f "$RELEASE/deploy/uninstall.sh" ] || fail "$RELEASE/deploy/uninstall.sh is missing, so the unfinished installation cannot be removed"
+    bash "$RELEASE/deploy/uninstall.sh" --purge --yes
+  fi
+  rm -f "$STATE/started" "$STATE/failure"
+  install -d -m 0755 "$(dirname "$ANSWERS")"
+  printf 'products=%s\nchannel=%s\nversion=%s\n' "$products" "$channel" "${version:-}" >"$ANSWERS.new"
+  mv "$ANSWERS.new" "$ANSWERS"
+  systemctl start --no-block keel-setup.service
+  say "The installation has started again. Follow it on the console or with journalctl -fu keel-setup"
+}
+
+link() {
+  local key
+  [ "$(id -u)" -eq 0 ] || fail "run as root"
+  [ -e "$STATE/done" ] || fail "Keel is not installed yet; see journalctl -u keel-setup"
+  key=$(setup_key) || key=""
+  if [ -n "$key" ] && ! administrator_exists; then
+    say "https://$(address):$PORT/setup?key=$key"
+    return
+  fi
+  if administrator_exists; then
+    fail "an administrator exists already; the panel is https://$(address):$PORT/"
+  fi
+  fail "Keel has printed no link since it started; see journalctl -u keel"
+}
+
+case ${1-} in
+  run) run ;;
+  retry) shift; retry "$@" ;;
+  link) link ;;
+  -h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

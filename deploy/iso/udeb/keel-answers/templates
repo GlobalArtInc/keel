@@ -1,0 +1,21 @@
+Template: debian-installer/keel-answers/title
+Type: text
+Description: Read the answers from a medium labelled KEELANSWERS
+
+Template: keel-answers/failed
+Type: error
+Description: The answer file cannot be used
+ A medium labelled KEELANSWERS is attached, but ${REASON}.
+ .
+ Nothing was changed. Correct the medium and start again, or continue and
+ answer the questions by hand.
+
+Template: keel-answers/not-used
+Type: note
+Description: This server already carries an installation of Keel
+ A disk of this server has a system partition labelled keel-root, so the
+ answers of the medium KEELANSWERS were not used: they would erase it without
+ asking.
+ .
+ To start the installed system, detach the installation media and restart. To
+ install again, continue and answer the questions by hand.

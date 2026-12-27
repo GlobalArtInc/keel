@@ -1,0 +1,50 @@
+#!/bin/sh
+set -e
+
+STATE_DIR=/var/lib/keel-setup
+FILES=/usr/share/keel-setup/target
+ROOT=/target
+
+if [ ! -s "$STATE_DIR/answers" ]; then
+  echo "the questions of Keel were not answered"
+  exit 1
+fi
+
+cd "$FILES"
+find . -type f | while IFS= read -r file; do
+  mkdir -p "$ROOT/$(dirname "$file")"
+  cp "$file" "$ROOT/$file"
+done
+for file in usr/local/sbin/keel-setup usr/local/lib/keel-setup/release usr/local/lib/keel-setup/console; do
+  chmod 0755 "$ROOT/$file"
+done
+cd /
+
+mkdir -p "$ROOT/etc/keel-setup"
+cp "$STATE_DIR/answers" "$ROOT/etc/keel-setup/answers"
+chmod 0644 "$ROOT/etc/keel-setup/answers"
+
+if [ -s "$STATE_DIR/authorized_keys" ]; then
+  mkdir -p "$ROOT/root/.ssh"
+  chmod 0700 "$ROOT/root/.ssh"
+  cp "$STATE_DIR/authorized_keys" "$ROOT/root/.ssh/authorized_keys"
+  chmod 0600 "$ROOT/root/.ssh/authorized_keys"
+fi
+if [ -e "$STATE_DIR/ssh-password" ]; then
+  mkdir -p "$ROOT/etc/ssh/sshd_config.d"
+  echo 'PermitRootLogin yes' >"$ROOT/etc/ssh/sshd_config.d/10-keel-root-password.conf"
+  chmod 0644 "$ROOT/etc/ssh/sshd_config.d/10-keel-root-password.conf"
+fi
+
+chroot "$ROOT" systemctl enable keel-setup.service keel-console.service
+
+device=$(awk '$2 == "/target" { print $1 }' /proc/mounts | tail -n 1)
+kind=$(awk '$2 == "/target" { print $3 }' /proc/mounts | tail -n 1)
+case $kind in
+  ext2|ext3|ext4)
+    if ! chroot "$ROOT" e2label "$device" keel-root; then
+      echo "the root file system $device was not labelled keel-root"
+    fi
+    ;;
+  *) echo "the root file system $device is $kind and is not labelled keel-root" ;;
+esac

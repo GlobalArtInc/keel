@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+
+if [ -d /sys/firmware/efi ]; then
+  exit 0
+fi
+device=$(awk '$2 == "/target" { print $1 }' /proc/mounts | tail -n 1)
+entry=/sys/class/block/$(basename "$(readlink -f "$device")")
+if [ ! -f "$entry/partition" ]; then
+  logger -t keel-setup "the root file system is on $device; the installer asks where the boot loader goes"
+  exit 0
+fi
+disk=/dev/$(basename "$(dirname "$(readlink -f "$entry")")")
+if [ ! -b "$disk" ]; then
+  logger -t keel-setup "$disk is not a disk; the installer asks where the boot loader goes"
+  exit 0
+fi
+db_set grub-installer/bootdev "$disk"
+db_fset grub-installer/bootdev seen true
+logger -t keel-setup "the boot loader goes to $disk, the disk of the root file system"

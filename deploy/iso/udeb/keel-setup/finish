@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+
+if ! log-output -t keel-setup /usr/lib/keel-setup/prepare-target; then
+  db_fset keel-setup/error-target seen false
+  db_input critical keel-setup/error-target || true
+  db_go || true
+fi

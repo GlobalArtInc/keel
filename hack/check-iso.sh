@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+for tool in shellcheck python3; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "check-iso.sh: $tool is not installed" >&2
+    exit 1
+  fi
+done
+
+shellcheck -s dash -e SC1090,SC1091,SC2034,SC2154 \
+  deploy/iso/udeb/keel-answers/postinst \
+  deploy/iso/udeb/keel-setup/{postinst,questions.sh,boot-disk,finish,prepare-target}
+shellcheck -s bash -e SC1090,SC1091,SC2154 \
+  deploy/iso/build.sh \
+  deploy/iso/target/usr/local/sbin/keel-setup \
+  deploy/iso/target/usr/local/lib/keel-setup/{common.sh,release,console} \
+  hack/check-iso.sh hack/iso/inside.sh
+
+python3 - <<'EOF'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path("deploy/iso")
+problems = []
+
+for name in ("keel-answers", "keel-setup"):
+    folder = root / "udeb" / name
+    templates = {}
+    for block in (folder / "templates").read_text().strip().split("\n\n"):
+        fields = dict(re.findall(r"^([A-Z][A-Za-z-]*): *(.*)$", block, re.M))
+        templates[fields.get("Template", "")] = fields
+        for field in ("Template", "Type", "Description"):
+            if not fields.get(field):
+                problems.append(f"{name}: a template has no {field}: {block.splitlines()[0]}")
+        ids = re.search(r"^PRODUCTS='(.*)'$", (root / "udeb/keel-setup/questions.sh").read_text(), re.M).group(1)
+        choices = [len(fields[key].replace("${IDS}", ids).split(",")) for key in ("Choices", "Choices-C") if key in fields]
+        if fields.get("Type") in ("select", "multiselect") and (len(choices) != 2 or choices[0] != choices[1]):
+            problems.append(f"{name}: {fields.get('Template')} has choices that do not match")
+    if f"debian-installer/{name}/title" not in templates:
+        problems.append(f"{name}: no menu title")
+    used = set()
+    for script in folder.iterdir():
+        if script.name not in ("control", "templates"):
+            used.update(re.findall(rf"\b(?:db_[a-z]+|complain)(?: (?:high|critical))? ({name}/[a-z-]+)", script.read_text()))
+    for missing in sorted(used - set(templates)):
+        problems.append(f"{name}: {missing} is used and has no template")
+
+FORBIDDEN = ("partman/confirm", "partman-auto/disk", "partman-auto/method", "passwd/root-password", "partman-partitioning/confirm")
+for path in (root / "preseed.cfg", *(root / "boot").iterdir()):
+    for word in FORBIDDEN:
+        if word in path.read_text():
+            problems.append(f"{path}: {word} answers for the person whether a disk is erased or how root signs in")
+
+for problem in problems:
+    print(f"check-iso.sh: {problem}", file=sys.stderr)
+sys.exit(1 if problems else 0)
+EOF
+echo "the installation ISO is checked"
