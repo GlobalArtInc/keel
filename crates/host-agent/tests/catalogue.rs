@@ -712,7 +712,8 @@ fn mariadb_exec_runs_a_fixed_statement_with_quoted_names_and_dumps_into_a_root()
     let line = site.audit_line(site.last_id());
     assert!(line.contains("op=mariadb.exec"), "{line}");
     assert!(line.contains("outcome=ok"), "{line}");
-    let client = "mariadb|--batch|--sandbox|--binary-mode|--default-character-set=utf8mb4|";
+    let client =
+        "mariadb|--batch|--sandbox|--binary-mode|--skip-force|--default-character-set=utf8mb4|";
     let calls = site.calls();
     let invocations = calls
         .split(|line| line == client)
@@ -901,7 +902,7 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-const LOADING: &str = "mariadb|--batch|--sandbox|--binary-mode|--default-character-set=utf8mb4|--comments|--local-infile=0|--host=localhost|--protocol=socket|--user=keel.definer.kd_site_wp|kd_site_wp|";
+const LOADING: &str = "mariadb|--batch|--sandbox|--binary-mode|--skip-force|--default-character-set=utf8mb4|--comments|--local-infile=0|--host=localhost|--protocol=socket|--user=keel.definer.kd_site_wp|kd_site_wp|";
 
 fn sealed_dump(site: &Site, name: &str, content: &str) -> PathBuf {
     let dump = site.root().join("dumps").join(name);
@@ -933,7 +934,7 @@ fn mariadb_exec_imports_only_a_dump_the_agent_sealed_into_one_database() {
         .position(|line| line == LOADING)
         .expect("the client that loads the dump");
     assert_eq!(
-        calls[loaded + 1..],
+        calls[loaded + 1..loaded + 3],
         ["DROP TABLE IF EXISTS `t`;", "CREATE TABLE `t` (a INT);"]
     );
     let locked = "ALTER USER 'keel.definer.kd_site_wp'@'localhost' ACCOUNT LOCK;";

@@ -118,6 +118,13 @@ struct Dumped {
     size: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct Imported {
+    #[serde(default)]
+    uses_another_database: Vec<String>,
+}
+
 struct Target {
     account: Id,
     user: Id,
@@ -715,7 +722,7 @@ impl<P> Work<'_, P> {
                 .await?;
             let imported = self
                 .host
-                .op::<_, Value>(
+                .op::<_, Imported>(
                     MARIADB,
                     &json!({
                         "statement": "import",
@@ -724,13 +731,23 @@ impl<P> Work<'_, P> {
                     }),
                 )
                 .await;
-            if let Err(error) = imported {
-                if self.holds(&dump.database).await? {
-                    return Err(error);
+            let imported = match imported {
+                Ok(imported) => imported,
+                Err(error) => {
+                    if self.holds(&dump.database).await? {
+                        return Err(error);
+                    }
+                    self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
+                        .await?;
+                    continue;
                 }
-                self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
-                    .await?;
-                continue;
+            };
+            if !imported.uses_another_database.is_empty() {
+                self.note(&format!(
+                    "these use another database and will not run until somebody with rights on both creates them again: {}",
+                    imported.uses_another_database.join(", ")
+                ))
+                .await?;
             }
             restored.databases.push(dump.database.clone());
         }

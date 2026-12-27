@@ -640,11 +640,37 @@ such files with `find <directory> -type f ! -user <user> -links +1`, and delete 
 to the site.
 
 A MariaDB database is restored by an account of that database alone, `keel.definer.<database>`, which
-stays locked and owns its views, triggers, routines and events afterwards. A view or a foreign key that
-uses another database stops the restore with the error of MariaDB, and the database then holds only what
-was loaded before it. When you turned on the binary log of MariaDB, a database with functions or triggers
-is restored only with `log_bin_trust_function_creators` on; without it the restore stops before it
-touches that database.
+stays locked and owns its views, triggers, routines and events afterwards. The error of a restore that
+stops says whether the database is unchanged or holds a part of the backup. In the second case it is a
+mix of tables from the backup and tables from before; restore again once the reason is gone.
+
+The restore stops before it touches the database when:
+
+- a table in it has a foreign key to another database;
+- the backup has functions or triggers and you turned on the binary log of MariaDB without
+  `log_bin_trust_function_creators`;
+- the restoring account cannot sign in. Check `password` in the option files of the client and
+  `init_connect` on the server.
+
+A view that uses another database stops the restore on the way, and so does a table whose foreign key to
+another database only the backup has. Procedures, functions, triggers and events that use another database
+come back, but they do not run until somebody with rights on both databases creates them again. The log of
+the restore names those it finds. Procedures and functions with `SQL SECURITY INVOKER` run with the rights
+of whoever calls them, so they work as before. On MariaDB before 11.3 the customer does not see the text of
+procedures and functions after a restore, and `mariadb-dump --routines` of the customer fails; the backups
+of the panel are not affected.
+
+An update does not change the owners of what was restored before it. This lists the views, routines,
+triggers and events of the databases with their owners:
+
+```
+mariadb -e "SELECT 'view' AS kind, TABLE_SCHEMA AS db, TABLE_NAME AS name, DEFINER AS owner FROM information_schema.VIEWS UNION ALL SELECT 'routine', ROUTINE_SCHEMA, ROUTINE_NAME, DEFINER FROM information_schema.ROUTINES UNION ALL SELECT 'trigger', TRIGGER_SCHEMA, TRIGGER_NAME, DEFINER FROM information_schema.TRIGGERS UNION ALL SELECT 'event', EVENT_SCHEMA, EVENT_NAME, DEFINER FROM information_schema.EVENTS"
+```
+
+Leave out what the databases `mysql` and `sys` hold. In a database of a site the owner is a login of that
+site or `keel.definer.<database>`. When it is anybody else, take a new backup of the site and restore it
+at once: what the database holds then belongs to its own account. A restore that was refused leaves the
+owners as they were, so make the list again after the restore.
 
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the

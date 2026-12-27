@@ -2,9 +2,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use super::journal::{DATABASE, END, USER};
-use super::{
-    BINARY_MODE, CHARSET, CLIENT, SANDBOX, SESSION, command, pinned, rows, unhex, unreadable,
-};
+use super::{CLIENT, CLIENT_FLAGS, SESSION, command, pinned, rows, unhex, unreadable};
 use crate::policy::Policy;
 use crate::process;
 use crate::protocol::Failure;
@@ -76,7 +74,7 @@ pub(crate) fn exposure(policy: &Policy) -> Result<Vec<String>, Failure> {
 
 fn ask(policy: &Policy, selects: &str) -> Result<Vec<Row>, Failure> {
     let (program, base) = command(policy, CLIENT)?;
-    let mut args = pinned(base, &[SANDBOX, BINARY_MODE, CHARSET]);
+    let mut args = pinned(base, &CLIENT_FLAGS);
     args.extend(LOCAL.map(str::to_owned));
     let script = format!(
         "{SESSION}\nDELIMITER //\nBEGIN NOT ATOMIC\n{selects}\nSELECT '{END}' AS `k`;\nEND//\nDELIMITER ;\n"
@@ -104,7 +102,7 @@ fn loopback(addresses: &str) -> bool {
     })
 }
 
-fn shown(name: &str) -> String {
+pub(super) fn shown(name: &str) -> String {
     let mut shown: String = name
         .chars()
         .take(NAME_SHOWN)
@@ -175,7 +173,7 @@ mod tests {
             ]
         );
         assert!(
-            asked.starts_with("--batch --sandbox --binary-mode --default-character-set=utf8mb4 --host=localhost --protocol=socket --user=root\n"),
+            asked.starts_with("--batch --sandbox --binary-mode --skip-force --default-character-set=utf8mb4 --host=localhost --protocol=socket --user=root\n"),
             "{asked}"
         );
         assert!(!asked.contains("Priv"), "{asked}");

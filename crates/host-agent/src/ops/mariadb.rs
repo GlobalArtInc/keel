@@ -9,16 +9,14 @@ use serde_json::{Value, json};
 
 use self::address::LOCALHOST;
 use self::journal::{
-    Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, UNSUPPORTED, USER, account,
+    Block, DATABASE, END, Journal, MISSING, NOT_OURS, REFUSED, ROW, TAKEN, USER, account,
 };
 use super::locks::{Claim, Held, Locks};
 use super::turns::Object;
 use super::{Call, Dest, seal};
 use crate::policy::Policy;
 use crate::process;
-use crate::protocol::{
-    ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, ERROR_UNSUPPORTED, Failure,
-};
+use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
 
 mod address;
 mod definer;
@@ -29,10 +27,10 @@ pub(crate) mod server;
 const CLIENT: &str = "mariadb";
 const DUMP: &str = "mariadb-dump";
 const DUMPS_ROOT: &str = "dumps";
-const SANDBOX: &str = "--sandbox";
-const BINARY_MODE: &str = "--binary-mode";
 const CHARSET: &str = "--default-character-set=utf8mb4";
+const CLIENT_FLAGS: [&str; 4] = ["--sandbox", "--binary-mode", "--skip-force", CHARSET];
 const SKIP_COMMENTS: &str = "--skip-comments";
+const USES_ANOTHER: &str = "usesAnotherDatabase";
 const HOST: &str = LOCALHOST;
 const NAME_LIMIT: usize = 64;
 const PASSWORD_LIMIT: usize = 256;
@@ -40,6 +38,7 @@ const REDACTED: &str = "***";
 const REDACTED_LENGTH: usize = 4;
 const WITHHELD: &str = "the client failed; its message is withheld, since a password this short cannot be masked in it";
 const ECHO: &str = "--------------";
+const ERROR_LINE: &str = "ERROR ";
 const SESSION: &str = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';";
 const RESERVED: [&str; 9] = [
     "mysql",
@@ -553,6 +552,9 @@ impl<'a> Scope<'a> {
                 .then(format!("DROP USER IF EXISTS {};", accounts(name, &removed)))
                 .then(self.journal.release(USER, name, Some(&removed)));
         }
+        if privileges.change {
+            block.then(loader::reader(db, name, &hosts));
+        }
         self.apply(&block, None)
     }
 
@@ -771,13 +773,17 @@ fn import(call: &Call<'_>, database: &str, source: &Dest) -> Result<Value, Failu
         .open(&path)
         .map_err(|error| Failure::io(path.display(), &error))?;
     seal::verify(&path, &mut file)?;
-    loader::import(call, database, file)?;
-    Ok(json!({}))
+    let users = loader::import(call, database, file)?;
+    Ok(if users.is_empty() {
+        json!({})
+    } else {
+        json!({ USES_ANOTHER: users })
+    })
 }
 
 fn client<'a>(call: &'a Call<'_>) -> Result<(&'a Path, Vec<String>), Failure> {
     let (program, base) = entry(call, CLIENT)?;
-    Ok((program, pinned(base, &[SANDBOX, BINARY_MODE, CHARSET])))
+    Ok((program, pinned(base, &CLIENT_FLAGS)))
 }
 
 fn pinned(base: &[String], flags: &[&str]) -> Vec<String> {
@@ -895,12 +901,21 @@ fn literal(value: &str) -> String {
 }
 
 fn unechoed(detail: &str) -> impl Iterator<Item = &str> {
-    let mut echoed = false;
-    detail.lines().filter(move |line| {
-        let bound = *line == ECHO;
-        echoed ^= bound;
-        !bound && !echoed
-    })
+    let from = detail
+        .lines()
+        .position(|line| line == ECHO)
+        .unwrap_or(usize::MAX);
+    let to = detail
+        .lines()
+        .enumerate()
+        .filter(|(at, line)| *at > from && line.starts_with(ERROR_LINE))
+        .last()
+        .map_or(usize::MAX, |(at, _)| at);
+    detail
+        .lines()
+        .enumerate()
+        .filter(move |(at, _)| *at < from || *at >= to)
+        .map(|(_, line)| line)
 }
 
 fn redact(failure: Failure, secret: Option<&str>) -> Failure {
@@ -919,12 +934,12 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
         (NOT_OURS, ERROR_POLICY),
         (TAKEN, ERROR_EXISTS),
         (MISSING, ERROR_NOT_FOUND),
-        (UNSUPPORTED, ERROR_UNSUPPORTED),
+        (REFUSED, ERROR_EXEC_FAILED),
     ] {
         let marker = format!("({state}) at line ");
         if let Some(message) = detail
             .lines()
-            .filter(|line| line.starts_with("ERROR "))
+            .filter(|line| line.starts_with(ERROR_LINE))
             .find_map(|line| line.split_once(&marker))
             .and_then(|(_, rest)| rest.split_once(": "))
             .map(|(_, message)| message.to_owned())
@@ -1001,19 +1016,32 @@ mod tests {
     fn the_client_reads_every_statement_as_utf8mb4_and_a_dump_carries_no_comment() {
         let policy = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
         assert_eq!(
-            pinned(&policy(&["--batch"]), &[SANDBOX, BINARY_MODE, CHARSET]),
-            ["--batch", SANDBOX, BINARY_MODE, CHARSET]
+            pinned(&policy(&["--batch"]), &CLIENT_FLAGS),
+            [
+                "--batch",
+                "--sandbox",
+                "--binary-mode",
+                "--skip-force",
+                CHARSET
+            ]
         );
         assert_eq!(
             pinned(
-                &policy(&["--default-character-set=gbk", "--binary-mode=0", SANDBOX]),
-                &[SANDBOX, BINARY_MODE, CHARSET]
+                &policy(&[
+                    "--default-character-set=gbk",
+                    "--binary-mode=0",
+                    "--sandbox",
+                    "--force"
+                ]),
+                &CLIENT_FLAGS
             ),
             [
                 "--default-character-set=gbk",
                 "--binary-mode=0",
-                SANDBOX,
-                BINARY_MODE,
+                "--sandbox",
+                "--force",
+                "--binary-mode",
+                "--skip-force",
                 CHARSET
             ]
         );
@@ -1279,6 +1307,52 @@ mod tests {
     }
 
     #[test]
+    fn a_login_that_may_change_a_restored_database_sees_the_text_of_its_routines() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            client.answer(&[&hex("localhost")]);
+            for change in [true, false] {
+                exec(call, statement(json!({ "statement": "privileges.set", "user": "alice", "database": "my_shop", "read": true, "write": true, "change": change, "hosts": ["localhost", "%"] }))).unwrap();
+            }
+            let calls = client.calls();
+            let opens = "AND EXISTS (SELECT 1 FROM `mysql`.`global_priv` WHERE `User` = 'keel.definer.my_shop' AND `Host` = 'localhost') THEN\nFOR r IN (SELECT x.`User` AS `u`, x.`Host` AS `h` FROM `mysql`.`db` x JOIN `mysql`.`global_priv` g ON g.`User` = x.`User` AND g.`Host` = x.`Host` WHERE x.`Db` = 'my\\\\_shop' AND x.`Alter_routine_priv` = 'Y' AND x.`Host` <> '' AND x.`User` = 'alice' AND x.`Host` IN ('localhost', '%')) DO\nEXECUTE IMMEDIATE CONCAT('GRANT SHOW CREATE ROUTINE ON `my\\\\_shop`.* TO ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEND FOR;\nEND IF;\n";
+            assert!(block_of(&calls[1]).ends_with(opens), "{}", calls[1]);
+            assert!(!calls[3].contains("SHOW CREATE ROUTINE"), "{}", calls[3]);
+        });
+    }
+
+    #[test]
+    fn the_statement_the_client_echoes_is_left_out_and_the_whole_error_stays() {
+        let line = ECHO;
+        for (printed, told) in [
+            (
+                format!(
+                    "{line}\nCREATE PROCEDURE p()\n{line}\nSELECT 1\n{line}\n\nERROR 1044 (42000) at line 3: denied"
+                ),
+                "ERROR 1044 (42000) at line 3: denied".to_owned(),
+            ),
+            (
+                format!(
+                    "{line}\nINSERT INTO t VALUES (1)\n{line}\n\nERROR 1062 (23000) at line 3: Duplicate entry 'a\n{line}\nb' for key 'k'"
+                ),
+                format!("ERROR 1062 (23000) at line 3: Duplicate entry 'a\n{line}\nb' for key 'k'"),
+            ),
+            (
+                format!("a warning\n{line}\nSELECT 'a row'\n{line}\n"),
+                "a warning".to_owned(),
+            ),
+            (
+                "ERROR 2002 (HY000): no server".to_owned(),
+                "ERROR 2002 (HY000): no server".to_owned(),
+            ),
+        ] {
+            let left = unechoed(&printed).collect::<Vec<_>>().join("\n");
+            assert_eq!(left, told, "{printed}");
+        }
+    }
+
+    #[test]
     fn a_strict_section_sends_the_statements_it_sent_before_and_journals_creates_and_drops() {
         let client = Client::new();
         let policy = client.policy(PANEL_STRICT);
@@ -1305,7 +1379,7 @@ mod tests {
                 assert_eq!(
                     call,
                     &format!(
-                        "--batch --sandbox --binary-mode --default-character-set=utf8mb4\n{SESSION}\n{statement}\n"
+                        "--batch --sandbox --binary-mode --skip-force --default-character-set=utf8mb4\n{SESSION}\n{statement}\n"
                     )
                 );
             }
