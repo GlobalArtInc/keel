@@ -46,7 +46,7 @@ case $1 in
 esac
 exit 0
 "#;
-const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\n";
+const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\ncase \"$input\" in *EVENT_DEFINITION*) if [ -f ROOT/mariadb-uses-another ]; then cat ROOT/mariadb-uses-another; fi;; esac\n";
 const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nprintf -- '-- dump of %s\\n' \"$last\"\n";
 const SETPRIV: &str = "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";

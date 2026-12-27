@@ -10,8 +10,7 @@ use crate::support::{
     PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
 };
 
-const CLIENT: &str =
-    "mariadb --batch --sandbox --skip-column-names --binary-mode --default-character-set=utf8mb4";
+const CLIENT: &str = "mariadb --batch --sandbox --skip-column-names --binary-mode --skip-force --default-character-set=utf8mb4";
 const PASSWORD: &str = "it's a \"pass\\word\"";
 
 fn statements(site: &Site) -> Vec<String> {

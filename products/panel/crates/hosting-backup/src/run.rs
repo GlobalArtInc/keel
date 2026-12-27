@@ -30,6 +30,13 @@ const SITE_GONE: &str = "hosting.backup.error.site_gone";
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct Imported {
+    #[serde(default)]
+    uses_another_database: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 pub(crate) struct SiteView {
     pub(crate) id: String,
     pub(crate) account_id: String,
@@ -286,15 +293,26 @@ async fn unpack<P>(call: &Call<P>, host: &Host<'_>, request: &SiteArchive) -> Re
             continue;
         }
         note(call, &format!("importing the database {}", dump.database)).await?;
-        host.op::<_, Value>(
-            MARIADB,
-            &json!({
-                "statement": "import",
-                "database": dump.database,
-                "source": { "root": DUMPS_ROOT, "name": dump.dump },
-            }),
-        )
-        .await?;
+        let imported: Imported = host
+            .op(
+                MARIADB,
+                &json!({
+                    "statement": "import",
+                    "database": dump.database,
+                    "source": { "root": DUMPS_ROOT, "name": dump.dump },
+                }),
+            )
+            .await?;
+        if !imported.uses_another_database.is_empty() {
+            note(
+                call,
+                &format!(
+                    "these use another database and will not run until somebody with rights on both creates them again: {}",
+                    imported.uses_another_database.join(", ")
+                ),
+            )
+            .await?;
+        }
     }
     Ok(contents)
 }

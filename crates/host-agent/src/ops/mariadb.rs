@@ -1,6 +1,7 @@
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::process::Output;
 
 use nix::fcntl::OFlag;
 use serde::Deserialize;
@@ -16,10 +17,10 @@ mod loader;
 const CLIENT: &str = "mariadb";
 const DUMP: &str = "mariadb-dump";
 const DUMPS_ROOT: &str = "dumps";
-const SANDBOX: &str = "--sandbox";
-const BINARY_MODE: &str = "--binary-mode";
 const CHARSET: &str = "--default-character-set=utf8mb4";
+const CLIENT_FLAGS: [&str; 4] = ["--sandbox", "--binary-mode", "--skip-force", CHARSET];
 const SKIP_COMMENTS: &str = "--skip-comments";
+const USES_ANOTHER: &str = "usesAnotherDatabase";
 const HOST: &str = "localhost";
 const NAME_LIMIT: usize = 64;
 const PASSWORD_LIMIT: usize = 256;
@@ -135,6 +136,11 @@ pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failu
 }
 
 fn run(call: &Call<'_>, statement: &str, secret: Option<&str>) -> Result<Value, Failure> {
+    feed(call, statement, secret)?;
+    Ok(json!({}))
+}
+
+fn feed(call: &Call<'_>, statement: &str, secret: Option<&str>) -> Result<Output, Failure> {
     let (program, args) = client(call)?;
     let script = format!("{SESSION}\n{statement}\n");
     process::feed(
@@ -143,8 +149,7 @@ fn run(call: &Call<'_>, statement: &str, secret: Option<&str>) -> Result<Value, 
         script.as_bytes(),
         call.policy.timeout(CLIENT),
     )
-    .map_err(|failure| redact(failure, secret))?;
-    Ok(json!({}))
+    .map_err(|failure| redact(failure, secret))
 }
 
 fn dump(call: &Call<'_>, database: &str, dest: &Dest) -> Result<Value, Failure> {
@@ -169,13 +174,17 @@ fn import(call: &Call<'_>, database: &str, source: &Dest) -> Result<Value, Failu
         .open(&path)
         .map_err(|error| Failure::io(path.display(), &error))?;
     seal::verify(&path, &mut file)?;
-    loader::import(call, database, file)?;
-    Ok(json!({}))
+    let users = loader::import(call, database, file)?;
+    Ok(if users.is_empty() {
+        json!({})
+    } else {
+        json!({ USES_ANOTHER: users })
+    })
 }
 
 fn client<'a>(call: &'a Call<'_>) -> Result<(&'a Path, Vec<String>), Failure> {
     let (program, base) = entry(call, CLIENT)?;
-    Ok((program, pinned(base, &[SANDBOX, BINARY_MODE, CHARSET])))
+    Ok((program, pinned(base, &CLIENT_FLAGS)))
 }
 
 fn pinned(base: &[String], flags: &[&str]) -> Vec<String> {
@@ -223,7 +232,11 @@ fn database_of(value: &str, prefix: &str) -> Result<String, Failure> {
 }
 
 fn grant_scope(value: &str, prefix: &str) -> Result<String, Failure> {
-    Ok(identifier(&name_of(value, prefix)?.replace('_', "\\_")))
+    Ok(identifier(&escaped(name_of(value, prefix)?)))
+}
+
+fn escaped(name: &str) -> String {
+    name.replace('_', "\\_")
 }
 
 fn account_of(value: &str, prefix: &str) -> Result<String, Failure> {
@@ -332,19 +345,32 @@ mod tests {
     fn the_client_reads_every_statement_as_utf8mb4_and_a_dump_carries_no_comment() {
         let policy = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
         assert_eq!(
-            pinned(&policy(&["--batch"]), &[SANDBOX, BINARY_MODE, CHARSET]),
-            ["--batch", SANDBOX, BINARY_MODE, CHARSET]
+            pinned(&policy(&["--batch"]), &CLIENT_FLAGS),
+            [
+                "--batch",
+                "--sandbox",
+                "--binary-mode",
+                "--skip-force",
+                CHARSET
+            ]
         );
         assert_eq!(
             pinned(
-                &policy(&["--default-character-set=gbk", "--binary-mode=0", SANDBOX]),
-                &[SANDBOX, BINARY_MODE, CHARSET]
+                &policy(&[
+                    "--default-character-set=gbk",
+                    "--binary-mode=0",
+                    "--sandbox",
+                    "--force"
+                ]),
+                &CLIENT_FLAGS
             ),
             [
                 "--default-character-set=gbk",
                 "--binary-mode=0",
-                SANDBOX,
-                BINARY_MODE,
+                "--sandbox",
+                "--force",
+                "--binary-mode",
+                "--skip-force",
                 CHARSET
             ]
         );
