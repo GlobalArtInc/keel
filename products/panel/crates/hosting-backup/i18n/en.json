@@ -229,6 +229,7 @@
           "here": "{local} on the server",
           "there": "{remote} in “{storage}”"
         },
+        "none_started": "No new copies started: there is nothing to copy, or the copies are already being made",
         "notice": "A new site is backed up by the rule “All sites” at once.",
         "scope": {
           "none": "not backed up",
@@ -236,8 +237,7 @@
           "own": "own settings",
           "sites": "Sites: {count}"
         },
-        "title": "Backup rules",
-        "none_started": "No new copies started: there is nothing to copy, or the copies are already being made"
+        "title": "Backup rules"
       },
       "run": {
         "title": "Site backup"
