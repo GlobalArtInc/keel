@@ -360,6 +360,7 @@ mod tests {
         to: "b",
         local: &LINK,
         remote: &LINK,
+        remote_needs_peer: true,
     }];
 
     static TO_B_AND_C: [Bridge; 2] = [
@@ -367,11 +368,13 @@ mod tests {
             to: "b",
             local: &LINK,
             remote: &LINK,
+            remote_needs_peer: true,
         },
         Bridge {
             to: "c",
             local: &LINK,
             remote: &LINK,
+            remote_needs_peer: true,
         },
     ];
 

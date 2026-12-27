@@ -32,6 +32,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         to: "panel",
         local: &keel_containers_publish_local::MODULE,
         remote: &keel_containers_publish_off::MODULE,
+        remote_needs_peer: false,
     }],
     menu: &[MenuGroup {
         id: "containers",
@@ -114,6 +115,7 @@ mod tests {
         assert_eq!(bridge.to, "panel");
         assert_eq!(bridge.local.id, "containers_publication_local");
         assert_eq!(bridge.remote.id, "containers_publication_off");
+        assert!(!bridge.remote_needs_peer);
         for side in [bridge.local, bridge.remote] {
             assert!(!MANIFEST.module_ids().any(|id| id == side.id));
         }

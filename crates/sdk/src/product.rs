@@ -25,6 +25,7 @@ pub struct Bridge {
     pub to: &'static str,
     pub local: &'static ModuleDef,
     pub remote: &'static ModuleDef,
+    pub remote_needs_peer: bool,
 }
 
 impl Bridge {
@@ -39,6 +40,7 @@ impl fmt::Debug for Bridge {
             .field("to", &self.to)
             .field("local", &self.local.id)
             .field("remote", &self.remote.id)
+            .field("remote_needs_peer", &self.remote_needs_peer)
             .finish()
     }
 }
@@ -177,6 +179,7 @@ mod tests {
             to: "dns",
             local: &LOCAL,
             remote: &REMOTE,
+            remote_needs_peer: true,
         }],
         menu: &[MenuGroup {
             id: "demo",
@@ -222,7 +225,7 @@ mod tests {
         assert!(debug.contains("modules: [\"note\"]"), "{debug}");
         assert!(
             debug.contains(
-                "bridges: [Bridge { to: \"dns\", local: \"dns_local\", remote: \"dns_peer\" }]"
+                "bridges: [Bridge { to: \"dns\", local: \"dns_local\", remote: \"dns_peer\", remote_needs_peer: true }]"
             ),
             "{debug}"
         );
