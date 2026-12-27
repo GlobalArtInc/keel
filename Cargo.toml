@@ -150,7 +150,7 @@ debug = false
 debug = "line-tables-only"
 
 [profile.release]
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 strip = true
 
