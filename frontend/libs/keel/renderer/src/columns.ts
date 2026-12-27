@@ -1,4 +1,4 @@
-import { UTC } from '@globalart/keel/client';
+import { UTC, type TaskTitle } from '@globalart/keel/client';
 import {
   entityPrefix,
   format,
@@ -13,7 +13,7 @@ import {
   type PageColumn,
   type Tone,
 } from '@globalart/keel/meta';
-import type { RemoteOptions } from '@globalart/keel/forms';
+import { isObject, type RemoteOptions } from '@globalart/keel/forms';
 import type {
   PhxColumn,
   PhxColumnEdit,
@@ -614,7 +614,12 @@ function textValueOf(
   const filter = column.filter ?? null;
   const labelled = !column.edit && filter !== null && 'options' in filter;
   const remote = remoteOf(column);
+  const wordsFrom = column.message === true ? column.words_from : null;
   return (row) => {
+    const titled = wordsFrom ? titleWordsOf(row[wordsFrom], messages) : null;
+    if (titled !== null) {
+      return titled;
+    }
     const value = row[column.key];
     if (labelled && typeof value === 'string') {
       return lookup(messages, `${prefix}.${column.key}.${value}`) ?? value;
@@ -627,6 +632,28 @@ function textValueOf(
     }
     return compactOf(value);
   };
+}
+
+export function titleWordsOf(title: unknown, messages: Messages): string | null {
+  if (!isTaskTitle(title)) {
+    return null;
+  }
+  const template = lookup(messages, title.key);
+  if (template === undefined) {
+    return null;
+  }
+  const filled = [...template.matchAll(PLACEHOLDERS)].every(([, name]) =>
+    Object.hasOwn(title.params, name),
+  );
+  return filled ? format(template, title.params) : null;
+}
+
+export function isTaskTitle(value: unknown): value is TaskTitle {
+  if (!isObject(value)) {
+    return false;
+  }
+  const { key, params } = value;
+  return typeof key === 'string' && isObject(params) && Object.values(params).every(isWord);
 }
 
 function wordedOf(value: string, messages: Messages): string | null {

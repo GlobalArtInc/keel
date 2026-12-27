@@ -378,6 +378,17 @@ describe('keel-object', () => {
 });
 
 describe('objectRows', () => {
+  it('leaves the title of a task out whole and keeps an object that has more than its two fields', () => {
+    const title = { type: 'object', properties: { key: {}, params: {} } };
+    const descriptor: Descriptor = {
+      ...GET,
+      result: { type: 'object', properties: { id: { type: 'string' }, title, other: title } },
+    };
+    const value = { key: 'containers.task.container.restart', params: { name: 'nginx' } };
+    const rows = objectRows(descriptor, { id: ID, title: value, other: { ...value, extra: 1 } });
+    expect(rows.map((row) => row.path)).toEqual(['id', 'other.key', 'other.params']);
+  });
+
   it('reads the share and the tone of a value from the sibling fields its x-ui names and leaves those fields out', () => {
     const usage: Descriptor = {
       ...ENABLE,

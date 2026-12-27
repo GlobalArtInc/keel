@@ -151,6 +151,42 @@ const JOBS = [
   job('01J8A0000000000000000000J2', 'done', 3, 3),
 ];
 
+const TITLED_JOBS = [
+  ...JOBS,
+  {
+    ...job('01J8A0000000000000000000J3', 'done', 1, 1),
+    function: 'containers.container.operation.run',
+    title: { key: 'containers.task.container.restart', params: { name: 'nginx' } },
+  },
+  {
+    ...job('01J8A0000000000000000000J4', 'failed', 2, 5),
+    function: 'containers.container.operation.run',
+    title: {
+      key: 'containers.task.image.pull',
+      params: { name: 'ghcr.io/example/shop-api:2.4' },
+    },
+  },
+  {
+    ...job('01J8A0000000000000000000J5', 'done', 1, 1),
+    function: 'containers.container.operation.run',
+  },
+  {
+    ...job('01J8A0000000000000000000J6', 'interrupted', 0, 1),
+    function: 'containers.container.operation.run',
+    title: {
+      key: 'containers.task.container.restart',
+      params: { name: `shop_${'checkout_worker_'.repeat(10)}blue` },
+    },
+  },
+];
+
+const TASK_MESSAGES = {
+  containers: {
+    container: { operation: { run: { title: 'Action with containers' } } },
+    task: { container: { restart: 'Restart {name}' }, image: { pull: 'Pull the image {name}' } },
+  },
+};
+
 const PRINCIPAL_ROWS = [
   {
     id: '01J8A0000000000000000000B1',
@@ -758,6 +794,33 @@ export const Tasks: Story = {
       'exported Alpha\nexported Beta',
     );
     await expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  },
+};
+
+export const TaskTitles: Story = {
+  name: 'Task titles',
+  decorators: [
+    withKeel({
+      boot: KEEL_BOOT.one,
+      calls: { ...CALLS, 'task.list': pageEnvelope(TITLED_JOBS) },
+      messages: TASK_MESSAGES,
+      routes: routesTo('note.list'),
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText('Renew the certificates');
+    const item = canvasElement.querySelector<HTMLElement>('phx-rail-item[data-rail="tasks"]');
+    await waitFor(() => expect(item?.querySelector('.badge')).toHaveTextContent('1'));
+    await userEvent.click(canvas.getByRole('button', { name: 'Tasks' }));
+    await expect(await screen.findByText('Restart nginx')).toBeInTheDocument();
+    await expect(
+      screen.getByText('Pull the image ghcr.io/example/shop-api:2.4'),
+    ).toBeInTheDocument();
+    await expect(screen.getByText('Action with containers')).toBeInTheDocument();
+    const long = screen.getByText(/^Restart shop_checkout_worker_/);
+    const row = long.closest('button') as HTMLElement;
+    await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
   },
 };
 

@@ -211,6 +211,23 @@ async fn an_action_reaches_the_agent_once_is_audited_and_is_followed_by_a_poll()
 }
 
 #[tokio::test]
+async fn the_task_of_an_action_is_titled_with_the_action_and_the_name() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers("containers.restart", running());
+    polled(&harness).await;
+
+    let accepted = acted(&harness, "restart", "web").await;
+    let task = crate::data(&harness, "task.get", accepted["task"].clone()).await;
+    assert_eq!(
+        task["title"],
+        json!({ "key": "containers.task.container.restart", "params": { "name": "web" } })
+    );
+    settled(&harness, "containers.container.restart|web|done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn the_same_key_gives_the_former_operation() {
     let agent = Agent::start();
     let harness = agent.boot().await;

@@ -13,9 +13,15 @@ export const TASK_CANCEL = 'task.cancel';
 export const TASK_PAGE_SIZE = 50;
 export const ACTIVE_STATES: readonly TaskState[] = ['queued', 'running'];
 
+export interface TaskTitle {
+  key: string;
+  params: Record<string, string | number>;
+}
+
 export interface TaskRow {
   id: Id;
   function: string;
+  title?: TaskTitle | null;
   class: string;
   state: TaskState;
   progress: string;

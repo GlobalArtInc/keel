@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use keel_types::{
     Account, BootProblems, CallError, DashboardLayout, DownloadFile, Event, EventSubject, Id,
-    Level, Mode, Principal, TaskState,
+    Level, Mode, Principal, TaskState, TaskTitle,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -495,6 +495,9 @@ pub struct TaskSpec {
 pub trait TaskRunner: Send + Sync {
     async fn spawn(&self, spec: TaskSpec) -> Result<Id>;
     async fn enqueue(&self, db: &Db, spec: TaskSpec) -> Result<Id>;
+    async fn title(&self, _: &Db, _: Id, _: TaskTitle) -> Result<()> {
+        Ok(())
+    }
     async fn wake(&self, id: Id) -> Result<()>;
     async fn progress(
         &self,

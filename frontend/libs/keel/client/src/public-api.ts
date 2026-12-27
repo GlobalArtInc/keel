@@ -123,7 +123,7 @@ export {
   isTaskRef,
   recentTasks,
 } from './tasks';
-export type { TaskDetail, TaskRow } from './tasks';
+export type { TaskDetail, TaskRow, TaskTitle } from './tasks';
 export {
   KeelNotifications,
   MESSAGE_CLEAR,

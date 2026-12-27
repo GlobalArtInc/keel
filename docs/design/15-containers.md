@@ -1349,6 +1349,14 @@ description, request body, kinds, taint, the table of section 5, port rules) and
 are the sides of the bridge to KeelPanel (section 18) and are not in the list of modules of the
 product; `containers_account` comes with the second release.
 
+Every action runs as a task of one internal function, `containers.container.operation.run`, so the
+task carries a title of its own ([05-modules.md](05-modules.md)): "Restart nginx" instead of "Action
+with containers". The key is `containers.task.` and the name of the function without `containers.`,
+and the only parameter is `name`, the name of what is acted on. A name comes from outside, so it is
+never a part of the key. The functions that have words are listed in `TITLED` of
+`containers-core/src/operation.rs`; an action missing there fails a debug build at its first start.
+Tasks made before the titles keep the common name.
+
 `containers.container.create` is one task: it downloads the image, makes the missing volumes, the
 network if there is none yet, then the container. The values of variables and secrets and the content of
 the settings files wait for it in `containers_operation.values_sealed`, sealed, and are erased when the

@@ -1,13 +1,20 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
 use schemars::JsonSchema;
+use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::id::Id;
+use crate::texts::{is_key, is_placeholder};
 
 pub const DOWNLOAD_FUNCTION: &str = "task.download";
+
+const TITLE_PARAMS: usize = 8;
+const TITLE_CHARS: usize = 200;
+const ELLIPSIS: char = '\u{2026}';
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -67,6 +74,115 @@ impl FromStr for TaskState {
             .into_iter()
             .find(|state| state.as_str() == text)
             .ok_or_else(|| UnknownTaskState(text.to_owned()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct TaskTitle {
+    key: String,
+    params: BTreeMap<String, TitleValue>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TitleValue {
+    Text(String),
+    Number(i64),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum InvalidTitle {
+    #[error("the title of a task is not named by a key of the dictionary: {0:?}")]
+    Key(String),
+    #[error("the title of a task has a parameter no placeholder can name: {0:?}")]
+    Param(String),
+    #[error("the title of a task has more than {TITLE_PARAMS} parameters")]
+    TooMany,
+}
+
+impl TaskTitle {
+    pub fn new(key: impl Into<String>) -> Result<Self, InvalidTitle> {
+        let key = key.into();
+        if !is_key(&key) {
+            return Err(InvalidTitle::Key(key));
+        }
+        Ok(Self {
+            key,
+            params: BTreeMap::new(),
+        })
+    }
+
+    pub fn with(
+        mut self,
+        name: impl Into<String>,
+        value: impl Into<TitleValue>,
+    ) -> Result<Self, InvalidTitle> {
+        let name = name.into();
+        if !is_placeholder(&name) {
+            return Err(InvalidTitle::Param(name));
+        }
+        if self.params.len() >= TITLE_PARAMS && !self.params.contains_key(&name) {
+            return Err(InvalidTitle::TooMany);
+        }
+        self.params.insert(name, value.into().shortened());
+        Ok(self)
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn params(&self) -> &BTreeMap<String, TitleValue> {
+        &self.params
+    }
+}
+
+impl<'de> Deserialize<'de> for TaskTitle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            key: String,
+            params: BTreeMap<String, TitleValue>,
+        }
+
+        let Wire { key, params } = Wire::deserialize(deserializer)?;
+        let mut title = Self::new(key).map_err(de::Error::custom)?;
+        for (name, value) in params {
+            title = title.with(name, value).map_err(de::Error::custom)?;
+        }
+        Ok(title)
+    }
+}
+
+impl TitleValue {
+    fn shortened(self) -> Self {
+        match self {
+            Self::Text(text) if text.chars().count() > TITLE_CHARS => Self::Text(
+                text.chars()
+                    .take(TITLE_CHARS - 1)
+                    .chain([ELLIPSIS])
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+}
+
+impl From<String> for TitleValue {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl From<&str> for TitleValue {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+impl From<i64> for TitleValue {
+    fn from(number: i64) -> Self {
+        Self::Number(number)
     }
 }
 
@@ -209,6 +325,78 @@ mod tests {
             serde_json::from_value(json!({ "task": { "id": "01J9Q3W6B1R8N5X2K4T7M0V9Z3" } }))
                 .unwrap();
         assert_eq!(parsed, reference);
+    }
+
+    #[test]
+    fn a_title_keeps_its_key_and_its_parameters_and_always_writes_both() {
+        let title = TaskTitle::new("shop.order.restart").unwrap();
+        assert_eq!(
+            serde_json::to_value(&title).unwrap(),
+            json!({ "key": "shop.order.restart", "params": {} })
+        );
+        let title = title
+            .with("name", "web")
+            .and_then(|title| title.with("count", 3_i64))
+            .unwrap();
+        let wire = json!({ "key": "shop.order.restart", "params": { "count": 3, "name": "web" } });
+        assert_eq!(serde_json::to_value(&title).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<TaskTitle>(wire).unwrap(), title);
+        assert_eq!(title.params()["name"], TitleValue::Text("web".to_owned()));
+    }
+
+    #[test]
+    fn a_long_text_of_a_title_is_cut_between_two_characters() {
+        let named = |name: String| {
+            let title = TaskTitle::new("shop.order.pull").unwrap();
+            match &title.with("name", name).unwrap().params()["name"] {
+                TitleValue::Text(text) => text.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let whole = "я".repeat(TITLE_CHARS);
+        assert_eq!(named(whole.clone()), whole);
+        let cut = named(format!("{whole}я"));
+        assert_eq!(cut.chars().count(), TITLE_CHARS);
+        assert_eq!(cut, format!("{}…", "я".repeat(TITLE_CHARS - 1)));
+    }
+
+    #[test]
+    fn a_title_refuses_a_key_or_a_name_of_a_wrong_form_and_a_ninth_parameter() {
+        for key in [
+            "",
+            "restart",
+            "shop..restart",
+            ".restart",
+            "shop.order restart",
+        ] {
+            assert!(
+                matches!(TaskTitle::new(key), Err(InvalidTitle::Key(_))),
+                "{key}"
+            );
+        }
+        let title = TaskTitle::new("shop.order.restart").unwrap();
+        for name in ["", "first name", "the.name", "1st"] {
+            let refused = title.clone().with(name, "web");
+            assert!(matches!(refused, Err(InvalidTitle::Param(_))), "{name}");
+        }
+        let full = (0..TITLE_PARAMS).try_fold(title, |title, n| title.with(format!("p{n}"), 1_i64));
+        let full = full.unwrap();
+        assert!(full.clone().with("p0", 2_i64).is_ok());
+        assert!(matches!(
+            full.with("more", 1_i64),
+            Err(InvalidTitle::TooMany)
+        ));
+        for wire in [
+            json!({ "key": "restart", "params": {} }),
+            json!({ "key": "shop.order.restart", "params": { "the.name": "web" } }),
+            json!({ "key": "shop.order.restart", "params": { "name": 1.5 } }),
+            json!({ "key": "shop.order.restart", "params": { "name": null } }),
+        ] {
+            assert!(
+                serde_json::from_value::<TaskTitle>(wire.clone()).is_err(),
+                "{wire}"
+            );
+        }
     }
 
     #[test]

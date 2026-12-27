@@ -341,6 +341,14 @@ pub enum FreezeProblem {
         problem: &'static str,
     },
     #[error(
+        "function {function}: column {column} takes its words from {member} in words_from, but the row schema has no member of that name"
+    )]
+    WordsFrom {
+        function: String,
+        column: String,
+        member: String,
+    },
+    #[error(
         "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
     )]
     PageHintFrom {
@@ -2665,6 +2673,7 @@ impl References<'_> {
             self.screen(ui);
             self.column_levels(descriptor, ui);
             self.nested_rows(descriptor, ui);
+            self.worded_rows(descriptor, ui);
             self.selected_rows(descriptor, ui);
             self.action_counts(descriptor, ui);
             self.read_key(descriptor, ui);
@@ -3568,6 +3577,31 @@ impl References<'_> {
                     column: column.key.clone(),
                     member: member.clone(),
                     problem,
+                });
+            }
+        }
+    }
+
+    fn worded_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let result = descriptor.result.as_value();
+        let listed = ui.columns.iter().map(|column| (None, column));
+        let banded = ui.bands.iter().flat_map(|band| {
+            let columns = band.columns.iter();
+            columns.map(move |column| (Some(band.id.as_str()), column))
+        });
+        for (band, column) in listed.chain(banded) {
+            let Some(member) = &column.words_from else {
+                continue;
+            };
+            let described = match band {
+                Some(band) => describes_band_row(result, band, member),
+                None => describes_row(result, member),
+            };
+            if !described {
+                self.problems.push(FreezeProblem::WordsFrom {
+                    function: self.function.to_owned(),
+                    column: column.key.clone(),
+                    member: member.clone(),
                 });
             }
         }
@@ -8082,6 +8116,37 @@ mod tests {
                 "function nested.aside.list: column name nests rows by program in nested_from, but it is not the primary column",
                 "function nested.missing.list: column name nests rows by gone in nested_from, but the row schema has no member of that name",
                 "function nested.word.list: column name nests rows by name in nested_from, but that member of the row is not a boolean",
+            ]
+        );
+    }
+
+    fn worded_init(r: &mut Registrar) -> Result<()> {
+        let list = |name: &str, field: &str| {
+            let column = Column::new("name", ColumnType::Text);
+            function::<ListQuery, Page<Nestable>>(name)
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .ui(List::new("worded.item.list.title").column(column.message().words_from(field)))
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+        };
+        r.function(list("worded.item.list", "program"))
+            .function(list("worded.missing.list", "gone"));
+        Ok(())
+    }
+
+    module!(WORDED, "worded", [], worded_init);
+
+    #[test]
+    fn a_column_takes_its_words_from_a_member_of_the_row() {
+        let found: Vec<String> = problems(&[&WORDED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("words_from"))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "function worded.missing.list: column name takes its words from gone in words_from, but the row schema has no member of that name"
             ]
         );
     }

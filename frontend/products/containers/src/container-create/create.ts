@@ -79,7 +79,7 @@ export const KEYS = {
   volumesUnlisted: `${SCREEN}.volumes_unlisted`,
   files: `${FIELD}.files`,
   filesHint: `${FIELD}.file.hint.content`,
-  fileSecretChoice: `${FIELD}.file.secret`,
+  fileSecretChoice: `${FIELD}.file.caption.secret`,
   fileName: `${SCREEN}.label.file_name`,
   fileTarget: `${SCREEN}.label.file_target`,
   fileContent: `${SCREEN}.label.file_content`,

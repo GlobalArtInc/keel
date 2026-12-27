@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use keel_types::is_placeholder;
 use serde_json::{Map, Value};
 
 pub const REQUIRED_LANGUAGE: &str = "en";
@@ -63,7 +64,7 @@ pub fn placeholder_fault(text: &str) -> Option<String> {
             return Some(rest[open..].to_owned());
         };
         let name = &after[..close];
-        if !placeholder_name(name) {
+        if !is_placeholder(name) {
             return Some(format!("{{{name}}}"));
         }
         rest = &after[close + 1..];
@@ -90,14 +91,6 @@ fn percent_fault(text: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn placeholder_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 pub fn leaves(messages: &Map<String, Value>) -> Vec<(String, Value)> {

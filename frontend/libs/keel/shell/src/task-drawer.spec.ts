@@ -47,6 +47,7 @@ const EN: Messages = {
     state: { queued: 'Queued', running: 'Running', done: 'Done', cancelled: 'Cancelled' },
   },
   note: { export: { title: 'Export notes' } },
+  containers: { task: { container: { restart: 'Restart {name}' } } },
   phx: { back: 'Back', cancel: 'Cancel', close: 'Close', retry: 'Retry' },
 };
 
@@ -206,6 +207,42 @@ describe('the task drawer', () => {
       '3/3',
     ]);
     expect(jobs[0].querySelector('.job__function')?.textContent).toBe('Export notes');
+  });
+
+  it('a job is named by its title, and by its function without one or without words for it', async () => {
+    const mock = client();
+    const titled: TaskRow = {
+      ...row(RUNNING, 'running', 1, 4),
+      title: { key: 'containers.task.container.restart', params: { name: '<b>nginx</b>' } },
+    };
+    mock.answer(
+      TASK_LIST,
+      pageEnvelope([
+        titled,
+        {
+          ...row(QUEUED, 'queued', 0, null),
+          title: { key: 'containers.task.unknown', params: { name: 'nginx' } },
+        },
+        row(DONE, 'done', 3, 3),
+      ]),
+    );
+    mock.answer(TASK_GET, ok(detail(titled, [])));
+    const { harness, element } = await render(mock);
+    element.querySelector<HTMLElement>('phx-rail-item[data-rail="tasks"] button')?.click();
+    await settle(harness);
+    const open = drawer(element);
+    const names = [...(open?.querySelectorAll('.job__function') ?? [])];
+    expect(names.map((name) => name.textContent)).toEqual([
+      'Restart <b>nginx</b>',
+      'Export notes',
+      'Export notes',
+    ]);
+
+    open?.querySelector<HTMLElement>(`button.job[data-job="${RUNNING}"]`)?.click();
+    await settle(harness);
+    expect(open?.querySelector('h2')?.textContent).toBe('Restart <b>nginx</b>');
+    expect(open?.querySelector('phx-prop-list')?.textContent).toContain('Restart <b>nginx</b>');
+    expect(open?.querySelector('b')).toBeNull();
   });
 
   it("a job's detail shows the prop list, the progress and the log tail refreshed by its frames and offers cancel while it runs", async () => {

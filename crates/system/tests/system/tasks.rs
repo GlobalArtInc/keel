@@ -4,13 +4,13 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::ConnectionTrait;
+use keel_sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel_sdk::system::{Frame, TaskRunner, TaskSpec};
-use keel_sdk::types::{TaskProgress, TaskState, Via};
+use keel_sdk::types::{TaskProgress, TaskState, TaskTitle, Via};
 use keel_sdk::{Registrar, TaskHandle, TaskStop};
 use keel_system::tasks::api::{Drain, Quiesced};
 use keel_system::tasks::{
-    ERROR_FINISHED, ERROR_INTERRUPTED, FRAME_KIND, MODULE, SECTION, log_path,
+    ERROR_FINISHED, ERROR_INTERRUPTED, ERROR_NOT_FOUND, FRAME_KIND, MODULE, SECTION, log_path,
 };
 use keel_testkit::{EventStream, Harness, Who, tokio};
 use tokio::sync::broadcast::Receiver;
@@ -1511,6 +1511,64 @@ async fn task_get_shows_the_last_step_the_log_tail_and_task_cancel_ends_a_paced_
     let page = filtered.data().expect("the filter applies");
     assert_eq!(page["total"], json!(1));
     assert_eq!(page["data"][0]["id"], json!(paced.to_string()));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_title_comes_and_goes_with_the_transaction_of_its_job_and_a_broken_one_is_not_shown() {
+    let harness = boot().await;
+    let runner = runner(&harness);
+    let counting = || spec(&harness, Who::A1, "probe.count", json!({}), "default");
+    let title = TaskTitle::new("probe.titled.count")
+        .and_then(|title| title.with("name", "web\0"))
+        .expect("a title");
+    let mut enqueued = Vec::new();
+    for commits in [false, true] {
+        let tx = harness.db().begin().await.expect("a transaction");
+        let db = Db::from_transaction(tx);
+        let id = runner.enqueue(&db, counting()).await.expect("enqueued");
+        let titled = runner.title(&db, id, title.clone()).await;
+        titled.expect("the job is titled");
+        let tx = db.into_transaction().expect("a single holder");
+        let tx = tx.expect("a transaction");
+        let ended = if commits {
+            tx.commit().await
+        } else {
+            tx.rollback().await
+        };
+        ended.expect("the transaction ends");
+        enqueued.push(id);
+    }
+    let (lost, titled) = (enqueued[0], enqueued[1]);
+    let db = Db::from_connection(harness.db().clone());
+    let gone = runner.title(&db, lost, title).await;
+    assert_eq!(gone.expect_err("no such job").key(), ERROR_NOT_FOUND);
+    runner.wake(titled).await.expect("the worker is woken");
+    let plain = spawn(&harness, counting()).await;
+    for id in [titled, plain] {
+        assert_eq!(wait_final(&harness, id).await, TaskState::Done);
+    }
+
+    let shown = async |id: Id| {
+        let listed = harness.call(Who::A1, "task.list", json!({})).await;
+        let page = listed.data().expect("the list answers");
+        let rows = page["data"].as_array().expect("the rows");
+        assert_eq!(rows.len(), 2, "{page}");
+        let row = rows.iter().find(|row| row["id"] == json!(id));
+        let row = row.expect("the job is listed");
+        let got = harness.call(Who::A1, "task.get", json!({ "id": id })).await;
+        let detail = got.data().expect("the job is read");
+        assert_eq!(row.get("title"), detail.get("title"));
+        row.get("title").cloned()
+    };
+    let told = json!({ "key": "probe.titled.count", "params": { "name": "web\u{fffd}" } });
+    assert_eq!(shown(titled).await, Some(told));
+    assert_eq!(shown(plain).await, None);
+    let broken = format!(
+        "UPDATE task_job SET title_json = '{{\"key\": \"broken\"}}' WHERE id = '{titled}' RETURNING id"
+    );
+    assert_eq!(harness.database().rows(&broken).await.len(), 1);
+    assert_eq!(shown(titled).await, None);
     harness.finish().await;
 }
 

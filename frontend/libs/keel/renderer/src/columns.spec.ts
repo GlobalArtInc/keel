@@ -371,6 +371,39 @@ describe('a column of messages', () => {
   });
 });
 
+describe('a column of messages whose words come from a title of the row', () => {
+  const column: Column = { key: 'function', type: 'text', message: true, words_from: 'title' };
+  const descriptor: Descriptor = { ...LIST, ui: { ...must(LIST.ui, 'ui'), columns: [column] } };
+  const messages: Messages = {
+    containers: {
+      container: { run: { title: 'Action with containers' } },
+      task: { restart: 'Restart {name}', move: 'Move {name} to {server}' },
+    },
+  };
+  const scope = { messages, zone: 'UTC', locale: 'en', choices: () => null };
+  const shown = (title: unknown): unknown =>
+    toColumn(descriptor, column, scope).value?.({ function: 'containers.container.run', title });
+
+  it('words the cell by the title and keeps a name as it is', () => {
+    expect(shown({ key: 'containers.task.restart', params: { name: '<i>{x}</i>' } })).toBe(
+      'Restart <i>{x}</i>',
+    );
+  });
+
+  it.each([
+    ['no title', undefined],
+    ['an empty title', null],
+    ['not an object', 'containers.task.restart'],
+    ['no key', { params: { name: 'nginx' } }],
+    ['no params', { key: 'containers.task.restart' }],
+    ['a parameter of another shape', { key: 'containers.task.restart', params: { name: {} } }],
+    ['no words for the key', { key: 'containers.task.stop', params: { name: 'nginx' } }],
+    ['a place left unfilled', { key: 'containers.task.move', params: { name: 'nginx' } }],
+  ])('words the cell by the value with %s', (_case, title) => {
+    expect(shown(title)).toBe('Action with containers');
+  });
+});
+
 describe('a state column whose words come from the row', () => {
   const columns: Column[] = [{ key: 'scope', type: 'status', text_from: 'scope_name' }];
   const descriptor: Descriptor = { ...LIST, ui: { ...must(LIST.ui, 'ui'), columns } };

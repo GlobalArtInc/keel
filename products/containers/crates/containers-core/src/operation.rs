@@ -12,7 +12,7 @@ use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, SecretCipher, TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio::time::{Instant, sleep};
 use keel::sdk::{TaskHandle, TaskStop};
-use keel::types::{ErrorCode, Scope, TaskLink, TaskState};
+use keel::types::{ErrorCode, Scope, TaskLink, TaskState, TaskTitle};
 use keel_containers_rules::names::{Digest, ImageRef, Name};
 use keel_containers_rules::spec::Spec;
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
@@ -20,11 +20,12 @@ use keel_host::api::{Host, HostExecutor, Origin};
 use keel_system::cron::api::{JobRun, JobRunExt};
 use keel_system::tasks::api::Drain;
 
-use crate::actions::{ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
+use crate::actions::{self, ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
 use crate::api::{Publications, StackLedger};
 use crate::busy::{self, FRESH};
-use crate::create::{Creation, Values};
+use crate::create::{self, Creation, Values};
 use crate::entity::{Names, container, operation};
+use crate::files;
 use crate::jobs::{BUSY, OTHER};
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
@@ -72,6 +73,37 @@ const NOT_RECORDED: &str = "containers.container.progress.unrecorded";
 const SERVICE: &str = "containers.container.progress.service";
 const UNPUBLISHING: &str = "containers.container.progress.unpublish";
 const OF_CONTAINERS: &str = "containers.container.operation";
+const OF_MODULE: &str = "containers.";
+const OF_TASKS: &str = "containers.task.";
+pub(crate) const TITLED: [&str; 27] = [
+    create::CREATE,
+    actions::START,
+    actions::STOP,
+    actions::RESTART,
+    actions::UPDATE,
+    actions::REVERT,
+    actions::REMOVE,
+    ports::ADD,
+    ports::EDIT,
+    ports::OPEN,
+    ports::CLOSE,
+    ports::REMOVE,
+    files::ADD,
+    files::EDIT,
+    files::REMOVE,
+    actions::IMAGE_PULL,
+    actions::IMAGE_REMOVE,
+    actions::VOLUME_CREATE,
+    actions::VOLUME_REMOVE,
+    actions::NETWORK_CREATE,
+    actions::NETWORK_REMOVE,
+    actions::ENGINE_RESTART,
+    "containers.stack.apply",
+    "containers.stack.start",
+    "containers.stack.stop",
+    "containers.stack.restart",
+    "containers.stack.remove",
+];
 const NOT_FOUND: &str = "containers.failed.not_found";
 const EXISTS: &str = "containers.failed.exists";
 const ENGINE_REFUSED: &str = "containers.failed.engine_refused";
@@ -322,6 +354,21 @@ fn is_open_to(order: &Order) -> Result<()> {
     }
 }
 
+pub(crate) fn title_key(function: &str) -> String {
+    let about = function.strip_prefix(OF_MODULE).unwrap_or(function);
+    format!("{OF_TASKS}{about}")
+}
+
+fn title_of(order: &Order) -> Result<TaskTitle> {
+    debug_assert!(
+        TITLED.contains(&order.function),
+        "the task of {} has no words",
+        order.function
+    );
+    let title = TaskTitle::new(title_key(order.function))?;
+    Ok(title.with("name", order.name.as_str())?)
+}
+
 pub(crate) async fn start<P>(call: &Call<P>, order: Order) -> Result<Accepted> {
     start_with(call, order, None).await
 }
@@ -365,6 +412,7 @@ pub(crate) async fn start_with<P>(
             },
         )
         .await?;
+    runner.title(tx, task, title_of(&order)?).await?;
     let mut args = order.args;
     args["op"] = json!(id);
     let mut objects = order.objects.into_iter();

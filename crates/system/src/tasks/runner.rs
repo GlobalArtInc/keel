@@ -12,7 +12,7 @@ use keel_sdk::sea_orm::{
 use keel_sdk::serde_json;
 use keel_sdk::system::{Frame, LiveEvents, ParamMasker, TaskRunner, TaskSpec};
 pub use keel_sdk::task::INTERRUPTED_KEY as ERROR_INTERRUPTED;
-use keel_sdk::types::{CallError, TaskProgress, TaskState};
+use keel_sdk::types::{CallError, TaskProgress, TaskState, TaskTitle};
 use tokio::sync::Notify;
 
 use super::entity::{job, step};
@@ -192,6 +192,7 @@ impl Shared {
             file_type: Set(None),
             sequence: Set(Some(spec.sequence).filter(|keys| !keys.is_empty())),
             cancel_requested: Set(false),
+            title_json: Set(None),
         }
         .insert(db)
         .await?;
@@ -477,6 +478,19 @@ impl TaskRunner for Runner {
         Ok(id)
     }
 
+    async fn title(&self, db: &Db, id: Id, title: TaskTitle) -> Result<()> {
+        let title = nul::json(serde_json::to_value(title)?);
+        let titled = job::Entity::update_many()
+            .col_expr(job::Column::TitleJson, Expr::value(Some(title)))
+            .filter(job::Column::Id.eq(id.to_string()))
+            .exec(db)
+            .await?;
+        if titled.rows_affected == 0 {
+            return Err(KeelError::not_found(ERROR_NOT_FOUND).param("id", id.to_string()));
+        }
+        Ok(())
+    }
+
     async fn wake(&self, id: Id) -> Result<()> {
         let shared = self.shared()?;
         let published = async {
@@ -626,6 +640,7 @@ mod tests {
             file_type: None,
             sequence: None,
             cancel_requested: false,
+            title_json: None,
         };
         let error = state_of(&row).expect_err("paused is not a state");
         assert_eq!(error.key(), ERROR_STATE);

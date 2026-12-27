@@ -7798,7 +7798,8 @@
                     "type": "boolean",
                     "default": false,
                     "x-ui": {
-                      "control": "checkbox"
+                      "control": "checkbox",
+                      "caption": "containers.container.file.caption.secret"
                     }
                   },
                   "content": {
@@ -62155,6 +62156,16 @@
                             "null"
                           ]
                         },
+                        "title": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskTitle"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "resumable": {
                           "type": "boolean"
                         },
@@ -72867,6 +72878,16 @@
               "null"
             ]
           },
+          "title": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskTitle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resumable": {
             "type": "boolean"
           },
@@ -72929,6 +72950,24 @@
           "failed",
           "cancelled",
           "interrupted"
+        ]
+      },
+      "TaskTitle": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TitleValue"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "params"
         ]
       },
       "Template": {
@@ -73059,6 +73098,17 @@
         "required": [
           "busy",
           "total"
+        ]
+      },
+      "TitleValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          }
         ]
       },
       "Token": {

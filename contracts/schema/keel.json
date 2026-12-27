@@ -1073,6 +1073,12 @@
             "null"
           ]
         },
+        "words_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "empty_text": {
           "type": [
             "string",

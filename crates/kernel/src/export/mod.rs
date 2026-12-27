@@ -5,7 +5,7 @@ mod json;
 use std::collections::BTreeSet;
 
 use keel_sdk::KeelError;
-use keel_types::{Column, Descriptor, ErrorCode, ExportFormat, shared_keys};
+use keel_types::{Column, Descriptor, ErrorCode, ExportFormat, is_key, shared_keys};
 use serde_json::{Map, Value};
 
 use crate::loader::i18n::find;
@@ -95,12 +95,6 @@ fn worded(messages: &Map<String, Value>, value: &str) -> Option<String> {
     }
     let reason = Some(rest).filter(|reason| !reason.is_empty());
     filled(template_of(messages, head)?, &Map::new(), reason)
-}
-
-fn is_key(value: &str) -> bool {
-    value.contains('.')
-        && !value.contains(char::is_whitespace)
-        && value.split('.').all(|segment| !segment.is_empty())
 }
 
 fn template_of<'a>(messages: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -223,6 +217,7 @@ mod tests {
                         relative: false,
                         message: false,
                         icon_from: None,
+                        words_from: None,
                         empty_text: None,
                         component: None,
                         beside: false,

@@ -1,8 +1,9 @@
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::EntityTrait;
+use keel_sdk::serde_json;
 use keel_sdk::system::TaskRunner;
-use keel_sdk::types::TaskState;
+use keel_sdk::types::{TaskState, TaskTitle};
 
 use super::entity::job;
 use super::log;
@@ -31,6 +32,8 @@ pub struct TaskRow {
     pub done: u64,
     pub total: Option<u64>,
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<TaskTitle>,
     pub resumable: bool,
     pub request_id: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -70,12 +73,21 @@ pub fn progress_text(done: u64, total: Option<u64>) -> String {
     }
 }
 
+fn title_of(id: &str, stored: Value) -> Option<TaskTitle> {
+    serde_json::from_value(stored)
+        .inspect_err(
+            |error| tracing::warn!(task = id, %error, "the title of a job is not readable"),
+        )
+        .ok()
+}
+
 fn row_of(row: job::Model) -> Result<TaskRow> {
     let state = state_of(&row)?;
     let done = u64::try_from(row.progress_done).unwrap_or_default();
     let total = row
         .progress_total
         .and_then(|total| u64::try_from(total).ok());
+    let title = row.title_json.and_then(|stored| title_of(&row.id, stored));
     Ok(TaskRow {
         id: row.id,
         function: row.function,
@@ -85,6 +97,7 @@ fn row_of(row: job::Model) -> Result<TaskRow> {
         done,
         total,
         message: row.message,
+        title,
         resumable: row.resumable,
         request_id: row.request_id,
         created_at: row.created_at,
@@ -133,7 +146,8 @@ pub fn list() -> FunctionDef {
                     .to("task.get", [("id", "$id")])
                     .sortable()
                     .primary()
-                    .message(),
+                    .message()
+                    .words_from("title"),
             )
             .column(Column::new("createdAt", ColumnType::Datetime).sortable())
             .column(Column::new("finishedAt", ColumnType::Datetime).sortable())

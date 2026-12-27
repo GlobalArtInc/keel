@@ -106,7 +106,7 @@ struct NewFile {
     #[schemars(length(min = 1, max = PATH_MAX))]
     target: String,
     #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox" })))]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "containers.container.file.caption.secret" })))]
     secret: bool,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "code", "help": HINT_CONTENT })))]

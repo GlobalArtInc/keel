@@ -116,6 +116,7 @@ mod tests {
     use keel::sdk::serde_json;
 
     use super::*;
+    use crate::operation::{TITLED, title_key};
 
     const GROUPS: [&str; 4] = ["failed", "refusal", "denied", "violation"];
 
@@ -156,6 +157,11 @@ mod tests {
                 })
                 .collect();
             assert!(silent.is_empty(), "{silent:?}");
+            for function in TITLED {
+                let place = format!("/{}", title_key(function).replace('.', "/"));
+                let told = words.pointer(&place).and_then(Value::as_str);
+                assert!(told.is_some_and(|told| told.contains("{name}")), "{place}");
+            }
         }
     }
 }

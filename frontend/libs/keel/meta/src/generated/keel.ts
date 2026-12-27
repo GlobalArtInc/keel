@@ -277,6 +277,7 @@ export interface Column {
   relative?: boolean;
   message?: boolean;
   icon_from?: string | null;
+  words_from?: string | null;
   empty_text?: string | null;
   component?: string | null;
   beside?: boolean;

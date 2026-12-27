@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 
-use keel_types::{CallError, ErrorCode, FieldError};
+use keel_types::{CallError, ErrorCode, FieldError, InvalidTitle};
 use serde_json::{Map, Value};
 
 pub type Result<T, E = KeelError> = std::result::Result<T, E>;
@@ -163,6 +163,12 @@ impl From<sea_orm::DbErr> for KeelError {
 
 impl From<serde_json::Error> for KeelError {
     fn from(error: serde_json::Error) -> Self {
+        KeelError::new(ErrorCode::Internal).source(error)
+    }
+}
+
+impl From<InvalidTitle> for KeelError {
+    fn from(error: InvalidTitle) -> Self {
         KeelError::new(ErrorCode::Internal).source(error)
     }
 }

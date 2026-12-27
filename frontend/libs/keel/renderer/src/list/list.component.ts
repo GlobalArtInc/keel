@@ -2904,8 +2904,17 @@ export class KeelListComponent {
   private openPrimary(row: Row): void {
     const column = this.primaryColumn();
     if (column !== null) {
-      this.open(this.primaryLink(row), row, row[column.key]);
+      this.open(this.primaryLink(row), row, this.nameOf(column, row));
     }
+  }
+
+  private nameOf(column: Column, row: Row): unknown {
+    if (column.message !== true || !column.words_from) {
+      return row[column.key];
+    }
+    return this.allColumns()
+      .find((entry) => entry.key === column.key)
+      ?.value?.(row);
   }
 
   protected runCompactAction(event: Event, action: PhxRowAction<Row>, row: Row): void {
