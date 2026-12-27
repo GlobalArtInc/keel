@@ -1703,7 +1703,8 @@ function attribute ([06-host.md](06-host.md)).
 ## The database client
 
 `keel-dbclient`, a library of L4 like `keel-host`, is the module `dbclient`. It has no functions,
-tables or migrations; it provides the service `DbClient` of `keel_dbclient::api` and the
+tables or migrations; it provides the services `DbClient` and `DbDumps`
+([Dumps of another server](#dumps-of-another-server)) of `keel_dbclient::api` and the
 dictionaries of its errors, and a bundle whose modules manage remote PostgreSQL, MariaDB or MySQL
 servers names it the way it names `host`. Every statement is built inside the crate: a caller
 passes a `Server` and names, never SQL text.
@@ -1885,6 +1886,79 @@ session of the operation was open answers `dbclient.error.lost` rather than
 2000 characters on a character boundary and may name databases, logins and hosts of the server, so
 only administrators may see it. A list is read as a stream and fails past 100 000
 rows; every string of the server that goes into an answer, the version included, is clipped.
+
+### Dumps of another server
+
+A database on another PostgreSQL server is copied by `keel` itself, not by the host agent: the copy
+needs no right of root, and `keel` holds the password of the panel's login anyway, while the agent
+would have to run the program as `nobody` with that password in an environment every process of
+`nobody` can read. Two calls serve it.
+
+`DbClient::readable(server, database)` tells before a copy what the login can read. From the
+maintenance database it reads whether the login has `CONNECT`, the size, where the server tells it,
+and the version; without `CONNECT` it stops there. Then, in one session of the database itself:
+
+- the tables and sequences without `SELECT` and the schemas without `USAGE`. System and temporary
+  schemas are left out. What belongs to an extension counts only when its rows go into a dump
+  (`pg_extension.extconfig`), and a schema of an extension only when it holds such a table;
+- the tables whose row-level security applies to the login. `pg_dump` refuses such a table rather
+  than lose rows. A partitioned table is not counted for this, since the rows are read from the
+  partitions;
+- the owners of large objects whose rights the login does not have. This is a warning: a right
+  granted on one object is not looked at, and `is_complete` does not count it;
+- the extensions only a superuser may create, which a restore will ask for.
+
+Each count comes with the first twenty names. MariaDB answers `dbclient.error.unsupported`.
+
+`Readable::remedies` turns the answer into commands for the administrator of that server, every name
+quoted as an identifier: `GRANT CONNECT ON DATABASE`, `GRANT pg_read_all_data` for tables, sequences
+and schemas, `ALTER ROLE ... BYPASSRLS` only when a table is guarded, and for large objects, which
+`pg_read_all_data` does not read, `GRANT <owner> TO <login>`, which also lets the login write as that
+owner. A remedy is `ByHand`, names without a command, in two cases: the server is older than
+PostgreSQL 14 and has no `pg_read_all_data`; or the owner of large objects is privileged, that is, it
+is or can become a superuser or a role with `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or is a member
+of a `pg_` role other than `pg_database_owner`, because membership in it would give the panel's login
+those rights. `SUPERUSER` is never proposed. The commands help a login that inherits the rights of its
+roles, as logins do by default.
+
+`DbDumps::dump(server, database, into, watch)` writes the copy into a file and answers its size and
+SHA-256.
+
+- The program is `/usr/lib/postgresql/<N>/bin/pg_dump` with the greatest `<N>`; the program and the
+  directories down to it belong to root and nobody else may write them, otherwise the next one is
+  taken with a warning in the log. Without one the error names the package `postgresql-client`. A
+  server newer than the program is refused before the program starts.
+- The format is `custom`, packed with zstd, or with gzip where `pg_dump` is older than 16 or was built
+  without zstd. Privileges, publications and subscriptions are left out; a table locked for more than
+  30 seconds fails the dump.
+- The program gets an environment of its own and nothing from `keel`: the address, the login, the
+  password, the database and the TLS mode go as variables of libpq, since arguments are visible to
+  every user of the host and a database name in an argument could be read as a connection string.
+  `HOME`, the service file, the password file and the client certificate point into an empty
+  directory made for the one dump.
+- The address passes the checks of every other connection, and `PGHOSTADDR` carries the checked
+  addresses, so `pg_dump` resolves nothing. `Verify` is `verify-full`. A pasted CA is the only root
+  then; without one the roots are the ones of the system,
+  `/etc/ssl/certs/ca-certificates.crt`, not the bundled ones of the driver. `Off` is `disable`. The
+  ways to sign in are those the driver accepts, set by `PGREQUIREAUTH`, which libpq knows from 16.
+- `keel` creates the file, mode 0600, and refuses one that is already there. Whatever goes wrong, the
+  file is removed. A server behind a socket is refused: it is the one of this host, and the agent dumps
+  its databases.
+- A dump gets 15 minutes and a second for every 2 MiB of the database, at most a day. It stops when
+  less than 1 GiB stays free where the file lies. `Watch` carries a question whether to stop, asked
+  twice a second, and hears the bytes written so far.
+- A stop, the end of the time, the lack of space and a caller that went away kill the process group
+  and wait for its end before the file is removed. When `keel` itself dies, systemd ends the program
+  with the service.
+- Two dumps run at once, one on a server; the others wait, and a waiting one can be stopped. A dump is
+  a connection beside the four of the client.
+
+Any exit status but zero is an error; there is no partial success. The words of `pg_dump` choose the
+key: `denied`, `row_security`, `dump_version`, `dump_space`, `busy`, `connect`, `auth`, `tls`,
+`not_found` or `dump_failed`. The words of the server inside them come in its `lc_messages`, which the
+login may not change, so on a server that speaks another language a refusal may arrive as
+`dump_failed` with the same text. At most 1000 characters are shown, from the first error on, and
+nothing when the text carries the password.
 
 ## The panel bundle
 

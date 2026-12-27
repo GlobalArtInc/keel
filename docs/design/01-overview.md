@@ -240,7 +240,7 @@ lists them with the product they belong to, not as a fixed path.
 | `crates/system` | `keel-system`: system modules, one cargo feature per module |
 | `crates/host` | `keel-host`: `HostExecutor` client and the `host` module |
 | `crates/host-agent` | `keel-host-agent`: the agent side, run as the `privileged` subcommand |
-| `crates/dbclient` | `keel-dbclient`: the `DbClient` service for remote PostgreSQL, MariaDB and MySQL servers and the `dbclient` module ([05-modules.md](05-modules.md)) |
+| `crates/dbclient` | `keel-dbclient`: the `DbClient` service for remote PostgreSQL, MariaDB and MySQL servers, the `DbDumps` service for copies of PostgreSQL databases on them and the `dbclient` module ([05-modules.md](05-modules.md)) |
 | `crates/release` | `keel-release`: the release manifest, its Ed25519 signature and the verifier the root side and the facade share, the bin `keel-release` (`keygen`, `sign`, `refresh`, `verify`), the public release keys under `keys/` and `channel.json` with the `contract` and `min_upgrade_from` of the next release; from M4 |
 | `crates/storage` | `keel-storage`: a small client of S3 storages for backups ([04-storage.md](04-storage.md)); depends on `keel-types` alone; the module `backup` checks the storages with it, the installation backup and the site archives of `panel` are still written to local directories |
 | `crates/client` | `keel-client`: the Rust client of the wire contract, for a peer installation and the conformance suite: typed calls, credentials, on-behalf, keyed retries, a pinned certificate or the system roots, the pull feed as a stream; depends on `keel-types` alone; from M6 |

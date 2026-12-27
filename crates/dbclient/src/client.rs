@@ -12,8 +12,9 @@ use tokio::sync::{Mutex as Exclusive, Semaphore, oneshot};
 
 use crate::api::{
     Access, ClientHost, Database, DbClient, Dropped, Login, NewLogin, Owned, Password, Probe,
-    Server, ServerKind, Size,
+    Readable, Server, ServerKind, Size,
 };
+use crate::dump::{Facts, Gauge};
 use crate::error::{self, BUSY, CONNECT, INTERNAL, LOST, TIMEOUT, UNSUPPORTED};
 use crate::{mariadb, network, postgres};
 
@@ -159,12 +160,7 @@ impl Client {
     }
 
     fn hold(&self, server: &Server) -> Result<Held> {
-        let key = format!(
-            "{:?}|{}|{}",
-            server.kind,
-            network::key_of(&server.host)?,
-            server.port
-        );
+        let key = network::server_key(server)?;
         let mut gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
         let gate = Arc::clone(gates.entry(key.clone()).or_insert_with(|| {
             Arc::new(Gate {
@@ -339,6 +335,17 @@ async fn settle(server: &Server, tracked: &Tracked, overall: Duration) {
 }
 
 #[async_trait]
+impl Gauge for Client {
+    async fn gauge(&self, server: &Server, database: &str) -> Result<Facts> {
+        let database = database.to_owned();
+        self.read(server, move |server| async move {
+            postgres::gauge(&server, &database).await
+        })
+        .await
+    }
+}
+
+#[async_trait]
 impl DbClient for Client {
     async fn probe(&self, server: &Server) -> Result<Probe> {
         self.read(server, |server| async move {
@@ -376,6 +383,20 @@ impl DbClient for Client {
                 ServerKind::Postgresql => postgres::sizes(&server).await,
                 ServerKind::Mariadb => mariadb::sizes(&server).await,
             }
+        })
+        .await
+    }
+
+    async fn readable(&self, server: &Server, database: &str) -> Result<Readable> {
+        if server.kind != ServerKind::Postgresql {
+            return Err(error::failure(
+                UNSUPPORTED,
+                "only the rights on a PostgreSQL database are read",
+            ));
+        }
+        let database = database.to_owned();
+        self.read(server, move |server| async move {
+            postgres::readable(&server, &database).await
         })
         .await
     }
