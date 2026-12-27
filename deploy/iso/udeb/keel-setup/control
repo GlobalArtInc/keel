@@ -1,0 +1,8 @@
+Package: keel-setup
+Version: @VERSION@
+Architecture: all
+Section: debian-installer
+Priority: standard
+Installer-Menu-Item: 2700
+Maintainer: The Keel project
+Description: Choose what Keel installs

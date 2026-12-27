@@ -1,0 +1,98 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+. /usr/lib/keel-setup/answers.sh
+
+MOUNT=/keel-iso/medium
+PLAIN=$ANSWERS_STATE/lines
+NOW=$ANSWERS_STATE/now
+LATER=$ANSWERS_STATE/later
+
+log() {
+  logger -t keel-answers "$@"
+}
+
+discard() {
+  rm -f "$PLAIN" "$NOW" "$LATER" "$HELD"
+}
+
+undo() {
+  forget "$PLAIN"
+  discard
+}
+
+refuse() {
+  trap - EXIT
+  log "$1"
+  undo
+  db_subst keel-answers/failed REASON "$1"
+  db_fset keel-answers/failed seen false
+  db_input critical keel-answers/failed || true
+  db_go || true
+  exit 0
+}
+
+mount_medium() {
+  for type in iso9660 vfat; do
+    modprobe "$type" 2>/dev/null || log "no module $type"
+    if mount -t "$type" -o ro "$ANSWERS_MEDIUM" "$MOUNT" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+db_x_loadtemplatefile /usr/share/keel-setup/keel-answers.templates keel-answers
+umask 077
+mkdir -p "$ANSWERS_STATE" "$MOUNT"
+discard
+
+update-dev --settle || log "waiting for the disks returned an error"
+if [ ! -e "$ANSWERS_MEDIUM" ]; then
+  log "no medium labelled KEELANSWERS"
+  exit 0
+fi
+if ! drive=$(answers_disk); then
+  refuse "it is a fixed disk of this server; use a CD image or a USB stick"
+fi
+if ! mount_medium; then
+  refuse "it carries no ISO 9660 or FAT file system"
+fi
+if [ ! -f "$MOUNT/answers.cfg" ]; then
+  umount "$MOUNT"
+  refuse "it holds no file answers.cfg"
+fi
+trap undo EXIT
+if ! plain_lines "$MOUNT/answers.cfg" >"$PLAIN"; then
+  rm -f "$PLAIN"
+  umount "$MOUNT"
+  refuse "answers.cfg has a line the installer does not understand"
+fi
+umount "$MOUNT"
+if [ ! -s "$PLAIN" ]; then
+  refuse "answers.cfg holds no answers"
+fi
+if grep -q '@EDIT-ME@' "$PLAIN"; then
+  refuse "answers.cfg still has the placeholder @EDIT-ME@ in the place of an answer"
+fi
+split_lines "$PLAIN" "$NOW" "$LATER"
+if [ -s "$NOW" ] && ! debconf-set-selections "$NOW"; then
+  refuse "answers.cfg has a line the installer does not understand"
+fi
+
+case $drive in
+  sr*)
+    log "taking $drive away, so that the package manager does not look for packages on it"
+    echo 1 >"/sys/block/$drive/device/delete"
+    update-dev --settle || log "waiting for $drive to go returned an error"
+    depmod -a || log "the list of kernel modules was not made again"
+    udevadm control --reload || log "udev did not read the list of kernel modules again; a network card may stay without its driver"
+    ;;
+esac
+
+if [ -s "$LATER" ]; then
+  mv "$LATER" "$HELD"
+fi
+trap - EXIT
+rm -f "$PLAIN" "$NOW" "$LATER"
+log "the answers of the medium are loaded; those that write to a disk wait for the check of the disks"

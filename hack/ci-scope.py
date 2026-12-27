@@ -68,6 +68,7 @@ PATH_RULES = (
     (r"contracts/(?:fixtures|schema)/.*", ("keel-types",), ("frontend", "lint", "binary", "browser")),
     (r"contracts/icons\.json", ("keel-kernel",), ("frontend", "binary", "browser")),
     (r"contracts/.*", ("keel-dev",), ("frontend", "lint", "binary", "browser")),
+    (r"(?:deploy|hack)/iso/.*|hack/check-iso\.sh", (), ()),
     (r"deploy/.*", DEPLOYED, ("binary",)),
     (r"deny\.toml", (), ("lint",)),
     (r"\.github/workflows/(?:release|refresh-channel)\.yml", (), ("rest", "binary")),
@@ -340,6 +341,10 @@ def self_test():
         "the CI actions": (on(".github/actions/rust-setup/action.yml"), everything),
         "a script of hack": (on("hack/e2e.sh"), everything),
         "a stand": (on("hack/containers-stand/checks/40-ports.sh"), set()),
+        "the installation ISO": (
+            on("deploy/iso/target/usr/local/sbin/keel-setup", "hack/iso/vm.py", "hack/check-iso.sh"),
+            set(),
+        ),
         "the size cap": (on("hack/size-cap"), set()),
         "the size check": (on("hack/check-size.sh"), set()),
         "the test of the size check": (on("hack/check-size-test.sh"), set()),
