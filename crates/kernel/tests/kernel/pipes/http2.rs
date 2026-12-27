@@ -23,7 +23,7 @@ async fn a_stream_over_http2_carries_every_byte_and_its_end_leaves_its_neighbour
 
 #[keel_testkit::tokio::test]
 async fn keys_a_machine_does_not_read_yet_are_kept_and_leave_the_connection_to_the_others() {
-    const KEYS: usize = 3000;
+    const KEYS: usize = 40_000;
     let harness = Harness::new().module(&DESK).boot().await;
     let first = card_of(&harness, Who::A1).await;
     let second = card_of(&harness, Who::A1).await;
