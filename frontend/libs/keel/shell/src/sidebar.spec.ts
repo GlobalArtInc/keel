@@ -72,6 +72,13 @@ function noProduct(): Boot {
   return load('boot-none.json');
 }
 
+function twoProductsWithHome(): Boot {
+  return {
+    ...twoProducts(),
+    shortcuts: [{ screen: 'dns.zone.list', label: 'dns.zone.list.title', icon: 'globe' }],
+  };
+}
+
 function oneProduct(): Boot {
   const boot = twoProducts();
   const [dns] = boot.products;
@@ -451,18 +458,19 @@ describe('the menu on the home page', () => {
   });
 
   it('a menu slid out there is folded again after a screen of an area and back', async () => {
-    const fixture = await render(twoProducts());
+    const fixture = await render(twoProductsWithHome());
     one(fixture, '.side')?.dispatchEvent(new MouseEvent('mouseenter'));
     await settle(fixture);
     expect(menuFolded(fixture)).toBe(false);
 
     await visit(fixture, '/f/dns.zone.list');
     await visit(fixture, '/');
+    expect(TestBed.inject(Router).url).toBe('/');
     expect(menuFolded(fixture)).toBe(true);
   });
 
   it('drops a focus the mouse left in the menu, so arriving there folds it', async () => {
-    const fixture = await render(twoProducts());
+    const fixture = await render(twoProductsWithHome());
     await visit(fixture, '/f/dns.zone.list');
     const item = one(fixture, 'phx-sidebar-item[data-func="dns.zone.list"] a') as HTMLElement;
     const matches = item.matches.bind(item);
@@ -473,31 +481,33 @@ describe('the menu on the home page', () => {
     expect(document.activeElement).toBe(item);
 
     await visit(fixture, '/');
+    expect(TestBed.inject(Router).url).toBe('/');
     expect(document.activeElement).not.toBe(item);
     expect(menuFolded(fixture)).toBe(true);
   });
 
   it('keeps a focus from the keyboard, and the menu stays out for it', async () => {
-    const fixture = await render(twoProducts());
+    const fixture = await render(twoProductsWithHome());
     await visit(fixture, '/f/dns.zone.list');
     const item = one(fixture, 'phx-sidebar-item[data-func="dns.zone.list"] a') as HTMLElement;
     item.focus();
 
     await visit(fixture, '/');
+    expect(TestBed.inject(Router).url).toBe('/');
     expect(document.activeElement).toBe(item);
     expect(menuFolded(fixture)).toBe(false);
   });
 
   it('slides out as the pointer reaches an area of the strip, not the sign', async () => {
     const fixture = await render(twoProducts());
-    const over = async (selector: string): Promise<void> => {
+    const enter = async (selector: string): Promise<void> => {
       const target = one(fixture, selector) as HTMLElement;
-      target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      target.dispatchEvent(new MouseEvent('mouseenter'));
       await settle(fixture);
     };
-    await over('keel-areas a[data-home]');
+    await enter('keel-areas a[data-home]');
     expect(menuFolded(fixture)).toBe(true);
-    await over('keel-areas a[data-area="dns"] .label');
+    await enter('keel-areas a[data-area="dns"]');
     expect(menuFolded(fixture)).toBe(false);
   });
 

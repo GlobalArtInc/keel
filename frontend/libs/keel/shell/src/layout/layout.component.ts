@@ -126,7 +126,7 @@ export function plainClick(event: MouseEvent): boolean {
             [home]="home()"
             (openArea)="openArea($event)"
             (openHome)="goHome($event)"
-            (mouseover)="peekOverArea($event)"
+            (reachArea)="peek()"
           />
         }
         <phx-sidebar
@@ -618,12 +618,6 @@ export class KeelLayoutComponent {
     const state = this.sidebar()?.state;
     if (this.striped() && state?.sidebarCollapsed()) {
       state.openSidebar();
-    }
-  }
-
-  protected peekOverArea(event: Event): void {
-    if (event.target instanceof Element && event.target.closest('a[data-area]') !== null) {
-      this.peek();
     }
   }
 
