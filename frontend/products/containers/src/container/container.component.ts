@@ -178,13 +178,15 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
         }
         @if (removed()) {
           <phx-banner class="removed" status="warning">{{ t(keys.removed) }}</phx-banner>
-        } @else if (problem(); as error) {
-          <phx-banner class="stale" status="warning">
-            {{ t(keys.unreloaded, { reason: describe(error) }) }}
-            <button phxBannerActions phxButton type="button" class="reload" (click)="load()">
-              {{ t(retry) }}
-            </button>
-          </phx-banner>
+        } @else {
+          @if (problem(); as error) {
+            <phx-banner class="stale" status="warning">
+              {{ t(keys.unreloaded, { reason: describe(error) }) }}
+              <button phxBannerActions phxButton type="button" class="reload" (click)="load()">
+                {{ t(retry) }}
+              </button>
+            </phx-banner>
+          }
         }
       }
     </ng-template>
