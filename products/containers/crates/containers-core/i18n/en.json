@@ -114,7 +114,7 @@
         "add_secret": "Add a secret",
         "add_variable": "Add a variable",
         "add_volume": "Add a volume",
-        "appears": "On this server:",
+        "appears": "Will be created on this server:",
         "cancel": "Cancel",
         "cpu": "CPU cores",
         "error": {
@@ -213,7 +213,7 @@
         "restarting": "Restarting",
         "running": "Running",
         "stopped": "Stopped",
-        "unknown": "Outcome unknown",
+        "unknown": "No answer",
         "violates": "Breaks the policy"
       },
       "stays_down": "After a restart of the server it will not start by itself",

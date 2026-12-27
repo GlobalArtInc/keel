@@ -35,7 +35,7 @@
         "error": "{name}: {reason}",
         "never": "{name} does not answer.",
         "no_engine": "There is no container engine on {name}. Run on it as root: {command}",
-        "no_policy": "Containers are not set up on {name}. Run on it as root: {command}",
+        "no_policy": "{name}: containers are not set up yet. Run on it as root: {command}",
         "silent": "{name} has not answered since {at}. What is shown may be out of date."
       },
       "percent": "{value} %",

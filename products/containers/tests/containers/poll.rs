@@ -278,7 +278,7 @@ async fn a_server_without_a_policy_or_an_engine_says_what_to_run_at_once() {
         (
             Answer::Fails("host.error.policy"),
             "no_policy",
-            "Containers are not set up on This server. Run on it as root: keel containers setup",
+            "This server: containers are not set up yet. Run on it as root: keel containers setup",
         ),
         (
             Answer::Refuses("containers.failed.no_engine", json!({})),
