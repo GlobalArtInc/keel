@@ -61,7 +61,8 @@
         "products/containers/crates/containers-stacks/i18n": [
           "containers.compose",
           "containers.stack"
-        ]
+        ],
+        "products/containers/crates/containers-publish/i18n": ["containers.publication"]
       }
     },
     {
