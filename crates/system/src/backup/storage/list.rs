@@ -11,7 +11,7 @@ use super::given::{Addressing, address_of, gib_of};
 use super::reason::retold;
 use super::{
     CHECK, CREATE, DELETE, DOWN, EVENTS, FULL, GET, KEY, LIST, MANAGE, OPTIONS, PASSWORD, PREVIEW,
-    Pick, UPDATE, WORKS, Words, found,
+    Pick, UPDATE, WORKS, Words, copy, found,
 };
 
 const LOCAL: &str = "local";
@@ -34,7 +34,8 @@ struct Listed {
     kind: &'static str,
     name: String,
     state: String,
-    used: Option<String>,
+    used: Option<i64>,
+    limit: Option<i64>,
     copies: Option<u64>,
     sent_at: Option<DateTime<Utc>>,
     seal: &'static str,
@@ -72,6 +73,7 @@ fn local(words: &Words, directory: String) -> Listed {
         name: words.say("backup.storage.local", Value::Null),
         state: WORKS.to_owned(),
         used: None,
+        limit: None,
         copies: None,
         sent_at: None,
         seal: LOCAL,
@@ -89,12 +91,29 @@ fn listed(row: Model) -> Listed {
         name: row.name,
         state: row.state,
         used: None,
+        limit: row.limit_bytes,
         copies: None,
         sent_at: None,
         seal: if row.encrypt { SEAL_ON } else { SEAL_OFF },
         keyed: row.key_id.is_some(),
         error: row.error,
     }
+}
+
+async fn counted(db: &Db, rows: &mut [Listed]) -> Result<()> {
+    let ids: Vec<String> = rows
+        .iter()
+        .filter(|row| row.kind == S3)
+        .map(|row| row.id.clone())
+        .collect();
+    let mut usage = copy::usage(db, &ids).await?;
+    for row in rows.iter_mut().filter(|row| row.kind == S3) {
+        let held = usage.remove(&row.id).unwrap_or_default();
+        row.used = Some(held.used);
+        row.copies = Some(held.copies);
+        row.sent_at = held.sent_at;
+    }
+    Ok(())
 }
 
 fn notice(words: &Words, rows: &[Model]) -> Option<Notice> {
@@ -156,11 +175,12 @@ impl ListSource for Listing {
         let directory = call.require::<dyn Backups>()?.directory();
         let total = rows.len() as u64 + 1;
         let size = query.page_size as usize;
-        let data = std::iter::once(local(&words, directory.display().to_string()))
+        let mut data: Vec<Listed> = std::iter::once(local(&words, directory.display().to_string()))
             .chain(rows.into_iter().map(listed))
             .skip(size.saturating_mul(query.page.saturating_sub(1) as usize))
             .take(size)
             .collect();
+        counted(call.db(), &mut data).await?;
         let page = Page::new(data, total);
         Ok(match notice {
             Some(notice) => page.notice(notice),
@@ -187,7 +207,8 @@ pub(super) fn list() -> FunctionDef {
                 (DOWN, Tone::Danger),
                 (FULL, Tone::Warning),
             ]))
-            .column(Column::new("used", ColumnType::Text))
+            .column(Column::new("used", ColumnType::Bytes))
+            .column(Column::new("limit", ColumnType::Bytes))
             .column(Column::new("copies", ColumnType::Number))
             .column(Column::new("sentAt", ColumnType::Datetime).relative())
             .column(Column::new("seal", ColumnType::Status).map([

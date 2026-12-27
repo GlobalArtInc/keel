@@ -3,6 +3,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::ConnectionTrait;
 use keel_sdk::system::{AuditEvent, AuditSink};
 use keel_sdk::types::{ErrorCode, Scope};
 use keel_system::backup::MODULE;
@@ -599,6 +600,47 @@ async fn the_list_starts_with_this_server_and_warns_above_the_rows() {
     assert_eq!(checked["notes"].as_array().map(Vec::len), Some(1));
     let listed = data(&harness, LIST, json!({})).await;
     assert!(listed.get("notice").is_none(), "{listed}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_tells_what_its_copies_take() {
+    let harness = boot().await;
+    let limited = data(&harness, CREATE, given("a-copies")).await;
+    let unlimited = with(given("b-copies"), json!({ "limitGib": null }));
+    data(&harness, CREATE, unlimited).await;
+    let id = limited["id"].as_str().expect("an id");
+    let copies = format!(
+        "INSERT INTO backup_copy (id, storage_id, kind, source, source_id, label, path, digest, \
+         size, object, bytes, details, state, attempts, next_at, created_at, stored_at, updated_at) \
+         SELECT 'copy-' || n, '{id}', 'site', 'test', n::text, 'shop.example.com', \
+         '/srv/shop.tar.zst', '', 1, 'object-' || n, bytes, '{{}}', state, 0, '2100-01-01', now(), \
+         stored_at::timestamptz, now() \
+         FROM (VALUES (1, 100, 'stored', '2026-01-02T03:04:05Z'), \
+         (2, 20, 'stored', '2026-01-01T00:00:00Z'), (3, 3, 'deleting', '2026-01-01T00:00:00Z'), \
+         (4, 7, 'sending', NULL), (5, 1000, 'queued', NULL), (6, 5000, 'error', NULL)) \
+         AS given(n, bytes, state, stored_at)"
+    );
+    harness
+        .db()
+        .execute_unprepared(&copies)
+        .await
+        .expect("the copies are written");
+
+    let listed = data(&harness, LIST, json!({})).await;
+    let numbers = |at: usize| {
+        ["used", "limit", "copies", "sentAt"].map(|name| listed["data"][at][name].clone())
+    };
+    assert_eq!(
+        numbers(1),
+        [
+            json!(130),
+            json!(1_u64 << 40),
+            json!(2),
+            json!("2026-01-02T03:04:05Z")
+        ]
+    );
+    assert_eq!(numbers(2), [json!(0), Value::Null, json!(0), Value::Null]);
     harness.finish().await;
 }
 

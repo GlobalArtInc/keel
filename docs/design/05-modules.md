@@ -1670,7 +1670,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   level `admin` with the permission `backup.storage.manage`. The menu node `system/backup-storages`
   leads to the list and yields, so a product that places the list in a section of its own, as
   `hosting-backup` does, shows it there only. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
-  all copies are on this server, or names the first storage that is not available.
+  all copies are on this server, or names the first storage that is not available. Of a storage it
+  shows the bytes its copies take, counted as the limit counts them (being sent, stored or waiting
+  to be removed), the limit, the number of stored copies and when the latest copy was stored.
   `backup.storage.create` and `backup.storage.update` are the forms, `backup.storage.get` reads one
   for the form and never gives the secret key, `backup.storage.password` puts all keys of a storage
   under a new password, `backup.storage.key` hands over the file of the current key,
