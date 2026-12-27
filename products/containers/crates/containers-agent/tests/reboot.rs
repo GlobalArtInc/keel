@@ -88,16 +88,19 @@ fn the_containers_the_reboot_finds() {
             "protocol": "tcp",
         },
     ]);
-    let vacant = json!([{
-        "address": "127.0.0.1", "server_port": 18082, "container_port": 8080, "protocol": "tcp",
-    }]);
+    let local = |port: u16| {
+        json!([{
+            "address": "127.0.0.1", "server_port": port, "container_port": 8080,
+            "protocol": "tcp",
+        }])
+    };
     let name = |text: &str| Name::new(text).unwrap();
     let joined = |container: &str| json!([Network::joined_by(&name(container), name("stand"))]);
     for (place, (name, restart, script, ports)) in [
         ("wanted", "always", answering, reached),
         ("older", "always", answering, json!([])),
-        ("stopped", "always", answering, vacant),
-        ("falling", "always", "exit 1", json!([])),
+        ("stopped", "always", answering, local(18082)),
+        ("falling", "always", "exit 1", local(18083)),
         ("once", "no", "exit 0", json!([])),
         ("asking", "always", "exec sleep 9000", json!([])),
     ]

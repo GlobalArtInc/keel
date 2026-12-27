@@ -237,7 +237,11 @@ fn said_at(place: (&str, u16)) -> Result<String, ErrorKind> {
     Ok(said.trim().to_owned())
 }
 
-fn a_port_is_refused_while_no_container_answers_on_it(live: Live) {
+fn service() -> Keeper {
+    Keeper::begin(Arc::new(Live::open().server), Moment::clock()).unwrap()
+}
+
+fn a_port_is_refused_while_no_container_answers_on_it(live: &Live) {
     let place = ("127.0.0.1", 18084);
     let answers = || {
         let started = Instant::now();
@@ -278,6 +282,30 @@ fn a_port_is_refused_while_no_container_answers_on_it(live: Live) {
     let update = json!({ "op": op(43), "id": id, "digest": live.digest("3.21") });
     let id = live.finish(43, server.update_start(&asked(update)));
     answers();
+
+    live.cli(&["kill", id.as_str()]);
+    let started = Instant::now();
+    let is_patient = || assert!(started.elapsed() < PATIENCE);
+    while !live.running().is_empty() {
+        is_patient();
+        thread::sleep(Duration::from_millis(100));
+    }
+    let mut keeper = service();
+    let stranger = refuses_a_stranger();
+    keeper.pass();
+    assert!(live.running().is_empty());
+    assert_eq!(said_at(place), Err(ErrorKind::ConnectionRefused));
+    let problems = server.problems().unwrap();
+    let is_told = |key: &str| problems.iter().any(|one| one.failure.key() == key);
+    assert!(is_told("containers.failed.port_held"), "{problems:?}");
+    drop(stranger);
+    while live.running().is_empty() {
+        is_patient();
+        thread::sleep(Duration::from_millis(500));
+        keeper.pass();
+    }
+    answers();
+
     let remove = json!({ "op": op(44), "container": Which::Id(id) });
     server.remove(&asked(remove)).unwrap();
     let _stranger = refuses_a_stranger();
@@ -285,7 +313,7 @@ fn a_port_is_refused_while_no_container_answers_on_it(live: Live) {
     let flushed = Command::new("nft").args(["flush", "ruleset"]).status();
     assert!(flushed.unwrap().success());
     drop(TcpStream::connect(place).unwrap());
-    Keeper::begin(Arc::new(live.server), Moment::clock()).unwrap();
+    service();
     assert_eq!(said_at(place), Err(ErrorKind::ConnectionRefused));
 }
 
@@ -435,5 +463,5 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
         server.remove(&asked(remove)).unwrap();
     }
 
-    a_port_is_refused_while_no_container_answers_on_it(live);
+    a_port_is_refused_while_no_container_answers_on_it(&live);
 }
