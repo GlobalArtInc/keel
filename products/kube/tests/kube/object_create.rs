@@ -107,6 +107,16 @@ fn told(name: &str) -> Vec<AuditEvent> {
         .collect()
 }
 
+fn told_of_none(harness: &Harness) -> Vec<String> {
+    let person = harness.principal(Who::Admin).id;
+    journal()
+        .iter()
+        .filter(|event| event.function == CREATE && event.principal.id == person)
+        .filter(|event| event.subject.as_deref() == Some(PRODUCTION))
+        .map(|event| failure(event).to_owned())
+        .collect()
+}
+
 fn failure(event: &AuditEvent) -> &str {
     match &event.outcome {
         AuditOutcome::Failed { error } => &error.key,
@@ -137,6 +147,8 @@ async fn one_object_that_does_not_pass_keeps_all_of_them_from_being_created() {
     }
     assert_eq!(sent(&fake), Vec::<String>::new());
     assert!(announced(&harness).await.is_empty());
+    let refused = "kube.workload.error.refused";
+    assert_eq!(told_of_none(&harness), [refused], "a check is not told");
     harness.finish().await;
 }
 
@@ -205,6 +217,7 @@ async fn what_the_level_and_the_namespaces_do_not_give_is_closed_and_the_cluster
     let one = json!({ "name": "one" });
     let own = json!({ "name": "one", "namespace": "keel-access" });
     let blog = json!({ "name": "one", "namespace": "blog" });
+    let mut expected = Vec::new();
     for (access, namespaces, text, reason) in [
         ("view", "null", map("one"), "create_view_only"),
         ("work", "null", object(RBAC, "Role", &one), "create_full"),
@@ -254,7 +267,9 @@ async fn what_the_level_and_the_namespaces_do_not_give_is_closed_and_the_cluster
             let key = format!("kube.object.refusal.{reason}.text");
             assert_eq!(parts(&reply, "error"), [json!(key)], "{function} {text}");
         }
+        expected.push(format!("kube.object.refusal.{reason}.text"));
     }
+    assert_eq!(told_of_none(&harness), expected);
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
     harness.finish().await;
 }

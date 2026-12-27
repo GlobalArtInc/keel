@@ -57,6 +57,7 @@ const ERROR_CHANGED: &str = "kube.object.create.error.changed";
 const ERROR_DEFINITION: &str = "kube.object.create.error.definition";
 const ERROR_EXISTS: &str = "kube.object.create.error.exists";
 const ERROR_HOME: &str = "kube.object.create.error.home";
+const ERROR_INTERNAL: &str = "keel.error.internal";
 const ERROR_LIST: &str = "kube.object.create.error.list";
 const ERROR_LOST: &str = "kube.object.create.error.lost";
 const ERROR_NAME: &str = "kube.object.create.error.name";
@@ -292,6 +293,13 @@ impl Checked {
 
     fn is_risky(&self) -> bool {
         self.steps.iter().any(Step::is_risky)
+    }
+
+    fn failure(&self) -> Option<&KeelError> {
+        self.steps
+            .iter()
+            .filter(|step| !step.end.is_passed())
+            .find_map(|step| step.end.error.as_ref())
     }
 }
 
@@ -648,13 +656,13 @@ impl Desk {
         let mut checked = match self.agreed(agreed, last).await {
             Ok(checked) => checked,
             Err(error) => {
-                self.tell_of_none(agreed, &error, started);
+                self.tell_of_none(agreed, Some(&error), started);
                 return Err(error);
             }
         };
-        if checked.is_passed()
-            && let Some(client) = &checked.client
-        {
+        if !checked.is_passed() {
+            self.tell_of_none(agreed, checked.failure(), started);
+        } else if let Some(client) = &checked.client {
             let steps = &mut checked.steps;
             self.write(client, steps, agreed, last).await;
             self.spread(poller, steps).await;
@@ -796,11 +804,11 @@ impl Desk {
             .tell(CREATE, &subject, params, error.as_ref(), started);
     }
 
-    fn tell_of_none(&self, agreed: bool, error: &KeelError, started: Instant) {
+    fn tell_of_none(&self, agreed: bool, error: Option<&KeelError>, started: Instant) {
         let mut params = consent(agreed);
         params.insert("cluster".to_owned(), json!(self.gate.name()));
         params.insert("clusterId".to_owned(), json!(self.gate.id()));
-        let error = key_alone(error);
+        let error = error.map_or_else(|| KeelError::internal(ERROR_INTERNAL), key_alone);
         self.actor
             .tell(CREATE, self.gate.id(), params, Some(&error), started);
     }
@@ -1065,7 +1073,7 @@ fn create(lanes: &Arc<Lanes>, poller: &Arc<Poller>) -> FunctionDef {
                 let desk = Desk::of(&call, lanes, params.cluster, namespace, &params.text).await?;
                 tokio::spawn(async move { desk.create(&poller, agreed).await })
                     .await
-                    .map_err(|error| KeelError::internal("keel.error.internal").source(error))?
+                    .map_err(|error| KeelError::internal(ERROR_INTERNAL).source(error))?
             }
         })
 }

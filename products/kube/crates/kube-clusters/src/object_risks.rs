@@ -13,6 +13,7 @@ const OF_RIGHTS: [&str; 4] = [
     "cluster_role_binding",
 ];
 const DEFINITION: &str = "definition";
+const VOLUME: &str = "volume";
 const CAPABILITY: &str = "CAP_";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
@@ -27,6 +28,7 @@ pub(crate) enum RiskCode {
     AllCapabilities,
     SysAdmin,
     HostPath,
+    HostProcess,
     HostPid,
     HostIpc,
     HostNetwork,
@@ -47,6 +49,13 @@ pub(crate) fn of(kind: Option<&Entry>, object: &Value) -> BTreeSet<Risk> {
     if kind.is_some_and(is_of_rights) {
         found.insert(Risk {
             code: RiskCode::Rights,
+            container: None,
+        });
+    }
+    let is_volume = kind.is_some_and(|entry| entry.id == VOLUME);
+    if is_volume && object["spec"]["local"].is_object() {
+        found.insert(Risk {
+            code: RiskCode::HostPath,
             container: None,
         });
     }
@@ -89,6 +98,7 @@ fn codes(key: &str, value: &Value) -> Vec<RiskCode> {
         "privileged" if is_on => vec![RiskCode::Privileged],
         "hostPID" if is_on => vec![RiskCode::HostPid],
         "hostIPC" if is_on => vec![RiskCode::HostIpc],
+        "hostProcess" if is_on => vec![RiskCode::HostProcess],
         "hostNetwork" if is_on => vec![RiskCode::HostNetwork],
         "hostPath" if value.is_object() => vec![RiskCode::HostPath],
         "capabilities" => value["add"]
@@ -154,8 +164,10 @@ mod tests {
             "volumes": [{ "name": "node", "hostPath": { "path": "/" } }],
             "containers": [
                 { "name": "all", "securityContext": { "capabilities": { "add": ["all"] } } },
+                { "name": "windows", "securityContext": { "windowsOptions": { "hostProcess": true } } },
                 { "name": "bind", "securityContext": { "capabilities": { "add": ["NET_BIND_SERVICE"] } } },
             ],
+            "securityContext": { "windowsOptions": { "hostProcess": true } },
             "ephemeralContainers": [
                 { "name": "debug", "securityContext": { "capabilities": { "add": ["CAP_SYS_ADMIN"] } } },
             ],
@@ -166,6 +178,8 @@ mod tests {
                 (RiskCode::AllCapabilities, Some("all".to_owned())),
                 (RiskCode::SysAdmin, Some("debug".to_owned())),
                 (RiskCode::HostPath, None),
+                (RiskCode::HostProcess, None),
+                (RiskCode::HostProcess, Some("windows".to_owned())),
                 (RiskCode::HostPid, None),
                 (RiskCode::HostIpc, None),
                 (RiskCode::HostNetwork, None),
@@ -190,6 +204,9 @@ mod tests {
         }
         let of_node = json!({ "spec": { "hostPath": { "path": "/data" } } });
         assert_eq!(found("volume", &of_node), whole(RiskCode::HostPath));
+        let of_disk = json!({ "spec": { "local": { "path": "/mnt/disks/one" } } });
+        assert_eq!(found("volume", &of_disk), whole(RiskCode::HostPath));
+        assert!(found("backups.example.com", &of_disk).is_empty());
         assert!(found("definition", &of_node).is_empty());
     }
 }
