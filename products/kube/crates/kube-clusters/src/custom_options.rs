@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::tokio::time::Instant;
-use keel_kube_client::account::CustomKind;
 
 use crate::api::scoped_cluster;
+use crate::definition_list::{self, Named};
 use crate::object_list::{Picked, READ, Reader};
-use crate::object_place::{Gate, Refusal, custom_kind};
+use crate::object_place::{Gate, Refusal};
 use crate::search::folded;
 use crate::snapshots::Sheet;
-use crate::{cluster, definition_list, snapshot};
+use crate::{cluster, snapshot};
 
 pub(crate) const OPTIONS: &str = "kube.custom.options";
 const MAX_OPTIONS: u32 = 1000;
@@ -19,9 +19,11 @@ const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Offered {
-    name: CustomKind,
+    name: String,
+    group: String,
     kind: String,
     label: String,
+    list: Option<&'static str>,
 }
 
 impl Offered {
@@ -30,39 +32,34 @@ impl Offered {
             .lines
             .iter()
             .filter_map(|line| {
+                let Named { name, group, list } = definition_list::named(line)?;
                 Some(Self {
-                    name: definition_list::own_kind(line)?,
+                    name,
+                    group,
                     kind: line.name.clone(),
                     label: worded(&line.name),
+                    list,
                 })
             })
             .collect();
         found.sort_by_cached_key(|own| {
-            let group = own.name.group().to_owned();
-            (
-                group,
-                own.label.to_lowercase(),
-                own.name.plural().to_owned(),
-            )
+            let group = own.group.clone();
+            (group, own.label.to_lowercase(), own.name.clone())
         });
         found.into()
     }
 
     fn holds(&self, needle: &str) -> bool {
-        [
-            self.name.group(),
-            self.name.plural(),
-            &self.kind,
-            &self.label,
-        ]
-        .iter()
-        .any(|text| folded(text).contains(needle))
+        [&self.name, &self.kind, &self.label]
+            .iter()
+            .any(|text| folded(text).contains(needle))
     }
 
     fn choice(&self) -> Choice {
         Choice {
-            group: Some(self.name.group().to_owned()),
-            ..Choice::new(self.name.to_string(), self.label.as_str())
+            group: Some(self.group.clone()),
+            to: self.list.map(str::to_owned),
+            ..Choice::new(self.name.as_str(), self.label.as_str())
         }
     }
 }
@@ -130,10 +127,7 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader, last: &Last) -> Res
     };
     let kinds = read(call.db(), &gate, reader, last).await?;
     if !query.values.is_empty() {
-        let asked = kinds.iter().filter(|own| {
-            let name = own.name.to_string();
-            query.values.contains(&name)
-        });
+        let asked = kinds.iter().filter(|own| query.values.contains(&own.name));
         return Ok(Choices {
             data: asked.map(Offered::choice).collect(),
             more: false,
@@ -183,11 +177,12 @@ async fn read(db: &Db, gate: &Gate, reader: &Reader, last: &Last) -> Result<Arc<
 }
 
 fn after(kinds: &[Offered], cursor: &str) -> Result<usize> {
-    let name = custom_kind(cursor)
+    let (_, group) = cursor
+        .split_once('.')
         .ok_or_else(|| KeelError::validation("keel.error.validation").field("cursor"))?;
-    let place = kinds.iter().position(|own| own.name == name);
+    let place = kinds.iter().position(|own| own.name == cursor);
     Ok(place.map_or_else(
-        || kinds.partition_point(|own| own.name.group() < name.group()),
+        || kinds.partition_point(|own| own.group.as_str() < group),
         |place| place + 1,
     ))
 }
@@ -221,9 +216,11 @@ mod tests {
         names
             .iter()
             .map(|(group, plural)| Offered {
-                name: CustomKind::new(group, plural).expect("an own kind"),
+                name: format!("{plural}.{group}"),
+                group: (*group).to_owned(),
                 kind: "Backup".to_owned(),
                 label: "Backup".to_owned(),
+                list: None,
             })
             .collect()
     }
@@ -263,7 +260,7 @@ mod tests {
             ("gone.b.example.com", Some(1)),
             ("gone.c.example.com", Some(3)),
             ("plans", None),
-            ("secrets.b.example.com", None),
+            ("", None),
         ] {
             assert_eq!(after(&kinds, cursor).ok(), place, "{cursor}");
         }

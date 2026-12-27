@@ -126,14 +126,19 @@ Argo CD: a change of those starts anything under the account of their controller
 `cluster-admin`.
 
 The custom kinds of a cluster are listed by name, from what the cluster says it serves. The empty
-group, the groups of the catalog, the other groups of Kubernetes itself and of its metrics, a
-resource called `secrets` and names that are not DNS-1123 names are refused: `events.k8s.io`, say,
-would name the Secrets that events speak of. `snapshot.storage.k8s.io` is an add-on and stays
-custom. In a cluster connected for chosen namespaces at `view` the custom kinds are
-read only in those namespaces. The rights are given name by name and only by the manifest of
-`kube.cluster.rights`: the one shown before connecting names no custom kind, and a kind defined
-later is not in the one applied earlier. Until the command is run again such a kind is `outdated`,
-with the way to it; an account with `full` in the whole cluster reads every kind at once.
+group, the groups of Kubernetes itself, in the catalog or not, and of its metrics, a resource called
+`secrets` and names that are not DNS-1123 names are refused: `events.k8s.io`, say, would name the
+Secrets that events speak of. `snapshot.storage.k8s.io` is an add-on and stays custom. Of a group of
+the catalog that comes from definitions (`is_defined` in `catalog.rs`: `autoscaling.k8s.io`,
+`gateway.networking.k8s.io`, `keda.sh` and Flux) only the kinds of the catalog are refused, because
+they have rules and rights of their own; another one beside them, such as
+`verticalpodautoscalercheckpoints.autoscaling.k8s.io`, is custom. `notification.toolkit.fluxcd.io`
+is refused whole: its messages may hold keys. In a cluster connected for chosen namespaces at `view`
+the custom kinds are read only in those namespaces. The rights are given name by name and only by
+the manifest of `kube.cluster.rights`: the one shown before connecting names no custom kind, and a
+kind defined later is not in the one applied earlier. Until the command is run again such a kind is
+`outdated`, with the way to it; an account with `full` in the whole cluster reads every kind at
+once.
 
 Workloads can be changed in the whole cluster or in the chosen namespaces; elsewhere Keel can only
 look. The cluster page shows the access that was chosen and lets it be changed. Connecting and
@@ -215,9 +220,9 @@ or when the access moved between the whole cluster and chosen namespaces.
 For an account that came from a kubeconfig file `own` is false, there is no manifest and no command,
 and the cluster is not asked. The custom kinds are asked from the cluster at that moment, for at
 most 4 seconds together with opening the connection. `customKnown` is false when the cluster does
-not answer or refuses, answers with the bare list of its groups, or has a silent group outside the
-catalog. The manifest then names no custom kinds at all and is given all the same, because it is
-needed most when a right is missing. Applying it takes away the rights on custom kinds given
+not answer or refuses, answers with the bare list of its groups, or has a silent group that may hold
+custom kinds. The manifest then names no custom kinds at all and is given all the same, because it
+is needed most when a right is missing. Applying it takes away the rights on custom kinds given
 earlier, so the screen has to say so. With `full` in the whole cluster the manifest does not depend
 on the custom kinds, so the cluster is not asked and `customKnown` is true. `kube.cluster.edit`
 answers with the same manifest and the same `customKnown` when the rights of an account of Keel
@@ -483,7 +488,7 @@ the log or the YAML, answers it as an error: `outside`, `left_out`, `nothing_rea
 `terminal_own` and `closed` are `forbidden`, `kind` is `validation`, and `secrets_off`, a right the
 account lacks and silence are `unavailable`. The address of an object is
 `<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512 bytes, where the kind is an id of the
-catalog or `<plural>.<group>` of a custom resource; groups of the catalog and of Kubernetes are
+catalog or `<plural>.<group>` of a custom resource; what is not a custom kind (section 3) is
 refused there, and Secrets have no address in `kube.object.*`. A row carries the address as
 `object`, and as `id` the address with the `uid` of the object, which is what a deletion takes.
 
@@ -664,15 +669,23 @@ table has none of these, and only the words shown are kept. How many objects the
 counted. The kind leads to its objects: to the section of Keel when there is one, as for Flux, KEDA
 and the Gateway API, otherwise to `kube.custom.list`, and nowhere when that list would refuse it.
 
+A section whose kinds come from definitions takes `scope.kind` too, `<plural>.<group>` of one of its
+own kinds; anything else is the refusal `kube.custom.list` gives, before the cluster is asked. The
+list then holds that kind alone: its rows, their number, the search, the export and what is said of
+kinds that were not read. It is chosen from the snapshot of the whole section, so the cluster is not
+asked again, and a list of several kinds is headed by the chosen one, as `kube.custom.list` is.
+The other sections do not read `scope.kind`.
+
 `kube.custom.list` shows the objects of one kind, `scope.kind`, written `<plural>.<group>`, of the
 cluster in `scope.cluster`. It is one function for every such kind, so what it may read is decided
 before anything is sent (`custom_kinds.rs`, `chosen_kind` in `object_place.rs`):
 
-1. The name is at most 253 characters, both parts are DNS-1123 names, the group is not empty and
-   belongs neither to the catalog nor to Kubernetes, and the resource is not called `secrets`:
-   the rules of the manifest (section 3), kept in one type, `CustomKind`, which nothing builds
-   without them. So neither a Secret nor a kind with rules of its own is reached through this list.
-   Anything else is a refusal of `scope.kind` and the cluster is not asked.
+1. The name is at most 253 characters, both parts are DNS-1123 names, the group is not empty and is
+   not one of Kubernetes or `notification.toolkit.fluxcd.io`, the two together are not a kind of the
+   catalog, and the resource is not called `secrets`: the rules of the manifest (section 3), kept in
+   one type, `CustomKind`, which nothing builds without them. So neither a Secret nor a kind with
+   rules of its own is reached through this list. Anything else is a refusal of `scope.kind` and the
+   cluster is not asked.
 2. The cluster has to name the kind in its summed answer about what it serves. The versions, the
    name of the kind and whether it has namespaces are taken from there and never from the caller. A
    kind the cluster calls `Secret`, whatever its resource and group, is refused in this list, on the
@@ -1233,15 +1246,16 @@ fails, grey while it is new. Without the right to read Secrets its menu has no R
 | Custom | Definitions, and under it the custom kinds of the chosen cluster by group |
 
 The kinds of the last branch are not declared: it grows from `kube.custom.options`
-([05-modules.md](05-modules.md)). Each is a choice with the name `<plural>.<group>` as its value, the
-group beside it and the kind in words as its label (`BGPPeer` is BGP Peer), and opens
-`kube.custom.list` with that name as `kind`. They are taken from the snapshot of
-`kube.definition.list`, so the menu and the list cost the cluster one reading, and are ordered by
-group and then by label. Only what `kube.custom.list` shows is offered: a Secret, a name that is not
-valid and the kinds of the groups of the catalog and of Kubernetes are left out, and the last have
-entries of their own where Keel has a section for them. Without a cluster there are none. A refusal
-is the error of `kube.namespace.options`; when the cluster is silent, the last answer it gave to the
-same connection and rights is offered, for a day at most and not after a restart.
+([05-modules.md](05-modules.md)). Each is a choice with the name `<plural>.<group>` as its value,
+the group beside it and the kind in words as its label (`BGPPeer` is BGP Peer), and opens
+`kube.custom.list` with that name as `kind`. A kind that has a section of Keel names the list of it
+in `to` and opens that one with the same `kind`, so a kind with rules of its own is not read by the
+common list. They are taken from the snapshot of `kube.definition.list`, so the menu and the list
+cost the cluster one reading, and are ordered by group and then by label. Only what one of these
+lists shows is offered: a Secret, a name that is not valid and the kinds of the groups of Kubernetes
+are left out. Without a cluster there are none. A refusal is the error of `kube.namespace.options`;
+when the cluster is silent, the last answer it gave to the same connection and rights is offered,
+for a day at most and not after a restart.
 
 What a cluster does not serve is not in its menu either: an entry is left out when the cluster has
 none of its kinds, and a branch when all its entries are. The poll asks which kinds of the catalog

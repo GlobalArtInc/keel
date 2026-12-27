@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::serde_json;
+use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::Texts;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout, timeout_at};
@@ -17,12 +17,13 @@ use keel_kube_client::{
 };
 
 use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, Stored};
+use crate::custom_list::HEADING;
 use crate::flux_page::{self, TOOLKIT};
 use crate::kinds::{OwnColumn, Section};
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_create::button_of;
 use crate::object_page::GET;
-use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::object_place::{Gate, KIND_PARAM, ObjectAddress, ObjectRow, Refusal, foreign_kind};
 use crate::search;
 use crate::showing::Showing;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
@@ -254,6 +255,18 @@ impl Found {
             .chain(sheet.missed.iter().cloned())
             .collect();
         Self { sheet, missed }
+    }
+
+    fn only(self, kind: Option<&Entry>) -> Self {
+        let Some(kind) = kind else {
+            return self;
+        };
+        let mut missed = self.missed;
+        missed.retain(|one| one.kind == kind.kind);
+        Self {
+            sheet: Arc::new(self.sheet.only(kind)),
+            missed,
+        }
     }
 }
 
@@ -1037,11 +1050,49 @@ pub(crate) struct Objects {
     pub reader: Reader,
 }
 
+fn chosen_entry(section: &Section, scope: &Map<String, Value>) -> Result<Option<&'static Entry>> {
+    let given = scope
+        .get(KIND_PARAM)
+        .filter(|given| section.is_defined() && !given.is_null());
+    let Some(given) = given else {
+        return Ok(None);
+    };
+    let named = given.as_str().and_then(|text| text.split_once('.'));
+    named
+        .and_then(|named| entries(section.kinds).find(|entry| (entry.plural, entry.group) == named))
+        .map(Some)
+        .ok_or_else(foreign_kind)
+}
+
 #[async_trait]
 impl ListSource for Objects {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let chosen = chosen_entry(self.section, &call.params().scope)?;
+        let Some(entry) = chosen.filter(|_| self.section.is_mixed()) else {
+            return self.page(call, spec, None).await;
+        };
+        let page = self.page(call, spec, Some(entry)).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let named = json!({ "kind": entry.kind, "group": entry.group });
+        let heading = texts.text(lang, HEADING, &named);
+        Ok(page.heading(heading.unwrap_or_else(|| HEADING.to_owned())))
+    }
+}
+
+impl Objects {
+    async fn page(
+        &self,
+        call: &Call<ListQuery>,
+        spec: &ListSpec,
+        only: Option<&'static Entry>,
+    ) -> Result<Page<Listed>> {
+        let kinds = || {
+            let is_asked = move |entry: &&Entry| only.is_none_or(|one| one.id == entry.id);
+            entries(self.section.kinds).filter(is_asked)
+        };
         let query = call.params();
         let showing = if is_placed(self.section) {
             Showing::of_scope(&query.scope)?
@@ -1055,7 +1106,7 @@ impl ListSource for Objects {
         };
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
-        let placed = entries(self.section.kinds).find(|entry| entry.namespaced);
+        let placed = kinds().find(|entry| entry.namespaced);
         let shown = |is_empty| showing.told(&gate, placed?, is_empty, texts.as_ref(), lang);
         let Some(picked) = picked else {
             return Ok(Page::new(Vec::new(), 0).notes(shown(false)));
@@ -1077,9 +1128,10 @@ impl ListSource for Objects {
             },
         )?;
         let Found { sheet, missed } = match read {
-            Ok(found) => found,
+            Ok(found) => found.only(only),
             Err(refusal) => {
-                let notice = refusal.notice(cluster, texts.as_ref(), lang);
+                let own = only.and_then(|entry| gate.list(entry, &picked.names).err());
+                let notice = own.unwrap_or(refusal).notice(cluster, texts.as_ref(), lang);
                 return Ok(Page::new(Vec::new(), 0).notice(notice));
             }
         };
@@ -1138,8 +1190,7 @@ impl ListSource for Objects {
             .collect();
         let left_out = [
             sheet.cut.then(|| {
-                let spread =
-                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &picked.names));
+                let spread = kinds().find_map(|entry| gate.spread(entry, &picked.names));
                 let is_wide = spread.is_some();
                 let key = own.map_or_else(|| cut(is_wide), |own| own.cut(is_wide));
                 (key, json!({ "limit": sheet.among(spread.as_ref()) }))
@@ -1259,6 +1310,7 @@ pub(crate) fn listed(
     let namespace = is_placed(section).then_some(NAMESPACE);
     let narrowed = namespace.map(|_| NAMESPACES_PARAM);
     let kind = section.is_mixed().then_some(KIND);
+    let chosen = section.is_defined().then_some(KIND_PARAM);
     let searched: Vec<&str> = match section.own {
         Some(own) => own.search().to_vec(),
         None => section
@@ -1276,7 +1328,7 @@ pub(crate) fn listed(
         section.columns.iter().partition(|own| own.key == STATUS);
     let mut screen = List::new(&format!("{}.title", section.function))
         .continuous()
-        .scope([CLUSTER_PARAM].into_iter().chain(narrowed))
+        .scope([CLUSTER_PARAM].into_iter().chain(narrowed).chain(chosen))
         .search(
             [NAME]
                 .into_iter()

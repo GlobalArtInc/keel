@@ -178,6 +178,19 @@ impl Sheet {
         }
     }
 
+    pub(crate) fn only(&self, kind: &Entry) -> Self {
+        let lines = self.lines.iter().filter(|line| line.kind.id == kind.id);
+        let missed = self.missed.iter().filter(|one| one.kind == kind.kind);
+        Self {
+            lines: lines.cloned().collect(),
+            drawn: self.drawn.clone(),
+            cut: self.cut,
+            missed: missed.cloned().collect(),
+            closed: self.closed.clone(),
+            weight: self.weight,
+        }
+    }
+
     pub(crate) fn is_whole(&self) -> bool {
         !self.cut && self.is_complete()
     }

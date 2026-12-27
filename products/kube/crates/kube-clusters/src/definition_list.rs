@@ -24,7 +24,6 @@ const CREATED_AT: &str = "createdAt";
 const NAMESPACED: &str = "namespaced";
 const WHOLE: &str = "cluster";
 const CHOSEN: (&str, &str) = (CLUSTER_PARAM, "$screen.params.cluster");
-const OWN_LISTS: [&str; 2] = ["autoscaling.k8s.io", "gateway.networking.k8s.io"];
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(GROUP, Shape::Text),
@@ -41,6 +40,12 @@ pub(crate) const READS: Reads = Reads {
 };
 
 pub(crate) struct Definitions;
+
+pub(crate) struct Named {
+    pub name: String,
+    pub group: String,
+    pub list: Option<&'static str>,
+}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -98,7 +103,7 @@ impl Own for Definitions {
 
     fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
         let mut name = Column::new(NAME, ColumnType::Link);
-        for list in SECTIONS.iter().filter(|list| is_defined(list)) {
+        for list in SECTIONS.iter().filter(|list| list.is_defined()) {
             let condition = format!("section == '{}'", list.function);
             name = name.to_if(&condition, list.function, [CHOSEN]);
         }
@@ -182,7 +187,7 @@ fn custom(group: &str, plural: &str, kind: &str) -> Option<CustomKind> {
     (!is_secret(kind)).then_some(own)
 }
 
-pub(crate) fn own_kind(line: &Line) -> Option<CustomKind> {
+pub(crate) fn named(line: &Line) -> Option<Named> {
     let text = |key: &str| {
         let place = COLUMNS.iter().position(|own| own.key == key)?;
         match line.cell(place)? {
@@ -190,25 +195,25 @@ pub(crate) fn own_kind(line: &Line) -> Option<CustomKind> {
             Cell::Number(_) | Cell::Flag(_) => None,
         }
     };
-    custom(text(GROUP)?, text(PLURAL)?, &line.name)
+    let (group, plural) = (text(GROUP)?, text(PLURAL)?);
+    let list = listed(group, plural, &line.name);
+    let name = match list {
+        Some(_) => format!("{plural}.{group}"),
+        None => custom(group, plural, &line.name)?.to_string(),
+    };
+    Some(Named {
+        name,
+        group: group.to_owned(),
+        list,
+    })
 }
 
 fn listed(group: &str, plural: &str, kind: &str) -> Option<&'static str> {
     let entry = catalog::by_kind(group, kind).filter(|entry| entry.plural == plural)?;
     SECTIONS
         .iter()
-        .find(|list| is_defined(list) && list.kinds.contains(&entry.id))
+        .find(|list| list.is_defined() && list.kinds.contains(&entry.id))
         .map(|list| list.function)
-}
-
-fn is_defined(list: &Section) -> bool {
-    list.kinds
-        .iter()
-        .filter_map(|kind| catalog::by_id(kind))
-        .any(|entry| {
-            let is_built_in = !entry.group.contains('.') || entry.group.ends_with(".k8s.io");
-            !is_built_in || OWN_LISTS.contains(&entry.group)
-        })
 }
 
 fn line(asked: Asked<'_>, definition: Definition) -> Line {

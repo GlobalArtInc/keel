@@ -276,7 +276,7 @@ pub(crate) fn foreign_kind() -> KeelError {
     KeelError::validation(ERROR_KIND).field(format!("scope.{KIND_PARAM}"))
 }
 
-pub(crate) fn custom_kind(text: &str) -> Option<CustomKind> {
+fn custom_kind(text: &str) -> Option<CustomKind> {
     let (plural, group) = text.split_once('.')?;
     let own = CustomKind::new(group, plural).ok()?;
     (text.len() <= KIND_CAP).then_some(own)
@@ -895,7 +895,12 @@ mod tests {
             format!("{part}.{part}.{part}.{last}")
         };
         let longest = of_length(61);
-        for kind in ["backups.example.com", "2nd-tries.example", longest.as_str()] {
+        for kind in [
+            "backups.example.com",
+            "2nd-tries.example",
+            "verticalpodautoscalercheckpoints.autoscaling.k8s.io",
+            longest.as_str(),
+        ] {
             let own = chosen(json!(kind)).expect(kind);
             assert_eq!(own.to_string(), kind);
         }
@@ -915,6 +920,7 @@ mod tests {
             json!("roles.rbac.authorization.k8s.io"),
             json!("gateways.gateway.networking.k8s.io"),
             json!("helmreleases.helm.toolkit.fluxcd.io"),
+            json!("backups.notification.toolkit.fluxcd.io"),
             json!("Backups.example.com"),
             json!(" backups.example.com"),
             json!("backups/status.example.com"),

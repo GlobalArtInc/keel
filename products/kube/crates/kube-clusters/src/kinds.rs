@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel_kube_client::account;
-use keel_kube_client::catalog::{Entry, KINDS};
+use keel_kube_client::catalog::{self, Entry, KINDS};
 use keel_kube_client::{Kind as WorkloadKind, Scope, Shape};
 
 use crate::definition_list::{self, Definitions};
@@ -682,6 +682,11 @@ impl Section {
         self.kinds.len() > 1
     }
 
+    pub(crate) fn is_defined(&self) -> bool {
+        let mut entries = self.kinds.iter().filter_map(|kind| catalog::by_id(kind));
+        entries.any(|entry| catalog::is_defined(entry.group))
+    }
+
     fn icon(&self) -> Option<&'static str> {
         let own = ICONS.iter().find(|(path, _)| *path == self.path);
         own.map(|(_, icon)| *icon)
@@ -765,8 +770,6 @@ pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
 mod tests {
     use std::collections::BTreeSet;
 
-    use keel_kube_client::catalog;
-
     use super::*;
     use crate::workloads::STORED;
 
@@ -834,11 +837,6 @@ mod tests {
 
     #[test]
     fn the_columns_of_the_built_in_kinds_are_the_ones_proven_against_a_cluster() {
-        let is_built_in = |group: &str| {
-            !group.contains('.')
-                || (group.ends_with(".k8s.io")
-                    && !["autoscaling.k8s.io", "gateway.networking.k8s.io"].contains(&group))
-        };
         let mut drawn = BTreeSet::new();
         for section in SECTIONS.iter().filter(|section| section.own.is_none()) {
             for own in section.columns {
@@ -846,7 +844,7 @@ mod tests {
                     .kinds
                     .iter()
                     .filter_map(|kind| catalog::by_id(kind))
-                    .filter(|entry| is_built_in(entry.group))
+                    .filter(|entry| !catalog::is_defined(entry.group))
                     .collect();
                 if !entries.is_empty() {
                     drawn.insert((section.function, own.from));
