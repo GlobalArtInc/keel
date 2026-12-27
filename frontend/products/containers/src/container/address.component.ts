@@ -115,7 +115,7 @@ function socketOf({ address, serverPort }: PortView): string {
                 <th>{{ t(keys.inside) }}</th>
                 <th>{{ t(keys.openTo) }}</th>
                 @if (published()) {
-                  <th></th>
+                  <td></td>
                 }
               </tr>
             </thead>
@@ -165,6 +165,7 @@ function socketOf({ address, serverPort }: PortView): string {
                             icon="ellipsis-vertical"
                             size="small"
                             [label]="t(keys.addressActions)"
+                            [title]="t(keys.addressActions)"
                             [active]="menu.open()"
                             [disabled]="acting() !== null"
                             [loading]="acting() === line.key"
