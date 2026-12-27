@@ -1,23 +1,31 @@
+mod away;
 mod backup;
 mod component;
 mod config;
+mod count;
 mod functions;
 mod lifecycle;
 mod names;
 mod ops;
+mod part;
+mod plan;
 mod room;
+mod rule;
+mod rules;
 mod run;
 mod schedule;
 mod schedules;
 mod seal;
+mod tend;
 mod tree;
 
 use keel::prelude::*;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{Caller, Texts};
 use keel_host::api::HostExecutor;
 use keel_hosting_db::api::Databases;
 use keel_hosting_mail::api::Mailboxes;
 use keel_hosting_web::api::Sites;
+use keel_system::backup::api::Copies;
 use keel_system::cron::api::CronJob;
 
 use config::{BackupConfig, SECTION};
@@ -31,7 +39,9 @@ const STATE_ACTIVE: &str = "active";
 const STATE_ERROR: &str = "error";
 const KEEP_DEFAULT: usize = 7;
 const KEEP_MAX: u32 = 30;
+const KEEP_REMOTE_MAX: u32 = 365;
 const SITE_DELETE: &str = "hosting.site.delete";
+const STORAGE_DELETE: &str = "backup.storage.delete";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 const SCHEDULED_EVERY: &str = "0 * * * *";
 
@@ -49,6 +59,8 @@ pub static MODULE: ModuleDef = ModuleDef {
         "hosting_mail",
         "task",
         "cron",
+        "notify",
+        "backup",
     ],
     migrations: Some(&MIGRATIONS),
     init,
@@ -60,6 +72,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Databases>()
         .require::<dyn Mailboxes>()
         .require::<dyn Texts>()
+        .require::<dyn Caller>()
+        .require::<dyn Copies>()
         .provide::<run::Taking>(Arc::new(run::Taking::default()))
         .function(functions::list())
         .function(functions::create())
@@ -71,6 +85,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::sites())
         .function(functions::scheduled_run())
         .function(functions::due())
+        .function(tend::tend())
+        .function(rules::get())
+        .function(rules::edit())
         .function(schedules::list())
         .function(schedules::get())
         .function(schedules::create())
@@ -96,9 +113,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .before(functions::CREATE, run::refuse_early)
         .within(SITE_DELETE, lifecycle::forget_sites)
+        .within(STORAGE_DELETE, rules::let_go)
         .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
+        .contribute(rules::uses())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())
         .contribute(ops::unpack_op())
@@ -106,7 +125,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(CronJob::new(
             SCHEDULED_JOB,
             SCHEDULED_EVERY,
-            |run| async move { run.invoke(functions::DUE, json!({})).await.map(drop) },
+            |run| async move {
+                let started = run.invoke(functions::DUE, json!({})).await;
+                let tended = run.invoke(tend::TEND, json!({})).await;
+                started?;
+                tended.map(drop)
+            },
         ))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));

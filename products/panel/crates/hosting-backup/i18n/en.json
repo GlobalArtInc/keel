@@ -63,8 +63,20 @@
       "page": {
         "main": "Site backup"
       },
+      "problem": {
+        "unsent": "Backups of {domain} do not reach their storage. The oldest one that waited was deleted from this server, so that the disk does not fill up. Look at the state of the storage"
+      },
       "restore": {
         "title": "Restore a site"
+      },
+      "rule": {
+        "error": {
+          "no_number": "Say how many copies to keep in this storage, or 0 to send none",
+          "no_place": "With 0 copies on the server every copy has to go to a storage: choose one and keep at least 1 copy there",
+          "no_storage": "Choose the storage the copies go to, or keep 0 copies there",
+          "storage_gone": "This storage is not connected any more. Choose another one"
+        },
+        "sites": "All sites"
       },
       "run": {
         "title": "Site backup"
@@ -92,7 +104,9 @@
         "error": {
           "exists": "The site {site} already has a backup schedule",
           "expression": "{schedule} is not a schedule: five cron fields, minute hour day month weekday",
-          "id": "There is no backup schedule {id}"
+          "id": "There is no backup schedule {id}",
+          "ruled": "The administrator decides how the backups of {site} are kept, so only an administrator can delete this schedule",
+          "turned_off": "The administrator turned off the scheduled backups of {site}"
         },
         "keep": "Archives kept, the newest first",
         "list": {

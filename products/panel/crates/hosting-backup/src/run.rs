@@ -7,8 +7,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
 };
 use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
 use keel::sdk::{serde_json, tokio};
@@ -18,12 +17,13 @@ use keel_hosting_db::api::{Databases, PostgresBar, PostgresDatabase};
 use keel_hosting_mail::api::{Mailbox, Mailboxes};
 use keel_hosting_web::api::Sites;
 
+use crate::away::{Sent, send};
 use crate::backup::{self, Names};
+use crate::count::count;
 use crate::functions::CREATE;
 use crate::ops::{Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNPACK};
-use crate::{
-    CLASS, KEEP_DEFAULT, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names, schedule,
-};
+use crate::plan::Plan;
+use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names};
 
 pub(crate) const MISSING: &str = "hosting.backup.error.id";
 pub(crate) const NOT_READY: &str = "hosting.backup.error.not_ready";
@@ -135,6 +135,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     let now = clock.now();
     let id = Id::generate().to_string();
     let _turn = call.require::<Taking>()?.begin(&id);
+    let storage = Plan::of_site(db, &view.id).await?.storage();
     let row = backup::ActiveModel {
         id: Set(id.clone()),
         account_id: Set(view.account_id.clone()),
@@ -153,6 +154,11 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         scheduled: Set(scheduled),
         state: Set(STATE_PENDING.to_owned()),
         error: Set(None),
+        local: Set(true),
+        digest: Set(None),
+        tag: Set(None),
+        storage_id: Set(storage),
+        unsent: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -193,9 +199,10 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         contents.bytes
     ))
     .await?;
-    let dropped = retain(db, &host, &settled.site_id).await?;
-    if dropped > 0 {
-        work.note(&format!("removed {dropped} older archive(s) of the site"))
+    work.send(&settled).await?;
+    let removed = count(call, &host, &settled.site_id).await?.removed;
+    if removed > 0 {
+        work.note(&format!("removed {removed} older archive(s) of the site"))
             .await?;
     }
     Ok(settled)
@@ -427,6 +434,30 @@ impl<P> Work<'_, P> {
             Some(task) => task.log(line).await,
             None => Ok(()),
         }
+    }
+
+    async fn send(&self, row: &backup::Model) -> Result<()> {
+        let line = match send(self.call, self.host, row).await {
+            Ok(Sent::Nowhere) => return Ok(()),
+            Ok(Sent::Queued) => "the archive waits for its turn to the storage".to_owned(),
+            Ok(Sent::Refused(reason)) => {
+                format!(
+                    "the archive stays on this server and is not on its way to the storage: {reason}"
+                )
+            }
+            Err(error) => {
+                tracing::error!(
+                    backup = %row.id,
+                    error = %error,
+                    "it could not be written down why a site backup is not on its way to its storage; the hourly job tries again"
+                );
+                format!(
+                    "the archive stays on this server until the hourly job queues it for the storage: {}",
+                    detail(&error)
+                )
+            }
+        };
+        self.note(&line).await
     }
 
     async fn holds(&self, database: &str) -> Result<bool> {
@@ -781,27 +812,6 @@ pub(crate) async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<backup::
         .ok_or_else(|| KeelError::not_found(MISSING).param("id", id.to_string()))
 }
 
-pub(crate) async fn drop_backups<C: ConnectionTrait>(
-    db: &C,
-    filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<Vec<String>> {
-    let condition = filter.into_condition();
-    let files: Vec<String> = backup::Entity::find()
-        .filter(condition.clone())
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|row| row.file)
-        .collect();
-    if !files.is_empty() {
-        backup::Entity::delete_many()
-            .filter(condition)
-            .exec(db)
-            .await?;
-    }
-    Ok(files)
-}
-
 pub(crate) fn forget_after_commit<P>(call: &Call<P>, files: Vec<String>) -> Result<()> {
     if files.is_empty() {
         return Ok(());
@@ -834,34 +844,7 @@ async fn target<P>(call: &Call<P>, view: &SiteView) -> Result<Target> {
     })
 }
 
-async fn retain(db: &Db, host: &Host<'_>, site: &str) -> Result<usize> {
-    let keep = schedule::Entity::find()
-        .filter(schedule::Column::SiteId.eq(site))
-        .one(db)
-        .await?
-        .and_then(|row| usize::try_from(row.keep).ok())
-        .unwrap_or(KEEP_DEFAULT);
-    let older: Vec<backup::Model> = backup::Entity::find()
-        .filter(backup::Column::SiteId.eq(site))
-        .filter(backup::Column::State.eq(STATE_ACTIVE))
-        .order_by_desc(backup::Column::CreatedAt)
-        .order_by_desc(backup::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .skip(keep)
-        .collect();
-    if older.is_empty() {
-        return Ok(0);
-    }
-    let ids: Vec<String> = older.iter().map(|row| row.id.clone()).collect();
-    let files: Vec<String> = older.into_iter().map(|row| row.file).collect();
-    drop_backups(db, backup::Column::Id.is_in(ids)).await?;
-    remove_archives(host, &files).await?;
-    Ok(files.len())
-}
-
-async fn remove_archives(host: &Host<'_>, files: &[String]) -> Result<()> {
+pub(crate) async fn remove_archives(host: &Host<'_>, files: &[String]) -> Result<()> {
     let mut outcome = Ok(());
     for file in files {
         if let Err(error) = host
@@ -935,11 +918,11 @@ fn maildirs(mailboxes: Vec<Mailbox>) -> Vec<MailboxDir> {
         .collect()
 }
 
-fn origin<P>(call: &Call<P>) -> Origin {
+pub(crate) fn origin<P>(call: &Call<P>) -> Origin {
     Origin::new(PRODUCT, call.principal(), call.request_id())
 }
 
-fn detail(error: &KeelError) -> String {
+pub(crate) fn detail(error: &KeelError) -> String {
     error
         .params()
         .get("detail")

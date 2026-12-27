@@ -18,6 +18,7 @@ use super::read::Held;
 use super::room::Plan;
 use super::{CLEAN, DELETING, ERROR, QUEUED, SEND, SENDING, STORED};
 use crate::backup::storage::reason::parted;
+use crate::backup::storage::uses::StorageUse;
 use crate::backup::storage::{WORKS, entity as storage, missing};
 use crate::cron::api::owner;
 use crate::tasks::api::waiting;
@@ -155,6 +156,7 @@ pub(super) struct Parts {
     pub clock: Arc<dyn Clock>,
     pub cipher: Arc<dyn SecretCipher>,
     pub instance: Option<Id>,
+    pub uses: Vec<StorageUse>,
 }
 
 #[derive(Default)]
@@ -180,6 +182,7 @@ pub(super) fn filled(ctx: &Context) -> Result<()> {
         clock: ctx.require::<dyn Clock>()?,
         cipher: ctx.require::<dyn SecretCipher>()?,
         instance: ctx.require::<Installation>()?.instance,
+        uses: ctx.contributions::<StorageUse>().cloned().collect(),
     };
     ctx.require::<Ledger>()?
         .parts

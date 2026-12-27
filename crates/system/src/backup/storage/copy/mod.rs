@@ -21,6 +21,7 @@ use keel_sdk::system::Installation;
 use keel_storage::Fault;
 use tokio::time::timeout;
 
+use super::uses::StorageUse;
 use crate::cron::api::CronJob;
 
 pub use fetch::Fetched;
@@ -72,6 +73,10 @@ pub(super) async fn count(db: &Db, storage: &str) -> Result<u64> {
         .filter(entity::Column::State.is_in([STORED, DELETING]))
         .count(db)
         .await?)
+}
+
+pub(super) fn uses<P>(call: &Call<P>) -> Result<Vec<StorageUse>> {
+    Ok(call.require::<Ledger>()?.parts()?.uses.clone())
 }
 
 fn later(now: DateTime<Utc>) -> DateTime<Utc> {

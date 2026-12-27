@@ -1,0 +1,262 @@
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::sea_query::{Expr, SimpleExpr};
+use keel::sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
+    QuerySelect, Set,
+};
+use keel::sdk::serde_json;
+use keel_system::backup::api::{StorageUse, StorageUser, held, leaving};
+
+use crate::names::{self, SCHEDULE_MAX};
+use crate::{KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, rule, schedule};
+
+const GET: &str = "hosting.backup.rule.get";
+const EDIT: &str = "hosting.backup.rule.edit";
+const ALL_SITES: &str = "hosting.backup.rule.sites";
+const NO_PLACE: &str = "hosting.backup.rule.error.no_place";
+const NO_NUMBER: &str = "hosting.backup.rule.error.no_number";
+const NO_STORAGE: &str = "hosting.backup.rule.error.no_storage";
+const STORAGE_GONE: &str = "hosting.backup.rule.error.storage_gone";
+const EVERY_NIGHT: &str = "0 3 * * *";
+const AT_LEAST_ONE: &str = "CASE WHEN keep_local = 0 THEN 1 ELSE keep_local END";
+pub(crate) const STORAGES: &str = "backup.storage.options";
+pub(crate) const STORAGE_MAX: usize = 64;
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nothing {}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct RuleEdit {
+    enabled: bool,
+    #[schemars(length(min = 1, max = SCHEDULE_MAX))]
+    schedule: String,
+    #[schemars(range(min = 0, max = KEEP_MAX))]
+    keep_local: u32,
+    #[schemars(range(min = 0, max = KEEP_REMOTE_MAX))]
+    keep_remote: u32,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = STORAGE_MAX), extend("x-keel" = json!({ "options": STORAGES })))]
+    storage: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupRule",
+    rename_all = "camelCase"
+)]
+struct RuleView {
+    enabled: bool,
+    schedule: String,
+    keep_local: i32,
+    keep_remote: i32,
+    storage: Option<String>,
+    next_at: Option<DateTime<Utc>>,
+}
+
+impl RuleView {
+    fn of(row: Option<rule::Model>) -> Self {
+        match row {
+            Some(row) => Self {
+                enabled: row.enabled,
+                schedule: row.schedule,
+                keep_local: row.keep_local,
+                keep_remote: row.keep_remote,
+                storage: row.storage_id,
+                next_at: row.enabled.then_some(row.next_at),
+            },
+            None => Self {
+                enabled: false,
+                schedule: EVERY_NIGHT.to_owned(),
+                keep_local: i32::try_from(KEEP_DEFAULT).unwrap_or(1),
+                keep_remote: 0,
+                storage: None,
+                next_at: None,
+            },
+        }
+    }
+}
+
+pub(crate) fn get() -> FunctionDef {
+    function::<Nothing, RuleView>(GET)
+        .kind(Kind::Get)
+        .access(Level::Admin, READ)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            Ok(RuleView::of(rule::of_sites().one(call.db()).await?))
+        })
+}
+
+pub(crate) fn edit() -> FunctionDef {
+    function::<RuleEdit, RuleView>(EDIT)
+        .kind(Kind::Form)
+        .access(Level::Admin, MANAGE)
+        .unowned()
+        .handler(|call: Call<RuleEdit>| async move {
+            let params = call.params();
+            let now = call.require::<dyn Clock>()?.now();
+            let (text, next_at) = names::next_run(&params.schedule, now)?;
+            let keep_local = stored(params.keep_local);
+            let keep_remote = stored(params.keep_remote);
+            let storage = params.storage.as_deref();
+            sound(keep_local, Some(keep_remote), storage)?;
+            let tx = call.tx()?;
+            if let Some(storage) = storage {
+                hold(tx, storage).await?;
+            }
+            let wanted = rule::ActiveModel {
+                enabled: Set(params.enabled),
+                schedule: Set(text),
+                keep_local: Set(keep_local),
+                keep_remote: Set(keep_remote),
+                storage_id: Set(params.storage.clone()),
+                next_at: Set(next_at),
+                updated_at: Set(now),
+                ..Default::default()
+            };
+            let row = match rule::of_sites().lock_exclusive().one(tx).await? {
+                Some(row) => {
+                    let id = row.into_active_model().id;
+                    rule::ActiveModel { id, ..wanted }.update(tx).await?
+                }
+                None => {
+                    rule::ActiveModel {
+                        id: Set(Id::generate().to_string()),
+                        scope: Set(rule::SITES.to_owned()),
+                        server_id: Set(None),
+                        created_at: Set(now),
+                        ..wanted
+                    }
+                    .insert(tx)
+                    .await?
+                }
+            };
+            Ok(RuleView::of(Some(row)))
+        })
+}
+
+pub(crate) fn stored(number: u32) -> i32 {
+    i32::try_from(number).unwrap_or(i32::MAX)
+}
+
+pub(crate) fn sound(
+    keep_local: i32,
+    keep_remote: Option<i32>,
+    storage: Option<&str>,
+) -> Result<()> {
+    let sent = keep_remote.unwrap_or(0) > 0;
+    let refused = |key: &str, field: &str| Err(KeelError::validation(key).field(field));
+    if sent && storage.is_none() {
+        return refused(NO_STORAGE, "storage");
+    }
+    if storage.is_some() && keep_remote.is_none() {
+        return refused(NO_NUMBER, "keepRemote");
+    }
+    if keep_local < 1 && !sent {
+        return refused(NO_PLACE, "keepLocal");
+    }
+    Ok(())
+}
+
+pub(crate) async fn hold(tx: &Db, storage: &str) -> Result<()> {
+    if held(tx, &[storage.to_owned()]).await?.is_empty() {
+        return Err(KeelError::validation(STORAGE_GONE).field("storage"));
+    }
+    Ok(())
+}
+
+pub(crate) fn uses() -> StorageUse {
+    StorageUse::new(|db, storage| async move {
+        let rule = rule::of_sites()
+            .filter(rule::Column::StorageId.eq(storage.as_str()))
+            .one(&db)
+            .await?;
+        let sites: Vec<String> = schedule::Entity::find()
+            .select_only()
+            .column(schedule::Column::Domain)
+            .filter(schedule::Column::StorageId.eq(storage.as_str()))
+            .order_by_asc(schedule::Column::Domain)
+            .into_tuple()
+            .all(&db)
+            .await?;
+        Ok(rule
+            .map(|_| StorageUser::Worded(ALL_SITES))
+            .into_iter()
+            .chain(sites.into_iter().map(StorageUser::Named))
+            .collect())
+    })
+}
+
+pub(crate) async fn let_go(call: Call<Value>) -> Result<()> {
+    let ids: Vec<String> = serde_json::from_value(call.params()["ids"].clone())?;
+    let tx = call.tx()?;
+    let now = call.require::<dyn Clock>()?.now();
+    leaving(tx, &ids).await?;
+    rule::Entity::update_many()
+        .col_expr(rule::Column::StorageId, nowhere())
+        .col_expr(rule::Column::KeepRemote, Expr::value(0))
+        .col_expr(rule::Column::KeepLocal, Expr::cust(AT_LEAST_ONE))
+        .col_expr(rule::Column::UpdatedAt, Expr::value(now))
+        .filter(rule::Column::StorageId.is_in(&ids))
+        .exec(tx)
+        .await?;
+    let sites: Vec<String> = schedule::Entity::find()
+        .select_only()
+        .column(schedule::Column::Id)
+        .filter(schedule::Column::StorageId.is_in(&ids))
+        .order_by_asc(schedule::Column::Id)
+        .lock_exclusive()
+        .into_tuple()
+        .all(tx)
+        .await?;
+    schedule::Entity::update_many()
+        .col_expr(schedule::Column::StorageId, nowhere())
+        .col_expr(schedule::Column::KeepRemote, Expr::value(0))
+        .col_expr(schedule::Column::KeepLocal, Expr::cust(AT_LEAST_ONE))
+        .col_expr(schedule::Column::UpdatedAt, Expr::value(now))
+        .filter(schedule::Column::Id.is_in(sites))
+        .exec(tx)
+        .await?;
+    Ok(())
+}
+
+fn nowhere() -> SimpleExpr {
+    Expr::value(Option::<String>::None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_names_a_place_for_every_copy_it_asks_for() {
+        for (local, remote, storage) in [
+            (7, Some(0), None),
+            (7, None, None),
+            (1, Some(14), Some("main")),
+            (0, Some(1), Some("main")),
+            (3, Some(0), Some("main")),
+        ] {
+            assert!(sound(local, remote, storage).is_ok(), "{local} {remote:?}");
+        }
+        for (local, remote, storage, key, field) in [
+            (7, Some(1), None, NO_STORAGE, "storage"),
+            (7, None, Some("main"), NO_NUMBER, "keepRemote"),
+            (0, Some(0), Some("main"), NO_PLACE, "keepLocal"),
+            (0, None, None, NO_PLACE, "keepLocal"),
+        ] {
+            let refusal = sound(local, remote, storage).unwrap_err();
+            assert_eq!(
+                (refusal.key(), refusal.field_path()),
+                (key, Some(field)),
+                "{local} {remote:?}"
+            );
+        }
+    }
+}

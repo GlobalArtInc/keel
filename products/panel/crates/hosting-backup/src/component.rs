@@ -1,7 +1,7 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
-use crate::{backup, schedule};
+use crate::{backup, rule, schedule};
 
 pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new("hosting.backup", "hosting.backup.component.title")
@@ -15,8 +15,15 @@ pub(crate) fn definition() -> ComponentDef {
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let backups = backup::Entity::find().count(call.db()).await?;
-    let schedules = schedule::Entity::find().count(call.db()).await?;
+    let own = schedule::Entity::find()
+        .filter(schedule::Column::Mode.eq(schedule::OWN))
+        .count(call.db())
+        .await?;
+    let common = rule::of_sites()
+        .filter(rule::Column::Enabled.eq(true))
+        .count(call.db())
+        .await?;
     Ok(ComponentFacts::new()
         .holds("hosting.backup.component.backups", backups)
-        .holds("hosting.backup.component.schedules", schedules))
+        .holds("hosting.backup.component.schedules", own + common))
 }
