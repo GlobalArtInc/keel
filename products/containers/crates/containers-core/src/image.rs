@@ -95,7 +95,6 @@ pub(crate) fn list() -> FunctionDef {
                         ("kept", Tone::Info),
                     ])
                     .filter_options(["used", "unused", "ready", "kept"])
-                    .beside()
                     .sortable(),
             )
             .column(Column::new("containers", ColumnType::Text))

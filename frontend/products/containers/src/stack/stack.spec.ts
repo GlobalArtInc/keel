@@ -250,13 +250,16 @@ describe('the screen of a stack', () => {
   });
 
   it('shows refusals with their line, holds apply back and still saves the draft', async () => {
+    const [first, inFile] = REFUSED.refusals;
+    const refusals = [first, { ...first, line: 6 }, inFile];
     const { client, element, find, press, type } = await render({
-      answers: { [STACK_CHECK]: ok(REFUSED) },
+      answers: { [STACK_CHECK]: ok({ ...REFUSED, refusals }) },
     });
     await type(`${FILE}    build: .\n`);
     expect(find('.refusal')?.textContent).toContain('screen.refusal.line');
+    expect(element.querySelectorAll('.refusal li')).toHaveLength(3);
+    expect(element.querySelectorAll('.refusal li .goto')).toHaveLength(2);
     expect(find('.goto')?.textContent).toContain('screen.refusal.go');
-    expect(element.querySelectorAll('.others li')).toHaveLength(1);
     expect(element.textContent).toContain('screen.changes.refused');
     expect(find<HTMLButtonElement>('.apply')?.disabled).toBe(true);
     await press('.save');
@@ -427,6 +430,8 @@ describe('the screen of a stack', () => {
       answers: { [SERVER_OPTIONS]: ok({ data: [{ value: 'S1', label: 'app-1' }], more: false }) },
     });
     expect(find('.new-hint')).not.toBeNull();
+    expect(find('.checked')?.textContent?.trim()).toBe('');
+    expect(find('.name')?.textContent).toContain('*');
     expect(paramsOf(STACK_CHECK)).toEqual([]);
     component.form.name.setValue('shop');
     await settle(fixture, CHECK_DELAY_MS);

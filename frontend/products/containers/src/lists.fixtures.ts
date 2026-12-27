@@ -111,7 +111,7 @@ export const SERVER_OPTIONS = {
 export const SILENT_NOTE = 'office has not answered since 14:52. What is shown may be out of date.';
 
 export const NOT_CONFIGURED_NOTE =
-  'Containers are not set up on This server. Run on it as root: keel containers setup';
+  'This server: containers are not set up yet. Run on it as root: keel containers setup';
 
 const FOREIGN_NOTE = 'Not created by Keel';
 

@@ -1518,8 +1518,8 @@
         "note": {
           "error": "{name}: {reason}",
           "never": "{name} does not answer.",
-          "no_engine": "There is no container engine on {name}. Run on it as root: {command}",
-          "no_policy": "Containers are not set up on {name}. Run on it as root: {command}",
+          "no_engine": "{name}: there is no container engine. Run on it as root: {command}",
+          "no_policy": "{name}: containers are not set up yet. Run on it as root: {command}",
           "silent": "{name} has not answered since {at}. What is shown may be out of date."
         },
         "percent": "{value} %",
@@ -1648,7 +1648,7 @@
           "add_secret": "Add a secret",
           "add_variable": "Add a variable",
           "add_volume": "Add a volume",
-          "appears": "On this server:",
+          "appears": "Will be created on this server:",
           "cancel": "Cancel",
           "cpu": "CPU cores",
           "error": {
@@ -1747,7 +1747,7 @@
           "restarting": "Restarting",
           "running": "Running",
           "stopped": "Stopped",
-          "unknown": "Outcome unknown",
+          "unknown": "Unknown",
           "violates": "Breaks the policy"
         },
         "stays_down": "After a restart of the server it will not start by itself",
