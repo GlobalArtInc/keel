@@ -44,6 +44,7 @@ export class KubeYamlStore {
   readonly applying = signal(false);
   readonly problem = signal<YamlProblem | null>(null);
   readonly found = signal<string | null>(null);
+  readonly agreed = signal(false);
   readonly anyway = signal(false);
   readonly sent = new Subject<void>();
   readonly changedError = this.target.errors.changed;
@@ -103,6 +104,7 @@ export class KubeYamlStore {
     }
     this.checking.set(true);
     this.checked.set(null);
+    this.agreed.set(false);
     this.anyway.set(false);
     this.problem.set(null);
     const turn = this.turn;
@@ -126,6 +128,7 @@ export class KubeYamlStore {
     return (
       this.checked()?.unchanged === false &&
       !this.applying() &&
+      (!this.risky() || this.agreed()) &&
       (!(managed || this.found() !== null) || this.anyway())
     );
   }
@@ -144,6 +147,7 @@ export class KubeYamlStore {
         version: opened.version,
         text: this.text(),
         managed,
+        ...(this.risky() ? { agreed: this.agreed() } : {}),
       }),
     ).catch(() => null);
     this.applying.set(false);
@@ -171,6 +175,7 @@ export class KubeYamlStore {
 
   cancel(): void {
     this.checked.set(null);
+    this.agreed.set(false);
     this.anyway.set(false);
   }
 
@@ -215,6 +220,10 @@ export class KubeYamlStore {
     } else {
       this.toasts.danger(this.i18n.t(YAML_KEYS.copyFailed));
     }
+  }
+
+  private risky(): boolean {
+    return (this.checked()?.risks.length ?? 0) > 0;
   }
 
   private edited(text: string): void {

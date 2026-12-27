@@ -1,5 +1,6 @@
 import { InjectionToken } from '@angular/core';
 import type { CallError } from '@globalart/keel/meta';
+import type { ObjectRisk } from '../shared/risks';
 import { MANAGED_ERROR, type Translate } from './workload';
 
 export const WORKLOAD_YAML = 'kube.workload.yaml';
@@ -43,6 +44,7 @@ export const YAML_KEYS = {
   accepted: `${YAML}.accepted`,
   apply: `${YAML}.apply`,
   cancel: `${YAML}.cancel`,
+  agree: `${YAML}.agree`,
   anyway: `${YAML}.anyway`,
   undone: `${YAML}.undone`,
   keep: `${YAML}.keep`,
@@ -108,6 +110,7 @@ export interface WorkloadYamlChecked {
   after: string;
   changes: YamlChange[];
   changesTotal: number;
+  risks: ObjectRisk[];
   pods: YamlPods | null;
   checkedAt: string;
 }

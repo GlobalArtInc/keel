@@ -151,11 +151,7 @@ impl Client {
             .strip_prefix('[')
             .and_then(|name| name.strip_suffix(']'))
             .unwrap_or(name);
-        let places = self.places(name, port).await?;
-        if places.iter().any(|place| address::is_metadata(*place)) {
-            return Err(Fault::Forbidden);
-        }
-        Ok(places)
+        self.places(name, port).await
     }
 
     async fn ask(

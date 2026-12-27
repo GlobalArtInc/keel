@@ -81,6 +81,12 @@
           }
         ]
       },
+      "risks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectRisk"
+        }
+      },
       "checkedAt": {
         "type": "string",
         "format": "date-time"
@@ -92,6 +98,7 @@
       "after",
       "changes",
       "changesTotal",
+      "risks",
       "checkedAt"
     ],
     "$defs": {
@@ -169,6 +176,39 @@
           "together",
           "on_delete",
           "paused"
+        ]
+      },
+      "KubeObjectRisk": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/KubeObjectRiskCode"
+          },
+          "container": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "KubeObjectRiskCode": {
+        "type": "string",
+        "enum": [
+          "privileged",
+          "all_capabilities",
+          "sys_admin",
+          "host_path",
+          "host_process",
+          "host_pid",
+          "host_ipc",
+          "host_network",
+          "rights",
+          "admission",
+          "relay"
         ]
       }
     }

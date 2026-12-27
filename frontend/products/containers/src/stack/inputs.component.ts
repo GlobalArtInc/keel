@@ -18,6 +18,7 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import type { FileRow, StackForm, VariableRow } from './form';
+import { goToLineOfField } from './goto';
 import { KEYS, type Service, type StackDetail } from './stack';
 
 const MOUNTED: readonly string[] = ['file', 'configs', 'secrets'];
@@ -286,6 +287,27 @@ export class StackInputsComponent {
   protected readonly keys = KEYS;
   protected readonly editing = signal(false);
   protected readonly opened = signal<number | null>(null);
+
+  reveal(name: string, line: number): void {
+    const row = this.form()
+      .files()
+      .find((held) => held.name.value.trim() === name);
+    if (row === undefined) {
+      return;
+    }
+    this.opened.set(row.rid);
+    afterNextRender(
+      () => {
+        const field = this.element.nativeElement.querySelector<HTMLTextAreaElement>(
+          `[data-row="${row.rid}"] .content textarea`,
+        );
+        if (field !== null) {
+          goToLineOfField(field, line);
+        }
+      },
+      { injector: this.injector },
+    );
+  }
 
   protected t(key: string, params?: Record<string, unknown>): string {
     return this.i18n.t(key, params);

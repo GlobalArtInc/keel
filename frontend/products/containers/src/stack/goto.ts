@@ -25,3 +25,13 @@ export async function goToLine(host: HTMLElement, line: number): Promise<void> {
   host.ownerDocument.getSelection()?.collapse(target, 0);
   target.scrollIntoView({ block: 'center', inline: 'nearest' });
 }
+
+export function goToLineOfField(field: HTMLTextAreaElement, line: number): void {
+  const lines = field.value.split('\n');
+  const at = Math.min(line, lines.length) - 1;
+  const start = lines.slice(0, at).reduce((sum, text) => sum + text.length + 1, 0);
+  field.focus();
+  field.setSelectionRange(start, start);
+  field.scrollTop = Math.max(0, line - CONTEXT) * (field.scrollHeight / lines.length);
+  field.scrollIntoView({ block: 'center', inline: 'nearest' });
+}

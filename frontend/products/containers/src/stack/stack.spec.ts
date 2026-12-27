@@ -28,7 +28,7 @@ import {
   type StackDetail,
 } from './stack';
 import { ContainersStackComponent } from './stack.component';
-import { CLEAN, FILE, MISSING, PLAN, REFUSED, SHOP } from './stack.fixtures';
+import { CLEAN, FILE, MISSING, PLAN, REFUSED, SHOP, SHOP_WITH_ENV } from './stack.fixtures';
 
 const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop', server: 'app-1' };
 const SAVED = { id: SHOP.id, revision: 4, checked: CLEAN };
@@ -259,12 +259,28 @@ describe('the screen of a stack', () => {
     expect(find('.refusal')?.textContent).toContain('screen.refusal.line');
     expect(element.querySelectorAll('.refusal li')).toHaveLength(3);
     expect(element.querySelectorAll('.refusal li .goto')).toHaveLength(2);
+    expect(element.querySelectorAll('.refusal li')[2].querySelector('.goto')).toBeNull();
     expect(find('.goto')?.textContent).toContain('screen.refusal.go');
     expect(element.textContent).toContain('screen.changes.refused');
     expect(find<HTMLButtonElement>('.apply')?.disabled).toBe(true);
     await press('.save');
     expect(client.callsOf(STACK_SAVE)).toHaveLength(1);
     expect(client.callsOf(STACK_APPLY)).toEqual([]);
+  });
+
+  it('opens the file of variables with a mistake and puts the cursor on its line', async () => {
+    const checked = { ...REFUSED, refusals: REFUSED.refusals.slice(1) };
+    const { find, press } = await render({
+      answers: {
+        [STACK_GET]: ok(SHOP_WITH_ENV),
+        [STACK_PLAN]: ok({ ...PLAN, plan: null, checked }),
+      },
+    });
+    expect(find('.editor')).toBeNull();
+    await press('.refusal .goto');
+    const field = find<HTMLTextAreaElement>('.editor .content textarea');
+    expect(document.activeElement).toBe(field);
+    expect(field?.selectionStart).toBe('APP_MODE=production\n'.length);
   });
 
   it('applies with the revision and plan of the last plan and lists its changes', async () => {

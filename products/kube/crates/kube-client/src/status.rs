@@ -618,6 +618,50 @@ mod tests {
     }
 
     #[test]
+    fn a_container_that_runs_beside_the_others_is_judged_and_placed_as_a_usual_one() {
+        let status = json!({
+            "conditions": [{
+                "type": "Ready", "status": "False", "lastTransitionTime": "2026-12-25T16:54:00Z",
+            }],
+            "initContainerStatuses": [
+                { "name": "migrate", "ready": true, "state": { "terminated": { "exitCode": 0 } } },
+                { "name": "proxy", "ready": false, "started": true, "state": { "running": {} } },
+            ],
+            "containerStatuses": [
+                { "name": "app", "ready": true, "started": true, "state": { "running": {} } },
+            ],
+        });
+        for (policy, order, expected) in [
+            (
+                json!("Always"),
+                [("migrate", true), ("app", false), ("proxy", false)],
+                Some(Trouble::Probe),
+            ),
+            (
+                json!(null),
+                [("migrate", true), ("proxy", true), ("app", false)],
+                None,
+            ),
+        ] {
+            let own = json!([{ "name": "migrate" }, { "name": "proxy", "restartPolicy": policy }]);
+            let raw: RawPod = serde_json::from_value(json!({
+                "metadata": { "name": "checkout-1" },
+                "spec": { "initContainers": own },
+                "status": status,
+            }))
+            .unwrap();
+            let pod = raw.read(true, clip);
+            let placed: Vec<_> = pod
+                .containers
+                .iter()
+                .map(|container| (container.name.as_str(), container.init))
+                .collect();
+            assert_eq!(placed, order, "{policy}");
+            assert_eq!(trouble(&pod, now()), expected, "{policy}");
+        }
+    }
+
+    #[test]
     fn a_broken_pod_names_its_trouble_and_a_starting_one_does_not() {
         let waiting = |reason: &str| json!({ "waiting": { "reason": reason } });
         let memory =

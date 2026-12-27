@@ -6,7 +6,16 @@ import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
 import { BESIDE } from '../shared/beside-story.fixtures';
 import { WORKLOAD_GET, type WorkloadPage } from './workload';
 import { KubeWorkloadComponent, type WorkloadTab } from './workload.component';
-import { CHECKED, HEALTHY, MANAGED, OPENED, PARTIAL, SILENT, TROUBLED } from './workload.fixtures';
+import {
+  CHECKED,
+  HEALTHY,
+  MANAGED,
+  OPENED,
+  PARTIAL,
+  RISKY_CHECKED,
+  SILENT,
+  TROUBLED,
+} from './workload.fixtures';
 import { WORKLOAD_YAML, WORKLOAD_YAML_CHECK } from './yaml';
 
 const meta: Meta<KubeWorkloadComponent> = {
@@ -90,6 +99,8 @@ export const Yaml: Story = yaml(HEALTHY);
 export const YamlChecked: Story = yaml(HEALTHY, okEnvelope(CHECKED));
 
 export const YamlManaged: Story = yaml(MANAGED, okEnvelope(CHECKED));
+
+export const YamlRisks: Story = yaml(MANAGED, okEnvelope(RISKY_CHECKED));
 
 export const YamlLineError: Story = yaml(
   HEALTHY,

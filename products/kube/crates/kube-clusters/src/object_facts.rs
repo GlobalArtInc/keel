@@ -420,7 +420,7 @@ impl ContainerView {
         let usual = usual.map(|own| Self::ordered(own, find(own, false), false));
         let beside = beside
             .into_iter()
-            .map(|own| Self::ordered(own, find(own, true), false));
+            .map(|own| Self::ordered(own, find(own, false), false));
         first.chain(usual).chain(beside).collect()
     }
 
@@ -828,7 +828,7 @@ mod tests {
         let running = ContainerState::Running { since: None };
         let seen = [
             container("migrate", true, true, done),
-            container("proxy", true, false, running.clone()),
+            container("proxy", false, false, running.clone()),
             container("app", false, true, running),
         ];
         let shown = ContainerView::all(&object, &seen);

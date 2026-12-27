@@ -12,7 +12,7 @@ import {
   type StackDetail,
 } from './stack';
 import { ContainersStackComponent } from './stack.component';
-import { CLEAN, FOREIGN, PLAN, REFUSED, SHOP } from './stack.fixtures';
+import { CLEAN, FOREIGN, PLAN, REFUSED, SHOP, SHOP_WITH_ENV } from './stack.fixtures';
 
 const en = mergeMessages(core, stacks);
 
@@ -57,7 +57,7 @@ export const NewEmpty: Story = {
   ],
 };
 
-export const Refused: Story = shown(SHOP, REFUSED);
+export const Refused: Story = shown(SHOP_WITH_ENV, REFUSED);
 
 export const ReadyToApply: Story = shown(SHOP, CLEAN);
 

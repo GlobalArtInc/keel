@@ -6,6 +6,7 @@ use keel_kube_client::catalog::Entry;
 use crate::workload_page::label;
 
 const CONTAINERS: [&str; 3] = ["initContainers", "containers", "ephemeralContainers"];
+const FOLDERS: [&str; 2] = ["hostPath", "local"];
 const OF_RIGHTS: [&str; 4] = [
     "role",
     "cluster_role",
@@ -82,6 +83,101 @@ pub(crate) fn of(group: &str, kind: Option<&Entry>, object: &Value) -> BTreeSet<
         look(object, None, &mut found);
     }
     found
+}
+
+pub(crate) fn added(
+    group: &str,
+    kind: Option<&Entry>,
+    before: &Value,
+    after: &Value,
+) -> BTreeSet<Risk> {
+    let known = of(group, kind, before);
+    let mounts = Mount::all(before);
+    let is_wider = !folders(after).is_subset(&folders(before))
+        || Mount::all(after)
+            .into_iter()
+            .any(|mount| !mount.is_within(&mounts));
+    of(group, kind, after)
+        .into_iter()
+        .filter(|risk| !known.contains(risk) || (is_wider && risk.code == RiskCode::HostPath))
+        .collect()
+}
+
+fn folders(object: &Value) -> BTreeSet<Option<&str>> {
+    let mut found = BTreeSet::new();
+    visit(object, &mut |part| {
+        for folder in FOLDERS.map(|key| &part[key]) {
+            if folder.is_object() {
+                found.insert(folder["path"].as_str());
+            }
+        }
+    });
+    found
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Mount<'v> {
+    container: Option<&'v str>,
+    folder: Option<&'v str>,
+    inside: &'v str,
+    pattern: &'v str,
+    is_writable: bool,
+}
+
+impl<'v> Mount<'v> {
+    fn all(object: &'v Value) -> BTreeSet<Self> {
+        let mut found = BTreeSet::new();
+        visit(object, &mut |pod| {
+            for volume in items(&pod["volumes"]).filter(|volume| volume["hostPath"].is_object()) {
+                for container in CONTAINERS.into_iter().flat_map(|list| items(&pod[list])) {
+                    let own = items(&container["volumeMounts"])
+                        .filter(|mount| mount["name"] == volume["name"])
+                        .map(|mount| Self::of(container, volume, mount));
+                    found.extend(own);
+                }
+            }
+        });
+        found
+    }
+
+    fn of(container: &'v Value, volume: &'v Value, mount: &'v Value) -> Self {
+        Self {
+            container: container["name"].as_str(),
+            folder: volume["hostPath"]["path"].as_str(),
+            inside: mount["subPath"].as_str().unwrap_or_default(),
+            pattern: mount["subPathExpr"].as_str().unwrap_or_default(),
+            is_writable: mount["readOnly"] != Value::Bool(true),
+        }
+    }
+
+    fn is_within(&self, known: &BTreeSet<Self>) -> bool {
+        let writable = Self {
+            is_writable: true,
+            ..*self
+        };
+        known.contains(self) || known.contains(&writable)
+    }
+}
+
+fn items(list: &Value) -> impl Iterator<Item = &Value> {
+    list.as_array().into_iter().flatten()
+}
+
+fn visit<'v>(value: &'v Value, see: &mut impl FnMut(&'v Value)) {
+    match value {
+        Value::Array(list) => {
+            for value in list {
+                visit(value, see);
+            }
+        }
+        Value::Object(fields) => {
+            see(value);
+            for value in fields.values() {
+                visit(value, see);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
 }
 
 fn look(value: &Value, container: Option<&str>, found: &mut BTreeSet<Risk>) {
@@ -220,6 +316,84 @@ mod tests {
         } });
         assert!(found("pod", &plain).is_empty());
         assert!(found("pod", &json!({ "spec": "privileged" })).is_empty());
+    }
+
+    #[test]
+    fn an_edit_answers_only_for_what_it_adds() {
+        let workload = |path: &str, containers: Value| {
+            let volumes = json!([{ "name": "node", "hostPath": { "path": path } }]);
+            let pod = json!({ "volumes": volumes, "containers": containers });
+            json!({ "spec": { "template": { "spec": pod } } })
+        };
+        let container = |name: &str, own: Value| json!([{ "name": name, "securityContext": own }]);
+        let privileged = json!({ "privileged": true });
+        let all = json!({ "privileged": true, "capabilities": { "add": ["ALL"] } });
+        let disk = |path: &str| json!({ "spec": { "local": { "path": path } } });
+        let app = || Some("app".to_owned());
+        let live = workload("/var/log", container("app", privileged.clone()));
+        let mounted = |containers: &[(&str, bool)]| {
+            let containers = containers.iter().map(|(name, is_read_only)| {
+                let mount =
+                    json!({ "name": "node", "mountPath": "/host", "readOnly": is_read_only });
+                json!({ "name": name, "volumeMounts": [mount] })
+            });
+            workload("/", containers.collect())
+        };
+        let planned = |workload: Value| json!({ "spec": { "jobTemplate": workload } });
+        let (reading, writing) = (mounted(&[("app", true)]), mounted(&[("app", false)]));
+        for (kind, before, after, expected) in [
+            ("deployment", &live, live.clone(), vec![]),
+            (
+                "deployment",
+                &live,
+                workload("/var/log", container("app", json!({}))),
+                vec![],
+            ),
+            (
+                "deployment",
+                &live,
+                workload("/var/log", container("app", all)),
+                vec![(RiskCode::AllCapabilities, app())],
+            ),
+            (
+                "deployment",
+                &live,
+                workload("/var/log", container("other", privileged.clone())),
+                vec![(RiskCode::Privileged, Some("other".to_owned()))],
+            ),
+            (
+                "deployment",
+                &live,
+                workload("/", container("app", privileged.clone())),
+                vec![(RiskCode::HostPath, None)],
+            ),
+            (
+                "cron_job",
+                &planned(reading.clone()),
+                planned(mounted(&[("app", true), ("other", true)])),
+                vec![(RiskCode::HostPath, None)],
+            ),
+            (
+                "daemon_set",
+                &reading,
+                writing.clone(),
+                vec![(RiskCode::HostPath, None)],
+            ),
+            ("daemon_set", &writing, reading.clone(), vec![]),
+            (
+                "volume",
+                &disk("/mnt/one"),
+                disk("/mnt/two"),
+                vec![(RiskCode::HostPath, None)],
+            ),
+        ] {
+            let entry = by_id(kind).expect("a kind");
+            let found: Vec<_> = added(entry.group, Some(entry), before, &after)
+                .into_iter()
+                .map(|risk| (risk.code, risk.container))
+                .collect();
+            assert_eq!(found, expected, "{after}");
+        }
     }
 
     #[test]
