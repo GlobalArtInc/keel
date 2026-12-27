@@ -8,7 +8,14 @@ import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@global
 import { Observable, Subject, throwError } from 'rxjs';
 import { WORKLOAD_GET, type WorkloadPage } from './workload/workload';
 import { KubeWorkloadComponent } from './workload/workload.component';
-import { CHECKED, EDITED, HEALTHY, MANAGED, OPENED } from './workload/workload.fixtures';
+import {
+  CHECKED,
+  EDITED,
+  HEALTHY,
+  MANAGED,
+  OPENED,
+  RISKY_CHECKED,
+} from './workload/workload.fixtures';
 import { WORKLOAD_YAML, WORKLOAD_YAML_APPLY, WORKLOAD_YAML_CHECK, gitLines } from './workload/yaml';
 import { KubeYamlStore } from './workload/yaml.store';
 
@@ -197,6 +204,31 @@ describe('the YAML of a workload', () => {
     await click('button.apply-change');
     expect(sent(WORKLOAD_YAML_APPLY)).toEqual([
       { id: HEALTHY.id, version: '41', text: EDITED, managed: false },
+    ]);
+  });
+
+  it('asks for consent to what a change gives power over, anew after every check', async () => {
+    const { find, click, type, sent, fixture } = await checked(HEALTHY, {
+      [WORKLOAD_YAML_CHECK]: ok(RISKY_CHECKED),
+    });
+    const tick = async () => {
+      find<HTMLInputElement>('phx-checkbox.agree input')?.click();
+      await settle(fixture);
+    };
+    const closed = () => find<HTMLButtonElement>('button.apply-change')?.disabled;
+
+    expect(find('.risks')?.children).toHaveLength(2);
+    expect(closed()).toBe(true);
+    await tick();
+    expect(closed()).toBe(false);
+
+    await type(`${EDITED}# more\n`);
+    await click('button.check-change');
+    expect(closed()).toBe(true);
+    await tick();
+    await click('button.apply-change');
+    expect(sent(WORKLOAD_YAML_APPLY)).toEqual([
+      { id: HEALTHY.id, version: '41', text: `${EDITED}# more\n`, managed: false, agreed: true },
     ]);
   });
 

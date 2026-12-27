@@ -14,6 +14,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import { KubeCardComponent } from '../shared/card.component';
+import { riskText } from '../shared/risks';
 import { moment } from './format';
 import { KEYS, LOST_ERROR } from './workload';
 import { YAML_KEYS, gitLines, podsText, unseen, type YamlManager } from './yaml';
@@ -148,6 +149,19 @@ const EDITOR_HEIGHT = 520;
               </dl>
             </keel-kube-card>
             <keel-kube-card class="apply" [heading]="t(keys.apply)">
+              @if (risks().length > 0) {
+                <ul class="risks">
+                  @for (risk of risks(); track $index) {
+                    <li>{{ risk }}</li>
+                  }
+                </ul>
+                <phx-checkbox
+                  class="agree"
+                  [label]="t(keys.agree)"
+                  [checked]="store.agreed()"
+                  (checkedChange)="store.agreed.set($event)"
+                />
+              }
               @if (managedBy(); as manager) {
                 <phx-checkbox
                   class="anyway"
@@ -241,6 +255,11 @@ export class KubeYamlComponent {
     const result = { key: YAML_KEYS.unseenAfter, ...unseen(this.compared()?.after ?? '') };
     return result.count > 0 ? [result] : [];
   });
+  protected readonly risks = computed(() =>
+    (this.compared()?.risks ?? []).map((risk) =>
+      riskText(risk, (key, params) => this.i18n.t(key, params)),
+    ),
+  );
   protected readonly pods = computed(() => {
     const pods = this.compared()?.pods;
     return pods ? podsText(pods, (key, params) => this.i18n.t(key, params)) : null;

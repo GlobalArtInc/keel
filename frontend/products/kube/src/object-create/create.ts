@@ -1,5 +1,6 @@
 import type { CallError } from '@globalart/keel/meta';
 import type { Opening, Refusal, Shade } from '../object/object';
+import { riskText, type ObjectRisk } from '../shared/risks';
 import type { Translate } from '../workload/workload';
 
 export const CREATE = 'kube.object.create';
@@ -112,11 +113,6 @@ export interface CreateStarted {
   limits: CreateLimits;
 }
 
-export interface ObjectRisk {
-  code: string;
-  container?: string | null;
-}
-
 export interface ObjectReason {
   path: string;
   text: string;
@@ -201,13 +197,6 @@ const TONES: Readonly<Record<Outcome, Shade>> = {
   lost: 'warning',
 };
 
-const NAMED_RISKS: ReadonlySet<string> = new Set([
-  'privileged',
-  'all_capabilities',
-  'sys_admin',
-  'host_process',
-]);
-
 function isPassed({ outcome }: MadeObject): boolean {
   return outcome === 'ready' || outcome === 'later';
 }
@@ -252,11 +241,6 @@ function statusOf(object: MadeObject, t: Translate): [string, Shade] {
     return [t(CREATE_KEYS.agreeOutcome), 'warning'];
   }
   return [t(`${OBJECT}.outcome.${object.outcome}`), TONES[object.outcome]];
-}
-
-function riskText({ code, container }: ObjectRisk, t: Translate): string {
-  const key = `${OBJECT}.risk.${code}`;
-  return NAMED_RISKS.has(code) && !container ? t(`${key}_unnamed`) : t(key, { container });
 }
 
 function note(tone: Shade, text: string, rest: Partial<Note> = {}): Note {

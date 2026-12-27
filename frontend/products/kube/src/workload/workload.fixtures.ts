@@ -239,6 +239,37 @@ export const CHECKED: WorkloadYamlChecked = {
     },
   ],
   changesTotal: 1,
+  risks: [],
   pods: { count: 3, way: 'rolling', maxUnavailable: '0', maxSurge: '1', partition: null },
   checkedAt: '2026-12-25T17:39:00Z',
+};
+
+export const RISKY_CHECKED: WorkloadYamlChecked = {
+  ...CHECKED,
+  after: [
+    OPENED.text.trimEnd(),
+    '          securityContext:',
+    '            privileged: true',
+    '      volumes:',
+    '        - name: node-logs',
+    '          hostPath:',
+    '            path: /var/log',
+    '',
+  ].join('\n'),
+  changes: [
+    {
+      path: 'spec.template.spec.containers[checkout].securityContext.privileged',
+      before: null,
+      after: 'true',
+      others: [],
+    },
+    {
+      path: 'spec.template.spec.volumes[node-logs].hostPath.path',
+      before: null,
+      after: '/var/log',
+      others: [],
+    },
+  ],
+  changesTotal: 2,
+  risks: [{ code: 'privileged', container: 'checkout' }, { code: 'host_path' }],
 };
