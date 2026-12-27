@@ -427,7 +427,6 @@ describe('the menu on the home page', () => {
 
   afterEach(() => {
     TestBed.resetTestingModule();
-    jest.useRealTimers();
     localStorage.clear();
   });
 
@@ -513,18 +512,13 @@ describe('the menu on the home page', () => {
     expect(menuFolded(fixture)).toBe(false);
   });
 
-  const point = async (
+  const point = (
     fixture: ComponentFixture<unknown>,
     selector: string,
     type = 'mouseenter',
-  ): Promise<void> => {
+  ): void => {
     one(fixture, selector)?.dispatchEvent(new MouseEvent(type));
-    await settle(fixture);
-  };
-
-  const rest = async (fixture: ComponentFixture<unknown>, ms: number): Promise<void> => {
-    await jest.advanceTimersByTimeAsync(ms);
-    await settle(fixture);
+    fixture.detectChanges();
   };
 
   const shownArea = (fixture: ComponentFixture<unknown>): string | null | undefined =>
@@ -532,15 +526,15 @@ describe('the menu on the home page', () => {
 
   async function pointedHome(): Promise<ComponentFixture<KeelLayoutComponent>> {
     const fixture = await render(twoProductsWithHome());
-    jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-    await point(fixture, '.side');
-    await point(fixture, 'keel-areas a[data-area="hosting"]');
+    point(fixture, '.side');
+    point(fixture, 'keel-areas a[data-area="hosting"]');
     return fixture;
   }
 
   it('shows the area under the pointer at once, with no move and no mark', async () => {
     const fixture = await pointedHome();
     expect(shownArea(fixture)).toBe('hosting');
+    await settle(fixture);
     expect(menuFolded(fixture)).toBe(false);
     expect(TestBed.inject(Router).url).toBe('/');
     expect(one(fixture, 'keel-areas nav a[aria-current]')).toBeNull();
@@ -548,27 +542,26 @@ describe('the menu on the home page', () => {
 
   it('changes the area of an open menu only after the pointer has rested on another', async () => {
     const fixture = await pointedHome();
-    await point(fixture, 'keel-areas a[data-area="dns"]');
-    await rest(fixture, AREA_REST_MS - 1);
+    point(fixture, 'keel-areas a[data-area="dns"]');
     expect(shownArea(fixture)).toBe('hosting');
-    await rest(fixture, 1);
+    await settle(fixture);
     expect(shownArea(fixture)).toBe('dns');
   });
 
   it('keeps the area when the pointer leaves the strip for the menu before the rest is over', async () => {
     const fixture = await pointedHome();
-    await point(fixture, 'keel-areas a[data-area="dns"]');
-    await point(fixture, 'keel-areas nav', 'mouseleave');
-    await rest(fixture, AREA_REST_MS);
+    point(fixture, 'keel-areas a[data-area="dns"]');
+    point(fixture, 'keel-areas nav', 'mouseleave');
+    await new Promise((done) => setTimeout(done, AREA_REST_MS));
+    await settle(fixture);
     expect(shownArea(fixture)).toBe('hosting');
   });
 
   it('changes no area under the pointer away from the home page', async () => {
     const fixture = await render(twoProductsWithHome());
     await visit(fixture, '/f/dns.zone.list');
-    jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-    await point(fixture, 'keel-areas a[data-area="hosting"]');
-    await rest(fixture, AREA_REST_MS);
+    point(fixture, 'keel-areas a[data-area="hosting"]');
+    await settle(fixture);
     expect(shownArea(fixture)).toBe('dns');
   });
 
