@@ -132,7 +132,9 @@ describe('the page of a chart', () => {
       cluster: CHART.cluster?.id,
       namespaces: 'shop,reports',
     });
-    expect(find('[data-section="installed"] .narrowed')?.textContent).toBe('2 namespaces');
+    expect(find('[data-section="installed"] .narrowed')?.textContent).toBe(
+      'Showing 2 chosen namespaces',
+    );
   });
 
   it('stands beside its list without a cross of its own and tells the panel its name', async () => {

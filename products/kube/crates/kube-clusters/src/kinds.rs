@@ -61,6 +61,7 @@ pub struct OwnColumn {
     pub shape: Shape,
     pub(crate) standing: Option<Standing>,
     pub(crate) is_placed: bool,
+    pub(crate) is_beside: bool,
 }
 
 pub struct Section {
@@ -364,7 +365,7 @@ pub static SECTIONS: &[Section] = &[
         kinds: &["gateway_class"],
         columns: &[
             column("controller", "Controller", Shape::Text),
-            standing("accepted", "Accepted", Standing::Settled),
+            beside(standing("accepted", "Accepted", Standing::Settled)),
         ],
         own: None,
     },
@@ -376,7 +377,7 @@ pub static SECTIONS: &[Section] = &[
         columns: &[
             column("class", "Class", Shape::Text),
             column("address", "Address", Shape::Text),
-            standing("programmed", "Programmed", Standing::Settled),
+            beside(standing("programmed", "Programmed", Standing::Settled)),
         ],
         own: None,
     },
@@ -527,7 +528,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/kustomizations",
         order: 20,
         kinds: &["kustomization"],
-        columns: &[SYNCED, MESSAGE],
+        columns: &[beside(SYNCED), MESSAGE],
         own: None,
     },
     Section {
@@ -535,7 +536,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/helm-releases",
         order: 30,
         kinds: &["helm_release"],
-        columns: &[SYNCED, MESSAGE],
+        columns: &[beside(SYNCED), MESSAGE],
         own: None,
     },
     Section {
@@ -551,7 +552,7 @@ pub static SECTIONS: &[Section] = &[
         ],
         columns: &[
             either("url", ["URL", "Endpoint"], Shape::Address),
-            SYNCED,
+            beside(SYNCED),
             MESSAGE,
         ],
         own: None,
@@ -565,7 +566,7 @@ pub static SECTIONS: &[Section] = &[
             "image_policy",
             "image_update_automation",
         ],
-        columns: &[SYNCED, MESSAGE],
+        columns: &[beside(SYNCED), MESSAGE],
         own: None,
     },
     Section {
@@ -573,7 +574,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/notifications",
         order: 60,
         kinds: &["alert", "provider", "receiver"],
-        columns: &[SYNCED],
+        columns: &[beside(SYNCED)],
         own: None,
     },
     Section {
@@ -634,6 +635,7 @@ const fn column(key: &'static str, from: &'static str, shape: Shape) -> OwnColum
         shape,
         standing: None,
         is_placed: false,
+        is_beside: false,
     }
 }
 
@@ -641,6 +643,13 @@ const fn standing(key: &'static str, from: &'static str, standing: Standing) -> 
     OwnColumn {
         standing: Some(standing),
         ..column(key, from, Shape::Text)
+    }
+}
+
+const fn beside(own: OwnColumn) -> OwnColumn {
+    OwnColumn {
+        is_beside: true,
+        ..own
     }
 }
 

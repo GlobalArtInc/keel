@@ -72,6 +72,14 @@ import { KEYS, type StackMember } from './stack';
       padding: 6px 8px 6px 0;
       overflow-wrap: anywhere;
     }
+    a {
+      color: var(--phx-accent-text);
+      text-decoration: none;
+    }
+    a:hover,
+    a:focus-visible {
+      text-decoration: underline;
+    }
     .number {
       text-align: right;
       white-space: nowrap;

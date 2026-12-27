@@ -81,7 +81,8 @@ impl Own for Services {
                         ("partial", Tone::Warning),
                         ("none", Tone::Warning),
                     ])
-                    .text_from(PODS_TEXT),
+                    .text_from(PODS_TEXT)
+                    .beside(),
             ),
             PODS_TOTAL | BY_ADDRESS => None,
             _ => Some(plain(own)),

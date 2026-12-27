@@ -80,15 +80,9 @@ export class KubePodEventsComponent {
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
     this.i18n.t(key, params);
 
-  protected readonly rows = computed(() => {
-    const latest = this.events().slice(0, EVENTS_SHOWN);
-    const told = eventRows({ events: latest }, this.dates, this.translate);
-    return latest.map(({ type }, index) => ({
-      ...told[index],
-      type: this.i18n.t(`kube.event.status.${type.toLowerCase()}`),
-      tone: type === 'Warning' ? 'warning' : null,
-    }));
-  });
+  protected readonly rows = computed(() =>
+    eventRows({ events: this.events().slice(0, EVENTS_SHOWN) }, this.dates, this.translate),
+  );
 
   protected t(key: string, params?: Record<string, unknown>): string {
     return this.i18n.t(key, params);

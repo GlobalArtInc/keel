@@ -356,6 +356,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
                   class="name"
                   [formControl]="form.name"
                   [label]="t(keys.name)"
+                  required
                   autocomplete="off"
                   [error]="errors().get('name') ?? null"
                   width="full"
@@ -364,28 +365,21 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
             </div>
           </phx-panel>
 
-          @if (first(); as refusal) {
+          @if (refusals().length) {
             <phx-banner class="refusal" status="danger">
-              {{ refusalText(refusal) }}
-              @if (refusal.file === null && refusal.line > 0) {
-                <button
-                  phxBannerActions
-                  phxButton
-                  type="button"
-                  class="goto"
-                  (click)="goTo(refusal.line)"
-                >
-                  {{ t(keys.goToLine, { line: refusal.line }) }}
-                </button>
-              }
-            </phx-banner>
-            @if (others().length) {
-              <ul class="others">
-                @for (other of others(); track $index) {
-                  <li>{{ refusalText(other) }}</li>
+              <ul class="refusals">
+                @for (refusal of refusals(); track $index) {
+                  <li>
+                    <span>{{ refusalText(refusal) }}</span>
+                    @if (refusal.file === null && refusal.line > 0) {
+                      <button phxButton type="button" class="goto" (click)="goTo(refusal.line)">
+                        {{ t(keys.goToLine, { line: refusal.line }) }}
+                      </button>
+                    }
+                  </li>
                 }
               </ul>
-            }
+            </phx-banner>
           }
           @if (blocked().length) {
             <phx-banner class="blocked" status="warning">
@@ -517,10 +511,19 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
       gap: 12px;
       align-items: start;
     }
-    .others {
+    .refusals {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 0;
       margin: 0;
-      padding-left: 20px;
-      font: var(--phx-text-14);
+      list-style: none;
+    }
+    .refusals li {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-start;
     }
     .columns {
       display: grid;
@@ -546,9 +549,6 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
       .columns,
       .target {
         grid-template-columns: minmax(0, 1fr);
-      }
-      .side {
-        order: -1;
       }
     }
   `,
@@ -658,8 +658,7 @@ export class ContainersStackComponent {
     const server = this.form.draft().server;
     return this.servers().find((option) => option.value === server)?.label ?? server;
   });
-  protected readonly first = computed(() => this.result()?.checked.refusals[0] ?? null);
-  protected readonly others = computed(() => this.result()?.checked.refusals.slice(1) ?? []);
+  protected readonly refusals = computed(() => this.result()?.checked.refusals ?? []);
   protected readonly blocked = computed(() => this.result()?.checked.blocked ?? []);
   protected readonly notes = computed(() => this.result()?.checked.notes ?? []);
   protected readonly switchable = computed(() => this.detail()?.appliedFile != null);
@@ -678,7 +677,7 @@ export class ContainersStackComponent {
     }
     const result = this.result();
     if (result === null || result.checked.refusals.length > 0) {
-      return this.t(KEYS.untouched, { server });
+      return this.detail() === null ? '' : this.t(KEYS.untouched, { server });
     }
     const time = this.dates.format(result.at, {
       hour: '2-digit',

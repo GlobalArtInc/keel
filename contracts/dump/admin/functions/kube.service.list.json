@@ -291,6 +291,7 @@
           "partial": "warning",
           "ready": "success"
         },
+        "beside": true,
         "text_from": "podsText"
       },
       {

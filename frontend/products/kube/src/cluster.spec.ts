@@ -156,12 +156,12 @@ describe('the page of a cluster', () => {
       cluster: 'kc_1',
       namespaces: 'data,shop,web',
     });
-    expect(text('.problems .narrowed')).toBe('3 namespaces');
+    expect(text('.problems .narrowed')).toBe('Showing 3 chosen namespaces');
     expect(text('.problems .elsewhere')).toBe('2 more in other namespaces');
-    expect(text('.events .narrowed')).toBe('3 namespaces');
+    expect(text('.events .narrowed')).toBe('Showing 3 chosen namespaces');
     expect(text('.ready')).toBe('4 problems');
     expect(text('[data-row="nodes"]')).toBe('4 of 4 ready');
-    expect(text('[data-row="workloads"]')).toContain('3 namespaces');
+    expect(text('[data-row="workloads"]')).toContain('Showing 3 chosen namespaces');
     expect(text('[data-row="pods"]')).toBe('12 in 3 namespaces');
   });
 

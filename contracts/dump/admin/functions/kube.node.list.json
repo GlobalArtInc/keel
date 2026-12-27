@@ -272,7 +272,8 @@
             "not_ready",
             "unknown"
           ]
-        }
+        },
+        "beside": true
       },
       {
         "key": "roles",

@@ -35,7 +35,7 @@
         "error": "{name}: {reason}",
         "never": "{name}: нет ответа.",
         "no_engine": "{name}: нет движка контейнеров. Выполните на нём от root: {command}",
-        "no_policy": "{name}: контейнеры не настроены. Выполните на нём от root: {command}",
+        "no_policy": "{name}: контейнеры ещё не настроены. Выполните на нём от root: {command}",
         "silent": "{name} не отвечает с {at}. Данные могли устареть."
       },
       "percent": "{value} %",

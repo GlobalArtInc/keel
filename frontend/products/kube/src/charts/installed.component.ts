@@ -24,9 +24,9 @@ import { CHART_KEYS, type InstalledRelease } from './chart';
           @for (row of releases(); track row.namespace + '/' + row.release) {
             <tr [attr.data-release]="row.release">
               <td>{{ row.release }}</td>
-              <td>{{ row.namespace }}</td>
-              <td>{{ row.version ?? empty }}</td>
-              <td>
+              <td [attr.data-label]="t(keys.namespace)">{{ row.namespace }}</td>
+              <td [attr.data-label]="t(keys.version)">{{ row.version ?? empty }}</td>
+              <td [attr.data-label]="t(keys.newVersion)">
                 @switch (row.state) {
                   @case ('outdated') {
                     <span class="state" data-tone="warning">{{ row.newest ?? empty }}</span>
@@ -39,7 +39,7 @@ import { CHART_KEYS, type InstalledRelease } from './chart';
                   }
                 }
               </td>
-              <td>
+              <td [attr.data-label]="t(keys.managedBy)">
                 @if (row.managedBy; as manager) {
                   <phx-badge color="info">{{ t(managerPrefix + manager) }}</phx-badge>
                 } @else {
@@ -73,7 +73,7 @@ import { CHART_KEYS, type InstalledRelease } from './chart';
       margin-top: 12px;
     }
   `,
-  styleUrl: '../shared/table.css',
+  styleUrls: ['../shared/table.css', '../shared/stacked.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeChartInstalledComponent {

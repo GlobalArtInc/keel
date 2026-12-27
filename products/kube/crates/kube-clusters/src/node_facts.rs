@@ -9,6 +9,9 @@ use crate::object_page::Placed;
 use crate::object_place::ObjectAddress;
 use crate::pod_list::states;
 
+const CORE: &str = "kube.workload.view.spec.core";
+const CORES: &str = "kube.workload.view.spec.cores";
+
 pub(crate) fn facts(object: &Object, texts: &dyn Texts, lang: &str) -> Vec<FactView> {
     let (value, status) = (object.value(), status_of(object));
     let state = format!("kube.node.status.{}", NodeStatus::of(object).key());
@@ -26,8 +29,10 @@ pub(crate) fn facts(object: &Object, texts: &dyn Texts, lang: &str) -> Vec<FactV
             .map(|kind| FactView::new("kube.node.fact.architecture", kind)),
         cpu.map(|cores| {
             let is_whole = cores.fract() == 0.0;
-            let cores = decimal(cores, if is_whole { 0 } else { 2 }, texts, lang);
-            FactView::new("kube.node.fact.cpu", cores)
+            let unit = if cores > 1.0 { CORES } else { CORE };
+            let value = decimal(cores, if is_whole { 0 } else { 2 }, texts, lang);
+            let told = texts.text(lang, unit, &json!({ "value": &value }));
+            FactView::new("kube.node.fact.cpu", told.unwrap_or(value))
         }),
         memory.map(|bytes| FactView::new("kube.node.fact.memory", gib(bytes as f64, texts, lang))),
         pods.map(|pods| FactView::new("kube.node.fact.pods", pods.to_string())),

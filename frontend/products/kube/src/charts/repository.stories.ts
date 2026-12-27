@@ -80,8 +80,7 @@ export const FieldErrors: Story = story(
   {
     [REPOSITORY_CREATE]: errorEnvelope({
       code: 'validation',
-      key: 'kube.cluster.error.exists',
-      params: { name: 'shop' },
+      key: 'kube.chart.repository.error.name_taken',
       fields: [{ path: 'name' }],
     }),
   },

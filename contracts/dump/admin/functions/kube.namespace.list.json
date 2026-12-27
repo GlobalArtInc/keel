@@ -265,7 +265,8 @@
             "active",
             "terminating"
           ]
-        }
+        },
+        "beside": true
       },
       {
         "key": "workloads",

@@ -33,6 +33,8 @@ import {
   PhxFormSheetComponent,
   PhxInputComponent,
   PhxPanelComponent,
+  PhxRadioComponent,
+  PhxRadioGroupComponent,
   PhxSwitcherComponent,
   PhxTextButtonComponent,
   PhxToastService,
@@ -118,6 +120,8 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     PhxFormSheetComponent,
     PhxInputComponent,
     PhxPanelComponent,
+    PhxRadioComponent,
+    PhxRadioGroupComponent,
     PhxSwitcherComponent,
     PhxTextButtonComponent,
   ],
@@ -184,9 +188,17 @@ function watched<T>(control: FormControl<T>): Signal<T> {
         >
           <phx-form-row [label]="t(keys.rights)" data-field="access">
             <div class="cell">
-              <div>
-                <phx-switcher [formControl]="access" [options]="rights()" />
-              </div>
+              <phx-radio-group [formControl]="access" [label]="t(keys.rights)">
+                <div class="choice" data-choice="view">
+                  <phx-radio value="view" [label]="t(keys.rightsView)" />
+                </div>
+                <div class="choice" data-choice="work">
+                  <phx-radio value="work" [label]="t(keys.rightsWork)" />
+                </div>
+                <div class="choice" data-choice="full">
+                  <phx-radio value="full" [label]="t(keys.rightsFull)" />
+                </div>
+              </phx-radio-group>
               @if (grant().access === 'work') {
                 <p class="help work">{{ t(keys.workHint) }}</p>
               }
@@ -452,6 +464,15 @@ function watched<T>(control: FormControl<T>): Signal<T> {
       flex-direction: column;
       gap: var(--phx-form-row-gap, 28px);
     }
+    phx-radio-group {
+      gap: 8px;
+      min-width: 0;
+      padding-block: calc((var(--phx-control-height) - 18px) / 2);
+    }
+    .choice {
+      display: flex;
+      flex-direction: column;
+    }
     .outcome {
       display: grid;
       flex: 0 0 auto;
@@ -687,11 +708,6 @@ export class KubeClusterConnectComponent {
   readonly ways = computed<PhxSwitcherOption<Way>[]>(() => [
     { value: 'account', label: this.t(KEYS.wayAccount) },
     { value: 'kubeconfig', label: this.t(KEYS.wayFile) },
-  ]);
-  readonly rights = computed<PhxSwitcherOption<Rights>[]>(() => [
-    { value: 'view', label: this.t(KEYS.rightsView) },
-    { value: 'work', label: this.t(KEYS.rightsWork) },
-    { value: 'full', label: this.t(KEYS.rightsFull) },
   ]);
 
   readonly canClose = (): boolean | Promise<boolean> =>

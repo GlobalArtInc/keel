@@ -113,7 +113,8 @@ impl Own for Events {
                         .sortable()
                         .filter_options([NORMAL, WARNING])
                         .pinned(ANY_TYPE)
-                        .map([(NORMAL, Tone::Neutral), (WARNING, Tone::Warning)]),
+                        .map([(NORMAL, Tone::Neutral), (WARNING, Tone::Warning)])
+                        .beside(),
                 );
             }
             OBJECT => ColumnType::Link,

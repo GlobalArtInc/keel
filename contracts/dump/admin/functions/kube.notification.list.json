@@ -296,7 +296,8 @@
             "unknown",
             "paused"
           ]
-        }
+        },
+        "beside": true
       },
       {
         "key": "createdAt",
