@@ -17,7 +17,7 @@ mod stored;
 
 use keel::prelude::*;
 use keel::sdk::system::{SecretCipher, Texts};
-use keel_containers_core::api::{Projects, StackLedger};
+use keel_containers_core::api::{Projects, Publications, StackLedger};
 use keel_containers_servers::api::Servers;
 
 use ledger::Ledger;
@@ -29,7 +29,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "containers_stack",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["containers_server", "containers"],
+    requires: &["containers_server", "containers", "containers_publication"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -38,6 +38,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let ledger = Arc::new(Ledger::default());
     let opening = Arc::clone(&ledger);
     r.require::<dyn Projects>()
+        .require::<dyn Publications>()
         .require::<dyn Servers>()
         .require::<dyn SecretCipher>()
         .require::<dyn Texts>()
@@ -55,6 +56,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(actions::stop())
         .function(actions::restart())
         .function(actions::remove())
+        .function(actions::remove_preview())
         .permission("containers.stack.read", &[])
         .permission("containers.stack.manage", &[])
         .menu(

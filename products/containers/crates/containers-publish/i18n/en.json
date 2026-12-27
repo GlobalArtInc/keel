@@ -57,7 +57,7 @@
         "server_port_rests": "{domain} led to port {port} of the server until recently, and its last requests may still come there. Choose another port or try again in 10 minutes. If that does not help, look at the website in KeelPanel",
         "server_port_rests_off": "{domain} led to port {port} of the server, and while KeelPanel is off it is not known whether the website let the port go. Choose another port, or turn KeelPanel on and try again in 10 minutes",
         "server_port_taken": "{domain} leads to port {port} of the server. Choose another port",
-        "still_leaving": "{domain} still leads to {name}, so the container is kept. Look at the website in KeelPanel to see why it is not deleted, then delete the container again",
+        "still_leaving": "{domain} still leads to {name}, so nothing is deleted. Look at the website in KeelPanel to see why it is not deleted, then try again",
         "still_leaving_off": "{domain} is still being unpublished from {name}, and KeelPanel is off. Turn KeelPanel on and try again in a minute",
         "unpublish_first": "{name} is published on {domain}. Confirm that what is published there is deleted too, or unpublish first",
         "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",

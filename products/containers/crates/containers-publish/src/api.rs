@@ -5,6 +5,8 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::future::BoxFuture;
 use keel::sdk::system::{Caller, Texts};
 
+pub use crate::removal::withdraw_all;
+
 pub const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
 pub const DELETED: &str = "containers.publication.deleted";
 pub const USER_GONE: &str = "containers.publication.error.user";

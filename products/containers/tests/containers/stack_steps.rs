@@ -135,6 +135,7 @@ fn apply() -> FunctionDef {
                 new_containers: asked.fresh.clone(),
                 volumes: asked.volumes.clone(),
                 networks: Vec::new(),
+                awaits: Vec::new(),
             };
             assert!(
                 HIDDEN
@@ -390,6 +391,27 @@ async fn after_a_break_the_closed_steps_are_not_repeated_and_the_values_are_stil
     assert_eq!(made[1]["spec"]["variables"][1]["value"], json!(SECRET));
     assert_eq!(made[2]["service"], json!("db"));
     assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_plan_written_before_an_operation_could_wait_for_ports_is_carried_out() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    agent.answers(MAKE, running());
+    agent.answers(WAIT, running());
+    let steps = [pull(), create("web")];
+    crate::data(&harness, APPLY, asked("former", &steps)).await;
+    asked_again(&agent, WAIT).await;
+    let database = stopped_halfway(harness).await;
+    let former =
+        "UPDATE containers_operation SET state = 'waiting', args = args - 'awaits' RETURNING id";
+    assert_eq!(database.rows(former).await.len(), 1);
+
+    agent.answers(WAIT, made('9'));
+    let harness = agent.boot_on_of(database, on_trial()).await;
+    ended(&harness, APPLY, "done").await;
+    assert_eq!(end_of("former").made, services(&[("web", '9')]));
     harness.finish().await;
 }
 

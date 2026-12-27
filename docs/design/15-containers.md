@@ -939,7 +939,9 @@ data behind it could not be. When no container was touched, only the reason is k
 **Start, stop, restart, remove** are the same kind of operation over the containers the stack has.
 Stop and remove go backwards. Removing a stack takes away its containers, its own networks and what
 Keel keeps about it; volumes and folders stay on the server, and so does a network with a `name` of
-its own, which another stack may share.
+its own, which another stack may share. A stack with services published on domains is removed only
+together with their websites. They are withdrawn at once, and the first step waits until all of them
+are gone and the ports have rested, as section 18 says.
 
 **Refused for now, in words and with the line:** a folder of the server by its absolute path, a port
 without a number on the server, a port below 1024 or another closed one, an address other than the
@@ -1091,6 +1093,14 @@ with its field renamed to the one of the form (`target` is `port`).
   deleting the website by itself, and another deletion of the container waits again, without `unpublish`
   since nothing is published any more. An error while the rows are read is not a permission: it counts
   as "not yet".
+- Removing a stack follows the same rules for all containers of the stack at once: refused with all
+  their domains and the name of the stack, or, with `unpublish: true`, every website is withdrawn in
+  the transaction of that call or none is. `containers.stack.remove` does it in its own handler, by
+  `withdraw_all` of the module of publications, after it has checked what there is to remove and
+  before it puts the operation. The order of locks is server, stack, publications by their ids,
+  website, zone. The names of the containers are kept in the plan of the operation, and it stays
+  `waiting` until the ports of all of them are free. Before that no step is begun, so after a cancel
+  or 10 minutes of waiting the stack is whole, only without its domains.
 - Unpublishing does not delete the row. It becomes `leaving`, and `gone_at` is written when KeelPanel
   deletes the row of the website, which it does after nginx has let the port go. A website that is
   already missing when it is unpublished gives `gone_at` at once. If a `leaving` row has no `gone_at`,
@@ -1131,7 +1141,8 @@ written:
 - A token needs a mask for the function of KeelPanel too: `hosting.site.publish`, `.retarget` or
   `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`. The record needs a
   mask for `dns.record.create` besides. Deleting a published container with `unpublish` needs the masks
-  `containers.publication.delete` and `hosting.site.unpublish` besides its own.
+  `containers.publication.delete` and `hosting.site.unpublish` besides its own, and so does removing a
+  published stack.
 - While the component Web server is off, publishing and moving are refused with
   `keel.error.component_off`, and so is publishing with a record while the component of KeelDNS is
   off. Unpublishing is allowed: the website goes to `removing`, and KeelPanel repeats the deletion of
@@ -1146,7 +1157,7 @@ written:
 |-------|--------|-----------|------------|
 | `containers-servers` | `containers_server` | `containers.server.*` | — |
 | `containers-core` | `containers` | `containers.container.*`, `containers.image.*`, `containers.volume.*`, `containers.network.*`, `containers.registry.*` | `containers_server` |
-| `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers` |
+| `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers`, `containers_publication` |
 | `containers-publish` | `containers_publication` | `containers.publication.*` | `containers_server`, `containers`, `cron` |
 | `containers-publish-local` | `containers_publication_local` | none: the websites through KeelPanel of this installation | `containers_publication`, `hosting`, `hosting_certificate`, `hosting_site` |
 | `containers-publish-off` | `containers_publication_off` | none: the same trait while KeelPanel is off | `containers_publication` |
@@ -1172,9 +1183,11 @@ words and, for a published container, a warning with the domains and the option 
 confirmation always sends. A caller of the API sends it by itself.
 
 The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
-`.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart` and
-`.remove`. `.check` changes nothing, but a new value for a secret of a saved stack goes to the audit
-log by its name: otherwise a secret could be guessed without a trace.
+`.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart`,
+`.remove` and `.remove.preview`. `.check` changes nothing, but a new value for a secret of a saved
+stack goes to the audit log by its name: otherwise a secret could be guessed without a trace.
+`.remove` takes `unpublish` as the deletion of a container does, and `.remove.preview` answers a
+warning with the domains of all services and that option, or nothing when none is published.
 
 The functions of `containers_publication` are `containers.publication.list`, `.create`, `.edit` (the
 port inside), `.get`, `.delete` (Unpublish), `.defaults` (what the form opens with) and the choices

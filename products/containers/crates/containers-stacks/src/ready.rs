@@ -196,6 +196,7 @@ impl Ready {
             new_containers: made.map(|turn| turn.name().to_owned()).collect(),
             volumes: named(&self.volumes),
             networks: named(&self.networks),
+            awaits: Vec::new(),
         })
     }
 

@@ -214,6 +214,7 @@ pub struct StackOrder {
     pub new_containers: Vec<String>,
     pub volumes: Vec<String>,
     pub networks: Vec<String>,
+    pub awaits: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

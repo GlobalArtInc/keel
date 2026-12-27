@@ -20,7 +20,7 @@ use crate::{REMOTE, composed, data, run};
 pub(super) const LIST: &str = "containers.publication.list";
 pub(super) const CREATE: &str = "containers.publication.create";
 pub(super) const EDIT: &str = "containers.publication.edit";
-const DELETE: &str = "containers.publication.delete";
+pub(super) const DELETE: &str = "containers.publication.delete";
 const DEFAULTS: &str = "containers.publication.defaults";
 const PORTS: &str = "containers.publication.ports";
 const FOLLOW: &str = "containers.publication.follow";
@@ -28,40 +28,40 @@ const CATCH_UP: &str = "containers.publication.catch_up";
 const NEW: &str = "containers.container.create";
 const REMOVE: &str = "containers.container.remove";
 const PREVIEW: &str = "containers.container.remove.preview";
-const OP_REMOVE: &str = "containers.remove";
+pub(super) const OP_STOP: &str = "containers.stop";
+pub(super) const OP_REMOVE: &str = "containers.remove";
 const RESTART: &str = "containers.container.restart";
 pub(super) const DOMAIN: &str = "shop.example";
 pub(super) const PUBLISHED: &str = "SELECT domain || ' ' || port || ' ' || target FROM containers_publication WHERE state <> 'leaving' ORDER BY domain";
 const LEFT: &str = "SELECT state || ' ' || (gone_at IS NOT NULL)::text FROM containers_publication";
-const WAITS: &str =
-    "SELECT state FROM task_job WHERE message = 'containers.container.progress.unpublish'";
-const OPERATIONS: &str = "SELECT id FROM containers_operation";
-const PUBLICATION: &str = "SELECT id FROM containers_publication";
-const SITES: &str =
+const WAITS: &str = "SELECT state FROM task_job WHERE state = 'running' AND message = 'containers.container.progress.unpublish'";
+pub(super) const OPERATIONS: &str = "SELECT id FROM containers_operation";
+pub(super) const PUBLICATION: &str = "SELECT id FROM containers_publication";
+pub(super) const SITES: &str =
     "SELECT domain || ' ' || target FROM hosting_site WHERE state <> 'removing' ORDER BY domain";
 const HELD: &str = "SELECT port || ' ' || container || ' ' || domain FROM containers_publication_port ORDER BY port";
 const MOVES: &str =
     "SELECT count(*)::text FROM keel_outbox WHERE type = 'containers.publication.changed'";
 const LEAVE: &str = "UPDATE containers_publication SET state = 'leaving'";
 const COMPONENT_OFF: &str = "keel.error.component_off";
-const TOKEN_SCOPE: &str = "keel.error.token_scope";
+pub(super) const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const NO_ZONE: &str = "hosting.site.error.no_zone";
 const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
 const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id";
 const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
 const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
-const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
+pub(super) const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
 const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
 const SERVER_PORT_RESTS: &str = "containers.publication.error.server_port_rests";
 const SERVER_PORT_RESTS_OFF: &str = "containers.publication.error.server_port_rests_off";
 const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken";
-const UNPUBLISH_FIRST: &str = "containers.publication.error.unpublish_first";
+pub(super) const UNPUBLISH_FIRST: &str = "containers.publication.error.unpublish_first";
 const UNPUBLISH_FIRST_OFF: &str = "containers.publication.error.unpublish_first_off";
 const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_first_web_off";
 pub(super) const IN_PROGRESS: &str = "containers.failed.in_progress";
 const NOT_OFFERED: &str = "containers.container.error.not_offered";
 const RECREATED: &str = "containers.container.error.recreated";
-const CANCELLED: &str = "containers.container.error.cancelled";
+pub(super) const CANCELLED: &str = "containers.container.error.cancelled";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
 pub(super) fn with_panel(transfer: &Path) -> Builder {
@@ -214,7 +214,7 @@ async fn published_twice(harness: &Harness) {
     tried(harness).await;
 }
 
-async fn finished(harness: &Harness) {
+pub(super) async fn finished(harness: &Harness) {
     let site = rows(harness, "SELECT id FROM hosting_site").await;
     run(harness.db(), "UPDATE hosting_site SET target = NULL").await;
     data(harness, "hosting.site.delete", json!({ "ids": site })).await;
@@ -255,13 +255,13 @@ async fn confirmed(harness: &Harness, name: &str) -> Value {
     wanted
 }
 
-async fn waits(harness: &Harness, agent: &Agent) {
+pub(super) async fn waits(harness: &Harness, agent: &Agent) {
     eventually("the removal waits for the websites", async || {
         rows(harness, WAITS).await == ["running"]
     })
     .await;
     tokio::time::sleep(LONGER_THAN_A_LOOK).await;
-    assert!(agent.asked(OP_REMOVE).is_empty());
+    assert!(agent.order(&[OP_STOP, OP_REMOVE]).is_empty());
 }
 
 async fn removed(harness: &Harness, agent: &Agent) {

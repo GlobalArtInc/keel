@@ -124,6 +124,9 @@
       "component": {
         "title": "Stacks"
       },
+      "confirm": {
+        "remove_published": "Published on {domain}. What is published there is deleted from KeelPanel too, together with its certificates, FTP accounts and backups. The stack is removed about a minute later."
+      },
       "empty": "No stacks yet",
       "error": {
         "applied": "The stack {name} was already applied. Remove it with the Remove button",
