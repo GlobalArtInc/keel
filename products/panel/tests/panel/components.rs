@@ -62,7 +62,7 @@ async fn switched(site: &Site) -> Harness {
     with_dns(site).boot().await
 }
 
-async fn turn_off(harness: &Harness, ids: &[&str]) {
+pub(crate) async fn turn_off(harness: &Harness, ids: &[&str]) {
     data(&harness.call(Who::Admin, OFF, json!({ "ids": ids })).await);
     let components = harness.registry().components();
     eventually("the components are off", async || {

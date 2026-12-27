@@ -8,9 +8,10 @@ use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::system::{Installation, PeerLinks, TaskRunner};
+use keel::types::Scope;
 use keel_hosting_users::api::HostingUsers;
 use keel_hosting_web::api::{
-    AfterCommit, DnsProvider, HeldZone, Invoke, Placed, SiteZone, Sites, ZoneRecord,
+    AfterCommit, DnsProvider, HeldZone, Invoke, Placed, SiteZone, Sites, ZoneHolder, ZoneRecord,
 };
 
 use neighbour::{Customer, Neighbour};
@@ -156,6 +157,10 @@ impl DnsProvider for Peer {
 
     async fn holding(&self, _: &Invoke<'_>, _: &SiteZone) -> Result<Option<HeldZone>> {
         Err(elsewhere())
+    }
+
+    async fn holder(&self, _: &Invoke<'_>, _: &Scope, _: &SiteZone) -> Result<Option<ZoneHolder>> {
+        Ok(None)
     }
 
     async fn add_addresses(

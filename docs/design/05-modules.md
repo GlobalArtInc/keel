@@ -2431,6 +2431,11 @@ it is `active`, moves the row to `suspended` and locks the account on the host, 
 does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
 the customer's, so the panel adopts none.
 
+`hosting.user.options` gives a caller whose scope holds several accounts, an administrator or a
+reseller, the account of each user as the `hint` of its choice: the label `keel.account.options`
+answers under the caller's own rights, asked for once per page. A caller of one account, or a token
+that function refuses, gets the names alone.
+
 The list of services names in its column "Component" the part a service belongs to, as
 `Components::owner_of` answers it. While that part is off with its services stopped, the row offers
 "Turn on the component", which calls `keel.component.on` for the part and for what it needs that

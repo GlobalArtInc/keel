@@ -31,6 +31,7 @@ const POLL_JOB: &str = "notify.problems.poll";
 const STUCK: &str = "SELECT params_json->>'domain' FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.stuck'";
 const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id ORDER BY 1";
 const NO_ZONE: &str = "hosting.site.error.no_zone";
+const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
 const RECORD_TAKEN: &str = "hosting.site.error.record_taken";
 const DELEGATED: &str = "hosting.site.error.delegated";
 const REFUSE_ONCE: &str = "
@@ -1106,18 +1107,42 @@ async fn a_record_that_cannot_be_added_is_refused_on_the_domain_and_leaves_no_si
     record(&harness, &own, "CNAME", "link", "example.net").await;
     record(&harness, &own, "NS", "sub", "ns1.example.net").await;
     let before = rows(&harness, RECORDS).await;
-    for who in [Who::A1, Who::Admin] {
-        for domain in [
-            "shop.nowhere.example",
-            "shop.foreign.example",
-            "shop.theirs.own.example",
+    let mut token = harness.principal(Who::Admin).clone();
+    token.via = Via::Internal;
+    token.scope = Scope::Functions(vec!["hosting.*".to_owned()]);
+    for (domain, zone) in [
+        ("shop.nowhere.example", None),
+        ("shop.foreign.example", Some("foreign.example")),
+        ("shop.theirs.own.example", Some("theirs.own.example")),
+    ] {
+        let wanted = reached(&harness, domain);
+        for refused in [
+            module(&harness, PUBLISH, wanted.clone()).await,
+            harness
+                .call_as_principal(&token, PUBLISH, wanted.clone())
+                .await,
         ] {
-            let refused = module_for(&harness, who, PUBLISH, reached(&harness, domain)).await;
             let field = only_field(&refused);
             assert_eq!(field.path, "domain", "{domain}");
             assert_eq!(field.key.as_deref(), Some(NO_ZONE), "{domain}");
+            assert_eq!(json!(field.params), json!({ "name": domain }));
         }
+        let refused = module_for(&harness, Who::Admin, PUBLISH, wanted).await;
+        let field = only_field(&refused);
+        assert_eq!(field.path, "domain", "{domain}");
+        let (key, params) = match zone {
+            Some(zone) => (
+                ZONE_OF_ACCOUNT,
+                json!({ "name": domain, "zone": zone, "account": "a2" }),
+            ),
+            None => (NO_ZONE, json!({ "name": domain })),
+        };
+        assert_eq!(field.key.as_deref(), Some(key), "{domain}");
+        assert_eq!(json!(field.params), params);
     }
+    let plain = plain(&harness, "shop.foreign.example");
+    let refused = module_for(&harness, Who::Admin, PUBLISH, plain).await;
+    assert_eq!(only_field(&refused).key.as_deref(), Some(ZONE_OF_ACCOUNT));
     for (domain, kind) in [
         ("old.own.example", "A"),
         ("six.own.example", "AAAA"),

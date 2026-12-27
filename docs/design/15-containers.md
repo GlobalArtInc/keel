@@ -1080,7 +1080,7 @@ with its field renamed to the one of the form (`target` is `port`).
   it, since the server may stand behind NAT. The rules are those of `hosting.site.publish`
   ([07-ecosystem.md](07-ecosystem.md)): the longest zone of the account of the hosting user, no
   overwriting, no record under a name delegated by an NS record, one refusal for no zone and for a
-  zone of another account, and nothing published when the record is refused. The aliases get no
+  zone of another account the caller may not see, and nothing published when the record is refused. The aliases get no
   record, and unpublishing leaves the record. The section is shown when `dnsOffered` of `.defaults`
   says so: KeelDNS is enabled on this server and its component is on, and the caller may add
   records. With DNS on another server there is no section.

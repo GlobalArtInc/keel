@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::futures::future::BoxFuture;
+use keel::types::Scope;
 use keel_host::api::Origin;
 
 pub type Invoke<'a> = dyn Fn(&str, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync + 'a;
@@ -30,6 +31,12 @@ pub struct ZoneRecord {
 pub struct HeldZone {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoneHolder {
+    pub zone: String,
+    pub account: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +72,12 @@ pub trait DnsProvider: Send + Sync {
         records: &[ZoneRecord],
     ) -> Result<bool>;
     async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
+    async fn holder(
+        &self,
+        invoke: &Invoke<'_>,
+        scope: &Scope,
+        site: &SiteZone,
+    ) -> Result<Option<ZoneHolder>>;
     async fn add_addresses(
         &self,
         invoke: &Invoke<'_>,
