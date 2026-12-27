@@ -189,6 +189,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(rules::uses())
         .contribute(databases::uses())
         .contribute(shelf::contribution())
+        .contribute(databases::held())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())
         .contribute(ops::unpack_op())

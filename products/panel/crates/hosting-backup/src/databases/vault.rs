@@ -18,6 +18,10 @@ const MODE: u32 = 0o700;
 const DETACHED: &str = "hosting.backup.database.error.detached";
 const VAULT: &str = "hosting.backup.database.error.directory";
 
+pub(super) fn directory_in(data_dir: &Path) -> PathBuf {
+    data_dir.join(DIRECTORY)
+}
+
 pub(crate) fn file_of(id: &str) -> String {
     format!("{id}{SUFFIX}")
 }
@@ -35,7 +39,7 @@ pub(crate) struct Vault {
 impl Vault {
     pub(crate) fn attach(&self, data_dir: &Path) -> Result<()> {
         self.directory
-            .set(data_dir.join(DIRECTORY))
+            .set(directory_in(data_dir))
             .map_err(|_| KeelError::internal(DETACHED))
     }
 

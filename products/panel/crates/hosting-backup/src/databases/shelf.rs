@@ -1,16 +1,33 @@
 use keel::prelude::*;
+use keel::sdk::Context;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::IntoCondition;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
+use keel::sdk::system::ContextExt;
+use keel_system::backup::api::HeldCopies;
 use keel_system::notify::api::{Raise, Severity};
 
 use super::row::{ActiveModel, Column, Entity, Model};
-use super::{PROBLEM, SOURCE};
+use super::{PROBLEM, SOURCE, vault};
 use crate::STATE_ACTIVE;
 use crate::count::{Change, Look, Shelf, Standing};
 use crate::plan::Plan;
+use crate::shelf::counted;
 
 const UNKNOWN: &str = "-";
+
+pub(crate) fn held() -> HeldCopies {
+    HeldCopies::new("hosting_backup.databases", directory, |db| async move {
+        let ready = Entity::find()
+            .filter(Column::State.eq(STATE_ACTIVE))
+            .filter(Column::Local.eq(true));
+        counted(&db, ready, Column::CreatedAt).await
+    })
+}
+
+fn directory(ctx: &Context) -> Result<String> {
+    Ok(vault::directory_in(ctx.data_dir()).display().to_string())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OfADatabase {

@@ -24,6 +24,7 @@ pub(crate) use look::Looks;
 pub(crate) use now::{Asked, RUN as RUN_RULE, ask, run as run_rule};
 pub(crate) use rules::{EDIT as RULE_EDIT, edit, forget_servers, get, ruled, uses};
 pub(crate) use screen::{rule_form, rule_options};
+pub(crate) use shelf::held;
 pub(crate) use tend::{come_home, interrupted, storages, tended, total, unknown};
 pub(crate) use vault::Vault;
 

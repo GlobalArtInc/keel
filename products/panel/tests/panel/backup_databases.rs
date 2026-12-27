@@ -175,6 +175,27 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
 }
 
 #[tokio::test]
+async fn this_server_counts_the_copies_of_databases_that_are_ready_and_still_here() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    kept(&harness, SERVER, "shop", 0, "active").await;
+    let sent = kept(&harness, SERVER, "shop", 1, "active").await;
+    kept(&harness, SERVER, "shop", 2, "running").await;
+    let gone = format!("UPDATE hosting_backup_database SET local = false WHERE id = '{sent}'");
+    execute(&harness, &gone).await;
+    let page = harness
+        .call(Who::Admin, "backup.storage.list", json!({}))
+        .await;
+    let row = data(&page)["data"][0].clone();
+    assert_eq!(
+        json!([row["copies"], row["used"]]),
+        json!([1, DUMP.len()]),
+        "{row}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     let site = Site::new();
     let harness = started(&site).await;
