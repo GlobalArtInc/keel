@@ -18,7 +18,7 @@ use super::{SOURCE, TEND, Working};
 use crate::backup::create::Nothing;
 use crate::backup::keep::{Away, KeepMoment, KeptCopy, surplus};
 use crate::backup::list::ERROR_DIRECTORY;
-use crate::backup::restore::queued;
+use crate::backup::restore::restoring;
 use crate::backup::storage::copy::{Copies, begin, commit};
 use crate::backup::storage::uses::held;
 
@@ -124,8 +124,9 @@ impl Keeper<'_> {
             surplus.here.remove(row.id.as_str());
             surplus.unsent.remove(row.id.as_str());
         }
-        let queued = queued(&tx).await?;
-        let is_used = |row: &&Model| self.working.is_used(&row.file) || queued.contains(&row.file);
+        let restoring = restoring(&tx).await?;
+        let is_used =
+            |row: &&Model| self.working.is_used(&row.file) || restoring.contains(&row.file);
         for row in rows.iter().filter(is_used) {
             for places in [&mut surplus.here, &mut surplus.unsent, &mut surplus.there] {
                 places.remove(row.id.as_str());

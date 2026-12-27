@@ -908,8 +908,8 @@ column of the screen; `sending` is `waiting`, `sending`, `failed` or `null`; `st
 downloaded, restored and deleted, and a copy that is only in a storage too: `backup.download` streams it
 from there without a file on this server, and a restore fetches it first. `backup.delete` removes the
 archive from this server and from the storages. It refuses the whole choice when one of the archives
-waits to be restored at the next start, is named by a restore that waits in the queue of the tasks, or
-is being restored or read from a storage at the moment. The question before it says how many copies go
+waits to be restored at the next start, is named by a restore that waits in the queue of the tasks or
+runs, or is being read from a storage at the moment. The question before it says how many copies go
 from this server and how many from the storages, and warns when no whole copy of the panel is left.
 
 Copies in the storages are looked after without anybody's help. At the start the panel takes up again
