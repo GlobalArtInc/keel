@@ -349,4 +349,27 @@ mod tests {
             site.let_in().await;
         }
     }
+
+    #[tokio::test]
+    async fn a_client_that_stays_after_its_answer_gives_its_place_back() {
+        let site = Site::start(narrow(&[]), SLOW, SOON).await;
+        let mut plain = TcpStream::connect(site.addr).await.expect("connected");
+        let asked = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        plain.write_all(asked).await.expect("the request");
+        let mut heard = String::new();
+        let answered = timeout(SOON, plain.read_to_string(&mut heard)).await;
+        answered.expect("in time").expect("the whole answer");
+        assert!(heard.starts_with("HTTP/1.1 307 "), "{heard}");
+        site.let_in().await;
+        drop(plain);
+    }
+
+    #[tokio::test]
+    async fn a_first_byte_of_neither_tls_nor_http_closes_the_connection_in_silence() {
+        let site = Site::start(Gate::new(&[]), SOON, SOON).await;
+        let mut wire = TcpStream::connect(site.addr).await.expect("connected");
+        wire.write_all(&[0]).await.expect("sent");
+        let ended = timeout(SOON, wire.read(&mut [0])).await.expect("closed");
+        assert!(!matches!(ended, Ok(1..)), "it was told something");
+    }
 }

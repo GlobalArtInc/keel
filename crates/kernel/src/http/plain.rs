@@ -14,6 +14,7 @@ use super::gate::{Gate, Held};
 const HANDSHAKE_RECORD: u8 = 0x16;
 const HEAD: usize = 8 * 1024;
 const HEADERS: usize = 100;
+const LEFTOVER: u64 = 1024 * 1024;
 const END: &[u8] = b"\r\n\r\n";
 const REFUSAL: &str = "This port speaks HTTPS. Open it with https://";
 const PROXY_REFUSAL: &str =
@@ -65,7 +66,7 @@ async fn turn_away(stream: &mut TcpStream) -> io::Result<()> {
     let head = read_head(stream).await?;
     stream.write_all(answer(&head).as_bytes()).await?;
     stream.shutdown().await?;
-    copy(stream, &mut sink()).await?;
+    copy(&mut stream.take(LEFTOVER), &mut sink()).await?;
     Ok(())
 }
 
@@ -114,7 +115,7 @@ fn location(head: &[u8]) -> Result<String, &'static str> {
         let same = |name: &&str| header.name.eq_ignore_ascii_case(name);
         PROXY_HEADERS.iter().any(same)
     });
-    if proxied {
+    if proxied || request.version != Some(1) {
         return Err(PROXY_REFUSAL);
     }
     if !matches!(request.method, Some("GET" | "HEAD")) {
@@ -250,5 +251,11 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_request_over_http_1_0_is_refused_as_one_of_a_proxy() {
+        let refused = location(b"GET / HTTP/1.0\r\nHost: example.test\r\n\r\n");
+        assert_eq!(refused, Err(PROXY_REFUSAL));
     }
 }
