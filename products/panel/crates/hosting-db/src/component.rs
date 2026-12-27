@@ -7,10 +7,12 @@ use keel_host::api::{
 };
 
 use crate::api::local_postgres;
+use crate::engine::Underway;
 use crate::host::{Effects, Errand};
-use crate::postgresql::{self, POSTGRESQL, Underway};
-use crate::servers::{local, unused};
-use crate::{PRODUCT, database, login, server};
+use crate::place::ENGINE_ABSENT;
+use crate::postgresql::{self, POSTGRESQL};
+use crate::servers::{local, mariadb_row, unused};
+use crate::{PRODUCT, database, login, mariadb, server};
 
 pub(crate) const ID: &str = "hosting.database";
 pub(crate) const TITLE: &str = "hosting.database.component.title";
@@ -34,6 +36,25 @@ pub(crate) fn definition() -> ComponentDef {
         .switch("hosting.database.component.keeps", LocalServers(services))
         .programs(LocalPrograms(
             component_programs(PRODUCT, [MARIADB, POSTGRESQL])
+                .open(
+                    MARIADB,
+                    ProgramState::Absent,
+                    "hosting.database.component.install",
+                    mariadb::INSTALL,
+                )
+                .open(
+                    MARIADB,
+                    ProgramState::Partial,
+                    "hosting.database.component.install",
+                    mariadb::INSTALL,
+                )
+                .remove_previewed(
+                    MARIADB,
+                    mariadb::REMOVE,
+                    mariadb::REMOVAL_TEXT,
+                    mariadb::REMOVAL,
+                    |_| async { Ok(None) },
+                )
                 .open(
                     POSTGRESQL,
                     ProgramState::Absent,
@@ -67,10 +88,11 @@ pub(crate) fn definition() -> ComponentDef {
 
 async fn spared(db: &Db, program: &str, server: Select<server::Entity>) -> Result<ComponentFacts> {
     let engine = format!("hosting.database.engine.{program}");
-    let outside = unused(db, server, &format!("{engine}.in_use"))
+    let row = unused(db, server, &format!("{engine}.in_use"))
         .await?
-        .and_then(|row| row.unassigned_count)
-        .is_some_and(|count| count > 0);
+        .ok_or_else(|| KeelError::conflict(ENGINE_ABSENT))?;
+    server::refuse_leaving(&row)?;
+    let outside = row.unassigned_count.is_some_and(|count| count > 0);
     Ok(ComponentFacts::new()
         .affects(&format!("{engine}.create"), 1)
         .affects(&format!("{engine}.choice"), 1)
@@ -89,8 +111,12 @@ pub(crate) async fn engine_off(
     let Some((program, title)) = engine_of(row) else {
         return Ok(None);
     };
-    let off = parts.recorded_off(db, &format!("{ID}:{program}")).await?;
+    let off = turned_off(parts, db, program).await?;
     Ok(off.then_some(title))
+}
+
+pub(crate) async fn turned_off(parts: &dyn Components, db: &Db, program: &str) -> Result<bool> {
+    parts.recorded_off(db, &format!("{ID}:{program}")).await
 }
 
 pub(crate) async fn servers_off(parts: &dyn Components, db: &Db) -> Result<Vec<String>> {
@@ -105,25 +131,43 @@ pub(crate) async fn servers_off(parts: &dyn Components, db: &Db) -> Result<Vec<S
 
 struct LocalPrograms<P>(P);
 
+struct Ways {
+    install: &'static str,
+    remove: &'static str,
+}
+
+fn ways_of(program: &str) -> Option<Ways> {
+    match program {
+        MARIADB => Some(Ways {
+            install: mariadb::INSTALL,
+            remove: mariadb::REMOVE,
+        }),
+        POSTGRESQL => Some(Ways {
+            install: postgresql::INSTALL,
+            remove: postgresql::REMOVE,
+        }),
+        _ => None,
+    }
+}
+
 impl<P: ComponentPrograms> LocalPrograms<P> {
-    fn settle(&self, program: &mut ProgramNow, row: Option<server::Model>) {
+    fn settle(&self, program: &mut ProgramNow, ways: &Ways, row: Option<server::Model>) {
         if [ProgramState::Absent, ProgramState::Unknown].contains(&program.state) {
             return;
         }
         if row.as_ref().is_none_or(server::leaving) {
             program.state = ProgramState::Partial;
         }
-        if program.state != ProgramState::Partial {
-            return;
+        if program.state == ProgramState::Partial {
+            program.open = self
+                .0
+                .opens()
+                .into_iter()
+                .find(|open| open.when == ProgramState::Partial && open.screen == ways.install);
         }
-        program.open = self
-            .0
-            .opens()
-            .into_iter()
-            .find(|open| open.when == ProgramState::Partial);
         program.removal = Some(ProgramTarget {
-            function: postgresql::REMOVE.to_owned(),
-            id: row.map_or_else(|| POSTGRESQL.to_owned(), |row| row.id),
+            function: ways.remove.to_owned(),
+            id: row.map_or_else(|| program.id.clone(), |row| row.id),
         });
     }
 }
@@ -144,10 +188,16 @@ impl<P: ComponentPrograms> ComponentPrograms for LocalPrograms<P> {
 
     async fn list(&self, call: &Call<()>) -> Result<Vec<ProgramNow>> {
         let underway = call.require::<Underway>()?;
-        let before = underway.now();
+        let before = [MARIADB, POSTGRESQL].map(|id| (id, underway.now(id)));
         let mut listed = self.0.list(call).await?;
-        let change = underway.now().or(before);
-        for program in listed.iter_mut().filter(|one| one.id == POSTGRESQL) {
+        for program in &mut listed {
+            let Some(ways) = ways_of(&program.id) else {
+                continue;
+            };
+            let begun = before.iter().find(|(id, _)| *id == program.id);
+            let change = underway
+                .now(&program.id)
+                .or(begun.and_then(|(_, action)| *action));
             if let Some(action) = change {
                 program.state = ProgramState::Unknown;
                 program.note = Some(software_change_note(call, action)?);
@@ -155,11 +205,16 @@ impl<P: ComponentPrograms> ComponentPrograms for LocalPrograms<P> {
                 program.removal = None;
                 continue;
             }
-            match local(call.db()).await {
-                Ok(row) => self.settle(program, row),
+            let row = match program.id.as_str() {
+                MARIADB => mariadb_row(call.db()).await,
+                _ => local(call.db()).await,
+            };
+            match row {
+                Ok(row) => self.settle(program, &ways, row),
                 Err(error) => tracing::error!(
+                    program = program.id.as_str(),
                     error = %error,
-                    "the PostgreSQL server of this host could not be read, so an unfinished installation or removal of it is not shown"
+                    "the row of a database server of this host could not be read, so an unfinished installation or removal of it is not shown"
                 ),
             }
         }

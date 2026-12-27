@@ -6788,6 +6788,7 @@
           "database_unusable": "The database is not ready on its server, so this right was not sent; retry the database, then apply the rights again",
           "detached": "The database module is not attached to its host or configuration",
           "dropping": "Being deleted on its server; the row goes once the server answers",
+          "engine_absent": "MariaDB is not installed on this server. Install it in Installation → Components or choose another server",
           "engine_off": "{name} is turned off. Turn it on in Installation → Components or choose another server",
           "exists": "The database already exists: {name}",
           "foreign": "Only databases of the same account can be granted",
@@ -6849,6 +6850,51 @@
         },
         "login": "Login",
         "logins": "Also take over owner logins as database users",
+        "mariadb": {
+          "caption": {
+            "php": "Add the mysql module to PHP"
+          },
+          "dismantle": {
+            "title": "Removing MariaDB"
+          },
+          "error": {
+            "changed": "MariaDB on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components",
+            "kept": "The host agent finished the removal, but MariaDB is still on this server",
+            "leaving": "MariaDB is being removed from this server and takes nothing new. If the removal broke off, finish it with Remove or keep the server with Install, both in the row of MariaDB in Components",
+            "no_task": "MariaDB is installed and removed by a task only",
+            "not_allowed": "The policy of the host agent does not let the panel change MariaDB. Add {add} to {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
+            "off": "Turn on Databases and MariaDB in Components first",
+            "unknown": "The host agent does not know how to install MariaDB; update the panel"
+          },
+          "help": {
+            "php_version": "Without it the sites cannot reach MariaDB. PHP {version} restarts once."
+          },
+          "install": {
+            "title": "Install MariaDB"
+          },
+          "log": {
+            "kept": "The data in /var/lib/mysql and the settings in /etc/mysql were kept",
+            "module_absent": "PHP is not installed or does not offer the mysql module; skipped",
+            "module_failed": "MariaDB is ready and in use, but the mysql module was not added to PHP: sites cannot reach MariaDB without it. Add it in the modules of PHP",
+            "module_present": "PHP already has the mysql module",
+            "present": "MariaDB is already on this server",
+            "registered": "Added to the database servers"
+          },
+          "note": {
+            "server": "MariaDB listens on this machine only, port 3306. If data of an earlier MariaDB is still in /var/lib/mysql, the server starts with it."
+          },
+          "page": {
+            "main": "MariaDB"
+          },
+          "php": "PHP",
+          "removal": {
+            "text": "MariaDB is removed from this server. Its data in /var/lib/mysql and its settings in /etc/mysql stay on the disk, and the panel never deletes them. Install brings MariaDB back with the same data."
+          },
+          "setup": {
+            "title": "Installing MariaDB"
+          },
+          "submit": "Install"
+        },
         "menu": {
           "db": "Databases"
         },
@@ -6952,6 +6998,7 @@
         "server.create.title": "Add a database server",
         "server.down": "The database server {name} failed its last check",
         "server.edit.title": "Database server",
+        "server.empty": "No database server is available. Turn one on in Components or add one in Servers",
         "server.encryption.agent": "not needed",
         "server.encryption.ca": "own CA",
         "server.encryption.machine": "This machine only",

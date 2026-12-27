@@ -458,11 +458,30 @@ r.contribute(
   called with. `ids`, `opens` and `removals` answer every program, link and removal it may give, so
   that the kernel knows them when the registry is frozen. The implementation for the software
   catalogue of the host agent is `keel_host::api::component_programs`. Databases, the one part of the
-  bundles with an installation and a removal, says:
+  bundles with installations and removals, says for MariaDB and PostgreSQL:
 
   ```rust
   .programs(
       component_programs("panel", ["mariadb", "postgresql"])
+          .open(
+              "mariadb",
+              ProgramState::Absent,
+              "hosting.database.component.install",
+              "hosting.database.mariadb.install",
+          )
+          .open(
+              "mariadb",
+              ProgramState::Partial,
+              "hosting.database.component.install",
+              "hosting.database.mariadb.install",
+          )
+          .remove_previewed(
+              "mariadb",
+              "hosting.database.mariadb.remove",
+              "hosting.database.mariadb.removal.text",
+              "hosting.database.mariadb.removal",
+              |_| async { Ok(None) },
+          )
           .open(
               "postgresql",
               ProgramState::Absent,
@@ -511,10 +530,11 @@ r.contribute(
   its own fails the freeze, as does one function declared with two previews or a preview that is not
   a `get` function. A removal whose function or preview is not registered is left out.
 
-  Databases wraps that source for PostgreSQL. A server the panel has no row of, or whose row is
-  leaving, is shown as `Partial` whatever the agent says, and every `Partial` one gets both Install and
-  Remove. The `id` of the removal is the row, or `postgresql` when there is none. While a task of the
-  panel installs the server, up to its registration, or removes it, the row is `Unknown` with the note
+  Databases wraps that source for both programs. A server of this host that the agent finds and the
+  panel has no row of, or whose row is leaving, is shown as `Partial`, and every `Partial` one gets both
+  Install and Remove. The `id` of the removal is the row (`local` for MariaDB), or the id of the program
+  when there is none, which is why the last argument for MariaDB may answer `None`. While a task of the
+  panel installs a server, up to its registration, or removes it, its row is `Unknown` with the note
   "being installed" or "being removed" and offers neither: between two steps of the agent a server that
   is only half registered would look like a broken one.
 
@@ -641,6 +661,10 @@ that:
   after it; a new database, a new database user and an edit of one take `FOR SHARE` on the row of their
   server and ask `recorded_off` after it, so of the two the second sees the first. The order is the lock
   of the record first and the row second, so a transaction that holds the row takes no lock of the record.
+  The kernel looks at the state of the program before the press and not inside its transaction, so the
+  `check` also refuses a row that is leaving, with `hosting.database.mariadb.error.leaving`, and a
+  missing one, with `hosting.database.error.engine_absent`. Otherwise a press during a removal would
+  leave "off" recorded for a program that is gone, and the next installation would begin turned off.
   While MariaDB is off the row stays and is passed over: it is not in the list of servers, in their
   options, in their number, in the databases outside the panel nor in the problems, and the hourly job
   measures nothing there and only sends again the locks and unlocks that are still owed. A call that names `local`, or no server, gets
@@ -1977,7 +2001,8 @@ listen. A php-fpm that was stopped stays stopped. When both are asked PHP restar
 `hosting_database_server` by `server_id`. The migration that brought the table inserts the row
 `local`, the MariaDB of the host reached through the agent, and gives every row that was there the
 server `local`; a name stays unique across the panel as well as on its server, so a binary of the
-previous version keeps writing. The functions
+previous version keeps writing. The row comes and goes with the program ("MariaDB on this host" below).
+The functions
 `hosting.database.server.{list,get,create,edit,check,delete,forget}` are `Level::Admin`;
 `hosting.database.server.options` gives the id and the name of every server, except a MariaDB that is
 turned off alone, to whoever may create databases. Create, edit and check ask the server in a
@@ -2028,8 +2053,9 @@ the cluster when there is one, and whether PHP is installed without its `pgsql` 
 form then offers to add. A program the policy of the host agent does not allow is refused by both
 with `hosting.database.postgresql.error.not_allowed`, which names the setting and what root has to
 add, so the form shows the reason and no button. The submission only queues the internal
-`hosting.database.postgresql.setup`. It and the removal share one task class, so two submissions run
-one after the other, and it goes by what it finds: it follows a change of the software that is still
+`hosting.database.postgresql.setup`. It, the removal and both tasks of MariaDB share one task class,
+`hosting_database.engine`, so two submissions run one after the other, and it goes by what it finds: it
+follows a change of the software that is still
 running, has the agent install the cluster, which on a ready one only writes the files of the panel
 anew, registers the server, and adds the module last, when asked and missing. So a module that fails, or a task cancelled before it, leaves a server the panel
 uses and can remove; the task ends as failed or cancelled and its log says that only the module is
@@ -2083,6 +2109,42 @@ the part is stopped the server counts as one of this host, as the local MariaDB 
 sends it nothing but the locks it owes, a lock it does not take waits and so does every unlock, both
 are sent when the part is on again, an account with rows on it cannot be deleted, and a site whose
 user has databases there is neither backed up nor restored.
+
+**MariaDB on this host.** `hosting.database.mariadb.install { php }` and
+`hosting.database.mariadb.remove { id }`, for administrators, do for MariaDB what the two functions
+above do for PostgreSQL, with the same rules for the policy, the task class, a repetition, a mark that is
+taken back or stays, and the state a removal was asked for in. The internal tasks are
+`hosting.database.mariadb.setup` and `.dismantle`, the form reads `hosting.database.mariadb.defaults`,
+which offers the module `mysql` of PHP, and the texts are `hosting.database.mariadb.error.*`. What is
+different:
+
+- There is no port, no cluster and no password: the agent signs in as root through the socket, and the
+  server is the row `local` with `via = agent`. The task writes that row only after the job of the agent
+  is done. A row that is there keeps its name, loses only the mark of a removal and gets a new
+  `updated_at`.
+- The `id` of a removal is `local`, or `mariadb` while there is no row.
+- The removal has a dialog of its own, `hosting.database.mariadb.removal`, which says that the data in
+  `/var/lib/mysql` and the settings in `/etc/mysql` stay on the disk. Nothing in the panel or in the
+  agent deletes them. While the panel has a database or a database user there, the dialog and the
+  removal are refused with `hosting.database.engine.mariadb.in_use`. Databases and accounts the panel
+  does not know are looked for by the agent, `host.error.held`
+  ([06-host.md](06-host.md#installing-and-removing-mariadb)).
+- A MariaDB that is turned off, alone or with Databases, is neither installed nor removed
+  (`hosting.database.mariadb.error.off`): a server that does not run cannot be asked what it holds. The
+  removal takes the lock of the table and `FOR UPDATE` on the row, counts, and only then asks
+  `recorded_off`, so of a removal and a Turn off the second sees the first.
+- While the row is leaving it takes nothing new and is not offered, and the hourly job does not measure
+  it. Without the row a call that names `local`, or no server, gets
+  `hosting.database.error.engine_absent` at `server`, never another server.
+
+The row of a host that has lost its MariaDB behind the back of the panel is erased by the hourly job
+alone, and only when all of this holds: the agent answers within 15 s that `mariadb` is `absent`, no job
+of the software is running, no database and no database user of the panel is on the row, and
+`updated_at` is what it was before the question. The last two are looked at under the locks a
+registration takes. An agent that does not answer or does not list the program, `partial` and `foreign`
+erase nothing, and while MariaDB or Databases is turned off nobody is asked. So nothing changes on a
+host where the installer of the panel put MariaDB: the server is there, and an empty row stays until
+somebody presses Remove.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
@@ -2169,7 +2231,8 @@ code behind `hosting.database.server.check`, without a call of that function, so
 row per server and hour, while state, version, `checked_at` and the problem of a silent server come
 from one place. Then the job reads the databases and the sizes, fifteen seconds each; `local` is
 measured through the agent. A server that does not answer keeps the former figures with their
-moment. The databases that `hosting.database.unassigned.list` would show are counted into
+moment. An empty row `local` whose MariaDB is gone is erased there instead ("MariaDB on this host").
+The databases that `hosting.database.unassigned.list` would show are counted into
 `unassigned_count` of the server row, `NULL` until the first count; taking over and releasing
 correct it after their commit, never below zero, and the next hour counts again.
 `hosting.database.unassigned.count`, for administrators, answers `{ count }`, their sum over the
@@ -2270,13 +2333,14 @@ server did not confirm. A login that was never confirmed asks for its password o
 panel does not keep it.
 
 The forms of a new database and of a new database user read `hosting.database.defaults`, which fills
-in `server`: `local` while MariaDB is on, otherwise the first server, in the order of the options, that
-is `connected` and is not being removed. It takes the rights and the servers of
+in `server`: `local` while MariaDB is there and on, otherwise the first server, in the order of the
+options, that is `connected` and is not being removed. It takes the rights and the servers of
 `hosting.database.server.options`, so it never names one the options do not offer, and those options
 find a server by its id too, so the field shows a name at once. With no such server the field is empty
-and has to be filled in. A value that is read wins over a parameter of the screen
-([08-frontend.md](08-frontend.md)), so a form that needs to open with a given server has to settle that
-order first.
+and has to be filled in; when there is no server to offer at all, `serverHint` says so under the field
+(`hosting.database.server.empty`, through `helpFrom`). A value that is read wins over a parameter of
+the screen ([08-frontend.md](08-frontend.md)), so a form that needs to open with a given server has to
+settle that order first.
 
 A deletion sends the drop only for what the server confirmed: `on_host = true`, or `NULL` in a
 working state, the rows made before the column. A row with `false` or still `pending` sends none,

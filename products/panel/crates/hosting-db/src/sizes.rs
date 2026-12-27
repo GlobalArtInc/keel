@@ -4,13 +4,13 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-use keel_host::api::Origin;
+use keel_host::api::{Origin, SoftwarePresence};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
-use crate::component::engine_off;
+use crate::component::{MARIADB, engine_off};
 use crate::host::{Effects, Errand, begin, commit};
 use crate::server::{self, STATE_CONNECTED, VIA_AGENT};
-use crate::servers::Keeper;
+use crate::servers::{Keeper, LocalRow};
 use crate::survey::{self, bounded};
 use crate::{PRODUCT, database, lifecycle, login, servers, unassigned, undumped};
 
@@ -101,6 +101,9 @@ impl Attached {
         }
         if row.via == VIA_AGENT {
             self.send_again(&errand, id).await;
+            if self.gone(run, &row).await? || server::leaving(&row) {
+                return Ok(());
+            }
             return self.measure_local(run, &row).await;
         }
         if server::leaving(&row) {
@@ -138,6 +141,39 @@ impl Attached {
                 "the database users of a server could not be read, so no lock or unlock was sent again"
             );
         }
+    }
+
+    async fn gone(&self, run: &JobRun, row: &server::Model) -> Result<bool> {
+        let db = run.db();
+        if !servers::empty(&db, &row.id).await? {
+            return Ok(false);
+        }
+        let origin = Origin::installation(PRODUCT, &run.request_id());
+        let host = self.effects.ways.host.on(origin);
+        let software = match bounded(SIZES_WAIT, host.software().list()).await {
+            Ok(software) => software,
+            Err(unknown) => {
+                tracing::warn!(
+                    error = %unknown,
+                    "the host agent did not say whether MariaDB is on this server, so its row stays"
+                );
+                return Ok(false);
+            }
+        };
+        let absent = software
+            .programs
+            .iter()
+            .any(|program| program.id == MARIADB && program.state == SoftwarePresence::Absent);
+        if !absent || software.job.is_some() {
+            return Ok(false);
+        }
+        let dropped = LocalRow::drop_gone(&db, row).await?;
+        if dropped {
+            tracing::info!(
+                "MariaDB is no longer on this server and held nothing of the panel, so it left the database servers"
+            );
+        }
+        Ok(dropped)
     }
 
     async fn measure_local(&self, run: &JobRun, row: &server::Model) -> Result<()> {
