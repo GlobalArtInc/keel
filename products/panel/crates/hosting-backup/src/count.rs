@@ -35,6 +35,7 @@ struct Held<'a> {
     is_local: bool,
     away: Away,
     keep: Option<usize>,
+    is_full: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -115,6 +116,7 @@ impl Seen {
                 is_local: row.local && !removed.contains(&row.id),
                 away: self.places.of_backup(row),
                 keep: row.keep_remote.and_then(|keep| usize::try_from(keep).ok()),
+                is_full: !row.is_incomplete(),
             })
             .collect()
     }
@@ -172,15 +174,17 @@ fn weigh<'a>(newest_first: &[Held<'a>], plan: &Plan, moment: Moment) -> Verdict<
         let stored = newest_first.iter().filter(|row| row.is_there());
         verdict.copies = stored.skip(keep).map(|row| row.id).collect();
     }
-    let newest = newest_first
+    let mut standing = newest_first
         .iter()
-        .find(|row| row.is_whole_here() || row.is_there());
-    if let Some(newest) = newest {
-        if newest.is_there() {
-            verdict.copies.remove(newest.id);
+        .filter(|row| row.is_whole_here() || row.is_there());
+    let newest = standing.clone().next();
+    let newest_full = standing.find(|row| row.is_full);
+    for kept in newest.into_iter().chain(newest_full) {
+        if kept.is_there() {
+            verdict.copies.remove(kept.id);
         } else {
-            verdict.archives.remove(newest.id);
-            verdict.unsent.remove(newest.id);
+            verdict.archives.remove(kept.id);
+            verdict.unsent.remove(kept.id);
         }
     }
     verdict
@@ -389,6 +393,8 @@ mod tests {
             .map(|row| {
                 let (id, place) = row.split_once(':').expect("an id and a place");
                 let (away, keep) = place.split_once('/').unwrap_or((place, ""));
+                let is_full = !away.starts_with('~');
+                let away = away.trim_start_matches('~');
                 Held {
                     id,
                     is_local: !away.starts_with('-'),
@@ -401,6 +407,7 @@ mod tests {
                         other => panic!("{other} is no place"),
                     },
                     keep: keep.parse().ok(),
+                    is_full,
                 }
             })
             .collect()
@@ -446,6 +453,45 @@ mod tests {
             ("a:here b:here", plan(0, Some(7)), ["b", "", ""]),
             ("a:here b:-stored c:-stored", plan(1, None), ["", "", ""]),
             ("a:-stored/1 b:-stored", plan(1, Some(1)), ["", "", "b"]),
+        ];
+        for (rows, plan, expected) in table {
+            let verdict = weigh(&backups(rows), &plan, Moment::NewBackup);
+            let found = [verdict.archives, verdict.unsent, verdict.copies].map(said);
+            assert_eq!(found, expected, "{rows} {plan:?}");
+        }
+    }
+
+    #[test]
+    fn the_newest_full_copy_stays_where_it_is_until_a_newer_full_one_stands() {
+        let table = [
+            (
+                "a:~here b:~here c:~here d:here e:here",
+                plan(2, None),
+                ["c e", "", ""],
+            ),
+            (
+                "n:here a:~here b:~here c:~here d:here",
+                plan(2, None),
+                ["b c d", "", ""],
+            ),
+            (
+                "a:~-stored/1 b:~-stored c:~-stored d:-stored e:-stored",
+                plan(1, Some(1)),
+                ["", "", "b c e"],
+            ),
+            (
+                "n:-stored/1 a:~-stored b:~-stored c:~-stored d:-stored",
+                plan(1, Some(1)),
+                ["", "", "a b c d"],
+            ),
+            ("a:~-stored/1 d:here", plan(0, Some(1)), ["", "", ""]),
+            ("a:~stored/1 d:stored", plan(1, Some(1)), ["d", "", ""]),
+            (
+                "a:~queued b:~queued c:~queued d:queued",
+                plan(0, Some(7)),
+                ["c", "c", ""],
+            ),
+            ("a:~here b:~here c:~here", plan(1, None), ["b c", "", ""]),
         ];
         for (rows, plan, expected) in table {
             let verdict = weigh(&backups(rows), &plan, Moment::NewBackup);
@@ -507,6 +553,7 @@ mod tests {
             ("a:failed/1 b:-stored/3 c:-stored/3", 1, "a", Some(("", 1))),
             ("a:here/1 b:here/1 c:queued", 1, "a b", Some(("b", 1))),
             ("a:here b:here", 1, "a b", None),
+            ("a:~-stored/1 b:~failed c:failed", 1, "b c", Some(("b", 1))),
         ];
         for (rows, keep, sent, expected) in table {
             let chosen: BTreeSet<String> = sent.split(' ').map(str::to_owned).collect();

@@ -869,21 +869,21 @@ async fn a_site_without_its_directory_makes_no_backup_and_keeps_the_one_it_has()
         leftovers(&site, "dumps").is_empty()
     })
     .await;
-    let listed = harness
-        .call(Who::Admin, "hosting.backup.list", json!({}))
-        .await;
-    let reasons: Vec<&Value> = data(&listed)["data"]
-        .as_array()
-        .expect("the backups")
-        .iter()
-        .map(|row| &row["reason"])
-        .collect();
-    assert!(
-        reasons.contains(&&json!(
-            "The directory of the site is not on the server, so no backup was made. Restore the site from an earlier backup or create the directory"
-        )),
-        "{reasons:?}"
-    );
+    for who in [Who::Admin, Who::A1] {
+        let listed = harness.call(who, "hosting.backup.list", json!({})).await;
+        let reasons: Vec<&Value> = data(&listed)["data"]
+            .as_array()
+            .expect("the backups")
+            .iter()
+            .map(|row| &row["reason"])
+            .collect();
+        assert!(
+            reasons.contains(&&json!(
+                "The directory of the site is not on the server, so no backup was made. Restore the site from an earlier backup or create the directory"
+            )),
+            "{who:?}: {reasons:?}"
+        );
+    }
     harness.finish().await;
 }
 

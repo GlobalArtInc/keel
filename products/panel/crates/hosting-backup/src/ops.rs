@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,9 @@ use crate::tree::{self, Placement};
 pub(crate) const PACK: &str = "hosting.backup.pack";
 pub(crate) const UNPACK: &str = "hosting.backup.unpack";
 pub(crate) const VOUCH: &str = "hosting.backup.vouch";
-pub(crate) const NO_ROOT: &str = "hosting.backup.error.no_root";
+const NO_ROOT: &str = "hosting.backup.error.no_root";
+const STRANGERS: &str = "hosting.backup.error.strangers";
+pub(crate) const UNFIT: [&str; 2] = [NO_ROOT, STRANGERS];
 
 const CLASS: &str = "backup";
 const ARCHIVES: &str = "archives";
@@ -124,8 +127,8 @@ pub(crate) struct Vouched {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 pub(crate) struct Contents {
     pub(crate) bytes: u64,
     pub(crate) files: u64,
@@ -133,6 +136,10 @@ pub(crate) struct Contents {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) postgres: Vec<PostgresCopy>,
     pub(crate) mailboxes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) left_out: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) left_out_first: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -153,8 +160,23 @@ struct Described {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("the home of the site has no document root {0}")]
-struct Unrooted(String);
+enum Unfit {
+    #[error("the home of the site has no document root {0}")]
+    Unrooted(String),
+    #[error(
+        "no file of the site belongs to the owner of its home, and {0} of another owner stay out"
+    )]
+    Strangers(u64),
+}
+
+impl Unfit {
+    const fn key(&self) -> &'static str {
+        match self {
+            Self::Unrooted(_) => NO_ROOT,
+            Self::Strangers(_) => STRANGERS,
+        }
+    }
+}
 
 struct Claim {
     digest: [u8; 32],
@@ -199,6 +221,14 @@ fn home_and_maildirs(args: &SiteArchive) -> AgentHome {
 }
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
+    pack_owned(scope, args, tree::owner)
+}
+
+fn pack_owned(
+    scope: &dyn AgentScope,
+    args: SiteArchive,
+    owner_of: impl Fn(&OwnedFd) -> io::Result<u32>,
+) -> Result<Contents, AgentOpError> {
     if args.outside.is_some() {
         return Err(AgentOpError::new(
             ERROR_ARGS,
@@ -213,7 +243,7 @@ fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpEr
     discard(&temporary).map_err(|error| failed(&temporary, &error))?;
     let file = tree::create_file(&temporary, resolved.owner)
         .map_err(|error| failed(&temporary, &error))?;
-    let written = write(file, &args, copies, &resolved).and_then(|(contents, digest)| {
+    let written = write(file, &args, copies, &resolved, owner_of).and_then(|(contents, digest)| {
         seal::record(&resolved.archive, &digest)?;
         std::fs::rename(&temporary, &resolved.archive)?;
         Ok(contents)
@@ -256,6 +286,7 @@ fn write(
     args: &SiteArchive,
     copies: Vec<PostgresCopy>,
     resolved: &Resolved,
+    owner_of: impl Fn(&OwnedFd) -> io::Result<u32>,
 ) -> io::Result<(Contents, String)> {
     let mut builder = Builder::new(Timed::new(
         zstd::Encoder::new(Hashing::new(file), LEVEL)?,
@@ -271,13 +302,13 @@ fn write(
     tree::append_bytes(&mut builder, Path::new(MANIFEST), &described, 0)?;
     let home = tree::open_dir(&resolved.home)?;
     let root = tree::descend(&home, &resolved.root, None)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, Unrooted(args.root.clone())))?;
-    let files = tree::pack(
-        &mut builder,
-        &root,
-        Path::new(FILES_DIR),
-        tree::owner(&home)?,
-    )?;
+        .ok_or_else(|| io::Error::other(Unfit::Unrooted(args.root.clone())))?;
+    let files = tree::pack(&mut builder, &root, Path::new(FILES_DIR), owner_of(&home)?)?;
+    if files.files == 0 && files.left_out > 0 {
+        return Err(io::Error::other(Unfit::Strangers(files.left_out)));
+    }
+    let mut left_out = files.left_out;
+    let mut left_out_first = files.left_out_first();
     let databases = append_dumps(&mut builder, DATABASES_DIR, DUMP_SUFFIX, &resolved.dumps)?;
     append_dumps(
         &mut builder,
@@ -292,12 +323,14 @@ fn write(
         let Some(maildir) = tree::descend(&parent, Path::new(name), None)? else {
             continue;
         };
-        tree::pack(
+        let mail = tree::pack(
             &mut builder,
             &maildir,
             &Path::new(MAIL_DIR).join(address),
-            tree::owner(&parent)?,
+            owner_of(&parent)?,
         )?;
+        left_out += mail.left_out;
+        left_out_first = left_out_first.or_else(|| mail.left_out_first());
         mailboxes.push(address.clone());
     }
     let (file, digest) = builder.into_inner()?.into_inner().finish()?.finish();
@@ -305,10 +338,12 @@ fn write(
     Ok((
         Contents {
             bytes: 0,
-            files,
+            files: files.entries,
             databases,
             postgres: manifest.postgres,
             mailboxes,
+            left_out: Some(left_out),
+            left_out_first,
         },
         digest,
     ))
@@ -461,6 +496,8 @@ fn read(file: File, resolved: &Resolved) -> io::Result<Contents> {
         databases: Vec::new(),
         postgres: Vec::new(),
         mailboxes: Vec::new(),
+        left_out: None,
+        left_out_first: None,
     };
     let mut archive = Archive::new(Timed::new(zstd::Decoder::new(file)?, resolved.deadline));
     for entry in archive.entries()? {
@@ -678,8 +715,8 @@ fn unopened(path: &Path, name: &str, error: &io::Error) -> AgentOpError {
     }
 }
 
-fn unrooted(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(|inner| inner.is::<Unrooted>())
+fn unfit(error: &io::Error) -> Option<&Unfit> {
+    error.get_ref()?.downcast_ref()
 }
 
 fn failed(path: &Path, error: &io::Error) -> AgentOpError {
@@ -696,8 +733,8 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
         ERROR_POLICY
     } else if room::lacking(error) {
         ERROR_NO_SPACE
-    } else if unrooted(error) {
-        NO_ROOT
+    } else if let Some(unfit) = unfit(error) {
+        unfit.key()
     } else {
         ERROR_IO
     };
@@ -1202,6 +1239,60 @@ mod tests {
 
         fs::create_dir(&root).unwrap();
         assert_eq!(pack(&scope, next()).unwrap().files, 0);
+    }
+
+    fn owned_by_another_in(dir: &Path) -> impl Fn(&OwnedFd) -> io::Result<u32> {
+        let chosen = fs::metadata(dir).unwrap().ino();
+        move |dir: &OwnedFd| {
+            let meta = File::from(dir.try_clone()?).metadata()?;
+            Ok(meta.uid().wrapping_add(u32::from(meta.ino() == chosen)))
+        }
+    }
+
+    #[test]
+    fn a_site_whose_files_are_all_of_another_user_is_not_packed_and_one_without_files_is() {
+        let scope = Scope::new();
+        site(&scope);
+        let home = scope.path("www/keel-panel-alice");
+        let whole = pack(&scope, args()).unwrap();
+        assert_eq!((whole.left_out, whole.left_out_first), (Some(0), None));
+        let archive = scope.path("backups").join(ARCHIVE);
+        let before = fs::read(&archive).unwrap();
+        let next = || SiteArchive {
+            archive: "keel-panel-b2.tar.zst".to_owned(),
+            ..args()
+        };
+
+        let refused = pack_owned(&scope, next(), owned_by_another_in(&home)).unwrap_err();
+        assert_eq!(refused.key(), STRANGERS, "{}", refused.detail());
+        assert_eq!(fs::read(&archive).unwrap(), before);
+        assert_eq!(fs::read_dir(scope.path("backups")).unwrap().count(), 2);
+
+        fs::remove_file(scope.path(INDEX)).unwrap();
+        symlink("nowhere", scope.path(INDEX)).unwrap();
+        let bare = pack_owned(&scope, next(), owned_by_another_in(&home)).unwrap();
+        assert_eq!((bare.files, bare.left_out), (1, Some(0)));
+    }
+
+    #[test]
+    fn a_message_of_another_user_is_counted_and_an_agent_that_does_not_count_is_understood() {
+        let scope = Scope::new();
+        site(&scope);
+        let maildirs = scope.path("maildirs");
+        let packed = pack_owned(&scope, args(), owned_by_another_in(&maildirs)).unwrap();
+        assert_eq!(packed.files, 1);
+        assert_eq!(packed.mailboxes, ["info@a.org"]);
+        let mut answer = serde_json::to_value(&packed).unwrap();
+        assert_eq!(
+            json!([answer["leftOut"], answer["leftOutFirst"]]),
+            json!([1, "Maildir/cur/1.eml"])
+        );
+
+        let fields = answer.as_object_mut().unwrap();
+        fields.remove("leftOut");
+        fields.remove("leftOutFirst");
+        let older: Contents = serde_json::from_value(answer).unwrap();
+        assert_eq!((older.left_out, older.left_out_first), (None, None));
     }
 
     #[test]

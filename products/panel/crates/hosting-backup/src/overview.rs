@@ -52,18 +52,20 @@ enum Standing {
     Waiting,
     Running,
     Sending,
+    Incomplete,
     First,
     Ok,
     Off,
 }
 
 impl Standing {
-    const EVERY: [Self; 8] = [
+    const EVERY: [Self; 9] = [
         Self::Failed,
         Self::Unsent,
         Self::Waiting,
         Self::Running,
         Self::Sending,
+        Self::Incomplete,
         Self::First,
         Self::Ok,
         Self::Off,
@@ -76,6 +78,7 @@ impl Standing {
             Self::Waiting => "waiting",
             Self::Running => "running",
             Self::Sending => "sending",
+            Self::Incomplete => "incomplete",
             Self::First => "first",
             Self::Ok => "ok",
             Self::Off => "off",
@@ -83,7 +86,10 @@ impl Standing {
     }
 
     const fn needs_attention(self) -> bool {
-        matches!(self, Self::Failed | Self::Unsent | Self::Waiting)
+        matches!(
+            self,
+            Self::Failed | Self::Unsent | Self::Waiting | Self::Incomplete
+        )
     }
 
     fn is_called(self, name: &str) -> bool {
@@ -169,6 +175,8 @@ fn judged<'a>(newest_first: &'a [Attempt], kept: &'a Kept, cover: Cover) -> Judg
         Standing::Running
     } else if matches!(passage, Some(Passage::Queued | Passage::Sending)) {
         Standing::Sending
+    } else if newest.is_some_and(Seat::is_incomplete) {
+        Standing::Incomplete
     } else if !cover.is_copied {
         Standing::Off
     } else if newest.is_none() {
@@ -181,7 +189,7 @@ fn judged<'a>(newest_first: &'a [Attempt], kept: &'a Kept, cover: Cover) -> Judg
         newest,
         troubled: match state {
             Standing::Failed => latest.map(|latest| kept.seat(latest)),
-            Standing::Unsent | Standing::Waiting => newest,
+            Standing::Unsent | Standing::Waiting | Standing::Incomplete => newest,
             _ => None,
         },
         copies: newest_first
@@ -409,6 +417,7 @@ fn screen() -> List {
                     (Standing::Waiting.as_str(), Tone::Warning),
                     (Standing::Running.as_str(), Tone::Info),
                     (Standing::Sending.as_str(), Tone::Info),
+                    (Standing::Incomplete.as_str(), Tone::Warning),
                     (Standing::First.as_str(), Tone::Neutral),
                     (Standing::Ok.as_str(), Tone::Success),
                     (Standing::Off.as_str(), Tone::Neutral),
@@ -536,6 +545,33 @@ mod tests {
         }
     }
 
+    fn attempts_of(shown: &[(Shown, Option<i64>)]) -> (Vec<Attempt>, Kept) {
+        let mut attempts = Vec::new();
+        let mut copies = Vec::new();
+        for (at, ((state, local, unsent, copy), left_out)) in shown.iter().enumerate() {
+            let id = at.to_string();
+            if let Some(copy) = copy {
+                copies.push(copy_of(&id, *copy));
+            }
+            attempts.push(Attempt {
+                id,
+                site_id: "site".to_owned(),
+                state: (*state).to_owned(),
+                error: None,
+                local: *local,
+                storage_id: None,
+                unsent: unsent.map(str::to_owned),
+                bytes: None,
+                left_out: *left_out,
+                left_out_first: None,
+                created_at: DateTime::<Utc>::UNIX_EPOCH,
+            });
+        }
+        let known = known_by_copies(&attempts);
+        copies.retain(|copy| known.contains(&copy.source_id));
+        (attempts, Kept::among(copies, storages()))
+    }
+
     #[test]
     fn a_site_stands_by_its_last_attempt_then_by_its_newest_backup_then_by_its_rule() {
         let table: [Case<'_>; 24] = [
@@ -565,28 +601,8 @@ mod tests {
             (&[STUCK], NOT_COPIED, Standing::Off, Some(0), 1),
         ];
         for (index, (shown, cover, state, newest, count)) in table.into_iter().enumerate() {
-            let mut attempts = Vec::new();
-            let mut copies = Vec::new();
-            for (at, (state, local, unsent, copy)) in shown.iter().enumerate() {
-                let id = at.to_string();
-                if let Some(copy) = copy {
-                    copies.push(copy_of(&id, *copy));
-                }
-                attempts.push(Attempt {
-                    id,
-                    site_id: "site".to_owned(),
-                    state: (*state).to_owned(),
-                    error: None,
-                    local: *local,
-                    storage_id: None,
-                    unsent: unsent.map(str::to_owned),
-                    bytes: None,
-                    created_at: DateTime::<Utc>::UNIX_EPOCH,
-                });
-            }
-            let known = known_by_copies(&attempts);
-            copies.retain(|copy| known.contains(&copy.source_id));
-            let kept = Kept::among(copies, storages());
+            let shown: Vec<(Shown, Option<i64>)> = shown.iter().map(|one| (*one, None)).collect();
+            let (attempts, kept) = attempts_of(&shown);
             let judged = judged(&attempts, &kept, cover);
             let found = judged.newest.map(|seat| seat.attempt.id.clone());
             assert_eq!(
@@ -594,6 +610,34 @@ mod tests {
                 (state, newest.map(|at| at.to_string()), count),
                 "case {index}"
             );
+            let has_a_reason = judged.troubled.is_some();
+            assert_eq!(has_a_reason, state.needs_attention(), "case {index}");
+        }
+    }
+
+    #[test]
+    fn an_incomplete_newest_backup_is_told_after_the_errors_and_the_sending() {
+        type Lacking<'a> = (&'a [(Shown, Option<i64>)], Cover, Standing);
+        let table: [Lacking<'_>; 10] = [
+            (&[(HERE, Some(3))], COPIED, Standing::Incomplete),
+            (&[(HERE, Some(3))], NOT_COPIED, Standing::Incomplete),
+            (&[(STORED, Some(3))], SENT, Standing::Incomplete),
+            (&[(HERE, Some(0))], COPIED, Standing::Ok),
+            (&[(HERE, None), (HERE, Some(3))], COPIED, Standing::Ok),
+            (&[(LOST, None), (HERE, Some(3))], COPIED, Standing::Failed),
+            (&[(STUCK, Some(3))], SENT, Standing::Unsent),
+            (&[(HELD, Some(3))], SENT, Standing::Waiting),
+            (
+                &[(MAKING, None), (HERE, Some(3))],
+                COPIED,
+                Standing::Running,
+            ),
+            (&[(QUEUED, Some(3))], SENT, Standing::Sending),
+        ];
+        for (index, (shown, cover, state)) in table.into_iter().enumerate() {
+            let (attempts, kept) = attempts_of(shown);
+            let judged = judged(&attempts, &kept, cover);
+            assert_eq!(judged.state, state, "case {index}");
             let has_a_reason = judged.troubled.is_some();
             assert_eq!(has_a_reason, state.needs_attention(), "case {index}");
         }

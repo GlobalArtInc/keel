@@ -20,6 +20,7 @@ const SEND: &str = "hosting.backup.send";
 const RULES: &str = "hosting.backup.rules";
 const RULE_EDIT: &str = "hosting.backup.rule.edit";
 const RULES_RUN: &str = "hosting.backup.rules.run";
+const PREVIEW: &str = "hosting.backup.preview";
 const DELETE_PREVIEW: &str = "hosting.backup.delete.preview";
 const ATTIC: &str = "01K5ZCM3RJ5X0V0H2Q9W8E7R6T";
 const COPIES: &str = "SELECT source_id || ' ' || state FROM backup_copy ORDER BY created_at, id";
@@ -230,6 +231,69 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
         ]),
         json!([0, "Backups of blog.example.org", null])
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_backup_without_the_files_of_another_user_is_incomplete_for_everyone() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    ruled(&harness, 5, 0).await;
+    let id = taken(&harness, &site_id).await;
+    let counted =
+        "SELECT left_out::text || ' ' || coalesce(left_out_first, '-') FROM hosting_backup";
+    assert_eq!(rows(&harness, counted).await, ["0 -"]);
+    execute(
+        &harness,
+        "UPDATE hosting_backup SET left_out = 214, left_out_first = 'wp-content/a.jpg'",
+    )
+    .await;
+
+    let everyone = [Who::Admin, Who::Reseller, Who::A1];
+    let by_site = json!({ "scope": { "site": site_id } });
+    let lacking = "Files of another user of the system are not in the backup: 214, for example wp-content/a.jpg. Make the user of the site their owner and back the site up again";
+    for who in everyone {
+        let page = seen(&harness, who, OVERVIEW, filtered("attention")).await;
+        let row = &page["data"][0];
+        assert_eq!(
+            json!([row["state"], row["reason"], page["footer"]]),
+            json!([
+                "incomplete",
+                lacking,
+                "Sites: 1. In order: 0, need attention: 1, not backed up: 0"
+            ]),
+            "{who:?}"
+        );
+        for (function, query) in [(LIST, json!({})), (SITE_COPIES, by_site.clone())] {
+            let page = seen(&harness, who, function, query).await;
+            let row = &page["data"][0];
+            assert_eq!(
+                json!([row["stage"], row["reason"], row["available"]]),
+                json!(["incomplete", lacking, true]),
+                "{who:?} {function}"
+            );
+        }
+        let asked = seen(&harness, who, PREVIEW, json!({ "id": id })).await;
+        let text = asked["text"].as_str().expect("a text");
+        assert!(text.contains("This backup is incomplete"), "{text}");
+    }
+
+    execute(
+        &harness,
+        "UPDATE hosting_backup SET state = 'error', error = 'hosting.backup.error.strangers', left_out = NULL",
+    )
+    .await;
+    let strange = "All files of the site belong to another user of the system, so no backup was made. Make the user of the site their owner and back the site up again";
+    for who in everyone {
+        let page = seen(&harness, who, OVERVIEW, json!({})).await;
+        let row = &page["data"][0];
+        assert_eq!(
+            json!([row["state"], row["reason"]]),
+            json!(["failed", strange]),
+            "{who:?}"
+        );
+    }
     harness.finish().await;
 }
 
