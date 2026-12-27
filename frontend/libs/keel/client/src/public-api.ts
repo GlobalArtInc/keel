@@ -155,4 +155,4 @@ export type { PipeOptions, PipePhase, PipeState } from './pipes';
 export { KeelToastService } from './toasts';
 export { provideKeelClient } from './provide';
 
-export const KEEL_CLIENT_VERSION = '0.8.0-rc.40';
+export const KEEL_CLIENT_VERSION = '0.8.0-rc.41';
