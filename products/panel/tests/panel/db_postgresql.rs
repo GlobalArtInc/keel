@@ -13,12 +13,13 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::Notify;
 
+use crate::components::REMOTE;
 use crate::db_drops::{LOGINS, delete_login, gone_from, opens, turn};
 use crate::db_live::{Scene, postgres, refused};
 use crate::db_network::state_of;
 use crate::remote::{PASSWORD, can_log_in};
 use crate::servers::tables_holding;
-use crate::stops::switch;
+use crate::stops::{preview, switch};
 use crate::support::{
     Site, composed, composed_data, create, data, eventually, panel, rows, run_job, state_becomes,
 };
@@ -30,6 +31,10 @@ const CHECK: &str = "hosting.database.server.check";
 const LIST: &str = "hosting.database.server.list";
 const SERVICE: &str = "postgresql@17-clients";
 const SIZES: &str = "hosting_database.sizes";
+const ENGINE: &str = "hosting.database:postgresql";
+const PANEL_SERVICE: &str = "postgresql@17-main";
+const OPTIONS: &str = "hosting.database.server.options";
+const DOWN: &str = "SELECT subject FROM notify_problem WHERE key = 'hosting.database.server.down'";
 const LOCAL: &str = "SELECT cluster || ' ' || host || ' ' || state || ' ' || login FROM hosting_database_server WHERE cluster IS NOT NULL";
 const LOCAL_ID: &str = "SELECT id FROM hosting_database_server WHERE cluster IS NOT NULL";
 const STORED: &str = "SELECT state || ' ' || coalesce(error, '-') FROM hosting_database_server WHERE cluster IS NOT NULL";
@@ -41,6 +46,7 @@ struct Machine {
     port: u16,
     cluster: Option<u16>,
     running: bool,
+    panel_cluster: bool,
     pgsql: bool,
     allowed: bool,
     failing: Option<String>,
@@ -108,6 +114,7 @@ impl Fake {
                 port,
                 cluster: None,
                 running: true,
+                panel_cluster: false,
                 pgsql: false,
                 allowed: true,
                 failing: None,
@@ -207,6 +214,11 @@ impl Fake {
             self.turned(op);
             let answer = json!({ "id": request["id"], "ok": true, "data": { "name": SERVICE } });
             format!("{answer}\n").into_bytes()
+        } else if request["args"]["name"] == PANEL_SERVICE {
+            self.machine().calls.push(format!("{op} {PANEL_SERVICE}"));
+            let answer =
+                json!({ "id": request["id"], "ok": true, "data": { "name": PANEL_SERVICE } });
+            format!("{answer}\n").into_bytes()
         } else {
             self.passed_on(&line).await
         };
@@ -239,6 +251,12 @@ impl Fake {
                 "state": if machine.running { "active" } else { "inactive" },
                 "enabled": machine.running,
             }));
+            if machine.panel_cluster {
+                services.push(json!({
+                    "name": PANEL_SERVICE, "installed": true, "memory": null, "since": null,
+                    "state": "active", "enabled": true,
+                }));
+            }
         }
         format!("{answer}\n").into_bytes()
     }
@@ -284,6 +302,9 @@ impl Fake {
         let (db, role, port) = {
             let mut machine = self.machine();
             machine.calls.push("login".to_owned());
+            if !machine.running {
+                return Err("host.error.stopped");
+            }
             machine.passwords.push(password.clone());
             (machine.db.clone(), machine.role.clone(), machine.port)
         };
@@ -924,6 +945,156 @@ async fn while_the_databases_are_off_a_lock_waits_only_for_a_server_that_does_no
     delete_login(&harness, &login).await;
     gone_from(&harness, LOGINS, &login).await;
     assert_eq!(fake.over_tcp(), 0);
+    scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn postgresql_of_the_clients_turns_off_alone_and_the_one_of_the_panel_and_other_servers_stay()
+{
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let scene = Scene::new(&harness).await;
+    let fake = Fake::before(&harness, &scene).await;
+    fake.machine().panel_cluster = true;
+    rows(&harness, REMOTE).await;
+    let id = installed(&harness).await;
+
+    let base = json!({ "name": scene.name("shop"), "server": id });
+    let made = harness
+        .call(Who::A1, "hosting.database.create", base.clone())
+        .await;
+    let held = data(&made)["id"].as_str().expect("an id").to_owned();
+    state_of(&harness, "hosting_database", &held, "active").await;
+    for function in ["keel.component.preview", "keel.component.off"] {
+        let ids = json!({ "ids": [ENGINE] });
+        let reply = harness.call(Who::Admin, function, ids).await;
+        let error = reply
+            .error()
+            .expect("the cluster holds a database of a client");
+        assert_eq!(error.key, "hosting.database.engine.postgresql.in_use");
+        assert_eq!(error.params["databases"], json!(1));
+        assert_eq!(error.params["logins"], json!(0));
+    }
+    let gone = json!({ "ids": [held] });
+    data(&harness.call(Who::A1, "hosting.database.delete", gone).await);
+    gone_from(&harness, "hosting_database", &held).await;
+
+    let told = preview(&harness, ENGINE).await;
+    assert_eq!(told["title"], "Turn off PostgreSQL");
+    assert_eq!(
+        told["banner"],
+        "PostgreSQL 17 stops now and stays stopped after a restart of the server. The data and settings of PostgreSQL are kept. Databases on other servers and the database of the panel keep working."
+    );
+    assert_eq!(
+        told["items"],
+        json!([
+            "New databases and database users cannot be created on this server",
+            "PostgreSQL leaves the list of database servers until it is turned on",
+        ])
+    );
+    assert_eq!(switch(&harness, "off", ENGINE).await, json!([SERVICE]));
+    assert_eq!(fake.calls("host.service.stop"), 1);
+    assert!(
+        fake.machine()
+            .calls
+            .iter()
+            .all(|call| !call.ends_with(PANEL_SERVICE))
+    );
+    assert!(site.calls().iter().all(|call| !call.contains("--now")));
+
+    let row = program_row(&harness).await;
+    assert_eq!(row["state"], "off");
+    assert_eq!(row["openScreen"], Value::Null);
+    assert_eq!(row["removeId"], Value::Null);
+    for (function, field) in [(LIST, "id"), (OPTIONS, "value")] {
+        let reply = harness.call(Who::Admin, function, json!({})).await;
+        let mut shown: Vec<String> = data(&reply)["data"]
+            .as_array()
+            .expect("the servers")
+            .iter()
+            .map(|row| row[field].as_str().expect("an id").to_owned())
+            .collect();
+        shown.sort();
+        assert_eq!(shown, ["local", "remote"], "{function}");
+    }
+    let login = json!({ "name": scene.name("late"), "server": id, "password": PASSWORD });
+    let adopted = json!({ "server": id, "names": [scene.name("loose")], "owner": alice });
+    for (who, function, params) in [
+        (Who::A1, "hosting.database.create", base),
+        (Who::A1, "hosting.database.user.create", login),
+        (Who::Admin, "hosting.database.adopt", adopted),
+    ] {
+        let reply = harness.call(who, function, params).await;
+        assert_eq!(
+            refused(&reply).1,
+            "hosting.database.error.engine_off",
+            "{function}"
+        );
+    }
+    for (function, params, key) in [
+        (
+            INSTALL,
+            json!({ "port": 5490, "php": false }),
+            "hosting.database.postgresql.error.off",
+        ),
+        (
+            REMOVE,
+            json!({ "id": id }),
+            "hosting.database.postgresql.error.remove_off",
+        ),
+    ] {
+        let reply = harness.call(Who::Admin, function, params).await;
+        assert_eq!(refused(&reply).1, key, "{function}");
+    }
+    assert_eq!(fake.calls("install postgresql"), 1);
+    assert_eq!(fake.calls("remove postgresql"), 0);
+
+    assert_eq!(switch(&harness, "on", ENGINE).await, json!([SERVICE]));
+    assert_eq!(fake.calls("host.service.start"), 1);
+    let search = json!({ "search": id });
+    let reply = harness.call(Who::Admin, OPTIONS, search).await;
+    assert_eq!(data(&reply)["data"][0]["value"], json!(id));
+    scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_turned_off_alone_is_not_checked_given_a_new_password_or_reported() {
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    let scene = Scene::new(&harness).await;
+    let fake = Fake::before(&harness, &scene).await;
+    let id = installed(&harness).await;
+    switch(&harness, "off", ENGINE).await;
+    let spoil = format!("ALTER ROLE \"{}\" PASSWORD 'spoiled'", scene.prefix);
+    scene.run(&harness, &spoil).await;
+    let logins = fake.calls("login");
+
+    run_job(&harness, SIZES).await;
+    assert_eq!(rows(&harness, STORED).await, ["connected -"]);
+    let checked = harness.call(Who::Admin, CHECK, json!({ "id": id })).await;
+    assert_eq!(refused(&checked).1, "hosting.database.error.engine_off");
+    assert_eq!(rows(&harness, STORED).await, ["connected -"]);
+    assert_eq!(fake.calls("login"), logins);
+    let state = |state: &str| {
+        format!(
+            "UPDATE hosting_database_server SET state = '{state}' WHERE cluster IS NOT NULL RETURNING id"
+        )
+    };
+    rows(&harness, &state("error")).await;
+    run_job(&harness, "notify.problems.poll").await;
+    assert!(rows(&harness, DOWN).await.is_empty());
+    rows(&harness, &state("connected")).await;
+
+    switch(&harness, "on", ENGINE).await;
+    run_job(&harness, "notify.problems.poll").await;
+    assert!(rows(&harness, DOWN).await.is_empty());
+    run_job(&harness, SIZES).await;
+    assert_eq!(fake.calls("login"), logins + 1);
+    assert_eq!(rows(&harness, STORED).await, ["connected -"]);
     scene.clean(&harness).await;
     harness.finish().await;
 }

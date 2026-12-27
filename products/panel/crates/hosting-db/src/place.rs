@@ -65,12 +65,7 @@ impl Place {
                 }
             })?;
         server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
-        let parts = call.require::<dyn Components>()?;
-        if let Some(name) = engine_off(parts.as_ref(), db, &row).await? {
-            return Err(KeelError::conflict(ENGINE_OFF)
-                .field("server")
-                .param("name", name));
-        }
+        refuse_resting(call, db, &row).await?;
         Self::of(row)
     }
 
@@ -234,6 +229,16 @@ impl Place {
             return Err(KeelError::validation(NO_HOSTS).field("hosts"));
         }
         checked_hosts(hosts)
+    }
+}
+
+pub(crate) async fn refuse_resting<P>(call: &Call<P>, db: &Db, row: &server::Model) -> Result<()> {
+    let parts = call.require::<dyn Components>()?;
+    match engine_off(parts.as_ref(), db, row).await? {
+        Some(name) => Err(KeelError::conflict(ENGINE_OFF)
+            .field("server")
+            .param("name", name)),
+        None => Ok(()),
     }
 }
 

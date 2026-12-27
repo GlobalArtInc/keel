@@ -11,13 +11,14 @@ use crate::engine::Underway;
 use crate::host::{Effects, Errand};
 use crate::place::ENGINE_ABSENT;
 use crate::postgresql::{self, POSTGRESQL};
-use crate::servers::{local, mariadb_row, unused};
+use crate::servers::{ERROR_ABSENT, local, mariadb_row, unused};
 use crate::{PRODUCT, database, login, mariadb, server};
 
 pub(crate) const ID: &str = "hosting.database";
 pub(crate) const TITLE: &str = "hosting.database.component.title";
 pub(crate) const MARIADB: &str = "mariadb";
 const MARIADB_TITLE: &str = "MariaDB";
+const POSTGRESQL_TITLE: &str = "PostgreSQL";
 const CLIENTS: &str = "postgresql@*-clients";
 
 pub(crate) fn definition() -> ComponentDef {
@@ -81,16 +82,31 @@ pub(crate) fn definition() -> ComponentDef {
             "hosting.database.engine.mariadb.keeps",
             |db| async move {
                 let local = server::Entity::find_by_id(server::LOCAL);
-                spared(&db, MARIADB, local).await
+                spared(&db, MARIADB, local, ENGINE_ABSENT).await
+            },
+        ))
+        .program_switch(ProgramSwitch::new(
+            POSTGRESQL,
+            POSTGRESQL_TITLE,
+            [CLIENTS],
+            "hosting.database.engine.postgresql.keeps",
+            |db| async move {
+                let clients = server::Entity::find().filter(server::Column::Cluster.is_not_null());
+                spared(&db, POSTGRESQL, clients, ERROR_ABSENT).await
             },
         ))
 }
 
-async fn spared(db: &Db, program: &str, server: Select<server::Entity>) -> Result<ComponentFacts> {
+async fn spared(
+    db: &Db,
+    program: &str,
+    server: Select<server::Entity>,
+    absent: &str,
+) -> Result<ComponentFacts> {
     let engine = format!("hosting.database.engine.{program}");
     let row = unused(db, server, &format!("{engine}.in_use"))
         .await?
-        .ok_or_else(|| KeelError::conflict(ENGINE_ABSENT))?;
+        .ok_or_else(|| KeelError::conflict(absent))?;
     server::refuse_leaving(&row)?;
     let outside = row.unassigned_count.is_some_and(|count| count > 0);
     Ok(ComponentFacts::new()
@@ -100,7 +116,13 @@ async fn spared(db: &Db, program: &str, server: Select<server::Entity>) -> Resul
 }
 
 fn engine_of(row: &server::Model) -> Option<(&'static str, &'static str)> {
-    (row.id == server::LOCAL).then_some((MARIADB, MARIADB_TITLE))
+    if row.id == server::LOCAL {
+        Some((MARIADB, MARIADB_TITLE))
+    } else if row.cluster.is_some() {
+        Some((POSTGRESQL, POSTGRESQL_TITLE))
+    } else {
+        None
+    }
 }
 
 pub(crate) async fn engine_off(
