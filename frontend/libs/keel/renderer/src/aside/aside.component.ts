@@ -63,6 +63,7 @@ import { KEEL_ASIDE_CONTENT, type KeelAsideContent } from './content';
 import { KeelAsideEdgeComponent } from './edge.component';
 import { followFocus, isEscapeForPanel } from './focus';
 import { menuIconOf } from './menu-icon';
+import { KeelAsideShownDirective } from './shown.directive';
 import { ASIDE_STATE, entryOf, pageOf, reachOf, type AsideEntry } from './trail';
 import { KeelAsideWidth } from './width';
 
@@ -132,6 +133,7 @@ function isSettled(event: RouterEvent): boolean {
   selector: 'keel-aside',
   imports: [
     KeelAsideEdgeComponent,
+    KeelAsideShownDirective,
     NgTemplateOutlet,
     PhxIconButtonComponent,
     PhxIconComponent,
@@ -139,137 +141,135 @@ function isSettled(event: RouterEvent): boolean {
   ],
   template: `
     <div class="under" [attr.inert]="frame() ? '' : null"><ng-content /></div>
-    @if (frame()) {
-      <div #layer class="layer" [class.wide]="full()">
-        <button
-          type="button"
-          class="veil"
-          tabindex="-1"
-          aria-hidden="true"
-          (mousedown)="$event.preventDefault()"
-          (click)="close()"
-        ></button>
-        <section
-          #panel
-          class="panel"
-          tabindex="-1"
-          role="dialog"
-          aria-modal="true"
-          [attr.aria-label]="region()"
-          [style.width.px]="full() ? null : width.size()"
-        >
-          @if (!full() && width.size() !== null) {
-            <keel-aside-edge [label]="labels().resize" />
+    <div #layer *keelAsideShown="frame()" class="layer" [class.wide]="full()">
+      <button
+        type="button"
+        class="veil"
+        tabindex="-1"
+        aria-hidden="true"
+        (mousedown)="$event.preventDefault()"
+        (click)="close()"
+      ></button>
+      <section
+        #panel
+        class="panel"
+        tabindex="-1"
+        role="dialog"
+        aria-modal="true"
+        [attr.aria-label]="region()"
+        [style.width.px]="full() ? null : width.size()"
+      >
+        @if (!full() && width.size() !== null) {
+          <keel-aside-edge [label]="labels().resize" />
+        }
+        <header class="head">
+          @if (full()) {
+            <button type="button" class="to-list" (click)="close()">
+              <phx-icon name="arrow-left" [size]="16" />
+              <span>{{ listName() }}</span>
+            </button>
           }
-          <header class="head">
-            @if (full()) {
-              <button type="button" class="to-list" (click)="close()">
-                <phx-icon name="arrow-left" [size]="16" />
-                <span>{{ listName() }}</span>
-              </button>
-            }
-            @if (crumbs().length > 0) {
-              <button
-                phxIconButton
-                type="button"
-                class="back"
-                icon="arrow-left"
-                [label]="labels().back"
-                [title]="labels().back"
-                (click)="retrace(1)"
-              ></button>
-              <nav class="crumbs">
-                @for (crumb of crumbs(); track $index) {
-                  @if (crumb === null) {
-                    <span>…</span>
-                  } @else {
-                    <button type="button" class="crumb" (click)="retrace(crumb.count)">
-                      {{ crumb.name }}
-                    </button>
-                  }
-                  <span aria-hidden="true">›</span>
+          @if (crumbs().length > 0) {
+            <button
+              phxIconButton
+              type="button"
+              class="back"
+              icon="arrow-left"
+              [label]="labels().back"
+              [title]="labels().back"
+              (click)="retrace(1)"
+            ></button>
+            <nav class="crumbs">
+              @for (crumb of crumbs(); track $index) {
+                @if (crumb === null) {
+                  <span>…</span>
+                } @else {
+                  <button type="button" class="crumb" (click)="retrace(crumb.count)">
+                    {{ crumb.name }}
+                  </button>
                 }
-                <span class="current">{{ name() }}</span>
-              </nav>
-            } @else {
-              @if (kind(); as shownKind) {
-                <span class="kind">
-                  @if (icon(); as shownIcon) {
-                    <phx-icon [name]="shownIcon" [size]="16" />
-                  }
-                  <span>{{ shownKind }}</span>
-                </span>
+                <span aria-hidden="true">›</span>
               }
+              <span class="current">{{ name() }}</span>
+            </nav>
+          } @else {
+            @if (kind(); as shownKind) {
+              <span class="kind">
+                @if (icon(); as shownIcon) {
+                  <phx-icon [name]="shownIcon" [size]="16" />
+                }
+                <span>{{ shownKind }}</span>
+              </span>
             }
-            <span class="spacer"></span>
+          }
+          <span class="spacer"></span>
+          <button
+            phxIconButton
+            type="button"
+            class="previous"
+            icon="chevron-up"
+            [label]="labels().previous"
+            [title]="labels().previous"
+            [disabled]="!waiting() && !arrows().previous"
+            [attr.aria-disabled]="waiting() || null"
+            (click)="move(-1)"
+          ></button>
+          <button
+            phxIconButton
+            type="button"
+            class="next"
+            icon="chevron-down"
+            [label]="labels().next"
+            [title]="labels().next"
+            [disabled]="!waiting() && !arrows().next"
+            [attr.aria-disabled]="waiting() || null"
+            (click)="move(1)"
+          ></button>
+          @if (!width.narrow()) {
             <button
               phxIconButton
               type="button"
-              class="previous"
-              icon="chevron-up"
-              [label]="labels().previous"
-              [title]="labels().previous"
-              [disabled]="!waiting() && !arrows().previous"
-              [attr.aria-disabled]="waiting() || null"
-              (click)="move(-1)"
+              class="width"
+              [icon]="wide() ? 'minimize-2' : 'maximize-2'"
+              [label]="wide() ? labels().narrow : labels().widen"
+              [title]="wide() ? labels().narrow : labels().widen"
+              (click)="toggleWide()"
             ></button>
-            <button
-              phxIconButton
-              type="button"
-              class="next"
-              icon="chevron-down"
-              [label]="labels().next"
-              [title]="labels().next"
-              [disabled]="!waiting() && !arrows().next"
-              [attr.aria-disabled]="waiting() || null"
-              (click)="move(1)"
-            ></button>
-            @if (!width.narrow()) {
-              <button
-                phxIconButton
-                type="button"
-                class="width"
-                [icon]="wide() ? 'minimize-2' : 'maximize-2'"
-                [label]="wide() ? labels().narrow : labels().widen"
-                [title]="wide() ? labels().narrow : labels().widen"
-                (click)="toggleWide()"
-              ></button>
-            }
-            <button
-              phxIconButton
-              type="button"
-              class="open-tab"
-              icon="external-link"
-              [label]="labels().openTab"
-              [title]="labels().openTab"
-              (click)="openInTab()"
-            ></button>
-            <button
-              phxIconButton
-              type="button"
-              class="close"
-              icon="x"
-              [label]="labels().close"
-              [title]="labels().close"
-              (click)="close()"
-            ></button>
-          </header>
-          <div class="body" tabindex="0">
-            @for (item of contents(); track item.key) {
-              <ng-container
-                *ngTemplateOutlet="
-                  screen();
-                  context: { $implicit: item.target };
-                  injector: item.injector
-                "
-              />
-            } @empty {
-              <phx-loader [size]="24" />
-            }
-          </div>
-        </section>
-      </div>
-    }
+          }
+          <button
+            phxIconButton
+            type="button"
+            class="open-tab"
+            icon="external-link"
+            [label]="labels().openTab"
+            [title]="labels().openTab"
+            (click)="openInTab()"
+          ></button>
+          <button
+            phxIconButton
+            type="button"
+            class="close"
+            icon="x"
+            [label]="labels().close"
+            [title]="labels().close"
+            (click)="close()"
+          ></button>
+        </header>
+        <div class="body" tabindex="0">
+          @for (item of contents(); track item.key) {
+            <ng-container
+              *ngTemplateOutlet="
+                screen();
+                context: { $implicit: item.target };
+                injector: item.injector
+              "
+            />
+          } @empty {
+            <phx-loader [size]="24" />
+          }
+        </div>
+      </section>
+    </div>
     <p class="said" role="status">{{ said() }}</p>
   `,
   styles: `
@@ -414,9 +414,31 @@ function isSettled(event: RouterEvent): boolean {
         opacity: 0;
       }
     }
+    .leaving {
+      pointer-events: none;
+    }
+    .leaving .veil {
+      animation: veil-leaves var(--phx-transition) forwards;
+    }
+    .leaving .panel {
+      animation: panel-leaves var(--phx-transition) forwards;
+    }
+    @keyframes veil-leaves {
+      to {
+        opacity: 0;
+      }
+    }
+    @keyframes panel-leaves {
+      to {
+        opacity: 0;
+        transform: translateX(2rem);
+      }
+    }
     @media (prefers-reduced-motion: reduce) {
       .veil,
-      .panel {
+      .panel,
+      .leaving .veil,
+      .leaving .panel {
         animation: none;
       }
     }
@@ -450,6 +472,7 @@ export class KeelAsideComponent implements KeelAside {
   private readonly injector = inject(Injector);
   private readonly layer = viewChild<ElementRef<HTMLElement>>('layer');
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
+  private readonly shown = viewChild(KeelAsideShownDirective);
   protected readonly width = inject(KeelAsideWidth);
   private readonly list = contentChild(KeelListComponent);
 
@@ -579,7 +602,8 @@ export class KeelAsideComponent implements KeelAside {
     });
     this.width.follow(this.host.nativeElement, this.layer);
     const redrawn = computed(() => [this.contents(), this.full(), this.width.narrow()]);
-    followFocus(this.panel, redrawn, this.selected, (row) => this.rows()?.focus(row));
+    const standing = computed(() => (this.frame() ? this.panel() : undefined));
+    followFocus(standing, redrawn, this.selected, (row) => this.rows()?.focus(row));
   }
 
   attach(rows: KeelAsideRows): () => void {
@@ -629,6 +653,10 @@ export class KeelAsideComponent implements KeelAside {
 
   holds(): boolean {
     return this.frame();
+  }
+
+  leaving(): boolean {
+    return this.shown()?.leaving() === true;
   }
 
   spent(): boolean {
