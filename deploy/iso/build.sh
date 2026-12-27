@@ -117,11 +117,15 @@ make_initrd
 
 initrds=(install.amd/initrd.gz install.amd/gtk/initrd.gz)
 image=$work/image
+taken=$work/taken
+install -d -m 0755 "$taken"
 xorriso -osirrox on -indev "$cache/$DEBIAN_ISO" \
-  -extract /install.amd/initrd.gz "$image/install.amd/initrd.gz" \
-  -extract /install.amd/gtk/initrd.gz "$image/install.amd/gtk/initrd.gz" \
-  -extract /md5sum.txt "$image/md5sum.txt"
-chmod -R u+w "$image"
+  -extract /install.amd/initrd.gz "$taken/text.gz" \
+  -extract /install.amd/gtk/initrd.gz "$taken/graphical.gz" \
+  -extract /md5sum.txt "$taken/md5sum.txt"
+install -D -m 0644 "$taken/text.gz" "$image/install.amd/initrd.gz"
+install -D -m 0644 "$taken/graphical.gz" "$image/install.amd/gtk/initrd.gz"
+install -m 0644 "$taken/md5sum.txt" "$image/md5sum.txt"
 for file in "${initrds[@]}"; do
   cat "$work/keel.cpio.gz" >>"$image/$file"
 done
