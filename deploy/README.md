@@ -10,6 +10,8 @@ root boundary in [../docs/design/06-host.md](../docs/design/06-host.md).
 ## Requirements
 
 - A clean Debian 12 or newer, or Ubuntu 24.04 or newer, booted with systemd, not a container.
+- KeelPanel needs Debian 13 or newer, because it needs dovecot 2.4; KeelDNS installs on Debian 12
+  and Ubuntu 24.04 too.
   A host that already carries `/opt/keel` or `/var/lib/keel` is refused.
 - Root.
 - `x86_64`: the channel publishes `keel-<ver>-x86_64-linux-musl.tar.zst` alone. Another
@@ -45,7 +47,7 @@ Flags:
 | `--version <ver>` | a version of the channel (`versions/<ver>/manifest.json`) instead of the head | the head of the channel |
 | `--release-key <file>` | a public key file (`ed25519 <base64> [comment]`) in place of the embedded key, for a rehearsal channel signed with a rehearsal pair | the embedded key |
 | `--binary <path\|url>` | a bare `keel` binary or the tar.zst artifact of the Build workflow, or an https URL of either, in place of the channel; a `.sha256` file next to it is verified, no manifest signature is | the channel |
-| `--listen <addr:port>` | listen address written to `config.yaml` when it differs from the kernel's default; `<ipv4>:<port>` or `[<ipv6>]:<port>` | `127.0.0.1:1500` |
+| `--listen <addr:port>` | listen address written to `config.yaml` when it differs from the kernel's default `127.0.0.1:1500`; `<ipv4>:<port>` or `[<ipv6>]:<port>` | `0.0.0.0:1500` |
 | `--yes` | do not ask for confirmation | asks |
 
 The installer prints the https address, the certificate fingerprint and the one-time setup link
@@ -653,7 +655,7 @@ lists there. The kernel starts without the file, and an empty file is the same a
 
 | Key | Default | Meaning |
 |---|---|---|
-| `listen` | `127.0.0.1:1500` | address and port of the TLS listener; the port is provisional until the design fixes it |
+| `listen` | `127.0.0.1:1500` | address and port of the TLS listener; `install.sh` writes `0.0.0.0:1500` here unless `--listen` says otherwise; the port is provisional until the design fixes it |
 | `socket` | `/run/keel/core.sock` | control socket `keel ctl` talks to; admitted for the unix user `keel` alone |
 | `data_dir` | `/var/lib/keel` | `secret.key`, `instance.id` and everything the kernel stores outside the database |
 | `database` | `postgres:///keel?host=/run/postgresql` | connection URL; peer authentication on the unix socket, or a TCP URL with `${KEEL_DB_PASS}` substituted from the environment |
