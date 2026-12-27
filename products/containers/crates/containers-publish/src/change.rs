@@ -388,23 +388,32 @@ pub(crate) fn delete() -> FunctionDef {
                 return Err(KeelError::not_found(NOT_FOUND));
             }
             let asker = Asker::of(&call)?;
-            let withdrawn = call
-                .require::<dyn Websites>()?
-                .unpublish(&asker, &row.site_id, &row.origin())
-                .await?;
-            let tx = call.tx()?;
-            let now = call.require::<dyn Clock>()?.now();
-            let sites = [row.site_id.clone()];
-            Rows.leave(tx, &sites, now).await?;
-            if withdrawn == Withdrawn::Gone {
-                Rows.gone(tx, &sites, now).await?;
-            }
-            call.emit(DELETED, &json!({}))?;
+            let websites = call.require::<dyn Websites>()?;
+            withdraw(&call, websites.as_ref(), &asker, &row).await?;
             Ok(Shown::from(row))
         })
 }
 
-async fn hold<P>(call: &Call<P>, server: &str) -> Result<()> {
+pub(crate) async fn withdraw<P>(
+    call: &Call<P>,
+    websites: &dyn Websites,
+    asking: &dyn Asking,
+    row: &publication::Model,
+) -> Result<()> {
+    let withdrawn = websites
+        .unpublish(asking, &row.site_id, &row.origin())
+        .await?;
+    let tx = call.tx()?;
+    let now = call.require::<dyn Clock>()?.now();
+    let sites = [row.site_id.clone()];
+    Rows.leave(tx, &sites, now).await?;
+    if withdrawn == Withdrawn::Gone {
+        Rows.gone(tx, &sites, now).await?;
+    }
+    call.emit(DELETED, &json!({}))
+}
+
+pub(crate) async fn hold<P>(call: &Call<P>, server: &str) -> Result<()> {
     if call
         .require::<dyn Servers>()?
         .lock(call.tx()?, server)

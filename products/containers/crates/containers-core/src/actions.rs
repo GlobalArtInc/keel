@@ -1,5 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::system::Texts;
 use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
 
@@ -9,11 +10,13 @@ use crate::entity::{container, image, network, volume};
 use crate::offers;
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
+use crate::text::say;
 
 pub(crate) const START: &str = "containers.container.start";
 pub(crate) const STOP: &str = "containers.container.stop";
 pub(crate) const RESTART: &str = "containers.container.restart";
 pub(crate) const REMOVE: &str = "containers.container.remove";
+pub(crate) const REMOVE_PREVIEW: &str = "containers.container.remove.preview";
 pub(crate) const UPDATE: &str = "containers.container.update";
 pub(crate) const REVERT: &str = "containers.container.revert";
 pub(crate) const IMAGE_PULL: &str = "containers.image.pull";
@@ -45,6 +48,10 @@ pub(crate) const ERROR_NETWORK_ID: &str = "containers.network.error.id";
 const ERROR_NETWORK_KEPT: &str = "containers.network.error.kept";
 pub(crate) const ERROR_NETWORK_NAME: &str = "containers.network.error.name";
 
+const REMOVING: &str = "containers.container.confirm.remove";
+const REMOVING_PUBLISHED: &str = "containers.container.confirm.remove_published";
+const UNPUBLISH: &str = "unpublish";
+
 pub(crate) const NAME_MAX: usize = 63;
 pub(crate) const REFERENCE_MAX: usize = 255;
 const HUB: &str = "docker.io";
@@ -56,6 +63,15 @@ const LATEST: &str = "latest";
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersOne")]
 struct One {
     id: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersContainerRemove")]
+struct Removal {
+    id: String,
+    #[serde(default)]
+    unpublish: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -93,6 +109,7 @@ pub(crate) fn all() -> Vec<FunctionDef> {
         on_container(REVERT, ops::UPDATE_REVERT, MANAGE, |may| may.revert),
         update(),
         remove(),
+        remove_preview(),
         image_pull(),
         image_remove(),
         volume_create(),
@@ -116,7 +133,7 @@ fn on_container(
         .unowned()
         .audit_result()
         .handler(move |call: Call<One>| async move {
-            let row = container_of(&call, is_offered).await?;
+            let row = container_of(&call, &call.params().id, is_offered).await?;
             let server = server_of(&call, &row.server_id).await?;
             operation::start(
                 &call,
@@ -141,7 +158,7 @@ fn update() -> FunctionDef {
         .unowned()
         .audit_result()
         .handler(|call: Call<One>| async move {
-            let row = container_of(&call, |may| may.update).await?;
+            let row = container_of(&call, &call.params().id, |may| may.update).await?;
             let reference = ImageRef::new(whole(&row.image))
                 .map_err(|_| KeelError::conflict(ERROR_NO_NAME).param("name", row.name.as_str()))?;
             let server = server_of(&call, &row.server_id).await?;
@@ -164,34 +181,65 @@ fn update() -> FunctionDef {
 }
 
 fn remove() -> FunctionDef {
-    function::<One, Accepted>(REMOVE)
+    function::<Removal, Accepted>(REMOVE)
         .kind(Kind::Action)
         .access(Level::Admin, MANAGE)
         .key("id")
         .unowned()
         .audit_result()
-        .handler(|call: Call<One>| async move {
-            let row = container_of(&call, |may| may.remove).await?;
+        .handler(|call: Call<Removal>| async move {
+            let row = container_of(&call, &call.params().id, |may| may.remove).await?;
             let server = server_of(&call, &row.server_id).await?;
-            let tx = call.tx()?;
-            if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
-                return Err(KeelError::not_found(ERROR_SERVER));
-            }
-            call.require::<dyn Publications>()?
-                .free(tx, &server.id, &row.name)
-                .await?;
             operation::start(
                 &call,
                 Order {
                     server,
                     function: REMOVE,
                     objects: of_container(&row),
+                    args: operation::asked_for(&row),
                     name: row.name,
                     op: ops::REMOVE,
-                    args: json!({}),
                 },
             )
             .await
+        })
+}
+
+fn remove_preview() -> FunctionDef {
+    function::<One, ConfirmPreview>(REMOVE_PREVIEW)
+        .kind(Kind::Get)
+        .access(Level::Admin, MANAGE)
+        .key("id")
+        .unowned()
+        .handler(|call: Call<One>| async move {
+            let row = stored(call.db(), &call.params().id).await?;
+            let domains = call
+                .require::<dyn Publications>()?
+                .domains(call.db(), call.principal(), &row.server_id, &row.name)
+                .await?;
+            let texts = call.require::<dyn Texts>()?;
+            let words =
+                |key: &str, params: Value| say(texts.as_ref(), &call.principal().lang, key, params);
+            let preview = ConfirmPreview {
+                text: Some(words(REMOVING, json!({}))),
+                items: vec![row.name],
+                ..ConfirmPreview::default()
+            };
+            if domains.is_empty() {
+                return Ok(preview);
+            }
+            let told = words(REMOVING_PUBLISHED, json!({ "domain": domains.join(", ") }));
+            Ok(ConfirmPreview {
+                banner: Some(told.clone()),
+                banner_status: Some(NoteTone::Warning),
+                option: Some(ConfirmOption {
+                    param: UNPUBLISH.to_owned(),
+                    label: told,
+                    always: true,
+                    ..ConfirmOption::default()
+                }),
+                ..preview
+            })
         })
 }
 
@@ -400,14 +448,12 @@ fn engine_restart() -> FunctionDef {
         })
 }
 
-async fn container_of(
-    call: &Call<One>,
+async fn container_of<P>(
+    call: &Call<P>,
+    id: &str,
     is_offered: fn(&offers::Offers) -> bool,
 ) -> Result<container::Model> {
-    let row = container::Entity::find_by_id(call.params().id.clone())
-        .one(call.tx()?)
-        .await?
-        .ok_or_else(|| KeelError::not_found(ERROR_ID))?;
+    let row = stored(call.tx()?, id).await?;
     if is_offered(&offers::container(&row)) {
         Ok(row)
     } else {
@@ -415,7 +461,14 @@ async fn container_of(
     }
 }
 
-async fn server_of(call: &Call<One>, id: &str) -> Result<Server> {
+async fn stored(db: &Db, id: &str) -> Result<container::Model> {
+    container::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(|| KeelError::not_found(ERROR_ID))
+}
+
+async fn server_of<P>(call: &Call<P>, id: &str) -> Result<Server> {
     call.require::<dyn Servers>()?
         .get(call.tx()?, id)
         .await?

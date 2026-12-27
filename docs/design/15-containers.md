@@ -1057,19 +1057,45 @@ with its field renamed to the one of the form (`target` is `port`).
   KeelPanel on. The container itself gets its own port back at once. Stacks do not ask yet.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
-- Deleting a container, whoever made or changed it, is refused while its name on that server is
-  published. The module of containers asks through the trait `Publications` and knows nothing of
-  websites. Creating a publication and deleting a container both lock the row of the server first, so
-  neither passes the other. The order of locks is server, publication, website, zone. The deletion of
-  a website in KeelPanel keeps to it: a `within` hook runs before the handler, so it takes the
-  publication before the handler takes the website.
+- Deleting a container, whoever made or changed it, while its name on that server is published is
+  refused with the domains (`containers.publication.error.unpublish_first`) unless the call has
+  `unpublish: true`. With it every website of the container is withdrawn in the transaction of that
+  call and with the rights of the caller: all of them or none, and a refusal of the deletion itself
+  undoes the withdrawal too. A `within` hook of `containers.container.remove` does this; the module of
+  containers knows the trait `Publications` and nothing of websites. The confirmation is filled by
+  `containers.container.remove.preview`: it names the domains, says what goes with them and adds the
+  parameter by itself. A caller who may not read `containers.publication.list`, for want of the mask or
+  of the right, gets the preview of a container that is not published.
+- The hook and the creation of a publication both lock the row of the server first, so neither passes
+  the other. The order of locks is server, publication, website, zone; the hook takes all publications
+  of the container at once, in the order of their ids. The deletion of a website in KeelPanel keeps to
+  it: a `within` hook runs before the handler, so it takes the publication before the handler takes the
+  website. The hook of a deletion never asks for missing websites as the task below does: that writes on
+  a connection of its own, to rows the hook has locked.
+- The deletion begins at once and its operation stays `waiting` until every website is gone and 60
+  seconds have passed since ([07-ecosystem.md](07-ecosystem.md)). Only then is the server asked to
+  delete the container. Until that moment the container is left as it is and keeps its port, so the
+  domain never leads to a port another program could take; the rule of section 9 for a port just left
+  stays the second line. The task looks every second. A restart of Keel does not end the wait, it begins
+  anew. A cancel ends it: the container stays, the domains do not come back. While it waits, no other
+  operation on the container begins and nothing is published on it.
+- The operation keeps which container was asked to be deleted and compares it with the one there is
+  before the server is asked. If another one, made outside Keel, has the name by then, the operation
+  fails with `containers.container.error.recreated` and nothing is deleted. A container the engine no
+  longer has is recognised by the number of its record.
+- After 10 minutes of waiting the operation fails with the last reason, as a rule
+  `containers.publication.error.still_leaving`, and the container stays as it was. KeelPanel goes on
+  deleting the website by itself, and another deletion of the container waits again, without `unpublish`
+  since nothing is published any more. An error while the rows are read is not a permission: it counts
+  as "not yet".
 - Unpublishing does not delete the row. It becomes `leaving`, and `gone_at` is written when KeelPanel
   deletes the row of the website, which it does after nginx has let the port go. A website that is
-  already missing when it is unpublished gives `gone_at` at once. A container is deleted no sooner than
-  60 seconds after `gone_at` ([07-ecosystem.md](07-ecosystem.md)), and its `leaving` rows go in the
-  same transaction; before that the answer is `containers.publication.error.still_leaving`. If a
-  `leaving` row has no `gone_at`, the deletion asks KeelPanel for the website by `hosting.site.get`, and
-  when there is none writes `gone_at` on a connection of its own, since the refused call is rolled back.
+  already missing when it is unpublished gives `gone_at` at once. If a `leaving` row has no `gone_at`,
+  the waiting task and the job `containers.publication.catch_up` ask KeelPanel for the website by
+  `hosting.site.get`, and when there is none write `gone_at`.
+- A `leaving` row is deleted 60 seconds after `gone_at` by the task that waits for it or by the job,
+  whether its container is still there or not. The statement checks the state and the time itself, so
+  a row published again meanwhile stays.
 - A container whose deletion is done and whose row the server was not read for again counts as being
   deleted, so nothing is published on it.
 - A `leaving` row is not a publication: the list shows its port as an ordinary one, and the port can be
@@ -1091,9 +1117,9 @@ with its field renamed to the one of the form (`target` is `port`).
 The modules are three. `containers_publication` is always loaded and owns the table, the functions
 and the words. The bridge to `panel` loads `containers_publication_local` beside it when KeelPanel is
 enabled and `containers_publication_off` when it is not. With KeelPanel off the rows are listed with
-their domains and without links or actions, nothing can be published, and a container that is published,
-or whose website is not known to be gone, cannot be deleted: KeelPanel has to be turned on and the port
-unpublished first.
+their domains and without links or actions, nothing can be published, and the deletion of a container
+that is published, or whose website is not known to be gone, is refused at once, with `unpublish` too
+(`unpublish_first_off`, `still_leaving_off`): KeelPanel has to be turned on first.
 
 The websites are reached inside the call, where neither the switch of the component nor the scope of
 a token is looked at for ordinary functions, so the local side does it itself before anything is
@@ -1101,12 +1127,15 @@ written:
 
 - A token needs a mask for the function of KeelPanel too: `hosting.site.publish`, `.retarget` or
   `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`. The record needs a
-  mask for `dns.record.create` besides.
+  mask for `dns.record.create` besides. Deleting a published container with `unpublish` needs the masks
+  `containers.publication.delete` and `hosting.site.unpublish` besides its own.
 - While the component Web server is off, publishing and moving are refused with
   `keel.error.component_off`, and so is publishing with a record while the component of KeelDNS is
   off. Unpublishing is allowed: the website goes to `removing`, and KeelPanel repeats the deletion of
-  its files until it succeeds. A server where nginx is not installed is not told apart: the website is
-  made and its row says that it does not work.
+  its files until it succeeds. Deleting a published container is refused then with
+  `containers.publication.error.unpublish_first_web_off`, also with `unpublish`: the port is unpublished
+  on its own first. A server where nginx is not installed is not told apart: the website is made and its
+  row says that it does not work.
 
 ## 19. Modules, tables, functions, permissions
 
@@ -1133,6 +1162,11 @@ it is sent to the agent, after the same check as `containers.registry.check`. If
 reach the registry, the image is asked for without the login. The right
 `containers.container.manage` is enough for all of it, the kept login, the new volumes and the new
 network included.
+
+`containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
+(section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual
+words and, for a published container, a warning with the domains and the option `unpublish`, which the
+confirmation always sends. A caller of the API sends it by itself.
 
 The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
 `.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart` and
