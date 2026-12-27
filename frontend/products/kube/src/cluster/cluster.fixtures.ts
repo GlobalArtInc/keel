@@ -233,7 +233,7 @@ export const EXTRA_RIGHTS: ClusterPage = {
   account: {
     ...ACCOUNT,
     namespaces: null,
-    granted: { see: true, change: true, secrets: false, terminal: false, everything: true },
+    granted: { see: true, change: true, secrets: true, terminal: true, everything: true },
   },
 };
 
