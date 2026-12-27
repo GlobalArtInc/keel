@@ -268,19 +268,30 @@ export class KeelProductMenu {
     return pickValue(this.address(), firstKnown(candidates, list), list);
   });
   private readonly chosen = computed(() => choiceIn(this.list(), this.value()));
-  private readonly grownChoice = computed((): Choice | null => {
-    const screen = this.screen();
+  private readonly grownList = computed((): ChoiceList | null => {
+    const growth = this.screen()?.branch?.growth;
     const switcher = this.switcher();
     const value = this.value();
-    if (screen === null || screen.branch === null || switcher === null || value === null) {
+    return growth === undefined || switcher === null || value === null
+      ? null
+      : this.choices.of(growth.func, { [switcher.param]: value });
+  });
+  private readonly grownChoice = computed((): Choice | null => {
+    const screen = this.screen();
+    if (screen === null || screen.branch === null) {
       return null;
     }
-    const { growth } = screen.branch;
-    const choice = choiceIn(
-      this.choices.of(growth.func, { [switcher.param]: value }),
-      screen.value,
-    );
-    return choice !== null && opensFunc(choice, growth) === screen.func ? choice : null;
+    const choice = choiceIn(this.grownList(), screen.value);
+    return choice !== null && opensFunc(choice, screen.branch.growth) === screen.func
+      ? choice
+      : null;
+  });
+  private readonly awaited = computed(() => {
+    const screen = this.screen();
+    if (screen === null || screen.branch === null || screen.value === null) {
+      return false;
+    }
+    return this.switcher() !== null && this.value() !== null && this.grownList() === null;
   });
   private readonly currentBranch = computed(() => {
     const area = this.area();
@@ -289,7 +300,8 @@ export class KeelProductMenu {
       return null;
     }
     const { func, branch } = screen;
-    if (branch !== null && (branch.growth.to === func || this.grownChoice() !== null)) {
+    const grows = branch?.growth.to === func || this.grownChoice() !== null || this.awaited();
+    if (branch !== null && grows) {
       return branch.path;
     }
     return branchIn(area, func)?.path ?? null;
@@ -301,7 +313,7 @@ export class KeelProductMenu {
   });
   private readonly highlighted = computed((): string | null => {
     const screen = this.screen();
-    if (screen === null) {
+    if (screen === null || this.awaited()) {
       return null;
     }
     const choice = this.grownChoice();

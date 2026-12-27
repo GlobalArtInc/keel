@@ -1145,11 +1145,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   kind on the screen opens by itself, and leaving the branch forgets which was open. The highlighted
   row is that of the function and the value of `param` in the address of the active tab, else of the
   nearest earlier tab of its block that is in the menu, so the page of an object opened from a list
-  keeps it, and the branch and the group of that row open. A value that is not in the list highlights
-  the unchanging entry of the function, and for `growth.to` the first of the branch. Another choice
-  of the switcher keeps the kind when the list of that choice is already read and has it, else it
-  opens that entry. The search finds the rows by their name and their group, and names as their place the
-  area and the group.
+  keeps it, and the branch and the group of that row open. Until the list of the choice has been read
+  once, an address with `<param>` opens the growing branch and highlights nothing. A value that is
+  not in the list, or a list that cannot be read, highlights the unchanging entry of the function,
+  and for `growth.to` the first of the branch. Another choice of the switcher keeps the kind when
+  the list of that choice is already read and has it, else it opens that entry. The search finds
+  the rows by their name and their group, and names as their place the area and the group.
 - The search of the menu looks through every area at once, and through `/boot` and the lists of the
   growing branches, so the server has applied the rights already: the leaves of every area and the
   `all` list of every switcher. Every word of the query must be found in the name, the branch or the area. Names that

@@ -967,6 +967,20 @@ describe('a branch of the menu that grows', () => {
     expect(tabIds()).toEqual(['/kube/resources']);
   });
 
+  it('opens the growing branch while its list is awaited, and the static one if it has no such kind', async () => {
+    const slow = new Subject<Envelope<unknown>>();
+    const { fixture } = await renderGrown(slow);
+    await go(fixture, `/f/kube.flux.list?cluster=c1&kind=${SOURCES}`);
+    expect(openBranches(fixture)).toEqual([GROWN]);
+    expect(find(fixture, '.growing')).not.toBeNull();
+    expect(link(fixture, 'kube.flux.list')?.getAttribute('aria-current')).toBeNull();
+
+    slow.next(okEnvelope({ data: STAGING_KINDS, more: false }));
+    await settle(fixture);
+    expect(openBranches(fixture)).toEqual([FLUX]);
+    expect(link(fixture, 'kube.flux.list')?.getAttribute('aria-current')).toBe('page');
+  });
+
   it('keeps the kind on a cluster that has it, else goes to "Definitions"', async () => {
     const { fixture } = await renderGrown();
     await go(fixture, kindList(ISSUERS, 'c2'));
