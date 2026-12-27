@@ -815,6 +815,10 @@ or of the access rules.
   other stream is more than a minute ahead of it. The last line of a stopped container is shown as it
   is, with or without a line break. When the first page begins in the middle of an unfinished line,
   the next one may repeat a part of its text.
+- A page of a log holds at most 1 MiB of lines, measured as they are sent: in JSON, with the escapes
+  and the other fields of every line. Beyond that come only the frame of the answer and at most one
+  empty line marked as cut for each stream. A single line that is longer than a page by itself is cut
+  at a whole character and marked, and the next page goes on after it.
 - The connection of an open terminal is handed over to the agent with the bytes that came with the
   head of the answer. From there none of the limits of this client apply to it.
 

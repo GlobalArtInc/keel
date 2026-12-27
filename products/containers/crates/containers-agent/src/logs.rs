@@ -17,6 +17,8 @@ const OVERLAP: Duration = Duration::from_secs(1);
 const LEFT_BEHIND: u64 = 60;
 const STREAMS: [&str; 2] = ["o", "e"];
 const DAY: i64 = 24 * 60 * 60;
+const FRAME: &str = r#"{"at":,"is_error":false,"text":"","is_cut":false,"is_continued":false},"#;
+const NO_TIME: &str = "null";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +42,43 @@ pub struct ShownLine {
     pub text: String,
     pub is_cut: bool,
     pub is_continued: bool,
+}
+
+impl ShownLine {
+    fn sent(&self) -> usize {
+        let at = self.at.as_deref();
+        let at = at.map_or(NO_TIME.len(), |at| length_in_json(at) + 2);
+        FRAME.len() + at + length_in_json(&self.text)
+    }
+
+    fn cut_to(mut self, most: usize) -> Self {
+        let sent = self.sent();
+        if sent <= most {
+            return self;
+        }
+        let mut room = most.saturating_sub(sent - length_in_json(&self.text));
+        let fits = self.text.chars().take_while(|character| {
+            let left = room.checked_sub(width_in_json(*character));
+            room = left.unwrap_or(room);
+            left.is_some()
+        });
+        let end: usize = fits.map(char::len_utf8).sum();
+        self.text.truncate(end);
+        self.is_cut = true;
+        self
+    }
+}
+
+fn length_in_json(text: &str) -> usize {
+    text.chars().map(width_in_json).sum()
+}
+
+fn width_in_json(character: char) -> usize {
+    match character {
+        '"' | '\\' | '\u{8}' | '\t' | '\n' | '\u{c}' | '\r' => 2,
+        '\0'..='\u{1f}' => 6,
+        plain => plain.len_utf8(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,7 +391,8 @@ impl Page {
     fn has_taken(&mut self, line: LogLine) -> bool {
         let mut reader = self.reader;
         if let Some(line) = reader.take(line) {
-            let bytes = self.bytes + line.text.len();
+            let line = line.cut_to(MOST_BYTES);
+            let bytes = self.bytes + line.sent();
             if self.lines.len() >= self.wanted || bytes > MOST_BYTES {
                 return false;
             }
@@ -546,5 +586,65 @@ mod tests {
         };
         assert_eq!(ahead("19:12:57"), (0, vec!["est".to_owned()]));
         assert_eq!(ahead("19:12:58"), (1, Vec::new()));
+    }
+
+    #[test]
+    fn a_page_is_measured_as_it_is_sent_and_gives_every_line_once() {
+        let kinds = ["\"", "\0", "\\", "\n\r\t\u{8}\u{c}", "\u{1f}\u{7f}", "é€😀"];
+        let lines: Vec<LogLine> = (0..60)
+            .map(|number| {
+                let kind = kinds[number % kinds.len()];
+                let text = kind.repeat(16_000 / kind.len());
+                let stream = [LogStream::Stdout, LogStream::Stderr][number % 2];
+                let text = format!("2026-12-25T19:11:{number:02}Z {number} {text}");
+                piece(stream, &text, false, false)
+            })
+            .collect();
+        let (mut after, mut given, mut pages) = (None, Vec::new(), 0);
+        loop {
+            let page = page(after, 500, &lines);
+            let sent = serde_json::to_string(&page).unwrap().len();
+            assert!(sent <= MOST_BYTES + 512, "{sent}");
+            for line in &page.lines {
+                let sent = serde_json::to_string(line).unwrap().len() + 1;
+                assert!((sent..sent + 4).contains(&line.sent()), "{sent}");
+            }
+            given.extend(texts(&page));
+            pages += 1;
+            after = page.after;
+            if !page.has_more {
+                break;
+            }
+        }
+        let whole = lines.iter().map(|line| line.text.split_once(' ').unwrap());
+        assert_eq!(given, Vec::from_iter(whole.map(|(_, text)| text)));
+        assert!(pages > 1);
+    }
+
+    #[test]
+    fn a_line_longer_than_a_page_is_cut_and_marked_and_the_next_page_goes_on_after_it() {
+        let long = format!("2026-12-25T19:11:56Z {}", "é\0".repeat(MOST_BYTES / 4));
+        let lines = [
+            line("2026-12-25T19:11:55Z one"),
+            line(&long),
+            line("2026-12-25T19:11:57Z last"),
+        ];
+        let first = page(None, 500, &lines);
+        assert_eq!(
+            (texts(&first), first.has_more),
+            (vec!["one".to_owned()], true)
+        );
+        let second = page(first.after, 500, &lines);
+        let [cut] = &second.lines[..] else {
+            panic!("{} lines", second.lines.len());
+        };
+        assert!(cut.is_cut && second.has_more);
+        assert!(long.contains(&cut.text));
+        assert!((MOST_BYTES - 8..=MOST_BYTES).contains(&cut.sent()));
+        let third = page(second.after, 500, &lines);
+        assert_eq!(
+            (texts(&third), third.has_more),
+            (vec!["last".to_owned()], false)
+        );
     }
 }
