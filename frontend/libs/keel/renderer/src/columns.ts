@@ -13,7 +13,7 @@ import {
   type PageColumn,
   type Tone,
 } from '@globalart/keel/meta';
-import type { RemoteOptions } from '@globalart/keel/forms';
+import { isObject, type RemoteOptions } from '@globalart/keel/forms';
 import type {
   PhxColumn,
   PhxColumnEdit,
@@ -648,16 +648,12 @@ export function titleWordsOf(title: unknown, messages: Messages): string | null 
   return filled ? format(template, title.params) : null;
 }
 
-function isTaskTitle(value: unknown): value is TaskTitle {
+export function isTaskTitle(value: unknown): value is TaskTitle {
   if (!isObject(value)) {
     return false;
   }
   const { key, params } = value;
   return typeof key === 'string' && isObject(params) && Object.values(params).every(isWord);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function wordedOf(value: string, messages: Messages): string | null {

@@ -810,6 +810,8 @@ export const TaskTitles: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByText('Renew the certificates');
+    const item = canvasElement.querySelector<HTMLElement>('phx-rail-item[data-rail="tasks"]');
+    await waitFor(() => expect(item?.querySelector('.badge')).toHaveTextContent('1'));
     await userEvent.click(canvas.getByRole('button', { name: 'Tasks' }));
     await expect(await screen.findByText('Restart nginx')).toBeInTheDocument();
     await expect(

@@ -6,6 +6,7 @@ import {
   type JsonObject,
 } from '@globalart/keel/forms';
 import { entityPrefix, type Descriptor } from '@globalart/keel/meta';
+import { isTaskTitle } from '../columns';
 
 export type ObjectValue =
   | { kind: 'empty' }
@@ -50,6 +51,9 @@ function collect(
       continue;
     }
     const value = source[name];
+    if (isTaskTitle(value) && Object.keys(value).length === 2) {
+      continue;
+    }
     const nested = path === '' ? name : `${path}.${name}`;
     const resolved = resolveSchema(property, defs);
     const nestedProperties = propertiesOf(resolved.schema);

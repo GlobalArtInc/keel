@@ -24,7 +24,7 @@ import {
   type Row,
 } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
-import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { PhxTabsService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 
@@ -141,6 +141,7 @@ const MESSAGES = {
   dns: {
     zone: {
       list: { title: 'Zones', column: {} },
+      restart: 'Restart {name}',
       empty: 'No zones yet',
       column: { name: 'Name', kind: 'Type', status: 'Status' },
       status: { active: 'Active' },
@@ -400,6 +401,29 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     rows[0].querySelector<HTMLElement>('[data-column="kind"]')?.click();
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
+  });
+
+  it('a row opens its page under the words of the title its primary cell shows', async () => {
+    const descriptor = withoutDefault();
+    const ui = descriptor.ui;
+    if (!ui) {
+      throw new Error('the descriptor has no ui');
+    }
+    const named: Column = { ...LINKED, links: [], message: true, words_from: 'title' };
+    const title = { key: 'dns.zone.restart', params: { name: 'nginx' } };
+    const fixture = await render(page({}, [{ ...ROWS[0], title }]), {
+      ...descriptor,
+      ui: { ...ui, columns: [named, TAGGED] },
+    });
+    const [row] = rowsOf(fixture.nativeElement);
+    expect(row.querySelector('a.link')?.textContent).toBe('Restart nginx');
+    row.querySelector<HTMLElement>('[data-column="kind"]')?.click();
+    await settle(fixture);
+    expect(
+      TestBed.inject(PhxTabsService)
+        .tabs()
+        .map((tab) => tab.label),
+    ).toEqual(['Restart nginx']);
   });
 
   it('a_fixed_row_with_a_link_opens_it_and_one_without_a_link_does_nothing', async () => {
