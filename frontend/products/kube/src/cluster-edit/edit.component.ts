@@ -394,6 +394,9 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                       <span class="under" id="kube-edit-full-role">{{ fullRole }}</span>
                     </div>
                   </phx-radio-group>
+                  @if (working()) {
+                    <p class="help work">{{ t(connect.workHint) }}</p>
+                  }
                   @if (commanded()) {
                     <p class="help">{{ t(keys.accessHint) }}</p>
                   }
@@ -742,6 +745,7 @@ export class KubeClusterEditComponent {
   readonly commanded = computed(
     () => (this.stored()?.ownAccount ?? false) || this.choiceValue() === 'token',
   );
+  protected readonly working = computed(() => this.heldAccess() === 'work');
   readonly warned = computed(() => {
     const stored = this.stored();
     const { access, secrets } = this.draft();

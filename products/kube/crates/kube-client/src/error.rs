@@ -5,6 +5,7 @@ use crate::tls::CertificateFault;
 
 const TEXT_CAP: usize = 500;
 const CAUSE_CAP: usize = 100;
+const EXISTS: &str = "AlreadyExists";
 const LEFT_OUT: &str = "the words of the cluster are left out";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -28,6 +29,8 @@ pub enum Error {
     NotFound { text: String },
     #[error("the cluster holds another state of the object: {text}")]
     Conflict { text: String },
+    #[error("the cluster already has such an object: {text}")]
+    Exists { text: String },
     #[error("the request is not valid: {text}")]
     Invalid {
         status: Option<u16>,
@@ -72,6 +75,7 @@ impl Error {
             | Self::Forbidden { .. }
             | Self::NotFound { .. }
             | Self::Conflict { .. }
+            | Self::Exists { .. }
             | Self::Invalid {
                 status: Some(_), ..
             } => Outcome::Refused,
@@ -99,7 +103,7 @@ impl Error {
             Self::Unauthorized { .. } => Some(401),
             Self::Forbidden { .. } => Some(403),
             Self::NotFound { .. } => Some(404),
-            Self::Conflict { .. } => Some(409),
+            Self::Conflict { .. } | Self::Exists { .. } => Some(409),
             Self::Invalid { status, .. } | Self::Broken { status, .. } => *status,
             Self::NoWebSocket(cause) | Self::Unsent(cause) => cause.status(),
             Self::Unreachable { .. }
@@ -134,6 +138,7 @@ impl Error {
             },
             Self::NotFound { .. } => Self::NotFound { text },
             Self::Conflict { .. } => Self::Conflict { text },
+            Self::Exists { .. } => Self::Exists { text },
             Self::Invalid {
                 status: Some(status),
                 ..
@@ -204,6 +209,7 @@ pub(crate) struct Asked {
 #[serde(default)]
 struct Refusal {
     message: Option<String>,
+    reason: Option<String>,
     details: Option<Details>,
 }
 
@@ -235,6 +241,7 @@ pub(crate) fn refused(
     }
     let refusal: Refusal = serde_json::from_slice(body).unwrap_or_else(|_| Refusal {
         message: Some(String::from_utf8_lossy(body).into_owned()),
+        reason: None,
         details: None,
     });
     let say = |text: &Option<String>| say(text.as_deref().unwrap_or_default());
@@ -252,6 +259,7 @@ pub(crate) fn refused(
             text,
         },
         StatusCode::NOT_FOUND => Error::NotFound { text },
+        StatusCode::CONFLICT if refusal.reason.as_deref() == Some(EXISTS) => Error::Exists { text },
         StatusCode::CONFLICT => Error::Conflict { text },
         StatusCode::BAD_REQUEST
         | StatusCode::UNPROCESSABLE_ENTITY

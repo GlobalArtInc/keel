@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::server::{Cluster, Reply, Seen, TOKEN, name, shop};
 use crate::address::{Name, Namespace, Scope};
 use crate::client::Access;
+use crate::create::NewObject;
 use crate::error::Error;
 use crate::logs::LogQuery;
 use crate::model::Kind;
@@ -371,18 +372,17 @@ async fn an_edit_replaces_the_version_that_was_read_and_a_new_object_has_none() 
     assert_eq!(object.resource_version(), Some("41"));
     client.dry_run(&object).await.unwrap();
     client.apply(&object).await.unwrap();
-    assert!(matches!(
-        client.create(&object).await,
-        Err(Error::Invalid { .. })
-    ));
     let mut unread = object.into_value();
+    let fresh = |value: &Value| NewObject::of(&Kind::Deployment.into(), value.clone());
+    assert!(matches!(fresh(&unread), Err(Error::Invalid { .. })));
     unread["metadata"]["resourceVersion"] = json!("");
+    let fresh = fresh(&unread).unwrap();
     let unread = Object::new(unread).unwrap();
     for refused in [client.dry_run(&unread).await, client.apply(&unread).await] {
         assert!(matches!(refused, Err(Error::Invalid { .. })));
     }
-    client.dry_run_create(&unread).await.unwrap();
-    client.create(&unread).await.unwrap();
+    client.dry_run_create(&fresh).await.unwrap();
+    client.create(&fresh).await.unwrap();
 
     let place = "/apis/apps/v1/namespaces/shop/deployments";
     let query = "fieldManager=keel&fieldValidation=Strict";

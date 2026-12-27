@@ -14,6 +14,7 @@ mod menu;
 mod migrations;
 mod namespaces;
 mod nodes;
+mod object_create;
 mod object_delete;
 mod object_page;
 mod object_yaml;

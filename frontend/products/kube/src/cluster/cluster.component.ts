@@ -41,6 +41,7 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import { Subject, firstValueFrom, fromEvent, interval, startWith, switchMap } from 'rxjs';
+import { CREATE, CREATE_KEYS } from '../object-create/create';
 import { CLUSTER_RIGHTS } from '../rights/rights';
 import { EVENT_MASKS, callErrorOf } from '../shared/call';
 import { KubeCardComponent } from '../shared/card.component';
@@ -107,7 +108,7 @@ type Acting = 'recheck' | 'disconnect';
           <span phxActions class="ready" [attr.data-tone]="status()?.tone">
             {{ status()?.text }}
           </span>
-          @if (editable() || recheckable() || removal()) {
+          @if (editable() || creatable() || recheckable() || removal()) {
             <div phxToolbar class="buttons" [class.roomy]="compact()">
               @if (editable()) {
                 <button
@@ -118,6 +119,17 @@ type Acting = 'recheck' | 'disconnect';
                   (click)="edit()"
                 >
                   {{ t(keys.edit) }}
+                </button>
+              }
+              @if (creatable()) {
+                <button
+                  phxButton
+                  type="button"
+                  icon="plus"
+                  class="create-yaml"
+                  (click)="createObjects()"
+                >
+                  {{ t(createKeys.title) }}
                 </button>
               }
               @if (recheckable()) {
@@ -165,6 +177,11 @@ type Acting = 'recheck' | 'disconnect';
                 [phxDropdownTrigger]="menu"
               ></button>
               <phx-dropdown #menu [anchor]="more" menu mobileSheet [label]="t(keys.more)">
+                @if (creatable()) {
+                  <phx-dropdown-item icon="plus" (select)="menu.select(); createObjects()">
+                    {{ t(createKeys.title) }}
+                  </phx-dropdown-item>
+                }
                 @if (recheckable()) {
                   <phx-dropdown-item icon="refresh-cw" (select)="menu.select(); recheck()">
                     {{ t(keys.recheck) }}
@@ -396,6 +413,7 @@ export class KubeClusterComponent {
   readonly page = this.reader.data.asReadonly();
 
   protected readonly keys = KEYS;
+  protected readonly createKeys = CREATE_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly workloadGet = WORKLOAD_GET;
   protected readonly accessForm = CLUSTER_ACCESS;
@@ -414,8 +432,9 @@ export class KubeClusterComponent {
     const action = descriptor?.ui?.actions?.find((entry) => entry.function === CLUSTER_DELETE);
     return descriptor && action && functions.has(CLUSTER_DELETE) ? { descriptor, action } : null;
   });
+  protected readonly creatable = computed(() => this.functions().has(CREATE));
   protected readonly compact = computed(
-    () => this.editable() && (this.recheckable() || this.removal() !== null),
+    () => this.editable() && (this.creatable() || this.recheckable() || this.removal() !== null),
   );
   protected readonly disconnectLabel = computed(() => {
     const removal = this.removal();
@@ -572,6 +591,10 @@ export class KubeClusterComponent {
 
   openAccess(): void {
     void this.navigation.screen({ screen: CLUSTER_ACCESS, params: { id: this.id } });
+  }
+
+  createObjects(): void {
+    void this.navigation.screen({ screen: CREATE, params: { ...this.params } });
   }
 
   openWorkload(id: string): void {

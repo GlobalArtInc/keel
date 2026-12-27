@@ -155,6 +155,18 @@ describe('the screen that connects a cluster', () => {
     expect(screen.manifestFresh()).toBe(true);
   });
 
+  it('says what the level of work gives only while it is chosen', async () => {
+    const { fixture, element, screen } = await render();
+    expect(element.querySelector('.help.work')).toBeNull();
+
+    screen.access.setValue('work');
+    fixture.detectChanges();
+
+    expect(element.querySelector('.help.work')?.textContent).toContain(
+      'kube.cluster.access.workHint',
+    );
+  });
+
   it('shows the error of a namespace at its field', async () => {
     const { element, screen } = await render({
       [CLUSTER_MANIFEST]: failed({

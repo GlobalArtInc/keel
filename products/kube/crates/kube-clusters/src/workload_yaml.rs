@@ -35,10 +35,10 @@ const CHANGES_CAP: usize = 200;
 const PATHS_CAP: usize = 50;
 const MANAGERS_CAP: usize = 50;
 const SIZE_SHOWN: usize = TEXT_MAX >> 10;
-const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
+pub(crate) const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 const LAST_APPLIED_AT: &str =
     "/metadata/annotations/kubectl.kubernetes.io~1last-applied-configuration";
-const LAST_APPLIED_SHOWN: &str =
+pub(crate) const LAST_APPLIED_SHOWN: &str =
     "metadata.annotations[kubectl.kubernetes.io/last-applied-configuration]";
 const KEPT: [(&str, &str); 4] = [
     ("/status", "status"),
@@ -283,7 +283,7 @@ impl Pen<'_> {
                     .place
                     .withheld()
                     .filter(|_| is_withheld(&error))
-                    .or_else(|| workload_refusal::refused(&error, &without_keys(sent)));
+                    .or_else(|| workload_refusal::refused(&error, &without_keys(sent.value())));
                 Err(refusal.map_or(Miss::Cluster(error), Miss::Refused))
             }
         }
@@ -303,15 +303,14 @@ impl Pen<'_> {
     }
 }
 
-fn without_keys(sent: Object) -> Object {
-    let kind = sent.kind().clone();
-    let mut value = sent.value().clone();
+pub(crate) fn without_keys(sent: &Value) -> Value {
+    let mut value = sent.clone();
     for part in KEYED {
         if let Some(Value::Object(fields)) = value.get(part) {
             value[part] = Value::Array(fields.values().cloned().collect());
         }
     }
-    Object::of(&kind, value).unwrap_or(sent)
+    value
 }
 
 impl Miss {
@@ -495,7 +494,9 @@ fn compared(workload: Option<WorkloadKind>, answered: Answered) -> Result<Compar
     })
 }
 
-async fn aside<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn aside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     task::spawn_blocking(work)
         .await
         .map_err(|error| KeelError::internal("keel.error.internal").source(error))?
@@ -583,7 +584,7 @@ fn replaced(kind: WorkloadKind, before: &Value, after: &Value) -> Option<Replace
     })
 }
 
-fn written(value: &Value) -> Result<String> {
+pub(crate) fn written(value: &Value) -> Result<String> {
     yaml::write(value).map_err(|defect| match defect {
         Defect::TooLarge => KeelError::conflict(ERROR_LONG).param("limit", SIZE_SHOWN),
         _ => KeelError::conflict(ERROR_LOSSY),
@@ -608,7 +609,7 @@ fn misplaced(key: &str, path: &str) -> KeelError {
     KeelError::validation(key).field(TEXT).param("path", path)
 }
 
-fn flawed(flaw: Flaw) -> KeelError {
+pub(crate) fn flawed(flaw: Flaw) -> KeelError {
     let (key, limit) = match flaw.defect {
         Defect::TooLarge => (ERROR_LONG, Some(SIZE_SHOWN)),
         Defect::Unfolds => ("kube.workload.error.yaml_links", None),

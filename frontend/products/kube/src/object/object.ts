@@ -130,7 +130,12 @@ export interface Refusal {
     | 'nothing_read'
     | 'secrets_off'
     | 'absent'
-    | 'silent';
+    | 'silent'
+    | 'create_view_only'
+    | 'create_full'
+    | 'create_unknown'
+    | 'create_own'
+    | 'create_secret';
   title: string;
   text: string;
 }

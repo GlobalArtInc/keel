@@ -5,6 +5,7 @@ use std::net::IpAddr;
 
 use reqwest::Url;
 
+use crate::catalog::Entry;
 use crate::error::{Asked, Error};
 
 const LABEL_CAP: usize = 63;
@@ -352,6 +353,24 @@ impl ObjectKind {
             },
             kind: own(kind),
             namespaced,
+        })
+    }
+
+    pub fn of(entry: &Entry, version: &str) -> Result<Self, Error> {
+        if !is_label(version) {
+            return Err(Error::invalid(
+                "apiVersion",
+                "the version of the kind is not valid",
+            ));
+        }
+        Ok(Self {
+            resource: Resource {
+                group: Cow::Borrowed(entry.group),
+                version: Cow::Owned(version.to_owned()),
+                plural: Cow::Borrowed(entry.plural),
+            },
+            kind: Cow::Borrowed(entry.kind),
+            namespaced: entry.namespaced,
         })
     }
 

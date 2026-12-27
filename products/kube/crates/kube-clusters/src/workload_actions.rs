@@ -3,6 +3,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::{
@@ -18,6 +19,7 @@ use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope
 use crate::access::is_withheld;
 use crate::api::Clusters;
 use crate::managers::owned;
+use crate::poll::Herald;
 use crate::snapshots::Sheets;
 use crate::workload;
 use crate::workload_page::{self, ERROR_GONE, LIMIT, Place, clean, label, opened, within};
@@ -53,7 +55,7 @@ const ERROR_POD_CHANGED: &str = "kube.workload.error.pod_changed";
 const ERROR_VERSION: &str = "kube.workload.error.version";
 const ERROR_VERSION_CURRENT: &str = "kube.workload.error.version_current";
 const ERROR_NOT_SENT: &str = "kube.workload.error.not_sent";
-const ERROR_REFUSED: &str = "kube.workload.error.refused";
+pub(crate) const ERROR_REFUSED: &str = "kube.workload.error.refused";
 const ERROR_LOST: &str = "kube.workload.error.lost";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -441,6 +443,18 @@ impl Actor {
             Ok(())
         } else {
             Err(KeelError::forbidden(READ_ONLY).param("function", function))
+        }
+    }
+
+    pub(crate) fn now(&self) -> DateTime<Utc> {
+        self.clock.now()
+    }
+
+    pub(crate) fn herald(&self) -> Herald {
+        Herald {
+            caller: Arc::clone(&self.caller),
+            principal: self.principal.clone(),
+            request_id: self.request_id.clone(),
         }
     }
 

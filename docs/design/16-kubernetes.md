@@ -806,8 +806,7 @@ is not overwritten. After a `409` the object is read and compared once more, and
 repeated once if the version is the same. A line the person removed is removed; a server-side apply
 of the whole object would leave it with its other owner. The step with the difference names who else
 writes a field that changes, from `managedFields`: an autoscaler that sets the number of pods will
-set it again. The four fields the version leaves out are neither shown nor taken from the text. New
-objects are created from YAML the same way.
+set it again. The four fields the version leaves out are neither shown nor taken from the text.
 
 `kube.object.yaml*` does the same by the address of an object, with the same answers: a ConfigMap, a
 Service and an Ingress are edited, other kinds are only read, and a Secret has no address. The type,
@@ -832,6 +831,71 @@ right to one of them. Two calls of `kube.object.*` never write one object at onc
 the address, the action and the paths of the changed fields, never the text or a value. When the
 cluster refuses an action, the person reads its words, and the audit holds only the code of the
 answer.
+
+**New objects are created from YAML.** The button stands above the lists of what a person writes: the
+kinds `work` and `full` may change, the custom kinds and all workloads. Secrets, nodes, pods, replica
+sets, events, endpoints, leases, resource slices, webhook configurations and the objects of Flux and
+KEDA have none, and nobody without the permission `kube.object.create` sees it. Two functions open and
+check the text and a third creates, all with that permission:
+
+| Function | Does |
+|----------|------|
+| `kube.object.create.start` | gives a sample of the kind, the namespace when exactly one is chosen, the limits, and the reason when Keel does not create such objects here |
+| `kube.object.create.check` | reads the text and sends every object as a `POST` with `dryRun=All` |
+| `kube.object.create` | does that check again itself, and writes only when every object passed it |
+
+A text holds up to 50 objects and 512 KiB, with `---` between them. A `List` is refused. The chosen
+namespace is for the objects that name none. Namespaces are created first, the others in the order of
+the text, one after another. What the cluster writes itself (`status`, `uid`, `resourceVersion`,
+`ownerReferences` and the like) is taken out and named in `leftOut`. An object without a
+`metadata.name` is refused.
+
+The answer says of each object what became of it:
+
+| `outcome` | Means |
+|-----------|-------|
+| `ready` | the cluster took the dry run |
+| `later` | it cannot be tried yet: its namespace is in the same text, or a webhook takes no dry run |
+| `exists` | the cluster has such an object, and it is left as it is; the answer leads to it |
+| `refused` | the cluster or the text itself speaks against it, with the path of the field |
+| `closed` | Keel does not create it here, and the cluster is not asked about it |
+| `unchecked` | the cluster did not answer about it within the 60 seconds the whole text has, or answered 429 or 5xx, and then its words are shown |
+| `created` | it is written |
+| `unsent` | an object before it was not created, or the 60 seconds ran out, so this one was not sent |
+| `lost` | it was sent and the answer never came: it may be there |
+
+One object that does not pass keeps all of them from being created. A cluster that answered about none
+of them fails the whole call with `kube.object.create.error.silent`. A refusal in the middle stops the
+rest, and what is created stays. What was sent is finished and told to the audit even when the person
+leaves.
+
+`Gate::creates` decides what is closed, before the cluster is asked: `view` creates nothing, `work`
+creates the kinds it may change, `full` the others and the custom kinds. Objects of the whole cluster
+need `full` in the whole cluster. The namespace `keel-access` and everything in it, a Secret and a
+kind without an address in Keel are closed at any level. The access of the cluster is read again
+before each write, and a change of it stops the creation.
+
+Some texts are created only with `agreed`, which the server compares with what it finds in that same
+call. It asks for it when a pod or a template of pods anywhere in the text has `privileged`,
+`hostPID`, `hostIPC`, `hostNetwork`, `hostProcess`, a `hostPath` or the capabilities `ALL` or
+`SYS_ADMIN`; when a PersistentVolume names a folder of a node (`hostPath`, `local`); for a Role, a
+ClusterRole and their bindings; for every object of `admissionregistration.k8s.io`, since a webhook is
+given what is written to the cluster, Secrets among it, and like a policy can change or refuse it; for
+an APIService with a `spec.service` and a CustomResourceDefinition whose `spec.conversion.strategy` is
+`Webhook`, since both hand the objects of their kinds to another service; and when the object carries
+a mark of Flux or Argo CD. Keel warns and does not forbid: what may run is for the cluster to decide,
+with Pod Security or a policy, or else no agent of the nodes could be installed.
+
+This is a guard against a text pasted without reading and not a limit of `work`. Whoever may create a
+Deployment can give its pods any Secret and any service account of the namespace, also when the switch
+of Secrets is off, and with `privileged` or `hostPath` the whole node, unless the cluster forbids it.
+Editing the YAML of a Deployment gives the same.
+
+The audit has a record for each object that came to be created: the cluster, the kind, the namespace,
+the name, the address, the `uid`, the codes of the risks, the consent and how it ended. When the text
+is not read or an object does not pass the check, it is one record on the cluster with the key of the
+first error. The text, its values and the words of the cluster are never in it, and the values are cut
+out of the reasons and the warnings the person reads. A check leaves no record.
 
 The actions themselves do not ask about the rights again. When the cluster refuses a request because
 the account has no right to it (`cannot <verb> resource`), the answer has the same words,
@@ -1085,8 +1149,9 @@ actions of the workload list the kind takes. Secrets stand apart from the table:
 of their own.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
-`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.pod.terminal`,
-`kube.secret.read` and `.reveal`, `kube.release.read`, `kube.chart.read` and `.manage`.
+`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit`, `.create` and `.delete`,
+`kube.pod.terminal`, `kube.secret.read` and `.reveal`, `kube.release.read`, `kube.chart.read` and
+`.manage`.
 
 Three components can be turned off. `kube.cluster` closes everything of this product that names a
 cluster: its lists, the pages, the YAML, the logs and the actions on objects of any kind.
@@ -1222,3 +1287,10 @@ the terminal on: a command runs and answers, `auto` falls to `sh` where the imag
 size of the window reaches the shell, the code of the end and a missing shell are named, and once
 the manifest without the terminal is applied the opening says that the right is gone. What was typed
 is in no table and in no log.
+
+The creation from YAML is proven there with the levels `work` and `full`: the sample of every kind of
+`work` that the cluster serves passes the check, several objects of one text are created, opened and
+left alone when the text is sent again, a mistyped field keeps the whole text from being created, a
+warning of Pod Security reaches the person and a privileged pod waits for the consent, a quota stops a
+text in the middle, and a namespace, an object in it and a custom object come from one text. The
+values of the text are in no table and in no log.

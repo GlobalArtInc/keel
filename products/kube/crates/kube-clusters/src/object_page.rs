@@ -355,14 +355,26 @@ async fn served(
 async fn opening(db: &Db, address: &ObjectAddress, owner: &Parent) -> Result<Option<Opening>> {
     let kind = catalog::by_kind(&owner.group, &owner.kind)
         .and_then(|entry| WorkloadKind::parse(entry.kind));
-    let (Some(kind), Some(namespace)) = (kind, &address.namespace) else {
+    match kind {
+        Some(kind) => stored(db, address, kind, owner.name.as_str()).await,
+        None => Ok(None),
+    }
+}
+
+pub(crate) async fn stored(
+    db: &Db,
+    beside: &ObjectAddress,
+    kind: WorkloadKind,
+    name: &str,
+) -> Result<Option<Opening>> {
+    let Some(namespace) = &beside.namespace else {
         return Ok(None);
     };
     let row = workload::Entity::find()
-        .filter(workload::Column::ClusterId.eq(address.cluster.to_string()))
+        .filter(workload::Column::ClusterId.eq(beside.cluster.to_string()))
         .filter(workload::Column::Namespace.eq(namespace.as_str()))
         .filter(workload::Column::Kind.eq(kind.as_str()))
-        .filter(workload::Column::Name.eq(owner.name.as_str()))
+        .filter(workload::Column::Name.eq(name))
         .one(db)
         .await?;
     Ok(row.map(|row| Opening::workload(row.id)))

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -103,6 +104,7 @@ pub(crate) type Line = WebSocket<StreamOwned<ServerConnection, TcpStream>>;
 
 pub(crate) enum Answer {
     Json(u16, Value),
+    Warned(u16, Value, Vec<String>),
     Log(String, bool),
     Talk(fn(&mut Line)),
     Torn,
@@ -233,6 +235,25 @@ pub(crate) fn well(seen: &Seen) -> Answer {
     }
 }
 
+pub(crate) fn added(seen: &Seen, kept: &mut BTreeSet<String>) -> Answer {
+    let name = seen.body["metadata"]["name"].as_str().unwrap_or_default();
+    let resource = seen.path.rsplit('/').next().unwrap_or_default();
+    let path = format!("{}/{name}", seen.path);
+    if kept.contains(&path) {
+        let message = format!("{resource} \"{name}\" already exists");
+        return Answer::Json(
+            409,
+            json!({ "reason": "AlreadyExists", "message": message }),
+        );
+    }
+    let mut made = seen.body.clone();
+    made["metadata"]["uid"] = json!(format!("u-{name}"));
+    if !seen.query.contains("dryRun=All") {
+        kept.insert(path);
+    }
+    Answer::Json(201, made)
+}
+
 fn deployment(name: &str, labels: Value) -> Value {
     json!({
         "metadata": { "name": name, "namespace": "shop", "uid": name, "generation": 1, "labels": labels },
@@ -266,17 +287,8 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
         return;
     }
     match handler(&seen) {
-        Answer::Json(status, body) => {
-            let body = body.to_string();
-            let head = format!(
-                "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            if stream.write_all(format!("{head}{body}").as_bytes()).is_ok() {
-                stream.conn.send_close_notify();
-                let _ = stream.flush();
-            }
-        }
+        Answer::Json(status, body) => told(&mut stream, status, &body, &[]),
+        Answer::Warned(status, body, warnings) => told(&mut stream, status, &body, &warnings),
         Answer::Log(text, open) => {
             let head =
                 "HTTP/1.1 200 Answer\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n";
@@ -308,6 +320,27 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
         Answer::Hold => {
             let _ = stream.read(&mut [0; 1]);
         }
+    }
+}
+
+fn told(
+    stream: &mut StreamOwned<ServerConnection, TcpStream>,
+    status: u16,
+    body: &Value,
+    warnings: &[String],
+) {
+    let body = body.to_string();
+    let warnings: String = warnings
+        .iter()
+        .map(|text| format!("Warning: 299 - \"{text}\"\r\n"))
+        .collect();
+    let head = format!(
+        "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\n{warnings}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    if stream.write_all(format!("{head}{body}").as_bytes()).is_ok() {
+        stream.conn.send_close_notify();
+        let _ = stream.flush();
     }
 }
 

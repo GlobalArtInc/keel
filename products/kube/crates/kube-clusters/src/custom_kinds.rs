@@ -16,7 +16,7 @@ use crate::{cluster, snapshot};
 const EVERY: Duration = Duration::from_secs(600);
 const AGAIN: Duration = Duration::from_secs(15);
 const ANSWER: Duration = Duration::from_secs(10);
-const UNNAMED: &str = "kube.custom.error.unnamed";
+pub(crate) const UNNAMED: &str = "kube.custom.error.unnamed";
 const SECRET: &str = "secret";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

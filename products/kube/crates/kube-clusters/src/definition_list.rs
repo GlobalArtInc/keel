@@ -9,6 +9,7 @@ use crate::api::CLUSTER_PARAM;
 use crate::custom_kinds::is_secret;
 use crate::custom_list;
 use crate::kinds::{OwnColumn, SECTIONS, Section, told};
+use crate::object_create::button_of;
 use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
 use crate::object_place::KIND_PARAM;
 use crate::snapshots::Line;
@@ -109,7 +110,10 @@ impl Own for Definitions {
             .iter()
             .filter_map(|own| self.column(own))
             .fold(screen, List::column)
-            .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
+            .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable());
+        let screen = button_of(section.kinds)
+            .into_iter()
+            .fold(screen, List::action)
             .empty("kube.definition.empty", None)
             .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]);
         function::<ListQuery, Page<DefinitionRow>>(section.function)

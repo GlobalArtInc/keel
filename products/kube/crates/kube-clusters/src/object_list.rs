@@ -20,6 +20,7 @@ use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, Stored};
 use crate::flux_page::{self, TOOLKIT};
 use crate::kinds::{OwnColumn, Section};
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
+use crate::object_create::button_of;
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
 use crate::search;
@@ -1335,6 +1336,9 @@ pub(crate) fn listed(
     } else {
         screen.row_actions([OPEN])
     };
+    screen = button_of(section.kinds)
+        .into_iter()
+        .fold(screen, List::action);
     let (sorted, dir) = section.own.map_or((NAME, SortDir::Asc), |own| own.sort());
     function::<ListQuery, Page<Listed>>(section.function)
         .kind(Kind::List)

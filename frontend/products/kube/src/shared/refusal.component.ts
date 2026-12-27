@@ -11,6 +11,8 @@ const SETTLED_BY_CLUSTER: ReadonlySet<Refusal['reason']> = new Set([
   'outside',
   'left_out',
   'nothing_read',
+  'create_view_only',
+  'create_full',
 ]);
 
 @Component({

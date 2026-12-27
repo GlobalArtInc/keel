@@ -200,6 +200,7 @@ pub(crate) fn reason(error: &Error) -> String {
         Error::Closed => ERROR_KIND.to_owned(),
         Error::NotFound { .. }
         | Error::Conflict { .. }
+        | Error::Exists { .. }
         | Error::Invalid { .. }
         | Error::TooLarge
         | Error::Broken { .. }

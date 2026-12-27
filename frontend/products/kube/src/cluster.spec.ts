@@ -42,8 +42,10 @@ import {
   UNCHECKED,
   WAITING,
   node,
+  offered,
 } from './cluster/cluster.fixtures';
 import { accessRows, accessState, measured, type AccessState } from './cluster/format';
+import { CREATE } from './object-create/create';
 import { CLUSTER_RIGHTS } from './rights/rights';
 import { DATE, TIME } from './shared/time';
 
@@ -194,6 +196,22 @@ describe('the page of a cluster', () => {
     expect(screen).toHaveBeenCalledWith({ screen: 'kube.workload.get', params: { id: 'wl_1' } });
   });
 
+  it('offers to create objects from YAML beside Edit and only to who may call it', async () => {
+    const descriptors = [
+      ...FUNCTIONS.filter((entry) => entry.name === CLUSTER_EDIT),
+      ...offered(CREATE),
+    ];
+    const owner = await render(FULL, { descriptors });
+    expect(owner.text('button.edit + button.create-yaml')).toBe('Create from YAML');
+    expect(owner.find('.buttons.tight button.more-actions')).not.toBeNull();
+    owner.find<HTMLButtonElement>('button.create-yaml')?.click();
+    expect(owner.screen).toHaveBeenCalledWith({ screen: CREATE, params: { cluster: FULL.id } });
+    TestBed.resetTestingModule();
+
+    const other = await render(FULL);
+    expect(other.find('button.create-yaml')).toBeNull();
+  });
+
   it.each([
     [{ shown: null, read: 20, total: 24 }, 'Reads 20 of 24 namespaces'],
     [{ shown: null, read: 20, total: null }, 'Reads 20 namespaces'],
@@ -238,6 +256,7 @@ describe('the page of a cluster', () => {
 
     for (const selector of [
       'button.edit',
+      'button.create-yaml',
       'button.recheck',
       'button.disconnect',
       'button.change-access',

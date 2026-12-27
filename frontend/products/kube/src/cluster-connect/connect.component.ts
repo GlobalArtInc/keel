@@ -187,6 +187,9 @@ function watched<T>(control: FormControl<T>): Signal<T> {
               <div>
                 <phx-switcher [formControl]="access" [options]="rights()" />
               </div>
+              @if (grant().access === 'work') {
+                <p class="help work">{{ t(keys.workHint) }}</p>
+              }
             </div>
           </phx-form-row>
           <phx-form-row [label]="t(keys.namespaces)" data-field="namespaces">

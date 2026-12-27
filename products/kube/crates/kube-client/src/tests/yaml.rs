@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-use crate::yaml::{BRACKETS_CAP, DEPTH_CAP, Defect, Flaw, TEXT_CAP, VALUES_CAP, read, write};
+use crate::yaml::{
+    BRACKETS_CAP, DEPTH_CAP, Defect, Flaw, TEXT_CAP, VALUES_CAP, read, read_many, write,
+};
 
 #[test]
 fn an_object_is_written_in_the_order_of_kubectl_and_read_back_whole() {
@@ -95,6 +97,11 @@ fn what_is_not_one_plain_object_is_refused_at_its_line() {
         ("a: 1\nb: .inf\n", Defect::Number, Some(2)),
         ("a: .nan\n", Defect::Number, Some(1)),
         ("a: 1\nb: 99999999999999999999\n", Defect::Number, Some(2)),
+        (
+            "a: 1\nb: 07777777777777777777777777\n",
+            Defect::Number,
+            Some(2),
+        ),
         ("a: 1\nb: !secret c\n", Defect::Unreadable, Some(2)),
         ("a: 1\nb: \"c\n", Defect::Unreadable, None),
         ("a: 1\nb: c\u{1}\n", Defect::Unreadable, Some(2)),
@@ -115,6 +122,128 @@ fn what_is_not_one_plain_object_is_refused_at_its_line() {
         ("", Defect::Shape, Some(1)),
     ] {
         let flaw = read(text).unwrap_err();
+        assert_eq!(flaw.defect, defect, "{text:.60} {flaw:?}");
+        if let Some(line) = line {
+            assert_eq!(flaw.line, line, "{text:.60}");
+        }
+    }
+}
+
+#[test]
+fn a_bare_number_with_a_leading_zero_is_read_as_octal() {
+    for (written, expected) in [
+        ("0644", json!(420)),
+        ("+0644", json!(420)),
+        ("-0644", json!(-420)),
+        ("00", json!(0)),
+        ("0644 # '", json!(420)),
+        ("# of !b\n  &x 0644", json!(420)),
+        ("[0644, '0644',0644]", json!([420, "0644", 420])),
+        ("{!!str b: 0644}", json!({ "b": 420 })),
+        ("[&x 0644, *x]", json!([420, 420])),
+        ("0o644", json!(420)),
+        ("644", json!(644)),
+        ("0", json!(0)),
+        ("0.5", json!(0.5)),
+        ("0648", json!("0648")),
+        ("a 0644", json!("a 0644")),
+        ("'0644'", json!("0644")),
+        ("\"0644\"", json!("0644")),
+        ("\"\\x30644\"", json!("0644")),
+        ("|-\n  0644", json!("0644")),
+        ("!!str 0644", json!("0644")),
+        ("!!str &x # c\n\n  0644", json!("0644")),
+        ("{0644: 1}", json!({ "0644": 1 })),
+    ] {
+        let text = format!("# 0644 \u{f1}\na: {written}\n");
+        let value = json!({ "a": expected });
+        assert_eq!(read(&text), Ok(value.clone()), "{text}");
+        let many = read_many(&format!("b: 1\n---\n{text}")).unwrap();
+        assert_eq!(many[1].value, value, "{text}");
+        assert_eq!(read(&write(&value).unwrap()), Ok(value));
+    }
+}
+
+#[test]
+fn many_objects_are_cut_apart_at_their_marks() {
+    let text = "# head
+---
+---
+a: |
+  ---
+  ...
+--- # second
+
+# about b
+b: 2
+...
+c: 3
+---
+# nothing
+---
+d: |
+  x
+
+---
+--- {e: 5}
+";
+    let expected: [(usize, usize, Value); 5] = [
+        (4, 6, json!({ "a": "---\n...\n" })),
+        (9, 10, json!({ "b": 2 })),
+        (12, 12, json!({ "c": 3 })),
+        (16, 18, json!({ "d": "x\n" })),
+        (20, 20, json!({ "e": 5 })),
+    ];
+    for text in [text.to_owned(), text.replace('\n', "\r\n")] {
+        let found = read_many(&text).unwrap();
+        assert_eq!(found.len(), expected.len());
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        for (found, (line, end_line, value)) in found.iter().zip(&expected) {
+            assert_eq!((found.line, found.end_line), (*line, *end_line));
+            assert_eq!(found.value, *value);
+            let own = lines[line - 1..*end_line].concat();
+            assert_eq!(read(&own).unwrap(), *value);
+            let shown = format!("Document(lines {line}-{end_line})");
+            assert_eq!(format!("{found:?}"), shown);
+        }
+    }
+    for text in ["", "\n \n", "# a\n---  \n...\n--- # b\n"] {
+        assert!(read_many(text).unwrap().is_empty(), "{text:?}");
+    }
+    let hidden = read_many("# a\u{85}b: 1\n").unwrap();
+    assert_eq!(hidden[0].value, json!({ "b": 1 }));
+}
+
+#[test]
+fn a_flaw_among_many_objects_is_told_by_the_line_of_the_whole_text() {
+    let half = format!("a:\n{}", "- 1\n".repeat(VALUES_CAP / 2));
+    assert!(read(&half).is_ok());
+    let halves = format!("{half}---\n{half}");
+    let long = "# a\n---\n".repeat(TEXT_CAP / 8 + 1);
+    for (text, defect, line) in [
+        (
+            "a: 1\n---\nb: 2\n--- # c\n\nc: 1\nc: 2\n",
+            Defect::Twice,
+            Some(7),
+        ),
+        ("a: 1\n---\n- b\n", Defect::Shape, Some(3)),
+        (
+            "a: 1\n---\nb: \"c\n---\nd: 1\n",
+            Defect::Unreadable,
+            Some(3),
+        ),
+        ("a: 1\n... b\n", Defect::Unreadable, Some(2)),
+        ("a: 1\n---\nb: \u{1}\n", Defect::Unreadable, Some(3)),
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nb: 1\n",
+            Defect::Unreadable,
+            Some(3),
+        ),
+        ("a: 1\n---\nb: 1\r---\rc: 1\n", Defect::Documents, Some(3)),
+        (halves.as_str(), Defect::Many, None),
+        (long.as_str(), Defect::TooLarge, Some(1)),
+    ] {
+        let flaw = read_many(text).unwrap_err();
         assert_eq!(flaw.defect, defect, "{text:.60} {flaw:?}");
         if let Some(line) = line {
             assert_eq!(flaw.line, line, "{text:.60}");
@@ -166,6 +295,14 @@ proptest! {
     fn no_text_breaks_the_reader(text in "[-:&*?!|>'\"{}\\[\\],#%. \na-c0-9]{0,60}") {
         if let Err(Flaw { line, .. }) = read(&text) {
             prop_assert!(line >= 1);
+        }
+        if let Err(Flaw { line, .. }) = read_many(&text) {
+            prop_assert!(line >= 1);
+        }
+        if let Ok(value) = read(&text) {
+            let found = read_many(&text).unwrap();
+            prop_assert_eq!(found.len(), 1);
+            prop_assert_eq!(&found[0].value, &value);
         }
     }
 

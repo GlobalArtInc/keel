@@ -379,11 +379,20 @@ impl Wire {
     }
 
     pub(crate) async fn answer(&self, call: Call) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.headed(call).await.map(|(_, body)| body)
+    }
+
+    pub(crate) async fn headed(
+        &self,
+        call: Call,
+    ) -> Result<(HeaderMap, Zeroizing<Vec<u8>>), Error> {
         let until = Instant::now() + self.limits.answer;
         let response = self.accepted(call, self.limits.answer).await?;
-        timeout_at(until, self.body(response, self.limits.body))
+        let headers = response.headers().clone();
+        let body = timeout_at(until, self.body(response, self.limits.body))
             .await
-            .unwrap_or(Err(Error::Timeout { sent: true }))
+            .unwrap_or(Err(Error::Timeout { sent: true }))?;
+        Ok((headers, body))
     }
 
     pub(crate) async fn accepted(&self, call: Call, patience: Duration) -> Result<Response, Error> {

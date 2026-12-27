@@ -2717,6 +2717,7 @@
     "kube": {
       "admission_policy": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -2737,6 +2738,7 @@
       },
       "autoscaler": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -2800,6 +2802,7 @@
       },
       "backend_tls_policy": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -2817,6 +2820,7 @@
         "access.title": "Change the access",
         "access.view": "Only look",
         "access.work": "Change workloads and their settings",
+        "access.workHint": "Whoever may change workloads can use any Secret and any account of these namespaces from a pod, and take over a node unless the cluster forbids such pods",
         "action": {
           "access": "Change access",
           "connect": "Connect a cluster",
@@ -3168,6 +3172,7 @@
       },
       "cluster_role": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "empty": "Nothing to show",
@@ -3177,6 +3182,7 @@
       },
       "cluster_role_binding": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3189,6 +3195,7 @@
       },
       "config_map": {
         "action": {
+          "create": "Create from YAML",
           "delete": "Delete",
           "open": "Open"
         },
@@ -3202,6 +3209,9 @@
         }
       },
       "cron_job": {
+        "action": {
+          "create": "Create from YAML"
+        },
         "column": {
           "changedAt": "Changed",
           "image": "Image",
@@ -3227,6 +3237,7 @@
       },
       "custom": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3244,6 +3255,7 @@
       },
       "daemon_set": {
         "action": {
+          "create": "Create from YAML",
           "restart": "Restart"
         },
         "column": {
@@ -3273,6 +3285,9 @@
         }
       },
       "definition": {
+        "action": {
+          "create": "Create from YAML"
+        },
         "column": {
           "group": "API group",
           "scope": "Scope",
@@ -3289,6 +3304,7 @@
       },
       "deployment": {
         "action": {
+          "create": "Create from YAML",
           "restart": "Restart",
           "scale": "Set the number of pods"
         },
@@ -3320,6 +3336,7 @@
       },
       "device_class": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "empty": "Nothing to show",
@@ -3329,6 +3346,7 @@
       },
       "disruption_budget": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3478,6 +3496,7 @@
       },
       "gateway": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3503,6 +3522,7 @@
           "unknown": "Unknown"
         },
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3516,6 +3536,7 @@
       },
       "grpc_route": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3550,6 +3571,7 @@
       },
       "http_route": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3590,6 +3612,7 @@
       },
       "ingress": {
         "action": {
+          "create": "Create from YAML",
           "delete": "Delete",
           "open": "Open"
         },
@@ -3607,6 +3630,7 @@
       },
       "ingress_class": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3618,6 +3642,9 @@
         }
       },
       "job": {
+        "action": {
+          "create": "Create from YAML"
+        },
         "column": {
           "changedAt": "Changed",
           "image": "Image",
@@ -3677,6 +3704,7 @@
       },
       "limit_range": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3689,6 +3717,7 @@
       },
       "listener_set": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3734,6 +3763,7 @@
       },
       "namespace": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3767,6 +3797,7 @@
       },
       "network_policy": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -3852,8 +3883,148 @@
           "unread": "The object has not been read",
           "waiting": "You chose this right for Keel, but the cluster has not granted it yet. Apply the file on the rights page of the cluster"
         },
+        "agreed": "I trust this YAML and want to create it as it is",
         "anywhere": "All but system",
         "closed": "Not read: {names}. These namespaces are gone from the cluster, or the account has no rights there",
+        "cluster": "Cluster",
+        "create": {
+          "error": {
+            "absent": "This cluster does not know such a kind. The program that adds it may not be installed",
+            "body": "{path} is not written the way the cluster keeps it",
+            "changed": "The access to the cluster changed in the meantime. This object was not sent",
+            "definition": "This kind is defined in the same text. Create the definition first, then the object",
+            "empty": "The text holds no objects",
+            "exists": "{object} already exists. It is left as it is. Give the new object another name, or change the one that is there",
+            "home": "Choose a namespace above or name one in the text",
+            "late": "The time for one creation ran out. This object was not sent and can be created again",
+            "list": "A list is not created as one object. Put its objects one after another with a line of --- between them",
+            "lost": "The object was sent, but the answer of the cluster was lost. Look whether it is there before you try again",
+            "many": "The text holds more than {limit} objects. Create them in parts",
+            "name": "The object needs a name in metadata.name: small latin letters, digits, hyphens and dots",
+            "namespace": "This is not a name of a namespace: up to 63 small latin letters, digits and hyphens",
+            "no_kind": "The object does not name its kind and apiVersion",
+            "no_namespace": "The cluster has no such namespace. Create it first or add it to the text",
+            "silent": "The cluster could not be asked, nothing is created: {reason}",
+            "stopped": "An object before it was not created",
+            "stopped_lost": "It is not known whether an object before it was created",
+            "twice": "The text already holds an object with this kind and name",
+            "unagreed": "The text gives dangerous rights or is managed by another program. Read the warnings and confirm to go on",
+            "unchecked": "The cluster did not check this object: {reason}",
+            "unsent": "This object was not sent: {reason}",
+            "version": "The cluster has no such kind in this version",
+            "whole": "Objects of this kind belong to the whole cluster. Remove the namespace"
+          },
+          "help": {
+            "agreed": "Needed when the text gives power over the nodes, the rights or the new objects of the cluster, hands its requests to another service, or when Flux or Argo CD manages the object",
+            "namespace": "For objects that do not name a namespace themselves",
+            "text": "Put a line with --- between them. Up to 50 objects and 512 KiB at a time"
+          },
+          "left_out": "The cluster writes these fields itself, so they are not sent: {paths}",
+          "managed": "The text carries the mark of {manager}. It may undo or delete this object",
+          "order": "They are created in this order. If one fails, the rest are not created",
+          "outcome": {
+            "agree": "Needs your consent",
+            "closed": "Not allowed",
+            "created": "Created",
+            "exists": "Already exists",
+            "later": "Checked when it is created",
+            "lost": "Unknown",
+            "ready": "Ready",
+            "refused": "Refused",
+            "unchecked": "Not checked",
+            "unsent": "Not sent"
+          },
+          "risk": {
+            "admission": "The object takes part in accepting what is written to the cluster. It can see new objects, Secrets among them, and change or refuse any of them",
+            "all_capabilities": "The container {container} gets all the capabilities of the kernel. With them it can take over the node",
+            "all_capabilities_unnamed": "The object asks for all the capabilities of the kernel. A container with them can take over the node",
+            "host_ipc": "The pods share the memory of the processes of the node (hostIPC)",
+            "host_network": "The pods work in the network of the node (hostNetwork). They see its traffic and its local services",
+            "host_path": "The object opens a folder of the node (hostPath or local). Through it a container can read and change files of the node",
+            "host_pid": "The pods see all the processes of the node (hostPID)",
+            "host_process": "The container {container} runs as a process of the Windows node itself (hostProcess). It gets full control of the node",
+            "host_process_unnamed": "The containers run as processes of the Windows node itself (hostProcess). They get full control of the node",
+            "privileged": "The container {container} runs as privileged. It gets full control of every node it runs on, with all that is stored there",
+            "privileged_unnamed": "The object asks for privileged. A container with it gets full control of every node it runs on, with all that is stored there",
+            "relay": "The object hands requests of the cluster to another service. That service can see the objects of these kinds and change them",
+            "rights": "The object gives rights in the cluster. Look at who gets them and what they allow",
+            "sys_admin": "The container {container} gets SYS_ADMIN. With it a container can take over the node",
+            "sys_admin_unnamed": "The object asks for SYS_ADMIN. A container with it can take over the node"
+          },
+          "several": "Several objects",
+          "submit": "Create",
+          "title": "Create from YAML",
+          "unknown_field": "The cluster does not know this field",
+          "view": {
+            "allCreated": "All {count} objects are created.",
+            "blocked": "{count} of {total} objects cannot be created.",
+            "blockedOne": "The object cannot be created.",
+            "check": "Check",
+            "checkAgain": "Check again",
+            "checkedAt": "Checked at {time}",
+            "chooseCluster": "Choose a cluster",
+            "clear": "Clear",
+            "close": "Close",
+            "cluster": "Cluster",
+            "clustersUnread": "The clusters could not be read: {reason}",
+            "column": {
+              "details": "Details",
+              "namespace": "Namespace",
+              "object": "Object",
+              "result": "Result"
+            },
+            "consent": "I trust this YAML and want to create it as it is",
+            "create": "Create {count} objects",
+            "createOne": "Create 1 object",
+            "discard": "Discard",
+            "discardText": "The text you edited is not created and will be lost.",
+            "discardTitle": "Discard the text?",
+            "editRest": "Edit the rest",
+            "editor": "Objects to create",
+            "exists": "{object} already exists in {namespace}.",
+            "existsText": "It is left as it is, and nothing has been created. Give the new object another name, or change the one that is there.",
+            "existsTextSent": "It is left as it is. Give the new object another name, or change the one that is there.",
+            "existsWhole": "{object} already exists.",
+            "leave": "Close",
+            "leaveText": "The objects are already sent to the cluster. The answer will be shown only on this page.",
+            "leaveTitle": "Close the page?",
+            "line": "Line {line}",
+            "lost": "It is not known whether anything was created.",
+            "lostText": "Check again: what was created is shown as Already exists.",
+            "namespace": "Namespace",
+            "namespacesUnread": "The namespaces could not be read: {reason}",
+            "nothingYet": "Nothing has been created yet.",
+            "objects": "Objects",
+            "oneCreated": "The object is created.",
+            "open": "Open",
+            "openIt": "Open it",
+            "openItRest": "to see it or to change its YAML",
+            "openNamed": "Open {name}",
+            "partly": "{created} of {total} objects are created.",
+            "passed": "All {count} objects can be created.",
+            "passedConsent": "Some objects need your consent.",
+            "passedOne": "The object can be created.",
+            "place": "{namespace}, line {line}",
+            "severalText": "Put a line with --- between them. Up to {objects} objects and {kib} KiB at a time.",
+            "stays": "What is created stays in the cluster.",
+            "stop": {
+              "exists": "{object} already exists, so the rest were not sent.",
+              "last": "{object} was not created.",
+              "lost": "It is not known whether {object} was created, so the rest were not sent.",
+              "lostLast": "It is not known whether {object} was created.",
+              "other": "{object} was not created, so the rest were not sent.",
+              "refused": "{object} was refused, so the rest were not sent.",
+              "refusedLast": "{object} was refused.",
+              "unsent": "{object} was not sent, and neither were the objects after it."
+            },
+            "takeOut": "Take out of the text what already exists.",
+            "toast": "{object} is created",
+            "unnamed": "Object",
+            "yaml": "YAML"
+          },
+          "warns": "The cluster warns: {text}",
+          "wrong_type": "This field takes a value of the type {type}"
+        },
         "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
         "cut_wide": "The cluster holds more objects than Keel reads at once: {limit} of them in the chosen namespaces were read. Choose 20 namespaces or fewer to see the rest",
         "delete": {
@@ -3901,6 +4072,7 @@
           "type": "Type"
         },
         "missed": "Not shown: {kind}. {text}",
+        "namespace": "Namespace",
         "page": {
           "absent": {
             "text": "The cluster has no object with this address. It may have been deleted meanwhile",
@@ -3920,6 +4092,26 @@
           "closed": {
             "text": "The cluster calls this kind Secret or gives it a name Keel does not accept, so the object was not read",
             "title": "Such objects are not shown"
+          },
+          "create_full": {
+            "text": "With the present level Keel creates only what applications are made of. For other objects give it full access in the settings of the cluster",
+            "title": "This needs full access"
+          },
+          "create_own": {
+            "text": "The account of Keel lives in it, so nothing is created there",
+            "title": "This is the namespace of Keel itself"
+          },
+          "create_secret": {
+            "text": "Remove the Secret from the text. The rest can be created",
+            "title": "Secrets are not created here yet"
+          },
+          "create_unknown": {
+            "text": "Keel has no page for objects of this kind, so it does not create them either",
+            "title": "Keel does not create such objects"
+          },
+          "create_view_only": {
+            "text": "Keel is connected without the right to change anything. The level of access is chosen in the settings of the cluster",
+            "title": "Keel only looks at this cluster"
           },
           "foreign": {
             "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
@@ -3969,6 +4161,7 @@
           "nothing_more": "Nothing in {names} and {more} more"
         },
         "system": "In system namespaces (kube-*), not shown: {count}. Choose a namespace to see them",
+        "text": "Objects in YAML",
         "view": {
           "about": "Details",
           "age": {
@@ -4266,6 +4459,7 @@
       },
       "priority_class": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4279,6 +4473,7 @@
       },
       "quota": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4293,6 +4488,7 @@
       },
       "reference_grant": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4319,6 +4515,7 @@
       },
       "replication_controller": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4333,6 +4530,7 @@
       },
       "resource_claim": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4346,6 +4544,7 @@
       },
       "resource_claim_template": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4372,6 +4571,7 @@
       },
       "role": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4384,6 +4584,7 @@
       },
       "role_binding": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4397,6 +4598,7 @@
       },
       "runtime_class": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4501,6 +4703,7 @@
       },
       "service": {
         "action": {
+          "create": "Create from YAML",
           "delete": "Delete",
           "open": "Open"
         },
@@ -4533,6 +4736,7 @@
       },
       "service_account": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4545,6 +4749,7 @@
       },
       "stateful_set": {
         "action": {
+          "create": "Create from YAML",
           "restart": "Restart",
           "scale": "Set the number of pods"
         },
@@ -4576,6 +4781,7 @@
       },
       "storage_class": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4591,6 +4797,7 @@
       },
       "tcp_route": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4603,6 +4810,7 @@
       },
       "tls_route": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4632,6 +4840,7 @@
       },
       "udp_route": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4656,6 +4865,7 @@
       },
       "vertical_autoscaler": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4672,6 +4882,7 @@
       },
       "volume": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4689,6 +4900,7 @@
       },
       "volume_claim": {
         "action": {
+          "create": "Create from YAML",
           "open": "Open"
         },
         "column": {
@@ -4706,6 +4918,7 @@
       },
       "workload": {
         "action": {
+          "create": "Create from YAML",
           "restart": "Restart",
           "scale": "Set the number of pods"
         },

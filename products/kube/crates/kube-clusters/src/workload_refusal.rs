@@ -1,5 +1,5 @@
 use keel::prelude::*;
-use keel_kube_client::{Error, Field, Object, Outcome};
+use keel_kube_client::{Error, Field, Outcome};
 
 use crate::access::is_withheld;
 use crate::workload_actions::{REASON, STATUS};
@@ -9,8 +9,8 @@ use crate::workload_yaml::{ERROR_CHANGED, TEXT};
 pub(crate) const REASONS: &str = "reasons";
 pub(crate) const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
 const ERROR_RIGHT: &str = "kube.workload.error.yaml_right";
-const ERROR_UNKNOWN: &str = "kube.workload.error.yaml_unknown";
-const ERROR_TYPE: &str = "kube.workload.error.yaml_type";
+pub(crate) const ERROR_UNKNOWN: &str = "kube.workload.error.yaml_unknown";
+pub(crate) const ERROR_TYPE: &str = "kube.workload.error.yaml_type";
 const REASONS_CAP: usize = 10;
 const REASON_CAP: usize = 200;
 const CUT_AT: usize = 500;
@@ -37,7 +37,7 @@ const UNITS: [&str; 15] = [
     "n", "u", "m", "k", "M", "G", "T", "P", "E", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei",
 ];
 
-pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
+pub(crate) fn refused(error: &Error, sent: &Value) -> Option<KeelError> {
     if error.outcome() != Outcome::Refused {
         return None;
     }
@@ -54,8 +54,8 @@ pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
                 .param("resource", resource.as_str())
                 .param("namespace", namespace.as_deref().unwrap_or_default()),
         ),
-        Error::Forbidden { text, .. } => Some(denied(text, sent.value())),
-        Error::Invalid { fields, text, .. } => Some(invalid(fields, text, sent.value())),
+        Error::Forbidden { text, .. } => Some(denied(text, sent)),
+        Error::Invalid { fields, text, .. } => Some(invalid(fields, text, sent)),
         _ => None,
     }?;
     Some(match refusal.key() {
@@ -70,7 +70,7 @@ fn invalid(fields: &[Field], text: &str, sent: &Value) -> KeelError {
             .iter()
             .take(REASONS_CAP)
             .map(|field| {
-                let text = without_value(&hushed(&field.text, sent));
+                let text = without_value(&hushed(&field.text, sent, CUT_AT));
                 (label(&field.path), short(&text))
             })
             .collect();
@@ -91,8 +91,8 @@ fn invalid(fields: &[Field], text: &str, sent: &Value) -> KeelError {
     denied(text, sent)
 }
 
-fn denied(text: &str, sent: &Value) -> KeelError {
-    let text = hushed(text, sent);
+pub(crate) fn denied(text: &str, sent: &Value) -> KeelError {
+    let text = hushed(text, sent, CUT_AT);
     let text = match text.split_once(" denied the request") {
         Some((rule, reason)) => format!("{rule} denied the request{}", unquoted(reason)),
         None => unquoted(&text),
@@ -198,13 +198,19 @@ fn unquoted(text: &str) -> String {
     shown
 }
 
-fn hushed(text: &str, sent: &Value) -> String {
+pub(crate) fn hushed(text: &str, sent: &Value, cut_at: usize) -> String {
     let mut values = Vec::new();
     collect(sent, false, &mut values);
+    let escaped: Vec<String> = values
+        .iter()
+        .filter(|value| value.contains(['"', '\\']))
+        .map(|value| value.replace('\\', "\\\\").replace('"', "\\\""))
+        .collect();
+    values.extend(escaped.iter().map(String::as_str));
     values.sort_by_key(|value| std::cmp::Reverse(value.len()));
     values.dedup();
     let mut text = text.to_owned();
-    if text.chars().count() >= CUT_AT {
+    if text.chars().count() >= cut_at {
         let start = values
             .iter()
             .filter_map(|value| begun(&text, value))
@@ -305,11 +311,16 @@ mod tests {
             "env": [{ "name": "PASSWORD", "value": "one two\nthree" }, { "name": "B", "value": "one two" }],
         } });
         assert_eq!(
-            hushed("checkout PASSWORD one two three", &sent),
+            hushed("checkout PASSWORD one two three", &sent, CUT_AT),
             "checkout PASSWORD \u{2026} \u{2026}"
         );
         let cut = format!("{}one tw", "x".repeat(CUT_AT));
-        assert_eq!(hushed(&cut, &sent), "x".repeat(CUT_AT));
+        assert_eq!(hushed(&cut, &sent, CUT_AT), "x".repeat(CUT_AT));
+        let quoted = json!({ "spec": { "value": "a\"b\\c" } });
+        assert_eq!(
+            hushed(r#"set "a\"b\\c""#, &quoted, CUT_AT),
+            "set \"\u{2026}\""
+        );
         let error = denied(
             r#"admission webhook "rules.example.com" denied the request: the value "a\"b" is bad"#,
             &sent,
