@@ -395,7 +395,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     }
     @media (min-width: 641px) {
       keel-kube-pod-terminal {
-        --keel-terminal-height: clamp(260px, calc(100dvh - 500px), 430px);
+        --keel-terminal-height: clamp(260px, calc(100dvh - 560px), 430px);
       }
     }
     .closed {

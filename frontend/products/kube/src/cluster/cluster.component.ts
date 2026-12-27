@@ -45,7 +45,7 @@ import { CREATE, CREATE_KEYS } from '../object-create/create';
 import { CLUSTER_RIGHTS } from '../rights/rights';
 import { EVENT_MASKS, callErrorOf } from '../shared/call';
 import { KubeCardComponent } from '../shared/card.component';
-import { KubeEventTableComponent, type EventRow } from '../shared/event-table.component';
+import { KubeEventTableComponent, eventKind, type EventRow } from '../shared/event-table.component';
 import { Reader } from '../shared/reader';
 import { elsewhereText, overviewParams, shownText } from '../shared/showing';
 import { moment } from '../shared/time';
@@ -492,6 +492,7 @@ export class KubeClusterComponent {
   });
   protected readonly events = computed<EventRow[]>(() =>
     (this.page()?.events ?? []).map((event) => ({
+      ...eventKind(event.warning, this.translate),
       when: moment(event.at, this.dates),
       what: eventLine(event, this.translate),
     })),
