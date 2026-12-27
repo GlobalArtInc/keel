@@ -42,7 +42,8 @@ text mode, or over the first serial port at 115200.
 
 1. The network, only when DHCP fails or there are several network cards.
 2. The name of the server.
-3. The password of root, twice.
+3. The password of root, twice. Do not leave it empty: Debian would then ask for a user with `sudo`
+   instead, and the console of Keel speaks to root.
 4. The products: `panel`, `dns`, `containers`, `kube`. At least one.
 5. The version: the newest release, the newest test release, or a number typed by hand.
 6. The SSH key of root, or an `https://` address that returns it. It may stay empty.

@@ -417,7 +417,7 @@ def install(options, out):
 SCREENS = [
     ("hostname", ["ret"]),
     ("root-password", ["@password"]),
-    ("products", ["shift-tab", "ret"]),
+    ("products", ["shift-tab", "shift-tab", "ret"]),
     ("version", ["ret"]),
     ("ssh-key", ["ret"]),
     ("ssh-password", ["ret"]),

@@ -48,6 +48,11 @@ for name in ("keel-answers", "keel-setup"):
     for missing in sorted(used - set(templates)):
         problems.append(f"{name}: {missing} is used and has no template")
 
+installer = pathlib.Path("deploy/install.sh").read_text()
+for needed in ("download() {", "verify_signed() {", "check_head_fresh() {", "json_string() {", "DEFAULT_CHANNEL_URL=https://", "RELEASE_KEY='ed25519 ", "ARCHIVE_TARGET="):
+    if f"\n{needed}" not in installer:
+        problems.append(f"deploy/install.sh has no {needed}, which the first start of the installed server uses")
+
 FORBIDDEN = ("partman/confirm", "partman-auto/disk", "partman-auto/method", "passwd/root-password", "partman-partitioning/confirm")
 for path in (root / "preseed.cfg", *(root / "boot").iterdir()):
     for word in FORBIDDEN:
