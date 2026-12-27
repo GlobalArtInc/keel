@@ -1,13 +1,20 @@
-import { inject, provideAppInitializer, type EnvironmentProviders } from '@angular/core';
-import { KeelClient } from '@globalart/keel/client';
+import {
+  inject,
+  makeEnvironmentProviders,
+  provideAppInitializer,
+  type EnvironmentProviders,
+} from '@angular/core';
+import { KEEL_WEB_SOCKET, KeelClient } from '@globalart/keel/client';
 import { KEEL_VIEW_CONTEXT, KeelScreenComponent } from '@globalart/keel/renderer';
 import { mergeMessages, okEnvelope, pageEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, concat, from, map } from 'rxjs';
+import kernel from '../../../../../crates/kernel/i18n/en.json';
 import en from '../../../../../products/containers/crates/containers-core/i18n/en.json';
 import publish from '../../../../../products/containers/crates/containers-publish/i18n/en.json';
 import {
   CONTAINER_GET,
+  CONTAINER_TERMINAL,
   FILE_LIST,
   PUBLICATION_LIST,
   type ContainerPage,
@@ -30,6 +37,8 @@ import {
   SECRET_FILE_ROW,
   SHOP,
   SILENT,
+  TERMINAL_OFFERED,
+  TERMINAL_REFUSED,
   UNPUBLISHED_ROW,
   VIOLATOR,
   WAITING_ROW,
@@ -189,3 +198,96 @@ export const EditSecretFile: Story = editing(
   '',
   en.containers.container.file.hint.kept,
 );
+
+const TERMINAL_WORDS = mergeMessages(kernel, {
+  containers: { terminal: { off: { stopped: 'The container is stopped' } } },
+});
+
+const TICKET = {
+  ticket: 'ab'.repeat(32),
+  path: '/api/v1/pipe',
+  expiresAt: '2026-12-25T10:00:30.000Z',
+};
+
+const SHELL_OUTPUT = [
+  'node@shop-api:/app$ ls',
+  'dist  node_modules  package.json  uploads',
+  'node@shop-api:/app$ ',
+].join('\r\n');
+
+type SessionEnd = 'none' | 'draining';
+
+class StorySocket extends EventTarget {
+  binaryType = 'blob';
+
+  constructor(private readonly end: SessionEnd) {
+    super();
+    setTimeout(() => this.play(), 50);
+  }
+
+  send(): void {
+    return;
+  }
+
+  close(): void {
+    return;
+  }
+
+  private play(): void {
+    this.dispatchEvent(new Event('open'));
+    const data = new TextEncoder().encode(SHELL_OUTPUT).buffer;
+    this.dispatchEvent(new MessageEvent('message', { data }));
+    if (this.end === 'draining') {
+      this.dispatchEvent(new CloseEvent('close', { code: 1012, reason: 'draining' }));
+    }
+  }
+}
+
+function dialling(end: SessionEnd): EnvironmentProviders {
+  const dial = (): WebSocket => new StorySocket(end) as unknown as WebSocket;
+  return makeEnvironmentProviders([{ provide: KEEL_WEB_SOCKET, useValue: dial }]);
+}
+
+async function onTerminalTab(canvasElement: HTMLElement): Promise<void> {
+  await found(canvasElement, '[role="tab"]');
+  canvasElement.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2]?.click();
+}
+
+function terminal(page: ContainerPage, end: SessionEnd | null = null): Story {
+  return {
+    decorators: [
+      applicationConfig({
+        providers: [
+          {
+            provide: KEEL_VIEW_CONTEXT,
+            useValue: { params: { id: page.id }, principal: { login: 'alice' } },
+          },
+          dialling(end ?? 'none'),
+        ],
+      }),
+      withKeel({
+        messages: mergeMessages(TERMINAL_WORDS, en),
+        calls: {
+          [CONTAINER_GET]: okEnvelope(page),
+          [CONTAINER_TERMINAL]: okEnvelope(TICKET),
+          [PUBLICATION_LIST]: pageEnvelope([]),
+          [FILE_LIST]: pageEnvelope([]),
+        },
+      }),
+    ],
+    play: async ({ canvasElement }) => {
+      await onTerminalTab(canvasElement);
+      if (end !== null) {
+        (await found(canvasElement, 'button.open-terminal')).click();
+      }
+    },
+  };
+}
+
+export const Terminal: Story = terminal(TERMINAL_OFFERED);
+
+export const TerminalOpen: Story = terminal(TERMINAL_OFFERED, 'none');
+
+export const TerminalEnded: Story = terminal(TERMINAL_OFFERED, 'draining');
+
+export const TerminalNotAllowed: Story = terminal(TERMINAL_REFUSED);

@@ -2,9 +2,21 @@ import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Router, provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents, KeelRestart } from '@globalart/keel/client';
+import {
+  KEEL_READY_PROBE,
+  KEEL_WEB_SOCKET,
+  KeelClient,
+  KeelEvents,
+  KeelRestart,
+} from '@globalart/keel/client';
 import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation, KeelTasks } from '@globalart/keel/renderer';
+import {
+  KEEL_VIEW_CONTEXT,
+  KEEL_WORKSPACE,
+  KeelNavigation,
+  KeelTasks,
+} from '@globalart/keel/renderer';
+import { KEEL_TERMINAL_ENGINE } from '@globalart/keel/terminal';
 import {
   KeelMockClient,
   errorEnvelope,
@@ -18,6 +30,7 @@ import { ContainersAddressComponent } from './address.component';
 import {
   CONTAINER_GET,
   CONTAINER_LOGS,
+  CONTAINER_TERMINAL,
   FILE_LIST,
   PORT_LIST,
   PUBLICATION_LIST,
@@ -46,6 +59,8 @@ import {
   SECRET_FILE_ROW,
   SHOP,
   SILENT,
+  TERMINAL_OFFERED,
+  TERMINAL_REFUSED,
   UNPUBLISHED_ROW,
   VIOLATOR,
   WAITING_ROW,
@@ -64,6 +79,29 @@ const FILE_ADD = 'containers.container.file.add';
 const FILE_EDIT = 'containers.container.file.edit';
 const FILE_REMOVE = 'containers.container.file.remove';
 const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop-api', server: 'app-1' };
+const TERMINAL_TAB = 2;
+const TICKET = {
+  ticket: 'ab'.repeat(32),
+  path: '/api/v1/pipe',
+  expiresAt: '2026-12-25T10:00:30.000Z',
+};
+
+class FakeSocket extends EventTarget {
+  binaryType = 'blob';
+  readonly closedWith: (number | undefined)[] = [];
+
+  send(): void {
+    return;
+  }
+
+  close(code?: number): void {
+    this.closedWith.push(code);
+  }
+
+  accept(): void {
+    this.dispatchEvent(new Event('open'));
+  }
+}
 
 function ok(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-containers' } };
@@ -128,6 +166,7 @@ async function render(
   });
   const events = new Subject<KeelEvent>();
   const screen = jest.fn(() => Promise.resolve(true));
+  const leave = jest.fn();
   const follow = jest.fn(() => Promise.resolve(ok({})));
   TestBed.configureTestingModule({
     providers: [
@@ -137,7 +176,7 @@ async function render(
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
       { provide: KeelTasks, useValue: { follow } },
-      { provide: KeelNavigation, useValue: { leave: jest.fn(), screen } },
+      { provide: KeelNavigation, useValue: { leave, screen } },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } },
     ],
   });
@@ -154,7 +193,7 @@ async function render(
     [...element.querySelectorAll('.buttons button')].map((button) =>
       button.getAttribute('data-action'),
     );
-  return { client, confirm, events, follow, screen, fixture, element, find, offered };
+  return { client, confirm, events, follow, leave, screen, fixture, element, find, offered };
 }
 
 function renderShop(list: CannedAnswer, later: ContainerPage[] = []) {
@@ -221,6 +260,47 @@ async function openLog(first: ContainerPage = HEALTHY, later: ContainerPage[] = 
     await settle(page.fixture);
   };
   return { ...page, rows, phase, drawn };
+}
+
+async function renderTerminal(page: ContainerPage = TERMINAL_OFFERED) {
+  const dialled: FakeSocket[] = [];
+  const confirmDiscard = jest.fn().mockResolvedValue(false);
+  TestBed.configureTestingModule({
+    providers: [
+      { provide: KEEL_TERMINAL_ENGINE, useValue: () => new Promise<never>(() => undefined) },
+      { provide: KEEL_READY_PROBE, useValue: () => Promise.resolve(true) },
+      {
+        provide: KEEL_WEB_SOCKET,
+        useValue: () => {
+          const socket = new FakeSocket();
+          dialled.push(socket);
+          return socket as unknown as WebSocket;
+        },
+      },
+      { provide: KEEL_WORKSPACE, useValue: { refreshes: new Subject<void>(), confirmDiscard } },
+    ],
+  });
+  const rendered = await render(page);
+  rendered.client.answer(CONTAINER_TERMINAL, ok(TICKET));
+  const { fixture, element, find } = rendered;
+  const tabs = () => element.querySelectorAll('[role="tab"]').length;
+  const openTab = async (index: number) => {
+    fixture.componentInstance.selectTab(index);
+    await settle(fixture);
+  };
+  const openSession = async () => {
+    await openTab(TERMINAL_TAB);
+    find<HTMLButtonElement>('button.open-terminal')?.click();
+    await settle(fixture);
+    dialled[0].accept();
+    await settle(fixture);
+  };
+  const reread = async (answer: Envelope) => {
+    rendered.client.answer(CONTAINER_GET, answer);
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+  };
+  return { ...rendered, dialled, confirmDiscard, tabs, openTab, openSession, reread };
 }
 
 describe('the page of a container', () => {
@@ -875,5 +955,73 @@ describe('the page of a container', () => {
     });
     expect(find('.secrets')?.textContent).toContain('DB_PASSWORD');
     expect(find('.secrets')?.textContent).not.toContain('signing.key');
+  });
+
+  it.each([
+    ['null', { ...HEALTHY, terminal: null }],
+    ['absent', HEALTHY],
+  ])('has no terminal tab when the terminal is %s', async (_, page) => {
+    const { tabs } = await renderTerminal(page);
+    expect(tabs()).toBe(2);
+  });
+
+  it('says why no terminal opens', async () => {
+    const { find, openTab } = await renderTerminal(TERMINAL_REFUSED);
+    await openTab(TERMINAL_TAB);
+
+    expect(find('.refused')?.textContent?.trim()).toBe('containers.terminal.off.stopped');
+    expect(find('button.open-terminal')).toBeNull();
+  });
+
+  it('opens a terminal only by the button and keeps it across the tabs', async () => {
+    const { client, dialled, fixture, find, openTab, openSession } = await renderTerminal();
+    await openTab(TERMINAL_TAB);
+    expect(client.callsOf(CONTAINER_TERMINAL)).toHaveLength(0);
+    expect(fixture.componentInstance.unsaved()).toBe(false);
+
+    await openSession();
+    expect(client.callsOf(CONTAINER_TERMINAL).map((call) => call.params)).toEqual([
+      { id: HEALTHY.id, shell: 'auto', columns: 80, rows: 24 },
+    ]);
+    const terminal = find('keel-terminal');
+    await openTab(0);
+    expect(fixture.componentInstance.unsaved()).toBe(true);
+    await openTab(TERMINAL_TAB);
+
+    expect(find('keel-terminal')).toBe(terminal);
+    expect(dialled[0].closedWith).toEqual([]);
+    fixture.destroy();
+    expect(dialled[0].closedWith).toEqual([1000]);
+  });
+
+  it('asks before the header leaves a page with an open terminal', async () => {
+    const { confirmDiscard, fixture, find, leave, openSession } = await renderTerminal();
+    await openSession();
+
+    find<HTMLButtonElement>('button.leading')?.click();
+    await settle(fixture);
+    expect(confirmDiscard).toHaveBeenCalledTimes(1);
+    expect(leave).not.toHaveBeenCalled();
+
+    confirmDiscard.mockResolvedValue(true);
+    find<HTMLButtonElement>('button.leading')?.click();
+    await settle(fixture);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the right is gone', ok({ ...TERMINAL_OFFERED, terminal: null })],
+    ['the container stopped', ok(TERMINAL_REFUSED)],
+    ['the container is gone', errorEnvelope({ code: 'not_found', key: 'keel.error.not_found' })],
+  ])('keeps an open terminal when %s', async (_, answer) => {
+    const { dialled, find, tabs, openSession, reread } = await renderTerminal();
+    await openSession();
+    const terminal = find('keel-terminal');
+
+    await reread(answer);
+
+    expect(tabs()).toBe(3);
+    expect(find('keel-terminal')).toBe(terminal);
+    expect(dialled[0].closedWith).toEqual([]);
   });
 });

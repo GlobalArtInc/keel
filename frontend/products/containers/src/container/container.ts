@@ -5,6 +5,7 @@ import type { CallError } from '@globalart/keel/meta';
 export const CONTAINER_GET = 'containers.container.get';
 export const CONTAINER_LIST = 'containers.container.list';
 export const CONTAINER_LOGS = 'containers.container.logs';
+export const CONTAINER_TERMINAL = 'containers.container.terminal';
 export const PUBLICATION_LIST = 'containers.publication.list';
 export const PUBLICATION_PAGE = 200;
 export const PORT_LIST = 'containers.container.port.list';
@@ -37,6 +38,14 @@ export const KEYS = {
   title: `${VIEW}.title`,
   tabOverview: `${VIEW}.tab.overview`,
   tabLogs: `${VIEW}.tab.logs`,
+  tabTerminal: `${VIEW}.tab.terminal`,
+  terminalShell: `${VIEW}.terminal.shell`,
+  terminalAuto: `${VIEW}.terminal.auto`,
+  terminalOpen: `${VIEW}.terminal.open`,
+  terminalIdle: `${VIEW}.terminal.idle`,
+  terminalAudit: `${VIEW}.terminal.audit`,
+  terminalOpenedBy: `${VIEW}.terminal.openedBy`,
+  terminalEnd: `${VIEW}.terminal.end`,
   logGone: `${VIEW}.log.gone`,
   stack: `${VIEW}.stack`,
   stale: `${VIEW}.stale`,
@@ -180,6 +189,11 @@ export interface VolumeView {
   size: number | null;
 }
 
+export interface TerminalOffer {
+  allowed: boolean;
+  reason: string | null;
+}
+
 export interface ContainerPage {
   id: string;
   engineId: string | null;
@@ -201,6 +215,7 @@ export interface ContainerPage {
   canRevert: boolean;
   canChangePorts: boolean;
   canChangeFiles: boolean;
+  terminal?: TerminalOffer | null;
   image: {
     name: string;
     tag: string | null;
