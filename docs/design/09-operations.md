@@ -74,9 +74,12 @@ every first-party product, with the one shell build embedded:
   release profile then went from fat LTO to thin LTO, both with `codegen-units = 1`, to shorten the
   release build: on a four-core runner it takes 395 s from nothing and 296 s with the dependencies
   ready against 796 s and 667 s, and the binary grows from 66.2 MB to 75.6 MB; thin LTO over 16
-  codegen units was slower, 468 s, and larger, 93.1 MB. `hack/size-cap` holds 80,000,000 bytes
-  since. `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
-  workflow after `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
+  codegen units was slower, 468 s, and larger, 93.1 MB. The cap went to 80,000,000 bytes with it.
+  The copies of sites in a storage brought rc.49 to 79,846,384 and the terminal of a container the
+  next build to 80,059,792, without a new dependency, so `hack/size-cap` holds 85,000,000 bytes for
+  the backups of the panel and of databases on other servers that follow. `hack/check-size.sh`
+  measures the stripped musl binary against it with `wc -c`, in the Build workflow after
+  `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
   its 40 MB limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes;
   the secondary DNS servers brought it from 41,774,352 to 43,187,472 bytes, code of `dns-zones` and
