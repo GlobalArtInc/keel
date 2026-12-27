@@ -1,0 +1,170 @@
+{
+  "keel": 1,
+  "name": "backup.schedule.get",
+  "module": "backup",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "BackupSchedule",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "schedule": {
+        "type": "string"
+      },
+      "every": {
+        "$ref": "#/$defs/CronEvery"
+      },
+      "at": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronHour"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "weekday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronWeekday"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "day": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "customerData": {
+        "type": "boolean"
+      },
+      "keepLocal": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "storageName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "storageHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keepRemote": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "nextAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "lastAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "enabled",
+      "schedule",
+      "every",
+      "customerData",
+      "keepLocal",
+      "keepRemote"
+    ],
+    "$defs": {
+      "CronEvery": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "sixHours",
+          "twelveHours",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "CronHour": {
+        "type": "string",
+        "enum": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ]
+      },
+      "CronWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      }
+    }
+  }
+}

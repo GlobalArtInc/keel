@@ -1,0 +1,409 @@
+{
+  "keel": 1,
+  "name": "backup.schedule.edit",
+  "module": "backup",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "BackupScheduleEdit",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "every": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronEvery"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "day"
+      },
+      "at": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronHour"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "03:00",
+        "x-ui": {
+          "help": "cron.pace.help.at"
+        }
+      },
+      "weekday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronWeekday"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "monday"
+      },
+      "day": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 1,
+        "maximum": 28,
+        "default": 1,
+        "x-ui": {
+          "unlimited": false
+        }
+      },
+      "schedule": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 100,
+        "default": null,
+        "x-ui": {
+          "help": "cron.pace.help.schedule"
+        }
+      },
+      "customerData": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "backup.schedule.caption.customerData",
+          "help": "backup.schedule.help.customerData"
+        }
+      },
+      "keepLocal": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 30
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "default": null,
+        "x-keel": {
+          "options": "backup.schedule.storages"
+        },
+        "x-ui": {
+          "help": "backup.schedule.help.storage",
+          "helpFrom": "storageHint",
+          "placeholder": "backup.schedule.placeholder.storage",
+          "clearable": true
+        }
+      },
+      "keepRemote": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 365,
+        "default": 0
+      }
+    },
+    "required": [
+      "enabled",
+      "keepLocal"
+    ],
+    "$defs": {
+      "CronEvery": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "sixHours",
+          "twelveHours",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "CronHour": {
+        "type": "string",
+        "enum": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ]
+      },
+      "CronWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "BackupSchedule",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "schedule": {
+        "type": "string"
+      },
+      "every": {
+        "$ref": "#/$defs/CronEvery"
+      },
+      "at": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronHour"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "weekday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CronWeekday"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "day": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "customerData": {
+        "type": "boolean"
+      },
+      "keepLocal": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "storageName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "storageHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keepRemote": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "nextAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "lastAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "enabled",
+      "schedule",
+      "every",
+      "customerData",
+      "keepLocal",
+      "keepRemote"
+    ],
+    "$defs": {
+      "CronEvery": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "sixHours",
+          "twelveHours",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "CronHour": {
+        "type": "string",
+        "enum": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ]
+      },
+      "CronWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "backup.schedule.edit.title",
+    "read": "backup.schedule.get",
+    "pages": [
+      {
+        "id": "when",
+        "fields": [
+          "enabled",
+          "every",
+          "at",
+          "weekday",
+          "day",
+          "schedule"
+        ]
+      },
+      {
+        "id": "what",
+        "fields": [
+          "customerData"
+        ]
+      },
+      {
+        "id": "keeping",
+        "fields": [
+          "keepLocal",
+          "storage",
+          "keepRemote"
+        ]
+      }
+    ],
+    "fields": {
+      "at": {
+        "show_if": {
+          "in": [
+            "every",
+            [
+              "day",
+              "week",
+              "month"
+            ]
+          ]
+        }
+      },
+      "day": {
+        "show_if": {
+          "eq": [
+            "every",
+            "month"
+          ]
+        }
+      },
+      "keepRemote": {
+        "show_if": {
+          "truthy": "storage"
+        }
+      },
+      "schedule": {
+        "show_if": {
+          "eq": [
+            "every",
+            "own"
+          ]
+        }
+      },
+      "weekday": {
+        "show_if": {
+          "eq": [
+            "every",
+            "week"
+          ]
+        }
+      }
+    }
+  }
+}
