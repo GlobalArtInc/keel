@@ -441,6 +441,19 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                   {{ t(connect.secretsWarning) }}
                 </phx-banner>
               }
+              <phx-form-row [label]="t(connect.terminal)" data-field="terminal">
+                <div class="cell">
+                  <div class="toggle">
+                    <phx-checkbox [formControl]="terminal" [label]="t(connect.terminalShow)" />
+                  </div>
+                  <p class="help">{{ t(connect.terminalHint) }}</p>
+                </div>
+              </phx-form-row>
+              @if (terminalValue()) {
+                <phx-banner class="warning terminal" status="warning">
+                  {{ t(connect.terminalWarning) }}
+                </phx-banner>
+              }
             </phx-form-section>
 
             <phx-form-section
@@ -614,6 +627,7 @@ export class KubeClusterEditComponent {
   readonly scope = new FormControl<Reach>('all', { nonNullable: true });
   readonly namespaces = new FormControl<string[]>([], { nonNullable: true });
   readonly secrets = new FormControl(false, { nonNullable: true });
+  readonly terminal = new FormControl(false, { nonNullable: true });
   readonly readMode = new FormControl<ReadMode>('all', { nonNullable: true });
   readonly readNames = new FormControl<string[]>([], { nonNullable: true });
   readonly manifest = textControl();
@@ -624,6 +638,7 @@ export class KubeClusterEditComponent {
   readonly scopeValue = watched(this.scope);
   readonly readModeValue = watched(this.readMode);
   readonly readNamesValue = watched(this.readNames);
+  readonly terminalValue = watched(this.terminal);
 
   private readonly heldName = watched(this.name);
   private readonly heldServer = watched(this.server);
@@ -695,6 +710,7 @@ export class KubeClusterEditComponent {
     scope: this.scopeValue(),
     namespaces: this.heldNamespaces(),
     secrets: this.heldSecrets(),
+    terminal: this.terminalValue(),
     reads: readsOf(this.readModeValue(), this.readNamesValue()),
   }));
 
@@ -711,9 +727,9 @@ export class KubeClusterEditComponent {
   readonly running = computed(() => this.checkState().phase === 'running');
   readonly checking = computed(() => this.checkState().phase !== 'idle');
   readonly lines = computed(() => {
-    const { access, scope, namespaces, secrets } = this.draft();
+    const { access, scope, namespaces, secrets, terminal } = this.draft();
     const names = scope === 'named' ? namespaces : [];
-    return checkLines({ access, namespaces: names, secrets }, this.checkState());
+    return checkLines({ access, namespaces: names, secrets, terminal }, this.checkState());
   });
   readonly checkable = computed(() => !this.saving() && !this.running() && complete(this.draft()));
   readonly savable = computed(
@@ -779,6 +795,7 @@ export class KubeClusterEditComponent {
       this.scope.valueChanges,
       this.namespaces.valueChanges,
       this.secrets.valueChanges,
+      this.terminal.valueChanges,
       this.readMode.valueChanges,
       this.readNames.valueChanges,
     )
@@ -862,8 +879,9 @@ export class KubeClusterEditComponent {
     }
     this.tokenAsked = true;
     this.heldTokenFailure.set(null);
-    const { access, namespaces, secrets } = stored;
-    ask<Manifest>(this.client, CLUSTER_MANIFEST, { access, namespaces, secrets }).then(
+    const { access, namespaces, secrets, terminal } = stored;
+    const grant = { access, namespaces, secrets, terminal };
+    ask<Manifest>(this.client, CLUSTER_MANIFEST, grant).then(
       (answer) => this.heldTokenCommand.set(answer.tokenCommand),
       (error: unknown) => this.heldTokenFailure.set(callErrorOf(error)),
     );
@@ -949,6 +967,7 @@ export class KubeClusterEditComponent {
     this.scope.setValue(cluster.scope);
     this.namespaces.setValue(cluster.namespaces);
     this.secrets.setValue(cluster.secrets);
+    this.terminal.setValue(cluster.terminal);
     const reads = storedReads(cluster);
     this.readNames.setValue(reads.namespaces);
     this.readMode.setValue(reads.mode);

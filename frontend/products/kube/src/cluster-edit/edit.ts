@@ -60,6 +60,7 @@ export interface Connection {
   scope: Reach;
   namespaces: string[];
   secrets: boolean;
+  terminal: boolean;
   reads?: Reads | null;
   state: string;
   version?: string | null;
@@ -85,6 +86,7 @@ export interface Draft {
   scope: Reach;
   namespaces: string[];
   secrets: boolean;
+  terminal: boolean;
   reads: Reads;
 }
 
@@ -133,6 +135,7 @@ export function draftParams(stored: Connection, draft: Draft): Record<string, un
     access: draft.access,
     scope: draft.scope,
     secrets: draft.secrets,
+    terminal: draft.terminal,
   };
   if (draft.choice !== 'file') {
     params['server'] = draft.server.trim();
@@ -183,6 +186,7 @@ export function changed(stored: Connection, name: string, draft: Draft): boolean
     draft.access !== stored.access ||
     draft.scope !== stored.scope ||
     draft.secrets !== stored.secrets ||
+    draft.terminal !== stored.terminal ||
     !sameReads(draft.reads, storedReads(stored)) ||
     (draft.scope === 'named' && !sameNames(draft.namespaces, stored.namespaces))
   );

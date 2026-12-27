@@ -9,12 +9,11 @@ use reqwest::{Method, Response};
 use tokio::time::timeout;
 
 use crate::address::{Name, Namespace, Path};
-use crate::client::{Call, Client, Wire};
+use crate::client::{ANY, Call, Client, Wire};
 use crate::error::Error;
 use crate::workloads::PODS;
 
 const LINE_CAP: usize = 16 << 10;
-const ANY: &str = "*/*";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogQuery {

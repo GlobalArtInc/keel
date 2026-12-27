@@ -295,7 +295,11 @@ fn failed(error: &Error) -> Failure {
         Error::Timeout { .. } => ("silent", ""),
         Error::Unauthorized { text } | Error::Forbidden { text, .. } => ("refused", text.as_str()),
         Error::Certificate(CertificateFault::ClientRefused) => ("refused", ""),
-        Error::Certificate(_) | Error::TooLarge | Error::Closed | Error::Unsent(_) => ("error", ""),
+        Error::Certificate(_)
+        | Error::TooLarge
+        | Error::NoWebSocket(_)
+        | Error::Closed
+        | Error::Unsent(_) => ("error", ""),
         Error::NotFound { text }
         | Error::Conflict { text }
         | Error::Invalid { text, .. }

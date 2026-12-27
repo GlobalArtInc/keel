@@ -34,6 +34,7 @@ use crate::object_place::{
 use crate::object_yaml::{self, EDIT, EDITED};
 use crate::pod_list::printed;
 use crate::pod_log::LOG;
+use crate::pod_terminal::OPEN;
 use crate::probe::{UPDATE, withholds};
 use crate::workload_log::LOGS;
 use crate::workload_page::{LIMIT, clean, label, opened, operable, within};
@@ -499,7 +500,8 @@ impl Actions {
             terminal: Offer::unless(
                 gate.terminal(address)
                     .err()
-                    .map(|refusal| terminal_reason(&refusal)),
+                    .map(|refusal| terminal_reason(&refusal))
+                    .or_else(|| viewer.stop_change(OPEN, OPEN)),
             ),
         }
     }

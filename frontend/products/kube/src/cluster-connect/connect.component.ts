@@ -211,6 +211,19 @@ function watched<T>(control: FormControl<T>): Signal<T> {
           @if (grant().access !== 'view') {
             <phx-banner class="warning" status="warning">{{ t(keys.secretsWarning) }}</phx-banner>
           }
+          <phx-form-row [label]="t(keys.terminal)" data-field="terminal">
+            <div class="cell">
+              <div class="toggle">
+                <phx-checkbox [formControl]="terminal" [label]="t(keys.terminalShow)" />
+              </div>
+              <p class="help">{{ t(keys.terminalHint) }}</p>
+            </div>
+          </phx-form-row>
+          @if (grant().terminal) {
+            <phx-banner class="warning terminal" status="warning">
+              {{ t(keys.terminalWarning) }}
+            </phx-banner>
+          }
         </phx-form-section>
 
         @if (way() === 'account') {
@@ -502,6 +515,7 @@ export class KubeClusterConnectComponent {
   readonly access = new FormControl<Rights>('view', { nonNullable: true });
   readonly namespaces = new FormControl<string[]>([], { nonNullable: true });
   readonly secrets = new FormControl(false, { nonNullable: true });
+  readonly terminal = new FormControl(false, { nonNullable: true });
   readonly answer = textControl();
   readonly kubeconfig = textControl();
   readonly context = textControl();
@@ -527,6 +541,7 @@ export class KubeClusterConnectComponent {
   private readonly heldAccess = watched(this.access);
   private readonly heldNamespaces = watched(this.namespaces);
   private readonly heldSecrets = watched(this.secrets);
+  private readonly heldTerminal = watched(this.terminal);
   private readonly heldAnswer = watched(this.answer);
   private readonly heldKubeconfig = watched(this.kubeconfig);
   private readonly heldContext = watched(this.context);
@@ -569,6 +584,7 @@ export class KubeClusterConnectComponent {
     access: this.heldAccess(),
     namespaces: this.heldNamespaces(),
     secrets: this.heldSecrets(),
+    terminal: this.heldTerminal(),
   }));
   readonly choices = computed(() => {
     const known = this.known();
@@ -686,7 +702,12 @@ export class KubeClusterConnectComponent {
     });
 
   constructor() {
-    merge(this.access.valueChanges, this.namespaces.valueChanges, this.secrets.valueChanges)
+    merge(
+      this.access.valueChanges,
+      this.namespaces.valueChanges,
+      this.secrets.valueChanges,
+      this.terminal.valueChanges,
+    )
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.dropCheck();
@@ -748,6 +769,7 @@ export class KubeClusterConnectComponent {
       this.access.value !== 'view' ||
       this.namespaces.value.length > 0 ||
       this.secrets.value ||
+      this.terminal.value ||
       this.readMode.value !== 'all';
     return !this.done && (typed || chosen);
   }
@@ -863,6 +885,7 @@ export class KubeClusterConnectComponent {
       access: this.access.value,
       namespaces: this.namespaces.value,
       secrets: this.secrets.value,
+      terminal: this.terminal.value,
     };
   }
 

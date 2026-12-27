@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 use reqwest::dns::{self, Addrs, Resolve, Resolving};
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap};
 use reqwest::redirect::Policy;
 use reqwest::tls::TlsInfo;
 use reqwest::{Method, Response};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use zeroize::Zeroizing;
 
 use crate::address::{Namespace, ObjectName, Path, Pinned, Resource, Scope, Server};
@@ -25,6 +25,7 @@ use crate::pages::{HEAVY_PAGE, MARK_CAP, METADATA, METADATA_KIND, PAGE, Placed, 
 use crate::tls::{self, Authority, Certificate, Names};
 
 pub(crate) const JSON: &str = "application/json";
+pub(crate) const ANY: &str = "*/*";
 pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
 pub(crate) const STRATEGIC_PATCH: &str = "application/strategic-merge-patch+json";
 pub const FIELD_MANAGER: &str = "keel";
@@ -41,6 +42,10 @@ pub(crate) struct Limits {
     pub silence: Duration,
     pub follow_silence: Duration,
     pub list: Duration,
+    pub open: Duration,
+    pub ping: Duration,
+    pub pong: Duration,
+    pub parting: Duration,
     pub body: usize,
     pub values: usize,
     pub list_bytes: usize,
@@ -57,6 +62,10 @@ impl Default for Limits {
             silence: Duration::from_secs(20),
             follow_silence: Duration::from_secs(300),
             list: Duration::from_secs(120),
+            open: Duration::from_secs(15),
+            ping: Duration::from_secs(30),
+            pong: Duration::from_secs(90),
+            parting: Duration::from_secs(5),
             body: 32 << 20,
             values: 1_000_000,
             list_bytes: 128 << 20,
@@ -273,6 +282,7 @@ pub(crate) struct Call {
     verb: &'static str,
     path: Path,
     accept: &'static str,
+    headers: HeaderMap,
     content: Option<(&'static str, Vec<u8>)>,
 }
 
@@ -283,12 +293,18 @@ impl Call {
             verb,
             path,
             accept: JSON,
+            headers: HeaderMap::new(),
             content: None,
         }
     }
 
     pub(crate) fn accept(mut self, accept: &'static str) -> Self {
         self.accept = accept;
+        self
+    }
+
+    pub(crate) fn headers(mut self, headers: HeaderMap) -> Self {
+        self.headers = headers;
         self
     }
 
@@ -372,29 +388,40 @@ impl Wire {
 
     pub(crate) async fn accepted(&self, call: Call, patience: Duration) -> Result<Response, Error> {
         let asked = call.path.asked(call.verb);
+        let response = self.sent(call, Instant::now() + patience).await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let body = self
+            .refusal(response, Instant::now() + self.limits.answer)
+            .await;
+        Err(refused(status, &body, asked, |text| self.say(text)))
+    }
+
+    pub(crate) async fn sent(&self, call: Call, until: Instant) -> Result<Response, Error> {
         let mut request = self
             .http
             .request(call.method, call.path.on(&self.server)?)
-            .header(ACCEPT, call.accept);
+            .header(ACCEPT, call.accept)
+            .headers(call.headers);
         if let Some(bearer) = &self.bearer {
             request = request.header(AUTHORIZATION, bearer.header());
         }
         if let Some((kind, body)) = call.content {
             request = request.header(CONTENT_TYPE, kind).body(body);
         }
-        let response = timeout(patience, request.send())
+        timeout_at(until, request.send())
             .await
             .map_err(|_| Error::Timeout { sent: true })?
-            .map_err(|error| self.failed(&error))?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        let body = timeout(self.limits.answer, self.body(response, ERROR_BODY_CAP))
+            .map_err(|error| self.failed(&error))
+    }
+
+    pub(crate) async fn refusal(&self, response: Response, until: Instant) -> Zeroizing<Vec<u8>> {
+        timeout_at(until, self.body(response, ERROR_BODY_CAP))
             .await
             .unwrap_or(Err(Error::Timeout { sent: true }))
-            .unwrap_or_default();
-        Err(refused(status, &body, asked, |text| self.say(text)))
+            .unwrap_or_default()
     }
 
     pub(crate) fn failed(&self, error: &reqwest::Error) -> Error {

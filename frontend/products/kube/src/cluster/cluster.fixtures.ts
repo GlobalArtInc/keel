@@ -72,7 +72,8 @@ const ACCOUNT: AccountView = {
   access: 'work',
   namespaces: ['shop', 'data'],
   secrets: false,
-  granted: { see: true, change: true, secrets: false },
+  terminal: false,
+  granted: { see: true, change: true, secrets: false, terminal: false },
 };
 
 export const FULL: ClusterPage = {
@@ -166,7 +167,7 @@ export const SILENT: ClusterPage = {
   ...FULL,
   state: 'silent',
   silent: 'kube.cluster.error.unreachable',
-  account: { ...ACCOUNT, granted: { see: null, change: null, secrets: null } },
+  account: { ...ACCOUNT, granted: { see: null, change: null, secrets: null, terminal: null } },
   nodes: null,
   pods: null,
   events: [],
@@ -180,12 +181,18 @@ export const DENIED: ClusterPage = {
     access: 'view',
     namespaces: ['shop'],
     secrets: false,
-    granted: { see: true, change: false, secrets: false },
+    terminal: false,
+    granted: { see: true, change: false, secrets: false, terminal: false },
   },
   nodes: null,
   pods: null,
   events: [],
   denied: ['nodes', 'events', 'pods', 'metrics'],
+};
+
+export const TERMINAL_WAITING: ClusterPage = {
+  ...FULL,
+  account: { ...ACCOUNT, terminal: true },
 };
 
 export const UNREAD: ClusterPage = {

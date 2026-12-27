@@ -727,7 +727,7 @@ jobs:
         with:
           postgres: ${{ job.services.postgres.id }}
 
-      - name: The client with view, work and full rights and the functions of Secrets against a cluster
+      - name: The client with view, work and full rights and the functions of Secrets and of the terminal against a cluster
         run: products/kube/crates/kube-client/tests/live.sh "${{ matrix.image }}"
 
       - name: No test database remains

@@ -640,6 +640,20 @@ async fn a_terminal_is_offered_only_for_a_pod_and_only_where_the_owner_allowed_i
         let expected = json!({ "allowed": reason.is_null(), "reason": reason });
         assert_eq!(offer, expected, "{is_on} {access} {namespaces} {rest}");
     }
+    attach(&harness, &fake, "view", "null").await;
+    let mut reader = harness.principal(Who::Admin).clone();
+    for (scope, reason) in [
+        (Scope::ReadOnly, "kube.object.action.read_only"),
+        (
+            Scope::Functions(vec![GET.to_owned()]),
+            "kube.object.action.right",
+        ),
+    ] {
+        reader.scope = scope;
+        let asked = json!({ "id": address(pod) });
+        let reply = harness.call_as_principal(&reader, GET, asked).await;
+        assert_eq!(data(&reply)["actions"]["terminal"]["reason"], json!(reason));
+    }
     harness.finish().await;
 }
 

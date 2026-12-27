@@ -37,6 +37,7 @@ mod object_yaml;
 mod pending_pods;
 mod pod_list;
 mod pod_log;
+mod pod_terminal;
 mod poll;
 mod probe;
 mod recheck;
@@ -50,6 +51,7 @@ mod snapshot;
 mod snapshots;
 mod standing;
 mod store;
+mod terminal_session;
 mod workload;
 mod workload_actions;
 mod workload_diff;
@@ -136,6 +138,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(workload_actions::apply_yaml(&lanes))
         .permission("kube.cluster.read", &[])
         .permission("kube.cluster.manage", &[])
+        .permission("kube.pod.terminal", &[])
         .permission("kube.workload.read", &[])
         .permission("kube.workload.operate", &[])
         .permission("kube.workload.edit", &[])
@@ -169,6 +172,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     workload_log::register(r);
     object_page::register(r);
     pod_log::register(r);
+    pod_terminal::register(r);
     object_yaml::register(r, &lanes);
     object_actions::register(r, &lanes);
     kinds::register(r, &reader);

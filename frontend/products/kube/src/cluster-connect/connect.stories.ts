@@ -69,3 +69,21 @@ export const ReadsAfterCheck: Story = {
     (await found(canvasElement, '[data-choice="only"] input')).click();
   },
 };
+
+export const TerminalChosen: Story = {
+  decorators: [
+    withKeel({
+      messages: en,
+      calls: {
+        [CLUSTER_MANIFEST]: okEnvelope({
+          manifest: '',
+          applyCommand: 'kubectl apply -f keel-access.yaml',
+          tokenCommand: 'kubectl -n keel-access get secret keel -o yaml',
+        }),
+      },
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    (await found(canvasElement, '[data-field="terminal"] input')).click();
+  },
+};

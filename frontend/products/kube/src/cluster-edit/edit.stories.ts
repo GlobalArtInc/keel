@@ -94,6 +94,10 @@ export const ReadsUnlisted: Story = reading(
   errorEnvelope({ code: 'forbidden', key: 'keel.error.forbidden' }),
 );
 
+export const WithTerminal: Story = story({
+  [CLUSTER_GET]: okEnvelope({ ...STORED, terminal: true }),
+});
+
 export const NewAuthorityAndToken: Story = story({}, async (root) => {
   await pick(root, 'authority', 'new');
   await write(root, '[data-field="certificate"] textarea', PEM);

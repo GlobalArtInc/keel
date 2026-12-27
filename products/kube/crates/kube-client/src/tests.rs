@@ -2,6 +2,7 @@ mod account;
 mod answers;
 mod calls;
 mod discovery;
+mod exec;
 mod flux;
 mod kubeconfig;
 mod listed;

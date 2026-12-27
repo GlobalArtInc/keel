@@ -27,6 +27,7 @@ import {
   PROBLEM_TEXTS,
   REFUSED_FILE,
   SILENT,
+  TERMINAL_WAITING,
   UNCHECKED,
   UNCOUNTED_NAMESPACES,
   UNREAD,
@@ -110,3 +111,5 @@ export const RightsLeftOver: Story = shown(LEFTOVER);
 export const KubeconfigWithoutRight: Story = shown(REFUSED_FILE);
 
 export const RightsUnchecked: Story = shown(UNCHECKED);
+
+export const TerminalNotGranted: Story = shown(TERMINAL_WAITING);
