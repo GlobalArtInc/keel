@@ -465,9 +465,12 @@ in the file of the stack, and a container somebody else made has none.
 - A return brings the files back as they were in the previous version, an old secret included. A key
   that was replaced because it had leaked is in use again after a return; the confirmation says that
   the files return.
-- The content of a secret file is not shown. An empty field in its form keeps it, and the panel asks the
-  agent for nothing. An empty field of an open file makes an empty file. A secret file does not become
-  an open one: remove it and add another.
+- The content of a secret file is not shown, and its form opens without asking the agent for it. An empty
+  field in the form keeps it. An empty field of an open file makes an empty file. A secret file does not
+  become an open one: remove it and add another.
+- When a change of a file is saved, the panel asks the agent for the container and for the content of the
+  file at the same time, to refuse a change that changes nothing. The agent refuses the content of a secret
+  file. Without the content there is no comparison and the change goes on.
 - The key of a file has the version of the container it was read from. A form that was open while the
   container was made again is refused with `containers.container.error.ports_changed` and does not write
   over the change of somebody else.
@@ -1386,7 +1389,8 @@ a file the container does not have, is answered with `ports_changed`.
 `.get` answers `id`, `name`, `target`, `secret`, `content` (empty for a secret file) and `contentHelp`,
 the words below the field. A change is refused with `containers.container.file.error.in_stack` for a
 service of a stack, `.name` and `.repeated` on `name`, `.many` on `name` for the 65th file, `.large` on
-`content` above 256 KiB, `.same` on `content` when an edit changes nothing, and
+`content` above 256 KiB, `.not_text` on `content` when so many of its characters are control characters
+that it is above 768 KiB in JSON, `.same` on `content` when an edit changes nothing, and
 `containers.refusal.target_twice` on `target` when a volume, a folder or another file has the path.
 `containers.container.get` answers `canChangeFiles` under the conditions of `canChangePorts`.
 `containers.container.create` takes `files`, a list of `name`, `target`, `secret` and `content`.

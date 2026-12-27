@@ -24,7 +24,7 @@ use crate::actions::{
 use crate::api::Publications;
 use crate::busy::{Busy, IN_PROGRESS, of_network, of_new, of_volume};
 use crate::entity::{container, network, operation as orders, volume};
-use crate::files::{ERROR_NAME as ERROR_FILE_NAME, is_small, sealable, too_large};
+use crate::files::{ERROR_NAME as ERROR_FILE_NAME, ERROR_TOTAL, is_small, sealable, too_large};
 use crate::network::OPTIONS as NETWORKS;
 use crate::operation::{self, Accepted, Order, State};
 use crate::ops;
@@ -228,7 +228,8 @@ pub(crate) fn create() -> FunctionDef {
                 variables: values(call.params())?,
                 files: attached(&call.params().files, &mut spec)?,
             };
-            let values = sealable(&values, FILES)?;
+            let too_long = KeelError::validation(ERROR_TOTAL).field(FILES);
+            let values = sealable(&values, too_long)?;
             let server = local(&call).await?;
             let tx = call.tx()?;
             if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {

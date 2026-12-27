@@ -209,31 +209,38 @@ async fn addresses_of<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<I
     Ok(found.addresses)
 }
 
+pub(crate) async fn heard<P, R: DeserializeOwned>(
+    call: &Call<P>,
+    row: &container::Model,
+    op: &str,
+    args: Value,
+) -> Result<Result<R>> {
+    if !server_of(call, row).await?.local {
+        return Err(KeelError::unavailable(NO_ANSWER));
+    }
+    let executor = call.require::<dyn HostExecutor>()?;
+    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
+    timeout(PATIENCE, read::ask(&host, op, args))
+        .await
+        .map_err(|_| KeelError::unavailable(NO_ANSWER))
+}
+
 pub(crate) async fn told<P, R: DeserializeOwned>(
     call: &Call<P>,
     row: &container::Model,
     op: &str,
     args: Value,
 ) -> Result<R> {
-    if !server_of(call, row).await?.local {
-        return Err(KeelError::unavailable(NO_ANSWER));
-    }
-    let executor = call.require::<dyn HostExecutor>()?;
-    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    match timeout(PATIENCE, read::ask::<R>(&host, op, args)).await {
-        Ok(Ok(answer)) => Ok(answer),
-        Ok(Err(error)) => {
-            let Fault { key, params, .. } = read::fault(&error);
-            tracing::warn!(
-                container = row.name,
-                op,
-                key,
-                "the settings of a container were not read"
-            );
-            Err(with_params(KeelError::unavailable(key), params))
-        }
-        Err(_) => Err(KeelError::unavailable(NO_ANSWER)),
-    }
+    heard(call, row, op, args).await?.map_err(|error| {
+        let Fault { key, params, .. } = read::fault(&error);
+        tracing::warn!(
+            container = row.name,
+            op,
+            key,
+            "the settings of a container were not read"
+        );
+        with_params(KeelError::unavailable(key), params)
+    })
 }
 
 pub(crate) fn changed(row: &container::Model) -> KeelError {

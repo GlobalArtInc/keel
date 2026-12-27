@@ -5,7 +5,7 @@ use keel_testkit::{Harness, tokio};
 
 use crate::create::{CREATE, MAKE, SEALED, booted, ended, new_digest, nowhere, ready, reason};
 use crate::data;
-use crate::publications::{OPERATIONS, PORTS_CHANGED, at, on_field};
+use crate::publications::{IN_PROGRESS, OPERATIONS, PORTS_CHANGED, at, on_field};
 use crate::support::{
     Agent, Answer, container, done, hex, id_of, listing, own, refused, rows, running,
 };
@@ -25,6 +25,8 @@ const STATE: &str = "containers.update.state";
 const ERROR_NAME: &str = "containers.container.file.error.name";
 const SAME: &str = "containers.container.file.error.same";
 const LARGE: &str = "containers.container.file.error.large";
+const NOT_TEXT: &str = "containers.container.file.error.not_text";
+const IN_STACK: &str = "containers.container.file.error.in_stack";
 const TARGET_TWICE: &str = "containers.refusal.target_twice";
 const CONF: &str = "app.conf";
 const CONF_TARGET: &str = "/etc/app/app.conf";
@@ -141,9 +143,9 @@ async fn a_file_is_added_beside_the_former_ones_and_its_text_is_kept_nowhere() {
     let agent = docker();
     let harness = agent.boot().await;
     let extra = file("extra.conf", "/etc/app/extra.conf", false);
+    let id = api(&harness).await;
     let wanted = json!({
-        "id": api(&harness).await, "name": extra.name, "target": extra.target,
-        "content": OTHER_TEXT,
+        "id": id, "name": extra.name, "target": extra.target, "content": OTHER_TEXT,
     });
     makes(&agent, 'c');
     let accepted = data(&harness, ADD, wanted).await;
@@ -160,13 +162,30 @@ async fn a_file_is_added_beside_the_former_ones_and_its_text_is_kept_nowhere() {
         })]
     );
     assert!(!accepted.to_string().contains(OTHER_TEXT));
-    assert_eq!(rows(&harness, SEALED).await, ["-"]);
-    nowhere(&harness, &[OTHER_TEXT]).await;
+
+    knows(&agent, 'c', &[conf(), key(), extra.clone()]);
+    makes(&agent, 'd');
+    let hidden = file("hidden.key", "/etc/app/hidden.key", true);
+    let wanted = json!({
+        "id": id, "name": hidden.name, "target": hidden.target, "content": SECRET, "secret": true,
+    });
+    let accepted = data(&harness, ADD, wanted).await;
+    ended(&harness, ADD, "done").await;
+    let files = [
+        sent(&conf(), None),
+        sent(&extra, None),
+        sent(&key(), None),
+        sent(&hidden, Some(SECRET)),
+    ];
+    assert_eq!(all_sent(&agent)[1..], [json!(files)]);
+    assert!(!accepted.to_string().contains(SECRET));
+    assert_eq!(rows(&harness, SEALED).await, ["-", "-"]);
+    nowhere(&harness, &[OTHER_TEXT, SECRET]).await;
     harness.finish().await;
 }
 
 #[tokio::test]
-async fn a_wrong_file_is_refused_on_its_field_and_none_is_added_to_a_stack() {
+async fn a_wrong_file_is_refused_on_its_field_and_the_files_of_a_stack_stay() {
     let agent = docker();
     let harness = agent.boot().await;
     let id = api(&harness).await;
@@ -177,6 +196,7 @@ async fn a_wrong_file_is_refused_on_its_field_and_none_is_added_to_a_stack() {
         wanted
     };
     let large = "я".repeat(FILE_LIMIT / 2) + "!";
+    let not_text = "\u{1}".repeat(FILE_LIMIT);
     for (field, value, key) in [
         ("name", json!("etc/new"), ERROR_NAME),
         (
@@ -187,6 +207,7 @@ async fn a_wrong_file_is_refused_on_its_field_and_none_is_added_to_a_stack() {
         ("target", json!(KEY_TARGET), TARGET_TWICE),
         ("target", json!("/data"), TARGET_TWICE),
         ("content", json!(large), LARGE),
+        ("content", json!(not_text), NOT_TEXT),
     ] {
         let told = on_field(&harness, ADD, changed(field, value)).await;
         assert_eq!(told, at(field, key));
@@ -200,10 +221,17 @@ async fn a_wrong_file_is_refused_on_its_field_and_none_is_added_to_a_stack() {
         let page = data(&harness, PAGE, json!({ "id": id })).await;
         assert_eq!(page["canChangeFiles"], json!(expected));
     }
-    assert_eq!(
-        refused(&harness, ADD, changed("id", json!(service))).await,
-        "containers.container.file.error.in_stack"
-    );
+    let opened = line(&service, 'e', CONF);
+    let edited = json!({ "id": opened, "target": CONF_TARGET, "content": OTHER_TEXT });
+    for (function, wanted) in [
+        (ADD, changed("id", json!(service))),
+        (GET, json!({ "id": opened })),
+        (EDIT, edited),
+        (REMOVE, json!({ "id": opened })),
+    ] {
+        let told = refused(&harness, function, wanted).await;
+        assert_eq!(told, IN_STACK, "{function}");
+    }
 
     let full: Vec<File> = (0..64)
         .map(|number| file(&format!("{number}.conf"), &format!("/etc/{number}"), false))
@@ -295,6 +323,7 @@ async fn an_open_file_is_shown_and_changed_only_in_the_version_that_was_opened()
     ended(&harness, EDIT, "done").await;
     knows(&agent, 'c', &[conf(), key()]);
     makes(&agent, 'd');
+    agent.answers(OP_READ, Answer::Silent);
     let emptied = json!({ "id": line(&id, 'c', CONF), "target": CONF_TARGET });
     data(&harness, EDIT, emptied).await;
     ended(&harness, EDIT, "done").await;
@@ -310,7 +339,7 @@ async fn an_open_file_is_shown_and_changed_only_in_the_version_that_was_opened()
 }
 
 #[tokio::test]
-async fn a_secret_file_is_never_asked_for_and_stays_when_its_field_is_left_empty() {
+async fn a_secret_file_is_not_shown_and_stays_when_its_field_is_left_empty() {
     let agent = docker();
     let harness = agent.boot().await;
     let id = api(&harness).await;
@@ -323,6 +352,9 @@ async fn a_secret_file_is_never_asked_for_and_stays_when_its_field_is_left_empty
             "contentHelp": kept,
         })
     );
+    assert!(agent.asked(OP_READ).is_empty());
+    let secret = Answer::Refuses("containers.denied.file_secret", json!({ "file": KEY }));
+    agent.answers(OP_READ, secret);
     let same = json!({ "id": opened, "target": KEY_TARGET, "content": "" });
     assert_eq!(on_field(&harness, EDIT, same).await, at("content", SAME));
     nothing_is_ordered(&harness, &agent).await;
@@ -345,7 +377,6 @@ async fn a_secret_file_is_never_asked_for_and_stays_when_its_field_is_left_empty
             json!([sent(&conf(), None), sent(&moved, Some(SECRET))]),
         ]
     );
-    assert!(agent.asked(OP_READ).is_empty());
     nowhere(&harness, &[SECRET]).await;
     harness.finish().await;
 }
@@ -355,7 +386,6 @@ async fn a_removed_file_is_gone_unless_the_former_container_returns() {
     let agent = docker();
     let harness = agent.boot().await;
     let id = api(&harness).await;
-    let before = listed(&harness, &id).await;
     let chosen = json!({ "id": line(&id, 'a', CONF) });
     agent.answers(OP_CHANGE, running());
     let undone = json!({ "key": "containers.failed.not_healthy", "params": {} });
@@ -367,18 +397,22 @@ async fn a_removed_file_is_gone_unless_the_former_container_returns() {
         reason(&harness).await["key"],
         json!("containers.container.error.rolled_back")
     );
-    assert_eq!(listed(&harness, &id).await, before);
 
     makes(&agent, 'c');
     data(&harness, REMOVE, chosen).await;
     ended(&harness, REMOVE, "done").await;
+    knows(&agent, 'c', &[key()]);
+    makes(&agent, 'd');
+    let last = json!({ "id": line(&id, 'c', KEY) });
+    data(&harness, REMOVE, last).await;
+    ended(&harness, REMOVE, "done").await;
     let left = json!([sent(&key(), None)]);
-    assert_eq!(all_sent(&agent), [left.clone(), left]);
+    assert_eq!(all_sent(&agent), [left.clone(), left, json!([])]);
     harness.finish().await;
 }
 
 #[tokio::test]
-async fn a_change_whose_new_content_is_forgotten_fails_and_is_not_sent() {
+async fn a_waiting_change_lets_no_other_in_and_is_not_sent_once_its_content_is_forgotten() {
     let agent = docker();
     let harness = agent.boot().await;
     let unknown = Answer::Refuses("containers.failed.not_a_change", json!({}));
@@ -388,7 +422,12 @@ async fn a_change_whose_new_content_is_forgotten_fails_and_is_not_sent() {
     drain.quiesce(Id::generate()).await.expect("a quiet panel");
     let opened = line(&api(&harness).await, 'a', CONF);
     let wanted = json!({ "id": opened, "target": CONF_TARGET, "content": OTHER_TEXT });
-    data(&harness, EDIT, wanted).await;
+    data(&harness, EDIT, wanted.clone()).await;
+    for (function, wanted) in [(EDIT, wanted), (REMOVE, json!({ "id": opened }))] {
+        let told = refused(&harness, function, wanted).await;
+        assert_eq!(told, IN_PROGRESS, "{function}");
+    }
+    assert_eq!(rows(&harness, OPERATIONS).await.len(), 1);
     assert_ne!(rows(&harness, SEALED).await, ["-"]);
     harness
         .db()

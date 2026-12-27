@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use keel::prelude::*;
 use keel::sdk::serde_json;
 use keel::sdk::system::{SecretCipher, Texts};
+use keel::sdk::tokio;
 use keel::types::ErrorCode;
 use keel_containers_agent::{FILE_LIMIT, FILES_PER_OWNER};
 use keel_containers_rules::names::{ContainerPath, FileName};
@@ -19,7 +20,7 @@ use crate::operation::{self, Accepted, GIVEN, Order};
 use crate::ops;
 use crate::ports::{
     ID_MAX, SCOPE_CONTAINER, alone, asked_container, changeable, changed, changed_meanwhile,
-    detail, is_changeable, locked, one_page, scoped, told,
+    detail, heard, is_changeable, locked, one_page, scoped, told,
 };
 use crate::text::{on_row, removing, say};
 use crate::wire::{ContainerDetail, FileContent};
@@ -34,7 +35,8 @@ pub(crate) const ERROR_NAME: &str = "containers.container.file.error.name";
 const ERROR_REPEATED: &str = "containers.container.file.error.repeated";
 const ERROR_MANY: &str = "containers.container.file.error.many";
 const ERROR_LARGE: &str = "containers.container.file.error.large";
-const ERROR_TOTAL: &str = "containers.container.file.error.total";
+const ERROR_NOT_TEXT: &str = "containers.container.file.error.not_text";
+pub(crate) const ERROR_TOTAL: &str = "containers.container.file.error.total";
 const ERROR_SAME: &str = "containers.container.file.error.same";
 const TITLE_ADD: &str = "containers.container.file.action.add";
 const TITLE_EDIT: &str = "containers.container.file.action.edit";
@@ -244,10 +246,10 @@ pub(crate) fn too_large(field: impl Into<String>) -> KeelError {
     KeelError::validation(ERROR_LARGE).field(field)
 }
 
-pub(crate) fn sealable(values: &impl Serialize, field: &str) -> Result<Vec<u8>> {
+pub(crate) fn sealable(values: &impl Serialize, too_long: KeelError) -> Result<Vec<u8>> {
     let text = serde_json::to_vec(values)?;
     if text.len() > SEALED_MAX {
-        return Err(KeelError::validation(ERROR_TOTAL).field(field));
+        return Err(too_long);
     }
     Ok(text)
 }
@@ -256,7 +258,8 @@ fn content_of(asked: &str) -> Result<Vec<u8>> {
     if !is_small(asked) {
         return Err(too_large(FIELD_CONTENT));
     }
-    sealable(&asked, FIELD_CONTENT)
+    let not_text = KeelError::validation(ERROR_NOT_TEXT).field(FIELD_CONTENT);
+    sealable(&asked, not_text)
 }
 
 fn target_of(asked: &str) -> Result<ContainerPath> {
@@ -288,6 +291,21 @@ async fn content_told<P>(
     Ok(found.content)
 }
 
+async fn content_if_told<P>(call: &Call<P>, row: &container::Model, name: &str) -> Option<String> {
+    let asked = json!({ "id": row.engine_id, "name": name });
+    match heard::<_, FileContent>(call, row, ops::FILE_READ, asked).await {
+        Ok(Ok(found)) => Some(found.content),
+        Ok(Err(error)) | Err(error) => {
+            tracing::debug!(
+                container = row.name,
+                key = error.key(),
+                "the new content of a file is not compared with the present one"
+            );
+            None
+        }
+    }
+}
+
 pub(crate) async fn look_at_the_container(call: Call<Value>) -> Result<Before> {
     let row = changeable(&call, asked_container(&call)?, ERROR_IN_STACK).await?;
     let recorded = read(&call, &row).await?;
@@ -305,13 +323,15 @@ pub(crate) async fn look_at_the_file(call: Call<Value>) -> Result<Before> {
 pub(crate) async fn look_at_the_content(call: Call<Value>) -> Result<Before> {
     let at = Place::of(asked_container(&call)?)?;
     let row = changeable(&call, at.container, ERROR_IN_STACK).await?;
-    let recorded = read(&call, &row).await?;
+    let (recorded, present) = tokio::try_join!(read(&call, &row), async {
+        Ok::<_, KeelError>(content_if_told(&call, &row, at.name).await)
+    })?;
     let file = &recorded.files[recorded.placed(&at, &row)?];
-    if !file.secret && given(&call, FIELD_TARGET).trim() == file.target.as_str() {
-        let content = content_told(&call, &row, &recorded.engine_id, file).await?;
-        if content == given(&call, FIELD_CONTENT) {
-            return Err(same());
-        }
+    if !file.secret
+        && given(&call, FIELD_TARGET).trim() == file.target.as_str()
+        && present.as_deref() == Some(given(&call, FIELD_CONTENT))
+    {
+        return Err(same());
     }
     Ok(Before::Enrich(json!({ "recorded": recorded })))
 }

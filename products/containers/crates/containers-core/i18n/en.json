@@ -96,6 +96,7 @@
       "file.error.large": "The file is larger than 256 KiB",
       "file.error.many": "A container can have {most} files",
       "file.error.name": "Up to 63 Latin letters, digits, dots, dashes and underscores",
+      "file.error.not_text": "The file holds too many control characters. Only text can be kept here",
       "file.error.repeated": "The container already has a file {name}",
       "file.error.same": "Nothing is changed in the file",
       "file.error.total": "The files and variables together are too large to send at once. Add some of the files after the container is created",
