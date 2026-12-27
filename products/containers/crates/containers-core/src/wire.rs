@@ -237,7 +237,6 @@ pub(crate) struct Network {
     pub(crate) used_by: Vec<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Addresses {

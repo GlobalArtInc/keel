@@ -58,6 +58,9 @@ fn init(r: &mut Registrar) -> Result<()> {
     for action in actions::all() {
         r.function(action);
     }
+    for function in ports::all() {
+        r.function(function);
+    }
     let kept = Arc::new(Kept::default());
     let opening = Arc::clone(&kept);
     r.require::<dyn Texts>()
@@ -89,6 +92,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(change::delete())
         .function(change::check())
         .before(actions::REVERT, actions::look_back)
+        .before(ports::ADD, ports::look_at_the_container)
+        .before(ports::EDIT, ports::look_at_the_port)
+        .before(ports::OPEN, ports::look_at_the_addresses)
+        .before(ports::CLOSE, ports::look_at_the_port)
+        .before(ports::REMOVE, ports::look_at_the_port)
         .before(change::CREATE, change::probe_create)
         .before(change::UPDATE, change::probe_update)
         .before(change::CHECK, change::probe_check)

@@ -253,7 +253,7 @@ pub(crate) async fn look_back(call: Call<Value>) -> Result<Before> {
     Ok(Before::Enrich(json!({ "recorded": recorded })))
 }
 
-fn without_field(error: KeelError) -> KeelError {
+pub(crate) fn without_field(error: KeelError) -> KeelError {
     if error.field_path().is_none() {
         return error;
     }
@@ -537,7 +537,7 @@ async fn container_of<P>(
     offered(stored(call.tx()?, id).await?, is_offered)
 }
 
-fn offered(
+pub(crate) fn offered(
     row: container::Model,
     is_offered: fn(&offers::Offers) -> bool,
 ) -> Result<container::Model> {
@@ -548,7 +548,7 @@ fn offered(
     }
 }
 
-async fn stored(db: &Db, id: &str) -> Result<container::Model> {
+pub(crate) async fn stored(db: &Db, id: &str) -> Result<container::Model> {
     container::Entity::find_by_id(id)
         .one(db)
         .await?
