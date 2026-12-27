@@ -86,8 +86,17 @@
           "container": {
             "type": "string"
           },
+          "containerName": {
+            "type": "string"
+          },
           "port": {
             "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "publication": {
             "type": [
@@ -149,6 +158,7 @@
         "required": [
           "id",
           "container",
+          "containerName",
           "port",
           "canPublish",
           "canEdit",
@@ -284,7 +294,9 @@
   "ui": {
     "title": "containers.publication.list.title",
     "scope": [
-      "container"
+      "container",
+      "server",
+      "project"
     ],
     "columns": [
       {

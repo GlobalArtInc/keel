@@ -7138,7 +7138,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "ContainersOne",
+                "title": "ContainersContainerRevert",
                 "type": "object",
                 "properties": {
                   "id": {
@@ -10665,6 +10665,12 @@
                         "changesUnknown": {
                           "type": "boolean"
                         },
+                        "websites": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackWebsite"
+                          }
+                        },
                         "unrecorded": {
                           "type": "boolean"
                         }
@@ -10679,6 +10685,7 @@
                         "notes",
                         "folders",
                         "changesUnknown",
+                        "websites",
                         "unrecorded"
                       ]
                     },
@@ -11183,13 +11190,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "ContainersStackPick",
+                "title": "ContainersStackRemove",
                 "type": "object",
                 "properties": {
                   "id": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64
+                  },
+                  "unpublish": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
@@ -11232,6 +11243,124 @@
                         "operation",
                         "name",
                         "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.stack.remove.preview": {
+      "post": {
+        "operationId": "containers.stack.remove.preview",
+        "tags": [
+          "containers_stack"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.stack.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersStackPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
                       ]
                     },
                     "meta": {
@@ -62681,8 +62810,17 @@
           "container": {
             "type": "string"
           },
+          "containerName": {
+            "type": "string"
+          },
           "port": {
             "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "publication": {
             "type": [
@@ -62744,6 +62882,7 @@
         "required": [
           "id",
           "container",
+          "containerName",
           "port",
           "canPublish",
           "canEdit",
@@ -63023,6 +63162,12 @@
           "changesUnknown": {
             "type": "boolean"
           },
+          "websites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackWebsite"
+            }
+          },
           "unrecorded": {
             "type": "boolean"
           }
@@ -63037,6 +63182,7 @@
           "notes",
           "folders",
           "changesUnknown",
+          "websites",
           "unrecorded"
         ]
       },
@@ -63433,6 +63579,35 @@
         "required": [
           "name",
           "secret"
+        ]
+      },
+      "ContainersStackWebsite": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "to": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "service",
+          "domain",
+          "from",
+          "to"
         ]
       },
       "ContainersVolumeRow": {

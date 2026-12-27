@@ -106,6 +106,12 @@
           "changesUnknown": {
             "type": "boolean"
           },
+          "websites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersStackWebsite"
+            }
+          },
           "unrecorded": {
             "type": "boolean"
           }
@@ -120,6 +126,7 @@
           "notes",
           "folders",
           "changesUnknown",
+          "websites",
           "unrecorded"
         ]
       },
@@ -389,6 +396,35 @@
         "required": [
           "field",
           "hidden"
+        ]
+      },
+      "ContainersStackWebsite": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "to": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "service",
+          "domain",
+          "from",
+          "to"
         ]
       }
     }
