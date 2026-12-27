@@ -116,7 +116,8 @@ pub(crate) fn register(r: &mut Registrar) {
         function::<Asked, PipeTicket>(OPEN)
             .access(Level::Admin, OPEN)
             .key("id")
-            .unowned(),
+            .unowned()
+            .audit_result(),
         |call: Call<Asked>| async move { opened(&call).await },
     );
 }
@@ -163,7 +164,7 @@ fn barred(row: &container::Model) -> Option<&'static str> {
     }
 }
 
-async fn opened(call: &Call<Asked>) -> Result<ByteStream> {
+async fn opened(call: &Call<Asked>) -> Result<Piped> {
     let params = call.params();
     let row = found(call.db(), &params.id).await?;
     let server = server_of(call, &row).await?;
@@ -174,14 +175,16 @@ async fn opened(call: &Call<Asked>) -> Result<ByteStream> {
     let lang = call.principal().lang.clone();
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    let (first, second) = params.shell.names();
-    let mut answer = ask(&host, &engine_id, first, params).await;
+    let (mut shell, second) = params.shell.names();
+    let mut answer = ask(&host, &engine_id, shell, params).await;
     if let Some(second) = second
         && answer.as_ref().is_err_and(|error| error.key() == NO_SHELL)
     {
-        answer = ask(&host, &engine_id, second, params).await;
+        shell = second;
+        answer = ask(&host, &engine_id, shell, params).await;
     }
     let stream = answer.map_err(|error| unopened(&error, &row.name, texts.as_ref(), &lang))?;
+    let told = json!({ "name": row.name, "serverId": row.server_id, "shell": shell });
     let session = Session {
         db: call.db().clone(),
         id: row.id,
@@ -190,7 +193,10 @@ async fn opened(call: &Call<Asked>) -> Result<ByteStream> {
         texts,
         lang,
     };
-    Ok(relay(session, Remote::over(stream)))
+    Ok(Piped {
+        stream: relay(session, Remote::over(stream)),
+        told: Some(told),
+    })
 }
 
 async fn ask(host: &Host<'_>, id: &str, shell: &str, params: &Asked) -> Result<ByteStream> {

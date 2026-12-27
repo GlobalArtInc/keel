@@ -1509,9 +1509,10 @@ terminal, and also when it cannot be read. The last line on the screen is the re
 of the person. A lost connection does not always stop what was started inside: a program that left
 the terminal (`nohup`, `setsid`) goes on, and Keel does not look for it.
 
-The audit gets the opening, with the id of the row, the shell and the window, and `keel.pipe.close`
-with the numbers of bytes. Input and output are written nowhere; the log of the panel gets the name
-of the container and the reason of the end.
+The audit gets one record of the opening, with the id of the row, the shell asked for and the
+window, and as its result the name of the container, its server and the shell that has opened, and
+one of the end, `keel.pipe.close` with the numbers of bytes. Input and output are written nowhere;
+the log of the panel gets the name of the container and the reason of the end.
 
 The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
 `.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart`,

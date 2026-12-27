@@ -24,7 +24,7 @@ use crate::call::Call;
 use crate::download::DownloadOutcome;
 use crate::error::{KeelError, Result};
 use crate::list::{CONTINUOUS_MAX_PAGE_SIZE, ListSource, ListSpec};
-use crate::stream::{ByteStream, Lines};
+use crate::stream::{Lines, Piped};
 use crate::ui::{UiDef, UiError};
 
 pub type ErasedHandler =
@@ -433,13 +433,15 @@ impl<P> FunctionBuilder<P, PipeTicket>
 where
     P: DeserializeOwned + JsonSchema + Send + 'static,
 {
-    pub(crate) fn pipe<F, Fut>(mut self, open: F) -> FunctionDef
+    pub(crate) fn pipe<F, Fut, O>(mut self, open: F) -> FunctionDef
     where
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<ByteStream>> + Send + 'static,
+        Fut: Future<Output = Result<O>> + Send + 'static,
+        O: Into<Piped> + Send + 'static,
     {
         self.def.kind = Kind::Action;
         self.def.pipe = true;
+        let audits_result = self.def.audits_result;
         let open = Arc::new(open);
         let erased: ErasedHandler = Arc::new(move |call: Call<Value>| {
             let open = open.clone();
@@ -450,8 +452,9 @@ where
                 })?;
                 let call = Call::from_parts(state, params);
                 let slot = Call::from_parts(call.state_clone(), ());
-                slot.attach_pipe(open(call).await?);
-                Ok(Value::Null)
+                let Piped { stream, told } = open(call).await?.into();
+                slot.attach_pipe(stream);
+                Ok(told.filter(|_| audits_result).unwrap_or(Value::Null))
             })
         });
         self.finish(erased, None)
@@ -764,6 +767,7 @@ impl fmt::Debug for FunctionDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream::ByteStream;
     use crate::ui::{Action, Column, List};
     use keel_types::{ActionRole, ColumnType};
     use serde::Deserialize;
@@ -1254,6 +1258,26 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.key(), "m.e.error.off");
         assert!(handle.take_pipe().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pipe_tells_what_it_opened_only_where_the_audit_takes_the_result() {
+        let answer = async |builder: FunctionBuilder<Ping, PipeTicket>| {
+            let def = builder.unowned().pipe(|call: Call<Ping>| async move {
+                Ok(Piped {
+                    stream: ByteStream::new(tokio::io::empty()),
+                    told: Some(json!({ "name": call.params().text })),
+                })
+            });
+            let handle = crate::tests::read_handle();
+            let answer = (def.handler())(handle.call(json!({ "text": "web" }))).await;
+            assert!(handle.take_pipe().is_some());
+            answer.unwrap()
+        };
+        let open = || function::<Ping, PipeTicket>("m.e.open");
+        assert_eq!(answer(open()).await, Value::Null);
+        let told = json!({ "name": "web" });
+        assert_eq!(answer(open().audit_result()).await, told);
     }
 
     #[tokio::test]

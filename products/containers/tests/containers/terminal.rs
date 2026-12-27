@@ -167,8 +167,12 @@ async fn a_shell_hears_the_person_and_the_audit_names_the_opening_and_the_end_al
         json!({ "id": hex('a'), "shell": "sh", "size": size })
     );
 
-    let left = entered(&http, &window(&id, "sh")).await;
-    left.close().await;
+    agent.answers_next(AGENT_OPEN, Answer::Refuses(NO_SHELL, json!({})));
+    let ticket = send(&http, Who::Admin, &window(&id, "auto")).await["data"].clone();
+    let server = harness.database().rows(PANEL_SERVER).await.remove(0);
+    assert!(!ticket.to_string().contains(&server), "{ticket}");
+    let left = http.pipe(Who::Admin, &ticket).await;
+    left.expect("a terminal").close().await;
     eventually("the shell is let go", async || {
         ended.load(Ordering::SeqCst) == 6
     })
@@ -180,7 +184,11 @@ async fn a_shell_hears_the_person_and_the_audit_names_the_opening_and_the_end_al
     let opened = named(OPEN);
     assert_eq!(opened.len(), 6);
     assert!(matches!(opened[0].outcome, AuditOutcome::Committed));
-    assert_eq!(opened[0].params, window(&id, "sh"));
+    for (opened, asked) in [(&opened[0], "sh"), (&opened[5], "auto")] {
+        assert_eq!(opened.params, window(&id, asked));
+        let told = json!({ "name": "web", "serverId": server, "shell": "sh" });
+        assert_eq!(opened.result, Some(told), "{asked}");
+    }
     let closed = named("keel.pipe.close");
     assert_eq!(closed[0].params["reason"], json!("done"));
     let all = format!("{:?}", recorded(|_| true));
