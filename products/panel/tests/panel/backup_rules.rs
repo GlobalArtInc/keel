@@ -199,7 +199,10 @@ async fn archives_leave_the_server_once_they_are_stored_and_a_storage_that_is_do
             format!("{four} true")
         ]
     );
-    assert_eq!(rows(&harness, problems).await, [site_id.clone()]);
+    assert_eq!(
+        rows(&harness, problems).await,
+        std::slice::from_ref(&site_id)
+    );
 
     arrived(&harness, &three).await;
     arrived(&harness, &four).await;
