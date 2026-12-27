@@ -14,6 +14,7 @@ use serde_json::Value;
 
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_RESULT: &str = "host.error.io";
+const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub trait AgentScope {
@@ -28,6 +29,23 @@ pub trait AgentScope {
     fn timeout(&self, _tool: &str) -> Duration {
         DEFAULT_TIMEOUT
     }
+
+    fn authenticate(&self, _purpose: &str, _bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
+        Err(keyless())
+    }
+
+    fn is_authentic(
+        &self,
+        _purpose: &str,
+        _bytes: &[u8],
+        _tag: &[u8],
+    ) -> Result<bool, AgentOpError> {
+        Err(keyless())
+    }
+}
+
+fn keyless() -> AgentOpError {
+    AgentOpError::new(ERROR_UNSUPPORTED, "this agent has no key to sign with")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -537,6 +555,15 @@ mod tests {
             AgentOpError::new("host.error.policy", "no greeting")
         );
         assert!(format!("{op:?}").contains("vm.libvirt.create"));
+    }
+
+    #[test]
+    fn a_scope_without_a_key_neither_signs_nor_answers_for_a_tag() {
+        let scope = Scope(json!({}));
+        let signed = scope.authenticate("note v1", b"a").unwrap_err();
+        assert_eq!(signed.key(), "host.error.unsupported");
+        let checked = scope.is_authentic("note v1", b"a", &[0; 32]).unwrap_err();
+        assert_eq!(checked.key(), "host.error.unsupported");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 mod accounts;
 mod agent;
+mod attest;
 pub mod exec;
 #[cfg(test)]
 mod fuzz;
