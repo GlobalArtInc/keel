@@ -422,8 +422,8 @@ fn address_of(hex: &str) -> Option<IpAddr> {
         8 => word(0).map(|bytes| Ipv4Addr::from(bytes).into()),
         32 => {
             let mut bytes = [0_u8; 16];
-            for (at, part) in bytes.chunks_exact_mut(4).enumerate() {
-                part.copy_from_slice(&word(at * 8)?);
+            for (at, part) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *part = word(at * 8)?;
             }
             Some(Ipv6Addr::from(bytes).into())
         }
