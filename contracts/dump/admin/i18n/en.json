@@ -7783,6 +7783,9 @@
           "title": "Site backups"
         },
         "confirm": {
+          "from_here": "The backup is on this server.",
+          "from_storage_gib": "The backup is not on this server any more: it is fetched from the storage first, {size} GiB. This can take a while.",
+          "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
           "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
           "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
         },
@@ -7793,14 +7796,15 @@
         "error": {
           "databases_off": "{name} is turned off, so {databases} can be neither copied nor restored, and a backup without them would be incomplete. Turn it on in Installation → Components, then try again",
           "dropped": "Backup {id} was deleted before it was complete",
-          "gone": "The archive of backup {id} is missing from the host",
           "id": "There is no site backup {id}",
           "interrupted": "The panel stopped while this backup was being made; make it again",
-          "not_here": "Backup {id} is not on this server any more, only in the storage. It cannot be downloaded or restored from the panel yet",
+          "not_here": "Backup {id} is neither on this server nor in a storage any more, so it can be neither downloaded nor restored. Choose another backup",
           "not_ready": "Backup {id} has not completed",
           "site": "The site is not one of yours",
           "site_gone": "The site {site} of the backup is gone",
-          "site_row": "The site {site} could not be read"
+          "site_row": "The site {site} could not be read",
+          "unfetched": "Backup {id} could not be read from the storage. Try again later; if that does not help, tell the administrator of the server",
+          "untagged": "Backup {id} is only in the storage, and nothing proves that this server made it, so it cannot be restored here. It can still be downloaded"
         },
         "list": {
           "title": "Site backups"
