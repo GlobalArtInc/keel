@@ -43,6 +43,7 @@ pub struct Builder {
     key: Option<Key>,
     license_key: Option<Arc<dyn LicenseKey>>,
     agent: Option<String>,
+    setpriv: Option<PathBuf>,
     instance: Option<Id>,
     enabled: Option<Vec<String>>,
 }
@@ -192,6 +193,11 @@ impl Builder {
         self
     }
 
+    pub fn setpriv(mut self, program: impl Into<PathBuf>) -> Self {
+        self.setpriv = Some(program.into());
+        self
+    }
+
     pub fn instance(mut self, id: Id) -> Self {
         self.instance = Some(id);
         self
@@ -232,7 +238,12 @@ impl Builder {
             Some(key) => key,
             None => Key::generate()?,
         };
-        let prepared = self.agent.as_deref().map(Prepared::new).transpose()?;
+        let setpriv = self.setpriv;
+        let prepared = self
+            .agent
+            .as_deref()
+            .map(|policy| Prepared::new(policy, setpriv))
+            .transpose()?;
         let mut sections = self.sections;
         if let Some(prepared) = &prepared {
             let socket = json!(prepared.socket());

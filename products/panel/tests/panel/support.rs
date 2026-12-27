@@ -48,6 +48,7 @@ exit 0
 "#;
 const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\n";
 const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nprintf -- '-- dump of %s\\n' \"$last\"\n";
+const SETPRIV: &str = "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";
 const KEEL: &str = r#"echo "keel $*" >> LOG
 [ "$1" = agent-exec ] && [ "$2" = --uid ] || exit 126
@@ -125,6 +126,7 @@ impl Site {
             ("systemctl", SYSTEMCTL),
             ("mariadb", MARIADB),
             ("mariadb-dump", MARIADB_DUMP),
+            ("setpriv", SETPRIV),
             ("tar", TAR),
             ("keel", KEEL),
         ] {
@@ -295,6 +297,7 @@ pub(crate) fn composed(site: &Site) -> Builder {
             json!({ "transfer_dir": site.path("transfer").display().to_string() }),
         )
         .agent(&site.policy())
+        .setpriv(site.path("bin/setpriv"))
 }
 
 pub(crate) fn data(reply: &Reply) -> &Value {

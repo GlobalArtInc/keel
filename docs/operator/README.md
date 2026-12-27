@@ -259,6 +259,13 @@ An update drains the task queue, takes a dump of the database, hands the new ver
 unit and keeps the previous version for a rollback. It reads only a head of the release channel
 that is signed and has not expired.
 
+When a backup of a site is restored, each MariaDB database is loaded by an account of that database
+alone, `keel.definer.<database>`, which stays locked and owns its views, triggers, routines and events
+afterwards. A view or a foreign key that uses another database stops the restore with the error of
+MariaDB, and the database then holds only what was loaded before it. When you turned on the binary log
+of MariaDB, a database with functions or triggers is restored only with
+`log_bin_trust_function_creators` on; without it the restore stops before it touches that database.
+
 ## When something is wrong
 
 | Symptom | Look at |
