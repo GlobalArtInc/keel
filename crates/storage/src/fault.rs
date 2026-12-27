@@ -74,6 +74,10 @@ pub enum Fault {
     Name,
     #[error("the storage gives back something else than was written")]
     Mismatch,
+    #[error("the object is another one than the one that was being read")]
+    Replaced,
+    #[error("the storage does not give the rest of an object that was read in part")]
+    NoRange,
     #[error("the address answers with something else than a storage does")]
     NotStorage,
     #[error("the storage holds more than is listed at once")]

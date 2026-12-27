@@ -1655,12 +1655,15 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   ([04-storage.md](04-storage.md#sending-of-the-copies)). Another module reaches them through the
   service `Copies` in the `api`: `queue` hands an archive over (`Parcel`), `of` tells the states of
   the copies of some archives, `forget` has them removed and `release` keeps them until an instant,
-  without their account. All four work on the connection or the transaction of the caller. The
-  functions `backup.copy.send`, `backup.copy.clean` and `backup.copy.pass` are internal. The first
-  two are tasks of the mode `read`, because no transaction may wait for the network. Before asking
-  for one the module looks with `waiting` in the `api` of `task` whether such a task has not started
-  yet. The module requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and
-  `notify` for the problem of a storage that is down or full.
+  without their account. All four work on the connection or the transaction of the caller. `fetch`
+  puts a copy into a file on this server and `open` gives it as a stream for a download; both only
+  read the database, and the caller checks beforehand who may read the copy
+  ([04-storage.md](04-storage.md#reading-a-copy-back)). The functions `backup.copy.send`,
+  `backup.copy.clean` and `backup.copy.pass` are internal. The first two are tasks of the mode
+  `read`, because no transaction may wait for the network. Before asking for one the module looks
+  with `waiting` in the `api` of `task` whether such a task has not started yet. The module
+  requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and `notify` for
+  the problem of a storage that is down or full.
 - `StorageProbe` in the `api` of the module replaces the client in tests for the check of a storage,
   for the key files, and for the look at the newest copy when a storage moves. The copies always go
   through the client itself.

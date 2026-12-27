@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use keel_sdk::chrono::{DateTime, Utc};
@@ -9,9 +9,12 @@ use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     Set,
 };
-use keel_sdk::system::{Installation, TaskRunner, TaskSpec};
+use keel_sdk::system::{Installation, SecretCipher, TaskRunner, TaskSpec};
 
 use super::entity::{ActiveModel, Column, Entity, Model};
+use super::fetch::{Fetched, fetched};
+use super::open::Opened;
+use super::read::Held;
 use super::room::Plan;
 use super::{CLEAN, DELETING, ERROR, QUEUED, SEND, SENDING, STORED};
 use crate::backup::storage::reason::parted;
@@ -135,11 +138,22 @@ pub trait Copies: Send + Sync {
         ids: &[String],
         until: DateTime<Utc>,
     ) -> Result<()>;
+
+    async fn fetch(
+        &self,
+        db: &Db,
+        id: Id,
+        into: &Path,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<Fetched>;
+
+    async fn open(&self, db: &Db, id: Id) -> Result<Opened>;
 }
 
 pub(super) struct Parts {
     runner: Arc<dyn TaskRunner>,
     pub clock: Arc<dyn Clock>,
+    pub cipher: Arc<dyn SecretCipher>,
     pub instance: Option<Id>,
 }
 
@@ -164,6 +178,7 @@ pub(super) fn filled(ctx: &Context) -> Result<()> {
     let parts = Parts {
         runner: ctx.require::<dyn TaskRunner>()?,
         clock: ctx.require::<dyn Clock>()?,
+        cipher: ctx.require::<dyn SecretCipher>()?,
         instance: ctx.require::<Installation>()?.instance,
     };
     ctx.require::<Ledger>()?
@@ -373,6 +388,21 @@ impl Copies for Ledger {
                 .await?;
         }
         Ok(())
+    }
+
+    async fn fetch(
+        &self,
+        db: &Db,
+        id: Id,
+        into: &Path,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<Fetched> {
+        let held = Held::of(db, self.parts()?, id).await?;
+        fetched(held, into, stopped).await
+    }
+
+    async fn open(&self, db: &Db, id: Id) -> Result<Opened> {
+        Opened::of(Held::of(db, self.parts()?, id).await?).await
     }
 }
 

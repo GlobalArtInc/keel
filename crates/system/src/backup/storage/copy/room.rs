@@ -15,7 +15,7 @@ use crate::backup::storage::{FULL, WORKS, entity as storage};
 
 const ERROR_FULL: &str = "backup.storage.error.full";
 const ERROR_OPEN: &str = "backup.copy.error.open";
-const TENTH: i64 = (1 << 30) / 10;
+pub(super) const TENTH: i64 = (1 << 30) / 10;
 
 pub(super) struct Plan {
     pub key_id: Option<String>,
@@ -203,7 +203,7 @@ pub(super) fn within(instance: Id, kind: Option<CopyKind>) -> String {
     }
 }
 
-fn gib(bytes: i64) -> String {
+pub(super) fn gib(bytes: i64) -> String {
     let tenths = bytes / TENTH;
     format!("{}.{}", tenths / 10, tenths % 10)
 }

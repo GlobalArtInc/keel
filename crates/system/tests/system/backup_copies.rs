@@ -1,6 +1,11 @@
 use std::collections::BTreeMap;
+use std::fmt::Debug;
+use std::future::{pending, ready};
+use std::io;
+use std::mem;
+use std::os::unix::fs::PermissionsExt as _;
 use std::panic::resume_unwind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -8,13 +13,14 @@ use std::thread;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::header::{CONTENT_LENGTH, ETAG};
-use axum::http::{Method, StatusCode, Uri};
+use axum::http::header::{CONTENT_LENGTH, CONTENT_RANGE, ETAG, HeaderName, IF_MATCH, RANGE};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use futures::stream::{self, StreamExt as _};
 use keel_age::{Identity, Opener, description_key};
 use keel_sdk::chrono::Duration as Span;
 use keel_sdk::prelude::*;
@@ -24,10 +30,10 @@ use keel_sdk::system::{Caller, CallerOptions, SecretCipher, TaskRunner};
 use keel_sdk::types::TaskState;
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{
-    Checked, Copies, CopyKind, Fault, Keys, Parcel, Place, StorageProbe, Style,
+    Checked, Copies, CopyKind, Fault, Fetched, Keys, Opened, Parcel, Place, StorageProbe, Style,
 };
 use keel_system::backup::storage::copy::{CLEAN, PASS, SEND};
-use keel_system::backup::storage::{CHECK, CREATE, DELETE, PREVIEW, UPDATE};
+use keel_system::backup::storage::{CHECK, CREATE, DELETE, PASSWORD as REPLACE, PREVIEW, UPDATE};
 use keel_system::cron::api::{Scheduler, owner};
 use keel_system::notify::POLL_JOB;
 use keel_system::tasks::api::Drain;
@@ -46,6 +52,7 @@ const PAUSE: Duration = Duration::from_millis(50);
 const TRIES: usize = 600;
 const LIMIT: Duration = Duration::from_secs(120);
 const LONG: usize = 17 << 20;
+const TAIL: usize = 64 << 10;
 const STATES: &str = "SELECT concat_ws('|', source_id, state, split_part(error, ' ', 2)) FROM backup_copy ORDER BY source_id";
 const BEGUN: &str = "SELECT (upload IS NOT NULL)::text FROM backup_copy WHERE state = 'sending'";
 const STORAGE: &str = "SELECT state FROM backup_storage";
@@ -61,6 +68,12 @@ enum Errand {
     Uploads,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    Broken,
+    Silent,
+}
+
 #[derive(Default)]
 struct Shelf {
     objects: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -68,6 +81,8 @@ struct Shelf {
     begun: Mutex<usize>,
     is_holding: AtomicBool,
     refused: Mutex<Option<Errand>>,
+    cut: Mutex<Option<(usize, Cut)>>,
+    asked: Mutex<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -83,6 +98,53 @@ impl Shelf {
 
     fn refuses(&self, refused: Option<Errand>) {
         *lock(&self.refused) = refused;
+    }
+
+    fn cuts(&self, length: usize, cut: Cut) {
+        *lock(&self.cut) = Some((length, cut));
+    }
+
+    fn asked(&self) -> Vec<String> {
+        mem::take(&mut *lock(&self.asked))
+    }
+
+    fn given(&self, key: &str, headers: &HeaderMap) -> Response {
+        let told = |name: HeaderName| {
+            let value = headers.get(name).and_then(|value| value.to_str().ok());
+            value.unwrap_or_default().to_owned()
+        };
+        let Some(object) = lock(&self.objects).get(key).cloned() else {
+            return failed(StatusCode::NOT_FOUND, "NoSuchKey");
+        };
+        let (range, wanted) = (told(RANGE), told(IF_MATCH));
+        let from: Option<usize> = range
+            .strip_prefix("bytes=")
+            .and_then(|range| range.strip_suffix('-'))
+            .and_then(|from| from.parse().ok());
+        let cut = if key.contains("/site/") {
+            lock(&self.asked).push(range);
+            lock(&self.cut).take()
+        } else {
+            None
+        };
+        let tag = format!("\"{}\"", hex(digest(&SHA256, &object).as_ref()));
+        if !wanted.is_empty() && wanted != tag {
+            return failed(StatusCode::PRECONDITION_FAILED, "PreconditionFailed");
+        }
+        let size = object.len();
+        let rest = object[from.unwrap_or_default()..].to_vec();
+        let head = [(ETAG, tag), (CONTENT_LENGTH, rest.len().to_string())];
+        let body = match cut {
+            Some((length, cut)) => cut_off(rest, length, cut),
+            None => Body::from(rest),
+        };
+        match from {
+            Some(from) => {
+                let range = [(CONTENT_RANGE, format!("bytes {from}-{}/{size}", size - 1))];
+                (StatusCode::PARTIAL_CONTENT, head, range, body).into_response()
+            }
+            None => (head, body).into_response(),
+        }
     }
 
     fn names(&self, within: &str) -> Vec<String> {
@@ -133,6 +195,19 @@ impl Shelf {
     }
 }
 
+fn cut_off(mut text: Vec<u8>, length: usize, cut: Cut) -> Body {
+    text.truncate(length);
+    let end = async move {
+        if cut == Cut::Silent {
+            pending::<()>().await;
+        }
+        tokio::time::sleep(PAUSE).await;
+        Err(io::Error::other("the storage breaks off"))
+    };
+    let start = stream::once(ready(Ok(Bytes::from(text))));
+    Body::from_stream(start.chain(stream::once(end)))
+}
+
 fn failed(status: StatusCode, code: &str) -> Response {
     let body = format!("<Error><Code>{code}</Code><UploadId>{UPLOAD}</UploadId></Error>");
     (status, body).into_response()
@@ -142,6 +217,7 @@ async fn answered(
     State(shelf): State<Arc<Shelf>>,
     method: Method,
     uri: Uri,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let path = uri.path().trim_start_matches('/');
@@ -178,9 +254,7 @@ async fn answered(
             shelf.listed(&within).into_response()
         }
         ("GET", None) if key.is_empty() => "<ListBucketResult/>".into_response(),
-        ("GET", None) => lock(&shelf.objects)
-            .get(&key)
-            .map_or_else(lost, |object| object.clone().into_response()),
+        ("GET", None) => shelf.given(&key, &headers),
         ("HEAD", None) => lock(&shelf.objects).get(&key).map_or_else(lost, |object| {
             [(CONTENT_LENGTH, object.len().to_string())].into_response()
         }),
@@ -353,6 +427,51 @@ impl Stand {
             .await?;
         commit(tx).await;
         Ok(id)
+    }
+
+    async fn stored(&self, text: &[u8]) -> Id {
+        let parcel = parcel(self.harness.data_dir(), "first", text);
+        let id = self.queue(parcel).await.expect("is queued");
+        self.until(STATES, &["first|stored"]).await;
+        id
+    }
+
+    fn db(&self) -> Db {
+        Db::from_connection(self.harness.db().clone())
+    }
+
+    fn target(&self) -> PathBuf {
+        self.harness.data_dir().join("fetched")
+    }
+
+    async fn fetch(&self, id: Id) -> Result<Fetched> {
+        self.service::<dyn Copies>()
+            .fetch(&self.db(), id, &self.target(), &|| false)
+            .await
+    }
+
+    async fn open(&self, id: Id) -> Result<Opened> {
+        self.service::<dyn Copies>().open(&self.db(), id).await
+    }
+
+    async fn begun(&self) {
+        for _ in 0..TRIES {
+            if self.target().exists() && !self.shelf.asked().is_empty() {
+                return;
+            }
+            tokio::time::sleep(PAUSE).await;
+        }
+        panic!("the copy is not being read");
+    }
+
+    fn refusal<T: Debug>(&self, answer: Result<T>) -> String {
+        let error = answer.expect_err("is refused");
+        let said = format!("{error:?} {error}");
+        let secret = self.form["secretKey"].as_str().expect("a secret");
+        for secret in [secret, PASSWORD, "AGE-SECRET-KEY"] {
+            assert!(!said.contains(secret), "{said}");
+        }
+        error.key().to_owned()
     }
 
     async fn queue_all(&self, names: &[&str]) {
@@ -1001,4 +1120,168 @@ fn the_daily_pass_removes_what_expired_and_aborts_what_nobody_sends() {
         stand.left(0, &["other"]).await;
         stand.harness.finish().await;
     });
+}
+
+fn sealing() -> Value {
+    json!({ "encrypt": true, "password": PASSWORD, "saved": true })
+}
+
+async fn downloaded(mut opened: Opened) -> (Vec<u8>, Option<String>) {
+    let mut text = Vec::new();
+    while let Some(piece) = opened.body.next().await {
+        match piece {
+            Ok(piece) => text.extend_from_slice(&piece),
+            Err(error) => return (text, Some(error.to_string())),
+        }
+    }
+    (text, None)
+}
+
+#[tokio::test]
+async fn a_copy_comes_back_byte_for_byte_and_goes_on_after_a_break() {
+    for is_sealed in [false, true] {
+        let changes = if is_sealed { sealing() } else { json!({}) };
+        let stand = Stand::of(modules(), changes).await;
+        let text = noise(3 << 20);
+        let id = stand.stored(&text).await;
+        if is_sealed {
+            let password = "staple of the second kind";
+            let form =
+                json!({ "id": stand.id, "mode": "leaked", "password": password, "saved": true });
+            data(&stand.harness, REPLACE, form).await;
+            let retired = "SELECT (copy.key_id <> storage.key_id)::text FROM backup_copy AS copy, backup_storage AS storage";
+            assert_eq!(stand.rows(retired).await, ["true"]);
+        }
+
+        stand.shelf.cuts(1_500_000, Cut::Broken);
+        let fetched = stand.fetch(id).await.expect("comes back");
+        assert_eq!(stand.shelf.asked(), ["", "bytes=1500000-"]);
+        assert_eq!(fetched.bytes, text.len() as u64);
+        assert_eq!(fetched.digest, hex(digest(&SHA256, &text).as_ref()));
+        let into = stand.target();
+        assert!(std::fs::read(&into).expect("a file") == text);
+        let mode = std::fs::metadata(&into).expect("a file").permissions();
+        assert_eq!(mode.mode() & 0o777, 0o600);
+
+        stand.shelf.cuts(700_000, Cut::Broken);
+        let opened = stand.open(id).await.expect("opens");
+        assert_eq!(opened.size, text.len() as u64);
+        let (read, error) = downloaded(opened).await;
+        assert_eq!(stand.shelf.asked(), ["", "bytes=700000-"]);
+        assert_eq!(error, None);
+        assert!(read == text);
+        stand.told_nothing().await;
+        stand.harness.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_copy_replaced_in_the_storage_is_neither_a_file_nor_a_whole_download() {
+    for changes in [json!({}), sealing()] {
+        let stand = Stand::of(modules(), changes).await;
+        let text = noise(300_000);
+        let id = stand.stored(&text).await;
+        let names = stand.copies();
+        let name = names.iter().find(|name| !name.ends_with(".json"));
+        let name = name.expect("the copy").clone();
+        let damaged = "backup.copy.error.damaged";
+
+        let object = lock(&stand.shelf.objects)[&name].clone();
+        let (last, start) = object.split_last().expect("bytes");
+        let other = [start, &[last ^ 1]].concat();
+        lock(&stand.shelf.objects).insert(name.clone(), other);
+        assert_eq!(stand.refusal(stand.fetch(id).await), damaged);
+        assert!(!stand.target().exists());
+        let (read, error) = downloaded(stand.open(id).await.expect("begins")).await;
+        assert!(error.expect("is cut off").ends_with(damaged));
+        assert!(!read.is_empty() && text.starts_with(&read));
+        assert!(read.len() + TAIL <= text.len());
+
+        lock(&stand.shelf.objects).insert(name.clone(), start.to_vec());
+        assert_eq!(stand.refusal(stand.fetch(id).await), damaged);
+        assert_eq!(stand.refusal(stand.open(id).await), damaged);
+        lock(&stand.shelf.objects).remove(&name);
+        let gone = "backup.copy.error.gone";
+        assert_eq!(stand.refusal(stand.fetch(id).await), gone);
+        assert_eq!(stand.refusal(stand.open(id).await), gone);
+        assert!(!stand.target().exists());
+        assert_eq!(stand.rows(STORAGE).await, ["works"]);
+        stand.harness.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_copy_that_cannot_be_read_is_refused_before_the_storage_is_asked() {
+    let stand = Stand::of(modules(), sealing()).await;
+    let id = stand.stored(b"the archive of a shop").await;
+    let (into, others) = (stand.target(), b"the file of somebody else");
+    std::fs::write(&into, others).expect("a file");
+    let taken = stand.refusal(stand.fetch(id).await);
+    assert_eq!(taken, "backup.copy.error.unwritten");
+    assert_eq!(std::fs::read(&into).expect("the file"), others);
+    std::fs::remove_file(&into).expect("goes");
+
+    for state in ["queued", "sending", "error", "deleting"] {
+        let changed = format!("UPDATE backup_copy SET state = '{state}'");
+        stand.run(&changed).await;
+        let refusals = [
+            stand.refusal(stand.fetch(id).await),
+            stand.refusal(stand.open(id).await),
+        ];
+        assert_eq!(refusals, ["backup.copy.error.not_stored"; 2], "{state}");
+    }
+    for (change, key) in [
+        (
+            "UPDATE backup_copy SET state = 'stored', size = 4611686018427387904",
+            "space",
+        ),
+        (
+            "UPDATE backup_storage_key SET identity_sealed = 'torn'",
+            "no_key",
+        ),
+        ("DELETE FROM backup_storage_key", "no_key"),
+    ] {
+        stand.run(change).await;
+        let refusal = stand.refusal(stand.fetch(id).await);
+        assert_eq!(refusal, format!("backup.copy.error.{key}"));
+        assert!(!into.exists());
+    }
+    assert!(stand.shelf.asked().is_empty());
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stopped_and_an_abandoned_fetch_leave_no_file() {
+    let stand = Stand::of(modules(), json!({})).await;
+    let text = noise(300_000);
+    let id = stand.stored(&text).await;
+    let (copies, db) = (stand.service::<dyn Copies>(), stand.db());
+    let into = stand.target();
+    let is_stopped = AtomicBool::new(false);
+    let stopped = || is_stopped.load(Ordering::Relaxed);
+
+    stand.shelf.cuts(100_000, Cut::Silent);
+    let (fetched, ()) = tokio::join!(copies.fetch(&db, id, &into, &stopped), async {
+        stand.begun().await;
+        is_stopped.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(stand.refusal(fetched), "backup.copy.error.halted");
+    assert!(!into.exists());
+
+    is_stopped.store(false, Ordering::Relaxed);
+    stand.shelf.cuts(100_000, Cut::Silent);
+    tokio::select! {
+        fetched = copies.fetch(&db, id, &into, &stopped) => panic!("{fetched:?}"),
+        () = stand.begun() => {}
+    }
+    for _ in 0..TRIES {
+        if !into.exists() {
+            break;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    assert!(!into.exists());
+    stand.fetch(id).await.expect("comes back");
+    assert!(std::fs::read(&into).expect("a file") == text);
+    stand.harness.finish().await;
 }
