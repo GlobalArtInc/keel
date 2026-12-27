@@ -7,7 +7,7 @@ use keel::sdk::serde_json;
 use keel::types::{ErrorCode, FieldError};
 use keel_containers_publish::api::{
     Asking, Certificate, Condition, DELETED, Deed, Forgetting, Look, Place, USER_GONE, Wanted,
-    Website, Websites,
+    Website, Websites, Withdrawn,
 };
 
 const COMPONENT: &str = "hosting.site";
@@ -15,6 +15,7 @@ const COMPONENT_TITLE: &str = "hosting.site.component.title";
 const SITE_READ: &str = "hosting.site.read";
 const CERTIFICATE_READ: &str = "hosting.certificate.read";
 const SITE_MANAGE: &str = "hosting.site.manage";
+const SITE_GET: &str = "hosting.site.get";
 const SITE_LIST: &str = "hosting.site.list";
 const SITE_DELETE: &str = "hosting.site.delete";
 const PUBLISH: &str = "hosting.site.publish";
@@ -25,6 +26,7 @@ const CERTIFICATE_LIST: &str = "hosting.certificate.list";
 const USER_GET: &str = "hosting.user.get";
 const USER_OPTIONS: &str = "hosting.user.options";
 const COMPONENT_OFF: &str = "keel.error.component_off";
+const NOT_FOUND: &str = "keel.error.not_found";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
 const ANSWER: &str = "containers.publication.error.answer";
@@ -35,7 +37,12 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "containers_publication_local",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["containers_publication", "hosting", "hosting_site"],
+    requires: &[
+        "containers_publication",
+        "hosting",
+        "hosting_certificate",
+        "hosting_site",
+    ],
     migrations: None,
     init,
 };
@@ -50,14 +57,32 @@ fn init(r: &mut Registrar) -> Result<()> {
 async fn forget_sites(call: Call<Value>) -> Result<()> {
     let ids: Vec<Id> = serde_json::from_value(call.params()["ids"].clone())?;
     let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-    if call
-        .require::<dyn Forgetting>()?
-        .of_sites(call.tx()?, &ids)
-        .await?
-    {
-        call.emit(DELETED, &json!({}))?;
+    let rows = call.require::<dyn Forgetting>()?;
+    let tx = call.tx()?;
+    let now = call.require::<dyn Clock>()?.now();
+    let leaving = rows.leave(tx, &ids, now).await?;
+    if leaving.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let mut gone = Vec::new();
+    for site in leaving {
+        if goes_now(&call, &site).await? {
+            gone.push(site);
+        }
+    }
+    rows.gone(tx, &gone, now).await?;
+    call.emit(DELETED, &json!({}))
+}
+
+async fn goes_now(call: &Call<Value>, site: &str) -> Result<bool> {
+    match call.invoke(SITE_GET, json!({ "id": site })).await {
+        Ok(site) => Ok(site.get("target").is_some_and(Value::is_null)),
+        Err(error) => match error.code() {
+            ErrorCode::NotFound => Ok(true),
+            ErrorCode::Forbidden => Ok(false),
+            _ => Err(error),
+        },
+    }
 }
 
 struct Local;
@@ -187,12 +212,33 @@ impl Websites for Local {
             .map_err(onto_the_form)
     }
 
-    async fn unpublish(&self, asking: &dyn Asking, site: &str, origin: &str) -> Result<()> {
+    async fn unpublish(&self, asking: &dyn Asking, site: &str, origin: &str) -> Result<Withdrawn> {
         admit_write(asking, UNPUBLISH)?;
-        asking
+        let answer = asking
             .invoke_internal(UNPUBLISH, json!({ "id": site, "origin": origin }))
-            .await
-            .map(drop)
+            .await;
+        match answer {
+            Ok(_) => Ok(Withdrawn::Leaving),
+            Err(error) if error.key() == NOT_FOUND => Ok(Withdrawn::Gone),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn gone(&self, asking: &dyn Asking, sites: &[String]) -> Result<BTreeSet<String>> {
+        let mut gone = BTreeSet::new();
+        if !reads(asking, SITE_GET, SITE_READ) {
+            return Ok(gone);
+        }
+        for site in sites {
+            match asking.invoke(SITE_GET, json!({ "id": site })).await {
+                Ok(_) => {}
+                Err(error) if error.key() == NOT_FOUND => {
+                    gone.insert(site.clone());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(gone)
     }
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>> {

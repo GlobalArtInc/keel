@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use keel::prelude::*;
 use keel_containers_publish::api::{
-    Asking, Deed, HOSTING_OFF, Look, Place, Wanted, Website, Websites,
+    Asking, Deed, HOSTING_OFF, Look, Place, Wanted, Website, Websites, Withdrawn,
 };
 
 pub static MODULE: ModuleDef = ModuleDef {
@@ -51,8 +51,12 @@ impl Websites for Off {
         Err(off())
     }
 
-    async fn unpublish(&self, _: &dyn Asking, _: &str, _: &str) -> Result<()> {
+    async fn unpublish(&self, _: &dyn Asking, _: &str, _: &str) -> Result<Withdrawn> {
         Err(off())
+    }
+
+    async fn gone(&self, _: &dyn Asking, _: &[String]) -> Result<BTreeSet<String>> {
+        Ok(BTreeSet::new())
     }
 
     async fn look(&self, _: &dyn Asking, _: &[Place]) -> Result<HashMap<String, Look>> {

@@ -11,8 +11,9 @@ CREATE TABLE containers_publication (
     account_id   TEXT NOT NULL,
     user_id      TEXT NOT NULL,
     target       TEXT NOT NULL,
-    state        TEXT NOT NULL CHECK (state IN ('active', 'waiting', 'error')),
+    state        TEXT NOT NULL CHECK (state IN ('active', 'waiting', 'error', 'leaving')),
     reason       TEXT,
+    gone_at      TIMESTAMPTZ CHECK (gone_at IS NULL OR state = 'leaving'),
     created_at   TIMESTAMPTZ NOT NULL,
     updated_at   TIMESTAMPTZ NOT NULL,
     CHECK ((container IS NOT NULL AND stack_id IS NULL AND service IS NULL)

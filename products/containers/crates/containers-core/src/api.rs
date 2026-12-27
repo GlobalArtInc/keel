@@ -52,6 +52,7 @@ pub struct Subject {
     pub server: String,
     pub name: String,
     pub is_own: bool,
+    pub is_changed: bool,
     pub stands_alone: bool,
     pub is_leaving: bool,
     pub ports: Vec<HostPort>,

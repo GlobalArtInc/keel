@@ -8,16 +8,15 @@ mod list;
 mod port;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel_containers_core::api::Publications;
 use keel_containers_servers::api::Servers;
 
-use entity::publication;
 use keeper::Keeper;
 
 pub(crate) const READ: &str = "containers.publication.read";
 pub(crate) const MANAGE: &str = "containers.publication.manage";
+const ACCOUNT_DELETE: &str = "keel.account.delete";
 
 static MIGRATIONS: migrator::Migrations = migrator::embed!("$CARGO_MANIFEST_DIR/migrations")
     .table("keel_migration_containers_publication");
@@ -52,15 +51,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(choices::users())
         .permission(READ, &[])
         .permission(MANAGE, &[])
-        .contribute(
-            AccountLifecycle::new().on_delete(|call: Call<Id>| async move {
-                publication::Entity::delete_many()
-                    .filter(publication::Column::AccountId.eq(call.params().to_string()))
-                    .exec(call.tx()?)
-                    .await?;
-                Ok(())
-            }),
-        )
+        .within(ACCOUNT_DELETE, keeper::forget_account)
+        .contribute(AccountLifecycle::new().on_delete(keeper::leave_account))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     Ok(())

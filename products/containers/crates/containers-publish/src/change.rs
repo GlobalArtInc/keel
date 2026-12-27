@@ -5,9 +5,10 @@ use keel::sdk::sea_orm::{
 use keel_containers_core::api::{Subject, subject, subject_named};
 use keel_containers_servers::api::Servers;
 
-use crate::api::{DELETED, HOSTING_OFF, Wanted, Website, Websites};
+use crate::api::{Asking, DELETED, Forgetting, HOSTING_OFF, Wanted, Website, Websites, Withdrawn};
 use crate::asker::Asker;
 use crate::entity::{ACTIVE, origin, publication};
+use crate::keeper::{Rows, confirmed_gone};
 use crate::{MANAGE, READ, choices, port};
 
 pub(crate) const CREATE: &str = "containers.publication.create";
@@ -18,11 +19,13 @@ const GET: &str = "containers.publication.get";
 
 const NOT_FOUND: &str = "keel.error.not_found";
 const FOREIGN: &str = "containers.publication.error.foreign";
+const CHANGED_OUTSIDE: &str = "containers.publication.error.changed";
 const IN_STACK: &str = "containers.publication.error.in_stack";
 const REMOTE: &str = "containers.publication.error.remote";
 const LEAVING: &str = "containers.publication.error.leaving";
 const GONE: &str = "containers.publication.error.gone";
 const PUBLISHED: &str = "containers.publication.error.published";
+const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 const PORT_TCP: &str = "containers.publication.error.port_tcp";
 const PORT_MISSING: &str = "containers.publication.error.port_missing";
 const PORT_ADDRESS: &str = "containers.publication.error.port_address";
@@ -150,24 +153,27 @@ async fn publish(call: &Call<NewPublication>) -> Result<publication::Model> {
     hold(call, &seen.server).await?;
     let found = subject(call, &params.container).await?;
     let opening = opening(call, &found, &params.port, FIELD_CONTAINER).await?;
+    let websites = call.require::<dyn Websites>()?;
+    let asker = Asker::of(call)?;
     let before = on_port(tx, &found.server, &found.name, opening.port).await?;
-    if let Some(row) = &before
-        && (row.user_id != params.user.to_string()
-            || !row.domain.eq_ignore_ascii_case(&params.domain))
-    {
-        return Err(published(row));
+    if let Some(row) = &before {
+        if row.is_leaving() {
+            vacant(websites.as_ref(), &asker, row).await?;
+        } else if row.user_id != params.user.to_string()
+            || !row.domain.eq_ignore_ascii_case(&params.domain)
+        {
+            return Err(published(row));
+        }
     }
     let id = before
         .as_ref()
         .map_or_else(|| Id::generate().to_string(), |row| row.id.clone());
-    let asker = Asker::of(call)?;
     let Website {
         id: site,
         account,
         user,
         domain,
-    } = call
-        .require::<dyn Websites>()?
+    } = websites
         .publish(
             &asker,
             Wanted {
@@ -197,7 +203,10 @@ async fn publish(call: &Call<NewPublication>) -> Result<publication::Model> {
         target: Set(opening.target),
         state: Set(ACTIVE.to_owned()),
         reason: Set(None),
-        created_at: Set(before.map_or(now, |row| row.created_at)),
+        gone_at: Set(None),
+        created_at: Set(before
+            .filter(|row| !row.is_leaving())
+            .map_or(now, |row| row.created_at)),
         updated_at: Set(now),
     };
     let row = if is_new {
@@ -254,18 +263,26 @@ pub(crate) fn edit() -> FunctionDef {
 async fn retarget(call: &Call<Moved>) -> Result<publication::Model> {
     let tx = call.tx()?;
     let row = held(call, &call.params().id).await?;
+    if row.is_leaving() {
+        return Err(KeelError::not_found(NOT_FOUND));
+    }
     let name = row.container.as_deref().unwrap_or_default();
     let found = subject_named(call, &row.server_id, name)
         .await?
         .ok_or_else(|| KeelError::conflict(GONE).param("name", name))?;
     let opening = opening(call, &found, &call.params().port, FIELD_PORT).await?;
+    let websites = call.require::<dyn Websites>()?;
+    let asker = Asker::of(call)?;
     if let Some(other) = on_port(tx, &row.server_id, name, opening.port).await?
         && other.id != row.id
     {
-        return Err(published(&other));
+        if !other.is_leaving() {
+            return Err(published(&other));
+        }
+        vacant(websites.as_ref(), &asker, &other).await?;
+        publication::Entity::delete_by_id(other.id).exec(tx).await?;
     }
-    let asker = Asker::of(call)?;
-    call.require::<dyn Websites>()?
+    websites
         .retarget(&asker, &row.site_id, &row.origin(), &opening.target)
         .await?;
     let row = publication::ActiveModel {
@@ -303,16 +320,22 @@ pub(crate) fn delete() -> FunctionDef {
         .unowned()
         .handler(|call: Call<Pick>| async move {
             let row = held(&call, &call.params().id).await?;
+            if row.gone_at.is_some() {
+                return Err(KeelError::not_found(NOT_FOUND));
+            }
             let asker = Asker::of(&call)?;
-            call.require::<dyn Websites>()?
+            let withdrawn = call
+                .require::<dyn Websites>()?
                 .unpublish(&asker, &row.site_id, &row.origin())
                 .await?;
-            let gone = publication::Entity::delete_by_id(row.id.clone())
-                .exec(call.tx()?)
-                .await?;
-            if gone.rows_affected > 0 {
-                call.emit(DELETED, &json!({}))?;
+            let tx = call.tx()?;
+            let now = call.require::<dyn Clock>()?.now();
+            let sites = [row.site_id.clone()];
+            Rows.leave(tx, &sites, now).await?;
+            if withdrawn == Withdrawn::Gone {
+                Rows.gone(tx, &sites, now).await?;
             }
+            call.emit(DELETED, &json!({}))?;
             Ok(Shown::from(row))
         })
 }
@@ -331,7 +354,7 @@ async fn hold<P>(call: &Call<P>, server: &str) -> Result<()> {
 
 async fn held<P>(call: &Call<P>, id: &Id) -> Result<publication::Model> {
     let tx = call.tx()?;
-    let seen = by_id(tx, id).await?;
+    let seen = stored(tx, id).await?;
     hold(call, &seen.server_id).await?;
     publication::Entity::find_by_id(id.to_string())
         .lock_exclusive()
@@ -341,6 +364,14 @@ async fn held<P>(call: &Call<P>, id: &Id) -> Result<publication::Model> {
 }
 
 pub(crate) async fn by_id(db: &Db, id: &Id) -> Result<publication::Model> {
+    let row = stored(db, id).await?;
+    if row.is_leaving() {
+        return Err(KeelError::not_found(NOT_FOUND));
+    }
+    Ok(row)
+}
+
+async fn stored(db: &Db, id: &Id) -> Result<publication::Model> {
     publication::Entity::find_by_id(id.to_string())
         .one(db)
         .await?
@@ -362,8 +393,28 @@ async fn on_port(
         .await?)
 }
 
+async fn vacant(
+    websites: &dyn Websites,
+    asking: &dyn Asking,
+    row: &publication::Model,
+) -> Result<()> {
+    if !websites.is_here() {
+        return Err(KeelError::conflict(HOSTING_OFF));
+    }
+    let gone = confirmed_gone(websites, asking, std::slice::from_ref(row)).await?;
+    if gone.contains(&row.site_id) {
+        Ok(())
+    } else {
+        Err(on_row(PORT_LEAVING, row))
+    }
+}
+
 fn published(row: &publication::Model) -> KeelError {
-    KeelError::conflict(PUBLISHED)
+    on_row(PUBLISHED, row)
+}
+
+fn on_row(key: &str, row: &publication::Model) -> KeelError {
+    KeelError::conflict(key)
         .field(FIELD_PORT)
         .param("port", port::shown(port::number(row.port)))
         .param("domain", row.domain.as_str())
@@ -380,6 +431,9 @@ async fn opening<P>(
             .field(told_on)
             .param("name", found.name.as_str())
     };
+    if found.is_changed {
+        return Err(refused(CHANGED_OUTSIDE));
+    }
     if !found.is_own {
         return Err(refused(FOREIGN));
     }

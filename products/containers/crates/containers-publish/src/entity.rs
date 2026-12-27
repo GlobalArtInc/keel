@@ -1,6 +1,7 @@
 pub(crate) const ACTIVE: &str = "active";
 pub(crate) const WAITING: &str = "waiting";
 pub(crate) const ERROR: &str = "error";
+pub(crate) const LEAVING: &str = "leaving";
 
 pub(crate) mod publication {
     use keel::sdk::sea_orm;
@@ -24,6 +25,7 @@ pub(crate) mod publication {
         pub target: String,
         pub state: String,
         pub reason: Option<String>,
+        pub gone_at: Option<DateTimeUtc>,
         pub created_at: DateTimeUtc,
         pub updated_at: DateTimeUtc,
     }
@@ -31,6 +33,10 @@ pub(crate) mod publication {
     impl Model {
         pub(crate) fn origin(&self) -> String {
             super::origin(&self.id)
+        }
+
+        pub(crate) fn is_leaving(&self) -> bool {
+            self.state == super::LEAVING
         }
     }
 

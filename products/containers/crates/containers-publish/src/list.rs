@@ -11,10 +11,12 @@ use crate::api::{
 use crate::asker::Asker;
 use crate::change::{CREATE, DELETE, EDIT, is_local};
 use crate::entity::{ACTIVE, ERROR, WAITING, publication};
+use crate::keeper::confirmed_gone;
 use crate::{MANAGE, READ, port};
 
 const LIST: &str = "containers.publication.list";
 const SCOPE: &str = "container";
+const NOTE_CHANGED: &str = "containers.publication.note.changed";
 const NOTE_NAME_TAKEN: &str = "containers.publication.note.name_taken";
 const NOTE_PORT_GONE: &str = "containers.publication.note.port_gone";
 const NOTE_PORT_MOVED: &str = "containers.publication.note.port_moved";
@@ -71,6 +73,9 @@ impl ListSource for Publications {
             .filter(publication::Column::Container.eq(found.name.as_str()))
             .all(call.db())
             .await?;
+        let gone = confirmed_gone(websites.as_ref(), &asker, &rows).await?;
+        let (leaving, rows): (Vec<_>, Vec<_>) =
+            rows.into_iter().partition(publication::Model::is_leaving);
         let places: Vec<Place> = rows
             .iter()
             .map(|row| Place {
@@ -81,6 +86,9 @@ impl ListSource for Publications {
         let mut looks = websites.look(&asker, &places).await?;
         let is_local = is_local(call, &found).await?;
         let mut open = port::open(websites.as_ref(), &asker, is_local, &found).await?;
+        for row in leaving.iter().filter(|row| !gone.contains(&row.site_id)) {
+            open.remove(&port::number(row.port));
+        }
         let can_edit = !open.is_empty()
             && asker.may_call(EDIT, MANAGE)
             && websites.may(&asker, Deed::Retarget);
@@ -166,7 +174,13 @@ fn waits(
 ) -> Option<String> {
     let port = port::shown(port::number(row.port));
     if !found.stands_alone {
-        return Some(say(NOTE_NAME_TAKEN, json!({ "name": found.name })));
+        let key = if found.is_changed {
+            NOTE_CHANGED
+        } else {
+            NOTE_NAME_TAKEN
+        };
+        let on_server = row.target.rsplit(':').next();
+        return Some(say(key, json!({ "name": found.name, "port": on_server })));
     }
     match target {
         None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),

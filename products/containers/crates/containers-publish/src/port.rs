@@ -86,6 +86,7 @@ mod tests {
             server: "s".to_owned(),
             name: "web".to_owned(),
             is_own: true,
+            is_changed: false,
             stands_alone: true,
             is_leaving: false,
             ports: vec![

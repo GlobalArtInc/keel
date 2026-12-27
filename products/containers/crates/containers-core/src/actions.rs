@@ -9,7 +9,6 @@ use crate::entity::{container, image, network, volume};
 use crate::offers;
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
-use crate::subject::stands_alone;
 
 pub(crate) const START: &str = "containers.container.start";
 pub(crate) const STOP: &str = "containers.container.stop";
@@ -174,15 +173,13 @@ fn remove() -> FunctionDef {
         .handler(|call: Call<One>| async move {
             let row = container_of(&call, |may| may.remove).await?;
             let server = server_of(&call, &row.server_id).await?;
-            if stands_alone(&row) {
-                let tx = call.tx()?;
-                if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
-                    return Err(KeelError::not_found(ERROR_SERVER));
-                }
-                call.require::<dyn Publications>()?
-                    .free(tx, &server.id, &row.name)
-                    .await?;
+            let tx = call.tx()?;
+            if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
+                return Err(KeelError::not_found(ERROR_SERVER));
             }
+            call.require::<dyn Publications>()?
+                .free(tx, &server.id, &row.name)
+                .await?;
             operation::start(
                 &call,
                 Order {

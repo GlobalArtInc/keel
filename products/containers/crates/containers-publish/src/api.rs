@@ -88,6 +88,12 @@ pub struct Look {
     pub certificate_reason: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Withdrawn {
+    Leaving,
+    Gone,
+}
+
 #[async_trait]
 pub trait Websites: Send + Sync {
     fn is_here(&self) -> bool;
@@ -109,12 +115,16 @@ pub trait Websites: Send + Sync {
         target: &str,
     ) -> Result<()>;
 
-    async fn unpublish(&self, asking: &dyn Asking, site: &str, origin: &str) -> Result<()>;
+    async fn unpublish(&self, asking: &dyn Asking, site: &str, origin: &str) -> Result<Withdrawn>;
+
+    async fn gone(&self, asking: &dyn Asking, sites: &[String]) -> Result<BTreeSet<String>>;
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>>;
 }
 
 #[async_trait]
 pub trait Forgetting: Send + Sync {
-    async fn of_sites(&self, tx: &Db, sites: &[String]) -> Result<bool>;
+    async fn leave(&self, tx: &Db, sites: &[String], now: DateTime<Utc>) -> Result<Vec<String>>;
+
+    async fn gone(&self, tx: &Db, sites: &[String], now: DateTime<Utc>) -> Result<()>;
 }

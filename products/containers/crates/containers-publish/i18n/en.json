@@ -25,7 +25,7 @@
         "state": "State"
       },
       "confirm": {
-        "unpublish": "The website is deleted from KeelPanel and the domain stops opening the app. The container keeps running."
+        "unpublish": "The website is deleted from KeelPanel together with its certificate, FTP accounts and backups, and the domain stops opening the app. The container keeps running."
       },
       "container": "Container",
       "create": {
@@ -39,6 +39,7 @@
       "empty": "The container opens no TCP ports",
       "error": {
         "answer": "KeelPanel answered in a way this version does not understand",
+        "changed": "{name} was changed outside Keel, so it cannot be published here",
         "foreign": "{name} was not created by Keel, so it cannot be published here",
         "gone": "There is no container {name} any more. Unpublish the website or create the container again",
         "hosting_off": "KeelPanel is off on this server. Turn it on to publish containers on a domain",
@@ -46,10 +47,12 @@
         "leaving": "{name} is being deleted",
         "not_started": "Publishing has not started yet. Try again in a moment",
         "port_address": "Port {port} is not open at 127.0.0.1 of the server, so a website cannot reach it",
+        "port_leaving": "Port {port} is still being unpublished from {domain}. Try again in a minute",
         "port_missing": "The container has no port {port}",
         "port_tcp": "{port} is not a TCP port such as 8080/tcp",
         "published": "Port {port} is already published on {domain}. Unpublish it first",
         "remote": "{name} runs on another server. Only containers of this server can be published",
+        "still_leaving": "{domain} is still being unpublished from {name}. Try again in a minute",
         "unpublish_first": "{name} is published on {domain}. Unpublish first",
         "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",
         "user": "There is no such hosting user"
@@ -67,8 +70,9 @@
       },
       "not_published": "Not published",
       "note": {
+        "changed": "{name} was changed outside Keel. The domain still leads to port {port} of the server. If you do not need that, unpublish it",
         "edit": "The domain stays the same. To change it, unpublish the port and publish it again",
-        "name_taken": "Another container now has the name {name}. The website does not lead to it",
+        "name_taken": "Another container now has the name {name}. The domain still leads to port {port} of the server. If you do not need that, unpublish it",
         "pending": "The website is being set up",
         "port_gone": "Waits for port {port}",
         "port_moved": "Port {port} moved to another port of the server. Choose it again",

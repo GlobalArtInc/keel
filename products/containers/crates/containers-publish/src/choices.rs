@@ -4,10 +4,11 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel_containers_core::api::{Subject, subject, subject_named};
 
-use crate::api::Websites;
+use crate::api::{Asking, Websites};
 use crate::asker::Asker;
 use crate::change::{by_id, is_local};
 use crate::entity::publication;
+use crate::keeper::confirmed_gone;
 use crate::{MANAGE, port};
 
 pub(crate) const CONTAINERS: &str = "containers.publication.containers";
@@ -44,7 +45,7 @@ pub(crate) fn ports() -> FunctionDef {
             let asker = Asker::of(&call)?;
             let is_local = is_local(&call, &found).await?;
             let open = port::open(websites.as_ref(), &asker, is_local, &found).await?;
-            let taken = taken(call.db(), &found, own.as_deref()).await?;
+            let taken = taken(call.db(), websites.as_ref(), &asker, &found, own.as_deref()).await?;
             let search = call.params().search.trim();
             Ok(all(open
                 .into_iter()
@@ -98,14 +99,22 @@ async fn scoped(call: &Call<OptionsQuery>) -> Result<Option<(Subject, Option<Str
     Ok(found.map(|found| (found, Some(row.id))))
 }
 
-async fn taken(db: &Db, found: &Subject, own: Option<&str>) -> Result<BTreeSet<u16>> {
-    Ok(publication::Entity::find()
+async fn taken(
+    db: &Db,
+    websites: &dyn Websites,
+    asking: &dyn Asking,
+    found: &Subject,
+    own: Option<&str>,
+) -> Result<BTreeSet<u16>> {
+    let rows = publication::Entity::find()
         .filter(publication::Column::ServerId.eq(found.server.as_str()))
         .filter(publication::Column::Container.eq(found.name.as_str()))
         .all(db)
-        .await?
+        .await?;
+    let gone = confirmed_gone(websites, asking, &rows).await?;
+    Ok(rows
         .into_iter()
-        .filter(|row| Some(row.id.as_str()) != own)
+        .filter(|row| Some(row.id.as_str()) != own && !gone.contains(&row.site_id))
         .map(|row| port::number(row.port))
         .collect())
 }

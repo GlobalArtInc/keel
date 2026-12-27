@@ -25,18 +25,17 @@ pub async fn subject_named<P>(call: &Call<P>, server: &str, name: &str) -> Resul
     }
 }
 
-pub(crate) fn stands_alone(row: &container::Model) -> bool {
-    row.kind == OWN && row.project.is_none()
-}
-
 async fn told<P>(call: &Call<P>, row: container::Model) -> Result<Subject> {
     let is_leaving = busy::underway(call)
         .await?
         .iter()
         .any(|one| one.function == REMOVE && container_in(one) == Some(row.id.as_str()));
+    let is_own = row.kind == OWN;
+    let is_alone = row.project.is_none();
     Ok(Subject {
-        is_own: row.kind == OWN,
-        stands_alone: stands_alone(&row),
+        is_own,
+        is_changed: !is_own && is_alone && row.number.is_some(),
+        stands_alone: is_own && is_alone,
         is_leaving,
         ports: recorded_ports(&row)
             .into_iter()
