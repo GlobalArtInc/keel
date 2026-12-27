@@ -636,11 +636,15 @@ async fn wait_for_ports(
     let since = clock.now();
     let mut told: Option<String> = None;
     loop {
-        let freed = publications.free(call.db(), &row.server_id, &row.name);
-        let Err(error) = freed.await else {
+        let freed = publications
+            .free(call.db(), &row.server_id, &row.name)
+            .await;
+        if freed.is_err() || told.is_some() {
+            halted(call, voice, drain, row).await?;
+        }
+        let Err(error) = freed else {
             return Ok(());
         };
-        halted(call, voice, drain, row).await?;
         if clock.now() - since >= UNPUBLISH_PATIENCE {
             let reason = Reason {
                 key: error.key().to_owned(),

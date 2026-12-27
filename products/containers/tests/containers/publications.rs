@@ -635,8 +635,10 @@ async fn a_removal_that_waits_lets_nothing_else_in_and_can_be_cancelled() {
         at("container", "containers.publication.error.leaving")
     );
 
+    finished(&harness).await;
     let task = json!({ "id": accepted["task"]["id"] });
     data(&harness, "task.cancel", task).await;
+    harness.clock().advance(TimeDelta::seconds(60));
     ended(&harness, REMOVE, "cancelled").await;
     assert!(agent.asked(OP_REMOVE).is_empty());
     harness.finish().await;
