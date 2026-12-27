@@ -302,7 +302,7 @@ impl Runner {
         );
         self.switch(&current, &previous.version)?;
         let units = self.refresh_units(&previous.version)?;
-        self.restart_units(restore.is_some()).await?;
+        self.restart(restore.is_some()).await?;
         Ok(Switched {
             version: previous.version,
             previous: current.version,
@@ -443,13 +443,7 @@ impl Runner {
         Ok(names)
     }
 
-    pub(crate) async fn restart(&self, stop_kernel: bool) -> Result<(), UpdateError> {
-        self.restart_units(stop_kernel).await?;
-        self.prune();
-        Ok(())
-    }
-
-    fn prune(&self) {
+    pub(crate) fn prune(&self) {
         let surplus = match self.surplus() {
             Ok(surplus) => surplus,
             Err(error) => {
@@ -501,7 +495,7 @@ impl Runner {
         Ok(others.into_iter().rev().skip(kept).collect())
     }
 
-    async fn restart_units(&self, stop_kernel: bool) -> Result<(), UpdateError> {
+    pub(crate) async fn restart(&self, stop_kernel: bool) -> Result<(), UpdateError> {
         self.systemctl(&["daemon-reload"]).await?;
         self.systemctl(&["restart", PRIVILEGED_UNIT]).await?;
         if stop_kernel {

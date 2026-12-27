@@ -924,6 +924,7 @@ async fn perform_update(
             let installed = runner.install(request).await?;
             report.succeeded(request);
             runner.restart(false).await?;
+            runner.prune();
             println!(
                 "installed {} from {} requested by {}; previous {}{}",
                 installed.version,
