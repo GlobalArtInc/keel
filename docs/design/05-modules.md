@@ -1591,7 +1591,7 @@ function attribute ([06-host.md](06-host.md)).
   deletion says how many copies stay in the bucket and lists what sends copies there. A module that
   names storages in its own tables tells that through the contribution `StorageUse` of the `api`, and
   clears its rows in a `within` hook on `backup.storage.delete`, in the same transaction. The `api`
-  also gives it `choices`, the storages with their names, `held`, which locks storages so that they
+  also gives it `choices`, the storages with their names and states, `held`, which locks storages so that they
   cannot be disconnected before the transaction ends, and `leaving`, the lock for the hook. A foreign
   key to `backup_storage` is not possible, since the table belongs to another module.
 - A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction
@@ -1604,8 +1604,9 @@ function attribute ([06-host.md](06-host.md)).
 - The copies in the storages are in the table `backup_copy`
   ([04-storage.md](04-storage.md#sending-of-the-copies)). Another module reaches them through the
   service `Copies` in the `api`: `queue` hands an archive over (`Parcel`), `of` tells the states of
-  the copies of some archives, `forget` has them removed and `release` keeps them until an instant,
-  without their account. All four work on the connection or the transaction of the caller. `fetch`
+  the copies of some archives, `hurry` sends those that wait at once, `forget` has them removed and
+  `release` keeps them until an instant, without their account. All five work on the connection or the
+  transaction of the caller. `fetch`
   puts a copy into a file on this server and `open` gives it as a stream of a known size for a
   download; both only read the database, and the caller checks beforehand who may read the copy
   ([04-storage.md](04-storage.md#reading-a-copy-back)). The functions `backup.copy.send`,

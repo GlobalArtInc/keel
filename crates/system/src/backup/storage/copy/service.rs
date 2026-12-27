@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -14,6 +14,7 @@ use keel_sdk::system::{Installation, SecretCipher, TaskRunner, TaskSpec};
 use super::entity::{ActiveModel, Column, Entity, Model};
 use super::fetch::{Fetched, fetched};
 use super::open::Opened;
+use super::pass::due_now;
 use super::read::Held;
 use super::room::Plan;
 use super::{CLEAN, DELETING, ERROR, QUEUED, SEND, SENDING, STORED};
@@ -129,6 +130,8 @@ pub trait Copies: Send + Sync {
     async fn queue(&self, tx: &Db, storage: &str, parcel: Parcel) -> Result<Id>;
 
     async fn of(&self, db: &Db, source: &str, ids: &[String]) -> Result<Vec<CopyView>>;
+
+    async fn hurry(&self, tx: &Db, source: &str, ids: &[String]) -> Result<usize>;
 
     async fn forget(&self, tx: &Db, source: &str, ids: &[String]) -> Result<()>;
 
@@ -343,11 +346,39 @@ impl Copies for Ledger {
             .collect()
     }
 
+    async fn hurry(&self, tx: &Db, source: &str, ids: &[String]) -> Result<usize> {
+        let now = self.parts()?.clock.now();
+        let storages = holding(tx, source, ids).await?;
+        let held = storages.iter().map(|storage| storage.id.as_str());
+        let waiting: Vec<(String, String)> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(Column::StorageId)
+            .filter(Column::StorageId.is_in(held))
+            .filter(Column::Source.eq(source))
+            .filter(of_sources(ids))
+            .filter(Column::State.eq(QUEUED))
+            .order_by_asc(Column::Id)
+            .lock_exclusive()
+            .into_tuple()
+            .all(tx)
+            .await?;
+        let (copies, theirs): (Vec<String>, BTreeSet<String>) = waiting.into_iter().unzip();
+        let hurried = copies.len();
+        due_now(tx, copies, now).await?;
+        for storage in storages {
+            if theirs.contains(&storage.id) {
+                self.send(tx, &storage.id, storage.state != WORKS).await?;
+            }
+        }
+        Ok(hurried)
+    }
+
     async fn forget(&self, tx: &Db, source: &str, ids: &[String]) -> Result<()> {
         let now = self.parts()?.clock.now();
         for storage in holding(tx, source, ids).await? {
             let unwanted = Condition::all()
-                .add(Column::StorageId.eq(storage.as_str()))
+                .add(Column::StorageId.eq(storage.id.as_str()))
                 .add(Column::Source.eq(source))
                 .add(of_sources(ids))
                 .add(Column::State.ne(DELETING));
@@ -363,7 +394,7 @@ impl Copies for Ledger {
                 .exec(tx)
                 .await?;
             if marked.rows_affected > 0 {
-                self.clean(tx, &storage, false).await?;
+                self.clean(tx, &storage.id, false).await?;
             }
         }
         Ok(())
@@ -382,7 +413,7 @@ impl Copies for Ledger {
                 .col_expr(Column::ExpiresAt, Expr::value(until))
                 .col_expr(Column::AccountId, Expr::value(Option::<String>::None))
                 .col_expr(Column::UpdatedAt, Expr::value(now))
-                .filter(Column::StorageId.eq(storage.as_str()))
+                .filter(Column::StorageId.eq(storage.id.as_str()))
                 .filter(Column::Source.eq(source))
                 .filter(of_sources(ids))
                 .filter(Column::State.ne(DELETING))
@@ -408,7 +439,7 @@ impl Copies for Ledger {
     }
 }
 
-async fn holding(tx: &Db, source: &str, ids: &[String]) -> Result<Vec<String>> {
+async fn holding(tx: &Db, source: &str, ids: &[String]) -> Result<Vec<storage::Model>> {
     let storages: Vec<String> = Entity::find()
         .select_only()
         .column(Column::StorageId)
@@ -424,10 +455,7 @@ async fn holding(tx: &Db, source: &str, ids: &[String]) -> Result<Vec<String>> {
         .order_by_asc(storage::Column::Id)
         .lock(LockType::KeyShare)
         .all(tx)
-        .await?
-        .into_iter()
-        .map(|storage| storage.id)
-        .collect())
+        .await?)
 }
 
 fn of_sources(ids: &[String]) -> SimpleExpr {

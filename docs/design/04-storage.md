@@ -536,7 +536,13 @@ each other's task; the second task finds nothing to do.
 
 **Only a storage that works is used.** While it is `down` or `full`, a copy handed over waits without a
 task, and a task that was already asked for takes nothing: a storage without room is tried with one copy
-and not with all of them. Only the passes ask for a task that tries such a storage.
+and not with all of them. Only the passes and a request to send now ask for a task that tries such a
+storage.
+
+**Send now.** `Copies::hurry` takes archives of a module and makes their copies in `queued` due at once,
+whatever `next_at` says, and asks for a task for each of their storages. When the storage does not work,
+that task tries it as the task of a pass does. Copies in any other state stay as they are, and the answer
+is how many copies were touched. The storages are locked first and then the copies by id.
 
 **What a failure does.**
 
