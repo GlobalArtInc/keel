@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU16;
 use std::time::Duration;
 
@@ -19,8 +19,8 @@ use crate::busy::{Busy, IN_PROGRESS, of_container};
 use crate::clean;
 use crate::container::READ;
 use crate::create::{
-    PORT_CLOSED, PORT_MAX, SERVER_PORT, SERVER_PORT_MIN, drawn_inside, drawn_on_server,
-    port_of_this_server,
+    PORT_CLOSED, PORT_MAX, SERVER_PORT, SERVER_PORT_MIN, closed_at, drawn_inside, drawn_on_server,
+    port_without_address,
 };
 use crate::entity::container;
 use crate::offers::{self, OWN, Offers};
@@ -58,7 +58,6 @@ const PAGE: &str = "main";
 pub(crate) const ID_MAX: usize = 128;
 const ADDRESS_MAX: usize = 45;
 const PATIENCE: Duration = Duration::from_secs(4);
-const THIS_SERVER: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
@@ -685,8 +684,12 @@ fn add() -> FunctionDef {
         .audit_result()
         .handler(|call: Call<NewPort>| async move {
             let asked = call.params();
-            let port = port_of_this_server(asked.port, asked.server_port)?;
+            let wanted = port_without_address(asked.port, asked.server_port)?;
             let held = held(&call, &asked.id, asked.recorded.as_ref()).await?;
+            let port = Port {
+                address: closed_at(&held.server),
+                ..wanted
+            };
             let mut ports = held.ports.clone();
             ports.push(port.clone());
             altered(&call, ADD, held, ports, Some(port), Some(SERVER_PORT)).await
@@ -707,7 +710,7 @@ fn edit() -> FunctionDef {
         .handler(|call: Call<OtherPort>| async move {
             let asked = call.params();
             let (container, line) = parted(&asked.id)?;
-            let wanted = port_of_this_server(asked.port, Some(asked.server_port))?;
+            let wanted = port_without_address(asked.port, Some(asked.server_port))?;
             let held = held(&call, container, asked.recorded.as_ref()).await?;
             let place = held.place(line, |port, _| is_tcp(port))?;
             let site = held.server.site();
@@ -768,7 +771,7 @@ fn close() -> FunctionDef {
             let held = held(&call, container, asked.recorded.as_ref()).await?;
             let place = held.place(line, |port, site| is_tcp(port) && is_open(port, site))?;
             let port = Port {
-                address: Some(THIS_SERVER),
+                address: closed_at(&held.server),
                 ..held.ports[place].clone()
             };
             let ports = held.with(place, port.clone());
