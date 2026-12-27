@@ -52,6 +52,22 @@ impl TestPipe {
         within("the handshake", handshake(Box::new(stream), path, headers)).await
     }
 
+    pub(crate) async fn upgraded<S>(stream: S, protocol: Option<String>) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::speaking(Box::new(stream), Vec::new(), protocol).await
+    }
+
+    async fn speaking(
+        stream: Box<dyn Transport>,
+        heard: Vec<u8>,
+        protocol: Option<String>,
+    ) -> Self {
+        let socket = WebSocketStream::from_partially_read(stream, heard, Role::Client, None).await;
+        Self { socket, protocol }
+    }
+
     pub fn protocol(&self) -> Option<&str> {
         self.protocol.as_deref()
     }
@@ -183,8 +199,7 @@ async fn handshake(
     );
     let protocol = answer.header("sec-websocket-protocol").map(str::to_owned);
     let rest = raw.split_off(body_start);
-    let socket = WebSocketStream::from_partially_read(stream, rest, Role::Client, None).await;
-    Ok(TestPipe { socket, protocol })
+    Ok(TestPipe::speaking(stream, rest, protocol).await)
 }
 
 async fn read_more(stream: &mut Box<dyn Transport>, raw: &mut Vec<u8>, path: &str) {

@@ -69,6 +69,7 @@ pub(crate) const API_PREFIX: &str = "/api/v1";
 pub const BODY_LIMIT: usize = 1024 * 1024;
 pub const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const PIPE_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
@@ -235,7 +236,7 @@ impl Http {
             .route("/call/{func}", get(call::get).post(call::post))
             .route("/i18n", get(i18n::serve))
             .route("/events", get(events::serve))
-            .route("/pipe", get(pipe::serve))
+            .route("/pipe", get(pipe::serve).connect(pipe::serve))
             .route(
                 "/x/{module}/{name}",
                 get(raw::get)
@@ -309,10 +310,17 @@ impl Http {
         let addr = listener.local_addr().map_err(HttpError::LocalAddr)?;
         let listener = listener.into_std().map_err(HttpError::LocalAddr)?;
         let handle = axum_server::Handle::new();
-        let server = axum_server::from_tcp_rustls(listener, RustlsConfig::from_config(config))
+        let mut server = axum_server::from_tcp_rustls(listener, RustlsConfig::from_config(config))
             .map_err(HttpError::Serve)?
             .map(prompt_tls)
             .handle(handle.clone());
+        server
+            .http_builder()
+            .http2()
+            // https://www.rfc-editor.org/rfc/rfc8441#section-3
+            .enable_connect_protocol()
+            // https://www.rfc-editor.org/rfc/rfc9113#section-6.9.2
+            .initial_connection_window_size(CONNECTION_WINDOW);
         let service = self
             .router()
             .into_make_service_with_connect_info::<SocketAddr>();

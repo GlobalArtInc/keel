@@ -66,7 +66,7 @@ below).
 | `GET /api/v1/instance` | instance identity for peers, `InstanceInfo`: `instanceId`, `keel`, `protocol`, `products`, the instance public key, `features` and service kinds; served outside authentication, `503 unavailable` without an instance identity; `?challenge=` of 32 to 128 letters, digits, `-` and `_` answers `ProvenInstance`, the same with `proof`, a signature of the instance key over the challenge and the handshake, and a malformed or repeated challenge `422 validation` with `keel.error.challenge` on `challenge` ([07-ecosystem.md](07-ecosystem.md)) |
 | `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
-| `GET /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
+| `GET /api/v1/pipe`, over HTTP/2 `CONNECT /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
 | `GET /brand/logo.svg`, `GET /brand/<id>/logo.svg` | the effective brand's logo and each compiled-in bundle's, served from the bundle's `assets` or the kernel's own logo, `no-store` ([08-frontend.md](08-frontend.md)) |
 | `GET /brand/mark.svg`, `GET /brand/<id>/mark.svg` | the sign, under the same headers: a logo uploaded for the host, otherwise the leading enabled product's mark (`/boot` rule, [08-frontend.md](08-frontend.md)) or the kernel's own for the platform brand, `404` for a product without one; by id, the bundle's own mark |
 | `/login?key=…` | the page that redeems a one-time login key same-origin ([07-ecosystem.md](07-ecosystem.md)) |
@@ -520,6 +520,13 @@ Sec-WebSocket-Protocol: keel.pipe.1, <64 hex digits>
 101  Sec-WebSocket-Protocol: keel.pipe.1
 ```
 
+HTTP/2 has no `Upgrade`, so there the handshake is the extended `CONNECT` of
+[RFC 8441](https://www.rfc-editor.org/rfc/rfc8441), which the installation announces in its
+settings: `CONNECT` with `:protocol` set to `websocket`, the same path and headers, answered `200`
+in place of `101`. A proxy that speaks HTTP/2 to the installation turns the one into the other by
+itself. The checks, the refusals and the frames are the same, and the stream shares its connection
+with other requests, which go on when it ends. No other route takes `CONNECT`.
+
 What is wrong is told by an ordinary envelope before the connection turns into a WebSocket, checked
 in this order, a credential that is not valid and a foreign `Origin` before all of it, as on any
 route. A browser shows the page none of it, which is why everything a person should read is
@@ -549,8 +556,11 @@ answered by the call.
   one frame. A text frame, a longer message or a frame that breaks the protocol of WebSocket ends
   the stream as `misused`, and nothing of it reaches the module. Frames keep no boundaries: bytes
   may arrive cut otherwise than they were sent.
-- Nothing is queued in either direction: the next piece is read once the last one is written, so a
-  slow client slows the machine down and a slow machine slows the input down, neither the other.
+- Output is not queued: the next piece is read once the last one is written, so a slow client slows
+  the machine down. Input is read as it comes, so that a machine that does not read it holds up
+  nobody else on a connection they share. At most 1 MiB of it waits for the machine, in the order it
+  came; more ends that one stream as `failed`. What waits when the client leaves is still given to
+  the machine for up to 2 seconds.
 - A stream that takes no more input is still read for up to 2 seconds, so the last output of a
   machine that is going off reaches the client and the stream ends as `done`; one that does not end
   by then ends as `failed`.
@@ -585,11 +595,10 @@ An open stream outlives neither the rights it was opened with nor the server:
   answers it without the page. A client that sends neither a frame nor an answer for 90 seconds is
   gone, `silent`. A ping queues behind the output already sent, so a client too slow to take that
   output within the time may be closed as `silent` under a machine that never stops writing, though
-  it is still there. The time is counted only while the server waits for the client, so a machine
-  that does not read its input costs nobody the screen. A connection that breaks meanwhile is found
-  by a ping that cannot be sent and ends as `left`: within a ping or two when the system of the
-  client answers that it is closed, and when the network is simply gone, once the operating system
-  gives up repeating what it sent, about a quarter of an hour on Linux.
+  it is still there. The client is heard whether or not the machine reads its input, so such a
+  machine costs nobody the screen. A connection that breaks ends the stream as `left`, within a ping
+  or two at the latest when the system of the client answers that it is closed; when the network is
+  simply gone, the stream ends as `silent`.
 - A stream is closed as `limit` after 8 hours, whatever goes on in it.
 - A process that stops closes every stream as `draining`, and those that wait for their ticket as
   `unclaimed`, and waits up to 5 seconds for the clients to be told and for the ends to be
@@ -613,7 +622,7 @@ WebSocket closes with where it has one, are:
 | `done` | 1000 | the stream ended by itself | offers to connect again |
 | `left` | — | the client closed the stream or disappeared | — |
 | `silent` | 1011 | the client said nothing for 90 seconds | connects again |
-| `failed` | 1011 | reading or writing the stream failed, or the rights could not be checked | connects again |
+| `failed` | 1011 | reading or writing the stream failed, more than 1 MiB of input waited for the machine, or the rights could not be checked | connects again |
 | `draining` | 1012 | the process is stopping | connects again |
 | `misused` | 1003 | a text frame, a message above 64 KiB, or a frame that breaks the protocol | does not connect again |
 | `expired` | 4001 | the session, the right or the ownership is gone | does not connect again |

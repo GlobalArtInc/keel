@@ -194,4 +194,17 @@ mod tests {
         assert!(!is_trusted(Some(IpAddr::from([10, 0, 0, 1])), &trusted));
         assert!(!is_trusted(None, &trusted));
     }
+
+    #[test]
+    fn the_host_header_stands_before_the_authority_of_the_request() {
+        let uri = Uri::from_static("https://upstream.example:1500/api/v1/pipe");
+        let forwarded = headers(&[
+            ("host", "panel.example"),
+            ("x-forwarded-host", "public.example"),
+        ]);
+        assert_eq!(authority(&forwarded, &uri, true), Some("public.example"));
+        assert_eq!(authority(&forwarded, &uri, false), Some("panel.example"));
+        let bare = headers(&[]);
+        assert_eq!(authority(&bare, &uri, true), Some("upstream.example:1500"));
+    }
 }
