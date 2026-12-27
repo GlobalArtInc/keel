@@ -11,19 +11,12 @@ import {
   untracked,
 } from '@angular/core';
 import { KeelBoot, KeelClient, KeelI18n, isTaskRef } from '@globalart/keel/client';
-import {
-  KeelFormComponent,
-  injectKeelWidgets,
-  noticeOf,
-  tellNotice,
-  type Saved,
-} from '@globalart/keel/forms';
+import { KeelFormComponent, injectKeelWidgets, type Saved } from '@globalart/keel/forms';
 import type { Descriptor } from '@globalart/keel/meta';
 import {
   PhxErrorComponent,
   PhxLoaderComponent,
   PhxPanelComponent,
-  PhxToastService,
   type PhxFormSheetCanClose,
 } from '@globalart/phoenix-ui';
 import { RETRY_KEY, describeError } from '../messages';
@@ -87,7 +80,6 @@ export class KeelFormScreenComponent {
   private readonly boot = inject(KeelBoot);
   private readonly i18n = inject(KeelI18n);
   private readonly tasks = inject(KeelTasks);
-  private readonly toasts = inject(PhxToastService);
   private readonly widgets = injectKeelWidgets();
   private readonly loader = formLoader(() => ({
     client: this.client,
@@ -128,19 +120,15 @@ export class KeelFormScreenComponent {
     return state.phase === 'ready' && state.form.group.dirty;
   }
 
-  async submitted(envelope: Saved): Promise<void> {
-    if (!isTaskRef(envelope.data)) {
-      this.form().group.markAsPristine();
-      this.saved.emit(envelope);
-      return;
-    }
+  submitted(envelope: Saved): void {
     const form = this.form();
-    const title = this.i18n.t(form.title);
-    const outcome = await this.tasks.follow(envelope.data, { title });
-    if (outcome?.ok) {
-      form.group.markAsPristine();
-      tellNotice(this.toasts, this.i18n, noticeOf(form.descriptor, outcome.data));
-      this.saved.emit(outcome);
+    if (isTaskRef(envelope.data)) {
+      void this.tasks.follow(envelope.data, {
+        title: this.i18n.t(form.title),
+        func: form.descriptor.name,
+      });
     }
+    form.group.markAsPristine();
+    this.saved.emit(envelope);
   }
 }

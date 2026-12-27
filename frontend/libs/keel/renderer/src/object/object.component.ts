@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import { isObject, unreachable } from '@globalart/keel/forms';
 import type { Action, CallError, Descriptor, Envelope } from '@globalart/keel/meta';
@@ -10,7 +10,8 @@ import {
   PhxPageHeaderComponent,
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
-import { catchError, combineLatest, map, of, startWith, switchMap } from 'rxjs';
+import { catchError, combineLatest, filter, map, of, startWith, switchMap } from 'rxjs';
+import { KeelFollowedActions } from '../action/arrival';
 import { withFacts } from '../action/facts';
 import { KeelActionRunner, labelKeyOf, lacksScreenParams, type Row } from '../action/runner';
 import {
@@ -21,6 +22,7 @@ import {
   toolbarActionsOf,
   type RowScope,
 } from '../list/actions';
+import { concerns } from '../list/invalidate';
 import { RETRY_KEY, describeError } from '../messages';
 import { KeelNavigation } from '../navigation';
 import { KeelPropsComponent } from './props.component';
@@ -149,6 +151,15 @@ export class KeelObjectComponent {
       params: this.params(),
     };
   });
+
+  constructor() {
+    inject(KeelFollowedActions)
+      .ended$.pipe(
+        filter((func) => concerns(this.descriptor(), func)),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.retry());
+  }
 
   retry(): void {
     this.attempt.update((count) => count + 1);

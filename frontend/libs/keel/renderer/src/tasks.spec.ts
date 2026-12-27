@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ApplicationRef } from '@angular/core';
@@ -14,6 +14,7 @@ import {
   type DownloadResult,
   type TaskDetail,
 } from '@globalart/keel/client';
+import { isObject } from '@globalart/keel/forms';
 import type { Boot, Descriptor, Envelope, TaskProgress, TaskRef } from '@globalart/keel/meta';
 import { KeelTasks, TASK_POLL_MS, TASK_QUIET_MS, type TaskOpener } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
@@ -22,6 +23,7 @@ import { throwError } from 'rxjs';
 import { KeelFollowedActions } from './action/arrival';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
+const FUNCTIONS = resolve(__dirname, '../../../../../contracts/dump/admin/functions');
 const TASK = '01J9Q3W6B1R8N5X2K4T7M0V9T1';
 const DOWNLOAD = 'task.download';
 const TOAST = `keel-task-${TASK}`;
@@ -152,6 +154,31 @@ function toasts(): PhxToastItem[] {
 function expecting(): jest.SpyInstance {
   return jest.spyOn(TestBed.inject(KeelRestart), 'expect').mockImplementation(() => undefined);
 }
+
+function answersWithTask({ ui, result }: Descriptor): boolean {
+  const defs = isObject(result) ? result['$defs'] : null;
+  return ui?.result === 'task' || (isObject(defs) && 'TaskLink' in defs);
+}
+
+function showsOnce(node: unknown): boolean {
+  if (typeof node !== 'object' || node === null) {
+    return false;
+  }
+  const marks = isObject(node) ? node['x-keel'] : null;
+  return (isObject(marks) && marks['once'] === true) || Object.values(node).some(showsOnce);
+}
+
+describe('the contract of the functions that answer with a task', () => {
+  it('no function that answers with a task shows a value once', () => {
+    const tasked = readdirSync(FUNCTIONS)
+      .map((file) => JSON.parse(readFileSync(join(FUNCTIONS, file), 'utf8')) as Descriptor)
+      .filter(answersWithTask);
+    expect(tasked.length).toBeGreaterThan(0);
+    expect(
+      tasked.filter(({ result }) => showsOnce(result)).map((descriptor) => descriptor.name),
+    ).toEqual([]);
+  });
+});
 
 describe('KeelTasks', () => {
   beforeEach(() => {
@@ -410,6 +437,8 @@ describe('KeelTasks', () => {
     ]);
     const stream = await boot(mock);
     const tasks = TestBed.inject(KeelTasks);
+    const ended: string[] = [];
+    TestBed.inject(KeelFollowedActions).ended$.subscribe((func) => ended.push(func));
     tick();
     await advance();
 
@@ -418,6 +447,7 @@ describe('KeelTasks', () => {
     await advance();
     expect(await first).toBeNull();
     expect(toasts()).toEqual([]);
+    expect(ended).toEqual([]);
     expect(sessionStorage.getItem(KEPT)).toBe(RECORD);
 
     const second = tasks.follow(ref(), OPENER);
@@ -425,6 +455,7 @@ describe('KeelTasks', () => {
     await advance();
     expect(await second).toEqual(gone);
     expect(toasts()).toEqual([expect.objectContaining({ status: 'danger', text: 'Not found' })]);
+    expect(ended).toEqual(['dns.zone.export']);
     expect(sessionStorage.getItem(KEPT)).toBeNull();
   });
 });

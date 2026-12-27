@@ -339,8 +339,8 @@ components, with the schema deciding what the descriptor leaves open:
   selection bar when the list's edit action names a form with a non-empty `ui.multi`: one row
   per field with a toggle that is the mask and the field's own control, built from the descriptor
   with its pages and field conditions stripped; a `422` at `mask[i]` lands on the i-th masked
-  field, at `fields.<name>` on its field, a `TaskRef` opens the progress modal and a
-  `GroupResult` closes the modal, toasts the count and reloads the table.
+  field, at `fields.<name>` on its field, a `TaskRef` closes the modal and leaves the task to the
+  background, and a `GroupResult` closes the modal, toasts the count and reloads the table.
 - File control. `control: file` renders `phx-file-field` with `accept` from `x-keel.file.types`
   and `maxSize` from `maxBytes`; a form whose descriptor is of kind `upload` submits through the
   client's `upload`, the envelope handled as a submit's.
@@ -782,6 +782,11 @@ by the result covers the page only when this page saw the task going and the ser
 silent meanwhile, so an old outcome covers nothing. `redirect` navigates, `download` hands the file
 to the browser.
 
+Whoever started a task goes on from the moment it is accepted and says nothing of its success. A
+list, a tree and a card are read again when a task of a function ends, however it ends, if they name
+that function in `invalidate_on` or in their actions. Nobody waits at the screen for the outcome, so
+a function that answers with a task shows no `x-keel.once` value, which a contract test holds.
+
 The outcome of a form, an upload or a wizard on the screen a route opened (depth 0, no `params`
 given by a host) is handled by `keel-screen`: a saved envelope shows the success toast
 `keel.action.done` with the title of the screen, unless the result carries a notice, and then
@@ -792,12 +797,17 @@ while the Cancel button of the form leaves without asking. Leaving is `KeelNavig
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
-it goes back in the history. A host that passes `params` receives the outputs only.
+it goes back in the history. A host that passes `params` receives the outputs only. A submit that
+answers a `TaskRef` leaves in the same way as soon as it is accepted, without a toast of its own,
+and what was typed is not kept: after a failed task it is entered again.
 
 An action whose descriptor has `ui.after` names in `after.function` the screen the shell goes to once
-the action has succeeded, the task it started included; that screen takes the place of the address of
-the action, so a reload of the page does not ask to run the action again. The success is told by the
-toast described below, unless the result carries a notice. Such an
+the action has succeeded, or as soon as the task it starts is accepted; that screen takes the place of
+the address of the action, so a reload of the page does not ask to run the action again. The success
+of an action without a task is told by the toast described below, unless the result carries a notice;
+that of a task is told by `KeelTasks`. Without `after`, the screen of an action that started a task
+leaves for the screen that opened it; where it cannot leave, it says `keel.shell.tasks.background`
+with "Details", and shows the button of the action again when the task ends. Such an
 action runs only when it was opened from inside the panel, by a navigation of the router from the
 home screen or from another screen: on a first load, a reload, a move through the history or the
 return from signing in it neither asks nor runs, and the address is replaced with that of

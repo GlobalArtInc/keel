@@ -11,6 +11,7 @@ import {
   UNAUTHENTICATED_KEY,
   announcesRestart,
   isActive,
+  isCancellable,
   isDownloadRef,
   type TaskDetail,
 } from '@globalart/keel/client';
@@ -75,10 +76,6 @@ const SILENT_STATUSES: readonly number[] = [0, 502, 503, 504];
 
 function isSilence(error: unknown): boolean {
   return error instanceof HttpErrorResponse && SILENT_STATUSES.includes(error.status);
-}
-
-function isGoing(detail: TaskDetail): boolean {
-  return isActive(detail.state) || (detail.state === 'interrupted' && detail.resumable);
 }
 
 function outcomeOf(detail: TaskDetail): Envelope | null {
@@ -211,7 +208,7 @@ class TaskFollow {
       this.arm();
     } else if (!answer.ok) {
       this.refused(answer, answer.error);
-    } else if (isGoing(answer.data)) {
+    } else if (isCancellable(answer.data)) {
       this.seen = true;
       this.arm();
       if (this.again) {
@@ -232,6 +229,7 @@ class TaskFollow {
       this.fail(error);
     }
     this.forget();
+    this.deps.followed.finished(this.task.func);
     this.settle(this.restored ? null : outcome);
   }
 

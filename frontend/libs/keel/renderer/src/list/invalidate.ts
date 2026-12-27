@@ -1,4 +1,4 @@
-import type { Event as KeelEvent } from '@globalart/keel/meta';
+import type { Descriptor, Event as KeelEvent } from '@globalart/keel/meta';
 import { auditTime, filter, type Observable } from 'rxjs';
 
 export const MASK_SUFFIX = '.*';
@@ -14,6 +14,14 @@ export function maskMatches(mask: string, name: string): boolean {
 
 export function matchesAny(masks: readonly string[], name: string): boolean {
   return masks.some((mask) => maskMatches(mask, name));
+}
+
+export function concerns(descriptor: Descriptor, func: string): boolean {
+  const ui = descriptor.ui;
+  return (
+    matchesAny(ui?.invalidate_on ?? [], func) ||
+    (ui?.actions ?? []).some((action) => action.function === func || action.screen === func)
+  );
 }
 
 export function invalidations(
