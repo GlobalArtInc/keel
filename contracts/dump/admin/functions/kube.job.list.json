@@ -330,6 +330,19 @@
         "sortable": true
       }
     ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "kube.object.create",
+        "icon": "plus",
+        "params": {
+          "cluster": "$screen.params.cluster",
+          "namespaces": "$screen.params.namespaces",
+          "kind": "job"
+        }
+      }
+    ],
     "empty": {
       "title": "kube.job.empty"
     },

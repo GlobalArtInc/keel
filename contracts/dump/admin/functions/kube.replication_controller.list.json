@@ -297,6 +297,17 @@
           ]
         },
         "row_only": true
+      },
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "kube.object.create",
+        "icon": "plus",
+        "params": {
+          "cluster": "$screen.params.cluster",
+          "namespaces": "$screen.params.namespaces",
+          "kind": "replication_controller"
+        }
       }
     ],
     "row_actions": [
