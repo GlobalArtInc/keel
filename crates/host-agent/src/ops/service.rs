@@ -113,6 +113,7 @@ fn act(
     if args.name == postgres::SERVICE {
         prepare_clients(call, verb, boot)?;
     }
+    software::mariadb_startable(call.policy, &args.name)?;
     systemctl(call, command, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
     Ok(json!({ "name": args.name, verb: true }))
 }

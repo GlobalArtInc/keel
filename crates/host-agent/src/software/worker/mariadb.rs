@@ -5,10 +5,12 @@ use std::path::Path;
 use super::{Run, unit_file};
 use crate::accounts::Accounts;
 use crate::ops::mariadb::server;
-use crate::policy::tool;
+use crate::policy::{Policy, tool};
 use crate::postgres::files::{Folder, PUBLIC, is_directory, look};
 use crate::process;
-use crate::protocol::{ERROR_FOREIGN, ERROR_HELD, ERROR_PORT, ERROR_STOPPED, Failure};
+use crate::protocol::{
+    ERROR_FOREIGN, ERROR_HELD, ERROR_INTERRUPTED, ERROR_PORT, ERROR_STOPPED, Failure,
+};
 use crate::software::apt::Action;
 use crate::software::catalogue::{Held, Inventory};
 use crate::software::store::Store;
@@ -16,10 +18,13 @@ use crate::software::{FAILED, INACTIVE, inventory, standing};
 
 const PACKAGE: &str = "mariadb-server";
 const SERVICE: &str = "mariadb";
+const SERVICE_NAMES: [&str; 3] = [SERVICE, "mysql", "mysqld"];
+const SERVICE_SUFFIX: &str = ".service";
 const OWNER: &str = "mysql";
 const INSTALLING: &str = "mariadb.installing";
 const REMOVING: &str = "mariadb.removing";
 const AWAKE: [&str; 2] = ["active", "reloading"];
+const DOWN: [&str; 2] = [INACTIVE, FAILED];
 const PORT: u16 = 3306;
 const LISTENS: &str = "0A";
 const LISTENERS: &str = "proc/net/tcp";
@@ -32,6 +37,24 @@ const LOCAL_ONLY: &str = "[mysqld]\nbind-address = 127.0.0.1\n";
 
 pub(in crate::software) fn unfinished(store: &Store) -> Result<bool, Failure> {
     Ok(store.flagged(INSTALLING)? || store.flagged(REMOVING)?)
+}
+
+pub(crate) fn startable(policy: &Policy, service: &str) -> Result<(), Failure> {
+    let name = service.strip_suffix(SERVICE_SUFFIX).unwrap_or(service);
+    if !SERVICE_NAMES.contains(&name) {
+        return Ok(());
+    }
+    let unchecked = match Store::open(&policy.tools().software_dir)? {
+        Some(store) => store.flagged(INSTALLING)?,
+        None => false,
+    };
+    if unchecked {
+        return Err(Failure::new(
+            ERROR_INTERRUPTED,
+            "the installation of MariaDB is not finished, so nobody knows yet whether the server is closed to the network; repeat the installation or remove the program",
+        ));
+    }
+    Ok(())
 }
 
 fn forget(store: &Store) -> Result<(), Failure> {
@@ -99,13 +122,24 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn check_empty(&self) -> Result<(), Failure> {
+    fn check_empty(&mut self) -> Result<(), Failure> {
         let package = inventory(self.policy)?.state(PACKAGE);
         if package.is_none() {
             return Ok(());
         }
-        if !self.awake()? {
-            if package == Some(Held::Broken) && self.store.flagged(REMOVING)? {
+        let state = standing(self.policy, &unit_file(SERVICE))?.state;
+        if !AWAKE.contains(&state.as_str()) {
+            let down = DOWN.contains(&state.as_str());
+            if down && self.store.flagged(INSTALLING)? {
+                if !self.mariadb_at_risk {
+                    self.log.say(
+                        "the installation of this server was never finished and it does not run, so it is removed without being asked",
+                    );
+                }
+                self.mariadb_at_risk = true;
+                return Ok(());
+            }
+            if down && package == Some(Held::Broken) && self.store.flagged(REMOVING)? {
                 return Ok(());
             }
             return Err(Failure::new(
@@ -180,7 +214,7 @@ impl Run<'_> {
 
     pub(super) fn abandon_mariadb(&mut self) -> Result<(), Failure> {
         let removal = self.job.action == Action::Remove;
-        if !removal {
+        if !removal || self.store.flagged(INSTALLING)? {
             self.shut_mariadb()?;
         }
         match inventory(self.policy)?.state(PACKAGE) {
@@ -191,9 +225,8 @@ impl Run<'_> {
     }
 
     fn shut_mariadb(&mut self) -> Result<(), Failure> {
-        let down = standing(self.policy, &unit_file(SERVICE)).is_ok_and(|now| {
-            [INACTIVE, FAILED].contains(&now.state.as_str()) && now.starts != Some(true)
-        });
+        let down = standing(self.policy, &unit_file(SERVICE))
+            .is_ok_and(|now| DOWN.contains(&now.state.as_str()) && now.starts != Some(true));
         if down {
             return Ok(());
         }

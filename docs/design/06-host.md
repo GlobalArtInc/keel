@@ -1139,9 +1139,15 @@ is its own.
   system ones and `keel_agent`, and for accounts and roles besides `root`, `mysql`, `mariadb.sys` and
   `debian-sys-maint` of `localhost`. What is found is `host.error.held` with at most 10 names of each
   kind, each cut to 64 characters; no password or hash is read. A server that does not run is
-  `host.error.stopped`. apt may remove `mariadb-server` and packages `mariadb-plugin-provider-*` that
-  hang on it; any other one, such as `default-mysql-server`, is `host.error.conflict` with its name.
-  The server is asked once more right before `apt-get remove`.
+  `host.error.stopped`, except when the mark of an unfinished installation is there: the panel never
+  took that server for its own, so one that is down is removed unasked, while a running one is asked
+  with the mark as without it. apt may remove `mariadb-server` and packages
+  `mariadb-plugin-provider-*` that hang on it; any other one, such as `default-mysql-server`, is
+  `host.error.conflict` with its name. The server is asked once more right before `apt-get remove`.
+- **Not started unchecked.** While the mark `mariadb.installing` is there, during the job and after a
+  failed one, `host.service.start` with and without `boot` and `host.service.restart` answer
+  `host.error.interrupted` for `mariadb` and its aliases `mysql` and `mysqld`, and a mark that cannot
+  be read refuses them too. `stop`, `reload` and `status` work as before.
 - **What stays.** `/var/lib/mysql`, `/etc/mysql` with the file of the agent, `mariadb-client` and the
   module `mysql` of PHP. A later installation starts on that data.
 - **Repeats.** The marks `mariadb.installing` and `mariadb.removing` in `software_dir` are written
@@ -1149,8 +1155,8 @@ is its own.
   `apt-get remove`. The first goes when the server has passed the questions above, the second when the
   package is gone; both go when a failed job left no server behind. While one is there the program is
   `partial`. A repeated installation goes through all the checks again; a repeated removal asks a
-  server that runs, and goes on without asking only when the mark is there and dpkg says that the
-  package is already half removed.
+  server that runs, and goes on without asking one that is down when the mark of the removal is there
+  and dpkg says that the package is already half removed.
 
 ## Audit
 
@@ -1390,13 +1396,16 @@ the agent's and the worker checks them against the catalogue and the policy agai
 is bounded: one job at a time, 20 kept, a log of at most 4 MiB each. The packages themselves are
 trusted as far as apt trusts the sources of the host, and their scripts run as root.
 
-Two things about MariaDB are left open and known. Its package starts the server inside apt, and the
+Three things about MariaDB are left open and known. Its package starts the server inside apt, and the
 agent can ask it only when apt is done. Settings an administrator left in `/etc/mysql` that are
 stronger than those of the agent can therefore open port 3306 for that time, and a worker killed in it
-leaves the server running, `partial` in the list, until the installation is repeated. And an
+leaves the server running, `partial` in the list, until the installation is repeated. An
 installation takes over a data directory that belongs to `mysql` with every account in it: the agent
 refuses nameless ones and a `root` of another host, while any other login works again with the
-password it had.
+password it had. And a mark an interrupted installation left counts for a MariaDB an administrator
+installs by hand afterwards as well: until the installation is repeated the panel does not start that
+server, the repeat stops it when it answers the network, and a removal takes it unasked while it is
+down, though its data stays.
 
 The review of M4 went over the agent, the root half of the update and the release verifier as an
 adversary would, and every finding it fixed carries a named test in the crate it concerns: the

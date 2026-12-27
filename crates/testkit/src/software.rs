@@ -43,6 +43,7 @@ const MARIADB: &str = "mariadb";
 const MARIADB_HOLDS: &str = "mariadb-holds";
 const MARIADB_LISTENS: &str = "mariadb-listens";
 const MARIADB_BREAKS: &str = "mariadb-breaks";
+const MARIADB_WAKES: &str = "mariadb-wakes";
 const MARIADB_STARTED_WITH: &str = "mariadb-started-with";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
@@ -104,6 +105,10 @@ for name in $names; do
     'remove mariadb-server') echo inactive > ROOT/units/mariadb.service ;;
   esac
 done
+exit 0
+"#;
+const DPKG: &str = r#"LOCKED
+if [ -e ROOT/mariadb-wakes ]; then rm ROOT/mariadb-wakes; echo active > ROOT/units/mariadb.service; fi
 exit 0
 "#;
 const DPKG_QUERY: &str = r#"shift 2
@@ -252,7 +257,7 @@ impl SoftwareHost {
         host.leaves_fpm("active", "enabled")?;
         for (name, body) in [
             ("apt-get", APT_GET),
-            ("dpkg", LOCKED),
+            ("dpkg", DPKG),
             ("dpkg-query", DPKG_QUERY),
             ("systemctl", SYSTEMCTL),
             ("systemd-run", SYSTEMD_RUN),
@@ -375,6 +380,10 @@ impl SoftwareHost {
 
     pub fn mariadb_installation_breaks(&self) -> io::Result<()> {
         self.set(MARIADB_BREAKS, "")
+    }
+
+    pub fn mariadb_wakes_with_dpkg(&self) -> io::Result<()> {
+        self.set(MARIADB_WAKES, "")
     }
 
     pub fn mariadb_started_with(&self) -> io::Result<String> {

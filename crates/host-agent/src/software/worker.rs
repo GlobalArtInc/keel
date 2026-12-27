@@ -23,6 +23,7 @@ use crate::protocol::{
     ERROR_NOT_FOUND, ERROR_TIMEOUT, ERROR_UNSUPPORTED, Failure,
 };
 
+pub(crate) use mariadb::startable as mariadb_startable;
 pub(super) use mariadb::unfinished as mariadb_unfinished;
 
 const EXIT_DONE: u8 = 0;

@@ -27,6 +27,7 @@ use grant::Grant;
 use store::{Job, Phase, State, now};
 
 pub(crate) use store::Store;
+pub(crate) use worker::mariadb_startable;
 pub use worker::serve;
 
 const OP_LIST: &str = "host.software.list";

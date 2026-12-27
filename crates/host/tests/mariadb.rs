@@ -23,7 +23,7 @@ struct Site {
     server: SoftwareHost,
     harness: Harness,
     executor: Arc<dyn HostExecutor>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Site {
@@ -53,7 +53,7 @@ impl Site {
             server,
             harness,
             executor,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -101,6 +101,19 @@ impl Site {
             .filter(|call| CHANGES.iter().any(|change| call.starts_with(change)))
             .filter(|call| !call.contains("--simulate") && !call.contains("--print-uris"))
             .collect()
+    }
+
+    async fn service(&self, verb: &str, name: &str) -> Option<String> {
+        let host = self.host();
+        let services = host.services();
+        let done = match verb {
+            "restart" => services.restart(name, None).await,
+            "start" => services.start(name, None).await,
+            "enable" => services.enable(name).await,
+            "stop" => services.stop(name).await,
+            _ => services.disable(name).await,
+        };
+        done.err().map(|error| error.key().to_owned())
     }
 
     fn unit(&self) -> String {
@@ -251,6 +264,61 @@ async fn a_new_server_that_answers_the_network_is_stopped_and_stays_unfinished()
     assert_eq!(site.install().await, None);
     assert_eq!(site.unit(), "active");
     assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_nobody_has_checked_is_not_started_by_the_operations_of_services() {
+    let site = Site::under("services: [mariadb, mysql, nginx]").await;
+    site.server.mariadb_listens("0.0.0.0").unwrap();
+    assert_eq!(key(site.install().await), "host.error.foreign");
+    for (verb, name) in [
+        ("start", "mariadb"),
+        ("restart", "mariadb"),
+        ("enable", "mariadb"),
+        ("start", "mysql"),
+    ] {
+        let refused = site.service(verb, name).await;
+        assert_eq!(refused.as_deref(), Some("host.error.interrupted"), "{verb}");
+    }
+    assert_eq!(site.unit(), "inactive");
+    for (verb, name) in [
+        ("stop", "mariadb"),
+        ("disable", "mariadb"),
+        ("start", "nginx"),
+    ] {
+        assert_eq!(site.service(verb, name).await, None, "{verb} {name}");
+    }
+    let mark = site.dir.path().join("jobs/mariadb.installing");
+    fs::write(&mark, "{").unwrap();
+    let unread = site.service("start", "mariadb").await;
+    assert_eq!(unread.as_deref(), Some("host.error.io"));
+    fs::write(&mark, "true").unwrap();
+    site.server.mariadb_listens("127.0.0.1").unwrap();
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.service("restart", "mariadb").await, None);
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_nobody_has_checked_is_removed_unasked_only_while_it_is_down() {
+    let site = Site::standing().await;
+    site.server.left_mark("mariadb.installing").unwrap();
+    site.server
+        .mariadb_holds(&[("database", "shop", "")])
+        .unwrap();
+    assert_eq!(key(site.remove().await), "host.error.held");
+    assert_eq!(site.unit(), "active");
+
+    site.server.unit(UNIT, "inactive").unwrap();
+    site.server.mariadb_wakes_with_dpkg().unwrap();
+    assert_eq!(key(site.remove().await), "host.error.held");
+    assert_eq!(site.unit(), "inactive");
+    assert_eq!(site.presence().await, SoftwarePresence::Partial);
+
+    assert_eq!(site.remove().await, None);
+    assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    assert!(!site.dir.path().join("jobs/mariadb.installing").exists());
     site.harness.finish().await;
 }
 
