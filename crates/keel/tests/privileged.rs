@@ -782,6 +782,34 @@ fn old_versions_are_removed_after_the_restart_and_neither_without_it_nor_by_a_ro
     assert_eq!(site.versions(), ["0.1.0", "0.1.2", "0.1.3", "0.2.0"]);
 }
 
+#[test]
+fn a_request_down_to_the_previous_version_removes_nothing_even_when_it_is_finished_later() {
+    let all = ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.2.0"];
+    for cut in [false, true] {
+        let site = Site::new();
+        for version in all {
+            site.install_current(version, 1);
+        }
+        symlink(site.binary_of("0.1.3"), site.opt().join("bin/previous")).unwrap();
+        site.publish("0.1.3", 1, "0.0.1", Channel::Stable);
+        site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+        let asked = r#"{"version":"0.1.3","channel":"stable","requested_by":"admin"}"#;
+        if cut {
+            let stub = fs::read_to_string(site.path("systemctl")).unwrap();
+            fs::write(site.path("systemctl"), "#!/bin/sh\nexit 3\n").unwrap();
+            site.request(asked);
+            assert_eq!(site.update(), ExitCode::FAILURE);
+            assert_eq!(site.current(), site.binary_of("0.1.3"));
+            fs::write(site.path("systemctl"), stub).unwrap();
+        }
+        site.request(asked);
+        assert_eq!(site.update(), ExitCode::SUCCESS);
+        assert_eq!(site.current(), site.binary_of("0.1.3"));
+        assert_eq!(site.previous(), Some(site.binary_of("0.2.0")));
+        assert_eq!(site.versions(), all, "cut: {cut}");
+    }
+}
+
 fn serve_directory(root: PathBuf) -> (SocketAddr, tokio::sync::oneshot::Sender<()>) {
     use axum::Router;
     use axum::body::Body;

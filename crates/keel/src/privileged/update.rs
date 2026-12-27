@@ -87,6 +87,8 @@ pub(crate) enum UpdateError {
     },
     #[error("no previous version is recorded at {0}")]
     NoPrevious(PathBuf),
+    #[error("the current version has no binary at {0}")]
+    CurrentGone(PathBuf),
     #[error("the previous version has no binary at {0}")]
     PreviousGone(PathBuf),
     #[error("{0} has no {MANIFEST}; its contract is unknown, so the rollback needs --restore")]
@@ -466,6 +468,9 @@ impl Runner {
 
     fn surplus(&self) -> Result<Vec<Version>, UpdateError> {
         let current = self.read_link(&self.current_link())?;
+        if !current.target.is_file() {
+            return Err(UpdateError::CurrentGone(current.target));
+        }
         let mut linked = BTreeSet::from([current.version]);
         match self.read_link(&self.previous_link()) {
             Ok(previous) if previous.target.is_file() => {
@@ -725,9 +730,22 @@ mod tests {
             assert_eq!(names(&runner), set(&versions), "{}", target.display());
         }
         replace_link(&previous, &runner.versions().join("0.4.0").join(BINARY)).unwrap();
-        fs::remove_file(runner.current_link()).unwrap();
+        let current = runner.current_link();
+        replace_link(&current, &runner.versions().join("0.0.9").join(BINARY)).unwrap();
         runner.prune();
         assert_eq!(names(&runner), set(&versions));
+        fs::remove_file(&current).unwrap();
+        runner.prune();
+        assert_eq!(names(&runner), set(&versions));
+    }
+
+    #[test]
+    fn pruning_without_a_previous_version_keeps_current_and_the_two_newest_of_the_rest() {
+        let versions = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"];
+        let dir = tempfile::tempdir().unwrap();
+        let runner = runner(dir.path(), &versions, "0.2.0", None);
+        runner.prune();
+        assert_eq!(names(&runner), set(&["0.2.0", "0.4.0", "0.5.0"]));
     }
 
     #[test]

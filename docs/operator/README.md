@@ -579,7 +579,8 @@ other, root included. Backups stay in `/var/lib/keel/backups/` until you copy th
 An update drains the task queue, takes a dump of the database, hands the new version to the root
 unit and keeps the previous version for a rollback. It reads only a head of the release channel
 that is signed and has not expired. After an update three versions stay on the host: the current
-one, the previous one and the newest of the others; anything older is taken from the channel.
+one, the previous one and the newest of the others. Older versions do
+not stay, and an update never returns to a version older than the previous one.
 
 ## When something is wrong
 
