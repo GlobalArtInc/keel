@@ -1,4 +1,4 @@
-import type { Descriptor, LogLine } from '@globalart/keel/meta';
+import type { LogLine } from '@globalart/keel/meta';
 import type { ContainerPage, PublicationRow } from './container';
 
 const MIB = 1024 * 1024;
@@ -186,45 +186,6 @@ export const HOSTING_OFF_ROWS: PublicationRow[] = [
   { ...PUBLISHED_ROW, url: null, canEdit: false, canUnpublish: false },
   { ...UNPUBLISHED_ROW, canPublish: false },
 ];
-
-export const PUBLICATION_DESCRIPTOR: Descriptor = {
-  keel: 1,
-  name: 'containers.publication.list',
-  module: 'containers_publication',
-  kind: 'list',
-  mode: 'read',
-  access: { level: 'admin', permission: 'containers.publication.read' },
-  params: {},
-  result: {},
-  ui: {
-    title: 'containers.publication.list.title',
-    actions: [
-      {
-        id: 'publish',
-        role: 'button',
-        screen: 'containers.publication.create',
-        params: { container: '$container', port: '$port' },
-        icon: 'globe',
-      },
-      {
-        id: 'edit',
-        role: 'edit',
-        screen: 'containers.publication.edit',
-        params: { id: '$publication' },
-        icon: 'pencil',
-      },
-      {
-        id: 'unpublish',
-        role: 'button',
-        function: 'containers.publication.delete',
-        params: { id: '$publication' },
-        icon: 'unlink',
-        confirm: true,
-      },
-    ],
-    row_actions: ['publish', 'edit', 'unpublish'],
-  },
-};
 
 export const LOG_LINES: LogLine[] = [
   { at: '2026-12-25T17:38:40Z', level: 'info', text: 'POST /v1/orders 201 79 ms order=48212' },

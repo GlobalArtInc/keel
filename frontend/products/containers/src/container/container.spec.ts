@@ -28,7 +28,6 @@ import {
   HEALTHY,
   HOSTING_OFF_ROWS,
   PENDING_ROW,
-  PUBLICATION_DESCRIPTOR,
   PUBLISHED_ROW,
   SHOP,
   SILENT,
@@ -70,9 +69,9 @@ async function render(
   later: ContainerPage[] = [],
   publications: Published | null = null,
 ) {
-  const described = readDump(DUMP, 'admin').descriptors.filter((entry) =>
-    entry.name.startsWith('containers.container.'),
-  );
+  const dumped = readDump(DUMP, 'admin').descriptors;
+  const described = dumped.filter((entry) => entry.name.startsWith('containers.container.'));
+  const listed = dumped.filter((entry) => entry.name === PUBLICATION_LIST);
   const logs = { ...described[0], name: CONTAINER_LOGS, ui: null };
   const client = new KeelMockClient({
     answers: {
@@ -81,7 +80,7 @@ async function render(
       [UNPUBLISH]: ok({}),
       ...(publications && { [PUBLICATION_LIST]: publications.list }),
     },
-    descriptors: [...described, logs, ...(publications ? [PUBLICATION_DESCRIPTOR] : [])],
+    descriptors: [...described, logs, ...(publications ? listed : [])],
   });
   const events = new Subject<KeelEvent>();
   const screen = jest.fn(() => Promise.resolve(true));
