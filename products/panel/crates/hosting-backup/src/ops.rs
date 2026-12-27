@@ -10,6 +10,7 @@ use keel::sdk::serde_json;
 use nix::unistd::{Uid, User};
 use tar::{Archive, Builder};
 
+use crate::room::{self, ROOM, Room, Sparing};
 use crate::seal::{self, Hashing, Seal, Timed};
 use crate::tree::{self, Placement};
 
@@ -41,6 +42,7 @@ const ERROR_ARGS: &str = "host.error.args";
 const ERROR_IO: &str = "host.error.io";
 const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_TIMEOUT: &str = "host.error.timeout";
+const ERROR_NO_SPACE: &str = "host.error.no_space";
 const LIMIT: &str = "mariadb-dump";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -341,6 +343,14 @@ fn vouch(scope: &dyn AgentScope, args: Vouch) -> Result<Vouched, AgentOpError> {
 }
 
 fn unpack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
+    unpack_within(scope, args, ROOM)
+}
+
+fn unpack_within(
+    scope: &dyn AgentScope,
+    args: SiteArchive,
+    room: Room,
+) -> Result<Contents, AgentOpError> {
     let claim = args.outside.as_ref().map(claimed).transpose()?;
     let resolved = resolve(scope, &args)?;
     let archive = match &claim {
@@ -355,10 +365,11 @@ fn unpack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOp
     let copy = match &claim {
         Some(claim) => bounded(file).and_then(|file| {
             let sealed = Seal::of(&claim.digest);
-            verified(file, &archive, &sealed, &scratch, resolved.deadline)
+            verified(file, &archive, &sealed, &scratch, resolved.deadline, room)
         }),
-        None => seal::expected(&archive)
-            .and_then(|sealed| verified(file, &archive, &sealed, &scratch, resolved.deadline)),
+        None => seal::expected(&archive).and_then(|sealed| {
+            verified(file, &archive, &sealed, &scratch, resolved.deadline, room)
+        }),
     }
     .map_err(|error| failed(&archive, &error))?;
     read(copy, &resolved).map_err(|error| failed(&archive, &error))
@@ -413,11 +424,13 @@ fn verified(
     sealed: &Seal,
     scratch: &Path,
     deadline: Instant,
+    room: Room,
 ) -> io::Result<File> {
     discard(scratch)?;
     let mut copy = tree::scratch(scratch)?;
     let mut reading = Hashing::new(Timed::new(file, deadline));
-    io::copy(&mut reading, &mut copy)?;
+    let mut sparing = Sparing::new(&copy, room, || room::free(&copy));
+    io::copy(&mut reading, &mut sparing)?;
     sealed.confirm(archive, &reading.finish().1)?;
     copy.seek(SeekFrom::Start(0))?;
     Ok(copy)
@@ -668,6 +681,8 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
     }
     let key = if seal::refused(error) {
         ERROR_POLICY
+    } else if room::lacking(error) {
+        ERROR_NO_SPACE
     } else {
         ERROR_IO
     };
@@ -865,6 +880,22 @@ mod tests {
         }
     }
 
+    fn unchanged(scope: &Scope, what: &str) {
+        assert_eq!(
+            fs::read_to_string(scope.path(INDEX)).unwrap(),
+            "defaced",
+            "{what}"
+        );
+        assert!(!scope.path(MESSAGE).exists(), "{what}");
+        for root in ["dumps", "backups"] {
+            assert_eq!(
+                fs::read_dir(scope.path(root)).unwrap().count(),
+                0,
+                "{what}: {root}"
+            );
+        }
+    }
+
     #[test]
     fn an_archive_the_agent_vouched_for_is_unpacked_from_the_transfer_root() {
         let mut scope = Scope::new();
@@ -968,20 +999,33 @@ mod tests {
             change(&mut scope, args.outside.as_mut().unwrap(), &archive);
             let refused = unpack(&scope, args).unwrap_err();
             assert_eq!(refused.key(), key, "{what}: {}", refused.detail());
-            assert_eq!(
-                fs::read_to_string(scope.path(INDEX)).unwrap(),
-                "defaced",
-                "{what}"
-            );
-            assert!(!scope.path(MESSAGE).exists(), "{what}");
-            for root in ["dumps", "backups"] {
-                assert_eq!(
-                    fs::read_dir(scope.path(root)).unwrap().count(),
-                    0,
-                    "{what}: {root}"
-                );
-            }
+            unchanged(&scope, what);
         }
+    }
+
+    #[test]
+    fn an_unpack_that_would_leave_the_disk_too_full_changes_nothing() {
+        let scope = Scope::new();
+        let args = returning(&scope);
+        let room = Room {
+            spare: u64::MAX,
+            ..ROOM
+        };
+        let refused = unpack_within(&scope, args, room).unwrap_err();
+        assert_eq!(refused.key(), ERROR_NO_SPACE, "{}", refused.detail());
+        unchanged(&scope, "a full disk");
+    }
+
+    #[test]
+    fn what_is_added_to_an_archive_from_outside_after_it_was_opened_is_not_read() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join(ARCHIVE);
+        fs::write(&path, "signed").unwrap();
+        let mut opened = bounded(tree::open_file(&path).unwrap()).unwrap();
+        fs::write(&path, "signed and grown").unwrap();
+        let mut read = String::new();
+        opened.read_to_string(&mut read).unwrap();
+        assert_eq!(read, "signed");
     }
 
     #[test]

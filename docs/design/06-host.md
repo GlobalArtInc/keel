@@ -1030,7 +1030,10 @@ other bytes before anything of the home changes and extracts from a root-only co
 hashing, so keel cannot rewrite the archive between the check and the extraction. The archive
 belongs to the calling uid with mode `0600` inside a root that stays root's with `0711`, for
 which `AgentScope` carries `caller_uid`. Packing and unpacking end at the limit `mariadb-dump` like
-the dump of a database, and an archive given up at it leaves no file.
+the dump of a database, and an archive given up at it leaves no file. The archive belongs to `keel`,
+which can make it any size, so before the copy starts and after every 64 MiB of it the agent looks at
+the free space of the disk the copy is on, and answers `host.error.no_space` when less than 1 GiB is
+left to ordinary users: the copy is gone, and nothing of the home, the dumps or the mail has changed.
 
 An archive that left the server comes back without the digest beside it, and `keel` cannot say
 which archive is the agent's: the dumps of MariaDB inside are loaded with full rights over the
@@ -1038,8 +1041,9 @@ server, so a `keel` that was taken over would bring an archive of its own. The a
 what it made. `hosting.backup.vouch { archive }` reads the recorded digest of an archive under
 `archives` and answers `{ digest, bytes, tag }`: the digest, the size of the file now and the tag of
 the digest for the purpose `keel archive v1`. It does not read the archive again; who sends it away
-hashes it on the way and compares. Archives made before the agent had a key are signed as well, and
-one without a digest is refused as `unpack` refuses it.
+hashes it on the way and compares. `bytes` is for reference and is not under the tag: the agent keeps
+no record of the size, and the file belongs to `keel`. Archives made before the agent had a key are
+signed as well, and one without a digest is refused as `unpack` refuses it.
 
 `unpack` takes the two back in the optional field `outside: { digest, tag }`. The archive then lies
 in the root `transfer`, a directory of `keel`, under the same name. The agent checks the form of the
@@ -1047,9 +1051,12 @@ fields and the tag before it opens anything, opens the archive without following
 for a pipe, refuses what is not a regular file and copies no more than the size it had then, within
 the limit. The copy is a file without a name in `archives`, where only `root` writes, and its digest
 decides before anything of the home, the dumps or the mail changes. An archive without the tag of
-this agent, one of another server among them, is refused with `host.error.policy`. What a `keel` that
-was taken over can still do is bring back an old archive of this server, as it could while the
-archive was here.
+this agent, one of another server among them, is refused with `host.error.policy`.
+
+The tag names neither the archive nor the home it was made from. A `keel` that was taken over can
+therefore still bring back any old archive of this server that the agent vouched for, that of a
+deleted site among them, and unpack its files, dumps and mail into another site of the same server.
+It cannot change what is in the archive.
 
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape

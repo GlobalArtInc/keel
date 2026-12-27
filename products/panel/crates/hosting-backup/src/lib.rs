@@ -5,6 +5,7 @@ mod functions;
 mod lifecycle;
 mod names;
 mod ops;
+mod room;
 mod run;
 mod schedule;
 mod schedules;
