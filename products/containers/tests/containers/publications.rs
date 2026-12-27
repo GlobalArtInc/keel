@@ -44,6 +44,7 @@ const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
 const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
 const SERVER_PORT_RESTS: &str = "containers.publication.error.server_port_rests";
+const SERVER_PORT_RESTS_OFF: &str = "containers.publication.error.server_port_rests_off";
 const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken";
 const UNPUBLISH_FIRST: &str = "containers.publication.error.unpublish_first";
 const UNPUBLISH_FIRST_OFF: &str = "containers.publication.error.unpublish_first_off";
@@ -97,7 +98,29 @@ fn serves(agent: &Agent, containers: &[(&str, Value)]) {
 }
 
 fn api_on(agent: &Agent, server_port: u16) {
-    serves(agent, &[("api", port("127.0.0.1", server_port, "80/tcp"))]);
+    api_is(agent, true, &[server_port]);
+}
+
+fn api_is(agent: &Agent, running: bool, server_ports: &[u16]) {
+    let mut api = own("api", 'a', running, 1);
+    let ports = server_ports.iter();
+    api["ports"] = ports.map(|at| port("127.0.0.1", *at, "80/tcp")).collect();
+    let all = listing(vec![api], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+}
+
+async fn tried(harness: &Harness) {
+    eventually("the websites are given to nginx", async || {
+        let waiting = "SELECT id FROM hosting_site WHERE state = 'pending'";
+        rows(harness, waiting).await.is_empty()
+    })
+    .await;
+}
+
+async fn works(harness: &Harness) {
+    tried(harness).await;
+    let active = "UPDATE hosting_site SET state = 'active', error = NULL";
+    run(harness.db(), active).await;
 }
 
 async fn leads_to(harness: &Harness, server_port: u16) {
@@ -121,6 +144,20 @@ fn new_on(name: &str, server_port: u16) -> Value {
     json!({ "image": "nginx", "name": name, "port": 80, "serverPort": server_port })
 }
 
+async fn refused_on(harness: &Harness, server_port: u16) -> String {
+    let refused = error(harness, NEW, new_on("next", server_port)).await;
+    let field = refused.fields.first().expect("a field");
+    assert_eq!(field.path, "serverPort");
+    assert_eq!(field.params["domain"], json!(DOMAIN));
+    field.key.clone().expect("a key")
+}
+
+async fn note(harness: &Harness) -> String {
+    let row = ports(harness, "api").await.remove(0);
+    assert_eq!(row["state"], json!("waiting"), "{row}");
+    row["note"].as_str().expect("a note").to_owned()
+}
+
 async fn booted(agent: &Agent, builder: Builder) -> Harness {
     let harness = agent.boot_of(builder).await;
     first_polled(&harness, "0").await;
@@ -142,6 +179,7 @@ async fn published(harness: &Harness) -> (String, Value) {
     let user = hosted(harness, "alice", 30001).await;
     let wanted = asked(harness, "api", &user, "80/tcp", DOMAIN).await;
     data(harness, CREATE, wanted.clone()).await;
+    tried(harness).await;
     (rows(harness, PUBLICATION).await.remove(0), wanted)
 }
 
@@ -313,6 +351,7 @@ async fn an_unpublished_port_holds_its_container_until_a_minute_after_the_websit
     );
     harness.clock().advance(TimeDelta::minutes(5));
     assert_eq!(kept(&harness, "api").await, STILL_LEAVING);
+    assert_eq!(refused_on(&harness, 8081).await, SERVER_PORT_RESTS);
 
     finished(&harness).await;
     assert_eq!(rows(&harness, LEFT).await, ["leaving true"]);
@@ -320,7 +359,9 @@ async fn an_unpublished_port_holds_its_container_until_a_minute_after_the_websit
     assert_eq!(can(&row), [true, false, false]);
     harness.clock().advance(TimeDelta::seconds(59));
     assert_eq!(kept(&harness, "api").await, STILL_LEAVING);
+    assert_eq!(refused_on(&harness, 8081).await, SERVER_PORT_RESTS);
     harness.clock().advance(TimeDelta::seconds(1));
+    data(&harness, NEW, new_on("next", 8081)).await;
     let api = json!({ "id": id_of(&harness, "container", "api").await });
     data(&harness, REMOVE, api).await;
     assert!(rows(&harness, PUBLICATION).await.is_empty());
@@ -789,17 +830,13 @@ async fn a_website_follows_its_container_once_and_its_former_port_is_held_for_te
     api_on(&agent, 8090);
     polled(&harness).await;
     leads_to(&harness, 8090).await;
+    works(&harness).await;
     stays_on(&harness, 8090).await;
     assert_eq!(rows(&harness, MOVES).await, ["1"]);
     assert_eq!(rows(&harness, HELD).await, ["8081 api shop.example"]);
 
-    for (server_port, key) in [(8081, SERVER_PORT_RESTS), (8090, SERVER_PORT_TAKEN)] {
-        let refused = error(&harness, NEW, new_on("next", server_port)).await;
-        let field = refused.fields.first().expect("a field");
-        assert_eq!(field.path, "serverPort");
-        assert_eq!(field.key.as_deref(), Some(key));
-        assert_eq!(field.params["domain"], json!(DOMAIN));
-    }
+    assert_eq!(refused_on(&harness, 8081).await, SERVER_PORT_RESTS);
+    assert_eq!(refused_on(&harness, 8090).await, SERVER_PORT_TAKEN);
     let none = listing(Vec::new(), Vec::new());
     agent.answers("containers.list", Answer::Gives(none));
     polled(&harness).await;
@@ -811,6 +848,123 @@ async fn a_website_follows_its_container_once_and_its_former_port_is_held_for_te
     ended(&harness, NEW, "failed").await;
     stays_on(&harness, 8090).await;
     assert!(rows(&harness, HELD).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_former_port_is_held_until_the_website_works_on_the_new_one() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    api_on(&agent, 8090);
+    polled(&harness).await;
+    leads_to(&harness, 8090).await;
+    tried(&harness).await;
+    harness.clock().advance(TimeDelta::minutes(10));
+    assert_eq!(refused_on(&harness, 8081).await, SERVER_PORT_RESTS);
+    stays_on(&harness, 8090).await;
+    assert_eq!(rows(&harness, HELD).await, ["8081 api shop.example"]);
+
+    works(&harness).await;
+    assert_eq!(refused_on(&harness, 8081).await, SERVER_PORT_RESTS);
+    harness.clock().advance(TimeDelta::minutes(10));
+    data(&harness, NEW, new_on("next", 8081)).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_follows_a_stopped_container_only_after_its_start_and_everyone_is_told_so() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    api_is(&agent, false, &[8090]);
+    polled(&harness).await;
+    stays_on(&harness, 8081).await;
+    let told = note(&harness).await;
+    assert!(told.contains("follows it by itself while"), "{told}");
+    let mut token = harness.principal(Who::Admin).clone();
+    token.scope = Scope::Functions(vec!["containers.*".to_owned()]);
+    let api = id_of(&harness, "container", "api").await;
+    let scope = json!({ "scope": { "container": api } });
+    let reply = harness.call_as_principal(&token, LIST, scope).await;
+    assert_eq!(
+        reply.data().expect("the ports")["data"][0]["note"],
+        json!(told)
+    );
+
+    api_on(&agent, 8090);
+    polled(&harness).await;
+    leads_to(&harness, 8090).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_waits_for_a_port_that_another_website_leads_to_or_has_just_left() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let (_, mut wanted) = published(&harness).await;
+    wanted["container"] = json!(id_of(&harness, "container", "jobs").await);
+    wanted["domain"] = json!("jobs.example");
+    data(&harness, CREATE, wanted).await;
+    tried(&harness).await;
+    serves(
+        &agent,
+        &[
+            ("api", port("127.0.0.1", 8083, "80/tcp")),
+            ("jobs", port("127.0.0.1", 8091, "80/tcp")),
+        ],
+    );
+    polled(&harness).await;
+    let lead_to = async |api: u16, jobs: u16| {
+        eventually("the websites lead to the ports", async || {
+            rows(&harness, SITES).await
+                == [
+                    format!("jobs.example http://127.0.0.1:{jobs}"),
+                    format!("shop.example http://127.0.0.1:{api}"),
+                ]
+        })
+        .await;
+    };
+    lead_to(8081, 8091).await;
+    works(&harness).await;
+    assert_eq!(ran(&harness, CATCH_UP).await, Outcome::Ok);
+    lead_to(8081, 8091).await;
+    assert_eq!(rows(&harness, HELD).await, ["8083 jobs jobs.example"]);
+
+    harness.clock().advance(TimeDelta::minutes(10));
+    assert_eq!(ran(&harness, CATCH_UP).await, Outcome::Ok);
+    lead_to(8083, 8091).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_stays_on_its_port_while_the_container_still_has_it_beside_another() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    api_is(&agent, true, &[8070, 8081]);
+    polled(&harness).await;
+    stays_on(&harness, 8081).await;
+    let row = ports(&harness, "api").await.remove(0);
+    assert_ne!(row["state"], json!("waiting"), "{row}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_that_is_lost_is_not_followed_again_and_its_port_is_published_no_more() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    run(harness.db(), "DELETE FROM hosting_site").await;
+    api_on(&agent, 8090);
+    polled(&harness).await;
+    assert_eq!(ran(&harness, CATCH_UP).await, Outcome::Ok);
+    assert_eq!(rows(&harness, LEFT).await, ["leaving true"]);
     harness.finish().await;
 }
 
@@ -839,10 +993,20 @@ async fn a_website_stays_when_the_container_is_changed_outside_or_its_port_is_no
     let agent = docker();
     let harness = booted(&agent, with_panel(transfer.path())).await;
     published(&harness).await;
-    for (kind, address, server_port) in [
-        ("foreign", "127.0.0.1", 8090),
-        ("own", "192.0.2.1", 8090),
-        ("own", "127.0.0.1", 3306),
+    for (kind, address, server_port, told) in [
+        ("foreign", "127.0.0.1", 8090, "was changed outside Keel"),
+        (
+            "own",
+            "192.0.2.1",
+            8090,
+            "an address a domain cannot lead to",
+        ),
+        (
+            "own",
+            "127.0.0.1",
+            3306,
+            "an address a domain cannot lead to",
+        ),
     ] {
         let mut api = own("api", 'a', true, 1);
         api["kind"] = json!(kind);
@@ -851,8 +1015,9 @@ async fn a_website_stays_when_the_container_is_changed_outside_or_its_port_is_no
         agent.answers("containers.list", Answer::Gives(all));
         polled(&harness).await;
         stays_on(&harness, 8081).await;
-        let row = ports(&harness, "api").await.remove(0);
-        assert_eq!(row["state"], json!("waiting"), "{kind} {address}");
+        let note = note(&harness).await;
+        assert!(note.contains(told), "{note}");
+        assert!(note.contains("unpublish it"), "{note}");
     }
     assert!(rows(&harness, HELD).await.is_empty());
     harness.finish().await;
@@ -891,6 +1056,8 @@ async fn a_move_missed_while_keelpanel_was_off_is_caught_up_when_it_is_on() {
     api_on(&agent, 8090);
     polled(&harness).await;
     stays_on(&harness, 8081).await;
+    let told = note(&harness).await;
+    assert!(told.contains("once KeelPanel"), "{told}");
     let database = harness.stop().await;
 
     let harness = agent
@@ -898,6 +1065,29 @@ async fn a_move_missed_while_keelpanel_was_off_is_caught_up_when_it_is_on() {
         .await;
     stays_on(&harness, 8090).await;
     assert_eq!(rows(&harness, HELD).await, ["8081 api shop.example"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn with_keelpanel_off_a_port_a_website_may_still_lead_to_is_not_given_to_another() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let (id, _) = published(&harness).await;
+    data(&harness, EDIT, json!({ "id": id, "port": "81/tcp" })).await;
+    data(&harness, DELETE, json!({ "id": id })).await;
+    assert_eq!(rows(&harness, LEFT).await, ["leaving false"]);
+    let database = harness.stop().await;
+
+    let alone = with_panel(transfer.path()).enabled([MANIFEST.id]);
+    let harness = agent.boot_on_of(database, alone).await;
+    harness.clock().advance(TimeDelta::minutes(10));
+    assert_eq!(ran(&harness, CATCH_UP).await, Outcome::Ok);
+    assert_eq!(rows(&harness, HELD).await, ["8081 api shop.example"]);
+    for server_port in [8081, 8082] {
+        let key = refused_on(&harness, server_port).await;
+        assert_eq!(key, SERVER_PORT_RESTS_OFF, "{server_port}");
+    }
     harness.finish().await;
 }
 
@@ -936,13 +1126,14 @@ async fn a_website_that_cannot_follow_does_not_keep_the_next_one_back() {
     let agent = docker();
     let harness = booted(&agent, with_panel(transfer.path())).await;
     let user = hosted(&harness, "alice", 30001).await;
-    for (name, domain) in [("api", "lost.example"), ("jobs", DOMAIN)] {
+    for (name, domain) in [("api", "stuck.example"), ("jobs", DOMAIN)] {
         let wanted = asked(&harness, name, &user, "80/tcp", domain).await;
         data(&harness, CREATE, wanted).await;
     }
+    tried(&harness).await;
     run(
         harness.db(),
-        "DELETE FROM hosting_site WHERE domain = 'lost.example'",
+        "UPDATE hosting_site SET state = 'removing' WHERE domain = 'stuck.example'",
     )
     .await;
     serves(
@@ -957,8 +1148,8 @@ async fn a_website_that_cannot_follow_does_not_keep_the_next_one_back() {
     assert_eq!(
         rows(&harness, PUBLISHED).await,
         [
-            "lost.example 80 http://127.0.0.1:8081",
-            "shop.example 80 http://127.0.0.1:8091"
+            "shop.example 80 http://127.0.0.1:8091",
+            "stuck.example 80 http://127.0.0.1:8081"
         ]
     );
     assert_eq!(
