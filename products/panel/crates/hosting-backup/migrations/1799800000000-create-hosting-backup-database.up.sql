@@ -27,4 +27,7 @@ CREATE INDEX hosting_backup_database_account_id ON hosting_backup_database (acco
 
 ALTER TABLE hosting_backup_rule
     ADD COLUMN every BOOLEAN,
-    ADD COLUMN names JSONB;
+    ADD COLUMN names JSONB,
+    ADD COLUMN error TEXT,
+    ADD COLUMN error_params JSONB,
+    ADD COLUMN error_at TIMESTAMPTZ;

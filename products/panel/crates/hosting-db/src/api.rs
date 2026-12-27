@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel::sdk::sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use keel_dbclient::api::Server;
 use keel_host::api::Origin;
 
@@ -25,6 +27,23 @@ pub async fn local_postgres<C: ConnectionTrait>(db: &C) -> Result<Option<Id>> {
         })
     })
     .transpose()
+}
+
+pub async fn names_of_servers<C: ConnectionTrait>(
+    db: &C,
+    servers: &[String],
+) -> Result<Vec<String>> {
+    if servers.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(server::Entity::find()
+        .select_only()
+        .column(server::Column::Name)
+        .filter(server::Column::Id.is_in(servers))
+        .order_by_asc(server::Column::Name)
+        .into_tuple()
+        .all(db)
+        .await?)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

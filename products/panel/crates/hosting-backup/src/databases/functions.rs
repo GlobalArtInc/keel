@@ -1,17 +1,16 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
-use keel::types::Scope;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::system::TaskRunner;
 use keel_system::backup::api::Copies;
-use keel_system::tasks::api::waiting;
 
 use super::listed::{Listed, Listing, attempt_of};
-use super::row::{Column as Field, Entity, Model, RUNNING};
+use super::row::{Column as Field, Entity, Model};
 use super::shelf::label_of;
+use super::start::{Begun, enqueued, wake};
 use super::vault::Vault;
-use super::{MISSING, NOT_THERE, SOURCE, TAKE, apart, class_of, making};
+use super::{MISSING, NAME_MAX, NAMES_MAX, NOT_THERE, SOURCE, TAKE, apart, making};
 use crate::back::Found;
 use crate::functions::{bytes, created_at, places, reason, scheduled, stage};
 use crate::names;
@@ -27,8 +26,6 @@ const PREVIEW: &str = "hosting.backup.database.delete.preview";
 const DOWNLOAD: &str = "hosting.backup.database.download";
 const NONE_STARTED: &str = "hosting.backup.database.none_started";
 const CONTENT_TYPE: &str = "application/octet-stream";
-const NAME_MAX: usize = 63;
-const NAMES_MAX: usize = 1000;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -81,15 +78,8 @@ struct Wanted {
     server: Id,
     #[schemars(length(min = 1, max = NAME_MAX))]
     database: String,
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars")]
-struct Begun {
-    started: u64,
-    #[schemars(extend("x-ui" = json!({ "notice": true })))]
-    notices: Vec<String>,
+    #[serde(default)]
+    scheduled: bool,
 }
 
 fn texts_of(ids: &[Id]) -> Vec<String> {
@@ -154,66 +144,26 @@ async fn started(call: &Call<Chosen>) -> Result<Begun> {
     let chosen = call.params();
     let tx = call.tx()?;
     let server = making::known(call, &chosen.server.to_string()).await?;
-    if let Some(name) = chosen.databases.iter().find(|name| name.contains('\0')) {
+    if let Some(name) = with_a_nul(&chosen.databases) {
         return Err(KeelError::validation(NOT_THERE)
             .field("databases")
-            .param("database", name.replace('\0', ""))
+            .param("database", name)
             .param("server", server.name.as_str()));
     }
-    let mut databases: BTreeSet<&String> = chosen.databases.iter().collect();
-    let underway = underway(tx, &server.id).await?;
-    databases.retain(|database| !underway.contains(*database));
+    let databases: BTreeSet<String> = chosen.databases.iter().cloned().collect();
+    let tasks = enqueued(call, tx, &server.id, databases, false).await?;
+    let begun = Begun::of(call, &tasks, NONE_STARTED)?;
     let runner = call.require::<dyn TaskRunner>()?;
-    let mut principal = call.principal().clone();
-    principal.scope = Scope::Functions(vec![TAKE.to_owned()]);
-    let mut tasks = Vec::with_capacity(databases.len());
-    for database in databases {
-        let task = TaskSpec {
-            function: TAKE.to_owned(),
-            params: json!({ "server": chosen.server, "database": database }),
-            principal: principal.clone(),
-            class: class_of(&server.id),
-            sequence: Vec::new(),
-            resumable: false,
-            request_id: Some(call.request_id().to_owned()),
-        };
-        tasks.push(runner.enqueue(tx, task).await?);
-    }
-    let started = u64::try_from(tasks.len()).unwrap_or(u64::MAX);
     call.after_commit(move |_| async move {
-        for task in tasks {
-            runner.wake(task).await?;
-        }
+        wake(runner.as_ref(), tasks).await;
         Ok(())
     });
-    let notices = if started == 0 {
-        let texts = call.require::<dyn Texts>()?;
-        let notice = texts.text(&call.principal().lang, NONE_STARTED, &Value::Null);
-        vec![notice.unwrap_or_else(|| NONE_STARTED.to_owned())]
-    } else {
-        Vec::new()
-    };
-    Ok(Begun { started, notices })
+    Ok(begun)
 }
 
-async fn underway(tx: &Db, server: &str) -> Result<BTreeSet<String>> {
-    let mut databases: BTreeSet<String> = waiting(tx, &class_of(server), TAKE)
-        .await?
-        .iter()
-        .filter_map(|params| params["database"].as_str())
-        .map(str::to_owned)
-        .collect();
-    let being_made: Vec<String> = Entity::find()
-        .select_only()
-        .column(Field::Database)
-        .distinct()
-        .filter(Field::ServerId.eq(server))
-        .filter(Field::State.eq(RUNNING))
-        .into_tuple()
-        .all(tx)
-        .await?;
-    databases.extend(being_made);
-    Ok(databases)
+pub(super) fn with_a_nul(names: &[String]) -> Option<String> {
+    let name = names.iter().find(|name| name.contains('\0'))?;
+    Some(name.replace('\0', ""))
 }
 
 pub(crate) fn take() -> FunctionDef {
@@ -225,8 +175,12 @@ pub(crate) fn take() -> FunctionDef {
         .internal()
         .class(SOURCE)
         .handler(|call: Call<Wanted>| async move {
-            let Wanted { server, database } = call.params();
-            making::take(&call, server, database).await
+            let Wanted {
+                server,
+                database,
+                scheduled,
+            } = call.params();
+            making::take(&call, server, database, *scheduled).await
         })
 }
 

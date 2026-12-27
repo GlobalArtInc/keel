@@ -55,6 +55,8 @@ const KEEP_MAX: u32 = 30;
 const KEEP_REMOTE_MAX: u32 = 365;
 const KEEP_REMOTE_DEFAULT: i32 = 14;
 const SITE_DELETE: &str = "hosting.site.delete";
+const SERVER_DELETE: &str = "hosting.database.server.delete";
+const SERVER_FORGET: &str = "hosting.database.server.forget";
 const STORAGE_DELETE: &str = "backup.storage.delete";
 const STORAGE_LIST: &str = "backup.storage.list";
 const COPY_SETTLED: &str = "backup.copy.settled";
@@ -131,6 +133,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(databases::delete())
         .function(databases::preview())
         .function(databases::download())
+        .function(databases::get())
+        .function(databases::edit())
+        .function(databases::run_rule())
+        .function(databases::due())
+        .function(databases::check())
         .permission(READ, &[Level::User, Level::Reseller])
         .permission(MANAGE, &[Level::User, Level::Reseller])
         .menu(
@@ -167,11 +174,14 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .before(functions::CREATE, run::refuse_early)
         .within(SITE_DELETE, lifecycle::forget_sites)
+        .within(SERVER_DELETE, databases::forget_servers)
+        .within(SERVER_FORGET, databases::forget_servers)
         .within(STORAGE_DELETE, rules::let_go)
         .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(rules::uses())
+        .contribute(databases::uses())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())
         .contribute(ops::unpack_op())
@@ -181,8 +191,10 @@ fn init(r: &mut Registrar) -> Result<()> {
             SCHEDULED_EVERY,
             |run| async move {
                 let started = run.invoke(functions::DUE, json!({})).await;
+                let databases = run.invoke(databases::DUE, json!({})).await;
                 let tended = run.invoke(tend::TEND, json!({})).await;
                 started?;
+                databases?;
                 tended.map(drop)
             },
         ))

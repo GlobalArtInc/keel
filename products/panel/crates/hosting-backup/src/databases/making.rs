@@ -16,7 +16,7 @@ use crate::plan::Plan;
 use crate::run::{DROPPED, SETTLE_PAUSE, Taking, note};
 use crate::{STATE_ACTIVE, STATE_ERROR, told};
 
-const SERVER_GONE: &str = "hosting.backup.database.error.server";
+pub(super) const SERVER_GONE: &str = "hosting.backup.database.error.server";
 const NO_CONNECT: &str = "hosting.backup.database.error.connect";
 const UNREADABLE: &str = "hosting.backup.database.error.unreadable";
 const GUARDED: &str = "hosting.backup.database.error.guarded";
@@ -38,7 +38,12 @@ pub(crate) async fn known<P>(call: &Call<P>, server: &str) -> Result<RemoteServe
         .ok_or_else(|| KeelError::not_found(SERVER_GONE).param("server", server))
 }
 
-pub(crate) async fn take<P>(call: &Call<P>, server: &Id, database: &str) -> Result<Model> {
+pub(crate) async fn take<P>(
+    call: &Call<P>,
+    server: &Id,
+    database: &str,
+    scheduled: bool,
+) -> Result<Model> {
     let db = call.db();
     let server = known(call, &server.to_string()).await?;
     let clock = call.require::<dyn Clock>()?;
@@ -64,7 +69,7 @@ pub(crate) async fn take<P>(call: &Call<P>, server: &Id, database: &str) -> Resu
         digest: Set(None),
         state: Set(RUNNING.to_owned()),
         error: Set(None),
-        scheduled: Set(false),
+        scheduled: Set(scheduled),
         local: Set(true),
         storage_id: Set(plan.storage()),
         keep_remote: Set(keep_remote),

@@ -123,6 +123,11 @@ mod tests {
             keep_remote,
             storage_id: storage.map(str::to_owned),
             next_at: now,
+            every: None,
+            names: None,
+            error: None,
+            error_params: None,
+            error_at: None,
             created_at: now,
             updated_at: now,
         });

@@ -1524,6 +1524,9 @@ a server, also of those that take no connections. Every function is for administ
 | `hosting.backup.database.run` | takes `server` and `databases`, starts one task for each database that is not being copied already and answers their number in `started` |
 | `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
 | `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
+| `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where |
+| `hosting.backup.database.rule.run` | starts the copies of the rule now, also while it is off, and answers their number in `started` |
+| `hosting.backup.database.check` | which databases of a `server` the login of the panel reads whole, what the others lack and the commands that give it |
 
 The internal task `hosting.backup.database.take` runs one at a time for a server. It first asks whether
 the login of the panel can read the database whole. If not, nothing is dumped, and the row says what is
@@ -1539,8 +1542,54 @@ with the source `hosting.backup.database`, and its `details` say the same, so th
 without the panel. The password of the server is in none of them. Sending and counting are those of the
 sites, apart for every database of a server. A database is the row the panel has for it, not its name:
 one that was deleted and made again under the same name counts anew, and its copies do not push out the
-earlier ones. Copies of a database the panel does not know are counted by its name. Until a server has a
-rule, a copy stays on this server and 7 are kept.
+earlier ones. Copies of a database the panel does not know are counted by its name. While a server has no
+rule, or its rule is off, a copy stays on this server and at least 7 are kept.
+
+The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a
+server. Its fields are those of the rule of all sites and two more: `all` takes every database, and
+without it `names` lists the databases. Until it is saved, `.rule.get` shows a rule that is off: every
+day at 01:00, all databases, 3 copies on the server and 30 in a storage. A rule that is on and has
+neither `all` nor a name is refused on `names`. The names are not compared with the server, which may be
+away while the rule is saved.
+
+The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
+that came due in a transaction of its own, before it asks any server, so a panel that stops in between
+leaves the turn out and does not take it twice. Then it asks the servers side by side, outside of a
+transaction and for 15 seconds at most, which databases they have. With `all` it starts a task for each
+of them but the reserved ones and those that take no connections, so a new database needs no change of
+the rule. A database that already waits or is being copied is left out. A name that the server does not
+have still gets its task, and the row of that copy says that there is no such database; the earlier
+copies stay, and the others go on.
+
+A server that does not answer is not a server without databases. Nothing is started, the rule keeps the
+reason and the time (`error` and `errorAt` of `.rule.get`), comes due again at the next full hour, and
+the problem `hosting.backup.database.problem.unreached` is raised. The first pass the server answers
+clears the reason and closes the problem; so does turning the rule off, at the next hourly pass. A rule
+that is saved while it has a reason keeps the attempt of the next hour.
+
+`.rule.run` changes neither `next_at` nor the reason, and an error of the server goes to the caller. A
+rule that was never saved acts as it is shown, with all databases. The tasks of a server are queued under the
+lock of the row of its rule, so two calls at once, or a call and the hourly job, do not take a database
+twice; while there is no row, they can, as with sites.
+
+New numbers of a rule act from the next copy or the next hourly pass. The rule goes with its server, in
+the transaction that deletes or forgets it, and the hourly job removes a rule whose server is gone all
+the same; the copies stay, and those that had not been queued for the storage are not sent any more. When
+a storage is disconnected, the rule lets go of it as the rule of all sites does, and the question before
+that names the server.
+
+`.check` opens at most four connections at once and ends after 20 seconds. Every database has a `state`:
+
+| `state` | Meaning |
+|---|---|
+| `readable` | nothing a dump needs is closed to the login. Large objects of other owners can still be named in `lacks`: only `pg_dump` finds out whether it reads them |
+| `closed` | a copy would be refused; `lacks` names what is closed, with `count` and the first names |
+| `unchecked` | the database was not reached in time or answered with an error, which `reason` tells |
+
+`commands` holds the commands of `Readable::remedies`, one that several databases need only once, with
+the `databases` it helps. `beyondReading` marks those that give more than reading: `BYPASSRLS` and the
+membership in the owner of large objects. A lack with `byHand` has no command. Nothing is run on the
+server.
 
 At the start and every hour a row still `running` without a live task becomes an error, and a `.part`
 without a live task is removed. This pass never removes a `.dump`, whatever its row says and also

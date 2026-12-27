@@ -43,7 +43,7 @@ pub(crate) async fn interrupted(
     Ok(())
 }
 
-async fn interrupt(db: &Db, now: DateTime<Utc>, taking: &Taking) -> Result<u64> {
+pub(super) async fn interrupt(db: &Db, now: DateTime<Utc>, taking: &Taking) -> Result<u64> {
     let mut left: Vec<String> = Entity::find()
         .select_only()
         .column(Column::Id)

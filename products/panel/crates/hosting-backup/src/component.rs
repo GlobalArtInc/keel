@@ -20,7 +20,7 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
         .filter(schedule::Column::Mode.eq(schedule::OWN))
         .count(call.db())
         .await?;
-    let common = rule::of_sites()
+    let common = rule::Entity::find()
         .filter(rule::Column::Enabled.eq(true))
         .count(call.db())
         .await?;

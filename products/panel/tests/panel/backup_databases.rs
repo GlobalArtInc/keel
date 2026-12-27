@@ -25,6 +25,10 @@ const RUN: &str = "hosting.backup.database.run";
 const DELETE: &str = "hosting.backup.database.delete";
 const PREVIEW: &str = "hosting.backup.database.delete.preview";
 const DOWNLOAD: &str = "hosting.backup.database.download";
+const RULE_GET: &str = "hosting.backup.database.rule.get";
+const RULE_EDIT: &str = "hosting.backup.database.rule.edit";
+const RULE_RUN: &str = "hosting.backup.database.rule.run";
+const CHECK: &str = "hosting.backup.database.check";
 const SERVER: &str = "remote";
 const DUMP: &str = "PGDMP";
 const KEPT: &str =
@@ -35,7 +39,12 @@ const STATES: &str = "SELECT id || ' ' || state || ' ' || coalesce(split_part(er
 const LEFT: &str = "SELECT source_id || ' ' || (account_id IS NULL)::text || ' ' || coalesce(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '-') FROM backup_copy ORDER BY created_at, source_id";
 const OUTCOMES: &str = "SELECT state || ' ' || coalesce(error, '-') FROM hosting_backup_database WHERE state <> 'running' ORDER BY database";
 const UNDER_WAY: &str = "SELECT count(*)::text FROM task_job WHERE function = 'hosting.backup.database.take' AND state IN ('queued', 'running')";
-const SAID: &str = "SELECT t::text FROM hosting_backup_database t UNION ALL SELECT t::text FROM task_job t UNION ALL SELECT t::text FROM task_step t UNION ALL SELECT t::text FROM backup_copy t UNION ALL SELECT t::text FROM keel_outbox t";
+const TAKEN: &str =
+    "SELECT params_json->>'database' FROM task_job WHERE function = 'hosting.backup.database.take'";
+const PLANNED: &str = "SELECT to_char(next_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24') || ' ' || (error IS NOT NULL)::text FROM hosting_backup_rule";
+const RULED: &str = "SELECT server_id FROM hosting_backup_rule";
+const UNREACHED: &str = "SELECT subject FROM notify_problem WHERE key = 'hosting.backup.database.problem.unreached' AND cleared_at IS NULL";
+const SAID: &str = "SELECT t::text FROM hosting_backup_rule t UNION ALL SELECT t::text FROM notify_problem t UNION ALL SELECT t::text FROM hosting_backup_database t UNION ALL SELECT t::text FROM task_job t UNION ALL SELECT t::text FROM task_step t UNION ALL SELECT t::text FROM backup_copy t UNION ALL SELECT t::text FROM keel_outbox t";
 
 fn dumps(harness: &Harness) -> PathBuf {
     harness.data_dir().join("backups/databases")
@@ -76,11 +85,42 @@ async fn copied(harness: &Harness, remote: &Remote, names: &[&String]) -> Vec<St
     let wanted = json!({ "server": remote.server, "databases": names });
     let reply = harness.call(Who::Admin, RUN, wanted).await;
     assert_eq!(data(&reply)["started"], names.len());
+    ended(harness).await;
+    rows(harness, OUTCOMES).await
+}
+
+async fn ended(harness: &Harness) {
     eventually("the copies of the databases end", async || {
         rows(harness, UNDER_WAY).await == ["0"]
     })
     .await;
-    rows(harness, OUTCOMES).await
+}
+
+async fn port_of(harness: &Harness, server: &str) -> String {
+    let port = format!("SELECT port::text FROM hosting_database_server WHERE id = '{server}'");
+    rows(harness, &port).await.concat()
+}
+
+async fn reach_at(harness: &Harness, server: &str, port: &str) {
+    let moved = format!("UPDATE hosting_database_server SET port = {port} WHERE id = '{server}'");
+    execute(harness, &moved).await;
+}
+
+async fn checked(harness: &Harness, remote: &Remote, database: &str) -> (Value, Vec<String>) {
+    let wanted = json!({ "server": remote.server });
+    let reply = harness.call(Who::Admin, CHECK, wanted).await;
+    let listed = |field: &str| data(&reply)[field].as_array().expect("a list").clone();
+    let state = listed("databases")
+        .into_iter()
+        .find(|one| one["name"] == database)
+        .expect("the database")["state"]
+        .clone();
+    let commands = listed("commands")
+        .iter()
+        .filter(|command| command["databases"].to_string().contains(database))
+        .map(|command| command["sql"].as_str().expect("a command").to_owned())
+        .collect();
+    (state, commands)
 }
 
 async fn nothing_says(harness: &Harness, password: &str) {
@@ -134,8 +174,10 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
 async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     let site = Site::new();
     let harness = started(&site).await;
+    execute(&harness, REMOTE).await;
     execute(&harness, CONNECTED).await;
     ruled(&harness, SERVER, 1, 2).await;
+    ruled(&harness, "gone", 1, 2).await;
     let blog = kept(&harness, SERVER, "blog", 0, "active").await;
     let before = kept(&harness, SERVER, "shop", 0, "active").await;
     execute(
@@ -152,6 +194,7 @@ async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     )
     .await;
     run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(rows(&harness, RULED).await, [SERVER]);
     assert_eq!(
         files(&harness),
         files_of(&[&blog, &before, &one, &two, &three])
@@ -182,6 +225,10 @@ async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     assert_eq!(stored, expected.into_iter().collect());
 
     let ids = json!({ "ids": [STORAGE] });
+    let preview = harness
+        .call(Who::Admin, "backup.storage.preview", ids.clone())
+        .await;
+    assert_eq!(data(&preview)["items"], json!(["Remote"]));
     let gone = harness.call(Who::Admin, "backup.storage.delete", ids).await;
     assert_eq!(data(&gone)["deleted"], 1);
     let rule = "SELECT keep_local::text || ' ' || keep_remote::text || ' ' || coalesce(storage_id, '-') FROM hosting_backup_rule";
@@ -205,6 +252,8 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
     run_job(&harness, SCHEDULED_JOB).await;
     arrived(&harness, &one).await;
     let chosen = json!({ "ids": [one, two] });
+    let of = json!({ "server": Id::generate() });
+    let rule = json!({ "server": Id::generate(), "enabled": true, "schedule": "0 3 * * *", "all": true, "keepLocal": 3 });
 
     for who in [Who::Reseller, Who::A1] {
         for (function, params) in [
@@ -216,6 +265,10 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
             (PREVIEW, chosen.clone()),
             (DELETE, chosen.clone()),
             (DOWNLOAD, json!({ "id": one })),
+            (RULE_GET, of.clone()),
+            (RULE_EDIT, rule.clone()),
+            (RULE_RUN, of.clone()),
+            (CHECK, of.clone()),
         ] {
             let (code, _) = refused(&harness, who, function, params).await;
             assert_eq!(code, ErrorCode::Forbidden, "{function}");
@@ -289,15 +342,11 @@ async fn copies_outlive_their_database_their_account_and_their_server() {
     assert_eq!(left().await, all_bound);
 
     execute(&harness, "DELETE FROM hosting_database").await;
-    let port = format!("SELECT port::text FROM hosting_database_server WHERE id = '{server}'");
-    let port = rows(&harness, &port).await.concat();
-    let reached_at = |port: &str| {
-        format!("UPDATE hosting_database_server SET port = {port} WHERE id = '{server}'")
-    };
-    execute(&harness, &reached_at("1")).await;
+    let port = port_of(&harness, server).await;
+    reach_at(&harness, server, "1").await;
     run_job(&harness, SCHEDULED_JOB).await;
     assert_eq!(left().await, all_bound);
-    execute(&harness, &reached_at(&port)).await;
+    reach_at(&harness, server, &port).await;
     run_job(&harness, SCHEDULED_JOB).await;
     let leaving = format!("{one} true 2026-10-26");
     let expected = [leaving.clone(), bound(&other), bound(&released)];
@@ -311,6 +360,7 @@ async fn copies_outlive_their_database_their_account_and_their_server() {
         .call(Who::Admin, "hosting.database.server.delete", ids)
         .await;
     assert_eq!(data(&deleted)["deleted"], 1);
+    assert!(rows(&harness, RULED).await.is_empty());
     let last = kept(&harness, server, "wiki", 4, "active").await;
     execute(
         &harness,
@@ -318,8 +368,7 @@ async fn copies_outlive_their_database_their_account_and_their_server() {
     )
     .await;
     run_job(&harness, SCHEDULED_JOB).await;
-    let unbound = format!("{last} true -");
-    let expected = [leaving, bound(&other), bound(&released), unbound];
+    let expected = [leaving, bound(&other), bound(&released)];
     assert_eq!(left().await, BTreeSet::from(expected));
     let all = [&other, &released, &one, &two, &last].map(|id| format!("{id} true"));
     assert_eq!(rows(&harness, KEPT).await, all);
@@ -363,6 +412,119 @@ async fn a_database_that_cannot_be_read_whole_is_refused_by_name_before_the_dump
         let unknown = "hosting.backup.database.error.server".to_owned();
         assert_eq!(refusal, (ErrorCode::NotFound, unknown));
     }
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_has_one_rule_and_what_it_cannot_keep_is_refused_by_field() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let of = json!({ "server": remote.server });
+    let unset = harness.call(Who::Admin, RULE_GET, of.clone()).await;
+    let shown = [
+        "enabled",
+        "schedule",
+        "at",
+        "all",
+        "keepLocal",
+        "keepRemote",
+        "nextAt",
+    ]
+    .map(|field| data(&unset)[field].clone());
+    let expected = json!([false, "0 1 * * *", "01:00", true, 3, 30, null]);
+    assert_eq!(json!(shown), expected);
+
+    let rule = |all: bool, local: u32| json!({ "server": remote.server, "enabled": true, "schedule": "30 4 * * *", "all": all, "names": [], "keepLocal": local });
+    for (all, local, field, key) in [
+        (
+            false,
+            3,
+            "names",
+            "hosting.backup.database.rule.error.names",
+        ),
+        (true, 0, "keepLocal", "hosting.backup.rule.error.no_place"),
+    ] {
+        let reply = harness.call(Who::Admin, RULE_EDIT, rule(all, local)).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.fields[0].path, field);
+        assert_eq!(error.fields[0].key.as_deref(), Some(key));
+    }
+    assert!(rows(&harness, RULED).await.is_empty());
+
+    let (one, two) = tokio::join!(
+        harness.call(Who::Admin, RULE_EDIT, rule(true, 1)),
+        harness.call(Who::Admin, RULE_EDIT, rule(true, 2)),
+    );
+    for reply in [one, two] {
+        assert_eq!(data(&reply)["schedule"], "30 4 * * *");
+    }
+    assert_eq!(
+        rows(&harness, RULED).await,
+        std::slice::from_ref(&remote.server)
+    );
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_rule_takes_what_the_server_has_and_asks_a_silent_one_again_in_an_hour() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let server = remote.server.as_str();
+    let port = port_of(&harness, server).await;
+    let rule = json!({ "server": server, "enabled": true, "every": "day", "at": "03:00", "all": true, "keepLocal": 3 });
+    data(&harness.call(Who::Admin, RULE_EDIT, rule).await);
+    let (fresh, absent) = (remote.name("fresh"), remote.name("absent"));
+    execute(&harness, &format!("CREATE DATABASE \"{fresh}\"")).await;
+    let copy = kept(&harness, server, &fresh, 0, "active").await;
+    let times = async |database: &str| {
+        let taken = rows(&harness, TAKEN).await;
+        taken.iter().filter(|name| *name == database).count()
+    };
+
+    harness.clock().set(instant("2026-09-26T03:00:00Z"));
+    run_job(&harness, SCHEDULED_JOB).await;
+    reach_at(&harness, server, "1").await;
+    assert_eq!((times(&fresh).await, times("postgres").await), (1, 0));
+    assert_eq!(rows(&harness, PLANNED).await, ["2026-09-27 03 false"]);
+    ended(&harness).await;
+
+    let taken = rows(&harness, TAKEN).await.len();
+    harness.clock().set(instant("2026-09-27T03:00:00Z"));
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(rows(&harness, TAKEN).await.len(), taken);
+    assert_eq!(rows(&harness, PLANNED).await, ["2026-09-27 04 true"]);
+    assert_eq!(rows(&harness, UNREACHED).await, [server]);
+    let of = json!({ "server": server });
+    let told = harness.call(Who::Admin, RULE_GET, of.clone()).await;
+    assert!(data(&told)["error"].is_string(), "{:?}", told.data());
+    assert!(files(&harness).is_superset(&files_of(&[&copy])));
+
+    reach_at(&harness, server, &port).await;
+    harness.clock().set(instant("2026-09-27T04:00:00Z"));
+    run_job(&harness, SCHEDULED_JOB).await;
+    reach_at(&harness, server, "1").await;
+    assert_eq!(times(&fresh).await, 2);
+    assert_eq!(rows(&harness, PLANNED).await, ["2026-09-28 03 false"]);
+    assert!(rows(&harness, UNREACHED).await.is_empty());
+    ended(&harness).await;
+
+    reach_at(&harness, server, &port).await;
+    let off = json!({ "server": server, "enabled": false, "schedule": "0 3 * * *", "all": false, "names": [absent, fresh], "keepLocal": 3 });
+    data(&harness.call(Who::Admin, RULE_EDIT, off).await);
+    let begun = harness.call(Who::Admin, RULE_RUN, of).await;
+    assert_eq!(data(&begun)["started"], 2);
+    ended(&harness).await;
+    assert_eq!(times(&fresh).await, 3);
+    let missing = format!(
+        "SELECT split_part(error, ' ', 1) || ' ' || scheduled::text FROM hosting_backup_database WHERE database = '{absent}'"
+    );
+    let not_there = "hosting.backup.database.error.not_there true";
+    assert_eq!(rows(&harness, &missing).await, [not_there]);
+    nothing_says(&harness, remote.password()).await;
     clean(&harness, &remote).await;
     harness.finish().await;
 }
@@ -495,6 +657,14 @@ async fn a_copy_reaches_the_storage_and_comes_back_whatever_its_neighbour_lacks(
     let reply = harness.call(Who::Admin, DOWNLOAD, pick).await;
     let body = reply.download.expect("a body").collect().await;
     assert!(body.expect("the whole copy") == dump);
+
+    let grant = format!("GRANT pg_read_all_data TO \"{}\";", remote.login());
+    let shut = (json!("closed"), vec![grant.clone()]);
+    let readable = (json!("readable"), Vec::new());
+    assert_eq!(checked(&harness, &remote, &closed).await, shut);
+    assert_eq!(checked(&harness, &remote, &open).await, readable);
+    execute(&harness, &grant).await;
+    assert_eq!(checked(&harness, &remote, &closed).await, readable);
     clean(&harness, &remote).await;
     harness.finish().await;
 }

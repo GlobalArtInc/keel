@@ -11,7 +11,7 @@ use crate::{CLASS, MANAGE, STATE_PENDING, backup, rule, schedule};
 
 pub(crate) const RUN_NOW: &str = "hosting.backup.rules.run";
 const MISSING: &str = "hosting.backup.schedule.error.id";
-const NONE_STARTED: &str = "hosting.backup.rules.none_started";
+pub(crate) const NONE_STARTED: &str = "hosting.backup.rules.none_started";
 const ID_MAX: usize = 64;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
