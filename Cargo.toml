@@ -11,6 +11,7 @@ repository = "https://github.com/GlobalArtInc/keel"
 
 [workspace.dependencies]
 keel = { path = "crates/keel" }
+keel-age = { path = "crates/age" }
 keel-client = { path = "crates/client" }
 keel-containers = { path = "products/containers" }
 keel-containers-agent = { path = "products/containers/crates/containers-agent" }
@@ -71,6 +72,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
+curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
 ed25519-dalek = "3"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 futures = "0.3"
@@ -103,6 +105,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-platform-verifier = "0.7"
 saphyr-parser = "0.4.1"
 schemars = { version = "1", features = ["chrono04"] }
+scrypt = { version = "0.12", default-features = false }
 sea-orm = { version = "1.1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "postgres-array", "with-chrono", "with-json"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
@@ -145,6 +148,9 @@ debug = "line-tables-only"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.release.package.keel-age]
+opt-level = "s"
 
 [profile.release.package.keel-containers]
 opt-level = "s"

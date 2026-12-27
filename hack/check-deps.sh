@@ -198,6 +198,19 @@ for forbidden in tokio reqwest hyper axum sea-orm sqlx; do
 done
 echo "keel-release graph checked"
 
+age=$(cargo tree -p keel-age -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
+if [ -n "$age" ]; then
+  echo "keel-age depends on workspace crates: $age" >&2
+  fail=1
+fi
+for forbidden in tokio reqwest hyper axum sea-orm sqlx; do
+  if cargo tree -p keel-age -e normal --prefix none | awk '{print $1}' | grep -qx "$forbidden"; then
+    echo "keel-age depends on $forbidden" >&2
+    fail=1
+  fi
+done
+echo "keel-age graph checked"
+
 for forbidden in keel-kernel keel-sdk keel-types; do
   if cargo tree -p keel-bin -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep -qx "$forbidden"; then
     echo "keel-bin depends directly on $forbidden; the binary composes through the facade keel" >&2
