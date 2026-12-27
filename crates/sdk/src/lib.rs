@@ -68,10 +68,14 @@ pub use download::{Download, DownloadOutcome};
 pub use error::{KeelError, Result};
 pub use function::{FunctionBuilder, FunctionDef, function};
 pub use guard::Guard;
-pub use host::{AgentAccess, AgentHome, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+pub use host::{
+    AgentAccess, AgentCaller, AgentCommand, AgentConsole, AgentContact, AgentHome, AgentJobs,
+    AgentOp, AgentOpError, AgentScope, AgentStream, ConfigTemplate,
+};
 pub use instance::InstanceInfoSource;
 pub use keel_types::{
-    Account, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency, Level, ListQuery,
+    Account, AgentJob, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency, JobCredential,
+    JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Level, ListQuery,
     OptionsQuery, Page, Principal,
 };
 pub use list::{
@@ -89,7 +93,7 @@ pub use stat::StatCollector;
 pub use stream::{ByteStream, Lines};
 pub use svc::{ServiceKind, ServiceKindDef};
 pub use system::{Components, ServiceOwner};
-pub use task::{TaskHandle, TaskOutput};
+pub use task::{TaskHandle, TaskOutput, TaskStop};
 pub use ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

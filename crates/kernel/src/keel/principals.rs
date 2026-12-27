@@ -319,6 +319,8 @@ async fn erase(call: &Call<PrincipalBatch>) -> Result<PrincipalsDeleted> {
         deleted += remove(tx, row).await?;
         emit_deleted(call, row)?;
     }
+    let dispatcher = lifecycle::dispatcher(call, DELETE)?;
+    call.on_commit(move || dispatcher.standing_changed());
     Ok(PrincipalsDeleted { deleted })
 }
 

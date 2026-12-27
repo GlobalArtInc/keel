@@ -1,0 +1,923 @@
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+use std::path::{Component, Path};
+use std::time::Duration;
+
+use keel_types::{
+    AgentJob, JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobUser,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::protocol::{ERROR_EXEC_FAILED, Failure};
+
+pub(super) const PROPERTIES: &str = "--property=LoadState,ActiveState,StatusText";
+pub(super) const NOT_ENFORCED: &str = "the kernel of this host does not enforce a list of addresses for a service, so a job with one is not started";
+
+const UNIT_PREFIX: &str = "keel-job-";
+const ID_LIMIT: usize = 64;
+const NAME_LIMIT: usize = 63;
+const TEXT_LIMIT: usize = 128 * 1024;
+const STRING_LIMIT: usize = 32 * 1024;
+const CREDENTIALS_LIMIT: usize = 16;
+const CREDENTIAL_LIMIT: usize = 64 * 1024;
+const FILES_LIMIT: usize = 16;
+const ADDRESSES_LIMIT: usize = 64;
+const WRITABLE_LIMIT: usize = 64;
+const MEMORY_MIN: u64 = 16 * 1024 * 1024;
+const FILE_SIZE_MIN: u64 = 1024 * 1024;
+const RUN_TIME_MIN: Duration = Duration::from_secs(1);
+const RUN_TIME_MAX: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const CPU_PERCENT_MAX: u32 = 100_000;
+const TASKS_MIN: u32 = 16;
+const TASKS_MAX: u32 = 65_536;
+const LOADER_PREFIX: &str = "LD_";
+const RESERVED_VARIABLES: [&str; 8] = [
+    "BASH_ENV",
+    "SHELLOPTS",
+    "GCONV_PATH",
+    "LOCPATH",
+    "GLIBC_TUNABLES",
+    "SERVICE_RESULT",
+    "EXIT_CODE",
+    "EXIT_STATUS",
+];
+const STATUS_TEXT: &str = "StatusText=";
+const START_PRE: &str = "ExecStartPre=";
+const UNENFORCED_EXIT: &str = "code=exited ; status=77 ";
+const PROBE: &str = "/bin/bash -c \"if echo x > /dev/udp/127.0.0.1/9; then exit 77; fi\"";
+const ALWAYS: [&str; 22] = [
+    "Restart=no",
+    "KillMode=control-group",
+    "TimeoutStopSec=30",
+    "NoNewPrivileges=yes",
+    "ProtectSystem=strict",
+    "ProtectHome=yes",
+    "PrivateTmp=yes",
+    "ProtectKernelTunables=yes",
+    "ProtectKernelModules=yes",
+    "ProtectKernelLogs=yes",
+    "ProtectControlGroups=yes",
+    "ProtectClock=yes",
+    "ProtectHostname=yes",
+    "RestrictSUIDSGID=yes",
+    "RestrictRealtime=yes",
+    "LockPersonality=yes",
+    "UMask=0077",
+    "NotifyAccess=main",
+    "LimitCORE=0",
+    "LogRateLimitIntervalSec=30",
+    "LogRateLimitBurst=1000",
+    "MemorySwapMax=0",
+];
+
+pub(super) struct Placement<'a> {
+    pub(super) label: &'a str,
+    pub(super) credentials: &'a Path,
+    pub(super) files: &'a [String],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    Absent,
+    Over,
+    Running(Option<String>),
+}
+
+pub(super) fn valid_product(id: &str) -> bool {
+    id.starts_with(|first: char| first.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+pub(super) fn valid_id(id: &str) -> bool {
+    id.len() <= ID_LIMIT
+        && !id.is_empty()
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+pub(super) fn valid_name(name: &str) -> bool {
+    name.len() <= NAME_LIMIT
+        && name.starts_with(|first: char| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-'))
+}
+
+pub(super) fn label(product: &str, id: &str) -> String {
+    format!("{UNIT_PREFIX}{product}-{id}")
+}
+
+pub(super) fn is_label(text: &str) -> bool {
+    text.strip_prefix(UNIT_PREFIX)
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(product, id)| valid_product(product) && valid_id(id))
+}
+
+pub(super) fn check(job: &AgentJob) -> Result<(), Failure> {
+    path("the program", &job.program)?;
+    texts(job)?;
+    limits(&job.limits)?;
+    if let JobUser::Root { writable } = &job.user {
+        if writable.len() > WRITABLE_LIMIT {
+            return Err(Failure::args(format!(
+                "a job writes to at most {WRITABLE_LIMIT} paths"
+            )));
+        }
+        for dir in writable {
+            check_writable(dir)?;
+        }
+    }
+    if let JobNetwork::Only(addresses) = &job.network {
+        check_addresses(addresses)?;
+    }
+    check_credentials(&job.credentials)?;
+    check_files(&job.files)
+}
+
+fn texts(job: &AgentJob) -> Result<(), Failure> {
+    for (position, argument) in job.args.iter().enumerate() {
+        if argument.contains(['\0', '\n']) {
+            return Err(Failure::args(format!(
+                "the argument {} of the job carries a NUL or a newline",
+                position + 1
+            )));
+        }
+        if argument.len() > STRING_LIMIT {
+            return Err(Failure::args(format!(
+                "the argument {} of the job is over {STRING_LIMIT} bytes",
+                position + 1
+            )));
+        }
+    }
+    for (name, value) in &job.env {
+        let named = name.starts_with(|first: char| first.is_ascii_uppercase() || first == '_')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !named {
+            return Err(Failure::args(format!(
+                "{name:?} is not the name of a variable: uppercase letters, digits and _, not a digit first"
+            )));
+        }
+        if name.starts_with(LOADER_PREFIX) || RESERVED_VARIABLES.contains(&name.as_str()) {
+            return Err(Failure::args(format!(
+                "the variable {name} would steer the step that records the end of a job as root"
+            )));
+        }
+        if value.contains(['\0', '\n']) {
+            return Err(Failure::args(format!(
+                "the variable {name} carries a NUL or a newline"
+            )));
+        }
+        if value.len() > STRING_LIMIT {
+            return Err(Failure::args(format!(
+                "the variable {name} is over {STRING_LIMIT} bytes"
+            )));
+        }
+    }
+    let carried = job.args.iter().map(String::len).sum::<usize>()
+        + job
+            .env
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>();
+    if carried > TEXT_LIMIT {
+        return Err(Failure::args(format!(
+            "the arguments and variables of a job are over {TEXT_LIMIT} bytes"
+        )));
+    }
+    Ok(())
+}
+
+fn limits(limits: &JobLimits) -> Result<(), Failure> {
+    if limits.memory < MEMORY_MIN {
+        return Err(Failure::args(format!(
+            "the memory of a job is at least {MEMORY_MIN} bytes"
+        )));
+    }
+    if !(RUN_TIME_MIN..=RUN_TIME_MAX).contains(&limits.run_time) {
+        return Err(Failure::args(format!(
+            "the run time of a job is between {} and {} seconds",
+            RUN_TIME_MIN.as_secs(),
+            RUN_TIME_MAX.as_secs()
+        )));
+    }
+    if limits
+        .cpu_percent
+        .is_some_and(|percent| !(1..=CPU_PERCENT_MAX).contains(&percent))
+    {
+        return Err(Failure::args(format!(
+            "the cpu_percent of a job is between 1 and {CPU_PERCENT_MAX}"
+        )));
+    }
+    if limits
+        .tasks
+        .is_some_and(|tasks| !(TASKS_MIN..=TASKS_MAX).contains(&tasks))
+    {
+        return Err(Failure::args(format!(
+            "the tasks of a job are between {TASKS_MIN} and {TASKS_MAX}"
+        )));
+    }
+    if limits.file_size.is_some_and(|size| size < FILE_SIZE_MIN) {
+        return Err(Failure::args(format!(
+            "the file_size of a job is at least {FILE_SIZE_MIN} bytes"
+        )));
+    }
+    Ok(())
+}
+
+fn path<'a>(what: &str, path: &'a Path) -> Result<&'a str, Failure> {
+    path.to_str()
+        .filter(|text| {
+            path.is_absolute()
+                && !text.contains(char::is_control)
+                && !path.components().any(|part| part == Component::ParentDir)
+        })
+        .ok_or_else(|| {
+            Failure::args(format!(
+                "{what} {path:?} is not an absolute path without .. and control characters"
+            ))
+        })
+}
+
+fn check_writable(dir: &Path) -> Result<(), Failure> {
+    let text = path("the writable path", dir)?;
+    if text.contains(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '\\')) {
+        return Err(Failure::args(format!(
+            "the writable path {text:?} carries whitespace, a quote or a backslash"
+        )));
+    }
+    if dir.components().eq([Component::RootDir]) {
+        return Err(Failure::args(
+            "the root of the file system is not a writable path of a job",
+        ));
+    }
+    Ok(())
+}
+
+fn check_addresses(addresses: &[IpAddr]) -> Result<(), Failure> {
+    if addresses.is_empty() || addresses.len() > ADDRESSES_LIMIT {
+        return Err(Failure::args(format!(
+            "a job names between 1 and {ADDRESSES_LIMIT} addresses"
+        )));
+    }
+    for address in addresses {
+        let mapped = matches!(address, IpAddr::V6(address) if address.to_ipv4_mapped().is_some());
+        if mapped || address.is_loopback() || address.is_unspecified() || address.is_multicast() {
+            return Err(Failure::args(format!(
+                "{address} is a loopback, unspecified, multicast or IPv4-mapped address"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_credentials(credentials: &[JobCredential]) -> Result<(), Failure> {
+    if credentials.len() > CREDENTIALS_LIMIT {
+        return Err(Failure::args(format!(
+            "a job has at most {CREDENTIALS_LIMIT} credentials"
+        )));
+    }
+    unique(
+        "a credential",
+        credentials
+            .iter()
+            .map(|credential| credential.name.as_str()),
+    )?;
+    match credentials
+        .iter()
+        .find(|credential| credential.bytes.len() > CREDENTIAL_LIMIT)
+    {
+        Some(credential) => Err(Failure::args(format!(
+            "the credential {} is over {CREDENTIAL_LIMIT} bytes",
+            credential.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn check_files(files: &[JobFile]) -> Result<(), Failure> {
+    if files.len() > FILES_LIMIT {
+        return Err(Failure::args(format!(
+            "a job has at most {FILES_LIMIT} files"
+        )));
+    }
+    unique("a file", files.iter().map(|file| file.name.as_str()))?;
+    for file in files {
+        let text = path("the file", &file.path)?;
+        if text.contains([':', '\\']) {
+            return Err(Failure::args(format!(
+                "the path {text:?} of a file carries a colon or a backslash"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn unique<'a>(what: &str, names: impl Iterator<Item = &'a str>) -> Result<(), Failure> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !valid_name(name) {
+            return Err(Failure::args(format!(
+                "{name:?} is not the name of {what}: at most {NAME_LIMIT} lowercase letters, digits, _, . and -, a letter or a digit first"
+            )));
+        }
+        if !seen.insert(name) {
+            return Err(Failure::args(format!("{name} names {what} twice")));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn digest(job: &AgentJob) -> Result<String, Failure> {
+    let user = match &job.user {
+        JobUser::Temporary => json!("temporary"),
+        JobUser::Root { writable } => json!({ "root": writable }),
+        other => return Err(unknown("user", other)),
+    };
+    let network = match &job.network {
+        JobNetwork::None => json!("none"),
+        JobNetwork::Only(addresses) => json!({ "only": addresses }),
+        JobNetwork::Full => json!("full"),
+        other => return Err(unknown("network", other)),
+    };
+    let files = job
+        .files
+        .iter()
+        .map(|file| Ok(json!([file.name, file.path, option(file.mode)?])))
+        .collect::<Result<Vec<Value>, Failure>>()?;
+    let credentials: Vec<&str> = job
+        .credentials
+        .iter()
+        .map(|credential| credential.name.as_str())
+        .collect();
+    let seen = json!({
+        "program": job.program,
+        "args": job.args,
+        "env": job.env,
+        "user": user,
+        "network": network,
+        "memory": job.limits.memory,
+        "run_time": job.limits.run_time.as_millis().to_string(),
+        "cpu_percent": job.limits.cpu_percent,
+        "tasks": job.limits.tasks,
+        "file_size": job.limits.file_size,
+        "credentials": credentials,
+        "files": files,
+    });
+    Ok(Sha256::digest(seen.to_string())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+fn unknown(what: &str, value: &impl std::fmt::Debug) -> Failure {
+    Failure::args(format!("this agent does not know the {what} {value:?}"))
+}
+
+fn option(mode: JobFileMode) -> Result<&'static str, Failure> {
+    match mode {
+        JobFileMode::ReadOnly => Ok(":read-only"),
+        JobFileMode::ReadWrite => Ok(""),
+        other => Err(unknown("file mode", &other)),
+    }
+}
+
+pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String>, Failure> {
+    let label = at.label;
+    let mut properties: Vec<String> = ALWAYS.map(str::to_owned).to_vec();
+    let limits = &job.limits;
+    properties.push(format!("MemoryMax={}", limits.memory));
+    properties.push(format!("RuntimeMaxSec={}ms", limits.run_time.as_millis()));
+    if let Some(percent) = limits.cpu_percent {
+        properties.push(format!("CPUQuota={percent}%"));
+    }
+    if let Some(tasks) = limits.tasks {
+        properties.push(format!("TasksMax={tasks}"));
+    }
+    if let Some(size) = limits.file_size {
+        properties.push(format!("LimitFSIZE={size}"));
+    }
+    match &job.user {
+        JobUser::Temporary => {
+            properties.push("DynamicUser=yes".to_owned());
+            properties.push("PrivateDevices=yes".to_owned());
+            properties.push("CapabilityBoundingSet=".to_owned());
+        }
+        JobUser::Root { writable } => properties.extend(
+            writable
+                .iter()
+                .map(|dir| format!("ReadWritePaths={}", dir.display())),
+        ),
+        other => return Err(unknown("user", other)),
+    }
+    match &job.network {
+        JobNetwork::None => {
+            properties.push("PrivateNetwork=yes".to_owned());
+            properties.push("RestrictAddressFamilies=AF_UNIX".to_owned());
+        }
+        JobNetwork::Only(addresses) => {
+            properties.push("IPAddressDeny=any".to_owned());
+            properties.extend(
+                addresses
+                    .iter()
+                    .map(|address| format!("IPAddressAllow={address}")),
+            );
+            properties.push("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6".to_owned());
+            properties.push(format!("ExecStartPre={PROBE}"));
+        }
+        JobNetwork::Full => properties
+            .push("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK".to_owned()),
+        other => return Err(unknown("network", other)),
+    }
+    for credential in &job.credentials {
+        let name = &credential.name;
+        properties.push(format!(
+            "LoadCredential={name}:{}",
+            at.credentials.join(name).display()
+        ));
+    }
+    for (file, handed) in job.files.iter().zip(at.files) {
+        properties.push(format!(
+            "OpenFile={handed}:{}{}",
+            file.name,
+            option(file.mode)?
+        ));
+    }
+
+    let mut arguments = vec![
+        "--quiet".to_owned(),
+        "--no-ask-password".to_owned(),
+        "--collect".to_owned(),
+        "--service-type=exec".to_owned(),
+        format!("--unit={label}.service"),
+        format!("--description={label}"),
+    ];
+    arguments.extend(
+        properties
+            .into_iter()
+            .map(|property| format!("--property={property}")),
+    );
+    arguments.extend(
+        job.env
+            .iter()
+            .map(|(name, value)| format!("--setenv={name}={value}")),
+    );
+    arguments.push("--".to_owned());
+    arguments.push(job.program.display().to_string());
+    arguments.extend(job.args.iter().map(|argument| literal(argument)));
+    Ok(arguments)
+}
+
+fn literal(argument: &str) -> String {
+    argument.replace('$', "$$")
+}
+
+pub(super) fn shown(text: &str) -> Result<Shown, Failure> {
+    let property = |name: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+    };
+    let (Some(load), Some(active)) = (property("LoadState"), property("ActiveState")) else {
+        return Err(Failure::new(
+            ERROR_EXEC_FAILED,
+            "systemctl show did not answer the state of the service",
+        ));
+    };
+    Ok(match (load, active) {
+        ("not-found", _) => Shown::Absent,
+        (_, "inactive" | "failed") => Shown::Over,
+        _ => Shown::Running(property("StatusText").and_then(filled)),
+    })
+}
+
+pub(super) fn listed(text: &str) -> BTreeSet<&str> {
+    text.lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect()
+}
+
+fn filled(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+pub(super) fn reported(report: &str) -> Option<String> {
+    report
+        .lines()
+        .find_map(|line| line.strip_prefix(STATUS_TEXT))
+        .and_then(filled)
+}
+
+pub(super) fn unenforced(report: &str) -> bool {
+    report
+        .lines()
+        .any(|line| line.starts_with(START_PRE) && line.contains(UNENFORCED_EXIT))
+}
+
+pub(super) fn judged(ended: &str, cancelled: bool) -> (JobPhase, Option<String>) {
+    let mut words = ended.split_whitespace();
+    let Some(result) = words.next() else {
+        return (JobPhase::Lost, None);
+    };
+    if cancelled {
+        return (JobPhase::Cancelled, None);
+    }
+    let reason = match (result, words.next(), words.next()) {
+        ("success", Some("exited"), Some("0")) => return (JobPhase::Succeeded, None),
+        ("oom-kill", ..) => "memory".to_owned(),
+        ("timeout", ..) => "run_time".to_owned(),
+        (_, Some("exited"), Some(status)) if status != "0" => format!("exit {status}"),
+        (_, Some("killed" | "dumped"), Some(signal)) => format!("signal {signal}"),
+        _ => result.to_owned(),
+    };
+    (JobPhase::Failed, Some(reason))
+}
+
+pub(super) fn first_bytes(text: &str, limit: usize) -> &str {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+pub(super) fn last_bytes(text: &str, limit: usize) -> &str {
+    let mut start = text.len().saturating_sub(limit);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::ERROR_ARGS;
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    fn job() -> AgentJob {
+        AgentJob::new("copy-1", "/usr/bin/cp", JobLimits::new(MEMORY_MIN, HOUR))
+    }
+
+    fn at(files: &[String]) -> Placement<'_> {
+        Placement {
+            label: "keel-job-vm-copy-1",
+            files,
+            credentials: Path::new("/run/keel-agent/credentials/keel-job-vm-copy-1"),
+        }
+    }
+
+    fn expected(own: &[&str], command: &[&str]) -> Vec<String> {
+        let mut expected: Vec<String> = [
+            "--quiet",
+            "--no-ask-password",
+            "--collect",
+            "--service-type=exec",
+            "--unit=keel-job-vm-copy-1.service",
+            "--description=keel-job-vm-copy-1",
+            "--property=Restart=no",
+            "--property=KillMode=control-group",
+            "--property=TimeoutStopSec=30",
+            "--property=NoNewPrivileges=yes",
+            "--property=ProtectSystem=strict",
+            "--property=ProtectHome=yes",
+            "--property=PrivateTmp=yes",
+            "--property=ProtectKernelTunables=yes",
+            "--property=ProtectKernelModules=yes",
+            "--property=ProtectKernelLogs=yes",
+            "--property=ProtectControlGroups=yes",
+            "--property=ProtectClock=yes",
+            "--property=ProtectHostname=yes",
+            "--property=RestrictSUIDSGID=yes",
+            "--property=RestrictRealtime=yes",
+            "--property=LockPersonality=yes",
+            "--property=UMask=0077",
+            "--property=NotifyAccess=main",
+            "--property=LimitCORE=0",
+            "--property=LogRateLimitIntervalSec=30",
+            "--property=LogRateLimitBurst=1000",
+            "--property=MemorySwapMax=0",
+            "--property=MemoryMax=16777216",
+            "--property=RuntimeMaxSec=3600000ms",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        expected.extend(own.iter().map(|&argument| argument.to_owned()));
+        expected.extend(command.iter().map(|&argument| argument.to_owned()));
+        expected
+    }
+
+    #[test]
+    fn a_job_of_a_temporary_user_has_no_capability_no_device_and_no_network() {
+        let job = job()
+            .args(["--force", "a"])
+            .env("STEP", "two words")
+            .credential("token", "hunter2")
+            .file("disk", "/srv/disks/a b.raw", JobFileMode::ReadOnly)
+            .file("copy", "/srv/disks/c.raw", JobFileMode::ReadWrite);
+        let files = ["/proc/7/fd/9", "/proc/7/fd/10"].map(str::to_owned);
+        assert_eq!(
+            arguments(&job, &at(&files)).unwrap(),
+            expected(
+                &[
+                    "--property=DynamicUser=yes",
+                    "--property=PrivateDevices=yes",
+                    "--property=CapabilityBoundingSet=",
+                    "--property=PrivateNetwork=yes",
+                    "--property=RestrictAddressFamilies=AF_UNIX",
+                    "--property=LoadCredential=token:/run/keel-agent/credentials/keel-job-vm-copy-1/token",
+                    "--property=OpenFile=/proc/7/fd/9:disk:read-only",
+                    "--property=OpenFile=/proc/7/fd/10:copy",
+                ],
+                &[
+                    "--setenv=STEP=two words",
+                    "--",
+                    "/usr/bin/cp",
+                    "--force",
+                    "a"
+                ],
+            )
+        );
+    }
+
+    #[test]
+    fn a_job_of_root_writes_where_it_is_told_and_reaches_the_addresses_it_names() {
+        let mut job = job()
+            .user(JobUser::Root {
+                writable: vec!["/srv/disks".into(), "/srv/images".into()],
+            })
+            .network(JobNetwork::Only(vec![
+                "192.0.2.1".parse().unwrap(),
+                "2001:db8::1".parse().unwrap(),
+            ]));
+        job.limits = job
+            .limits
+            .cpu_percent(150)
+            .tasks(64)
+            .file_size(FILE_SIZE_MIN);
+        assert_eq!(
+            arguments(&job, &at(&[])).unwrap(),
+            expected(
+                &[
+                    "--property=CPUQuota=150%",
+                    "--property=TasksMax=64",
+                    "--property=LimitFSIZE=1048576",
+                    "--property=ReadWritePaths=/srv/disks",
+                    "--property=ReadWritePaths=/srv/images",
+                    "--property=IPAddressDeny=any",
+                    "--property=IPAddressAllow=192.0.2.1",
+                    "--property=IPAddressAllow=2001:db8::1",
+                    "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+                    "--property=ExecStartPre=/bin/bash -c \"if echo x > /dev/udp/127.0.0.1/9; then exit 77; fi\"",
+                ],
+                &["--", "/usr/bin/cp"],
+            )
+        );
+        let open = arguments(&job.network(JobNetwork::Full), &at(&[])).unwrap();
+        assert!(open.contains(
+            &"--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK".to_owned()
+        ));
+        assert!(!open.iter().any(|argument| argument.contains("IPAddress")));
+    }
+
+    #[test]
+    fn an_argument_reaches_the_program_as_it_is() {
+        for (argument, passed) in [
+            ("$HOME", "$$HOME"),
+            ("${HOME}$$", "$${HOME}$$$$"),
+            ("%n 100% \"a\" 'b' \\x", "%n 100% \"a\" 'b' \\x"),
+            ("", ""),
+        ] {
+            let arguments = arguments(&job().args([argument]), &at(&[])).unwrap();
+            assert_eq!(arguments.last().unwrap(), passed);
+        }
+    }
+
+    #[test]
+    fn a_job_outside_the_rules_is_refused_and_the_bounds_themselves_pass() {
+        let text = |bytes: usize| "x".repeat(bytes);
+        let limited = |limits: JobLimits| AgentJob::new("a", "/bin/true", limits);
+        let writable = |path: &str| {
+            job().user(JobUser::Root {
+                writable: vec![path.into()],
+            })
+        };
+        let writes = |count: usize| {
+            job().user(JobUser::Root {
+                writable: vec!["/srv".into(); count],
+            })
+        };
+        let only = |addresses: &[&str]| {
+            job().network(JobNetwork::Only(
+                addresses
+                    .iter()
+                    .map(|address| address.parse().unwrap())
+                    .collect(),
+            ))
+        };
+        let file = |name: &str, path: &str| job().file(name, path, JobFileMode::ReadOnly);
+        let program =
+            |path: &str| AgentJob::new("a", path, JobLimits::new(MEMORY_MIN, RUN_TIME_MIN));
+        let credentials = |count: usize| {
+            (0..count).fold(job(), |job, number| {
+                job.credential(format!("c{number}"), "x")
+            })
+        };
+        let files = |count: usize| {
+            (0..count).fold(job(), |job, number| {
+                job.file(format!("f{number}"), "/a", JobFileMode::ReadOnly)
+            })
+        };
+        let refused = [
+            program("bin/true"),
+            program("/bin/../true"),
+            program("/bin/tr\u{7}ue"),
+            job().args(["a\0b"]),
+            job().args(["a\nb"]),
+            job().args([text(STRING_LIMIT + 1)]),
+            job().args(vec![text(STRING_LIMIT); 4]).args(["x"]),
+            job().env("lower", "x"),
+            job().env("", "x"),
+            job().env("1A", "x"),
+            job().env("A=B", "x"),
+            job().env("A", "x\ny"),
+            job().env("A", "x\0"),
+            job().env("A", text(STRING_LIMIT + 1)),
+            job()
+                .args(vec![text(STRING_LIMIT); 3])
+                .env("A", text(STRING_LIMIT)),
+            job().env("LD_PRELOAD", "/tmp/x.so"),
+            job().env("BASH_ENV", "/tmp/x"),
+            job().env("LOCPATH", "/tmp"),
+            job().env("GLIBC_TUNABLES", "x"),
+            job().env("EXIT_STATUS", "0"),
+            limited(JobLimits::new(MEMORY_MIN - 1, HOUR)),
+            limited(JobLimits::new(MEMORY_MIN, Duration::from_millis(999))),
+            limited(JobLimits::new(MEMORY_MIN, RUN_TIME_MAX + RUN_TIME_MIN)),
+            limited(JobLimits::new(MEMORY_MIN, HOUR).cpu_percent(0)),
+            limited(JobLimits::new(MEMORY_MIN, HOUR).cpu_percent(CPU_PERCENT_MAX + 1)),
+            limited(JobLimits::new(MEMORY_MIN, HOUR).tasks(TASKS_MIN - 1)),
+            limited(JobLimits::new(MEMORY_MIN, HOUR).tasks(TASKS_MAX + 1)),
+            limited(JobLimits::new(MEMORY_MIN, HOUR).file_size(FILE_SIZE_MIN - 1)),
+            writable("/"),
+            writable("//."),
+            writable("srv"),
+            writable("/srv/../etc"),
+            writable("/srv/.\\./etc"),
+            writable("/srv/a b"),
+            writable("/srv/\"a\""),
+            writable("/srv/it's"),
+            writes(WRITABLE_LIMIT + 1),
+            only(&[]),
+            only(&["127.0.0.1"]),
+            only(&["::1"]),
+            only(&["0.0.0.0"]),
+            only(&["::"]),
+            only(&["224.0.0.1"]),
+            only(&["ff02::1"]),
+            only(&["::ffff:192.0.2.1"]),
+            only(&["192.0.2.1"; ADDRESSES_LIMIT + 1]),
+            credentials(CREDENTIALS_LIMIT + 1),
+            job().credential("a", "x").credential("a", "y"),
+            job().credential("../a", "x"),
+            job().credential("A", "x"),
+            job().credential(".a", "x"),
+            job().credential(text(NAME_LIMIT + 1), "x"),
+            job().credential("a", vec![0; CREDENTIAL_LIMIT + 1]),
+            files(FILES_LIMIT + 1),
+            file("a", "/a").file("a", "/b", JobFileMode::ReadOnly),
+            file("a:b", "/a"),
+            file("a", "disk"),
+            file("a", "/a:b"),
+            file("a", "/a/\\x2e\\x2e/b"),
+            file("a", "/a/../b"),
+        ];
+        for job in refused {
+            let failure = check(&job).unwrap_err();
+            assert_eq!(failure.key, ERROR_ARGS, "{}: {job:?}", failure.detail);
+        }
+        for job in [
+            program("/opt/a b/$x"),
+            job().args(vec![text(STRING_LIMIT); 4]),
+            job().env("_A1", text(STRING_LIMIT)),
+            limited(JobLimits::new(MEMORY_MIN, RUN_TIME_MIN)),
+            limited(JobLimits::new(MEMORY_MIN, RUN_TIME_MAX)),
+            limited(
+                JobLimits::new(MEMORY_MIN, HOUR)
+                    .cpu_percent(1)
+                    .tasks(TASKS_MIN),
+            ),
+            limited(
+                JobLimits::new(MEMORY_MIN, HOUR)
+                    .cpu_percent(CPU_PERCENT_MAX)
+                    .tasks(TASKS_MAX)
+                    .file_size(FILE_SIZE_MIN),
+            ),
+            writable("/srv"),
+            writes(WRITABLE_LIMIT),
+            only(&["192.0.2.1"; ADDRESSES_LIMIT]),
+            credentials(CREDENTIALS_LIMIT),
+            job().credential(text(NAME_LIMIT), vec![0; CREDENTIAL_LIMIT]),
+            files(FILES_LIMIT),
+        ] {
+            check(&job).unwrap();
+        }
+        for id in ["a", "0", "copy-1", text(ID_LIMIT).as_str()] {
+            assert!(valid_id(id), "{id}");
+        }
+        for id in [
+            "",
+            "-a",
+            "a-",
+            "A",
+            "a_b",
+            "a.b",
+            "a/b",
+            "..",
+            text(ID_LIMIT + 1).as_str(),
+        ] {
+            assert!(!valid_id(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_digest_changes_with_every_part_of_a_job_but_the_value_of_a_credential() {
+        let base = || job().args(["a"]).credential("token", "one");
+        let same = digest(&base()).unwrap();
+        assert_eq!(
+            digest(&job().args(["a"]).credential("token", "two")).unwrap(),
+            same
+        );
+        let mut slower = base();
+        slower.limits = slower.limits.cpu_percent(50);
+        let mut larger = base();
+        larger.limits.memory += 1;
+        for other in [
+            job().args(["a"]).credential("key", "one"),
+            base().args(["b"]),
+            base().env("A", "1"),
+            base().user(JobUser::Root {
+                writable: Vec::new(),
+            }),
+            base().network(JobNetwork::Full),
+            base().file("f", "/a", JobFileMode::ReadOnly),
+            slower,
+            larger,
+        ] {
+            assert_ne!(digest(&other).unwrap(), same, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_words_systemd_leaves_at_the_end_name_the_phase_and_the_reason() {
+        for (ended, phase, reason) in [
+            ("success exited 0\n", JobPhase::Succeeded, None),
+            ("exit-code exited 7\n", JobPhase::Failed, Some("exit 7")),
+            (
+                "success killed TERM\n",
+                JobPhase::Failed,
+                Some("signal TERM"),
+            ),
+            (
+                "signal killed KILL\n",
+                JobPhase::Failed,
+                Some("signal KILL"),
+            ),
+            (
+                "core-dump dumped ABRT\n",
+                JobPhase::Failed,
+                Some("signal ABRT"),
+            ),
+            ("timeout killed TERM\n", JobPhase::Failed, Some("run_time")),
+            ("oom-kill killed KILL\n", JobPhase::Failed, Some("memory")),
+            ("oom-kill exited 0\n", JobPhase::Failed, Some("memory")),
+            ("resources  \n", JobPhase::Failed, Some("resources")),
+            ("\n", JobPhase::Lost, None),
+            ("", JobPhase::Lost, None),
+        ] {
+            assert_eq!(
+                judged(ended, false),
+                (phase, reason.map(str::to_owned)),
+                "{ended}"
+            );
+        }
+        for ended in ["success exited 0\n", "success killed TERM\n"] {
+            assert_eq!(judged(ended, true), (JobPhase::Cancelled, None));
+        }
+    }
+
+    #[test]
+    fn a_text_is_cut_to_its_limit_between_two_characters() {
+        assert_eq!(first_bytes("жжж", 3), "ж");
+        assert_eq!(last_bytes("жжж", 3), "ж");
+        assert_eq!(first_bytes("ab", 3), "ab");
+        assert_eq!(last_bytes("ab", 3), "ab");
+    }
+}

@@ -1,19 +1,22 @@
-use std::collections::BTreeSet;
+use std::any::Any;
+use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
+use futures::FutureExt;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_sdk::serde_json;
 use keel_sdk::system::{AdvisoryLock, Caller, CallerOptions, account_in_service};
-use keel_sdk::task::CANCELLED_KEY;
+use keel_sdk::task::{CANCELLED_KEY, INTERRUPTED_KEY};
 use keel_sdk::types::{ErrorCode, TaskState};
 use keel_sdk::{Context, TaskHandle};
 use tokio::time::Instant;
 
 use super::entity::job;
 use super::leader;
-use super::runner::{Outcome, Shared, interrupted, state_of};
+use super::order::{Slot, startable};
+use super::runner::{Outcome, Running, Shared, interrupted, state_of};
 use super::sink::JobSink;
 
 pub const POLL: Duration = Duration::from_secs(1);
@@ -67,7 +70,7 @@ impl Worker {
         }
         loop {
             if !self.shared.is_draining()
-                && let Err(error) = self.schedule().await
+                && let Err(error) = self.pass().await
             {
                 tracing::error!(error = %error, "the task worker could not read the queue");
             }
@@ -78,13 +81,16 @@ impl Worker {
         }
     }
 
-    async fn schedule(&self) -> Result<()> {
-        let mut busy: BTreeSet<String> = self
-            .shared
-            .running()
-            .into_iter()
-            .map(|(_, sink)| sink.class().to_owned())
-            .collect();
+    async fn pass(&self) -> Result<()> {
+        let (running, requeue) = self.shared.take_requeue();
+        if requeue && let Err(error) = requeue_interrupted(&self.shared, &running).await {
+            self.shared.requeue();
+            return Err(error);
+        }
+        self.schedule(&running).await
+    }
+
+    async fn schedule(&self, running: &Running) -> Result<()> {
         let queued = job::Entity::find()
             .filter(job::Column::State.eq(TaskState::Queued.as_str()))
             .filter(Expr::cust(in_service()))
@@ -92,20 +98,35 @@ impl Worker {
             .order_by_asc(job::Column::Id)
             .all(&self.shared.db)
             .await?;
-        for row in queued {
-            if busy.contains(&row.class) {
+        let queued: Vec<(Id, job::Model)> = queued
+            .into_iter()
+            .filter_map(|row| Some((row.id.parse().ok()?, row)))
+            .collect();
+        let held: Vec<Slot<'_>> = running
+            .iter()
+            .map(|(_, sink)| Slot::of(sink.row()))
+            .collect();
+        let waiting: Vec<Slot<'_>> = queued.iter().map(|(_, row)| Slot::of(row)).collect();
+        let starts = startable(&held, &waiting, self.shared.max_running);
+        for ((id, row), start) in queued.into_iter().zip(starts) {
+            if !start {
                 continue;
             }
-            let Ok(id) = row.id.parse::<Id>() else {
-                continue;
-            };
-            let Some(row) = self.shared.claim(id).await? else {
-                continue;
-            };
-            busy.insert(row.class.clone());
             let last_seq = self.shared.last_seq(id).await?;
             let sink = Arc::new(JobSink::new(self.shared.clone(), row, id, last_seq));
             self.shared.start_running(id, sink.clone());
+            if self.shared.is_draining() {
+                self.shared.leave_unclaimed(id);
+                return Ok(());
+            }
+            match self.shared.claim(id).await {
+                Ok(Some(row)) => sink.claimed(&row),
+                unclaimed => {
+                    self.shared.leave_unclaimed(id);
+                    unclaimed?;
+                    continue;
+                }
+            }
             let job = Job {
                 shared: self.shared.clone(),
                 caller: self.caller.clone(),
@@ -127,11 +148,19 @@ struct Job {
 
 impl Job {
     async fn run(self) {
-        let outcome = self.perform().await;
-        if let Err(error) = self.finish(outcome).await {
+        let outcome = AssertUnwindSafe(self.perform())
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|payload| {
+                let text = panic_text(payload.as_ref());
+                tracing::error!(task = %self.id, panic = text, "the handler of the job panicked");
+                Err(KeelError::internal("keel.error.internal"))
+            });
+        let requeue = self.finish(outcome).await.unwrap_or_else(|error| {
             tracing::error!(task = %self.id, error = %error, "the job outcome could not be stored");
-        }
-        self.shared.stop_running(self.id);
+            false
+        });
+        self.shared.stop_running(self.id, requeue);
     }
 
     async fn perform(&self) -> Result<Value> {
@@ -154,7 +183,7 @@ impl Job {
             .await
     }
 
-    async fn finish(&self, outcome: Result<Value>) -> Result<()> {
+    async fn finish(&self, outcome: Result<Value>) -> Result<bool> {
         let cancelled = self.sink.cancel_requested();
         let draining = self.shared.is_draining();
         let (state, stored) = match outcome {
@@ -163,6 +192,9 @@ impl Job {
             Err(error) if error.key() == CALLER_UNAVAILABLE => {
                 tracing::warn!(task = %self.id, "the caller is not filled yet; the job is queued again");
                 (TaskState::Queued, Outcome::Requeued)
+            }
+            Err(error) if error.key() == INTERRUPTED_KEY => {
+                (TaskState::Interrupted, Outcome::Error(interrupted()))
             }
             Err(error) if error.key() == CANCELLED_KEY && cancelled => {
                 (TaskState::Cancelled, Outcome::Ended)
@@ -181,7 +213,9 @@ impl Job {
         self.shared
             .transition(self.id, &[TaskState::Running], state, stored)
             .await?;
-        Ok(())
+        Ok(state == TaskState::Interrupted
+            && self.sink.row().resumable
+            && (draining || self.sink.saw_interruption()))
     }
 }
 
@@ -194,6 +228,14 @@ impl Job {
         };
         Outcome::Result { value, file }
     }
+}
+
+fn panic_text(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("no text")
 }
 
 fn with_download(value: Value, id: Id) -> Value {
@@ -242,8 +284,33 @@ pub(super) async fn recover(shared: &Shared) -> Result<()> {
     Ok(())
 }
 
+async fn requeue_interrupted(shared: &Shared, running: &Running) -> Result<()> {
+    let stopped = job::Entity::find()
+        .filter(job::Column::State.eq(TaskState::Interrupted.as_str()))
+        .filter(job::Column::Resumable.eq(true))
+        .all(&shared.db)
+        .await?;
+    for row in stopped {
+        let Ok(id) = row.id.parse::<Id>() else {
+            continue;
+        };
+        if running.iter().any(|(held, _)| *held == id) {
+            continue;
+        }
+        shared
+            .transition(
+                id,
+                &[TaskState::Interrupted],
+                TaskState::Queued,
+                Outcome::Resumed,
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn drain(shared: &Shared, grace: Duration) -> Result<()> {
-    shared.drain();
+    shared.stop();
     let deadline = Instant::now() + grace;
     loop {
         let settled = shared.settled.notified();

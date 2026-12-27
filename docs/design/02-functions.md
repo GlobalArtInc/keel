@@ -519,15 +519,17 @@ The guard stage runs the checks a function's `access` and its registrations impl
   `params: { component, name }`, `name` being the title in the caller's language. The guard stands
   after level, permission and token scope, so a caller without the right, or with a token whose masks
   leave the function out, learns nothing about components: in a call, a group call, `keel.export` for
-  the function it names, a download, an upload and a stream. The projection that answers the
-  descriptors, the menu, the views, the home and the shortcuts looks at level and permission before
-  it, and not at the masks of a token. A stream that is open when its component is turned off ends at
-  the next keep-alive with the reason `expired`, as it does for a changed level. The guard decides
-  what people see and is not a protection: it refuses only a call that enters from outside, the
-  control socket included. A nested `invoke`, a call through `Caller` (cron and the kernel,
-  `Via::Internal`), a call inside a task and a call under `Scope::Peer` pass, so what already exists
-  keeps working and work that was queued ends. Whether the services behind the component stop is
-  not the guard's question: a task does that after the change ([05-modules.md](05-modules.md)).
+  the function it names, a download, an upload, a stream and a byte stream. The projection that
+  answers the descriptors, the menu, the views, the home and the shortcuts looks at level and
+  permission before it, and not at the masks of a token. A stream that is open when its component is
+  turned off ends at the next keep-alive with the reason `expired`, as it does for a changed level; a
+  byte stream ends at once with the same reason, and a ticket given before is refused
+  ([10-contracts.md](10-contracts.md), "Byte streams"). The guard decides what people see and is not
+  a protection: it refuses only a call that enters from outside, the control socket included. A
+  nested `invoke`, a call through `Caller` (cron and the kernel, `Via::Internal`), a call inside a
+  task and a call under `Scope::Peer` pass, so what already exists keeps working and work that was
+  queued ends. Whether the services behind the component stop is not the guard's question: a task
+  does that after the change ([05-modules.md](05-modules.md)).
 - **Token scope.** An API token or a peer token may be limited to a mask of functions, a level
   ceiling and on-behalf rights; a token scoped to one function receives `403` on another,
   `keel.error.token_scope` with the function in `params`, and a read-only token receives

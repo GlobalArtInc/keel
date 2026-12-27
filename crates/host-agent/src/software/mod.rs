@@ -30,10 +30,10 @@ pub(crate) use store::Store;
 pub(crate) use worker::mariadb_startable;
 pub use worker::serve;
 
-const OP_LIST: &str = "host.software.list";
-const OP_INSTALL: &str = "host.software.install";
-const OP_REMOVE: &str = "host.software.remove";
-const OP_PROGRESS: &str = "host.software.progress";
+pub(crate) const OP_LIST: &str = "host.software.list";
+pub(crate) const OP_INSTALL: &str = "host.software.install";
+pub(crate) const OP_REMOVE: &str = "host.software.remove";
+pub(crate) const OP_PROGRESS: &str = "host.software.progress";
 
 pub(crate) const SUBCOMMAND: &str = "agent-software";
 const UNIT: &str = "keel-software";

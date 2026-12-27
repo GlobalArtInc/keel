@@ -426,11 +426,13 @@ Tables (one additive migration per stage):
   principal who started it, as the audit writes it: `owner` on the socket), `kind` (`import`, `undo`), `options` jsonb (copied from the current snapshot), `counts` jsonb
   (`planned`, `applied`, `failed`, `left`), `state` (`running`, `done`, `partial`, `cancelled`,
   `interrupted`), `error`, `error_params` jsonb, `started_at`, `finished_at`. A run goes while its
-  state is `running` and its task exists and is not final, read through `task.get` and the hidden
-  `Caller`; the next open closes a run whose task is final or missing as `interrupted` with
-  `import.error.interrupted`; a run in `running` or `cancelled` whose task is the one that opens is
-  its own and goes on, with or without a checkpoint. While a run of a source goes, `import.source.add`, `.delete`,
-  `import.plan.refresh`, `import.object.choose` and `.rename` answer conflict `import.error.running`,
+  state is `running` and its task exists and has not ended, read through `task.get` and the hidden
+  `Caller`; an `interrupted` task has not ended, since both functions that own a run are resumable.
+  The next open closes a run whose task is `done`, `failed`, `cancelled` or missing as `interrupted`
+  with `import.error.interrupted`; a run in `running` or `cancelled` whose task is the one that opens is
+  its own and goes on, with or without a checkpoint. The cancel button closes a run as `cancelled`; a
+  drain for an update or a restart leaves it `running`, and its task goes on with it. While a run of
+  a source goes, `import.source.add`, `.delete`, `import.plan.refresh`, `import.object.choose` and `.rename` answer conflict `import.error.running`,
   checked in one place right after the lock of the source row.
 - `import_secret` as §4.
 
@@ -776,7 +778,7 @@ login; then the real server's mailbox.
   table, never into a guess.
 - **Binary size.** The import brought the release binary from 43,269,392 to 46,710,128 bytes, over the
   cap of 45,000,000. The crates of the products are therefore compiled for size (`opt-level = "s"` in
-  the root `Cargo.toml`), which gives 42,327,408 bytes; the cap stays.
+  the root `Cargo.toml`), which gives 42,327,408 bytes; the import left the cap as it was.
 - **Reading a live sqlite** without touching it relies on two equal copies; a busy panel may need a
   quiet minute.
 - **Long transactions are avoided** by one object per call; a zone of 10 000 records is one call.

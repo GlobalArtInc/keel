@@ -15,6 +15,7 @@ use keel_types::{Expr, Scope};
 use serde_json::Map;
 use tokio::time::timeout;
 
+use super::lifecycle;
 use crate::components::{
     Aim, ComponentState, ComponentsError, Outlook, Switches, belongs, declared, program_id,
 };
@@ -1119,6 +1120,10 @@ async fn switch<P>(
             ServiceTarget::Stopped => Standing::Off,
         };
         call.emit(CHANGED, &json!({ "ids": turned.changed, "state": state }))?;
+        if target == ServiceTarget::Stopped {
+            let dispatcher = lifecycle::dispatcher(call, OFF)?;
+            call.on_commit(move || dispatcher.standing_changed());
+        }
     }
     let switched = Switched {
         ids,
@@ -1143,6 +1148,7 @@ async fn settle_after<P>(call: &Call<P>, ids: &[String], target: ServiceTarget) 
             params,
             principal,
             class: CLASS.to_owned(),
+            sequence: Vec::new(),
             resumable: true,
             request_id,
         };
@@ -1189,7 +1195,7 @@ async fn settled(call: &Call<Settle>) -> Result<Settled> {
     };
     let mut running = Vec::new();
     let mut resting = Vec::new();
-    let mut cancelled = None;
+    let mut stopped = None;
     for Aim { def, target, only } in targets {
         let Some(services) = def.services() else {
             continue;
@@ -1198,9 +1204,9 @@ async fn settled(call: &Call<Settle>) -> Result<Settled> {
             continue;
         }
         if let Some(task) = call.task()
-            && task.is_cancelled()
+            && let Some(stop) = task.stop()
         {
-            cancelled = Some(task.cancelled());
+            stopped = Some(task.stopped(stop));
             break;
         }
         let (reached, missed) = match target {
@@ -1228,8 +1234,8 @@ async fn settled(call: &Call<Settle>) -> Result<Settled> {
     }
     drop(underway);
     announce(call, &settled).await?;
-    if let Some(cancelled) = cancelled {
-        return Err(cancelled);
+    if let Some(stopped) = stopped {
+        return Err(stopped);
     }
     for (key, services) in [
         ("keel.component.error.not_stopped", running),

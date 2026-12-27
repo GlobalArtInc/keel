@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
+use keel::sdk::task::TaskHandle;
 use keel_host::api::{
     Host, HostExecutor, SoftwareAction, SoftwareOptions, SoftwarePresence, follow_software,
 };
@@ -335,7 +335,7 @@ pub(crate) fn dismantle() -> FunctionDef {
             if let Some(row) = row {
                 match &removed {
                     Ok(()) => keeper.drop_row(db, row).await?,
-                    Err(refused) if refused.key() == CANCELLED_KEY && !attempt.left_no_trace() => {}
+                    Err(refused) if attempt.keeps_the_mark(refused) => {}
                     Err(_) => stays(&keeper, &call, &host, row, &attempt).await,
                 }
             }

@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel::prelude::*;
-use keel::sdk::TaskHandle;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
@@ -12,11 +11,13 @@ use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, SecretCipher, TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio::time::{Instant, sleep};
-use keel::types::{ErrorCode, Scope, TaskLink};
+use keel::sdk::{TaskHandle, TaskStop};
+use keel::types::{ErrorCode, Scope, TaskLink, TaskState};
 use keel_containers_rules::names::{Digest, ImageRef, Name};
 use keel_containers_rules::spec::{Spec, Variable};
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
 use keel_host::api::{Host, HostExecutor, Origin};
+use keel_system::cron::api::{JobRun, JobRunExt};
 use keel_system::tasks::api::Drain;
 
 use crate::actions::{ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
@@ -196,6 +197,8 @@ struct Closing {
     made: Option<Made>,
     #[serde(default)]
     begun: bool,
+    #[serde(default)]
+    only_waiting: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -350,6 +353,7 @@ pub(crate) async fn start_with<P>(
                 params: serde_json::to_value(Chosen { id: id.clone() })?,
                 principal,
                 class: format!("{CLASS}:{server}:{}", order.name),
+                sequence: Vec::new(),
                 resumable: true,
                 request_id: Some(call.request_id().to_owned()),
             },
@@ -460,7 +464,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     let is_sent = row.state == State::Sent.as_str();
     let is_fresh = clock.now() - row.updated_at < FRESH;
     if !is_sent {
-        halted(call, &voice, &drain, &row).await?;
+        halted(call, &voice, &row).await?;
         if !is_fresh {
             let reason = Reason::plain(EXPIRED);
             let closing = Closing::of(&row, State::Cancelled, Some(reason.clone()));
@@ -472,7 +476,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             stack::OP => stack::awaits(&row)?,
             _ => Vec::new(),
         };
-        wait_for_ports(call, &voice, &drain, clock.as_ref(), &row, &awaited).await?;
+        wait_for_ports(call, &voice, clock.as_ref(), &row, &awaited).await?;
         row.args = match addressed(db, &row).await? {
             Ok(args) => args,
             Err(reason) => {
@@ -529,7 +533,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             courier.report(WHOLE, Some(WHOLE), SAME).await;
             (State::Done, None)
         }
-        Ending::Left => return Err(cut_short(call)),
+        Ending::Left => return Err(left_for_later(call)),
         Ending::Stopped => (State::Cancelled, Some(Reason::plain(STOPPED))),
         Ending::Refused(told) | Ending::Doubtful(told) => {
             let told = if row.op == ops::UPDATE_REVERT {
@@ -607,6 +611,13 @@ async fn read_again(poller: &Poller, db: &Db, server: &Server, voice: &Voice) {
     }
 }
 
+fn left_for_later(call: &Call<Chosen>) -> KeelError {
+    call.task().map_or_else(
+        || KeelError::unavailable(NOT_STARTED),
+        |task| task.stopped(TaskStop::Interrupted),
+    )
+}
+
 fn cut_short(call: &Call<Chosen>) -> KeelError {
     call.task().map_or_else(
         || KeelError::unavailable(NOT_STARTED),
@@ -614,28 +625,23 @@ fn cut_short(call: &Call<Chosen>) -> KeelError {
     )
 }
 
-async fn halted(
-    call: &Call<Chosen>,
-    voice: &Voice,
-    drain: &Drain,
-    row: &operation::Model,
-) -> Result<()> {
-    let is_cancelled = call.task().is_some_and(TaskHandle::is_cancelled);
-    if drain.is_quiesced()? {
-        return Err(cut_short(call));
-    }
-    if !is_cancelled {
+async fn halted(call: &Call<Chosen>, voice: &Voice, row: &operation::Model) -> Result<()> {
+    let Some(task) = call.task() else {
         return Ok(());
+    };
+    let Some(stop) = task.stop() else {
+        return Ok(());
+    };
+    if stop == TaskStop::Cancelled {
+        let reason = Reason::plain(CANCELLED);
+        close(voice, Closing::of(row, State::Cancelled, Some(reason))).await?;
     }
-    let reason = Reason::plain(CANCELLED);
-    close(voice, Closing::of(row, State::Cancelled, Some(reason))).await?;
-    Err(cut_short(call))
+    Err(task.stopped(stop))
 }
 
 async fn wait_for_ports(
     call: &Call<Chosen>,
     voice: &Voice,
-    drain: &Drain,
     clock: &dyn Clock,
     row: &operation::Model,
     containers: &[String],
@@ -646,7 +652,7 @@ async fn wait_for_ports(
     loop {
         let freed = all_free(publications.as_ref(), call.db(), &row.server_id, containers).await;
         if freed.is_err() || told.is_some() {
-            halted(call, voice, drain, row).await?;
+            halted(call, voice, row).await?;
         }
         let Err(error) = freed else {
             return Ok(());
@@ -1354,6 +1360,7 @@ impl Closing {
             reason,
             made: None,
             begun: false,
+            only_waiting: false,
         }
     }
 }
@@ -1372,6 +1379,29 @@ async fn close(voice: &Voice, closing: Closing) -> Result<()> {
     told.map(drop)
 }
 
+pub(crate) async fn close_orphaned(run: &JobRun, runner: &dyn TaskRunner) -> Result<()> {
+    let db = run.db();
+    for (row, task) in busy::orphaned(&db, runner).await? {
+        let reason = if task == TaskState::Cancelled {
+            CANCELLED
+        } else {
+            EXPIRED
+        };
+        let closing = Closing {
+            only_waiting: true,
+            ..Closing::of(&row, State::Cancelled, Some(Reason::plain(reason)))
+        };
+        if let Err(error) = run.invoke(CLOSE, serde_json::to_value(closing)?).await {
+            tracing::warn!(
+                operation = row.id,
+                %error,
+                "an operation whose task is over is not closed"
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn closed() -> FunctionDef {
     function::<Closing, Closed>(CLOSE)
         .kind(Kind::Action)
@@ -1383,12 +1413,28 @@ pub(crate) fn closed() -> FunctionDef {
         .handler(|call: Call<Closing>| async move {
             let tx = call.tx()?;
             let params = call.params();
-            let row = load(tx, &params.id).await?;
-            let server = call
-                .require::<dyn Servers>()?
+            let servers = call.require::<dyn Servers>()?;
+            let mut row = load(tx, &params.id).await?;
+            if params.only_waiting {
+                if !servers.lock(tx, &row.server_id).await? {
+                    return Err(KeelError::not_found(ERROR_SERVER));
+                }
+                row = load(tx, &params.id).await?;
+            }
+            let server = servers
                 .get(tx, &row.server_id)
                 .await?
                 .ok_or_else(|| KeelError::not_found(ERROR_SERVER))?;
+            if params.only_waiting && row.state != State::Waiting.as_str() {
+                return Ok(Closed {
+                    outcome: serde_json::from_value(json!(row.state))?,
+                    id: row.id,
+                    function: row.function,
+                    name: row.name,
+                    server: server.name,
+                    reason: None,
+                });
+            }
             let reason = params
                 .reason
                 .as_ref()

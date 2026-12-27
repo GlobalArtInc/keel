@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::Cluster;
 use super::script::Staging;
-use crate::ops::{Context, execute};
+use crate::ops::{Context, answered};
 use crate::policy::Policy;
 use crate::protocol::{ERROR_BUSY, ERROR_EXEC_FAILED, Failure};
 use crate::stub::write_tool;
@@ -139,7 +139,7 @@ impl Live {
             "args": args,
         }))
         .unwrap();
-        execute(&self.context, &request)
+        answered(&self.context, &request).map(|returned| returned.data)
     }
 
     fn dump(&self) -> u64 {
@@ -245,7 +245,7 @@ fn a_live_cluster_keeps_a_neighbour_out_of_a_restore_and_disarms_a_role_it_holds
         .unwrap();
     let size = live.dump();
 
-    let cluster = Cluster::open(&live.context.policy).unwrap();
+    let cluster = Cluster::open(&live.context.policy, Instant::now()).unwrap();
     let held = cluster.held("shop").unwrap();
     let staging = Staging::new("shop", held.oid, "0011223344556677", "secret".to_owned());
     let keeper = |script: &str| cluster.keeper(script, None, None).unwrap();

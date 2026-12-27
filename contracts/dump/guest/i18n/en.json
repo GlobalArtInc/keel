@@ -1116,6 +1116,7 @@
         "function": "Function",
         "ip": "Address",
         "module": "Module",
+        "nodes": "Nodes",
         "paramsRedacted": "Parameters",
         "principalId": "User id",
         "principalLogin": "User",

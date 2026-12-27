@@ -176,7 +176,8 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   over the call route, the socket or a nested `invoke` answers `keel.error.stream_route`.
 - Byte streams, `r.pipe(function::<P, PipeTicket>("<module>.<entity>.<verb>")…, open)`: the
   builder carries the access, ownership and screen of any function, and `open` answers a
-  `ByteStream`, made of anything that reads and writes bytes: a socket, a pipe of a child process.
+  `ByteStream`, made of anything that reads and writes bytes: the one `Host::stream` gives
+  ([06-host.md](06-host.md)), a socket, a pipe of a child process.
   `open` runs after the whole pipeline, outside a transaction, and opens the stream at once, so a
   far side that is off is an ordinary error of the call. The function is always a write action; what
   it may not declare is in [02-functions.md](02-functions.md), and a stream that breaks the rule
@@ -324,10 +325,11 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   contributions another hook adds are not visible, a module takes one hook, and a failing hook
   fails the start naming its module. `svc` derives its functions, its catalogue and its
   `serviceKinds` that way ([07-ecosystem.md](07-ecosystem.md)).
-- `r.invoker(Arc<dyn Invoker>)` is reserved in the kernel from M0 for the cluster milestone: an
-  `Invoker` selects the node a function runs on by a function attribute
-  ([06-host.md](06-host.md)). The kernel has one invoker slot; a composition with two providers
-  fails at freeze, and without one the dispatcher runs every function locally.
+- `r.invoker(Arc<dyn Invoker>)` is reserved in the kernel from M0 for running a function elsewhere
+  than in this process. The cluster does not use it: every function runs in the kernel, and the node
+  is chosen per host operation from the data of the call ([06-host.md](06-host.md)). The kernel has
+  one invoker slot; a composition with two providers fails at freeze, and without one the dispatcher
+  runs every function locally.
 
 ### Contribution points
 
@@ -1030,8 +1032,8 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 | `svc` | Services for billing: the kinds products contribute, their catalogue and functions | M6 |
 | `stats` | Metrics and reports | M5 |
 
-M8 adds `keel-system::cluster` with the node registry and the `Invoker` that selects a node by a
-function attribute ([06-host.md](06-host.md)).
+M8 adds `keel-system::cluster` with the node registry and the connections of the nodes, over which
+`keel-host` sends the operations addressed to a node ([06-host.md](06-host.md)).
 
 ### auth
 
@@ -1368,6 +1370,18 @@ function attribute ([06-host.md](06-host.md)).
   plaintext of a token, recovery codes, a login key — never reach the trail; the `before`
   snapshot stays `NULL` at M1, since it costs a read before the handler and nothing reads it
   until the "object history" screen the two snapshots feed.
+- The trail names the nodes a call worked on: a function reports each with `call.on_node(id)`, the
+  event carries them once each in the order they were met, a call made through `invoke` adds to the
+  list of the call that made it, a call that fails keeps what it reported, and the event that closes
+  a pipe repeats the nodes of the event that opened it. A function names its nodes in its handler,
+  before that returns: a node named later, by the part of a stream or of a download that goes on
+  running, does not reach the trail, and neither does one named by a read function called on its
+  own, since only writes, downloads, uploads and streams are recorded. They are kept in
+  `audit_call.nodes`, empty in a row written before the column. A customer and a reseller read the
+  same trail and know no nodes, so the column of `audit.list` and the member of `audit.get` are of
+  level `admin`: the kernel cuts them from the descriptors and the rows and refuses a filter by
+  them. An administrator filters with `eq` for the calls that worked on any of the named nodes and
+  with `ne` for the rest.
 - For `su`, both the principal and the actor are recorded; so are the actor of a socket frame
   with `as`, the request id, the client address and `via`. The trail has no foreign keys,
   because it outlives the principals and accounts it names.
@@ -1388,15 +1402,56 @@ function attribute ([06-host.md](06-host.md)).
   per progress report or checkpoint; the log is `<data_dir>/tasks/<id>.log`. The module provides
   the hidden `TaskRunner`, behind which the dispatcher turns a call into a job, and requires the
   kernel's `Caller`, `AdvisoryLock` and `LiveEvents`. The worker is single per installation on
-  the session lock `keeltask`, runs jobs of distinct classes concurrently and jobs of one class in
-  creation order, and claims a queued row with a conditional update that repeats the standing of
-  the account ([03-access.md](03-access.md)); it starts in the ready hook, once the caller is
-  filled. Jobs found running when a worker takes the lock are requeued with their checkpoint when
-  resumable and marked `interrupted` otherwise; `stop` drains, no queued job starts, a running job sees
-  `is_cancelled()` at its next checkpoint and what still runs after the grace is `interrupted`,
-  so the next start resumes it. Cancellation is cooperative: `task.cancel` flags a running job
-  and ends a queued one at once. U+0000 in the message or checkpoint of a step, in a result or in an
-  error is stored as U+FFFD, as it is in the error of a `cron_run`, so a job or a run always ends.
+  the session lock `keeltask` and claims a queued row with a conditional update that repeats the
+  standing of the account ([03-access.md](03-access.md)); it starts in the ready hook, once the
+  caller is filled. Jobs found running when a worker takes the lock are requeued with their
+  checkpoint when resumable and marked `interrupted` otherwise.
+- What may run beside what follows from the class of the function and from its sequence keys. A
+  job without keys has its class to itself: nothing of that class runs beside it, keyed or not. With
+  `FunctionBuilder::sequence(|params| keys)` a job names the objects it works on: jobs of one class
+  that share a key run in creation order, the others side by side, and a job of several keys waits
+  for all of them. Functions that work on the same objects share a class, so that starting, moving
+  and backing up one machine follow each other:
+
+  ```rust
+  function::<MoveMachine, Moved>("vm.machine.move")
+      .class("vm.machine")
+      .sequence(|params| vec![params.id.to_string()])
+  ```
+
+  The keys come from the decoded parameters when the job is made and are kept in its row
+  (`task_job.sequence`, `NULL` for a job without any); at most 1024 of 1 to 256 bytes, otherwise the
+  call is refused as a validation error and nothing is queued. A waiting job reserves its keys, so a
+  later one never overtakes it.
+- At most `max_running` jobs run at once (the section `task` of `config.yaml`, 4 to 1024, 32 by
+  default), and those of one class take at most half of that, so a product with a thousand objects
+  leaves room for an export or a backup. The classes `update` and `restart` are outside the ceiling:
+  they drain the others, so they must not wait for them; the two names are the core's, and no module
+  gives them to a function of its own. A job that waits for another it spawned keeps its place while
+  it waits. Only a function without keys may do that, so that each such class holds one place at
+  most; the one there is, `import`, leaves room under the lowest ceiling.
+- A handler stops at its next checkpoint when `task.stop()` answers a reason, and returns
+  `task.stopped(reason)`. `Cancelled` is the button, `Interrupted` a drain for an update, a restart
+  or a shutdown; when both hold it is the button. The two differ in what is left behind: a cancelled
+  job cleans up after itself, an interrupted one that is resumable leaves its work as it stands and
+  goes on from its checkpoint. `is_cancelled()` is true for the button only and `is_stopping()` for
+  either. The job ends as the handler answered, so one that said `Interrupted` is `interrupted` even
+  when the button was pressed a moment later.
+- Cancellation is cooperative. `task.cancel` ends a job that never began at once. A job that began,
+  running or queued again after an interruption, is marked in its row (`cancel_requested`) and ends
+  through its handler, which sees `Cancelled` at its first look; the mark survives a restart, so a
+  press is not lost in an update. A resumable job that a drain has interrupted takes the mark as
+  well. Until then the job shows the state it is in. `task.error.not_local` is the answer for a job
+  that no worker of this process runs; the mark stays, so the job ends cancelled if it is taken up
+  again. The deletion of an account does not wait for handlers: it ends the queued jobs of the
+  account at once, also those that began.
+- A drain starts no queued job and gives the running ones a grace to stop at a checkpoint. What still
+  runs after it goes on until the process stops, and is `interrupted` then. The next start queues the
+  resumable ones again, and so does the end of a drain without a restart, as when an update was
+  refused or failed. A handler that panics ends its job as `failed` with `keel.error.internal`; the text of
+  the panic goes to the log of the process only.
+- U+0000 in the message or checkpoint of a step, in a result or in an error is stored as U+FFFD, as
+  it is in the error of a `cron_run`, so a job or a run always ends.
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
   `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks`.
@@ -2220,7 +2275,8 @@ removal, or installing again undoes it; but when the job of the agent has not go
 `check`, or never started, nothing was changed, and the removal takes back the mark if it has set it
 itself. So a configuration that is not of root, which the agent does not remove, does not close the
 server to new databases. The mark also stays when the answer of the agent leaves open whether the
-job began, and when a restart of the panel came in between. While Databases is turned off both the
+job began, when a restart of the panel came in between, and when a drain interrupts the removal,
+even before that job, since the same task goes on after it. While Databases is turned off both the
 installation and the removal are refused. A removal already queued when the part is turned off asks
 the agent for nothing, takes the mark off without a look at the server and raises no problem. While
 the part is stopped the server counts as one of this host, as the local MariaDB does: the hourly job

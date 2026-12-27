@@ -116,6 +116,7 @@ pub(super) fn account(context: &Context, args: Account) -> Result<Value, Failure
         product: &product,
         naming: &naming,
         product_id: SECTION,
+        jobs: &context.jobs,
     };
     user::create(&call, Create::plain(name))
 }

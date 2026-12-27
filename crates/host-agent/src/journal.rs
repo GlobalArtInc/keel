@@ -6,6 +6,7 @@ use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::Directive;
 
+use crate::peer::Peer;
 use crate::protocol::{Failure, Request};
 use crate::software;
 
@@ -35,7 +36,7 @@ fn filter(from_env: Option<EnvFilter>) -> Result<EnvFilter, JournalError> {
 }
 
 pub(crate) fn operation(
-    peer: u32,
+    peer: Peer,
     request: &Request,
     class: Option<&str>,
     outcome: &Result<Value, Failure>,
@@ -62,7 +63,8 @@ pub(crate) fn operation(
             program = program.map(tracing::field::display),
             modules = modules.map(tracing::field::display),
             job = job.map(tracing::field::display),
-            peer_uid = peer,
+            peer_uid = peer.uid,
+            caller = %peer.caller,
             outcome = %"ok",
             elapsed_ms,
         ),
@@ -77,8 +79,50 @@ pub(crate) fn operation(
             program = program.map(tracing::field::display),
             modules = modules.map(tracing::field::display),
             job = job.map(tracing::field::display),
-            peer_uid = peer,
+            peer_uid = peer.uid,
+            caller = %peer.caller,
             outcome = %failure.key,
+            detail = ?clip(&failure.detail),
+            elapsed_ms,
+        ),
+    }
+}
+
+pub(crate) fn returned_late(
+    peer: Peer,
+    request: &Request,
+    class: Option<&str>,
+    outcome: &Result<Value, Failure>,
+    elapsed: Duration,
+) {
+    let elapsed_ms = elapsed.as_millis();
+    match outcome {
+        Ok(_) => tracing::info!(
+            target: AUDIT,
+            op = %request.op,
+            actor = %request.actor.login,
+            level = %request.actor.level,
+            request_id = %request.request_id,
+            product = %request.product,
+            class = class.map(tracing::field::display),
+            peer_uid = peer.uid,
+            caller = %peer.caller,
+            outcome = %"returned_late",
+            result = %"ok",
+            elapsed_ms,
+        ),
+        Err(failure) => tracing::warn!(
+            target: AUDIT,
+            op = %request.op,
+            actor = %request.actor.login,
+            level = %request.actor.level,
+            request_id = %request.request_id,
+            product = %request.product,
+            class = class.map(tracing::field::display),
+            peer_uid = peer.uid,
+            caller = %peer.caller,
+            outcome = %"returned_late",
+            result = %failure.key,
             detail = ?clip(&failure.detail),
             elapsed_ms,
         ),
@@ -161,7 +205,7 @@ pub(crate) fn software_ended(end: &SoftwareEnd<'_>) {
     }
 }
 
-pub(crate) fn frame(peer: u32, id: u64, failure: &Failure) {
+pub(crate) fn frame(peer: Peer, id: u64, failure: &Failure) {
     tracing::warn!(
         target: AUDIT,
         op = "-",
@@ -169,7 +213,8 @@ pub(crate) fn frame(peer: u32, id: u64, failure: &Failure) {
         level = "-",
         request_id = "-",
         product = "-",
-        peer_uid = peer,
+        peer_uid = peer.uid,
+        caller = %peer.caller,
         id,
         outcome = %failure.key,
         detail = ?clip(&failure.detail),
@@ -211,6 +256,7 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt;
 
     use super::*;
+    use crate::peer::Caller;
     use crate::protocol::Actor;
 
     #[derive(Clone, Default)]
@@ -253,13 +299,17 @@ mod tests {
             product: "panel".to_owned(),
             args,
         };
+        let peer = Peer {
+            uid: 0,
+            caller: Caller::Kernel,
+        };
         let install = request(
             "host.software.install",
             json!({ "program": "php", "modules": ["zip", "gd"] }),
         );
         let text = recorded(|| {
             operation(
-                0,
+                peer,
                 &install,
                 None,
                 &Ok(json!({ "job": "00676c0f2a1b2c3d" })),
@@ -267,11 +317,13 @@ mod tests {
             );
         });
         assert!(
-            text.contains("program=php modules=gd,zip job=00676c0f2a1b2c3d peer_uid=0 outcome=ok"),
+            text.contains(
+                "program=php modules=gd,zip job=00676c0f2a1b2c3d peer_uid=0 caller=kernel outcome=ok"
+            ),
             "{text}"
         );
         let get = request("host.pkg.get", json!({ "name": "nginx" }));
-        let text = recorded(|| operation(0, &get, None, &Ok(json!({})), Duration::ZERO));
+        let text = recorded(|| operation(peer, &get, None, &Ok(json!({})), Duration::ZERO));
         assert!(!text.contains("program="), "{text}");
         let failure = Failure::new("host.error.interrupted", "the unit ended");
         let end = |error| SoftwareEnd {

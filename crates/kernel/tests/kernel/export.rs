@@ -8,7 +8,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::runtime::TASKS_UNAVAILABLE_KEY;
 use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSink, TaskSpec};
 use keel_sdk::ui::{Band, Report};
-use keel_sdk::{TaskHandle, types::TaskState};
+use keel_sdk::{TaskHandle, TaskStop, types::TaskState};
 use keel_testkit::{Harness, Who};
 use keel_types::{ErrorCode, Scope};
 
@@ -285,8 +285,8 @@ impl TaskSink for SinkDouble {
         None
     }
 
-    fn is_cancelled(&self) -> bool {
-        false
+    fn stop(&self) -> Option<TaskStop> {
+        None
     }
 
     fn output_path(&self) -> PathBuf {

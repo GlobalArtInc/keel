@@ -1,0 +1,270 @@
+# 13. Cluster of nodes
+
+How one installation manages several servers: the milestone M8 of [../plan.md](../plan.md). What a
+function may do with a node is in [06-host.md](06-host.md), "Choosing the node"; this document is
+about the node itself: how it joins, how the panel reaches it and what it does on its own.
+
+## Names and certificates
+
+Everything the trust between a panel and its nodes stands on is one crate, `keel-link`
+(`crates/link`), which knows neither Keel nor a database: its caller hands it an installation, a key
+and a clock. The panel and the node use the same crate, so both ends of a rule are one piece of
+code.
+
+**Names.** An installation and a node are named by their ULIDs, which stay in capitals wherever they
+are data and are lowercase inside a name:
+
+| Who | Name in the certificate |
+|-----|-------------------------|
+| the panel | `panel.<instance>.keel.internal` |
+| a node | `<node>.node.<instance>.keel.internal` |
+
+The names exist only in certificates. They are never resolved, do not depend on the address of the
+panel, and do not travel in the clear: the ClientHello carries no server name. A certificate names
+exactly one party; a name of any other form belongs to nobody.
+
+**The authority.** An installation has its own certificate authority: an ECDSA P-256 key and a
+certificate for 20 years with the subject `Keel <instance>`. The key is the authority. Opening it
+again takes the key and the installation, and the stored certificate is only compared with them: a
+certificate of another key or another installation is an error at once rather than a handshake that
+fails on every node. A certificate is read only from a text that holds that one certificate and
+nothing else, so a key stored next to it by mistake is an error and never travels to a node.
+Restoring the database together with its secret key therefore brings the link back without touching a
+node.
+
+| Certificate | Lives | Usage | Key |
+|-------------|-------|-------|-----|
+| panel | a year, in memory, issued at every start | server | made at the same moment, never stored |
+| node | a year | client and server; the second is for a connection between two nodes | made on the node, never leaves it |
+
+Every certificate starts a day before it is issued. The panel issues a node's certificate from the 65
+bytes of the public key alone. There is no signing request: its signature would prove what the first
+handshake proves anyway.
+
+A **fingerprint** is the SHA-256 of the `SubjectPublicKeyInfo`, 64 hex digits, so it belongs to the
+key and survives a renewed certificate of the same key. People compare its first 32 digits in eight
+groups of four.
+
+**TLS.** Only 1.3, and no session is ever resumed: a resumed one would skip the check of the
+certificate. A side that is shown a certificate checks its chain and its name, and the protocol
+agreed in ALPN decides what the connection is for. A connection that agrees on no protocol is closed.
+
+| Protocol | The side that calls checks | The side that answers checks |
+|----------|----------------------------|------------------------------|
+| `keel-node/1`, a node and its panel | the chain up to the root it keeps, and the name of the panel of its own installation | the chain, the dates, and the name of a node of this installation; without a certificate the connection ends right after the handshake |
+| `keel-enrol/1`, a server that is not a node yet | the last certificate of the chain has the fingerprint the administrator gave, the rest of the chain leads to it, and the name is that of a panel; the installation is read from that name | nothing: the caller has no certificate yet |
+| `keel-peer/1`, two nodes | the chain, the dates, and the name of exactly the node it called | the chain, the dates, and the name of a node of this installation, which it reports |
+
+The name matters as much as the chain, because the certificates of the nodes come from the same
+authority: without it any node could answer as the panel. A failed check ends the handshake, so
+nothing a new server has to say, its key included, leaves it before the panel is proven.
+
+**The clock of a node does not decide whether it reaches its panel.** The dates of the panel's
+certificate are not checked, neither by a node nor by a server that enrols: a machine with a dead
+clock battery has to come back by itself, and the panel is the one that tells it the time. What this
+gives up is small, since the key of the panel exists only in the memory of one process. The panel
+does check the dates of a node, by its own clock, and two nodes check each other by theirs.
+
+A passed handshake proves who the other side is, not that it is welcome. Whether a certificate has
+been revoked or replaced is a row of the panel's database, looked up by fingerprint after the
+handshake; there are no revocation lists, because only one party ever has to know.
+
+**The proof of a session number.** The panel numbers the sessions of every node, and a node that
+comes back names the last number it was given. A number the panel does not remember giving may mean
+that its database was restored from an older copy, and that puts every node in doubt. A node must not
+be able to say so on its own word: one that was broken into still holds a valid certificate, and a
+large number would be enough to stop the whole cluster. So the panel gives each number together with
+a proof. To the node it is an opaque text: the node keeps it next to the number and shows both.
+
+The proof also says at which *term* the number was given. The term is a number of the panel that
+grows with every restored database. Without it a proof would announce the same restore over and over:
+each node that was switched off at the time would put the whole cluster in doubt again on its return.
+The panel reads a number above zero like this:
+
+| What the node shows | What it means | Doubt |
+|---------------------|---------------|-------|
+| no proof, or one that is not of this node and this number | nothing about the database | this node |
+| a term above the present one, or the present term and a number above the last one given | the database was restored from an older copy | every node, and the panel moves to a term above both |
+| a term below the present one and a number above the last one given | that restore is already accounted for | this node, and its numbers go on from the one it showed |
+
+Any other proven number says nothing about the database.
+
+The numbers of a node only grow while the authority stays the same, across a new enrolment under its
+own number too. A proof does not expire, so if they started over, one from before the new enrolment
+would name the present term and a number above every one given since, and that node alone could put
+the whole cluster in doubt. A new authority proves none of the old numbers, so under it they may start
+over.
+
+The text is `<term>.<base64>`, and the code in base64 is an HMAC-SHA256 over five lines: a label of
+the purpose, the installation, the node, the term and the number. None of them can hold a line break,
+so no two records read the same. The key is not the key of the authority, which signs certificates
+and nothing else, but one derived from it: the HMAC-SHA256 of another label under the PKCS#8 bytes of
+that key. Nothing more has to be stored, and since a database is restored together with the key of
+its authority, the numbers given after the copy was made are still proven, which is exactly when they
+matter.
+
+The proof of another node, number, installation or authority is refused, and so is one whose term was
+changed; the comparison takes the same time wherever the two differ. The term is written in one way,
+digits without a sign, a space or a leading zero. A term or a number outside 1 to 2^53 - 1 is an error
+when a proof is made and proves nothing when one is checked. The nodes keep their proofs across every
+update of the panel, so the labels, the five lines and the text stay as they are, and a test holds
+them to a known key.
+
+**Messages.** Both ends write one JSON object per line, at most 64 KiB, with the kind in `type`. An
+unknown field and an unknown kind are skipped; an unknown reason of a refusal is read as unfamiliar
+and never as one of the known ones. A longer line, a number outside 0 to 2^53 - 1 and a connection
+that ends in the middle of a line are errors, and an error of reading names the place, not the text.
+Keys, certificates and proofs do not appear in the debug form of any of these types.
+
+## Enrolling a node
+
+Written with its step.
+
+## The session
+
+Written with its step.
+
+## Tunnels
+
+Written with its step.
+
+## Who calls the agent
+
+The agent has one socket, and what a caller may do follows from who connected, never from what the
+request says. The uid comes from the operating system (`SO_PEERCRED`) and is compared in this order:
+
+| Peer | Caller | May call |
+|------|--------|----------|
+| the admitted account (`--user`, `keel` by default) on the server of the panel | `kernel` | everything but the operations kept for the console |
+| the same account on a node, a host where `/etc/keel/node.yaml` exists | `link`, the service that carries the calls of the panel | the same |
+| root | `console` | reads and the operations kept for the console |
+| any other uid | nobody | nothing: the connection is closed and the refusal written to the journal |
+
+The admitted account is compared first, so an agent whose admitted account is root itself, as in a
+test, has a kernel and no console. `keel privileged` looks for the file once, when it starts
+(`--node` names another path); when the look fails for any reason but the absence of the file, it
+does not start, since it does not know whose calls it would answer. The link is trusted no more than
+the kernel: the agent sees one uid and cannot tell the service from the panel whose bytes it carries.
+
+A call outside the table is refused with `host.error.policy` before the policy of the product is
+read, before any lock and before the handler. The records of operations, the late ones included, and
+of frames the agent cannot read carry the caller beside `peer_uid`, the uid that connected, as
+`caller=kernel`, `link` or `console`; the records of a refused uid, of the processes ended with an
+account and of the end of a software job have no such field. The `actor` is still what the request
+claims.
+
+A handler reads who connected from `AgentScope::caller()`. `caller_uid()` does not tell that: it is
+always the uid of the admitted account, at the console too, so a file handed to it can be read by the
+panel whoever asked for the file.
+
+### What is kept for the console
+
+Some things a panel must not be able to do, because a panel may be taken over: emptying the trash
+before its time, or starting a machine that the panel says runs elsewhere. Such an operation is made
+with `at_console()`:
+
+```rust
+r.contribute(AgentOp::on_object::<Purge, Purged>("vm.trash.purge", |args| args.machine.clone(), purge).at_console());
+```
+
+It takes its lock, its limit and its policy class like any other, so the product still needs the class
+in `agent.yaml`; only the caller differs. The console in turn changes nothing else: an operation that
+takes the lock of the host or of an object, the built-in ones and those of plugins included, is
+refused to it. Root could do the same by hand; the refusal keeps a slip at the console away from work
+the panel believes it alone does. A stream is never handed to the console, and an operation that is
+both a stream and kept for the console stops the agent at its start.
+
+### keel agent
+
+`keel agent <command>` is the console: it runs as root, needs neither the panel nor the database, and
+speaks to the agent over the same socket, because the locks and the running work live in the memory of
+the agent and a second writer would go around them. Another uid is told to run it as root. The command
+checks that the uid serving the socket is its own, root's, before it sends anything: `/run/keel`
+belongs to the account `keel`, which could put a socket of its own in the place of the agent's.
+
+A product brings a command as it brings an operation:
+
+```rust
+r.contribute(AgentCommand::new("vm", "trash", "List or empty the trash of this host", |console, args| {
+    let trash = console.call("vm.trash.list", json!({}))?;
+    shown(&trash).iter().for_each(|line| console.say(line));
+    Ok(())
+}));
+```
+
+`call` sends the operation under the product of the command, with the actor `console` of the level
+`service` and one request id for the whole command. `say` prints one line, `ask` puts one question,
+and the control characters of both are escaped, the line break and the tab among them, so the name of
+a guest can neither steer the terminal nor draw a line or a question of its own; a command with more
+to say calls `say` for each line. `ask` reads a line from `/dev/tty`, never from the standard input,
+and answers `None` when there is no terminal, which a command that asks before it destroys something
+takes for a no. The arguments after the name reach the command as they were typed. The exit code is 0,
+1 when the command failed and 2 when there is no such command.
+
+`keel agent --help` lists the commands of the agent and of the products this binary carries. A name is
+a lowercase letter followed by lowercase letters, digits and `-`; two commands of one name, or one with
+the name of a command of `keel agent` itself, stop the agent at its start and `keel agent` with it.
+
+`keel agent status` prints whether the agent answers and the versions `bin/current` and `bin/previous`
+point at, then the block of every product. A command of a product named `status` is that block: it adds
+to the output and replaces nothing, and each product has one of its own. When the agent does not
+answer, the versions and what the products read from files are printed all the same, and the exit code
+is 1. It is 1 too when the block of a product fails while the agent answers; the other blocks are
+still printed. Every product the binary carries is asked, and one without a section in `agent.yaml` is
+refused with `host.error.policy`, so a block that is not to fail there takes that answer itself.
+
+## What a node knows
+
+Written with its step.
+
+## Duties and tools
+
+Written with its step.
+
+## A call on a node
+
+Written with its step.
+
+## The registry
+
+Written with its step.
+
+## Doubt
+
+Written with its step.
+
+## The node service
+
+Written with its step.
+
+## Renewal
+
+Written with its step.
+
+## Checks of a server
+
+Written with its step.
+
+## Updating a node
+
+Written with its step.
+
+## Receiving a release
+
+Written with its step.
+
+## Rolling out
+
+Written with its step.
+
+## Modes and leaving
+
+Written with its step.
+
+## Between nodes
+
+Written with its step.
+
+## Failures
+
+Written with its step.

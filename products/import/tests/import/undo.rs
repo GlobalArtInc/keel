@@ -651,6 +651,10 @@ async fn a_crash_during_the_deletion_of_an_account_ends_after_the_restart() {
     .expect("the runner drains");
     gate.commit().await.expect("the limits are released");
     let database = stopping.await.expect("the harness stops");
+    let open = database
+        .rows("SELECT state FROM import_run WHERE kind = 'undo'")
+        .await;
+    assert_eq!(open, ["running"]);
 
     let resumed = run_builder()
         .data_dir(dir.path())

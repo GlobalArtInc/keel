@@ -1,7 +1,8 @@
 use keel::prelude::*;
+use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, tokio};
 
-use crate::create::{SEALED, ended, new_digest, nowhere};
+use crate::create::{SEALED, ended, new_digest, nowhere, reason};
 use crate::support::{
     Agent, Answer, container, done, eventually, failed, hex, listed, listing, own, polled, record,
     refused, rows, running,
@@ -52,6 +53,7 @@ const PASSWORD: &str = "correct-horse-of-the-shop";
 const TOKEN: &str = "token-battery-of-the-shop";
 const ARGS: &str = "SELECT args::text FROM containers_operation";
 const LEFT: &str = "SELECT coalesce(applying_sealed, '-') FROM containers_stack";
+const STATES: &str = "SELECT state FROM containers_operation";
 const FILE: &str = "services:
   web:
     image: nginx:1.29
@@ -628,5 +630,28 @@ async fn an_operation_ends_even_when_its_stack_cannot_be_written_down() {
         shop.sees(Vec::new()).await;
     }
     assert_eq!(listed(&shop.harness, LIST).await["total"], json!(0));
+    shop.harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_apply_cancelled_before_it_begins_is_closed_by_the_poll() {
+    let shop = Shop::saved(&three()).await;
+    let drain = shop.harness.registry().services().get::<Drain>();
+    let drain = drain.expect("the tasks module provides the drain");
+    drain.quiesce(Id::generate()).await.expect("a quiet panel");
+    let accepted = shop.apply().await;
+    let before = shop.done_by_now();
+    let task = json!({ "id": accepted["task"]["id"] });
+    data(&shop.harness, "task.cancel", task).await;
+    assert_eq!(rows(&shop.harness, STATES).await, ["waiting"]);
+    assert_ne!(rows(&shop.harness, LEFT).await, ["-"]);
+
+    polled(&shop.harness).await;
+    assert_eq!(rows(&shop.harness, STATES).await, ["cancelled"]);
+    let key = reason(&shop.harness).await["key"].clone();
+    assert_eq!(key, json!("containers.container.error.cancelled"));
+    assert_eq!(rows(&shop.harness, LEFT).await, ["-"]);
+    assert!(shop.done_since(before).is_empty());
+    shop.apply().await;
     shop.harness.finish().await;
 }

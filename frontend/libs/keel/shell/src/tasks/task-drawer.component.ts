@@ -13,6 +13,7 @@ import {
   KeelDates,
   KeelI18n,
   isActive,
+  isCancellable,
   type TaskDetail,
   type TaskRow,
 } from '@globalart/keel/client';
@@ -165,7 +166,7 @@ export const LOG_HEIGHT = 240;
               lineNumbers
               readonly
             />
-            @if (running()) {
+            @if (cancellable()) {
               <div class="actions">
                 <button
                   phxButton
@@ -299,6 +300,10 @@ export class KeelTaskDrawerComponent {
   protected readonly running = computed(() => {
     const detail = this.loaded();
     return detail !== null && isActive(detail.state);
+  });
+  protected readonly cancellable = computed(() => {
+    const detail = this.loaded();
+    return detail !== null && isCancellable(detail);
   });
   protected readonly progressValue = computed(() => {
     const detail = this.loaded();

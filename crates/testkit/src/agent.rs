@@ -1,11 +1,15 @@
 use std::fs;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use keel_host_agent::{Access, Agent, Failure, Operation, OperationCall, Policy, Template};
+use keel_host_agent::{Access, Agent, Caller, Failure, Operation, OperationCall, Policy, Template};
 use keel_sdk::registrar::Contributions;
-use keel_sdk::{AgentAccess, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+use keel_sdk::{
+    AgentAccess, AgentCaller, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    ConfigTemplate, JobState,
+};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -102,9 +106,7 @@ impl AgentScope for Scope<'_, '_> {
     }
 
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError> {
-        self.0
-            .resolve(root, name)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.resolve(root, name).map_err(failed)
     }
 
     fn caller_uid(&self) -> u32 {
@@ -115,42 +117,143 @@ impl AgentScope for Scope<'_, '_> {
         self.0.timeout(tool)
     }
 
+    fn caller(&self) -> AgentCaller {
+        match self.0.caller() {
+            Caller::Kernel => AgentCaller::Kernel,
+            Caller::Link => AgentCaller::Link,
+            Caller::Console => AgentCaller::Console,
+        }
+    }
+
+    fn jobs(&self) -> &dyn AgentJobs {
+        self
+    }
+
     fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
-        self.0
-            .authenticate(purpose, bytes)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.authenticate(purpose, bytes).map_err(failed)
     }
 
     fn is_authentic(&self, purpose: &str, bytes: &[u8], tag: &[u8]) -> Result<bool, AgentOpError> {
-        self.0
-            .is_authentic(purpose, bytes, tag)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.is_authentic(purpose, bytes, tag).map_err(failed)
     }
+}
+
+impl AgentJobs for Scope<'_, '_> {
+    fn start(&self, job: &AgentJob) -> Result<JobState, AgentOpError> {
+        self.0.jobs().start(job).map_err(failed)
+    }
+
+    fn state(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().state(id).map_err(failed)
+    }
+
+    fn log(&self, id: &str, lines: usize) -> Result<String, AgentOpError> {
+        self.0.jobs().log(id, lines).map_err(failed)
+    }
+
+    fn cancel(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().cancel(id).map_err(failed)
+    }
+
+    fn forget(&self, id: &str) -> Result<(), AgentOpError> {
+        self.0.jobs().forget(id).map_err(failed)
+    }
+}
+
+fn failed(failure: Failure) -> AgentOpError {
+    AgentOpError::new(failure.key(), failure.detail())
 }
 
 fn operation(op: AgentOp) -> Operation {
     let name = op.name().to_owned();
     let class = op.class().to_owned();
+    let limit = op.answer_limit();
+    let at_console = op.is_at_console();
     let named = op.clone();
-    Operation::new(&name, &class, move |call, args| {
-        op.run(&Scope(call), args).map_err(failed)
-    })
-    .access(move |args| {
-        Ok(match named.access(args).map_err(failed)? {
-            AgentAccess::Host => Access::Host,
-            AgentAccess::Home(home) => Access::Home {
-                root: home.root().to_owned(),
-                name: home.name().to_owned(),
-                beside: home.beside().to_vec(),
-            },
+    let operation = if op.is_stream() {
+        Operation::stream(&name, &class, move |call, args| {
+            op.open(&Scope(call), args)
+                .map(|(data, stream)| (data, OwnedFd::from(stream)))
+                .map_err(refused)
         })
-    })
+    } else {
+        Operation::new(&name, &class, move |call, args| {
+            op.run(&Scope(call), args).map_err(refused)
+        })
+    };
+    let operation = operation.access(move |args| named.access(args).map(access).map_err(refused));
+    let operation = if at_console {
+        operation.at_console()
+    } else {
+        operation
+    };
+    match limit {
+        Some(limit) => operation.answers_within(limit),
+        None => operation,
+    }
 }
 
-fn failed(error: AgentOpError) -> Failure {
+fn access(access: AgentAccess) -> Access {
+    match access {
+        AgentAccess::Read => Access::Read,
+        AgentAccess::Host => Access::Host,
+        AgentAccess::Object(key) => Access::Object(key),
+        AgentAccess::Home(home) => Access::Home {
+            root: home.root().to_owned(),
+            name: home.name().to_owned(),
+            beside: home.beside().to_vec(),
+        },
+    }
+}
+
+fn refused(error: AgentOpError) -> Failure {
     Failure::new(error.key(), error.detail())
 }
 
 fn template(template: &ConfigTemplate) -> Template {
     Template::new(template.id(), template.text(), template.check())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_operation_kept_for_the_console_is_closed_to_the_harness_as_to_a_panel() {
+        let given = |_: &dyn AgentScope, args: Value| Ok(args);
+        let mut contributions = Contributions::default();
+        contributions.add(AgentOp::new::<Value, Value>("probe.tune", given));
+        contributions.add(AgentOp::new::<Value, Value>("probe.purge", given).at_console());
+        let agent = Prepared::new("policy:\n  products:\n    demo: { classes: { probe: {} } }\n")
+            .unwrap()
+            .start(&contributions)
+            .await
+            .unwrap();
+        for (op, key) in [
+            ("probe.tune", Value::Null),
+            ("probe.purge", json!("host.error.policy")),
+        ] {
+            let request = json!({
+                "id": 1,
+                "op": op,
+                "actor": { "login": "alice", "level": "user" },
+                "request_id": "r",
+                "product": "demo",
+            });
+            let mut stream = UnixStream::connect(agent.socket()).await.unwrap();
+            stream
+                .write_all(format!("{request}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            BufReader::new(stream).read_line(&mut answer).await.unwrap();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["error"]["key"], key, "{op}: {answer}");
+        }
+        agent.stop().await;
+    }
 }

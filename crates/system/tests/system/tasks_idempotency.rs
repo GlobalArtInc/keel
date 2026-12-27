@@ -60,6 +60,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .kind(Kind::Action)
             .level(Level::User)
             .unowned()
+            .sequence(|entry: &Entry| vec![entry.label.clone()])
             .handler(|call: Call<Entry>| async move {
                 if call.task().is_some() {
                     return Ok(json!({ "ran": call.params().label }));
@@ -234,6 +235,11 @@ async fn a_job_a_write_call_queues_for_itself_commits_with_the_call_or_not_at_al
     let deferred = call("later", "later-1").await;
     let id = task(&deferred);
     assert_eq!(jobs(&harness, DEFER).await, [id.to_string()]);
+    let keyed = harness
+        .database()
+        .rows("SELECT sequence::text FROM task_job")
+        .await;
+    assert_eq!(keyed, ["{later}"]);
     assert_eq!(settled(&harness, id).await, TaskState::Done);
     let again = call("later", "later-1").await;
     assert!(again.replay);

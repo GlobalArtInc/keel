@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
-use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
+use keel::sdk::task::{CANCELLED_KEY, INTERRUPTED_KEY, TaskHandle};
 use keel::types::Scope;
 use keel_host::api::{
     Host, HostExecutor, Origin, Patience, SoftwareModule, SoftwarePresence, SoftwareProgram,
@@ -382,6 +382,7 @@ async fn change(call: &Call<Save>) -> Result<TaskRef> {
             params: json!({ "job": job, "then": then }),
             principal,
             class: CLASS.to_owned(),
+            sequence: Vec::new(),
             resumable: true,
             request_id: Some(call.request_id().to_owned()),
         })
@@ -466,8 +467,8 @@ async fn install_then(
     let mut unanswered = false;
     let mut passed = None;
     while !wanted.is_empty() {
-        if task.is_cancelled() {
-            return Err(task.cancelled());
+        if let Some(stop) = task.stop() {
+            return Err(task.stopped(stop));
         }
         let (running, program) = match catalogue(host).await {
             Ok(found) => found,
@@ -481,7 +482,9 @@ async fn install_then(
         missing.retain(|module| !installed.contains(module));
         if let Some(job) = running.filter(|job| passed.as_ref() != Some(job)) {
             match follow_software(task, host, &job).await {
-                Err(failed) if failed.key() == CANCELLED_KEY => return Err(failed),
+                Err(failed) if matches!(failed.key(), CANCELLED_KEY | INTERRUPTED_KEY) => {
+                    return Err(failed);
+                }
                 Err(failed) if Patience::covers(&failed) => {
                     patience.wait(failed).await?;
                     continue;

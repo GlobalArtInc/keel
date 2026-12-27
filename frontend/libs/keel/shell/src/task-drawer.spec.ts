@@ -266,4 +266,25 @@ describe('the task drawer', () => {
     expect(open?.getAttribute('data-job')).toBeNull();
     expect(open?.querySelectorAll('button.job')).toHaveLength(3);
   });
+
+  it('an interrupted job offers cancel while it is to go on and not when it has ended', async () => {
+    const mock = client();
+    const interrupted = row(RUNNING, 'interrupted', 2, 4);
+    mock.answer(TASK_GET, [
+      ok(detail(interrupted, [])),
+      ok(detail({ ...interrupted, resumable: false }, [])),
+    ]);
+    const { harness, element, stream } = await render(mock);
+    element.querySelector<HTMLElement>('phx-rail-item[data-rail="tasks"] button')?.click();
+    await settle(harness);
+    const open = drawer(element);
+    open?.querySelector<HTMLElement>(`button.job[data-job="${RUNNING}"]`)?.click();
+    await settle(harness);
+    expect(open?.querySelector('button.cancel')).not.toBeNull();
+
+    stream.emit('task.progress', frame({ state: 'interrupted', done: 2, total: 4 }));
+    await settle(harness);
+    expect(open?.getAttribute('data-job')).toBe(RUNNING);
+    expect(open?.querySelector('button.cancel')).toBeNull();
+  });
 });

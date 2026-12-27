@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::files::{Kind, Placement, Previous, place, settle};
-use super::turns::{Object, Turns};
+use super::locks::{Claim, Locks};
+use super::turns::Object;
 use super::{Call, Dest, seal, valid_file_name};
 use crate::protocol::{ERROR_IO, ERROR_NOT_FOUND, Failure};
 
@@ -102,13 +103,16 @@ pub(super) fn read(call: &Call<'_>, args: Read) -> Result<Value, Failure> {
     }))
 }
 
-pub(super) fn remove(call: &Call<'_>, turns: &Turns, args: Remove) -> Result<Value, Failure> {
-    let _turn = if args.recursive {
-        Some(turns.take([Object::Directory(removable(call, &args.dest)?)]))
+pub(super) fn claim(call: &Call<'_>, locks: &Locks, args: &Remove) -> Result<Claim, Failure> {
+    if args.recursive {
+        let target = removable(call, &args.dest)?;
+        Ok(locks.host_and(Object::Directory(target)))
     } else {
-        None
-    };
-    let _agent = turns.agent();
+        Ok(locks.host())
+    }
+}
+
+pub(super) fn remove(call: &Call<'_>, args: Remove) -> Result<Value, Failure> {
     let target = removable(call, &args.dest)?;
     let meta = match fs::symlink_metadata(&target) {
         Ok(meta) => meta,
@@ -257,8 +261,11 @@ pub(super) fn list(call: &Call<'_>, args: List) -> Result<Value, Failure> {
         if !shown.admits(call, &name) {
             continue;
         }
-        let meta = fs::symlink_metadata(entry.path())
-            .map_err(|error| Failure::io(entry.path().display(), &error))?;
+        let meta = match fs::symlink_metadata(entry.path()) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(Failure::io(entry.path().display(), &error)),
+        };
         entries.push(json!({
             "name": name,
             "kind": kind(&meta),

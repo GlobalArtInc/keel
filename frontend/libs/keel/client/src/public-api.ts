@@ -118,6 +118,7 @@ export {
   TASK_GET,
   TASK_LIST,
   isActive,
+  isCancellable,
   isDownloadRef,
   isTaskRef,
   recentTasks,

@@ -10,8 +10,8 @@ use keel_kernel::http::{END_EVENT, HttpOptions, PipeOptions};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskSink};
 use keel_sdk::ui::{Band, Report};
-use keel_sdk::{Registrar, TaskHandle};
-use keel_testkit::{Harness, PRINCIPAL_HEADER, PipeFrame, Who, tokio};
+use keel_sdk::{Registrar, TaskHandle, TaskStop};
+use keel_testkit::{Answer, Harness, PRINCIPAL_HEADER, PipeFrame, TestHttp, Who, tokio};
 use keel_types::{Boot, CallError, ErrorCode, PeerScope, Scope, Via};
 use serde_json::json;
 use tokio::io::AsyncReadExt;
@@ -364,8 +364,8 @@ impl TaskSink for Sink {
         None
     }
 
-    fn is_cancelled(&self) -> bool {
-        false
+    fn stop(&self) -> Option<TaskStop> {
+        None
     }
 
     fn output_path(&self) -> PathBuf {
@@ -885,5 +885,48 @@ async fn an_open_byte_stream_ends_at_the_next_check_after_its_component_is_turne
     assert_eq!(pipe.next().await, expired);
     drop(pipe);
     http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+async fn enter(http: &TestHttp) -> Answer {
+    http.post(Who::A1, "/api/v1/call/yard.site.enter", &json!({}))
+        .await
+}
+
+async fn turn_off(harness: &Harness) {
+    let site = json!({ "ids": ["yard.site"] });
+    let reply = harness.call(Who::Admin, "keel.component.off", site).await;
+    assert!(reply.error().is_none(), "{:?}", reply.error());
+}
+
+#[tokio::test]
+async fn a_component_that_is_off_opens_no_byte_stream_not_even_for_a_ticket_it_gave_before() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    let given = enter(&http).await;
+    assert_eq!(given.status, 200, "{}", given.body);
+    turn_off(&harness).await;
+    let late = http.pipe(Who::A1, &given.json()["data"]).await;
+    let late = late.expect_err("turned off");
+    for refused in [enter(&http).await, late] {
+        assert_eq!(refused.status, 403, "{}", refused.body);
+        assert_eq!(refused.json()["error"]["key"], OFF);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_open_byte_stream_ends_as_soon_as_its_component_is_turned_off() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    let opened = enter(&http).await;
+    let pipe = http.pipe(Who::A1, &opened.json()["data"]).await;
+    let mut pipe = pipe.expect("a stream");
+    turn_off(&harness).await;
+    let expired = PipeFrame::Closed {
+        code: 4001,
+        reason: "expired".to_owned(),
+    };
+    assert_eq!(pipe.next().await, expired);
     harness.finish().await;
 }

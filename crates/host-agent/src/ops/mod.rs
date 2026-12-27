@@ -6,6 +6,8 @@ mod fs;
 mod group;
 mod home;
 mod homedir;
+mod jobs;
+mod locks;
 pub(crate) mod mariadb;
 mod names;
 mod pgdump;
@@ -24,21 +26,26 @@ mod user;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use keel_types::without_value;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use self::turns::Turns;
+use self::turns::Object;
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
+use crate::peer::{Caller, Peer};
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::postgres::{self, Cluster};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 use crate::software;
 
+pub(crate) use extension::Returned;
 pub use extension::{Access, Operation, OperationCall, Template};
+pub use jobs::Jobs;
+pub(crate) use locks::{Claim, Held};
 pub(crate) use unfinished::clear as clear_unfinished;
 pub(crate) use user::silence;
 
@@ -87,16 +94,21 @@ const OP_POSTGRES_CLUSTER: &str = "host.postgres.cluster";
 const OP_POSTGRES_LOGIN: &str = "host.postgres.login";
 const OP_SYSTEM_INFO: &str = "host.system.info";
 const CATALOGUE_PREFIX: &str = "host.";
+const CATALOGUE_CLASS: &str = "host";
+const SOFTWARE: &str = "software";
+const COPY_ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
 
 const NAME_LIMIT: usize = 32;
 
 pub(crate) struct Context {
     policy: Policy,
     admitted: u32,
+    node: bool,
     templates: PathBuf,
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
-    turns: Turns,
+    locks: locks::Locks,
+    jobs: jobs::Table,
     processes: Arc<plugin::Processes>,
     gauge: system::Gauge,
     software: software::Desk,
@@ -110,6 +122,7 @@ struct Call<'a> {
     product: &'a Product,
     naming: &'a Naming,
     product_id: &'a str,
+    jobs: &'a jobs::Table,
 }
 
 struct Listing<'c> {
@@ -147,15 +160,34 @@ struct Dest {
 #[serde(deny_unknown_fields)]
 struct Empty {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BuiltIn {
+    Read,
+    HomeList,
+    Host,
+    Software,
+    PostgresCopy,
+    Mariadb,
+    Removal,
+    Deletion,
+}
+
+pub(crate) enum Ended {
+    Returned(Returned),
+    Again,
+}
+
 impl Context {
     pub(crate) fn new(policy: Policy, admitted: u32, templates: PathBuf) -> Self {
         Self {
             policy,
             admitted,
+            node: false,
             templates,
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
-            turns: Turns::default(),
+            locks: locks::Locks::default(),
+            jobs: jobs::Table::default(),
             processes: Arc::default(),
             gauge: system::Gauge::default(),
             software: software::Desk::default(),
@@ -166,8 +198,17 @@ impl Context {
         &self.templates
     }
 
+    pub(crate) fn on_node(mut self, node: bool) -> Self {
+        self.node = node;
+        self
+    }
+
     pub(crate) fn admitted(&self) -> u32 {
         self.admitted
+    }
+
+    pub(crate) fn peer(&self, uid: u32) -> Option<Peer> {
+        Peer::of(uid, self.admitted, self.node)
     }
 
     pub(crate) fn extend(
@@ -179,6 +220,9 @@ impl Context {
             let name = operation.name().to_owned();
             if name.starts_with(CATALOGUE_PREFIX) || name == OP_MARIADB_EXEC {
                 return Err(AgentError::BuiltIn(name));
+            }
+            if operation.is_at_console() && operation.is_stream() {
+                return Err(AgentError::StreamAtConsole(name));
             }
             if self.operations.insert(name.clone(), operation).is_some() {
                 return Err(AgentError::OperationTwice(name));
@@ -193,6 +237,10 @@ impl Context {
         Ok(())
     }
 
+    pub(crate) fn empty_credentials(&self) -> Result<(), Failure> {
+        jobs::empty_credentials(&self.policy)
+    }
+
     pub(crate) fn processes(&self) -> &plugin::Processes {
         &self.processes
     }
@@ -200,11 +248,201 @@ impl Context {
     pub(crate) fn class_of(&self, op: &str) -> Option<&str> {
         self.operations.get(op).map(Operation::class)
     }
+
+    pub(crate) fn answer_limit(&self, request: &Request) -> Duration {
+        if copies_a_database(request) {
+            return COPY_ANSWER_LIMIT;
+        }
+        self.operations
+            .get(&request.op)
+            .and_then(Operation::limit)
+            .unwrap_or_else(|| self.policy.answer_limit())
+    }
+
+    pub(crate) fn admit(&self, caller: Caller, request: &Request) -> Result<(), Failure> {
+        let op = request.op.as_str();
+        let operation = self.operations.get(op);
+        let at_console = operation.is_some_and(Operation::is_at_console);
+        match caller {
+            Caller::Kernel | Caller::Link if at_console => Err(Failure::policy(format!(
+                "{op} is called at the console of the host alone, not by its {caller}"
+            ))),
+            Caller::Kernel | Caller::Link => Ok(()),
+            Caller::Console if at_console => Ok(()),
+            Caller::Console => {
+                let reads = match operation {
+                    Some(operation) if operation.is_stream() => {
+                        return Err(Failure::policy(format!(
+                            "{op} opens a stream, which the console of the host is not handed"
+                        )));
+                    }
+                    Some(operation) => operation.access_of(&request.args) == Ok(Access::Read),
+                    None if matches!(op, plugin::OP_SPAWN | plugin::OP_STOP) => false,
+                    None => match built_in(op) {
+                        None => return Err(unknown(op)),
+                        Some(known) => matches!(known, BuiltIn::Read | BuiltIn::HomeList),
+                    },
+                };
+                if reads {
+                    Ok(())
+                } else {
+                    Err(Failure::policy(format!(
+                        "{op} changes the host, and the console of the host calls reads and the operations kept for it"
+                    )))
+                }
+            }
+        }
+    }
+
+    pub(crate) fn claim(&self, request: &Request) -> Result<Claim, Failure> {
+        let op = request.op.as_str();
+        let args = &request.args;
+        let locks = &self.locks;
+        match op {
+            plugin::OP_ACCOUNT => return Ok(locks.host()),
+            OP_SYSTEM_INFO => return Ok(locks.read(op)),
+            _ => {}
+        }
+        let call = self.call(&request.product)?;
+        if let Some(operation) = self.operations.get(op) {
+            return extension::claim(&call, locks, operation, args);
+        }
+        match built_in(op).ok_or_else(|| unknown(op))? {
+            BuiltIn::Read => Ok(locks.read(op)),
+            BuiltIn::HomeList => Ok(locks.read(op).then(locks.shared_accounts())),
+            BuiltIn::Host => Ok(locks.host()),
+            BuiltIn::Software => Ok(locks.objects([Object::Named {
+                class: CATALOGUE_CLASS.to_owned(),
+                key: SOFTWARE.to_owned(),
+            }])),
+            BuiltIn::PostgresCopy => pgdump::claim(&call, locks, request),
+            BuiltIn::Mariadb => mariadb::claim(&call, locks, &parse(args)?),
+            BuiltIn::Removal => fs::claim(&call, locks, &parse(args)?),
+            BuiltIn::Deletion => user::claim(&call, locks, &parse(args)?),
+        }
+    }
+
+    fn section(&self, product: &str) -> Result<(&Product, &Naming), Failure> {
+        self.policy
+            .product(product)
+            .zip(self.policy.naming(product))
+            .ok_or_else(|| {
+                Failure::policy(format!(
+                    "the product {product} has no section in the policy"
+                ))
+            })
+    }
+
+    fn call<'a>(&'a self, product_id: &'a str) -> Result<Call<'a>, Failure> {
+        let (product, naming) = self.section(product_id)?;
+        Ok(Call {
+            policy: &self.policy,
+            admitted: self.admitted,
+            templates: &self.templates,
+            compiled: &self.compiled,
+            product,
+            naming,
+            product_id,
+            jobs: &self.jobs,
+        })
+    }
 }
 
-pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Failure> {
+fn built_in(op: &str) -> Option<BuiltIn> {
+    Some(match op {
+        OP_USER_GET
+        | OP_USER_LIST
+        | OP_USER_CHECK
+        | OP_POLICY_GET
+        | OP_GROUP_GET
+        | OP_GROUP_LIST
+        | OP_FS_READ
+        | OP_FS_LIST
+        | OP_SERVICE_LIST
+        | OP_SERVICE_STATUS
+        | OP_PKG_GET
+        | OP_CRON_LIST
+        | OP_QUOTA_LIST
+        | OP_SYSTEM_INFO
+        | OP_POSTGRES_CLUSTER
+        | software::OP_LIST
+        | software::OP_PROGRESS => BuiltIn::Read,
+        OP_HOME_LIST => BuiltIn::HomeList,
+        software::OP_INSTALL | software::OP_REMOVE => BuiltIn::Software,
+        pgdump::OP_DUMP | pgdump::OP_IMPORT => BuiltIn::PostgresCopy,
+        OP_MARIADB_EXEC => BuiltIn::Mariadb,
+        OP_FS_REMOVE => BuiltIn::Removal,
+        OP_USER_DELETE => BuiltIn::Deletion,
+        OP_USER_CREATE
+        | OP_USER_MODIFY
+        | OP_GROUP_CREATE
+        | OP_GROUP_DELETE
+        | OP_FS_WRITE
+        | OP_FS_MKDIR
+        | OP_HOME_MKDIR
+        | OP_HOME_RENAME
+        | OP_HOME_REMOVE
+        | OP_HOME_CHMOD
+        | OP_HOME_READ
+        | OP_HOME_WRITE
+        | OP_SERVICE_RELOAD
+        | OP_SERVICE_RESTART
+        | OP_SERVICE_START
+        | OP_SERVICE_STOP
+        | OP_TEMPLATE_APPLY
+        | OP_PKG_INSTALL
+        | OP_PKG_REMOVE
+        | OP_PKG_REFRESH
+        | OP_CRON_WRITE
+        | OP_CRON_REMOVE
+        | OP_QUOTA_SET
+        | OP_EXEC
+        | OP_POSTGRES_LOGIN
+        | plugin::OP_ACCOUNT => BuiltIn::Host,
+        _ => return None,
+    })
+}
+
+fn copies_a_database(request: &Request) -> bool {
+    match request.op.as_str() {
+        pgdump::OP_DUMP | pgdump::OP_IMPORT => true,
+        OP_MARIADB_EXEC => mariadb::copies(&request.args),
+        _ => false,
+    }
+}
+
+fn unknown(op: &str) -> Failure {
+    Failure::new(
+        ERROR_UNKNOWN_OP,
+        format!("{op} is not an operation of the catalogue"),
+    )
+}
+
+pub(crate) fn run(
+    context: &Context,
+    peer: Peer,
+    request: &Request,
+    held: &mut Held,
+) -> Result<Ended, Failure> {
+    let args = &request.args;
+    if let Some(operation) = context.operations.get(&request.op) {
+        let call = context.call(&request.product)?;
+        return extension::run(&call, peer, operation, args).map(Ended::Returned);
+    }
+    if request.op == OP_USER_DELETE {
+        let who = user::Who {
+            actor: &request.actor.login,
+            request_id: &request.request_id,
+        };
+        let call = context.call(&request.product)?;
+        let deleted = user::delete(&call, held, who, parse(args)?)?;
+        return Ok(deleted.map_or(Ended::Again, |data| Ended::Returned(Returned::plain(data))));
+    }
+    execute(context, request, held).map(|data| Ended::Returned(Returned::plain(data)))
+}
+
+fn execute(context: &Context, request: &Request, held: &mut Held) -> Result<Value, Failure> {
     if request.op == plugin::OP_ACCOUNT {
-        let _agent = context.turns.agent();
         return plugin::account(context, parse(&request.args)?);
     }
     if request.op == OP_SYSTEM_INFO {
@@ -214,52 +452,14 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
             parse::<Empty>(&request.args).map(drop)?,
         );
     }
-    let (Some(product), Some(naming)) = (
-        context.policy.product(&request.product),
-        context.policy.naming(&request.product),
-    ) else {
-        return Err(Failure::policy(format!(
-            "the product {} has no section in the policy",
-            request.product
-        )));
-    };
-    let call = Call {
-        policy: &context.policy,
-        admitted: context.admitted,
-        templates: &context.templates,
-        compiled: &context.compiled,
-        product,
-        naming,
-        product_id: &request.product,
-    };
+    let call = context.call(&request.product)?;
     if let Some(answer) = software::execute(&context.policy, &context.software, request) {
         return answer;
     }
-    if let Some(answer) = pgdump::execute(&call, &context.turns, request) {
+    if let Some(answer) = pgdump::execute(&call, held.since(), request) {
         return answer;
     }
     let args = &request.args;
-    if request.op == OP_POSTGRES_CLUSTER {
-        parse::<Empty>(args)?;
-        return postgres::info(&context.policy);
-    }
-    if request.op == OP_USER_DELETE {
-        let who = user::Who {
-            actor: &request.actor.login,
-            request_id: &request.request_id,
-        };
-        return user::delete(&call, &context.turns, who, parse(args)?);
-    }
-    if request.op == OP_FS_REMOVE {
-        return fs::remove(&call, &context.turns, parse(args)?);
-    }
-    if request.op == OP_MARIADB_EXEC {
-        return mariadb::exec(&call, &context.turns, parse(args)?);
-    }
-    if let Some(operation) = context.operations.get(&request.op) {
-        return extension::run(&call, &context.turns, operation, args);
-    }
-    let _agent = context.turns.agent();
     if [OP_PKG_INSTALL, OP_PKG_REMOVE, OP_PKG_REFRESH].contains(&request.op.as_str()) {
         software::idle(&context.policy, &context.software)?;
     }
@@ -302,12 +502,29 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_QUOTA_SET => quota::set(&call, parse(args)?),
         OP_QUOTA_LIST => quota::list(&call, parse(args)?),
         OP_EXEC => exec::exec(&call, parse(args)?),
+        OP_FS_REMOVE => fs::remove(&call, parse(args)?),
+        OP_MARIADB_EXEC => mariadb::exec(&call, held, parse(args)?),
+        OP_POSTGRES_CLUSTER => postgres_cluster(&call, parse::<Empty>(args).map(drop)?),
         OP_POSTGRES_LOGIN => postgres_login(&call, parse::<Empty>(args).map(drop)?),
-        other => Err(Failure::new(
-            ERROR_UNKNOWN_OP,
-            format!("{other} is not an operation of the catalogue"),
-        )),
+        other => Err(unknown(other)),
     }
+}
+
+#[cfg(test)]
+fn answered(context: &Context, request: &Request) -> Result<Returned, Failure> {
+    let mut held = locks::held(&context.claim(request)?, Duration::from_secs(60))?;
+    let peer = Peer {
+        uid: context.admitted,
+        caller: Caller::Kernel,
+    };
+    match run(context, peer, request, &mut held)? {
+        Ended::Returned(returned) => Ok(returned),
+        Ended::Again => panic!("{} has to wait once more", request.op),
+    }
+}
+
+fn postgres_cluster(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
+    postgres::info(call.policy)
 }
 
 fn postgres_login(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
@@ -620,6 +837,236 @@ fn parse_mode(text: &str, limit: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{Actor, ERROR_ARGS, ERROR_POLICY};
+    use crate::stub::write_tool;
+
+    fn asked(op: &str, product: &str, args: Value) -> Request {
+        Request {
+            id: 1,
+            op: op.to_owned(),
+            actor: Actor {
+                login: "alice".to_owned(),
+                level: "user".to_owned(),
+            },
+            request_id: "r".to_owned(),
+            product: product.to_owned(),
+            args,
+        }
+    }
+
+    #[test]
+    fn every_built_in_operation_has_its_access_and_its_callers_and_an_invented_one_leaves_no_entry()
+    {
+        let policy = Policy::parse("policy:\n  products:\n    demo: {}\n").unwrap();
+        let context = Context::new(policy, 0, PathBuf::new());
+        let callers = |op: &str| {
+            [Caller::Kernel, Caller::Link, Caller::Console].map(|caller| {
+                context
+                    .admit(caller, &asked(op, "demo", Value::Null))
+                    .is_ok()
+            })
+        };
+        for (known, names) in [
+            (
+                BuiltIn::Read,
+                "host.user.get host.user.list host.user.check host.policy.get host.group.get \
+                 host.group.list host.fs.read host.fs.list host.service.list host.service.status \
+                 host.pkg.get host.cron.list host.quota.list host.system.info \
+                 host.postgres.cluster host.software.list host.software.progress",
+            ),
+            (BuiltIn::HomeList, "host.home.list"),
+            (
+                BuiltIn::Host,
+                "host.user.create host.user.modify host.group.create host.group.delete \
+                 host.fs.write host.fs.mkdir host.home.mkdir host.home.rename host.home.remove \
+                 host.home.chmod host.home.read host.home.write host.service.reload \
+                 host.service.restart host.service.start host.service.stop host.template.apply \
+                 host.pkg.install host.pkg.remove host.pkg.refresh host.cron.write \
+                 host.cron.remove host.quota.set host.exec host.plugin.account \
+                 host.postgres.login",
+            ),
+            (
+                BuiltIn::Software,
+                "host.software.install host.software.remove",
+            ),
+            (
+                BuiltIn::PostgresCopy,
+                "host.postgres.dump host.postgres.import",
+            ),
+            (BuiltIn::Mariadb, "mariadb.exec"),
+            (BuiltIn::Removal, "host.fs.remove"),
+            (BuiltIn::Deletion, "host.user.delete"),
+        ] {
+            let read = matches!(known, BuiltIn::Read | BuiltIn::HomeList);
+            for name in names.split_whitespace() {
+                assert_eq!(built_in(name), Some(known), "{name}");
+                assert_eq!(callers(name), [true, true, read], "{name}");
+            }
+        }
+        let claim = |op: &str, product: &str| context.claim(&asked(op, product, Value::Null));
+        for (op, product, key) in [
+            ("host.postgres.dump", "demo", ERROR_ARGS),
+            ("host.invented", "demo", ERROR_UNKNOWN_OP),
+            ("demo.invented", "demo", ERROR_UNKNOWN_OP),
+            ("host.fs.read", "absent", ERROR_POLICY),
+        ] {
+            let Err(failure) = claim(op, product) else {
+                panic!("{op} of {product} was admitted");
+            };
+            assert_eq!(failure.key, key, "{op}");
+        }
+        assert_eq!(context.locks.entries(), (0, 0));
+        assert!(claim("host.system.info", "host").is_ok());
+        assert_eq!(context.locks.entries(), (0, 1));
+    }
+
+    #[test]
+    fn work_in_a_home_is_closed_to_the_console_as_any_change_unless_it_is_kept_for_it() {
+        let home = |_: &Value| {
+            Ok(Access::Home {
+                root: "homes".to_owned(),
+                name: "keel-demo-a".to_owned(),
+                beside: Vec::new(),
+            })
+        };
+        let pack = |name| Operation::new(name, "probe", |_, args| Ok(args)).access(home);
+        let kept = pack("probe.kept").at_console();
+        let mut context = Context::new(Policy::default(), 0, PathBuf::new());
+        context
+            .extend(vec![pack("probe.pack"), kept], Vec::new())
+            .unwrap();
+        for (op, called) in [
+            ("probe.pack", [true, true, false]),
+            ("probe.kept", [false, false, true]),
+        ] {
+            let request = asked(op, "demo", Value::Null);
+            let admitted = [Caller::Kernel, Caller::Link, Caller::Console]
+                .map(|caller| context.admit(caller, &request).is_ok());
+            assert_eq!(admitted, called, "{op}");
+        }
+    }
+
+    #[test]
+    fn an_operation_waits_for_what_it_works_on_and_then_for_a_place_or_for_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for sub in ["dumps", "homes", "run"] {
+            std::fs::create_dir(root.join(sub)).unwrap();
+        }
+        std::fs::write(root.join("run/.s.PGSQL.5433"), "").unwrap();
+        write_tool(
+            &root.join("getent"),
+            &format!(
+                "#!/bin/sh\n[ \"$3\" = kd_alice ] || exit 2\necho kd_alice:x:100000:100000::{}/homes/kd_alice:/bin/sh\n",
+                root.display()
+            ),
+        );
+        let policy = Policy::parse(&format!(
+            "policy:\n  uid_range: {{ from: 100000, to: 100009 }}\n  file_roots: {{ dumps: {root}/dumps, homes: {root}/homes }}\n  exec_allow: [{{ mariadb: [/bin/false] }}, {{ mariadb-dump: [/bin/false] }}]\n  software: {{ allow: [postgresql] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo- }}\n  tools: {{ getent: {root}/getent, postgresql_socket: {root}/run }}\n",
+            root = root.display()
+        ))
+        .unwrap();
+        let context = Context::new(policy, 0, PathBuf::new());
+        let place = json!({ "root": "dumps", "name": "keel-demo-1" });
+        let site = json!({ "root": "homes", "name": "keel-demo-site" });
+        let mariadb = |statement: &str| json!({ "statement": statement, "database": "kd_shop" });
+        let directory =
+            |name: &str| format!("the lock of the directory {}/homes/{name}", root.display());
+        let changes = "one of the 64 places of the changes of objects";
+        let host = "the lock of the host";
+        let postgres = format!("the lock of the PostgreSQL database shop and {changes}");
+        let copy = format!("the lock of the MariaDB database kd_shop and {changes}");
+        let change = format!("the lock of the MariaDB database kd_shop and {host}");
+        for (op, args, names) in [
+            (
+                "host.postgres.dump",
+                json!({ "database": "shop", "dest": place }),
+                postgres.clone(),
+            ),
+            (
+                "host.postgres.import",
+                json!({ "database": "shop", "source": place, "size": 1 }),
+                postgres,
+            ),
+            (
+                "mariadb.exec",
+                json!({ "statement": "dump", "database": "kd_shop", "dest": place }),
+                copy.clone(),
+            ),
+            (
+                "mariadb.exec",
+                json!({ "statement": "import", "database": "kd_shop", "source": place }),
+                copy,
+            ),
+            ("mariadb.exec", mariadb("database.create"), change.clone()),
+            ("mariadb.exec", mariadb("database.drop"), change),
+            (
+                "mariadb.exec",
+                json!({ "statement": "database.list" }),
+                host.to_owned(),
+            ),
+            (
+                "host.software.install",
+                Value::Null,
+                format!("the lock of host software and {changes}"),
+            ),
+            (
+                "host.fs.remove",
+                json!({ "dest": site, "recursive": true }),
+                format!("{} and {host}", directory("keel-demo-site")),
+            ),
+            ("host.fs.remove", json!({ "dest": site }), host.to_owned()),
+            (
+                "host.user.delete",
+                json!({ "name": "kd_alice" }),
+                format!(
+                    "{} and {host} and the lock of the accounts",
+                    directory("kd_alice")
+                ),
+            ),
+            (
+                "host.user.delete",
+                json!({ "name": "kd_bob" }),
+                format!("{host} and the lock of the accounts"),
+            ),
+            ("host.fs.write", Value::Null, host.to_owned()),
+        ] {
+            let claim = context.claim(&asked(op, "demo", args.clone()));
+            let claim = claim.unwrap_or_else(|failure| panic!("{op} {args}: {failure:?}"));
+            assert_eq!(claim.names(), names, "{op} {args}");
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_database_answers_later_than_every_process_limit_and_the_rest_as_configured() {
+        let policy = Policy::parse("policy:\n  timeouts: { answer_seconds: 5 }\n").unwrap();
+        let context = Context::new(policy, 0, PathBuf::new());
+        let limit = |op: &str, statement: &str| {
+            let request = json!({
+                "id": 1,
+                "op": op,
+                "actor": { "login": "alice", "level": "user" },
+                "request_id": "r",
+                "product": "demo",
+                "args": { "statement": statement },
+            });
+            context.answer_limit(&serde_json::from_value(request).unwrap())
+        };
+        for (op, statement) in [
+            ("host.postgres.dump", ""),
+            ("host.postgres.import", ""),
+            ("mariadb.exec", "dump"),
+            ("mariadb.exec", "import"),
+        ] {
+            assert!(
+                limit(op, statement) > Duration::from_secs(24 * 60 * 60),
+                "{op} {statement}"
+            );
+        }
+        for (op, statement) in [("mariadb.exec", "grant"), ("host.fs.remove", "dump")] {
+            assert_eq!(limit(op, statement), Duration::from_secs(5), "{op}");
+        }
+    }
 
     #[test]
     fn a_refusal_of_the_arguments_does_not_repeat_the_value_that_was_sent() {

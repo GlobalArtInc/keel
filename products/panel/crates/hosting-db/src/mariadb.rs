@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::serde_json;
-use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
+use keel::sdk::task::TaskHandle;
 use keel_host::api::{
     Host, HostExecutor, SoftwareAction, SoftwareList, SoftwarePresence, follow_software,
 };
@@ -309,7 +309,7 @@ pub(crate) fn dismantle() -> FunctionDef {
             if row {
                 match &removed {
                     Ok(()) => LocalRow::drop_left(db).await?,
-                    Err(refused) if refused.key() == CANCELLED_KEY && !attempt.left_no_trace() => {}
+                    Err(refused) if attempt.keeps_the_mark(refused) => {}
                     Err(_) => stays(&local, db, &host, &attempt).await,
                 }
             }

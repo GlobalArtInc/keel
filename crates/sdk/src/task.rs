@@ -12,7 +12,14 @@ use crate::error::{KeelError, Result};
 use crate::system::TaskSink;
 
 pub const CANCELLED_KEY: &str = "task.error.cancelled";
+pub const INTERRUPTED_KEY: &str = "task.error.interrupted";
 pub const OUTPUT_EXTENSION: &str = "out";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskStop {
+    Cancelled,
+    Interrupted,
+}
 
 #[derive(Clone)]
 pub struct TaskHandle(Arc<dyn TaskSink>);
@@ -57,8 +64,23 @@ impl TaskHandle {
             .transpose()
     }
 
+    pub fn stop(&self) -> Option<TaskStop> {
+        self.0.stop()
+    }
+
     pub fn is_cancelled(&self) -> bool {
-        self.0.is_cancelled()
+        self.stop() == Some(TaskStop::Cancelled)
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stop().is_some()
+    }
+
+    pub fn stopped(&self, stop: TaskStop) -> KeelError {
+        match stop {
+            TaskStop::Cancelled => cancelled(self.id()),
+            TaskStop::Interrupted => interrupted(self.id()),
+        }
     }
 
     pub fn cancelled(&self) -> KeelError {
@@ -78,11 +100,15 @@ pub fn cancelled(id: Id) -> KeelError {
     KeelError::unavailable(CANCELLED_KEY).param("task", id.to_string())
 }
 
+fn interrupted(id: Id) -> KeelError {
+    KeelError::unavailable(INTERRUPTED_KEY).param("task", id.to_string())
+}
+
 impl fmt::Debug for TaskHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TaskHandle")
             .field("id", &self.id())
-            .field("cancelled", &self.is_cancelled())
+            .field("stop", &self.stop())
             .finish()
     }
 }
@@ -146,7 +172,7 @@ mod tests {
     struct Recording {
         id: Id,
         dir: PathBuf,
-        cancelled: bool,
+        stop: Option<TaskStop>,
         checkpoint: Option<Value>,
         seen: Mutex<Vec<String>>,
         file: Mutex<Option<DownloadFile>>,
@@ -157,7 +183,7 @@ mod tests {
             Self {
                 id: Id::generate(),
                 dir: PathBuf::new(),
-                cancelled: false,
+                stop: None,
                 checkpoint: None,
                 seen: Mutex::new(Vec::new()),
                 file: Mutex::new(None),
@@ -201,8 +227,8 @@ mod tests {
             self.checkpoint.clone()
         }
 
-        fn is_cancelled(&self) -> bool {
-            self.cancelled
+        fn stop(&self) -> Option<TaskStop> {
+            self.stop
         }
 
         fn output_path(&self) -> PathBuf {
@@ -225,7 +251,7 @@ mod tests {
         let sink = Arc::new(Recording {
             id: Id::generate(),
             dir: dir.clone(),
-            cancelled: true,
+            stop: Some(TaskStop::Cancelled),
             checkpoint: Some(json!({ "last": 4 })),
             seen: Mutex::new(Vec::new()),
             file: Mutex::new(None),
@@ -247,11 +273,10 @@ mod tests {
             handle.resume_from::<Cursor>().unwrap(),
             Some(Cursor { last: 4 })
         );
-        assert!(handle.is_cancelled());
         let error = handle.cancelled();
         assert_eq!(error.key(), CANCELLED_KEY);
         assert_eq!(error.params()["task"], json!(sink.id.to_string()));
-        assert!(format!("{handle:?}").contains("cancelled: true"));
+        assert!(format!("{handle:?}").contains("stop: Some(Cancelled)"));
 
         let mut output = handle.output().unwrap();
         output.write_all(b"a,b\n").unwrap();
@@ -268,6 +293,32 @@ mod tests {
             Some(DownloadFile::new("rows.csv", "text/csv"))
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_button_reads_as_cancelled_and_each_reason_has_an_error_of_its_own() {
+        for (stop, cancelled, stopping) in [
+            (None, false, false),
+            (Some(TaskStop::Cancelled), true, true),
+            (Some(TaskStop::Interrupted), false, true),
+        ] {
+            let handle = TaskHandle::new(Arc::new(Recording {
+                stop,
+                ..Recording::default()
+            }));
+            assert_eq!(handle.stop(), stop);
+            assert_eq!(handle.is_cancelled(), cancelled, "{stop:?}");
+            assert_eq!(handle.is_stopping(), stopping, "{stop:?}");
+        }
+        let handle = TaskHandle::new(Arc::new(Recording::default()));
+        for (stop, key) in [
+            (TaskStop::Cancelled, CANCELLED_KEY),
+            (TaskStop::Interrupted, INTERRUPTED_KEY),
+        ] {
+            let error = handle.stopped(stop);
+            assert_eq!(error.key(), key);
+            assert_eq!(error.params()["task"], json!(handle.id().to_string()));
+        }
     }
 
     #[tokio::test]

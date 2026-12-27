@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
@@ -44,6 +44,7 @@ const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_TIMEOUT: &str = "host.error.timeout";
 const ERROR_NO_SPACE: &str = "host.error.no_space";
 const LIMIT: &str = "mariadb-dump";
+const ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
@@ -167,11 +168,15 @@ struct Resolved {
 }
 
 pub(crate) fn pack_op() -> AgentOp {
-    AgentOp::in_home::<SiteArchive, Contents>(PACK, home, pack).policy(CLASS)
+    AgentOp::in_home::<SiteArchive, Contents>(PACK, home, pack)
+        .answers_within(ANSWER_LIMIT)
+        .policy(CLASS)
 }
 
 pub(crate) fn unpack_op() -> AgentOp {
-    AgentOp::in_home::<SiteArchive, Contents>(UNPACK, home_and_maildirs, unpack).policy(CLASS)
+    AgentOp::in_home::<SiteArchive, Contents>(UNPACK, home_and_maildirs, unpack)
+        .answers_within(ANSWER_LIMIT)
+        .policy(CLASS)
 }
 
 pub(crate) fn vouch_op() -> AgentOp {
@@ -693,7 +698,6 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
 mod tests {
     use std::fs;
     use std::os::unix::fs::{MetadataExt, symlink};
-    use std::time::Duration;
 
     use keel::sdk::serde_json::json;
     use nix::sys::stat::Mode;
@@ -1063,6 +1067,14 @@ mod tests {
     }
 
     #[test]
+    fn an_archive_is_answered_later_than_every_limit_the_policy_accepts() {
+        let longest = Duration::from_secs(24 * 60 * 60);
+        for op in [pack_op(), unpack_op()] {
+            assert!(op.answer_limit() > Some(longest), "{op:?}");
+        }
+    }
+
+    #[test]
     fn an_archive_that_outlasts_the_limit_of_a_dump_is_given_up_and_leaves_nothing() {
         let mut scope = Scope::new();
         site(&scope);
@@ -1270,6 +1282,7 @@ mod tests {
             .and("maildirs", "keel-panel-m2");
         for (op, named) in [(pack_op(), packed), (unpack_op(), unpacked)] {
             assert_eq!(op.access(&sent), Ok(AgentAccess::Home(named)));
+            assert_eq!(op.answer_limit(), Some(ANSWER_LIMIT));
             let refused = op.access(&unknown).unwrap_err();
             assert_eq!(refused.key(), ERROR_ARGS, "{}", op.name());
         }

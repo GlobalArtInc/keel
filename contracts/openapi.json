@@ -137,6 +137,15 @@
                         "elapsedMs": {
                           "type": "integer",
                           "format": "int64"
+                        },
+                        "nodes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "x-keel": {
+                            "level": "admin"
+                          }
                         }
                       },
                       "required": [
@@ -150,7 +159,8 @@
                         "via",
                         "paramsRedacted",
                         "status",
-                        "elapsedMs"
+                        "elapsedMs",
+                        "nodes"
                       ]
                     },
                     "meta": {
@@ -63789,6 +63799,15 @@
           "elapsedMs": {
             "type": "integer",
             "format": "int64"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-keel": {
+              "level": "admin"
+            }
           }
         },
         "required": [
@@ -63802,7 +63821,8 @@
           "via",
           "paramsRedacted",
           "status",
-          "elapsedMs"
+          "elapsedMs",
+          "nodes"
         ]
       },
       "AutoscalingAttention": {

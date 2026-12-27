@@ -722,6 +722,7 @@ fn event<P>(call: &Call<P>, function: &str, id: &str, params: Value) -> Result<A
         subject: Some(id.to_owned()),
         params,
         result: None,
+        nodes: Vec::new(),
         outcome: AuditOutcome::Committed,
         at: call.require::<dyn Clock>()?.now(),
         elapsed: Duration::ZERO,
