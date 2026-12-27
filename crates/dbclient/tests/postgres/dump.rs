@@ -300,11 +300,11 @@ async fn a_large_object_is_reached_through_its_owner_unless_the_owner_is_privile
             "CREATE ROLE {plain}; CREATE ROLE {creator} CREATEROLE; CREATE ROLE {member}; \
             CREATE ROLE {maker} CREATEDB; \
             GRANT {creator} TO {member}; ALTER DATABASE {} OWNER TO {plain}; \
-            SET ROLE {plain}; SELECT lo_from_bytes(0, 'one'), lo_from_bytes(0, 'two'); \
-            SET ROLE {creator}; SELECT lo_from_bytes(0, 'three'); \
-            SET ROLE {member}; SELECT lo_from_bytes(0, 'four'); \
-            SET ROLE {maker}; SELECT lo_from_bytes(0, 'six'); \
-            RESET ROLE; SELECT lo_from_bytes(0, 'five')",
+            SET ROLE {plain}; SELECT lo_from_bytea(0, 'one'), lo_from_bytea(0, 'two'); \
+            SET ROLE {creator}; SELECT lo_from_bytea(0, 'three'); \
+            SET ROLE {member}; SELECT lo_from_bytea(0, 'four'); \
+            SET ROLE {maker}; SELECT lo_from_bytea(0, 'six'); \
+            RESET ROLE; SELECT lo_from_bytea(0, 'five')",
             shop.database
         ))
         .await;
