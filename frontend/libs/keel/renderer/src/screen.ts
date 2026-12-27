@@ -409,7 +409,7 @@ export class KeelScreenComponent {
   private readonly outlet = viewChild(NgComponentOutlet);
   private readonly shownDetail = viewChild<KeelScreenComponent>(KeelScreenComponent);
   private readonly aside = viewChild(KeelAsideComponent);
-  private readonly detail = computed(() =>
+  private readonly detail = computed((): KeelScreenComponent | undefined =>
     this.aside()?.leaving() === true ? undefined : this.shownDetail(),
   );
   private readonly content = inject(KEEL_ASIDE_CONTENT, { optional: true });
