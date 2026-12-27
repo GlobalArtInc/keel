@@ -1,15 +1,18 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Set};
+use keel::sdk::sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+};
 use keel::sdk::system::Caller;
-use keel_host::api::HostExecutor;
+use keel_host::api::{Host, HostExecutor};
 use keel_system::backup::api::{Copies, choices};
 use keel_system::notify::api::Problems;
 
-use crate::away::{SOURCE, Sent, send};
-use crate::count::{PROBLEM, count};
-use crate::{STATE_ACTIVE, backup, run};
+use crate::away::{SOURCE, Sent, begin, commit, send, stay};
+use crate::count::{Moment, PROBLEM, count};
+use crate::plan::Plan;
+use crate::{STATE_ACTIVE, backup, rule, rules, run, schedule};
 
 pub(crate) const TEND: &str = "hosting.backup.tend";
 
@@ -49,9 +52,9 @@ async fn tended<P>(call: &Call<P>) -> Result<Tended> {
     let mut outcome = Ok(());
     come_home(call).await?;
     for row in unsent(call).await? {
-        match send(call, &host, &row).await {
+        match offered(call, &host, &row).await {
             Ok(Sent::Queued) => done.queued += 1,
-            Ok(Sent::Nowhere | Sent::Refused(_)) => {}
+            Ok(Sent::Nowhere | Sent::Refused) => {}
             Err(error) => outcome = outcome.and(Err(error)),
         }
     }
@@ -70,7 +73,7 @@ async fn tended<P>(call: &Call<P>) -> Result<Tended> {
         .await?;
     let mut waiting = BTreeSet::new();
     for site in sites {
-        match count(call, &host, &site).await {
+        match count(call, &host, &site, Moment::Hour).await {
             Ok(counted) => {
                 done.removed += u64::try_from(counted.removed).unwrap_or(u64::MAX);
                 if counted.is_waiting {
@@ -88,9 +91,64 @@ async fn tended<P>(call: &Call<P>) -> Result<Tended> {
     outcome.map(|()| done)
 }
 
+async fn offered<P>(call: &Call<P>, host: &Host<'_>, row: &backup::Model) -> Result<Sent> {
+    if Plan::of_site(call.db(), &row.site_id)
+        .await?
+        .remote
+        .is_none()
+    {
+        stay(call, row).await?;
+        return Ok(Sent::Nowhere);
+    }
+    send(call, host, row).await
+}
+
 async fn come_home<P>(call: &Call<P>) -> Result<()> {
     let db = call.db();
-    let mut gone: Vec<String> = backup::Entity::find()
+    let mut gone = named(db).await?;
+    if gone.is_empty() {
+        return Ok(());
+    }
+    for standing in choices(db).await? {
+        gone.remove(&standing.id);
+    }
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let gone: Vec<String> = gone.into_iter().collect();
+    tracing::warn!(
+        storages = gone.len(),
+        "storages that are not connected any more were still named by site backups and their rules, which let go of them now"
+    );
+    let now = call.require::<dyn Clock>()?.now();
+    let tx = begin(db).await?;
+    let left: Vec<String> = backup::Entity::find()
+        .select_only()
+        .column(backup::Column::Id)
+        .filter(backup::Column::StorageId.is_in(&gone))
+        .order_by_asc(backup::Column::Id)
+        .lock_exclusive()
+        .into_tuple()
+        .all(&tx)
+        .await?;
+    if !left.is_empty() {
+        backup::Entity::update_many()
+            .set(backup::ActiveModel {
+                storage_id: Set(None),
+                unsent: Set(None),
+                updated_at: Set(now),
+                ..Default::default()
+            })
+            .filter(backup::Column::Id.is_in(left))
+            .exec(&tx)
+            .await?;
+    }
+    rules::without(&tx, now, &gone).await?;
+    commit(tx).await
+}
+
+async fn named(db: &Db) -> Result<BTreeSet<String>> {
+    let mut storages: Vec<String> = backup::Entity::find()
         .select_only()
         .column(backup::Column::StorageId)
         .distinct()
@@ -98,29 +156,22 @@ async fn come_home<P>(call: &Call<P>) -> Result<()> {
         .into_tuple()
         .all(db)
         .await?;
-    if gone.is_empty() {
-        return Ok(());
-    }
-    let standing: BTreeSet<String> = choices(db)
-        .await?
-        .into_iter()
-        .map(|storage| storage.id)
-        .collect();
-    gone.retain(|storage| !standing.contains(storage));
-    if gone.is_empty() {
-        return Ok(());
-    }
-    backup::Entity::update_many()
-        .set(backup::ActiveModel {
-            storage_id: Set(None),
-            unsent: Set(None),
-            updated_at: Set(call.require::<dyn Clock>()?.now()),
-            ..Default::default()
-        })
-        .filter(backup::Column::StorageId.is_in(gone))
-        .exec(db)
+    storages.extend(
+        rule::of_sites()
+            .one(db)
+            .await?
+            .and_then(|rule| rule.storage_id),
+    );
+    let excepted: Vec<String> = schedule::Entity::find()
+        .select_only()
+        .column(schedule::Column::StorageId)
+        .distinct()
+        .filter(schedule::Column::StorageId.is_not_null())
+        .into_tuple()
+        .all(db)
         .await?;
-    Ok(())
+    storages.extend(excepted);
+    Ok(storages.into_iter().collect())
 }
 
 async fn unsent<P>(call: &Call<P>) -> Result<Vec<backup::Model>> {

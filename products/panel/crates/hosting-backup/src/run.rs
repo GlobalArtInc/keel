@@ -19,7 +19,7 @@ use keel_hosting_web::api::Sites;
 
 use crate::away::{Sent, send};
 use crate::backup::{self, Names};
-use crate::count::count;
+use crate::count::{Moment, count};
 use crate::functions::CREATE;
 use crate::ops::{Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNPACK};
 use crate::plan::Plan;
@@ -27,9 +27,11 @@ use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names};
 
 pub(crate) const MISSING: &str = "hosting.backup.error.id";
 pub(crate) const NOT_READY: &str = "hosting.backup.error.not_ready";
+const NOT_HERE: &str = "hosting.backup.error.not_here";
 pub(crate) const APPLY: &str = "hosting.backup.apply";
 
 const SETTLE_PAUSE: Duration = Duration::from_secs(1);
+const STAYS: &str = "the archive stays on this server and did not go to the storage";
 const SITE_GET: &str = "hosting.site.get";
 const MARIADB: &str = "mariadb.exec";
 const POSTGRES_DUMP: &str = "host.postgres.dump";
@@ -200,7 +202,9 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     ))
     .await?;
     work.send(&settled).await?;
-    let removed = count(call, &host, &settled.site_id).await?.removed;
+    let removed = count(call, &host, &settled.site_id, Moment::NewBackup)
+        .await?
+        .removed;
     if removed > 0 {
         work.note(&format!("removed {removed} older archive(s) of the site"))
             .await?;
@@ -327,12 +331,21 @@ async fn source<P>(call: &Call<P>, id: &Id) -> Result<Source> {
     if row.state != STATE_ACTIVE {
         return Err(KeelError::conflict(NOT_READY).param("id", id.to_string()));
     }
+    refuse_away(&row)?;
     let site: Id = row
         .site_id
         .parse()
         .map_err(|_| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))?;
     let view = site_of(call, &site).await?;
     Ok(Source { row, view, site })
+}
+
+pub(crate) fn refuse_away(row: &backup::Model) -> Result<()> {
+    if row.local {
+        Ok(())
+    } else {
+        Err(KeelError::conflict(NOT_HERE).param("id", row.id.as_str()))
+    }
 }
 
 pub(crate) async fn queue_restore<P>(call: &Call<P>, id: &Id) -> Result<TaskRef> {
@@ -439,25 +452,18 @@ impl<P> Work<'_, P> {
     async fn send(&self, row: &backup::Model) -> Result<()> {
         let line = match send(self.call, self.host, row).await {
             Ok(Sent::Nowhere) => return Ok(()),
-            Ok(Sent::Queued) => "the archive waits for its turn to the storage".to_owned(),
-            Ok(Sent::Refused(reason)) => {
-                format!(
-                    "the archive stays on this server and is not on its way to the storage: {reason}"
-                )
-            }
+            Ok(Sent::Queued) => "the archive waits for its turn to the storage",
+            Ok(Sent::Refused) => STAYS,
             Err(error) => {
                 tracing::error!(
                     backup = %row.id,
                     error = %error,
                     "it could not be written down why a site backup is not on its way to its storage; the hourly job tries again"
                 );
-                format!(
-                    "the archive stays on this server until the hourly job queues it for the storage: {}",
-                    detail(&error)
-                )
+                STAYS
             }
         };
-        self.note(&line).await
+        self.note(line).await
     }
 
     async fn holds(&self, database: &str) -> Result<bool> {

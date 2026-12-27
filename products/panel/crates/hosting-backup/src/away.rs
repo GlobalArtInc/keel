@@ -24,14 +24,15 @@ const UNRECORDED: &str = "the agent recorded no digest of ";
 pub(crate) enum Away {
     Nowhere,
     Failed,
-    Waiting,
+    Queued,
+    Sending,
     Stored,
 }
 
 pub(crate) enum Sent {
     Nowhere,
     Queued,
-    Refused(String),
+    Refused,
 }
 
 pub(crate) struct Places(BTreeMap<String, Away>);
@@ -41,7 +42,8 @@ impl Places {
         let mut places = BTreeMap::new();
         for copy in copies {
             let away = match copy.state {
-                CopyState::Queued | CopyState::Sending => Away::Waiting,
+                CopyState::Queued => Away::Queued,
+                CopyState::Sending => Away::Sending,
                 CopyState::Stored => Away::Stored,
                 CopyState::Error => Away::Failed,
                 CopyState::Deleting => continue,
@@ -55,7 +57,7 @@ impl Places {
     pub(crate) fn of_backup(&self, row: &backup::Model) -> Away {
         match self.0.get(&row.id) {
             Some(away) => *away,
-            None if row.storage_id.is_some() => Away::Waiting,
+            None if row.storage_id.is_some() => Away::Queued,
             None => Away::Nowhere,
         }
     }
@@ -114,9 +116,8 @@ pub(crate) async fn send<P>(call: &Call<P>, host: &Host<'_>, row: &backup::Model
         again = !is_over,
         "a site backup could not be queued for its storage and stays on this server"
     );
-    let reason = stands.then(|| detail(&refused));
     let mut told = backup::ActiveModel {
-        unsent: Set(reason.clone()),
+        unsent: Set(stands.then(|| detail(&refused))),
         updated_at: Set(call.require::<dyn Clock>()?.now()),
         ..Default::default()
     };
@@ -129,7 +130,22 @@ pub(crate) async fn send<P>(call: &Call<P>, host: &Host<'_>, row: &backup::Model
         .filter(backup::Column::StorageId.eq(storage))
         .exec(db)
         .await?;
-    Ok(reason.map_or(Sent::Nowhere, Sent::Refused))
+    Ok(if stands { Sent::Refused } else { Sent::Nowhere })
+}
+
+pub(crate) async fn stay<P>(call: &Call<P>, row: &backup::Model) -> Result<()> {
+    backup::Entity::update_many()
+        .set(backup::ActiveModel {
+            storage_id: Set(None),
+            unsent: Set(None),
+            updated_at: Set(call.require::<dyn Clock>()?.now()),
+            ..Default::default()
+        })
+        .filter(backup::Column::Id.eq(row.id.as_str()))
+        .filter(backup::Column::Digest.is_null())
+        .exec(call.db())
+        .await?;
+    Ok(())
 }
 
 fn is_unrecorded(refused: &KeelError) -> bool {

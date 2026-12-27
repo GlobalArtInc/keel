@@ -198,18 +198,22 @@ pub(crate) async fn let_go(call: Call<Value>) -> Result<()> {
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
     leaving(tx, &ids).await?;
+    without(tx, now, &ids).await
+}
+
+pub(crate) async fn without(tx: &Db, now: DateTime<Utc>, storages: &[String]) -> Result<()> {
     rule::Entity::update_many()
         .col_expr(rule::Column::StorageId, nowhere())
         .col_expr(rule::Column::KeepRemote, Expr::value(0))
         .col_expr(rule::Column::KeepLocal, Expr::cust(AT_LEAST_ONE))
         .col_expr(rule::Column::UpdatedAt, Expr::value(now))
-        .filter(rule::Column::StorageId.is_in(&ids))
+        .filter(rule::Column::StorageId.is_in(storages))
         .exec(tx)
         .await?;
     let sites: Vec<String> = schedule::Entity::find()
         .select_only()
         .column(schedule::Column::Id)
-        .filter(schedule::Column::StorageId.is_in(&ids))
+        .filter(schedule::Column::StorageId.is_in(storages))
         .order_by_asc(schedule::Column::Id)
         .lock_exclusive()
         .into_tuple()

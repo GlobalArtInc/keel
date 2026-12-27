@@ -2535,8 +2535,8 @@ backup names the databases of other servers it left out and why in its task, and
 database of that cluster that does not belong to `<name>_owner`, taken over from another role, or
 whose name the panel would not give. A restore names the same way each PostgreSQL database of the
 backup it leaves alone. A database that cannot be dumped, of either engine, fails the backup, whose
-row turns `error`; the older archives of the site are removed after a backup that succeeded, and in
-the hourly job when a storage is involved. The
+row turns `error`; the older archives of the site are removed only after a backup that succeeded, or once
+their copies have arrived in a storage. The
 databases of that cluster are kept apart from those of MariaDB in the row (`postgres`), in
 `manifest.json`, which also states the size of each, and in the archive (`postgresql/`), which a
 version without them skips. A restore puts a PostgreSQL database back as a whole, what was made in it

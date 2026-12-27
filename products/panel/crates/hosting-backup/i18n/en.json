@@ -49,6 +49,7 @@
         "gone": "The archive of backup {id} is missing from the host",
         "id": "There is no site backup {id}",
         "interrupted": "The panel stopped while this backup was being made; make it again",
+        "not_here": "Backup {id} is not on this server any more, only in the storage. It cannot be downloaded or restored from the panel yet",
         "not_ready": "Backup {id} has not completed",
         "site": "The site is not one of yours",
         "site_gone": "The site {site} of the backup is gone",
