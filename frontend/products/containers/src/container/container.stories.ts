@@ -199,10 +199,6 @@ export const EditSecretFile: Story = editing(
   en.containers.container.file.hint.kept,
 );
 
-const TERMINAL_WORDS = mergeMessages(kernel, {
-  containers: { terminal: { off: { stopped: 'The container is stopped' } } },
-});
-
 const TICKET = {
   ticket: 'ab'.repeat(32),
   path: '/api/v1/pipe',
@@ -266,7 +262,7 @@ function terminal(page: ContainerPage, end: SessionEnd | null = null): Story {
         ],
       }),
       withKeel({
-        messages: mergeMessages(TERMINAL_WORDS, en),
+        messages: mergeMessages(kernel, en),
         calls: {
           [CONTAINER_GET]: okEnvelope(page),
           [CONTAINER_TERMINAL]: okEnvelope(TICKET),

@@ -51,6 +51,7 @@ export const KEYS = {
   stale: `${VIEW}.stale`,
   staleUnknown: `${VIEW}.staleUnknown`,
   unreloaded: `${VIEW}.unreloaded`,
+  removed: 'containers.failed.no_container',
   limits: `${VIEW}.limits.title`,
   memory: `${VIEW}.limits.memory`,
   cpu: `${VIEW}.limits.cpu`,
