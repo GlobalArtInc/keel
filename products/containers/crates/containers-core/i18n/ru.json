@@ -142,6 +142,7 @@
       "name": "Имя",
       "network": "Сеть",
       "new": {
+        "add_file": "Добавить файл",
         "add_secret": "Добавить секрет",
         "add_variable": "Добавить переменную",
         "add_volume": "Добавить том",
@@ -161,7 +162,12 @@
           "volume_maybe": "том {name}, если его ещё нет"
         },
         "label": {
+          "file_content": "Файл {number}: содержимое",
+          "file_name": "Файл {number}: имя",
+          "file_secret": "Файл {number}: секретный",
+          "file_target": "Файл {number}: путь в контейнере",
           "hide_secret": "Скрыть секрет {number}",
+          "remove_file": "Убрать файл {number}",
           "remove_secret": "Убрать секрет {number}",
           "remove_variable": "Убрать переменную {number}",
           "remove_volume": "Убрать том {number}",
@@ -287,6 +293,12 @@
           "server": "Только этому серверу",
           "title": "Адрес",
           "unread": "Не удалось прочитать домены: {reason}"
+        },
+        "files": {
+          "actions": "Действия с файлом",
+          "in_stack": "Эти файлы меняются в файле набора",
+          "none": "У контейнера нет файлов настроек",
+          "title": "Файлы"
         },
         "health": {
           "checks": "Проверяет",

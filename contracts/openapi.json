@@ -7639,6 +7639,17 @@
                       "help": "containers.container.hint.volumes"
                     }
                   },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersNewFile"
+                    },
+                    "maxItems": 64,
+                    "default": [],
+                    "x-ui": {
+                      "control": "list"
+                    }
+                  },
                   "memory": {
                     "type": [
                       "integer",
@@ -7674,6 +7685,544 @@
                 "required": [
                   "image",
                   "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAccepted",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        },
+                        "operation": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "operation",
+                        "name",
+                        "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.file.add": {
+      "post": {
+        "operationId": "containers.container.file.add",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersFileAdd",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "x-ui": {
+                      "help": "containers.container.file.hint.name"
+                    }
+                  },
+                  "target": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "secret": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox"
+                    }
+                  },
+                  "content": {
+                    "type": "string",
+                    "default": "",
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "code",
+                      "help": "containers.container.file.hint.content"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAccepted",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        },
+                        "operation": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "operation",
+                        "name",
+                        "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.file.edit": {
+      "post": {
+        "operationId": "containers.container.file.edit",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersFileEdit",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "target": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "content": {
+                    "type": "string",
+                    "default": "",
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "code",
+                      "helpFrom": "contentHelp"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAccepted",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        },
+                        "operation": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "operation",
+                        "name",
+                        "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.file.get": {
+      "post": {
+        "operationId": "containers.container.file.get",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersFilePick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersFile",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "target": {
+                          "type": "string"
+                        },
+                        "secret": {
+                          "type": "boolean"
+                        },
+                        "content": {
+                          "type": "string"
+                        },
+                        "contentHelp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "target",
+                        "secret",
+                        "content",
+                        "contentHelp"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.file.list": {
+      "post": {
+        "operationId": "containers.container.file.list",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_ContainersFileRow",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersFileRow"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "columns": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/PageColumns"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.file.remove": {
+      "post": {
+        "operationId": "containers.container.file.remove",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersFileChosen",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
                 ]
               }
             }
@@ -7854,6 +8403,9 @@
                         "canChangePorts": {
                           "type": "boolean"
                         },
+                        "canChangeFiles": {
+                          "type": "boolean"
+                        },
                         "image": {
                           "$ref": "#/components/schemas/ContainersContainerImage"
                         },
@@ -7947,6 +8499,7 @@
                         "canUpdate",
                         "canRevert",
                         "canChangePorts",
+                        "canChangeFiles",
                         "image",
                         "ports",
                         "volumes",
@@ -65414,6 +65967,45 @@
           "readOnly"
         ]
       },
+      "ContainersFileRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "canChange": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "container",
+          "name",
+          "target",
+          "secret",
+          "canChange"
+        ]
+      },
       "ContainersImageRow": {
         "type": "object",
         "properties": {
@@ -65501,6 +66093,37 @@
           "serverId",
           "driver",
           "canRemove"
+        ]
+      },
+      "ContainersNewFile": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "secret": {
+            "type": "boolean",
+            "default": false
+          },
+          "content": {
+            "type": "string",
+            "default": "",
+            "x-keel": {
+              "secret": true
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "target"
         ]
       },
       "ContainersNewMount": {

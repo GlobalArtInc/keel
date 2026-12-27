@@ -107,6 +107,17 @@
           "help": "containers.container.hint.volumes"
         }
       },
+      "files": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersNewFile"
+        },
+        "maxItems": 64,
+        "default": [],
+        "x-ui": {
+          "control": "list"
+        }
+      },
       "memory": {
         "type": [
           "integer",
@@ -219,6 +230,37 @@
           "target"
         ]
       },
+      "ContainersNewFile": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "secret": {
+            "type": "boolean",
+            "default": false
+          },
+          "content": {
+            "type": "string",
+            "default": "",
+            "x-keel": {
+              "secret": true
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "target"
+        ]
+      },
       "ContainersRestartWhen": {
         "type": "string",
         "enum": [
@@ -300,7 +342,8 @@
       {
         "id": "files",
         "fields": [
-          "volumes"
+          "volumes",
+          "files"
         ]
       },
       {

@@ -162,7 +162,7 @@ describe('mapControl', () => {
     });
   });
 
-  it('a field marked secret is phx-password over any control but a textarea', () => {
+  it('a field marked secret is phx-password over any control but a textarea and code', () => {
     expect(
       mappingOf({ type: 'string', 'x-keel': { secret: true }, 'x-ui': { control: 'input' } }),
     ).toEqual({ component: 'phx-password', generate: false, preset: null });
@@ -172,6 +172,12 @@ describe('mapControl', () => {
     expect(
       mappingOf({ type: 'string', 'x-keel': { secret: true }, 'x-ui': { control: 'textarea' } }),
     ).toEqual({ component: 'phx-textarea', preset: null });
+  });
+
+  it('a secret code stays the code editor, so a settings file keeps its lines', () => {
+    expect(
+      mappingOf({ type: 'string', 'x-keel': { secret: true }, 'x-ui': { control: 'code' } }),
+    ).toEqual({ component: 'phx-code-editor', preset: null });
   });
 
   it('a nullable number offers unlimited unless x-ui says a plain number, on a slider too', () => {

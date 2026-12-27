@@ -22,6 +22,10 @@ import {
 import type { PhxIconName } from '@globalart/phoenix-ui';
 import { filter, firstValueFrom } from 'rxjs';
 import {
+  EVENT_MASKS,
+  FILE_ACTIONS,
+  FILE_ADD,
+  FILE_LIST,
   KEYS,
   PORT_ADD,
   PORT_CHANGES,
@@ -32,6 +36,7 @@ import {
   PUBLICATION_MASKS,
   PUBLICATION_PAGE,
   callErrorOf,
+  type FileRow,
   type PortRow,
   type PublicationRow,
 } from './container';
@@ -152,12 +157,13 @@ export class Listing<Row> {
   constructor(
     private readonly func: string,
     private readonly scope: () => PublicationScope | null,
+    masks: readonly string[] = PUBLICATION_MASKS,
   ) {
     effect(() => {
       this.scope();
       untracked(() => this.refresh());
     });
-    invalidations(inject(KeelEvents).dataInvalidate$, () => PUBLICATION_MASKS)
+    invalidations(inject(KeelEvents).dataInvalidate$, () => masks)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.refresh());
     const router = inject(Router);
@@ -383,5 +389,27 @@ export class Ports extends Listing<PortRow> {
 
   add(action: Action): Promise<void> {
     return this.perform(action, PORT_ADD);
+  }
+}
+
+export class Files extends Listing<FileRow> {
+  constructor(scope: () => ContainerScope) {
+    super(FILE_LIST, scope, EVENT_MASKS);
+  }
+
+  act(action: Action, row: FileRow): Promise<void> {
+    return this.perform(action, row.id, { ...row });
+  }
+
+  offeredOn(row: FileRow): Offered[] {
+    return this.offeredBy({ ...row }, FILE_ACTIONS);
+  }
+
+  addition(): Offered | null {
+    return this.entryOf(FILE_ADD);
+  }
+
+  add(action: Action): Promise<void> {
+    return this.perform(action, FILE_ADD);
   }
 }
