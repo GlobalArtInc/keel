@@ -353,10 +353,14 @@ impl World {
             ("GET", ["networks"]) => {
                 let networks = self.networks.iter().map(|(name, id)| {
                     let labels = self.network_labels.get(id);
-                    json!({
+                    let mut network = json!({
                         "Id": id, "Name": name, "Driver": "bridge", "Internal": false,
                         "Labels": labels,
-                    })
+                    });
+                    let details = self.network_details.get(name).cloned();
+                    let fields = network.as_object_mut().unwrap();
+                    fields.extend(details.unwrap_or_default());
+                    network
                 });
                 (200, networks.collect())
             }

@@ -27,7 +27,7 @@ const RESTART_POLICY: &str = "/HostConfig/RestartPolicy/Name";
 const UNIT_LABEL: &str = "PODMAN_SYSTEMD_UNIT";
 const NO_RESTARTS: [&str; 2] = ["", "no"];
 const BRIDGE: &str = "bridge";
-const BRIDGE_OF_DOCKER: &str = "docker0";
+const BRIDGES_OF_DOCKER: [&str; 2] = ["docker0", "docker_gwbridge"];
 const BRIDGE_MODE: &str = "mode";
 const NOT_OF_THE_ENGINE: &str = "unmanaged";
 const SHORT_ID: usize = 12;
@@ -487,9 +487,7 @@ impl Server {
     pub fn addresses(&self) -> Result<Addresses, Refused> {
         let look = self.look()?;
         gate::allowed_on_engine(EngineOperation::NetworkList, &look.taint)?;
-        let interfaces = self.system.interfaces().map_err(|message| {
-            Refused::new("containers.failed.addresses").with("message", message)
-        })?;
+        let interfaces = self.interfaces()?;
         let bridges = bridges_of(&look);
         let site = self.policy.site_address();
         let found: BTreeSet<(bool, IpAddr)> = interfaces
@@ -591,10 +589,12 @@ fn bridges_of(look: &Look) -> BTreeSet<String> {
         network.driver == BRIDGE && mode.is_none_or(|mode| mode != NOT_OF_THE_ENGINE)
     });
     let named = bridges.filter_map(|network| match look.client.kind() {
-        EngineKind::Docker => Some(format!("br-{}", network.id.get(..SHORT_ID)?)),
-        EngineKind::Podman => network.interface.clone(),
+        EngineKind::Docker if network.interface.is_none() => {
+            Some(format!("br-{}", network.id.get(..SHORT_ID)?))
+        }
+        EngineKind::Docker | EngineKind::Podman => network.interface.clone(),
     });
-    named.chain([BRIDGE_OF_DOCKER.to_owned()]).collect()
+    named.chain(BRIDGES_OF_DOCKER.map(str::to_owned)).collect()
 }
 
 fn is_reached_from_outside(address: IpAddr) -> bool {

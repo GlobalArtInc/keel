@@ -254,6 +254,17 @@ fn the_addresses_of_the_server_are_told_without_those_no_port_is_opened_on() {
     assert_eq!(told(&docker, "docker", &found), expected);
     let behind_nat = [("lo", "127.0.0.1"), ("eth0", "192.168.0.7")];
     assert_eq!(told(&docker, "docker", &behind_nat), ["192.168.0.7"]);
+    let named = json!({ "Options": { "com.docker.network.bridge.name": "shop0" } });
+    let named = named.as_object().unwrap().clone();
+    let mut world = docker.fake.world();
+    world.network_details.insert("shop".to_owned(), named);
+    drop(world);
+    let found = [
+        ("shop0", "172.18.0.1"),
+        ("docker_gwbridge", "172.19.0.1"),
+        ("eth0", "192.168.0.7"),
+    ];
+    assert_eq!(told(&docker, "docker", &found), ["192.168.0.7"]);
 
     let podman = shop_on_podman();
     let mut world = podman.fake.world();
