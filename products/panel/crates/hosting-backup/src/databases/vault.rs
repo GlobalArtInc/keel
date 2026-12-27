@@ -195,7 +195,7 @@ mod tests {
             fs::write(directory.join(name), "x").expect("a file");
         }
         let listed = vault.files().await.expect("the files");
-        assert_eq!(listed.into_iter().collect::<Vec<_>>(), [ours.clone()]);
+        assert_eq!(listed.into_iter().collect::<Vec<_>>(), [ours.as_str()]);
         for _ in 0..2 {
             vault.remove(&ours).await.expect("a file that is gone");
         }
