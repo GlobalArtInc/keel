@@ -440,13 +440,13 @@ check_panel_packages() {
   esac
   begin "checking that the package sources offer dovecot 2.4 for panel"
   need apt-cache dpkg
-  DEBIAN_FRONTEND=noninteractive apt-get update -q || fail "apt-get update failed, so the version of dovecot on offer is unknown; nothing is installed. Repair the package sources and run the installer again"
+  DEBIAN_FRONTEND=noninteractive apt-get update -q || fail "apt-get update failed, so the version of dovecot on offer is unknown; nothing is installed. Either the package sources cannot be reached or another program holds apt; run the installer again later"
   local candidate
   candidate=$(LC_ALL=C apt-cache policy dovecot-core | sed -nE 's/^[[:space:]]*Candidate:[[:space:]]*//p') || fail "apt-cache policy dovecot-core failed; nothing is installed"
   if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then
-    fail "the package dovecot-core is not in the package sources of this host and KeelPanel needs it; nothing is installed"
+    fail "the package dovecot-core is not in the package sources of this host and KeelPanel needs it; nothing is installed. apt-get update may have failed to fetch the lists; see its output above"
   fi
-  if ! dpkg --compare-versions "$candidate" ge 1:2.4; then
+  if ! dpkg --compare-versions "${candidate#*:}" ge 2.4; then
     fail "$(os_name) offers dovecot-core $candidate, and KeelPanel needs dovecot 2.4, that is Debian 13 or newer; nothing is installed. KeelDNS alone installs on this system too: --product dns"
   fi
   say "dovecot-core $candidate"

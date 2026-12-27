@@ -553,6 +553,31 @@ refuses_dovecot_23() {
   grep -qF 'Debian GNU/Linux 12 (bookworm) offers dovecot-core 1:2.3.19.1+dfsg1-2, and KeelPanel needs dovecot 2.4' <<<"$out" && grep -qF 'nothing is installed. KeelDNS alone installs on this system too: --product dns' <<<"$out"
 }
 
+takes_dovecot() {
+  local calls
+  calls=$(mktemp)
+  dovecot_offered "$1" panel "$calls" >/dev/null && grep -qxF 'apt-get update -q' "$calls"
+  local code=$?
+  rm -f "$calls"
+  return "$code"
+}
+
+refuses_no_candidate() {
+  local out
+  if out=$(dovecot_offered '(none)' panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'the package dovecot-core is not in the package sources of this host' <<<"$out"
+}
+
+refuses_newer_epoch_of_23() {
+  local out
+  if out=$(dovecot_offered 2:2.3.21 panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'offers dovecot-core 2:2.3.21, and KeelPanel needs dovecot 2.4' <<<"$out"
+}
+
 dovecot_unasked() {
   local calls out
   calls=$(mktemp)
@@ -564,7 +589,10 @@ dovecot_unasked() {
 
 if command -v dpkg >/dev/null 2>&1; then
   check "install.sh --product panel refuses a system that offers dovecot 2.3" refuses_dovecot_23
-  check "install.sh --product panel takes a system that offers dovecot 2.4" dovecot_offered 1:2.4.1+dfsg1-6 panel /dev/null
+  check "install.sh --product panel updates the package lists and takes a system that offers dovecot 2.4" takes_dovecot 1:2.4.1+dfsg1-6
+  check "install.sh --product panel refuses sources without a candidate of dovecot-core" refuses_no_candidate
+  check "install.sh --product panel refuses dovecot 2.3 under another epoch" refuses_newer_epoch_of_23
+  check "install.sh --product panel takes dovecot 2.4 under another epoch" takes_dovecot 2:2.4.0
   check "install.sh without panel asks nothing about dovecot" dovecot_unasked
 else
   echo "no dpkg on this host; the dovecot check of install.sh is not exercised here"

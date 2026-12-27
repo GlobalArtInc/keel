@@ -327,7 +327,7 @@ container (see above), then performs, in order:
 
 1. With `panel` among the products, `apt-get update` and a check that the candidate of
    `dovecot-core` is 2.4 or newer. A host whose sources offer an older one, as Debian 12 and
-   Ubuntu 24.04 do, or none at all is refused before anything is installed or changed; `dns` alone
+   Ubuntu 24.04 do, or none at all is refused before anything is installed; `dns` alone
    installs there.
 2. Verification of the Ed25519 signature of the release manifest.
 3. Postgres from the distribution's packages if no server is present; otherwise nothing is
