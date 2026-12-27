@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use keel_sdk::runtime::property_names;
 use keel_sdk::{FunctionDef, KeelError};
-use keel_types::{Descriptor, ErrorCode, FieldError, Kind, Level, Mode};
+use keel_types::{Descriptor, ErrorCode, FieldError, Kind, Mode};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -99,13 +99,12 @@ pub fn detect(
 pub fn check_mask(
     group: &Group,
     multi: &[String],
-    plan: &Plan,
-    level: Level,
+    visible: impl Fn(&str) -> bool,
 ) -> Result<(), KeelError> {
     let mut errors = Vec::new();
     let mut path = String::new();
     for (index, name) in group.mask.iter().enumerate() {
-        if multi.contains(name) && plan.visible(name, level) {
+        if multi.contains(name) && visible(name) {
             continue;
         }
         path.clear();
@@ -277,7 +276,7 @@ mod tests {
                 .clone(),
             mask: vec!["pages".into(), "title".into(), "note".into()],
         };
-        let error = check_mask(&group, &multi, &plan, Level::User).unwrap_err();
+        let error = check_mask(&group, &multi, |name| plan.visible(name, Level::User)).unwrap_err();
         let wire = error.to_call_error();
         assert_eq!(wire.code, ErrorCode::Validation);
         let summary: Vec<(String, String, Value)> = wire
@@ -316,13 +315,13 @@ mod tests {
             fields: json!({ "note": "n" }).as_object().unwrap().clone(),
             mask: vec!["note".into(), "pages".into()],
         };
-        check_mask(&admin, &multi, &plan, Level::Admin).unwrap();
+        check_mask(&admin, &multi, |name| plan.visible(name, Level::Admin)).unwrap();
         let empty = Group {
             ids: vec![id()],
             fields: Map::new(),
             mask: Vec::new(),
         };
-        check_mask(&empty, &multi, &plan, Level::User).unwrap();
+        check_mask(&empty, &multi, |name| plan.visible(name, Level::User)).unwrap();
     }
 
     #[test]

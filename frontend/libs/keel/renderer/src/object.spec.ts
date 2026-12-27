@@ -311,6 +311,33 @@ describe('keel-object', () => {
     expect(props(element)).toHaveLength(9);
     expect(client.calls[0].params).toEqual({ id: ID });
   });
+
+  it('an empty value with a badge is a plain muted dash without the plate', async () => {
+    const descriptor: Descriptor = {
+      ...GET,
+      result: {
+        type: 'object',
+        properties: {
+          available: { type: ['string', 'null'], 'x-ui': { badge: 'tone' } },
+          lastFailure: { type: ['string', 'null'], 'x-ui': { badge: 'tone' } },
+          tone: { type: 'string' },
+        },
+      },
+    };
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'keel.account.get': answer({ available: '0.6.1', lastFailure: null, tone: 'info' }),
+      },
+    });
+    const fixture = await render(client, { id: ID }, descriptor);
+    const element: HTMLElement = fixture.nativeElement;
+    const [available, failure] = [...element.querySelectorAll('phx-prop')];
+    expect(available?.querySelector('.badge')?.textContent).toBe('0.6.1');
+    expect(failure?.querySelector('.badge')).toBeNull();
+    expect(failure?.querySelector('.blank')?.textContent).toBe(EMPTY_VALUE);
+  });
 });
 
 describe('objectRows', () => {

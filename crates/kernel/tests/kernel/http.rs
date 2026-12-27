@@ -45,6 +45,22 @@ const KERNEL_RU: &str = include_str!("../../i18n/ru.json");
 struct Nothing {}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
+struct Sums {
+    bands: SumBands,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct SumBands {
+    rows: Vec<SumRow>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct SumRow {
+    name: String,
+    secret: u64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
 struct Pong {
     login: String,
     level: Level,
@@ -225,14 +241,14 @@ fn init(r: &mut Registrar) -> Result<()> {
             .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
     )
     .function(
-        function::<Nothing, Nothing>("probe.report.sums")
+        function::<Nothing, Sums>("probe.report.sums")
             .kind(Kind::Report)
             .level(Level::User)
             .unowned()
             .ui(Report::new("probe.report.sums.title")
                 .band(
                     Band::new("rows")
-                        .column(Column::new("name", ColumnType::Text))
+                        .column(Column::new("name", ColumnType::Text).edit("probe.admin"))
                         .column(
                             Column::new("secret", ColumnType::Number)
                                 .level(Level::Admin)
@@ -241,7 +257,11 @@ fn init(r: &mut Registrar) -> Result<()> {
                 )
                 .chart(Chart::new("mine", ChartType::Line, "probe.ping"))
                 .chart(Chart::new("all", ChartType::Bar, "probe.series")))
-            .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            .handler(|_: Call<Nothing>| async {
+                Ok(Sums {
+                    bands: SumBands { rows: Vec::new() },
+                })
+            }),
     )
     .function(
         function::<Nothing, Seen>("probe.client")
@@ -1038,6 +1058,8 @@ async fn a_report_projects_its_band_columns_and_charts_by_level() {
         seen(&as_user.body),
         (vec!["name".to_owned()], vec!["mine".to_owned()])
     );
+    let name = &as_user.body["ui"]["bands"][0]["columns"][0];
+    assert!(name.get("edit").is_none(), "{name}");
     let as_admin = bench
         .get("/api/v1/functions/probe.report.sums", Some(&admin()))
         .await;
@@ -1047,6 +1069,10 @@ async fn a_report_projects_its_band_columns_and_charts_by_level() {
             vec!["name".to_owned(), "secret".to_owned()],
             vec!["mine".to_owned(), "all".to_owned()]
         )
+    );
+    assert_eq!(
+        as_admin.body["ui"]["bands"][0]["columns"][0]["edit"],
+        json!({ "function": "probe.admin" })
     );
     bench.finish().await;
 }

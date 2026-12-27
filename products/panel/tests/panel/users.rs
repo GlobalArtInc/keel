@@ -259,3 +259,51 @@ async fn the_users_limit_is_enforced() {
     assert_eq!(created, 2);
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn deleting_a_login_leaves_its_hosting_user_without_a_sign_in() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let account = harness.fixtures().accounts.a1;
+    let login = harness
+        .call(
+            Who::Reseller,
+            "keel.principal.create",
+            json!({ "login": "shop", "level": "user", "account": account }),
+        )
+        .await;
+    let login = data(&login)["id"].clone();
+    let created = harness
+        .call(
+            Who::Reseller,
+            "hosting.user.create",
+            json!({ "name": "shop", "principal": login, "account": account }),
+        )
+        .await;
+    let user = data(&created)["id"].as_str().expect("an id").to_owned();
+    state_becomes(&harness, &user, "active").await;
+
+    let deleted = harness
+        .call(Who::A1, "keel.principal.delete", json!({ "ids": [login] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+
+    let listed = harness.call(Who::A1, "hosting.user.list", json!({})).await;
+    let row = &data(&listed)["data"][0];
+    assert_eq!(
+        (&row["id"], &row["state"], &row["signIn"]),
+        (&json!(user), &json!("active"), &json!("none"))
+    );
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT conrelid::regclass::text || ' ' || confdeltype::text FROM pg_constraint \
+             WHERE contype = 'f' AND confrelid = 'keel_principal'::regclass \
+             AND conrelid::regclass::text !~ '^(auth|settings|plugin)_'"
+        )
+        .await,
+        ["hosting_user n"],
+        "a product table that names a login empties the column by itself or contributes a lifecycle"
+    );
+    harness.finish().await;
+}

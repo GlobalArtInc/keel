@@ -115,7 +115,7 @@ async fn stored(db: &Db, principal: Id) -> Result<Option<String>> {
         .map(|row| row.hash))
 }
 
-async fn shared(db: &Db, principal: Id) -> Result<Option<String>> {
+pub async fn shared(db: &Db, principal: Id) -> Result<Option<String>> {
     Ok(password::Entity::find_by_id(principal.to_string())
         .lock_shared()
         .one(db)

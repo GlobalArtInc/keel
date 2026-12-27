@@ -46,8 +46,7 @@ fn atlas_init(r: &mut Registrar) -> Result<()> {
                     .label("atlas.map.title")
                     .icon("map")
                     .order(20),
-            )
-            .needs(["atlas.maps"]),
+            ),
     )
     .view("atlas.health", ViewSpec::new(Level::Admin))
     .view(
@@ -86,10 +85,6 @@ static ATLAS_BUNDLE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[Edition {
-        id: "standard",
-        features: &["atlas.maps"],
-    }],
     i18n: &[("en", BUNDLE_EN)],
     assets: &[],
 };
@@ -117,7 +112,6 @@ async fn a_registered_view_is_listed_in_boot_for_the_levels_its_access_admits_an
     let registry: &Registry = harness.registry();
     let map = registry.view("atlas.map").expect("the view is frozen");
     assert_eq!(map.module(), "atlas");
-    assert_eq!(map.needs(), ["atlas.maps"]);
     assert!(registry.function("atlas.map").is_none());
 
     let http = harness.http().await;

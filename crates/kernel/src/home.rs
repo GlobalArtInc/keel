@@ -437,7 +437,7 @@ impl Reader<'_> {
     }
 }
 
-fn reason(panic: &(dyn Any + Send)) -> &str {
+pub(crate) fn reason(panic: &(dyn Any + Send)) -> &str {
     panic
         .downcast_ref::<&str>()
         .copied()

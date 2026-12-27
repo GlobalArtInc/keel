@@ -1,16 +1,16 @@
 {
   "keel": {
-    "version": "0.7.0-rc.10",
+    "version": "0.8.0-rc.1",
     "api": 1
   },
   "products": [
     {
       "id": "demo",
       "name": "product.demo.brand",
-      "edition": null,
       "brand": {
         "name": "product.demo.brand",
         "logo": "/brand/demo/logo.svg",
+        "mark": "/brand/demo/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }
@@ -18,10 +18,10 @@
     {
       "id": "dns",
       "name": "product.dns.brand",
-      "edition": null,
       "brand": {
         "name": "product.dns.brand",
         "logo": "/brand/dns/logo.svg",
+        "mark": "/brand/dns/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }
@@ -29,10 +29,10 @@
     {
       "id": "panel",
       "name": "product.panel.brand",
-      "edition": null,
       "brand": {
         "name": "product.panel.brand",
         "logo": "/brand/panel/logo.svg",
+        "mark": "/brand/panel/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }
@@ -40,6 +40,7 @@
   ],
   "brand": {
     "name": "keel.brand",
+    "mark": "/brand/mark.svg",
     "hue": 264,
     "chroma": 0.18
   },
@@ -53,18 +54,6 @@
     "tz": null,
     "totp": false
   },
-  "features": [
-    "dns.zones",
-    "dns.secondary",
-    "dns.dnssec",
-    "panel.users",
-    "panel.web",
-    "panel.databases",
-    "panel.mail",
-    "panel.ftp",
-    "panel.backup"
-  ],
-  "license": null,
   "menu": [
     {
       "id": "demo",
@@ -367,6 +356,14 @@
               "order": 40
             },
             {
+              "path": "access/users/methods",
+              "label": "auth.method.list.title",
+              "func": "auth.method.list",
+              "kind": "list",
+              "icon": "log-in",
+              "order": 45
+            },
+            {
               "path": "access/users/ip-rules",
               "label": "auth.ip_rule.list.title",
               "func": "auth.ip_rule.list",
@@ -537,11 +534,19 @@
         {
           "path": "system/install",
           "label": "keel.menu.install",
-          "func": "keel.product.list",
+          "func": "keel.component.list",
           "kind": "list",
           "icon": "package",
           "order": 30,
           "children": [
+            {
+              "path": "system/install/components",
+              "label": "keel.component.list.title",
+              "func": "keel.component.list",
+              "kind": "list",
+              "icon": "component",
+              "order": 5
+            },
             {
               "path": "system/install/products",
               "label": "keel.product.list.title",
@@ -683,7 +688,11 @@
         "filters": [
           {
             "key": "function",
-            "value": "auth.login"
+            "value": [
+              "auth.login",
+              "auth.provider.finish",
+              "auth.passkey.verify"
+            ]
           }
         ]
       },

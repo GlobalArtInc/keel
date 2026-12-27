@@ -1247,6 +1247,124 @@ async fn deleting_a_link_clears_its_problems_and_the_check_clears_those_of_links
 }
 
 #[tokio::test]
+async fn a_code_pairs_only_while_its_issuer_could_issue_it_himself() {
+    let b = installation().await;
+    let b_http = b.http().await;
+    let leaving = Principal {
+        id: Id::generate(),
+        login: "leaving".to_owned(),
+        ..b.principal(Who::Admin).clone()
+    };
+    b.db()
+        .execute_unprepared(&format!(
+            "INSERT INTO keel_principal (id, account_id, login, level, created_at, updated_at) \
+             VALUES ('{}', '{}', 'leaving', 'admin', now(), now())",
+            leaving.id, leaving.account_id
+        ))
+        .await
+        .unwrap();
+    let code_of = async |issuer: &Principal, level: &str| {
+        let grants = json!({ "scopes": [], "level": level, "ttl": 86_400 });
+        let issued = b.call_as_principal(issuer, PAIR_CODE, grants).await;
+        assert_eq!(issued.status(), 200, "{issued:?}");
+        data(&issued)["code"].as_str().unwrap().to_owned()
+    };
+    let pair = async |instance: &str, code: &str| {
+        let body = json!({
+            "code": code,
+            "instance": {
+                "instanceId": instance, "keel": "0.3.0", "protocol": PROTOCOL,
+                "products": [], "publicKey": "ed25519:MCowBQYDK2VwAyEApinned"
+            },
+            "inboundToken": format!("kpt_{}", "d".repeat(64)),
+            "inboundScopes": { "functions": [], "level": "service" }
+        });
+        b_http
+            .post(Who::Guest, &format!("/api/v1/call/{PAIR}"), &body)
+            .await
+    };
+    let kept = code_of(b.principal(Who::Admin), "admin").await;
+    let withdrawn = code_of(&leaving, "admin").await;
+    let deleted = b
+        .call(
+            Who::Admin,
+            "keel.principal.delete",
+            json!({ "ids": [leaving.id] }),
+        )
+        .await;
+    assert_eq!(deleted.status(), 200, "{deleted:?}");
+    let codes = "SELECT created_by FROM peer_pair_code";
+    assert_eq!(
+        b.database().rows(codes).await,
+        [b.principal(Who::Admin).id.to_string()]
+    );
+    b.db()
+        .execute_unprepared(&format!(
+            "UPDATE peer_pair_code SET created_by = '{}'",
+            leaving.id
+        ))
+        .await
+        .unwrap();
+    let demoted = Principal {
+        id: Id::generate(),
+        login: "demoted".to_owned(),
+        ..leaving.clone()
+    };
+    b.db()
+        .execute_unprepared(&format!(
+            "INSERT INTO keel_principal (id, account_id, login, level, created_at, updated_at) \
+             VALUES ('{}', '{}', 'demoted', 'admin', now(), now())",
+            demoted.id, demoted.account_id
+        ))
+        .await
+        .unwrap();
+    let above = code_of(&demoted, "admin").await;
+    let below = code_of(&demoted, "service").await;
+    let update = json!({
+        "id": demoted.id, "level": "reseller", "account": b.fixtures().accounts.reseller
+    });
+    let lowered = b.call(Who::Admin, "keel.principal.update", update).await;
+    assert_eq!(lowered.status(), 200, "{lowered:?}");
+    let refusal_of = async |code: &str| {
+        let answer = pair(OLDER, code).await;
+        assert_eq!(answer.status, 422, "{}", answer.body);
+        let mut error = answer.json()["error"].clone();
+        error["requestId"].take();
+        error
+    };
+    let unknown = refusal_of("PAIR-0000-0000").await;
+    assert_eq!(unknown["fields"][0]["path"], json!("code"));
+    assert_eq!(unknown["fields"][0]["key"], json!(ERROR_CODE));
+    for code in [&withdrawn, &kept, &above, &below] {
+        assert_eq!(refusal_of(code).await, unknown);
+    }
+
+    let owned = code_of(b.principal(Who::Owner), "admin").await;
+    let paired = pair(OLDER, &owned).await;
+    assert_eq!(paired.status, 200, "{}", paired.body);
+    let of_the_link = code_of(b.principal(Who::Admin), "admin").await;
+    let outliving = code_of(b.principal(Who::Admin), "service").await;
+    b.db()
+        .execute_unprepared(
+            "UPDATE peer_pair_code SET created_by = (SELECT principal_id FROM peer_product)",
+        )
+        .await
+        .unwrap();
+    let link = b
+        .database()
+        .rows("SELECT id FROM peer_product")
+        .await
+        .remove(0);
+    let onward = pair(NEWER, &of_the_link).await;
+    assert_eq!(onward.status, 200, "{}", onward.body);
+    let unlinked = b.call(Who::Admin, DELETE, json!({ "id": link })).await;
+    assert_eq!(unlinked.status(), 200, "{unlinked:?}");
+    assert_eq!(refusal_of(&outliving).await, unknown);
+    b_http.stop().await.unwrap();
+    b.finish().await;
+}
+
+#[tokio::test]
 async fn a_pairing_racing_another_of_the_same_instance_answers_its_refusal() {
     let b = installation().await;
     let b_http = b.http().await;

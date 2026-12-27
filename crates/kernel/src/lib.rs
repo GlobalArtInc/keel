@@ -1,11 +1,11 @@
 pub mod backup;
 pub mod clock;
+pub mod components;
 pub mod config;
 pub mod ctl;
 pub mod dispatcher;
 pub mod doctor;
 pub mod export;
-pub mod features;
 pub mod http;
 pub mod instance;
 pub mod keel;

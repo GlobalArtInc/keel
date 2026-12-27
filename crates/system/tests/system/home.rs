@@ -113,7 +113,10 @@ async fn the_platform_cards_and_tiles_reach_an_administrator_and_the_account_car
         .expect("the sign-ins");
     assert_eq!(
         signins["query"]["filters"],
-        json!([{ "key": "function", "value": "auth.login" }])
+        json!([{
+            "key": "function",
+            "value": ["auth.login", "auth.provider.finish", "auth.passkey.verify"],
+        }])
     );
     let reseller = boot_of(&http, Who::Reseller).await;
     assert_eq!(

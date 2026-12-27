@@ -1,16 +1,16 @@
 {
   "keel": {
-    "version": "0.7.0-rc.10",
+    "version": "0.8.0-rc.1",
     "api": 1
   },
   "products": [
     {
       "id": "demo",
       "name": "product.demo.brand",
-      "edition": null,
       "brand": {
         "name": "product.demo.brand",
         "logo": "/brand/demo/logo.svg",
+        "mark": "/brand/demo/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }
@@ -18,10 +18,10 @@
     {
       "id": "dns",
       "name": "product.dns.brand",
-      "edition": null,
       "brand": {
         "name": "product.dns.brand",
         "logo": "/brand/dns/logo.svg",
+        "mark": "/brand/dns/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }
@@ -29,10 +29,10 @@
     {
       "id": "panel",
       "name": "product.panel.brand",
-      "edition": null,
       "brand": {
         "name": "product.panel.brand",
         "logo": "/brand/panel/logo.svg",
+        "mark": "/brand/panel/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }
@@ -40,22 +40,11 @@
   ],
   "brand": {
     "name": "keel.brand",
+    "mark": "/brand/mark.svg",
     "hue": 264,
     "chroma": 0.18
   },
   "principal": null,
-  "features": [
-    "dns.zones",
-    "dns.secondary",
-    "dns.dnssec",
-    "panel.users",
-    "panel.web",
-    "panel.databases",
-    "panel.mail",
-    "panel.ftp",
-    "panel.backup"
-  ],
-  "license": null,
   "menu": [],
   "dashboard": [],
   "views": [],

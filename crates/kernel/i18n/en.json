@@ -106,6 +106,50 @@
       "title": "Title",
       "updatedAt": "Updated"
     },
+    "component": {
+      "action": {
+        "off": "Turn off",
+        "on": "Turn on"
+      },
+      "column": {
+        "facts": "On this server",
+        "name": "Component",
+        "needs": "Needs",
+        "sections": "Sections",
+        "state": "State"
+      },
+      "empty": "No module of this installation declares a component",
+      "error": {
+        "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
+        "stored": "The state of the components cannot be written: {reason}",
+        "unknown": "No component {id} in this installation"
+      },
+      "facts": {
+        "missing": "{name} is not installed",
+        "unknown": "Unknown"
+      },
+      "list": {
+        "title": "Components"
+      },
+      "note": {
+        "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu."
+      },
+      "preview": {
+        "again": "Turn it on again here at any time.",
+        "again_many": "Turn them on again here at any time.",
+        "and": "{first} and {last}",
+        "goes": "{sections}, they need {needs}",
+        "safe": "Nothing is stopped or deleted.",
+        "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
+        "title": "Turn off {name}",
+        "title_many": "Turn off {count} components"
+      },
+      "state": {
+        "off": "Off",
+        "offWith": "Off with {name}",
+        "on": "On"
+      }
+    },
     "confirm": {
       "count": "Type {count} to confirm",
       "many": "Continue with {action} for {count} items?",
@@ -150,6 +194,7 @@
       "call_still_shared": "The call is still referenced when it should commit",
       "caller_unavailable": "The function {function} cannot be called yet: the dispatcher is not ready",
       "challenge": "The challenge must be {min} to {max} letters, digits, - or _",
+      "component_off": "{name} is turned off on this server. Ask the administrator.",
       "config_missing": "The configuration section {section} is not contributed",
       "conflict": "The change conflicts with the current state",
       "cross_site": "The request comes from another site",
@@ -330,6 +375,7 @@
       "account": "Account",
       "action": {
         "create": "New user",
+        "delete": "Delete",
         "edit": "Edit"
       },
       "column": {
@@ -342,19 +388,26 @@
         "role": "Role",
         "state": "State"
       },
+      "confirm": {
+        "delete": "The login is deleted with its password, sessions, API tokens, webhooks and notifications. Its account and everything in the account stay. This cannot be undone."
+      },
       "create": {
         "title": "New user"
       },
       "empty": "No users yet",
       "error": {
         "account_unknown": "The stored account {account} of user {id} is not a ULID",
+        "changed": "{login} changed while you were editing it; open it again",
+        "delete_own": "{login} is the login you are signed in as; another administrator has to delete it",
         "external_taken": "The external id {externalId} of {origin} belongs to a user outside your reach",
         "id_unknown": "The stored id {id} of a user is not a ULID",
+        "last_admin": "{login} is the last active administrator; create another one first",
         "level_above_caller": "The level {level} is above your own",
         "level_account": "A user of level {level} cannot belong to an account of kind {kind}",
         "level_guest": "A user cannot have the guest level",
         "level_unknown": "The stored level {level} of user {id} is not on the ladder",
-        "login_exists": "A user with this login exists"
+        "login_exists": "A user with this login exists",
+        "rows_remain": "Something still refers to {login} ({detail}); it may have been created during the deletion, try again"
       },
       "lang": "Language",
       "level": "Level",
@@ -389,7 +442,7 @@
         "version": "Version"
       },
       "confirm": {
-        "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again.",
+        "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
         "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
       },
       "empty": "No products are compiled into this installation",
@@ -439,6 +492,9 @@
       "uniqueItems": "The items must be unique"
     },
     "screen": {
+      "component_off": "{name} is turned off",
+      "component_off_open": "Open Components",
+      "component_off_text": "Its sections are hidden. What is already on this server keeps working.",
       "forbidden": "No access",
       "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
       "unsupported": "Screens of kind {kind} are not rendered yet"
@@ -452,7 +508,6 @@
     "shell": {
       "about": {
         "api": "API version",
-        "edition": "Edition {edition}",
         "no_products": "No product is enabled",
         "products": "Products",
         "title": "About this installation",
@@ -469,6 +524,13 @@
         "exit": "Return to your own session"
       },
       "boot_failed": "The installation did not answer; reload the page",
+      "callback": {
+        "back": "Back to sign in",
+        "cancelled": "The sign-in was cancelled",
+        "lost": "This sign-in was started in another browser; start again",
+        "pending": "Finishing the sign-in",
+        "title": "Sign in"
+      },
       "home": {
         "cards": "Cards",
         "chart_empty": "No data for this period",
@@ -513,17 +575,37 @@
       "login": {
         "code": "Code",
         "code_hint": "Enter the code from your authenticator app, or a recovery code",
+        "continue": "Continue with {name}",
         "failed": "Sign-in failed",
         "forgot": "Forgot the password?",
         "key": "Signing in with the login key",
         "key_failed": "The login key was not accepted",
         "login": "Login",
+        "or": "or",
+        "passkey": "Use a passkey",
         "password": "Password",
         "submit": "Sign in",
         "title": "Sign in",
         "verify": "Verify"
       },
       "logout": "Log out",
+      "method": {
+        "add": "Add",
+        "check": {
+          "accepted": "The provider accepts the client and its secret",
+          "action": "Check the connection",
+          "refused": "The provider refuses the client or its secret",
+          "unknown": "The provider answered: {answer}",
+          "unknown_silent": "The provider did not say whether it accepts the client"
+        },
+        "groups": {
+          "declared": "The provider names the groups",
+          "undeclared": "The provider does not say that it names the groups"
+        },
+        "redirect": "Redirect address",
+        "redirect_help": "Enter this address in the settings of the provider",
+        "services": "Service"
+      },
       "multi": {
         "cancel": "Cancel",
         "change": "Change",
@@ -552,7 +634,7 @@
         "tasks": "Tasks"
       },
       "reset": {
-        "done": "The password is changed and every session of the login is closed. Sign in with the new password.",
+        "done": "The password is changed, linked services and passkeys are removed and every session of the login is closed. Sign in with the new password.",
         "failed": "The request failed; try again",
         "intro": "Enter your login. If it has a confirmed email address, a link to choose a new password is mailed to it.",
         "login": "Login",
@@ -570,24 +652,45 @@
         "title": "Keel is restarting"
       },
       "security": {
+        "add": "Add",
+        "add_another": "Add another",
         "address": "Email address",
         "address_none": "No address is set, so the password cannot be reset by mail",
         "address_pending": "{value} waits for confirmation: open the link in the mail sent to it",
         "address_sent": "A confirmation mail is on its way to {value}",
         "address_verified": "{value} is confirmed and receives password reset links",
+        "change": "Change",
+        "changed": "Changed {date}",
         "confirm": "Confirm",
         "disable": "Disable",
         "enroll": "Set up",
-        "enrolled": "A second factor is enrolled",
+        "enrolled": "Set up. Asked after a password and after every linked service",
+        "enrolled_except": "Set up. Asked after a password and after every linked service except {names}",
+        "link": "Link",
+        "link_done": "{name} is linked",
+        "link_done_as": "{name} ({label}) is linked",
+        "linked": "Linked {date}",
+        "linked_label": "{label}, linked {date}",
+        "managed": "Set by an administrator",
         "not_enrolled": "No second factor is enrolled",
+        "not_linked": "Not linked",
+        "passkey_added": "{name}, added {date}",
+        "passkey_elsewhere": "added for another address",
+        "passkey_name": "Name of the passkey",
+        "passkeys": "Passkeys",
         "password": "Password",
         "password_hint": "Change the password of your account",
         "recovery": "Recovery codes",
         "recovery_hint": "Store these codes now: they are shown only once",
+        "remove": "Remove",
+        "revoke_note": "Sessions opened this way are closed and API tokens created from them stop working.",
         "secret": "Secret",
         "secret_hint": "Scan the code or enter the secret in your authenticator app, then confirm with a code",
         "title": "Security",
-        "totp": "Second factor"
+        "totp": "Second factor",
+        "totp_app": "Authenticator app",
+        "unlink": "Unlink",
+        "ways": "Ways to sign in"
       },
       "settings": {
         "default": "Default",

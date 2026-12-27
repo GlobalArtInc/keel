@@ -1,0 +1,82 @@
+{
+  "keel": 1,
+  "name": "auth.identity.confirm",
+  "module": "auth",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "auth.password.manage"
+  },
+  "params": {
+    "title": "ProviderFinish",
+    "type": "object",
+    "properties": {
+      "method": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 26
+      },
+      "state": {
+        "$ref": "#/$defs/Secret",
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "binder": {
+        "$ref": "#/$defs/Secret",
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "code": {
+        "$ref": "#/$defs/Secret",
+        "maxLength": 4096,
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "iss": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "method",
+      "state",
+      "binder",
+      "code"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "IdentityLinked",
+    "type": "object",
+    "properties": {
+      "method": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "label": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "method",
+      "name"
+    ]
+  }
+}

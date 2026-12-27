@@ -122,6 +122,9 @@ impl Keys {
                 &format!("{}.{value}", column.key),
             );
         }
+        if let Some(word) = &column.empty_text {
+            self.explicit(&format!("column {} empty_text", column.key), word);
+        }
     }
 
     fn push(&mut self, member: &str, tail: &str) {
@@ -331,6 +334,27 @@ mod tests {
         assert_eq!(keys[2].member, "field flavour value sweet");
         assert_eq!(keys[11].member, "field note x-ui.placeholder");
         assert_eq!(keys[13].member, "page main");
+    }
+
+    #[test]
+    fn a_column_derives_the_key_of_its_word_for_an_empty_value_without_a_shared_fallback() {
+        let descriptor = function::<ListQuery, Page<Item>>("base.item.list")
+            .kind(Kind::List)
+            .unowned()
+            .ui(List::new("base.item.list.title")
+                .column(Column::new("title", ColumnType::Text).empty_text("base.item.never")))
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+            .descriptor()
+            .unwrap();
+        let keys = of(&descriptor, &BTreeMap::new());
+        assert_eq!(
+            pairs(&keys),
+            [
+                ("base.item.column.title", Some("keel.column.title")),
+                ("base.item.never", None),
+            ]
+        );
+        assert_eq!(keys[1].member, "column title empty_text");
     }
 
     #[test]

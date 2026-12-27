@@ -122,7 +122,6 @@ struct Definition {
     sequence: Sequence,
     resumable: bool,
     internal: bool,
-    exempt_from_read_only: bool,
     post_only: bool,
     pipe: bool,
     idempotency: Idempotency,
@@ -142,7 +141,6 @@ pub fn function<P, R>(name: &str) -> FunctionBuilder<P, R> {
             access: Access {
                 level: Level::Owner,
                 permission: None,
-                feature: None,
             },
             key: None,
             ownership: Ownership::Undeclared,
@@ -152,7 +150,6 @@ pub fn function<P, R>(name: &str) -> FunctionBuilder<P, R> {
             sequence: Sequence::default(),
             resumable: false,
             internal: false,
-            exempt_from_read_only: false,
             post_only: false,
             pipe: false,
             idempotency: Idempotency::Optional,
@@ -194,11 +191,6 @@ where
     pub fn level(mut self, level: Level) -> Self {
         self.def.access.level = level;
         self.def.access.permission = None;
-        self
-    }
-
-    pub fn feature(mut self, feature: &str) -> Self {
-        self.def.access.feature = Some(feature.to_owned());
         self
     }
 
@@ -271,11 +263,6 @@ where
         self
     }
 
-    pub fn exempt_from_read_only(mut self) -> Self {
-        self.def.exempt_from_read_only = true;
-        self
-    }
-
     pub fn idempotent(mut self, idempotency: Idempotency) -> Self {
         self.def.idempotency = idempotency;
         self
@@ -333,7 +320,6 @@ where
             sequence: def.sequence,
             resumable: def.resumable,
             internal: def.internal,
-            exempt_from_read_only: def.exempt_from_read_only,
             post_only: def.post_only,
             pipe: def.pipe,
             idempotency: def.idempotency,
@@ -495,7 +481,6 @@ pub struct FunctionDef {
     sequence: Sequence,
     resumable: bool,
     internal: bool,
-    exempt_from_read_only: bool,
     post_only: bool,
     pipe: bool,
     idempotency: Idempotency,
@@ -522,7 +507,6 @@ impl FunctionDef {
             sequence: Sequence::default(),
             resumable: false,
             internal: false,
-            exempt_from_read_only: false,
             post_only,
             pipe: false,
             idempotency: descriptor.idempotency,
@@ -613,10 +597,6 @@ impl FunctionDef {
 
     pub fn is_internal(&self) -> bool {
         self.internal
-    }
-
-    pub fn is_exempt_from_read_only(&self) -> bool {
-        self.exempt_from_read_only
     }
 
     pub fn is_post_only(&self) -> bool {
@@ -743,7 +723,6 @@ impl fmt::Debug for FunctionDef {
             .field("class", &self.class)
             .field("resumable", &self.resumable)
             .field("internal", &self.internal)
-            .field("exempt_from_read_only", &self.exempt_from_read_only)
             .field("post_only", &self.post_only)
             .field("pipe", &self.pipe)
             .field("idempotency", &self.idempotency)
@@ -815,7 +794,6 @@ mod tests {
         let def = function::<Ping, Pong>("m.e.edit")
             .kind(Kind::Form)
             .access(Level::User, "m.e.manage")
-            .feature("m.things")
             .key("id")
             .unowned()
             .timeout(Duration::from_secs(5))
@@ -844,7 +822,7 @@ mod tests {
         assert_eq!(descriptor["mode"], json!("write"));
         assert_eq!(
             descriptor["access"],
-            json!({ "level": "user", "permission": "m.e.manage", "feature": "m.things" })
+            json!({ "level": "user", "permission": "m.e.manage" })
         );
         assert_eq!(descriptor["key"], json!("id"));
         assert_eq!(
@@ -943,14 +921,6 @@ mod tests {
         let descriptor = serde_json::to_value(hidden.descriptor().unwrap()).unwrap();
         assert!(descriptor.get("internal").is_none());
         assert!(format!("{hidden:?}").contains("internal: true"));
-        assert!(!hidden.is_exempt_from_read_only());
-        let session = function::<Ping, Pong>("m.e.enter")
-            .kind(Kind::Form)
-            .exempt_from_read_only()
-            .handler(|_: Call<Ping>| async { Ok(Pong { text: "x".into() }) });
-        assert!(session.is_exempt_from_read_only());
-        let descriptor = serde_json::to_value(session.descriptor().unwrap()).unwrap();
-        assert!(descriptor.get("exempt_from_read_only").is_none());
     }
 
     #[test]

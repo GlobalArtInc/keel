@@ -1,11 +1,12 @@
 {
   "keel": {
-    "version": "0.7.0-rc.10",
+    "version": "0.8.0-rc.1",
     "api": 1
   },
   "products": [],
   "brand": {
     "name": "keel.brand",
+    "mark": "/brand/mark.svg",
     "hue": 264,
     "chroma": 0.18
   },
@@ -19,8 +20,6 @@
     "tz": null,
     "totp": false
   },
-  "features": [],
-  "license": null,
   "menu": [
     {
       "id": "access",
@@ -99,11 +98,19 @@
         {
           "path": "system/install",
           "label": "keel.menu.install",
-          "func": "keel.product.list",
+          "func": "keel.component.list",
           "kind": "list",
           "icon": "package",
           "order": 30,
           "children": [
+            {
+              "path": "system/install/components",
+              "label": "keel.component.list.title",
+              "func": "keel.component.list",
+              "kind": "list",
+              "icon": "component",
+              "order": 5
+            },
             {
               "path": "system/install/products",
               "label": "keel.product.list.title",
@@ -125,6 +132,6 @@
   ],
   "dashboard_refresh": 60,
   "views": [],
-  "meta": "m-5a76538f40f56e52",
+  "meta": "m-eb0429991b221062",
   "problems": null
 }

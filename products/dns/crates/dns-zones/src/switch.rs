@@ -20,7 +20,11 @@ pub(crate) struct Switched {
 }
 
 impl Switched {
-    async fn publish(self, dns: &dyn DnsProvider, ctx: &AfterContext) -> Result<()> {
+    pub(crate) fn new(off: bool, ids: Vec<String>) -> Self {
+        Self { off, ids }
+    }
+
+    pub(crate) async fn publish(self, dns: &dyn DnsProvider, ctx: &AfterContext) -> Result<()> {
         if self.ids.is_empty() {
             return Ok(());
         }
@@ -100,7 +104,7 @@ async fn switched<C: ConnectionTrait>(
             .exec(tx)
             .await?;
     }
-    Ok(Switched { off, ids })
+    Ok(Switched::new(off, ids))
 }
 
 pub(crate) async fn switch<P>(call: &Call<P>, account: Id) -> Result<()> {

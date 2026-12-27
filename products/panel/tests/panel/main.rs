@@ -1,5 +1,6 @@
 mod backup;
 mod bridge;
+mod components;
 mod config;
 mod db;
 mod db_adopt;

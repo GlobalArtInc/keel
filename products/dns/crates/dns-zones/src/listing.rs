@@ -322,6 +322,12 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
                 .screen(primary::LIST)
                 .icon("download"),
         )
+        .action(
+            Action::new("move", ActionRole::Button)
+                .screen(crate::handover::MOVE)
+                .params([("ids", "$selected")])
+                .icon("move"),
+        )
         .action(Action::new("edit", ActionRole::Edit).screen("dns.zone.edit"))
         .action(
             Action::new("delete", ActionRole::Delete)
@@ -330,6 +336,7 @@ pub(crate) fn zone_list(title: &str, browse: bool) -> List {
                     destructive: true,
                     items: Some("name".to_owned()),
                     input: Some(ConfirmInput::Count),
+                    ..ConfirmDetails::default()
                 }),
         )
         .action(
@@ -357,6 +364,7 @@ pub(crate) fn browse() -> FunctionDef {
     function::<ListQuery, Page<ZoneEntry>>(BROWSE)
         .kind(Kind::List)
         .access(Level::User, READ)
+        .key("id")
         .unowned()
         .ui(zone_list("dns.zone.browse.title", true))
         .default_sort("name", SortDir::Asc)

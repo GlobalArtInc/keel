@@ -124,8 +124,13 @@ impl ListSource for SettingSource {
         let query = call.params();
         let chain = self.0.chain(call.principal().account_id, call.db()).await?;
         let search = query.search.to_lowercase();
+        let components = call.require::<dyn Components>()?;
         let mut rows = Vec::new();
-        for definition in self.0.visible(call.principal().level)? {
+        for definition in self
+            .0
+            .visible(call.principal().level)?
+            .filter(|definition| components.shown(definition.def().key()))
+        {
             let row = row_of(definition, &chain);
             let searched = search.is_empty()
                 || spec.search.iter().any(|key| {

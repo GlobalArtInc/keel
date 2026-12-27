@@ -299,10 +299,7 @@ pub(crate) fn describe_manifest(manifest: &BackupManifest) -> String {
     let products: Vec<String> = manifest
         .products
         .iter()
-        .map(|product| match &product.edition {
-            Some(edition) => format!("{} {} ({edition})", product.id, product.version),
-            None => format!("{} {}", product.id, product.version),
-        })
+        .map(|product| format!("{} {}", product.id, product.version))
         .collect();
     format!(
         "keel {} taken {}; products: {}; {} table(s), {} source(s), {} configuration file(s); secret key {}",
@@ -361,12 +358,10 @@ mod tests {
                 BackupProduct {
                     id: "demo".into(),
                     version: "0.1.0".into(),
-                    edition: None,
                 },
                 BackupProduct {
                     id: "dns".into(),
                     version: "0.2.0".into(),
-                    edition: Some("pro".into()),
                 },
             ],
             modules: Vec::new(),
@@ -378,7 +373,7 @@ mod tests {
         };
         assert_eq!(
             describe_manifest(&manifest),
-            "keel 0.1.0 taken 2026-09-21T10:15:30+00:00; products: demo 0.1.0, dns 0.2.0 (pro); 0 table(s), 1 source(s), 1 configuration file(s); secret key included"
+            "keel 0.1.0 taken 2026-09-21T10:15:30+00:00; products: demo 0.1.0, dns 0.2.0; 0 table(s), 1 source(s), 1 configuration file(s); secret key included"
         );
         let bare = BackupManifest {
             products: Vec::new(),

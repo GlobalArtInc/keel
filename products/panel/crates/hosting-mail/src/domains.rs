@@ -78,6 +78,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("name".to_owned()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .row_actions(["delete"])

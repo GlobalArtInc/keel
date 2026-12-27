@@ -1,14 +1,15 @@
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_sdk::serde_json;
-use keel_sdk::system::Caller;
+use keel_sdk::system::{Caller, PrincipalSource};
 use keel_sdk::types::PeerScope;
 
 use super::authenticator::stored_principal;
 use super::check;
-use super::entity::product;
+use super::entity::{pair_code, product};
 use super::{identity, inbox};
+use crate::among::among;
 use crate::auth::api::retire_credentials;
 use crate::webhooks::api::unsubscribe_peer;
 
@@ -17,6 +18,7 @@ pub const GET: &str = "peer.get";
 pub const DELETE: &str = "peer.delete";
 pub const STATUS_ACTIVE: &str = "active";
 pub const ERROR_STORED: &str = "peer.error.stored";
+pub const ERROR_LINKED: &str = "peer.error.principal_linked";
 pub const EVENT_CREATED: &str = "peer.created";
 pub const EVENT_ROTATED: &str = "peer.rotated";
 pub const EVENT_DELETED: &str = "peer.deleted";
@@ -91,6 +93,41 @@ pub(super) async fn retire<P>(call: &Call<P>, row: &product::Model) -> Result<()
     let principal: Id = principal.parse().map_err(|_| stored_principal(row))?;
     let now = call.require::<dyn Clock>()?.now();
     retire_credentials(call.tx()?, principal, now).await
+}
+
+pub(super) async fn forget_principals(call: Call<Vec<Id>>) -> Result<()> {
+    refuse_linked(&call).await?;
+    pair_code::Entity::delete_many()
+        .filter(among(pair_code::Column::CreatedBy, call.params()))
+        .exec(call.tx()?)
+        .await?;
+    Ok(())
+}
+
+async fn refuse_linked(call: &Call<Vec<Id>>) -> Result<()> {
+    let tx = call.tx()?;
+    let Some(link) = product::Entity::find()
+        .filter(among(product::Column::PrincipalId, call.params()))
+        .order_by_asc(product::Column::PrincipalId)
+        .one(tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    let principal: Id = link
+        .principal_id
+        .as_deref()
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(|| stored_principal(&link))?;
+    let login = call
+        .require::<dyn PrincipalSource>()?
+        .by_id(principal, tx)
+        .await?
+        .ok_or_else(|| stored_principal(&link))?
+        .login;
+    Err(KeelError::conflict(ERROR_LINKED)
+        .param("login", login)
+        .param("peer", link.url.unwrap_or(link.instance_id)))
 }
 
 pub(super) async fn by_instance(db: &Db, instance: &str) -> Result<Option<product::Model>> {

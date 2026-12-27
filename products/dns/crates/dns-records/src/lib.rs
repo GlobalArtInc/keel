@@ -1,5 +1,6 @@
 pub mod api;
 mod functions;
+mod handover;
 mod lines;
 mod record;
 mod value;
@@ -7,8 +8,9 @@ mod value;
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::Texts;
-use keel_dns_zones::api::{ZoneHeads, ZoneRecords, Zones};
+use keel_dns_zones::api::{ZoneHandover, ZoneHeads, ZoneRecords, Zones};
 
+use handover::Handover;
 use lines::Lines;
 
 const LIMIT: &str = "dns.record.max";
@@ -31,6 +33,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn ZoneHeads>()
         .require::<dyn Texts>()
         .provide::<dyn ZoneRecords>(Arc::new(Lines))
+        .provide::<dyn ZoneHandover>(Arc::new(Handover))
         .function(functions::list())
         .function(functions::get())
         .function(functions::create())

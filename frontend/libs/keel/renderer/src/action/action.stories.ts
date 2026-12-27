@@ -52,9 +52,53 @@ class DropStoryComponent {
   }
 }
 
+const COMPONENTS: Descriptor = {
+  ...DATABASES,
+  name: 'keel.component.list',
+  module: 'keel',
+  ui: {
+    title: 'keel.component.list.title',
+    columns: [{ key: 'name', type: 'text', primary: true }],
+  },
+};
+
+const PREVIEW = {
+  title: 'Turn off Web server',
+  banner:
+    'Nothing is stopped or deleted. 2 sites keep working, their certificates are renewed and scheduled backups are made. Turn it on again here at any time.',
+  text: 'Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.',
+  items: [
+    'Sites, Certificates, Server configuration',
+    'FTP accounts, they need Web server',
+    'Backups, Schedules, they need Web server',
+  ],
+};
+
+@Component({
+  selector: 'keel-story-turn-off',
+  template: `<button type="button" (click)="open()">Turn off</button>`,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class TurnOffStoryComponent {
+  private readonly runner = inject(KeelActionRunner);
+
+  protected open(): void {
+    void this.runner.run({
+      descriptor: COMPONENTS,
+      action: {
+        id: 'off',
+        role: 'group',
+        function: 'keel.component.off',
+        confirm: { from: 'keel.component.preview' },
+      },
+      rows: [{ id: 'hosting.site', name: 'Web server' }],
+    });
+  }
+}
+
 const meta: Meta = {
   title: 'Renderer/Action',
-  decorators: [moduleMetadata({ imports: [DropStoryComponent] })],
+  decorators: [moduleMetadata({ imports: [DropStoryComponent, TurnOffStoryComponent] })],
   parameters: { layout: 'padded' },
   render: () => ({ template: '<keel-story-drop />' }),
 };
@@ -77,5 +121,27 @@ export const ConfirmByName: Story = {
     await userEvent.type(input as HTMLInputElement, 'wfs_stag');
     const button = document.querySelector<HTMLButtonElement>('phx-confirm .buttons button');
     await expect(button?.disabled).toBe(true);
+  },
+};
+
+export const ConfirmFromServer: Story = {
+  render: () => ({ template: '<keel-story-turn-off />' }),
+  decorators: [
+    withKeel({
+      calls: {
+        'keel.component.preview': okEnvelope(PREVIEW),
+        'keel.component.off': okEnvelope({ ids: ['hosting.site'], changed: true }),
+      },
+      messages: { keel: { component: { action: { off: 'Turn off' } } } },
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    canvasElement.querySelector('button')?.click();
+    await waitFor(() => expect(document.querySelector('phx-confirm')).not.toBeNull());
+    const dialog = document.querySelector('phx-confirm') as HTMLElement;
+    await expect(dialog.querySelector('.title')).toHaveTextContent(PREVIEW.title);
+    await expect(dialog.querySelector('phx-banner')).toHaveTextContent(/2 sites keep working/);
+    await expect(dialog.querySelectorAll('.item')).toHaveLength(PREVIEW.items.length);
+    await expect(dialog.querySelector('.buttons button')).toHaveTextContent('Turn off');
   },
 };

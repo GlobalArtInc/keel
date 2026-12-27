@@ -71,6 +71,22 @@ impl DashboardWidget {
         self
     }
 
+    pub fn filter_any<I, S>(mut self, key: &str, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.query
+            .get_or_insert_with(WidgetQuery::default)
+            .filters
+            .push(Filter {
+                key: key.to_owned(),
+                op: FilterOp::Eq,
+                value: FilterValue::Many(values.into_iter().map(Into::into).collect()),
+            });
+        self
+    }
+
     pub fn series(mut self, key: &str, label: &str) -> Self {
         self.query
             .get_or_insert_with(WidgetQuery::default)
@@ -272,6 +288,16 @@ mod tests {
         assert_eq!(query.filters.len(), 1);
         assert_eq!(query.filters[0].key, "function");
         assert!(query.series.is_empty());
+        let several = DashboardWidget::list("audit.list", 5)
+            .filter_any("function", ["auth.login", "auth.su"]);
+        assert_eq!(
+            several.query_value().expect("a query").filters,
+            [Filter {
+                key: "function".into(),
+                op: FilterOp::Eq,
+                value: FilterValue::Many(vec!["auth.login".into(), "auth.su".into()]),
+            }]
+        );
         let chart = DashboardWidget::chart("stats.series")
             .series("host.cpu.busy", "home.cpu")
             .series("host.memory.used", "home.memory");

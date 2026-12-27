@@ -1,3 +1,5 @@
+use std::sync::{Arc, OnceLock};
+
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::{Expr, OnConflict};
@@ -10,7 +12,7 @@ use keel_sdk::svc::{
     OpenParams, OpenRequest, Period, Service, ServiceAccount, ServiceAnswer, ServiceRef,
     ServiceStatus, SetParams, StatAnswer, StatParams, SuspendParams,
 };
-use keel_sdk::system::{AccountSource, PeerReach};
+use keel_sdk::system::{AccountSource, PeerReach, Texts};
 use keel_sdk::types::{Account, AccountState, ErrorCode, Via};
 use keel_sdk::{ServiceKindDef, serde_json};
 
@@ -43,6 +45,8 @@ const ACCOUNT_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0)
 const EXTERNAL_ID: &str = "externalId";
 const ACCOUNT: &str = "account";
 
+pub(super) type Parts = Arc<OnceLock<Vec<ComponentDef>>>;
+
 #[derive(Serialize)]
 #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
 struct Changed<'a> {
@@ -60,9 +64,9 @@ pub fn lock_key(origin: &str, external_id: &str) -> String {
     format!("{LOCK_PREFIX}{origin} {external_id}")
 }
 
-pub(super) fn all(def: &ServiceKindDef) -> [FunctionDef; 7] {
+pub(super) fn all(def: &ServiceKindDef, parts: &Parts) -> [FunctionDef; 7] {
     [
-        open(def.clone()),
+        open(def.clone(), parts.clone()),
         suspend(def.clone()),
         resume(def.clone()),
         close(def.clone()),
@@ -72,7 +76,7 @@ pub(super) fn all(def: &ServiceKindDef) -> [FunctionDef; 7] {
     ]
 }
 
-fn open(def: ServiceKindDef) -> FunctionDef {
+fn open(def: ServiceKindDef, parts: Parts) -> FunctionDef {
     let params = def.schemas().open.clone();
     let result = def.schemas().answer.clone();
     function::<OpenParams<Value, Value>, ServiceAnswer<Value>>(&name(def.kind(), OPEN))
@@ -82,7 +86,11 @@ fn open(def: ServiceKindDef) -> FunctionDef {
         .idempotent(Idempotency::Required)
         .handler(move |call: Call<OpenParams<Value, Value>>| {
             let def = def.clone();
-            async move { opened(&call, &def).await }
+            let parts = parts.clone();
+            async move {
+                offered(&call, def.kind(), &parts)?;
+                opened(&call, &def).await
+            }
         })
         .with_params(params)
         .with_result(result)
@@ -168,6 +176,27 @@ fn login(def: ServiceKindDef) -> FunctionDef {
                 def.login(&call, &service).await
             }
         })
+}
+
+fn offered<P>(call: &Call<P>, kind: &str, parts: &Parts) -> Result<()> {
+    if call.require::<dyn Components>()?.shown(kind) {
+        return Ok(());
+    }
+    let covers = |prefix: &str| {
+        kind.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    let part = parts
+        .get()
+        .and_then(|parts| parts.iter().find(|part| part.prefixes().any(covers)))
+        .ok_or_else(|| KeelError::internal("keel.error.internal").param("kind", kind))?;
+    let name = call
+        .require::<dyn Texts>()?
+        .text(&call.principal().lang, part.title_key(), &json!({}))
+        .unwrap_or_else(|| part.id().to_owned());
+    Err(KeelError::forbidden("keel.error.component_off")
+        .param("component", part.id())
+        .param("name", name))
 }
 
 async fn opened(

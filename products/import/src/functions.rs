@@ -743,6 +743,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: false,
                         items: Some("label".to_owned()),
                         input: None,
+                        ..ConfirmDetails::default()
                     }),
             )
             .action(
@@ -759,6 +760,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("label".to_owned()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .action(

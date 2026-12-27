@@ -107,6 +107,39 @@ describe('KeelAuth', () => {
     expect(redeemed.ok && redeemed.data.redirect).toBe('/f/dns.zone.list');
   });
 
+  it('finishing an outside sign-in and a passkey reload the boot; offers, starts and links do not', async () => {
+    const proof = { method: 'm1', state: 'st', binder: 'bi', code: 'co' };
+    const entered = { state: 'authenticated' as const, principal: PRINCIPAL };
+    await answer('auth.provider.finish', proof, entered, auth.finishProvider(proof));
+    const signed = {
+      id: 'aWQ',
+      clientData: 'e30',
+      authenticatorData: 'AQ',
+      signature: 'Ag',
+      userHandle: 'Aw',
+    };
+    await answer('auth.passkey.verify', signed, entered, auth.verifyPasskey(signed));
+
+    const pending = [
+      auth.offered(),
+      auth.startProvider({ method: 'm1' }),
+      auth.passkeyChallenge(),
+      auth.confirmIdentity(proof),
+    ];
+    for (const [func, body] of [
+      ['auth.method.offered', {}],
+      ['auth.provider.start', { method: 'm1' }],
+      ['auth.passkey.challenge', {}],
+      ['auth.identity.confirm', proof],
+    ] as const) {
+      const request = http.expectOne({ method: 'POST', url: `/api/v1/call/${func}` });
+      expect(request.request.body).toEqual(body);
+      request.flush(ok({}));
+    }
+    await Promise.all(pending);
+    http.expectNone('/api/v1/boot');
+  });
+
   it('logout, su and suExit post to their names and drop the descriptors of the principal', async () => {
     const descriptors = TestBed.inject(KeelDescriptors);
     const cached = descriptors.get('dns.zone.list');

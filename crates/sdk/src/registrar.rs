@@ -16,7 +16,7 @@ use crate::error::Result;
 use crate::function::{ErasedHandler, FunctionBuilder, FunctionDef};
 use crate::guard::Guard;
 use crate::host::{AgentOp, ConfigTemplate};
-use crate::lifecycle::AccountLifecycle;
+use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 use crate::limit::{LimitDef, LimitUsage};
 use crate::services::{ServiceKey, Services};
 use crate::stream::{ByteStream, Lines};
@@ -151,7 +151,6 @@ pub struct PermissionDef {
 pub struct ViewDef {
     pub name: String,
     pub access: Access,
-    pub needs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,7 +271,6 @@ impl DescriptorPatch {
         self.access = Some(Access {
             level,
             permission: permission.map(str::to_owned),
-            feature: None,
         });
         self
     }
@@ -546,7 +544,6 @@ impl Registrar {
         self.views.push(ViewDef {
             name: name.to_owned(),
             access: spec.access,
-            needs: spec.needs,
         });
         self
     }
@@ -639,6 +636,16 @@ impl Registrar {
             let taken = self.contributions.of::<AccountLifecycle>().next().is_some();
             let module = self.module.clone();
             self.check_unique("account lifecycle", &module, taken);
+        }
+        if let Some(lifecycle) = any.downcast_mut::<PrincipalLifecycle>() {
+            lifecycle.stamp(&self.module);
+            let taken = self
+                .contributions
+                .of::<PrincipalLifecycle>()
+                .next()
+                .is_some();
+            let module = self.module.clone();
+            self.check_unique("principal lifecycle", &module, taken);
         }
         if let Some(endpoint) = any.downcast_mut::<Endpoint>() {
             endpoint.stamp(&self.module);
@@ -1011,8 +1018,7 @@ mod tests {
                 "dns.zone-map",
                 ViewSpec::new(Level::Reseller)
                     .permission("dns.zone.read")
-                    .menu(MenuNode::new("dns/map", "dns.zone-map").label("dns.zone_map.title"))
-                    .needs(["dns.map"]),
+                    .menu(MenuNode::new("dns/map", "dns.zone-map").label("dns.zone_map.title")),
             )
             .view("dns.zone-health", ViewSpec::new(Level::User))
             .before("dns.zone.delete", |_: Call<Value>| async {
@@ -1060,18 +1066,14 @@ mod tests {
                     access: Access {
                         level: Level::Reseller,
                         permission: Some("dns.zone.read".into()),
-                        feature: None,
                     },
-                    needs: vec!["dns.map".into()],
                 },
                 ViewDef {
                     name: "dns.zone-health".into(),
                     access: Access {
                         level: Level::User,
                         permission: None,
-                        feature: None,
                     },
-                    needs: Vec::new(),
                 },
             ]
         );
@@ -1304,6 +1306,30 @@ mod tests {
         assert_eq!(
             listed,
             ["module zones: account lifecycle \"zones\" is registered twice"]
+        );
+    }
+
+    #[test]
+    fn a_principal_lifecycle_carries_the_contributing_module_and_is_contributed_once() {
+        let mut r = Registrar::new("zones");
+        r.contribute(AccountLifecycle::new())
+            .contribute(PrincipalLifecycle::new().on_delete(|_| async { Ok(()) }));
+        let registrations = r.into_registrations().expect("one of each is valid");
+        let modules: Vec<&str> = registrations
+            .contributions
+            .of::<PrincipalLifecycle>()
+            .map(PrincipalLifecycle::module)
+            .collect();
+        assert_eq!(modules, ["zones"]);
+        let mut twice = Registrar::new("zones");
+        twice
+            .contribute(PrincipalLifecycle::new())
+            .contribute(PrincipalLifecycle::new());
+        let errors = twice.into_registrations().unwrap_err();
+        let listed: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            ["module zones: principal lifecycle \"zones\" is registered twice"]
         );
     }
 

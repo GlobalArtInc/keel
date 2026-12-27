@@ -55,7 +55,6 @@ function demoBoot(): Boot {
     {
       id: 'demo',
       name: 'product.demo.brand',
-      edition: null,
       brand: { name: 'product.demo.brand', hue: 150, chroma: 0.1 },
     },
   ];
@@ -320,7 +319,7 @@ describe('bootstrapKeel', () => {
     expect(loads).toHaveBeenCalledTimes(1);
     await harness.navigateByUrl('/logout');
     await settle(harness);
-    expect(client.calls.map((call) => call.func)).toEqual(['auth.logout']);
+    expect(client.calls.map((call) => call.func)).toEqual(['auth.logout', 'auth.method.offered']);
     expect(loads).toHaveBeenCalledTimes(2);
     expect(router.url).toBe('/login');
     expect(TestBed.inject(KeelStartup).state()).toBe('ready');

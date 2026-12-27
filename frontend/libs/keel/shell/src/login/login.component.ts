@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { KeelAuth, KeelBoot, KeelI18n, type LoggedIn } from '@globalart/keel/client';
@@ -14,6 +21,12 @@ import {
   PhxTextButtonComponent,
 } from '@globalart/phoenix-ui';
 import { RESET_PATH, RETURN_TO, returnTarget } from '../guard';
+import { KeelBrandComponent } from '../layout/brand.component';
+import { brandOf, type BrandView } from '../layout/sidebar';
+import { KeelSignInAttempts } from './attempts';
+import { refusal } from './refusal';
+import { KeelSignInState } from './sign-in-state';
+import { KeelSignInWaysComponent, type SignInFailure } from './ways.component';
 
 export const KEY_PARAM = 'key';
 export const BRAND_KEY = 'keel.brand';
@@ -38,6 +51,10 @@ export interface LoginNotice {
 
 const PASSWORD_STEP: LoginStep = { kind: 'password' };
 
+export function logonBrand(boot: KeelBoot, i18n: KeelI18n): BrandView {
+  return brandOf(boot.brand() ?? { name: BRAND_KEY, hue: 0, chroma: 0 }, (key) => i18n.t(key));
+}
+
 function required(): FormControl<string> {
   return new FormControl('', { nonNullable: true, validators: [Validators.required] });
 }
@@ -54,10 +71,12 @@ function required(): FormControl<string> {
     PhxButtonComponent,
     PhxTextButtonComponent,
     PhxBannerComponent,
+    KeelBrandComponent,
+    KeelSignInWaysComponent,
   ],
   template: `
     <phx-fullscreen-layout [loading]="redeeming()">
-      <span phxLogo class="brand">{{ brand() }}</span>
+      <keel-brand phxLogo size="page" [brand]="brand()" />
       <phx-logon [title]="title()">
         @if (redeeming()) {
           <p class="redeeming" role="status">{{ redeemingText() }}</p>
@@ -93,40 +112,54 @@ function required(): FormControl<string> {
             </button>
           </form>
         } @else {
-          <form
-            class="form"
-            data-step="password"
-            novalidate
-            [formGroup]="passwordForm"
-            (ngSubmit)="login()"
-          >
-            @if (notice(); as notice) {
-              <phx-banner status="danger" role="alert" [title]="notice.title">
-                {{ notice.message }}
-              </phx-banner>
-            }
-            <phx-input
-              formControlName="login"
-              width="full"
-              autocomplete="username"
-              [label]="loginLabel()"
-            />
-            <phx-password
-              formControlName="password"
-              width="full"
-              autocomplete="current-password"
-              [label]="passwordLabel()"
-            />
-            <button
-              phxButton="primary"
-              type="submit"
-              class="submit"
-              [loading]="busy()"
-              [disabled]="busy()"
+          <div class="entry">
+            <form
+              class="form"
+              data-step="password"
+              novalidate
+              [formGroup]="passwordForm"
+              (ngSubmit)="login()"
             >
-              {{ submitLabel() }}
-            </button>
-          </form>
+              @if (notice(); as notice) {
+                <phx-banner status="danger" role="alert" [title]="notice.title">
+                  {{ notice.message }}
+                </phx-banner>
+              }
+              <phx-input
+                formControlName="login"
+                width="full"
+                autocomplete="username"
+                [label]="loginLabel()"
+              />
+              <phx-password
+                formControlName="password"
+                width="full"
+                autocomplete="current-password"
+                [label]="passwordLabel()"
+              />
+              <button
+                phxButton="primary"
+                type="submit"
+                class="submit"
+                [loading]="busy()"
+                [disabled]="busy() || waiting()"
+              >
+                {{ submitLabel() }}
+              </button>
+            </form>
+            @if (offering()) {
+              <a phxTextButton="link" class="forgot above" [routerLink]="resetPath">
+                {{ forgotLabel() }}
+              </a>
+            }
+            <keel-sign-in-ways
+              [returnTo]="returnTo()"
+              [disabled]="busy()"
+              (started)="clear()"
+              (failed)="fail($event)"
+              (answered)="accept($event)"
+            />
+          </div>
         }
         @if (step().kind === 'code') {
           <button
@@ -138,7 +171,7 @@ function required(): FormControl<string> {
           >
             {{ backLabel() }}
           </button>
-        } @else if (!redeeming()) {
+        } @else if (!redeeming() && !offering()) {
           <a phxLogonFooter phxTextButton="link" class="forgot" [routerLink]="resetPath">
             {{ forgotLabel() }}
           </a>
@@ -150,17 +183,25 @@ function required(): FormControl<string> {
     :host {
       display: block;
     }
-    .brand {
-      font: var(--phx-heading-25);
-      color: var(--phx-ink);
-    }
     .form {
+      --phx-control-height: 38px;
+
       display: flex;
       flex-direction: column;
-      gap: 28px;
+      gap: 20px;
+    }
+    .entry {
+      display: flex;
+      flex-direction: column;
+    }
+    .above {
+      align-self: center;
+      margin-top: 15px;
     }
     .submit {
       --phx-button-width: 100%;
+
+      font: 500 15px/20px var(--phx-font-sans);
     }
     .redeeming {
       margin: 0;
@@ -183,7 +224,12 @@ export class KeelLoginComponent {
   private readonly i18n = inject(KeelI18n);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
-  private readonly held = signal<LoginStep>(PASSWORD_STEP);
+  private readonly attempts = inject(KeelSignInAttempts);
+  private readonly challenge = inject(KeelSignInState).takeChallenge();
+  private readonly held = signal<LoginStep>(
+    this.challenge === null ? PASSWORD_STEP : { kind: 'code', challenge: this.challenge },
+  );
+  private readonly ways = viewChild(KeelSignInWaysComponent);
   private readonly working = signal(false);
   private readonly redeem = signal(false);
   private readonly shown = signal<LoginNotice | null>(null);
@@ -196,8 +242,10 @@ export class KeelLoginComponent {
   readonly busy = this.working.asReadonly();
   readonly redeeming = this.redeem.asReadonly();
   readonly notice = this.shown.asReadonly();
+  readonly offering = computed(() => this.ways()?.shown() ?? false);
+  readonly waiting = computed(() => this.ways()?.busy() ?? false);
 
-  protected readonly brand = computed(() => this.i18n.t(this.boot.brand()?.name ?? BRAND_KEY));
+  protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
   protected readonly title = computed(() => this.i18n.t(LOGIN_TITLE_KEY));
   protected readonly loginLabel = computed(() => this.i18n.t(LOGIN_LOGIN_KEY));
   protected readonly passwordLabel = computed(() => this.i18n.t(LOGIN_PASSWORD_KEY));
@@ -210,6 +258,7 @@ export class KeelLoginComponent {
   protected readonly forgotLabel = computed(() => this.i18n.t(LOGIN_FORGOT_KEY));
 
   constructor() {
+    this.attempts.sweep();
     const key = this.route.snapshot.queryParamMap.get(KEY_PARAM);
     if (key !== null && key !== '') {
       void this.redeemKey(key);
@@ -222,7 +271,7 @@ export class KeelLoginComponent {
 
   async login(): Promise<void> {
     this.passwordForm.markAllAsTouched();
-    if (this.busy() || this.passwordForm.invalid) {
+    if (this.busy() || this.waiting() || this.passwordForm.invalid) {
       return;
     }
     await this.perform(this.auth.login(this.passwordForm.getRawValue()));
@@ -236,6 +285,22 @@ export class KeelLoginComponent {
     }
     const { code } = this.codeForm.getRawValue();
     await this.perform(this.auth.verifyTotp({ challenge: step.challenge, code }));
+  }
+
+  protected clear(): void {
+    this.shown.set(null);
+  }
+
+  protected fail(failure: SignInFailure): void {
+    if (failure === null) {
+      this.shown.set({ title: null, message: this.i18n.t(LOGIN_FAILED_KEY) });
+    } else {
+      this.refuse(failure);
+    }
+  }
+
+  protected async accept(answer: Envelope<LoggedIn>): Promise<void> {
+    await this.perform(Promise.resolve(answer));
   }
 
   restart(): void {
@@ -289,7 +354,7 @@ export class KeelLoginComponent {
   private refuse(error: CallError, titleKey?: string): void {
     this.shown.set({
       title: titleKey === undefined ? null : this.i18n.t(titleKey),
-      message: this.i18n.t(error.key, error.params),
+      message: refusal(this.i18n, error),
     });
   }
 }

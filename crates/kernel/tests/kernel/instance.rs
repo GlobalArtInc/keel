@@ -234,10 +234,6 @@ macro_rules! contributing {
                 disabled: &[],
             },
             account_kinds: &["user"],
-            editions: &[Edition {
-                id: "lite",
-                features: &[],
-            }],
             i18n: &[("en", $i18n)],
             assets: &[],
         };

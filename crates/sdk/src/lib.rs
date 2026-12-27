@@ -1,6 +1,7 @@
 pub mod access;
 pub mod backup;
 pub mod clock;
+pub mod component;
 pub mod config;
 pub mod context;
 pub mod dashboard;
@@ -53,6 +54,7 @@ pub use access::{AccountScope, DefaultScopePolicy, Owned, ScopePolicy, scope_by_
 pub use backup::{BackupDir, BackupSource};
 pub use call::{AfterContext, Call};
 pub use clock::Clock;
+pub use component::{ComponentDef, ComponentFacts};
 pub use config::ConfigSection;
 pub use context::Context;
 pub use dashboard::{DashboardShortcut, DashboardWidget};
@@ -73,13 +75,14 @@ pub use keel_types::{
 pub use list::{EntitySource, ListSource, ListSpec, entity_source, escape_like, fetch_page};
 pub use mail::{MailTemplate, MailText};
 pub use module::ModuleDef;
-pub use product::{Asset, Brand, Bridge, Edition, LevelLabels, MenuGroup, ProductManifest};
+pub use product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
 pub use registrar::{Before, DescriptorPatch, MenuNode, MenuSection, Registrar};
 pub use secret::Secret;
 pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
 pub use stream::{ByteStream, Lines};
 pub use svc::{ServiceKind, ServiceKindDef};
+pub use system::Components;
 pub use task::{TaskHandle, TaskOutput, TaskStop};
 pub use ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 

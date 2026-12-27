@@ -59,6 +59,26 @@ async fn record(module: &str, change: &str, call: Call<Id>) -> Result<()> {
     Ok(())
 }
 
+async fn record_deletion(module: &str, call: &Call<Vec<Id>>) -> Result<Vec<String>> {
+    let mut logins = Vec::new();
+    for principal in call.params() {
+        let row = call
+            .tx()?
+            .query_one(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT login FROM keel_principal WHERE id = $1",
+                [principal.to_string().into()],
+            ))
+            .await?
+            .ok_or_else(|| KeelError::internal("probe.error.gone"))?;
+        logins.push(row.try_get("", "login")?);
+    }
+    SEEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((call.params()[0], format!("{module} {}", logins.join(" "))));
+    Ok(logins)
+}
+
 static BASE: ModuleDef = ModuleDef {
     id: "base",
     version: "0.1.0",
@@ -95,6 +115,27 @@ static BREAKS: ModuleDef = ModuleDef {
     init: init_breaks,
 };
 
+static MOVES: ModuleDef = ModuleDef {
+    id: "moves",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: init_moves,
+};
+
+fn init_moves(r: &mut Registrar) -> Result<()> {
+    r.before("keel.principal.update", |call: Call<Value>| async move {
+        call.db()
+            .execute_unprepared(&format!(
+                "UPDATE keel_principal SET account_id = '{ROOT}' WHERE login = 'moving'"
+            ))
+            .await?;
+        Ok(Before::Proceed)
+    });
+    Ok(())
+}
+
 fn init_base(r: &mut Registrar) -> Result<()> {
     r.contribute(
         AccountLifecycle::new()
@@ -102,6 +143,13 @@ fn init_base(r: &mut Registrar) -> Result<()> {
             .on_resume(|call| record("base", "resume", call))
             .on_delete(|call| record("base", "delete", call)),
     )
+    .contribute(PrincipalLifecycle::new().on_delete(|call| async move {
+        let logins = record_deletion("base", &call).await?;
+        if logins.iter().any(|login| login == "held") {
+            return Err(KeelError::conflict("base.error.held"));
+        }
+        Ok(())
+    }))
     .provide::<dyn TaskRunner>(Arc::new(RunnerDouble));
     Ok(())
 }
@@ -116,7 +164,17 @@ fn init_upper(r: &mut Registrar) -> Result<()> {
             .on_resume(|call| record("upper", "resume", call))
             .on_delete(|call| record("upper", "delete", call))
             .on_rename(|call| record("upper", "rename", call)),
-    );
+    )
+    .contribute(PrincipalLifecycle::new().on_delete(|call| async move {
+        for principal in call.params() {
+            call.tx()?
+                .execute_unprepared(&format!(
+                    "DELETE FROM keel_limit WHERE key = 'login.{principal}'"
+                ))
+                .await?;
+        }
+        record_deletion("upper", &call).await.map(drop)
+    }));
     Ok(())
 }
 
@@ -748,5 +806,106 @@ async fn an_account_a_module_still_refers_to_stays_whichever_code_the_database_g
         );
     }
     assert_eq!(bench.state(customer).await.as_deref(), Some("deleting"));
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn deleting_principals_gives_each_on_delete_the_whole_set_in_reverse_requires_order_or_undoes_all()
+ {
+    let bench = Bench::boot(
+        Composition::new()
+            .module(&BASE)
+            .module(&UPPER)
+            .module(&PLAIN),
+    )
+    .await;
+    let customer = bench.customer;
+    let mut ids: Vec<Id> = (0..3).map(|_| Id::generate()).collect();
+    ids.sort();
+    for (id, login) in ids.iter().zip(["free-one", "free-two", "held"]) {
+        for sql in [
+            format!(
+                "INSERT INTO keel_principal (id, account_id, login, level, created_at, updated_at) VALUES ('{id}', '{customer}', '{login}', 'user', now(), now())"
+            ),
+            format!(
+                "INSERT INTO keel_limit (account_id, key, value) VALUES ('{customer}', 'login.{id}', '1')"
+            ),
+        ] {
+            bench
+                .storage
+                .db()
+                .execute_unprepared(&sql)
+                .await
+                .expect("seed the logins");
+        }
+    }
+    let owner = principal(Level::Owner, ROOT);
+    let left = "SELECT (SELECT count(*) FROM keel_principal WHERE login LIKE 'free-%' OR login = 'held')::text \
+                || ' ' || (SELECT count(*) FROM keel_limit WHERE key LIKE 'login.%')::text";
+
+    let refused = bench
+        .call(&owner, "keel.principal.delete", json!({ "ids": ids }))
+        .await;
+    assert_eq!(
+        refusal(&refused),
+        (ErrorCode::Conflict, "base.error.held".to_owned())
+    );
+    assert_eq!(bench.scalar(left).await.as_deref(), Some("3 3"));
+    assert!(bench.events(ids[0]).await.is_empty());
+
+    let done = bench
+        .call(
+            &owner,
+            "keel.principal.delete",
+            json!({ "ids": [ids[1], ids[0], ids[1]] }),
+        )
+        .await;
+    assert_eq!(
+        done.data(),
+        Some(&json!({ "deleted": 2 })),
+        "{:?}",
+        done.error()
+    );
+    assert_eq!(bench.scalar(left).await.as_deref(), Some("1 1"));
+    assert_eq!(
+        seen(ids[0]),
+        [
+            "upper free-one free-two held",
+            "base free-one free-two held",
+            "upper free-one free-two",
+            "base free-one free-two",
+        ]
+    );
+    for id in &ids[..2] {
+        assert_eq!(bench.events(*id).await, ["keel.principal.deleted"]);
+        assert_eq!(
+            bench.event_data(*id).await,
+            json!([{ "id": id.to_string() }])
+        );
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_edit_of_a_login_moved_out_of_reach_after_the_ownership_check_is_not_found() {
+    let bench = Bench::boot(Composition::new().module(&MOVES)).await;
+    let (customer, id) = (bench.customer, Id::generate());
+    bench
+        .storage
+        .db()
+        .execute_unprepared(&format!(
+            "INSERT INTO keel_principal (id, account_id, login, level, created_at, updated_at) VALUES ('{id}', '{customer}', 'moving', 'user', now(), now())"
+        ))
+        .await
+        .expect("seed the login");
+    let reseller = principal(Level::Reseller, &bench.reseller.to_string());
+    let edit = json!({ "id": id, "login": "taken-over" });
+    let reply = bench.call(&reseller, "keel.principal.update", edit).await;
+    assert_eq!(
+        refusal(&reply),
+        (ErrorCode::NotFound, "keel.error.not_found".to_owned())
+    );
+    let left = format!("SELECT login || ' ' || account_id FROM keel_principal WHERE id = '{id}'");
+    assert_eq!(bench.scalar(&left).await, Some(format!("moving {ROOT}")));
     bench.finish().await;
 }

@@ -1,0 +1,502 @@
+{
+  "keel": 1,
+  "name": "auth.method.create",
+  "module": "auth",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "MethodDraft",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "google",
+          "microsoft",
+          "apple",
+          "facebook",
+          "github",
+          "gitlab",
+          "oidc"
+        ]
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "issuer": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512,
+        "x-ui": {
+          "help": "auth.method.help.issuer"
+        }
+      },
+      "tenant": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 128,
+        "x-ui": {
+          "help": "auth.method.help.tenant"
+        }
+      },
+      "clientId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "secret": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "placeholder": "auth.method.placeholder.secret",
+          "help": "auth.method.help.secret"
+        },
+        "maxLength": 1024
+      },
+      "teamId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[A-Z0-9]{10}$"
+      },
+      "keyId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[A-Z0-9]{10}$"
+      },
+      "privateKey": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "auth.method.help.secret"
+        },
+        "maxLength": 4096
+      },
+      "audience": {
+        "$ref": "#/$defs/MethodAudience",
+        "default": "linked",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "group": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 200,
+        "x-ui": {
+          "help": "auth.method.help.group"
+        }
+      },
+      "createLogin": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "auth.method.createLogin.caption",
+          "help": "auth.method.help.createLogin"
+        }
+      },
+      "account": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "options": "keel.account.options"
+        }
+      },
+      "level": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MethodLevel"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-ui": {
+          "help": "auth.method.help.level"
+        }
+      },
+      "factor": {
+        "$ref": "#/$defs/MethodFactor",
+        "default": "ask",
+        "x-ui": {
+          "control": "select",
+          "help": "auth.method.help.factor"
+        }
+      }
+    },
+    "required": [
+      "kind",
+      "clientId"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "MethodAudience": {
+        "type": "string",
+        "enum": [
+          "linked",
+          "group"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "MethodLevel": {
+        "type": "string",
+        "enum": [
+          "user",
+          "reseller",
+          "admin"
+        ]
+      },
+      "MethodFactor": {
+        "type": "string",
+        "enum": [
+          "ask",
+          "trust"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "MethodSaved",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "ui": {
+    "title": "auth.method.create.title",
+    "pages": [
+      {
+        "id": "connection",
+        "fields": [
+          "kind",
+          "name",
+          "issuer",
+          "tenant",
+          "clientId",
+          "secret",
+          "teamId",
+          "keyId",
+          "privateKey"
+        ]
+      },
+      {
+        "id": "access",
+        "fields": [
+          "audience",
+          "group",
+          "createLogin",
+          "account",
+          "level"
+        ],
+        "show_if": {
+          "eq": [
+            "kind",
+            "oidc"
+          ]
+        },
+        "note": {
+          "text": "auth.method.note.admins",
+          "show_if": {
+            "eq": [
+              "level",
+              "admin"
+            ]
+          }
+        }
+      },
+      {
+        "id": "protection",
+        "fields": [
+          "factor"
+        ]
+      }
+    ],
+    "fields": {
+      "account": {
+        "show_if": {
+          "and": [
+            {
+              "eq": [
+                "audience",
+                "group"
+              ]
+            },
+            {
+              "truthy": "createLogin"
+            }
+          ]
+        },
+        "required_if": {
+          "and": [
+            {
+              "eq": [
+                "audience",
+                "group"
+              ]
+            },
+            {
+              "truthy": "createLogin"
+            }
+          ]
+        }
+      },
+      "createLogin": {
+        "show_if": {
+          "eq": [
+            "audience",
+            "group"
+          ]
+        }
+      },
+      "group": {
+        "show_if": {
+          "eq": [
+            "audience",
+            "group"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "audience",
+            "group"
+          ]
+        }
+      },
+      "issuer": {
+        "show_if": {
+          "in": [
+            "kind",
+            [
+              "oidc",
+              "gitlab"
+            ]
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "kind",
+            "oidc"
+          ]
+        },
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
+      "keyId": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "apple"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "kind",
+            "apple"
+          ]
+        }
+      },
+      "kind": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
+      "level": {
+        "show_if": {
+          "and": [
+            {
+              "eq": [
+                "audience",
+                "group"
+              ]
+            },
+            {
+              "truthy": "createLogin"
+            }
+          ]
+        },
+        "required_if": {
+          "and": [
+            {
+              "eq": [
+                "audience",
+                "group"
+              ]
+            },
+            {
+              "truthy": "createLogin"
+            }
+          ]
+        }
+      },
+      "name": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "oidc"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "kind",
+            "oidc"
+          ]
+        }
+      },
+      "privateKey": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "apple"
+          ]
+        },
+        "required_if": {
+          "and": [
+            {
+              "eq": [
+                "kind",
+                "apple"
+              ]
+            },
+            {
+              "ne": [
+                "$mode",
+                "edit"
+              ]
+            }
+          ]
+        }
+      },
+      "secret": {
+        "show_if": {
+          "ne": [
+            "kind",
+            "apple"
+          ]
+        },
+        "required_if": {
+          "and": [
+            {
+              "ne": [
+                "kind",
+                "apple"
+              ]
+            },
+            {
+              "ne": [
+                "$mode",
+                "edit"
+              ]
+            }
+          ]
+        }
+      },
+      "teamId": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "apple"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "kind",
+            "apple"
+          ]
+        }
+      },
+      "tenant": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "microsoft"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "kind",
+            "microsoft"
+          ]
+        },
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      }
+    }
+  }
+}

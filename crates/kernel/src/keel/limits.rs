@@ -216,8 +216,12 @@ async fn read(call: &Call<LimitAccount>) -> Result<Limits> {
     let target = below_caller(call, call.params().account).await?;
     let chain = chain_of(&target)?;
     let mut stored = stored_along(db, &chain, None).await?;
+    let components = call.require::<dyn Components>()?;
     let mut limits = Vec::new();
-    for defined in defined(call, GET)? {
+    for defined in defined(call, GET)?
+        .into_iter()
+        .filter(|defined| components.shown(&defined.key))
+    {
         let along = stored
             .remove(&defined.key)
             .unwrap_or_default()

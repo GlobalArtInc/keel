@@ -28,6 +28,12 @@ const MESSAGES: Messages = {
       column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL' },
       action: { delete: 'Delete' },
     },
+    method: {
+      list: { title: 'Sign-in methods' },
+      never: 'Never',
+      column: { name: 'Method', state: 'State', linked: 'Linked', lastSignIn: 'Last sign-in' },
+      action: { enable: 'Turn on' },
+    },
   },
 };
 
@@ -81,15 +87,64 @@ const RECORDS = [
   row('r9', '_tlsa', 'TLSA', '3 1 1 abcdef'),
 ];
 
-function withStoryList(answer: unknown): KeelDecorator {
+const METHODS_FUNC = 'story.method.list';
+
+const METHODS: Descriptor = {
+  ...DESCRIPTOR,
+  name: METHODS_FUNC,
+  ui: {
+    title: 'story.method.list.title',
+    columns: [
+      {
+        key: 'name',
+        type: 'link',
+        primary: true,
+        icon_from: 'icon',
+        to: { screen: 'story.method.edit', params: { id: '$id' } },
+        links: [{ when: { truthy: 'builtin' } }],
+      },
+      { key: 'state', type: 'status', map: { on: 'success', off: 'neutral' } },
+      { key: 'linked', type: 'number' },
+      { key: 'lastSignIn', type: 'datetime', empty_text: 'story.method.never' },
+    ],
+    actions: [
+      { id: 'create', role: 'new', screen: 'story.method.create' },
+      {
+        id: 'enable',
+        role: 'button',
+        function: 'story.method.enable',
+        icon: 'power',
+        params: { id: '$id' },
+        hidden_if: { ne: ['state', 'off'] },
+        row_only: true,
+      },
+    ],
+    row_actions: ['enable'],
+  },
+};
+
+function method(id: string, icon: string, name: string, state: string, last: string | null) {
+  const builtin = id === 'password' || id === 'passkey';
+  return { id, icon, name, state, linked: last === null ? 0 : 2, lastSignIn: last, builtin };
+}
+
+const METHOD_ROWS = [
+  method('password', 'lock', 'Password', 'on', '2026-12-25T09:49:00Z'),
+  method('passkey', 'passkey', 'Passkeys', 'on', '2026-12-25T09:12:00Z'),
+  method('staff', 'key-round', 'Staff SSO', 'on', '2026-12-25T08:30:00Z'),
+  method('google', 'google', 'Google', 'on', '2026-12-24T18:02:00Z'),
+  method('facebook', 'facebook', 'Facebook', 'off', null),
+];
+
+function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): KeelDecorator {
   return (story) => {
     const dump = keelDump('admin');
     const base = catalogueOf(dump);
     const client = new KeelMockClient({
       boot: dump.boot,
-      descriptors: [...dump.descriptors, DESCRIPTOR],
+      descriptors: [...dump.descriptors, descriptor],
       catalogue: { lang: base.lang, messages: mergeMessages(base.messages, MESSAGES) },
-      answers: { [FUNC]: answer as never },
+      answers: { [descriptor.name]: answer as never },
     });
     const rendered = withKeel()(story);
     return {
@@ -168,5 +223,24 @@ export const EmptyWithNotes: Story = {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText('No records yet')).toBeInTheDocument();
     await expect(canvas.getByText(/Zones created there appear here/)).toBeInTheDocument();
+  },
+};
+
+export const IconsEmptyWordsAndRowActions: Story = {
+  name: 'Icons, a word for an empty value and actions of the row menu only',
+  args: { func: METHODS_FUNC },
+  decorators: [
+    withStoryList(
+      okEnvelope({ data: METHOD_ROWS, total: METHOD_ROWS.length, totals: null }),
+      METHODS,
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('Never')).toBeInTheDocument();
+    await expect(canvasElement.querySelectorAll('keel-method-icon')).toHaveLength(
+      METHOD_ROWS.length,
+    );
+    await expect(canvas.queryByRole('button', { name: 'Turn on' })).toBeNull();
   },
 };

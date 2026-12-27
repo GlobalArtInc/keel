@@ -124,10 +124,6 @@ static PROBE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[Edition {
-        id: "lite",
-        features: &[],
-    }],
     i18n: &[(
         "en",
         r#"{ "product": { "probe": { "brand": "Probe" } }, "menu": { "probe": "Probe" } }"#,
@@ -379,6 +375,19 @@ fn entries_of(archive: &Path) -> (BTreeSet<String>, BackupManifest) {
     (names, manifest.expect("a manifest"))
 }
 
+fn raw_manifest_of(archive: &Path) -> Value {
+    let file = std::fs::File::open(archive).expect("the archive opens");
+    let decoder = zstd::Decoder::new(file).expect("a zstd stream");
+    let mut tar = tar::Archive::new(decoder);
+    let mut entry = tar
+        .entries()
+        .expect("entries")
+        .map(|entry| entry.expect("an entry"))
+        .find(|entry| entry.path().expect("a path") == Path::new("manifest.json"))
+        .expect("a manifest");
+    serde_json::from_reader(&mut entry).expect("the manifest parses")
+}
+
 fn with_edition(archive: &Path, out: &Path, edition: &str) {
     let decoder = zstd::Decoder::new(std::fs::File::open(archive).expect("the archive opens"))
         .expect("a zstd stream");
@@ -478,13 +487,9 @@ async fn a_backup_restored_into_a_fresh_database_and_data_dir_answers_the_same_b
         manifest
             .products
             .iter()
-            .map(|product| (
-                product.id.as_str(),
-                product.version.as_str(),
-                product.edition.as_deref()
-            ))
+            .map(|product| (product.id.as_str(), product.version.as_str()))
             .collect::<Vec<_>>(),
-        [("probe", "0.2.0", None)]
+        [("probe", "0.2.0")]
     );
     let modules: Vec<(&str, u32)> = manifest
         .modules
@@ -862,8 +867,10 @@ async fn an_archive_of_an_older_binary_naming_an_edition_is_restored() {
     );
     let older = source.archive("older.tar.zst");
     with_edition(&archive, &older, "pro");
-    let (_, manifest) = entries_of(&older);
-    assert_eq!(manifest.products[0].edition.as_deref(), Some("pro"));
+    assert_eq!(
+        raw_manifest_of(&older)["products"][0]["edition"],
+        json!("pro")
+    );
 
     let target = site().await;
     assert_eq!(

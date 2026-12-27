@@ -283,6 +283,7 @@ fn boot_none_fixture_round_trips_with_no_product_no_view_the_platform_group_alon
     assert!(boot.views.is_empty());
     assert_eq!(boot.brand.name, "keel.brand");
     assert!(boot.brand.logo.is_none());
+    assert_eq!(boot.brand.mark.as_deref(), Some("/brand/mark.svg"));
     assert_eq!(boot.brand.hue, 264);
     let principal = boot.principal.expect("the owner");
     assert_eq!(principal.level, Level::Owner);
@@ -302,14 +303,12 @@ fn boot_none_fixture_round_trips_with_no_product_no_view_the_platform_group_alon
             .flat_map(|group| &group.items)
             .all(|item| item.kind.is_some())
     );
-    assert!(boot.features.is_empty());
     let widgets: Vec<(WidgetKind, &str)> = boot
         .dashboard
         .iter()
         .map(|widget| (widget.kind, widget.func.as_str()))
         .collect();
     assert_eq!(widgets, [(WidgetKind::Stat, "keel.widget.accounts")]);
-    assert!(boot.license.is_none());
     assert!(boot.problems.is_none());
 }
 
@@ -318,19 +317,19 @@ fn boot_fixture_round_trips_with_the_platform_brand_and_a_product_on_every_group
     let boot: Boot = round_trip(load("boot.json"));
     assert_eq!(boot.keel.api, keel_types::DESCRIPTOR_VERSION);
     assert_eq!(boot.products.len(), 2);
-    assert!(
-        boot.products
-            .iter()
-            .all(|product| product.edition.is_none())
-    );
     assert_eq!(boot.products[0].brand.name, boot.products[0].name);
     assert_eq!(
         boot.products[0].brand.logo.as_deref(),
         Some("/brand/dns/logo.svg")
     );
+    assert_eq!(
+        boot.products[0].brand.mark.as_deref(),
+        Some("/brand/dns/mark.svg")
+    );
     assert_eq!(boot.products[1].brand.hue, 264);
-    assert_eq!(boot.brand.name, "keel.brand");
-    assert!(boot.brand.logo.is_none());
+    assert_eq!(boot.brand.name, "product.panel.brand");
+    assert_eq!(boot.brand.logo.as_deref(), Some("/brand/logo.svg"));
+    assert_eq!(boot.brand.mark.as_deref(), Some("/brand/mark.svg"));
     let principal = boot.principal.expect("a signed-in principal");
     assert_eq!(principal.level, Level::Reseller);
     assert_eq!(principal.lang, "ru");
@@ -350,7 +349,6 @@ fn boot_fixture_round_trips_with_the_platform_brand_and_a_product_on_every_group
             .map(|badge| badge.problem.as_str()),
         Some("dns.zone_stale")
     );
-    assert!(boot.license.is_none());
     assert!(boot.dashboard.is_empty());
     assert!(boot.problems.is_none());
     assert!(boot.meta.starts_with("m-"));

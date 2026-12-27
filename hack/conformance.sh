@@ -8,7 +8,6 @@ keel=${1:-}
 conformance=${2:-}
 admin_url=${KEEL_TEST_DATABASE_URL:-}
 read -r -a compositions <<<"${KEEL_CONFORMANCE_COMPOSITIONS:-dns panel dns,panel}"
-first_party=(dns panel)
 scheme=https
 cacert=""
 database=""
@@ -181,11 +180,6 @@ stop_serve() {
   fi
 }
 
-composed() {
-  local products=$1 product=$2
-  case ",$products," in *",$product,"*) return 0 ;; *) return 1 ;; esac
-}
-
 run_composition() {
   local products=$1 index=$2
   local product tmp
@@ -219,16 +213,6 @@ EOF
   for product in "${enabled[@]}"; do
     keel_ok "$site/enable-$product.out" product enable "$product"
   done
-  keel_ok "$site/features.out" product features
-  for product in "${first_party[@]}"; do
-    if composed "$products" "$product"; then
-      grep -q "^$product\." "$site/features.out" \
-        || fail "keel product features names no feature of $product, which the composition $products enables"
-    elif grep -q "^$product\." "$site/features.out"; then
-      fail "keel product features names a feature of $product, which the composition $products leaves disabled"
-    fi
-  done
-  echo "keel product features names the features of the enabled products and of no other"
   start_serve
 
   local root_account=00000000000000000000000000
@@ -257,6 +241,13 @@ EOF
     args+=(--cacert "$cacert")
   fi
   KEEL_CONFORMANCE_ADMIN_PASSWORD="$admin_password" "$conformance" "${args[@]}"
+
+  case ",$products," in *,dns,*)
+    keel_ok "$site/off.json" ctl keel.component.off 'ids=["dns"]'
+    run_keel ctl dns.zone.list --out json >"$site/refused.json" 2>&1 || true
+    grep -q '"forbidden"' "$site/refused.json" && grep -q '"keel.error.component_off"' "$site/refused.json" || fail "a function of a turned-off component was not refused"
+    echo "ok: a function of a turned-off component answers forbidden with keel.error.component_off" ;;
+  esac
 
   stop_serve || fail "keel serve did not stop cleanly"
   teardown || fail "the composition $products was not torn down cleanly"

@@ -5,6 +5,18 @@
         "template": "The stored default template {template} of the account {account} is not an identifier"
       }
     },
+    "component": {
+      "replicas": "{count} zones of other servers",
+      "replicas_kept": "{count} zones of other servers are still served",
+      "replicas_kept_one": "1 zone of another server is still served",
+      "replicas_one": "1 zone of another server",
+      "title": "DNS",
+      "zones": "{count} zones",
+      "zones_kept": "{count} zones are still served",
+      "zones_kept_one": "1 zone is still served",
+      "zones_one": "1 zone",
+      "zones_zero": "no zones"
+    },
     "primary": {
       "action": {
         "add": "Add server",
@@ -263,6 +275,7 @@
         "dnssec": "DNSSEC",
         "edit": "Edit",
         "log": "History",
+        "move": "Change account",
         "primaries": "Primary servers",
         "records": "Records",
         "secondaries": "Secondary servers",
@@ -303,6 +316,7 @@
       "error": {
         "account": "The stored account {account} of a zone is not an identifier",
         "backup": "The zone file {file} could not be copied into the backup",
+        "changed": "The zones changed while they were being moved. Try again.",
         "exists": "The zone {name} already exists",
         "id": "The stored id {id} of a zone is not an identifier",
         "inside_foreign_zone": "The zone {name} lies inside a zone that belongs to another account",
@@ -312,6 +326,7 @@
       },
       "expire": "Expire, seconds",
       "failed": "The zone {name} could not be published: {error}",
+      "ids": "Zones",
       "ip": "IPv4 address the template points to",
       "ip6": "IPv6 address the template points to",
       "list": {
@@ -325,6 +340,10 @@
         "zones": "Zones"
       },
       "minimum": "Negative caching TTL, seconds",
+      "move": {
+        "submit": "Change",
+        "title": "Change the account of zones"
+      },
       "name": "Name",
       "page": {
         "main": "Zone",

@@ -1,0 +1,88 @@
+{
+  "keel": 1,
+  "name": "auth.identity.link",
+  "module": "auth",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "auth.password.manage"
+  },
+  "params": {
+    "title": "IdentityLink",
+    "type": "object",
+    "properties": {
+      "method": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 26
+      },
+      "current": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password"
+        }
+      },
+      "code": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        }
+      }
+    },
+    "required": [
+      "method"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "ProviderStarted",
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "binder": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "url",
+      "state",
+      "binder",
+      "expiresAt"
+    ]
+  }
+}

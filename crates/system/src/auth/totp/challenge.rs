@@ -23,7 +23,13 @@ pub fn hash(challenge: &str) -> String {
     session::hash(challenge)
 }
 
-pub async fn create(db: &Db, principal: Id, client: &Client, now: DateTime<Utc>) -> Result<Secret> {
+pub async fn create(
+    db: &Db,
+    principal: Id,
+    client: &Client,
+    now: DateTime<Utc>,
+    method: &str,
+) -> Result<Secret> {
     let challenge = hex(&random_bytes(CHALLENGE_LEN)?);
     login_challenge::ActiveModel {
         challenge_hash: Set(hash(&challenge)),
@@ -32,6 +38,7 @@ pub async fn create(db: &Db, principal: Id, client: &Client, now: DateTime<Utc>)
         expires_at: Set(now + lifetime()),
         used_at: Set(None),
         created_at: Set(now),
+        method: Set(Some(method.to_owned())),
     }
     .insert(db)
     .await?;

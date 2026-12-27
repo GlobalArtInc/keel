@@ -4,7 +4,9 @@ mod channel;
 mod config;
 mod dump;
 mod entity;
+mod follow;
 mod history;
+mod outcome;
 mod poll;
 mod request;
 mod status;
@@ -30,6 +32,7 @@ pub use config::{CHANNEL_URL, ERROR_CHANNEL_INSECURE, ERROR_CHANNEL_URL, SECTION
 pub use dump::{
     DIRECTORY as BACKUPS_DIRECTORY, MANIFEST as DUMP_MANIFEST, TABLE_EXTENSION as DUMP_EXTENSION,
 };
+pub use outcome::RESULT_PATH;
 pub use poll::{JOB_ID as POLL_JOB, PROBLEM_KEY, SCHEDULE as POLL_SCHEDULE};
 pub use request::FILE as REQUEST_FILE;
 
@@ -100,6 +103,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .start(move |ctx| async move {
             if started.set(ctx.db()).is_err() {
                 tracing::warn!("the update module was started twice; the first pool stands");
+            }
+            if let Err(error) = follow::recall(&ctx).await {
+                tracing::warn!(error = %error, "the outcome of the last update is not known");
             }
             Ok(())
         });

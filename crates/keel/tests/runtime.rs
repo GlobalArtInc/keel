@@ -103,10 +103,6 @@ static PROBE: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[Edition {
-        id: "lite",
-        features: &[],
-    }],
     i18n: &[(
         "en",
         r#"{ "product": { "probe": { "brand": "Probe" } }, "menu": { "probe": "Probe" } }"#,

@@ -470,6 +470,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: None,
                         input: None,
+                        ..ConfirmDetails::default()
                     }),
             )
             .action(

@@ -89,8 +89,6 @@ pub struct Access {
     pub level: Level,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub feature: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -142,6 +140,8 @@ pub struct KeelAttrs {
     pub upload: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileAttrs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -401,6 +401,19 @@ mod tests {
     }
 
     #[test]
+    fn a_property_names_the_component_it_belongs_to() {
+        let field = json_schema!({ "type": "integer", "x-keel": { "component": "hosting.site" } });
+        let keel = KeelAttrs::of(&field).unwrap().unwrap();
+        assert_eq!(keel.component.as_deref(), Some("hosting.site"));
+        assert_eq!(
+            serde_json::to_value(&keel).unwrap(),
+            json!({ "component": "hosting.site" })
+        );
+        let wrong = json_schema!({ "x-keel": { "component": true } });
+        assert!(KeelAttrs::of(&wrong).is_err());
+    }
+
+    #[test]
     fn a_file_attribute_names_the_size_cap_and_the_admitted_types() {
         let field = json_schema!({
             "type": "string",
@@ -474,7 +487,6 @@ mod tests {
             access: Access {
                 level: Level::Reseller,
                 permission: None,
-                feature: None,
             },
             key: None,
             idempotency: Idempotency::Optional,

@@ -38,6 +38,8 @@ pub struct SendTo {
     pub params: Value,
     #[serde(default)]
     pub unverified: bool,
+    #[serde(default, rename = "lastConfirmed")]
+    pub last_confirmed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -61,12 +63,17 @@ pub async fn enqueue(call: &Call<SendTo>, mailer: &Mailer) -> Result<Sent> {
         .by_id(params.principal, db)
         .await?
         .ok_or_else(|| KeelError::validation(ERROR_PRINCIPAL).field("principal"))?;
-    let address = call
-        .require::<dyn AddressSource>()?
-        .email(params.principal, db)
-        .await?
-        .filter(|address| address.verified || params.unverified)
-        .ok_or_else(|| KeelError::validation(ERROR_NO_ADDRESS).field("principal"))?;
+    let addresses = call.require::<dyn AddressSource>()?;
+    let address = if params.last_confirmed {
+        addresses.last_confirmed(params.principal, db).await?
+    } else {
+        addresses
+            .email(params.principal, db)
+            .await?
+            .filter(|address| address.verified || params.unverified)
+            .map(|address| address.value)
+    }
+    .ok_or_else(|| KeelError::validation(ERROR_NO_ADDRESS).field("principal"))?;
     let channel = channel::Entity::find()
         .filter(channel::Column::Enabled.eq(true))
         .filter(channel::Column::Kind.eq(ChannelKind::Email.as_str()))
@@ -86,7 +93,7 @@ pub async fn enqueue(call: &Call<SendTo>, mailer: &Mailer) -> Result<Sent> {
         channel_id: Set(channel.id),
         channel: Set(channel.name),
         template: Set(params.template.clone()),
-        address: Set(address.value),
+        address: Set(address),
         params_sealed: Set(Some(sealed)),
         attempt: Set(0),
         state: Set(STATE_PENDING.to_owned()),

@@ -273,11 +273,13 @@ impl Notifier {
 
 type PollFuture = std::pin::Pin<Box<dyn Future<Output = Result<Vec<Raise>>> + Send + 'static>>;
 type Poll = Arc<dyn Fn(Db) -> PollFuture + Send + Sync>;
+type Silent = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ProblemSource {
     id: String,
     poll: Poll,
+    silent: Option<Silent>,
 }
 
 impl ProblemSource {
@@ -289,7 +291,20 @@ impl ProblemSource {
         Self {
             id: id.to_owned(),
             poll: Arc::new(move |db| Box::pin(poll(db))),
+            silent: None,
         }
+    }
+
+    pub fn silent_when<F>(mut self, subject: F) -> Self
+    where
+        F: Fn(&str) -> bool + Send + Sync + 'static,
+    {
+        self.silent = Some(Arc::new(subject));
+        self
+    }
+
+    pub fn is_silent(&self, subject: &str) -> bool {
+        self.silent.as_ref().is_some_and(|silent| silent(subject))
     }
 
     pub fn id(&self) -> &str {

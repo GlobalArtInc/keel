@@ -19,6 +19,7 @@ pub use sink::{
 pub const FUNCTIONS: [&str; 2] = ["audit.list", "audit.get"];
 pub const MENU_PATH: &str = "monitor/logs/audit";
 const SIGN_IN: &str = "auth.login";
+const SIGN_INS: [&str; 3] = ["auth.login", "auth.provider.finish", "auth.passkey.verify"];
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/audit").table("keel_migration_audit");
@@ -41,7 +42,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(
             DashboardWidget::list("audit.list", 5)
                 .title("audit.widget.signins")
-                .filter("function", SIGN_IN)
+                .filter_any("function", SIGN_INS)
                 .level(Level::Admin)
                 .order(120)
                 .aside()

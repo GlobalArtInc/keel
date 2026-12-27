@@ -8,6 +8,7 @@ use crate::api::Password;
 const DETAIL: &str = "detail";
 const CLIP: usize = 200;
 const DETAIL_LIMIT: usize = 2000;
+const UNDEFINED_DATABASE: &str = "3D000";
 const HIDDEN: &str = "the server text is withheld because the statement carried a password";
 
 pub(crate) const AUTH: &str = "dbclient.error.auth";
@@ -172,6 +173,13 @@ pub(crate) fn number(error: &sqlx::Error) -> Option<u16> {
     }
 }
 
+pub(crate) fn undefined_database(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Database(database) => database.code().as_deref() == Some(UNDEFINED_DATABASE),
+        _ => false,
+    }
+}
+
 fn postgres_key(state: &str) -> &'static str {
     match state {
         "28P01" | "28000" => AUTH,
@@ -179,7 +187,7 @@ fn postgres_key(state: &str) -> &'static str {
         "42P04" | "42710" => EXISTS,
         "55006" | "2BP01" | "55P03" | "40P01" | "40001" | "53300" => BUSY,
         "57014" => TIMEOUT,
-        "3D000" | "42704" => NOT_FOUND,
+        UNDEFINED_DATABASE | "42704" => NOT_FOUND,
         "0A000" => UNSUPPORTED,
         other if other.starts_with("08") => CONNECT,
         _ => SERVER,

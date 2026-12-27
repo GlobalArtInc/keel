@@ -19,6 +19,8 @@ use tokio::time::{Instant, MissedTickBehavior};
 use super::auth::{self, Standing};
 use super::events::{KEEP_ALIVE_COMMENT, Opened, Streams, draining, meta_invalidate, session_key};
 use super::live::Resolvers;
+use crate::dispatcher::guards;
+use crate::registry::Registry;
 
 pub const LINE_EVENT: &str = "line";
 pub const END_EVENT: &str = "end";
@@ -53,6 +55,7 @@ pub(super) struct Tail {
     pub(super) on_behalf: Option<String>,
     pub(super) client: Client,
     pub(super) resolvers: Resolvers,
+    pub(super) registry: Arc<Registry>,
     pub(super) keep_alive: Duration,
     pub(super) db: DatabaseConnection,
 }
@@ -151,7 +154,10 @@ async fn still_admitted(tail: &Tail, tx: &mpsc::Sender<SseEvent>) -> bool {
     )
     .await;
     match standing {
-        Standing::Same(principal) => principal.level == tail.principal.level,
+        Standing::Same(principal) => {
+            principal.level == tail.principal.level
+                && guards::component(&tail.registry, &tail.function, &principal).is_ok()
+        }
         Standing::Another => {
             let _ = tx.send(meta_invalidate(&Value::Null)).await;
             false

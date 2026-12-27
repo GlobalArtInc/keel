@@ -1,0 +1,3 @@
+{params.what} can now sign in as {principal}. It was added on {params.at} from {params.ip}.
+
+If this was not you, remove it on the Security page and change the password: {params.link}

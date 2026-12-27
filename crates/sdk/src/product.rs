@@ -15,7 +15,6 @@ pub struct ProductManifest {
     pub menu: &'static [MenuGroup],
     pub levels: LevelLabels,
     pub account_kinds: &'static [&'static str],
-    pub editions: &'static [Edition],
     pub i18n: &'static [(&'static str, &'static str)],
     pub assets: &'static [Asset],
 }
@@ -81,19 +80,9 @@ pub struct LevelLabels {
     pub disabled: &'static [Level],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Edition {
-    pub id: &'static str,
-    pub features: &'static [&'static str],
-}
-
 impl ProductManifest {
     pub fn module_ids(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.modules.iter().map(|module| module.id)
-    }
-
-    pub fn default_edition(&self) -> Option<&'static Edition> {
-        self.editions.first()
     }
 
     pub fn asset(&self, id: &str) -> Option<&'static Asset> {
@@ -102,6 +91,10 @@ impl ProductManifest {
 
     pub fn logo(&self) -> Option<&'static Asset> {
         self.asset(self.brand.logo)
+    }
+
+    pub fn mark(&self) -> Option<&'static Asset> {
+        self.asset(&format!("product.{}.mark", self.id))
     }
 }
 
@@ -118,7 +111,6 @@ impl fmt::Debug for ProductManifest {
             .field("menu", &self.menu)
             .field("levels", &self.levels)
             .field("account_kinds", &self.account_kinds)
-            .field("editions", &self.editions)
             .field(
                 "i18n",
                 &self.i18n.iter().map(|(lang, _)| *lang).collect::<Vec<_>>(),
@@ -194,32 +186,25 @@ mod tests {
             disabled: &[Level::Reseller],
         },
         account_kinds: &["user"],
-        editions: &[
-            Edition {
-                id: "lite",
-                features: &["note.basic"],
+        i18n: &[("en", r#"{ "product": { "demo": { "brand": "Demo" } } }"#)],
+        assets: &[
+            Asset {
+                id: "product.demo.logo",
+                content_type: "image/svg+xml",
+                bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
             },
-            Edition {
-                id: "pro",
-                features: &["note.basic", "note.export"],
+            Asset {
+                id: "product.demo.mark",
+                content_type: "image/svg+xml",
+                bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
             },
         ],
-        i18n: &[("en", r#"{ "product": { "demo": { "brand": "Demo" } } }"#)],
-        assets: &[Asset {
-            id: "product.demo.logo",
-            content_type: "image/svg+xml",
-            bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
-        }],
     };
 
     #[test]
     fn a_bundle_lives_in_a_static_and_names_its_modules_by_definition() {
         assert_eq!(DEMO.module_ids().collect::<Vec<_>>(), ["note"]);
         assert!(std::ptr::eq(DEMO.modules[0], &NOTE));
-        assert_eq!(
-            DEMO.default_edition().map(|edition| edition.id),
-            Some("lite")
-        );
         assert_eq!(
             LevelLabels::default(),
             LevelLabels {
@@ -242,7 +227,10 @@ mod tests {
         assert!(std::ptr::eq(DEMO.bridges[0].side(false), &REMOTE));
         assert!(debug.contains("hue: 150"), "{debug}");
         assert!(debug.contains("i18n: [\"en\"]"), "{debug}");
-        assert!(debug.contains("assets: [\"product.demo.logo\"]"), "{debug}");
+        assert!(
+            debug.contains("assets: [\"product.demo.logo\", \"product.demo.mark\"]"),
+            "{debug}"
+        );
     }
 
     #[test]
@@ -253,6 +241,8 @@ mod tests {
         assert!(logo.bytes.starts_with(b"<svg"));
         assert!(std::ptr::eq(logo, DEMO.asset("product.demo.logo").unwrap()));
         assert!(DEMO.asset("product.demo.icon").is_none());
+        let mark = DEMO.mark().expect("the mark asset");
+        assert_eq!(mark.id, "product.demo.mark");
         assert_eq!(
             format!("{logo:?}"),
             format!(

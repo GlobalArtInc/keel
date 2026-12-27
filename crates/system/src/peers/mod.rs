@@ -38,7 +38,8 @@ pub use delivery::{
     FEED_LIMIT_MAX, FEED_SCAN, HOOK, MAX_TYPES, YEARS,
 };
 pub use functions::{
-    DELETE, ERROR_STORED, EVENT_CREATED, EVENT_DELETED, EVENT_ROTATED, GET, LIST, STATUS_ACTIVE,
+    DELETE, ERROR_LINKED, ERROR_STORED, EVENT_CREATED, EVENT_DELETED, EVENT_ROTATED, GET, LIST,
+    STATUS_ACTIVE,
 };
 pub use identity::{MASKS as IDENTITY_MASKS, UPSERTS};
 pub use inbox::{
@@ -115,6 +116,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide(reach)
         .provide(offered)
         .contribute(check::job())
+        .contribute(PrincipalLifecycle::new().on_delete(functions::forget_principals))
         .within(UPSERTS[0], identity::bound)
         .within(UPSERTS[1], identity::bound)
         .function(functions::list())

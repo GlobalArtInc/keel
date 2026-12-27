@@ -1,8 +1,16 @@
+import { Location } from '@angular/common';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Router, type CanActivateFn, type CanMatchFn, type UrlTree } from '@angular/router';
+import {
+  RedirectCommand,
+  Router,
+  type CanActivateFn,
+  type CanMatchFn,
+  type UrlTree,
+} from '@angular/router';
 import { KeelAuth, KeelBoot, KeelI18n } from '@globalart/keel/client';
 import type { Boot } from '@globalart/keel/meta';
 import { SCREEN_PATH } from '@globalart/keel/renderer';
+import { KeelSignInState } from './login/sign-in-state';
 import { KeelProducts } from './products';
 
 export const LOGIN_PATH = 'login';
@@ -10,6 +18,9 @@ export const LOGOUT_PATH = 'logout';
 export const SETUP_PATH = 'setup';
 export const RESET_PATH = 'reset';
 export const VERIFY_PATH = 'verify';
+export const CALLBACK_ROOT = 'auth';
+export const CALLBACK_METHOD = 'method';
+export const CALLBACK_PATH = `${CALLBACK_ROOT}/callback/:${CALLBACK_METHOD}`;
 export const RETURN_TO = 'returnTo';
 export const GUEST_LANG = 'en';
 export const HOME_URL = '/';
@@ -24,7 +35,9 @@ export function firstSegment(url: string): string {
 
 export function authRoute(url: string): boolean {
   const segment = firstSegment(url);
-  return [LOGIN_PATH, LOGOUT_PATH, SETUP_PATH, RESET_PATH, VERIFY_PATH].includes(segment);
+  return [LOGIN_PATH, LOGOUT_PATH, SETUP_PATH, RESET_PATH, VERIFY_PATH, CALLBACK_ROOT].includes(
+    segment,
+  );
 }
 
 export function returnable(url: string): boolean {
@@ -67,10 +80,11 @@ export class KeelStartup {
     if (failure !== null) {
       return Promise.reject(failure);
     }
-    if (this.pending === null) {
-      this.pending = this.boot.loaded() ? Promise.resolve() : this.start();
-    }
-    return this.pending.then(() => this.finish()).catch((error: unknown) => this.fail(error));
+    this.pending ??= this.boot.loaded() ? Promise.resolve() : this.start();
+    const attempt = this.pending;
+    return attempt
+      .then(() => this.finish(attempt))
+      .catch((error: unknown) => this.fail(attempt, error));
   }
 
   reset(): void {
@@ -84,29 +98,50 @@ export class KeelStartup {
     await this.boot.load();
   }
 
-  private async finish(): Promise<Boot> {
+  private async finish(attempt: Promise<void>): Promise<Boot> {
     const payload = this.boot.payload();
     if (payload === null) {
       throw new TypeError('the boot was dropped while the shell was starting');
     }
-    await Promise.all([this.speak(payload), this.products.load(payload)]);
+    await Promise.all([this.speak(attempt, payload), this.products.load(payload)]);
     return payload;
   }
 
-  private fail(error: unknown): never {
-    this.pending = null;
-    this.failed.set(error ?? new Error('the shell did not start'));
+  private fail(attempt: Promise<void>, error: unknown): never {
+    if (this.pending === attempt) {
+      this.pending = null;
+      this.failed.set(error ?? new Error('the shell did not start'));
+    }
     throw error;
   }
 
-  private async speak(payload: Boot): Promise<void> {
+  private async speak(attempt: Promise<void>, payload: Boot): Promise<void> {
     const lang = payload.principal?.lang ?? GUEST_LANG;
     if (this.spoken !== lang) {
       await this.i18n.load(lang);
-      this.spoken = lang;
+      if (this.pending === attempt) {
+        this.spoken = lang;
+      }
     }
   }
 }
+
+export const keelArrival: CanActivateFn = (route, state) => {
+  const end = state.url.search(/[?#]/);
+  if (end < 0) {
+    return true;
+  }
+  const router = inject(Router);
+  const path = state.url.slice(0, end);
+  inject(KeelSignInState).leaveArrival({
+    code: route.queryParamMap.get('code'),
+    state: route.queryParamMap.get('state'),
+    iss: route.queryParamMap.get('iss'),
+    error: route.queryParamMap.get('error'),
+  });
+  inject(Location).replaceState(path);
+  return new RedirectCommand(router.parseUrl(path), { replaceUrl: true });
+};
 
 export const keelReady: CanActivateFn & CanMatchFn = async () => {
   const startup = inject(KeelStartup);

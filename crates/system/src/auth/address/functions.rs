@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::system::Caller;
+use keel_sdk::system::{CallExt, Caller};
 
 use super::super::entity::principal_address;
 use super::super::functions::below_caller;
-use super::super::mail::{self, Purpose, SETTING_SHELL_URL, VERIFY_TEMPLATE};
-use super::super::password::Passwords;
+use super::super::limits::Lockout;
+use super::super::mail::{self, CHANGED_TEMPLATE, Purpose, SETTING_SHELL_URL, VERIFY_TEMPLATE};
+use super::super::own;
+use super::super::password::{self, Passwords, credentials};
 use super::{confirm, row, store};
 
 pub const GET: &str = "auth.address.get";
@@ -102,7 +104,7 @@ pub fn get() -> FunctionDef {
         })
 }
 
-pub fn set(passwords: Arc<Passwords>) -> FunctionDef {
+pub fn set(passwords: Arc<Passwords>, lockout: Arc<Lockout>) -> FunctionDef {
     function::<AddressSet, AddressView>(SET)
         .kind(Kind::Form)
         .access(Level::User, PERMISSION)
@@ -110,6 +112,7 @@ pub fn set(passwords: Arc<Passwords>) -> FunctionDef {
         .ui(Form::new("auth.address.set.title").page("main", ["principal", "value", "current"]))
         .handler(move |call: Call<AddressSet>| {
             let passwords = passwords.clone();
+            let lockout = lockout.clone();
             async move {
                 let params = call.params();
                 let value = params.value.trim().to_owned();
@@ -117,8 +120,8 @@ pub fn set(passwords: Arc<Passwords>) -> FunctionDef {
                 if let Some(target) = other(&call, params.principal).await? {
                     let tx = call.tx()?;
                     store(tx, target, &value, Some(now), now).await?;
-                    mail::consume_all(tx, Purpose::Verify, target, now).await?;
                     mail::consume_all(tx, Purpose::Reset, target, now).await?;
+                    mail::consume_all(tx, Purpose::Verify, target, now).await?;
                     return Ok(view(target, row(tx, target).await?));
                 }
                 let me = call.principal().id;
@@ -128,22 +131,19 @@ pub fn set(passwords: Arc<Passwords>) -> FunctionDef {
                 {
                     return Ok(view(me, Some(existing)));
                 }
-                let Some(current) = &params.current else {
-                    return Err(
-                        KeelError::validation("auth.error.current_required").field("current")
-                    );
-                };
-                passwords
-                    .verify(&call.principal().login, current, call.db())
-                    .await?;
+                let current = params.current.as_ref();
+                let verified = own::password(&call, &passwords, &lockout, current).await?;
+                let tx = call.tx()?;
+                if password::shared(tx, me).await? != Some(verified) {
+                    return Err(credentials());
+                }
                 let url: String = call.setting(SETTING_SHELL_URL).await?;
                 let base = mail::shell_base(&url)
                     .ok_or_else(|| KeelError::unavailable("auth.error.shell_url"))?
                     .to_owned();
-                let tx = call.tx()?;
                 store(tx, me, &value, None, now).await?;
-                mail::consume_all(tx, Purpose::Verify, me, now).await?;
                 mail::consume_all(tx, Purpose::Reset, me, now).await?;
+                mail::consume_all(tx, Purpose::Verify, me, now).await?;
                 let token = mail::issue(
                     tx,
                     Purpose::Verify,
@@ -153,12 +153,30 @@ pub fn set(passwords: Arc<Passwords>) -> FunctionDef {
                     now,
                 )
                 .await?;
+                let stored = row(tx, me).await?;
+                let caller = call.require::<dyn Caller>()?;
+                if stored.as_ref().is_some_and(|row| row.previous.is_some()) {
+                    let ip = call.client().and_then(|client| client.ip);
+                    let params = json!({
+                        "address": value,
+                        "at": mail::moment(now),
+                        "ip": ip.map_or_else(|| "-".to_owned(), |ip| ip.to_string()),
+                    });
+                    let caller = caller.clone();
+                    call.after_commit(move |_| async move {
+                        if let Err(error) =
+                            mail::notice(caller.as_ref(), me, CHANGED_TEMPLATE, params).await
+                        {
+                            tracing::warn!(principal = %me, error = %error, "the notice of a changed address was not queued");
+                        }
+                        Ok(())
+                    });
+                }
                 let params = json!({
                     "link": mail::link(&base, Purpose::Verify, &token),
                     "address": value,
                     "hours": VERIFY_HOURS,
                 });
-                let caller = call.require::<dyn Caller>()?;
                 call.after_commit(move |_| async move {
                     if let Err(error) =
                         mail::send(caller.as_ref(), me, VERIFY_TEMPLATE, params, true).await
@@ -167,7 +185,7 @@ pub fn set(passwords: Arc<Passwords>) -> FunctionDef {
                     }
                     Ok(())
                 });
-                Ok(view(me, row(tx, me).await?))
+                Ok(view(me, stored))
             }
         })
 }

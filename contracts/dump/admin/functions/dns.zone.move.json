@@ -1,0 +1,77 @@
+{
+  "keel": 1,
+  "name": "dns.zone.move",
+  "module": "dns",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "reseller",
+    "permission": "dns.zone.manage"
+  },
+  "params": {
+    "title": "ZoneMove",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        },
+        "minItems": 1,
+        "maxItems": 500,
+        "x-keel": {
+          "options": "dns.zone.options"
+        },
+        "x-ui": {
+          "control": "select"
+        }
+      },
+      "account": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "keel.account.options"
+        }
+      }
+    },
+    "required": [
+      "ids",
+      "account"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ZonesMoved",
+    "type": "object",
+    "properties": {
+      "moved": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "moved"
+    ]
+  },
+  "ui": {
+    "title": "dns.zone.move.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "ids",
+          "account"
+        ]
+      }
+    ],
+    "submit": "dns.zone.move.submit",
+    "submit_icon": "move"
+  }
+}

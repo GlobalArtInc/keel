@@ -18,6 +18,7 @@ async fn switch_zones(call: Call<Id>) -> Result<()> {
 async fn drop_zones(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
+    switch::serialise(tx, &account).await?;
     let rows = zone::Entity::find()
         .filter(zone::Column::AccountId.eq(account.as_str()))
         .all(tx)

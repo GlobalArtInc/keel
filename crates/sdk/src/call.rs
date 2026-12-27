@@ -28,6 +28,9 @@ const SERVICE_MISSING_KEY: &str = "keel.error.service_missing";
 const ACCOUNT_NOT_FOUND_KEY: &str = "keel.error.account_not_found";
 const ACCOUNT_DELETING_KEY: &str = "keel.account.error.deleting";
 const ACCOUNT_FIELD: &str = "account";
+const SIGNED_IN_CHARS: usize = 64;
+
+type SignedIn = Arc<Mutex<Option<String>>>;
 
 pub struct Call<P> {
     state: Arc<CallState>,
@@ -44,10 +47,12 @@ pub(crate) struct CallState {
     services: Arc<Services>,
     invoker: Option<Arc<dyn Invoker>>,
     client: Option<Client>,
+    signed_in: SignedIn,
     tz: Tz,
     task: Option<TaskHandle>,
     events: Mutex<Vec<Emitted>>,
     after_commit: Mutex<Vec<AfterCommitHook>>,
+    on_commit: Mutex<Vec<CommitHook>>,
     session: Mutex<Option<SessionChange>>,
     resolved: Mutex<Option<Id>>,
     list: Mutex<Option<Arc<crate::list::ListSpec>>>,
@@ -72,6 +77,9 @@ pub struct Emitted {
     pub subject: Option<EventSubject>,
     pub data: Value,
 }
+
+#[doc(hidden)]
+pub type CommitHook = Box<dyn FnOnce() + Send>;
 
 pub type AfterCommitHook = Box<dyn FnOnce(AfterContext) -> BoxFuture<'static, Result<()>> + Send>;
 
@@ -216,6 +224,15 @@ impl<P> Call<P> {
             .push(Box::new(move |context| Box::pin(hook(context))));
     }
 
+    #[doc(hidden)]
+    pub fn on_commit(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state
+            .on_commit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new(hook));
+    }
+
     pub fn require<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         self.state.services.get::<T>().ok_or_else(|| {
             KeelError::internal("keel.error.service_missing")
@@ -351,6 +368,18 @@ impl<P> Call<P> {
             .unwrap_or_else(PoisonError::into_inner) = Some(change);
     }
 
+    pub(crate) fn sign_in_as(&self, login: &str) {
+        if login.is_empty() {
+            return;
+        }
+        *self
+            .state
+            .signed_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            Some(login.chars().take(SIGNED_IN_CHARS).collect());
+    }
+
     pub(crate) fn state_clone(&self) -> Arc<CallState> {
         self.state.clone()
     }
@@ -415,6 +444,7 @@ pub struct CallBuilder {
     services: Arc<Services>,
     invoker: Option<Arc<dyn Invoker>>,
     client: Option<Client>,
+    signed_in: SignedIn,
     tz: Tz,
     task: Option<TaskHandle>,
 }
@@ -429,6 +459,7 @@ impl CallBuilder {
             services: Arc::new(Services::new()),
             invoker: None,
             client: None,
+            signed_in: SignedIn::default(),
             tz: Tz::UTC,
             task: None,
         }
@@ -436,6 +467,11 @@ impl CallBuilder {
 
     pub fn client(mut self, client: Option<Client>) -> Self {
         self.client = client;
+        self
+    }
+
+    pub fn signed_in(mut self, slot: SignedIn) -> Self {
+        self.signed_in = slot;
         self
     }
 
@@ -496,10 +532,12 @@ impl CallBuilder {
             services: self.services,
             invoker: self.invoker,
             client: self.client,
+            signed_in: self.signed_in,
             tz: self.tz,
             task: self.task,
             events: Mutex::new(Vec::new()),
             after_commit: Mutex::new(Vec::new()),
+            on_commit: Mutex::new(Vec::new()),
             session: Mutex::new(None),
             resolved: Mutex::new(None),
             list: Mutex::new(None),
@@ -631,6 +669,17 @@ impl CallHandle {
             &mut *self
                 .0
                 .after_commit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn take_on_commit(&self) -> Vec<CommitHook> {
+        std::mem::take(
+            &mut *self
+                .0
+                .on_commit
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         )

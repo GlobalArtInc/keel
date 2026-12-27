@@ -863,6 +863,7 @@ async fn the_code_and_the_challenge_are_masked_in_the_audit_event_and_the_descri
         .find(|event| event.function == "auth.totp.verify")
         .expect("the failed verify is audited");
     assert!(!failed.outcome.is_committed());
+    assert_eq!(failed.principal.login, "a1");
     assert_eq!(failed.params["challenge"], json!("***"));
     assert_eq!(failed.params["code"], json!("***"));
     let confirmed = events
@@ -881,8 +882,13 @@ async fn the_code_and_the_challenge_are_masked_in_the_audit_event_and_the_descri
             "auth.address.verify",
             "auth.key.redeem",
             "auth.login",
+            "auth.method.offered",
+            "auth.passkey.challenge",
+            "auth.passkey.verify",
             "auth.password.reset.confirm",
             "auth.password.reset.request",
+            "auth.provider.finish",
+            "auth.provider.start",
             "auth.totp.verify"
         ]
     );

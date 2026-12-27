@@ -260,6 +260,32 @@ changed since; a zone or an account that was changed stays, and the report says 
 4. Keep the old server running, unchanged, for at least two days. If something changed there in the
    meantime, read it again and import once more.
 
+## Components
+
+Installation → Components lists the parts of the installation: Web server, Files, FTP server,
+Databases, DNS, Mail server and Site backups. Only an administrator turns one off or on. A part
+that is off is hidden from everyone, clients and resellers included, in the menu, on the home page
+and in forms, and a call of a person or of an API token to it, `keel ctl` included, answers `403`
+with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
+and come back with it, except one that was turned off by hand.
+
+Nothing is stopped, deleted or uninstalled. Data, configuration, packages and services stay: sites
+are served, certificates renewed, scheduled backups made, zones replicated to linked servers, and
+tasks already queued finish. A billing system gets no new orders for a part that is off, and what
+it sold before can still be suspended, resumed and closed. Problems about a part that is off are
+not reported: the open ones close without a message and are raised again after it is turned on. A
+user who still has sites cannot be deleted while Web server is off; turn it on and delete them
+first.
+
+A part can be turned on from the shell as well:
+
+```
+runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
+```
+
+The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
+`hosting.mail` and `hosting.backup`; `keel ctl keel.component.list` shows the state of each.
+
 ## Run it
 
 | Task | How |
@@ -270,7 +296,7 @@ changed since; a zone or an account that was changed stays, and the report says 
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
-| Reset a password | `runuser -u keel -- keel ctl auth.password.set principal=<id> password=<new>` |
+| Reset a password | `read -rs NEW`, type it, then `runuser -u keel -- keel ctl auth.password.set principal=<id> password="$NEW"`; written straight into the command it stays in the shell history |
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
@@ -315,6 +341,8 @@ list of what is left to later milestones is at the end of the manual and in
 
 ## Where the detail is
 
+- [sign-in-methods.md](sign-in-methods.md): sign-in through outside services and passkeys, what to
+  enter at each provider, letting someone go and a taken-over login.
 - [deploy/README.md](../../deploy/README.md): the installer's flags, the processes and who runs
   them, the host agent and its policy, KeelDNS, KeelPanel, licenses, updates, backups, diagnostics,
   uninstalling.

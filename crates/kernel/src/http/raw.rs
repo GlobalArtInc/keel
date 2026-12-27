@@ -269,6 +269,7 @@ async fn serve(
                 on_behalf: auth::on_behalf(headers),
                 client,
                 resolvers: live.resolvers.clone(),
+                registry: live.registry.clone(),
                 keep_alive: state.options.sse_keep_alive.max(KEEP_ALIVE_FLOOR),
                 db: state.db.clone(),
             };

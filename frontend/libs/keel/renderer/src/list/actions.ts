@@ -44,6 +44,10 @@ export function actionOf(descriptor: Descriptor, id: string): Action | null {
   return actionsOf(descriptor).find((action) => action.id === id) ?? null;
 }
 
+export function inPanel(action: Action): boolean {
+  return action.row_only !== true;
+}
+
 export function isBulk(action: Action): boolean {
   return BULK_ROLES.includes(action.role);
 }
@@ -75,7 +79,7 @@ export function selectionActionsOf(descriptor: Descriptor, multiEdit: Action | n
   if (multiEdit !== null) {
     found.add(multiEdit);
   }
-  return [...found];
+  return [...found].filter(inPanel);
 }
 
 export function isSelectionBulk(action: Action, multiEdit: Action | null): boolean {
@@ -84,7 +88,9 @@ export function isSelectionBulk(action: Action, multiEdit: Action | null): boole
 
 export function toolbarActionsOf(descriptor: Descriptor): Action[] {
   const onRows = new Set(descriptor.ui?.row_actions ?? []);
-  return actionsOf(descriptor).filter((action) => !onRows.has(action.id) && !isBulk(action));
+  return actionsOf(descriptor).filter(
+    (action) => inPanel(action) && !onRows.has(action.id) && !isBulk(action),
+  );
 }
 
 export function defaultActionOf(descriptor: Descriptor): Action | null {

@@ -19,11 +19,12 @@ use crate::VERSION;
 use crate::backup::{self, BackupCliError, RESTORE_CLI, describe_manifest};
 use crate::doctor::SupportCliError;
 use crate::error::{Error, describe};
-use crate::privileged::{self, HostPolicy, PrivilegedError, Request, Runner, Source};
+use crate::privileged::{
+    self, HostPolicy, PrivilegedError, Report, Request, RequestError, Runner, Source,
+};
 use crate::products::{Switched, Wanted};
 use crate::runtime::{Runtime, Stopped};
 
-const LICENSE_RETIRED: &str = "warning: keel license install is retired; Keel needs no license, every installation has all features";
 const UPDATE_CHECK: &str = "update.check";
 const UPDATE_APPLY: &str = "update.apply";
 const UPDATE_ROLLBACK: &str = "update.rollback";
@@ -46,9 +47,7 @@ pub(crate) enum Command {
     Serve,
     #[command(about = "Apply the migrations of the enabled composition and exit")]
     Migrate,
-    #[command(
-        about = "List product bundles and their license features, enable or disable a bundle"
-    )]
+    #[command(about = "List product bundles, enable or disable a bundle")]
     Product {
         #[command(subcommand)]
         action: ProductAction,
@@ -63,8 +62,6 @@ pub(crate) enum Command {
         about = "The one root code path of the installation: serves the update policy, and the host policy once a product loads the host module"
     )]
     Privileged(PrivilegedArgs),
-    #[command(hide = true)]
-    License(LicenseCommand),
     #[command(about = "Write a backup archive of the installation, or inspect the manifest of one")]
     Backup(BackupArgs),
     #[command(about = "Restore a backup archive while the service is stopped")]
@@ -264,6 +261,13 @@ pub(crate) struct UpdateArgs {
     pub(crate) from_request: bool,
     #[arg(long, default_value = privileged::DEFAULT_REQUEST, value_name = "PATH")]
     pub(crate) request: PathBuf,
+    #[arg(
+        long,
+        default_value = privileged::DEFAULT_RESULT,
+        value_name = "PATH",
+        help = "Where --from-request leaves how it ended, for the kernel to read"
+    )]
+    pub(crate) result: PathBuf,
     #[arg(long, default_value = keel_release::CHANNEL_URL, value_name = "URL|DIR")]
     pub(crate) channel_url: String,
     #[arg(
@@ -359,8 +363,6 @@ impl UpdateStep {
 pub(crate) enum ProductAction {
     #[command(about = "Print every bundle this binary carries with its state")]
     List,
-    #[command(about = "Print the license features of the enabled bundles, one per line")]
-    Features,
     #[command(
         about = "Enable a bundle: over the control socket while the service runs, which restarts it, or in the database while it is stopped"
     )]
@@ -376,12 +378,6 @@ pub(crate) enum ProductAction {
         )]
         switch_remote: bool,
     },
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct LicenseCommand {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-    pub(crate) args: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -485,12 +481,6 @@ impl Runtime {
                             }
                             return Ok(ExitCode::SUCCESS);
                         }
-                        ProductAction::Features => {
-                            for feature in self.product_features(&config).await? {
-                                println!("{feature}");
-                            }
-                            return Ok(ExitCode::SUCCESS);
-                        }
                         ProductAction::Enable { id } => (id, Wanted::Enabled, false),
                         ProductAction::Disable { id, switch_remote } => {
                             (id, Wanted::Disabled, switch_remote)
@@ -554,10 +544,6 @@ impl Runtime {
                         None => load(cli.config.as_deref())?.socket,
                     };
                     Ok(update(&socket, &args).await)
-                }
-                Command::License(_) => {
-                    eprintln!("{LICENSE_RETIRED}");
-                    Ok(ExitCode::SUCCESS)
                 }
                 Command::Backup(args) => {
                     let config = load(cli.config.as_deref())?;
@@ -845,6 +831,24 @@ async fn privileged_update(args: UpdateArgs) -> ExitCode {
 }
 
 async fn run_update(args: UpdateArgs) -> Result<(), PrivilegedError> {
+    let from_request = args.action.is_none();
+    let report = Report::new(args.result.clone());
+    let mut asked = None;
+    let done = perform_update(args, &report, &mut asked).await;
+    if from_request
+        && let Err(error) = &done
+        && !matches!(error, PrivilegedError::Request(RequestError::Missing(_)))
+    {
+        report.failed(asked.as_ref(), error);
+    }
+    done
+}
+
+async fn perform_update(
+    args: UpdateArgs,
+    report: &Report,
+    asked: &mut Option<Request>,
+) -> Result<(), PrivilegedError> {
     let keys = match &args.release_key {
         Some(path) => KeyRing::new(PublicKey::read(path)?, Vec::new()),
         None => KeyRing::compiled()?,
@@ -873,8 +877,10 @@ async fn run_update(args: UpdateArgs) -> Result<(), PrivilegedError> {
             }
         }
         None => {
-            let request = Request::consume(&args.request)?;
-            let installed = runner.install(&request).await?;
+            let request = asked.insert(Request::consume(&args.request)?);
+            let installed = runner.install(request).await?;
+            report.succeeded(request);
+            runner.restart(false).await?;
             println!(
                 "installed {} from {} requested by {}; previous {}{}",
                 installed.version,
@@ -957,8 +963,6 @@ async fn signals() {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-
     use super::*;
 
     #[test]
@@ -974,13 +978,6 @@ mod tests {
             cli.command,
             Command::Product {
                 action: ProductAction::List
-            }
-        ));
-        let cli = Cli::try_parse_from(["keel", "product", "features"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Command::Product {
-                action: ProductAction::Features
             }
         ));
         let cli = Cli::try_parse_from(["keel", "product", "enable", "demo"]).unwrap();
@@ -1013,32 +1010,6 @@ mod tests {
                 }
             }
         ));
-    }
-
-    #[test]
-    fn the_retired_license_command_takes_any_arguments_and_stays_out_of_the_help() {
-        let cli = Cli::try_parse_from([
-            "keel",
-            "license",
-            "install",
-            "/root/keel.lease",
-            "--socket",
-            "/run/keel/core.sock",
-            "--out",
-            "table",
-        ])
-        .unwrap();
-        let Command::License(args) = cli.command else {
-            panic!("{:?}", cli.command);
-        };
-        assert_eq!(args.args.len(), 6);
-        assert!(Cli::try_parse_from(["keel", "license"]).is_ok());
-        assert!(
-            Cli::command()
-                .find_subcommand("license")
-                .unwrap()
-                .is_hide_set()
-        );
     }
 
     #[test]
@@ -1179,6 +1150,7 @@ mod tests {
             update.request,
             PathBuf::from("/var/lib/keel/update.request")
         );
+        assert_eq!(update.result, PathBuf::from("/run/keel-update/result.json"));
         assert_eq!(update.channel_url, "https://dl.globalart.hu/keel/");
         assert!(!update.insecure_rehearsal_channel);
         assert_eq!(update.opt, PathBuf::from("/opt/keel"));
@@ -1192,6 +1164,8 @@ mod tests {
             "update",
             "--request",
             "/tmp/r",
+            "--result",
+            "/tmp/o",
             "--channel-url",
             "/tmp/channel",
             "--insecure-rehearsal-channel",
@@ -1217,6 +1191,7 @@ mod tests {
         };
         assert!(!update.from_request);
         assert_eq!(update.request, PathBuf::from("/tmp/r"));
+        assert_eq!(update.result, PathBuf::from("/tmp/o"));
         assert_eq!(update.channel_url, "/tmp/channel");
         assert!(update.insecure_rehearsal_channel);
         assert_eq!(update.opt, PathBuf::from("/tmp/opt"));

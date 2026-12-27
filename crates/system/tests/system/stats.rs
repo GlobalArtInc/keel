@@ -83,7 +83,16 @@ static UNITS_PROBE: ModuleDef = ModuleDef {
 };
 
 fn init_units(r: &mut Registrar) -> Result<()> {
-    r.contribute(StatCollector::per_subject(
+    r.function(
+        function::<Value, Value>("units.status")
+            .kind(Kind::Get)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Value>| async { Ok(json!({})) }),
+    )
+    .contribute(ComponentDef::new("units", "units.title"))
+    .i18n("en", r#"{ "units": { "title": "Units" } }"#)
+    .contribute(StatCollector::per_subject(
         UNITS,
         Unit::Bytes,
         Duration::from_secs(300),
@@ -96,6 +105,28 @@ fn init_units(r: &mut Registrar) -> Result<()> {
     ));
     Ok(())
 }
+
+static UNITS_BUNDLE: ProductManifest = ProductManifest {
+    id: "units",
+    name: "units.title",
+    version: "0.1.0",
+    api: keel_sdk::types::DESCRIPTOR_VERSION,
+    brand: Brand {
+        logo: "units.logo",
+        hue: 150,
+        chroma: 0.1,
+    },
+    modules: &[&UNITS_PROBE],
+    bridges: &[],
+    menu: &[],
+    levels: LevelLabels {
+        labels: &[],
+        disabled: &[],
+    },
+    account_kinds: &["user"],
+    i18n: &[],
+    assets: &[],
+};
 
 fn at(text: &str) -> DateTime<Utc> {
     text.parse().expect("an instant")
@@ -575,7 +606,7 @@ async fn a_per_subject_series_answers_each_named_subject_to_an_admin_alone() {
     let harness = Harness::new()
         .module(&keel_system::cron::MODULE)
         .module(&MODULE)
-        .module(&UNITS_PROBE)
+        .product(&UNITS_BUNDLE)
         .clock(at("2026-09-24T00:00:00Z"))
         .boot()
         .await;
@@ -608,11 +639,25 @@ async fn a_per_subject_series_answers_each_named_subject_to_an_admin_alone() {
         ErrorCode::NotFound,
         ERROR_KEY,
     );
-    assert!(
-        keys(&harness, Who::Admin)
-            .await
-            .contains(&"units.memory bytes 300 installation".to_owned())
-    );
+    let mut listed = keys(&harness, Who::Admin).await;
+    let units = "units.memory bytes 300 installation";
+    assert!(listed.iter().any(|key| key == units));
     assert!(keys(&harness, Who::A1).await.is_empty());
+
+    let off = harness
+        .call(
+            Who::Admin,
+            "keel.component.off",
+            json!({ "ids": ["units"] }),
+        )
+        .await;
+    assert_eq!(data(&off)["changed"], json!(true));
+    listed.retain(|key| key != units);
+    assert_eq!(keys(&harness, Who::Admin).await, listed);
+    refused(
+        &series(&harness, Who::Admin, window(Some("nginx"))).await,
+        ErrorCode::NotFound,
+        ERROR_KEY,
+    );
     harness.finish().await;
 }

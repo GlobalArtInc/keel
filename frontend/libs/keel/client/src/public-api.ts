@@ -22,9 +22,21 @@ export { KeelDescriptors } from './descriptors';
 export { KeelI18n } from './i18n';
 export {
   AUTH_ADDRESS_VERIFY,
+  AUTH_IDENTITY_CONFIRM,
+  AUTH_IDENTITY_LINK,
+  AUTH_IDENTITY_OVERVIEW,
+  AUTH_IDENTITY_UNLINK,
   AUTH_KEY_REDEEM,
   AUTH_LOGIN,
   AUTH_LOGOUT,
+  AUTH_METHOD_OFFERED,
+  AUTH_PASSKEY_ADD,
+  AUTH_PASSKEY_BEGIN,
+  AUTH_PASSKEY_CHALLENGE,
+  AUTH_PASSKEY_DELETE,
+  AUTH_PASSKEY_VERIFY,
+  AUTH_PROVIDER_FINISH,
+  AUTH_PROVIDER_START,
   AUTH_RESET_CONFIRM,
   AUTH_RESET_REQUEST,
   AUTH_SU,
@@ -34,11 +46,30 @@ export {
   KeelAuth,
 } from './auth';
 export type {
+  AddPasskeyParams,
   AddressVerified,
+  CreatedPasskey,
   Delegation,
+  DeletePasskeyParams,
+  FinishProviderParams,
+  IdentityConfirmed,
+  IdentityOverview,
+  LinkIdentityParams,
   LoggedIn,
   LoggedOut,
   LoginParams,
+  OfferedMethods,
+  OwnerProof,
+  OwnIdentity,
+  OwnMethod,
+  OwnPasskey,
+  OwnPasskeys,
+  OwnPassword,
+  PasskeyAdded,
+  PasskeyChallenge,
+  PasskeyCreation,
+  PasskeyUser,
+  ProviderStarted,
   Redeemed,
   RedeemKeyParams,
   ResetConfirmParams,
@@ -46,8 +77,12 @@ export type {
   ResetRequestParams,
   SetupAdminParams,
   SetupCreated,
+  SignInMethod,
+  StartProviderParams,
   SuParams,
+  UnlinkIdentityParams,
   VerifyAddressParams,
+  VerifyPasskeyParams,
   VerifyTotpParams,
 } from './auth';
 export { listFetch, toListQuery } from './list';
@@ -120,4 +155,4 @@ export type { PipePhase, PipeState } from './pipes';
 export { KeelToastService } from './toasts';
 export { provideKeelClient } from './provide';
 
-export const KEEL_CLIENT_VERSION = '0.7.0-rc.10';
+export const KEEL_CLIENT_VERSION = '0.8.0-rc.1';

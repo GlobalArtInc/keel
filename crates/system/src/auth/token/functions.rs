@@ -4,7 +4,7 @@ use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel_sdk::types::{Scope, is_mask};
 
 use super::super::entity::token::{self, TokenScope};
-use super::super::retire::lineage;
+use super::super::retire::{Origin, lineage, origin};
 use super::{Issue, issue, revoke};
 
 pub const PERMISSION_READ: &str = "auth.token.read";
@@ -140,6 +140,7 @@ pub fn create() -> FunctionDef {
                 );
             }
             let link = lineage(&call).await?;
+            let Origin { method, signed_in } = origin(&call).await?;
             let (id, token) = issue(
                 call.tx()?,
                 Issue {
@@ -150,6 +151,8 @@ pub fn create() -> FunctionDef {
                     ip_allow: params.ip_allow.clone().unwrap_or_default(),
                     expires_at: params.expires_at,
                     link,
+                    method,
+                    signed_in,
                 },
                 now,
             )

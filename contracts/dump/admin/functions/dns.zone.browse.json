@@ -8,6 +8,7 @@
     "level": "user",
     "permission": "dns.zone.read"
   },
+  "key": "id",
   "params": {
     "$ref": "keel://ListQuery"
   },
@@ -206,6 +207,15 @@
         "role": "button",
         "screen": "dns.primary.list",
         "icon": "download"
+      },
+      {
+        "id": "move",
+        "role": "button",
+        "screen": "dns.zone.move",
+        "icon": "move",
+        "params": {
+          "ids": "$selected"
+        }
       },
       {
         "id": "edit",

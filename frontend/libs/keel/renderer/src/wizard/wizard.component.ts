@@ -220,6 +220,11 @@ export class KeelWizardComponent {
     this.loader.reload(this.descriptor(), this.params());
   }
 
+  unsaved(): boolean {
+    const state = this.state();
+    return state.phase === 'ready' && state.form.group.dirty;
+  }
+
   back(): void {
     if (!this.first() && !this.busy()) {
       this.active.set(this.active() - 1);
@@ -261,6 +266,7 @@ export class KeelWizardComponent {
     if (envelope === null || !envelope.ok) {
       return;
     }
+    form.group.markAsPristine();
     this.done.emit(envelope);
   }
 

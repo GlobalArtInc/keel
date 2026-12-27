@@ -1,13 +1,16 @@
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect,
+    Statement,
 };
 use keel_sdk::system::{CallExt, PeerReach};
 use keel_sdk::types::Via;
 use keel_sdk::{Call, Clock, Db, Id, KeelError, Result};
 
-use super::entity::{login_challenge, login_key, mail_token, password, session, token};
+use super::entity::{
+    identity, login_challenge, login_key, mail_token, passkey, password, session, token,
+};
 use super::password::hold as hold_password;
 use super::session::REASON_REVOKED;
 use super::token::resolve as live_token;
@@ -67,10 +70,51 @@ pub async fn lineage<P>(call: &Call<P>) -> Result<Option<Id>> {
             (link, live_token(tx, token, now).await?.is_some())
         }
     };
-    if live {
-        Ok(Some(link))
-    } else {
-        Err(KeelError::unauthenticated("keel.error.unauthenticated"))
+    if live { Ok(Some(link)) } else { Err(gone()) }
+}
+
+fn gone() -> KeelError {
+    KeelError::unauthenticated("keel.error.unauthenticated")
+}
+
+#[derive(Default)]
+pub struct Origin {
+    pub method: Option<String>,
+    pub signed_in: Option<String>,
+}
+
+pub async fn origin<P>(call: &Call<P>) -> Result<Origin> {
+    let Some(client) = call.client() else {
+        return Ok(Origin::default());
+    };
+    let tx = call.tx()?;
+    if let Some(id_hash) = client.session.as_deref() {
+        return session::Entity::find_by_id(id_hash)
+            .lock_shared()
+            .one(tx)
+            .await?
+            .filter(|row| row.revoked_at.is_none())
+            .map(|row| Origin {
+                method: row.method,
+                signed_in: Some(row.principal_id),
+            })
+            .ok_or_else(gone);
+    }
+    let Some(token) = client.token.as_deref() else {
+        return Ok(Origin::default());
+    };
+    match token::Entity::find()
+        .filter(token::Column::TokenHash.eq(token))
+        .lock_shared()
+        .one(tx)
+        .await?
+    {
+        Some(row) if row.revoked_at.is_some() => Err(gone()),
+        Some(row) => Ok(Origin {
+            method: row.method,
+            signed_in: row.signed_in_id,
+        }),
+        None => Ok(Origin::default()),
     }
 }
 
@@ -78,6 +122,14 @@ pub async fn credentials(db: &Db, principal: Id, now: DateTime<Utc>) -> Result<(
     hold_password(db, principal).await?;
     lock(db, RETIRE, principal).await?;
     let id = principal.to_string();
+    identity::Entity::delete_many()
+        .filter(identity::Column::PrincipalId.eq(id.as_str()))
+        .exec(db)
+        .await?;
+    passkey::Entity::delete_many()
+        .filter(passkey::Column::PrincipalId.eq(id.as_str()))
+        .exec(db)
+        .await?;
     token::Entity::update_many()
         .col_expr(token::Column::RevokedAt, Expr::value(now))
         .filter(

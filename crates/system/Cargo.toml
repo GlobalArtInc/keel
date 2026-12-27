@@ -73,9 +73,12 @@ stats = ["cron", "dep:tracing"]
 auth = [
   "dep:argon2",
   "dep:base32",
+  "dep:base64",
   "dep:hmac",
   "dep:ipnet",
   "dep:rand",
+  "dep:reqwest",
+  "dep:ring",
   "dep:sha1",
   "dep:sha2",
   "dep:subtle",
@@ -98,6 +101,7 @@ lettre = { workspace = true, optional = true }
 minijinja = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
 roxmltree = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
 sha1 = { workspace = true, optional = true }

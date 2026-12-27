@@ -29,6 +29,7 @@ export {
   VIEW_MISSING_KEY,
   describeError,
 } from './messages';
+export { KeelMethodIconComponent } from './icon/method-icon.component';
 export { KEEL_SCREEN_DEPTH } from './depth';
 export { KeelScreenComponent, paramsOf, typedParams } from './screen';
 export type { ScreenState } from './screen';
@@ -182,4 +183,4 @@ export {
 } from './multi/multi-form.component';
 export type { GroupBody, MultiFormRequest, MultiOutcome } from './multi/multi-form.component';
 
-export const KEEL_RENDERER_VERSION = '0.7.0-rc.10';
+export const KEEL_RENDERER_VERSION = '0.8.0-rc.1';

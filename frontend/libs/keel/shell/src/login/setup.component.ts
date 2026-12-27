@@ -13,7 +13,8 @@ import {
   PhxTextButtonComponent,
 } from '@globalart/phoenix-ui';
 import { HOME_URL, LOGIN_PATH } from '../guard';
-import { BRAND_KEY } from './login.component';
+import { KeelBrandComponent } from '../layout/brand.component';
+import { logonBrand } from './login.component';
 
 export const SETUP_TITLE_KEY = 'keel.shell.setup.title';
 export const SETUP_INTRO_KEY = 'keel.shell.setup.intro';
@@ -49,10 +50,11 @@ function required(): FormControl<string> {
     PhxButtonComponent,
     PhxTextButtonComponent,
     PhxBannerComponent,
+    KeelBrandComponent,
   ],
   template: `
     <phx-fullscreen-layout [loading]="stage() === 'signing-in'">
-      <span phxLogo class="brand">{{ brand() }}</span>
+      <keel-brand phxLogo size="page" [brand]="brand()" />
       <phx-logon [title]="title()">
         @if (stage() === 'signing-in') {
           <p class="status" role="status">{{ signingInText() }}</p>
@@ -101,10 +103,6 @@ function required(): FormControl<string> {
     :host {
       display: block;
     }
-    .brand {
-      font: var(--phx-heading-25);
-      color: var(--phx-ink);
-    }
     .form {
       display: flex;
       flex-direction: column;
@@ -146,7 +144,7 @@ export class KeelSetupComponent {
     return key !== undefined && key !== '';
   });
 
-  protected readonly brand = computed(() => this.i18n.t(this.boot.brand()?.name ?? BRAND_KEY));
+  protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
   protected readonly title = computed(() => this.i18n.t(SETUP_TITLE_KEY));
   protected readonly intro = computed(() => this.i18n.t(SETUP_INTRO_KEY));
   protected readonly loginLabel = computed(() => this.i18n.t(SETUP_LOGIN_KEY));

@@ -4,25 +4,26 @@ use std::sync::{Arc, OnceLock};
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use keel_sdk::system::{
-    Extension, NewPrincipal, PluginLauncher, PrincipalSource, TaskRunner, TaskSpec,
+    Extension, NewPrincipal, PLUGIN_ROLE, PluginLauncher, PrincipalSource, TaskRunner, TaskSpec,
 };
 
 use super::discover::{read, root};
 use super::entity::state;
 use super::manifest::{LEVELS, Manifest, Rights, Storage};
+use crate::among::among;
 
 pub const LIST: &str = "plugin.list";
 pub const GET: &str = "plugin.get";
 pub const ENABLE: &str = "plugin.enable";
 pub const DISABLE: &str = "plugin.disable";
 pub const ERROR_UNKNOWN: &str = "plugin.error.unknown";
+pub const ERROR_PRINCIPAL: &str = "plugin.error.principal_plugin";
 const ERROR_MANIFEST: &str = "plugin.error.manifest";
 const ERROR_LEVEL: &str = "plugin.error.level";
 const ERROR_ID: &str = "plugin.error.id";
 pub const LOGIN_PREFIX: &str = "plugin-";
-const ROLE: &str = "plugin";
 const LANG: &str = "en";
 const PRINCIPAL_UPDATE: &str = "keel.principal.update";
 const RESTART: &str = "keel.restart";
@@ -248,6 +249,30 @@ pub(super) fn disable() -> FunctionDef {
         })
 }
 
+pub(super) async fn refuse_plugin(call: Call<Vec<Id>>) -> Result<()> {
+    let tx = call.tx()?;
+    let Some(row) = state::Entity::find()
+        .filter(among(state::Column::PrincipalId, call.params()))
+        .order_by_asc(state::Column::PrincipalId)
+        .one(tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    let held = match row.principal_id.parse() {
+        Ok(principal) => {
+            call.require::<dyn PrincipalSource>()?
+                .by_id(principal, tx)
+                .await?
+        }
+        Err(_) => None,
+    };
+    let login = held.map_or_else(|| format!("{LOGIN_PREFIX}{}", row.id), |held| held.login);
+    Err(KeelError::conflict(ERROR_PRINCIPAL)
+        .param("login", login)
+        .param("plugin", row.id))
+}
+
 async fn grant(call: &Call<PluginPick>, id: &str, level: Level) -> Result<bool> {
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
@@ -260,7 +285,7 @@ async fn grant(call: &Call<PluginPick>, id: &str, level: Level) -> Result<bool> 
                     account: Id::ROOT_ACCOUNT,
                     login: format!("{LOGIN_PREFIX}{id}"),
                     level,
-                    role: ROLE.to_owned(),
+                    role: PLUGIN_ROLE.to_owned(),
                     lang: LANG.to_owned(),
                 },
                 now,

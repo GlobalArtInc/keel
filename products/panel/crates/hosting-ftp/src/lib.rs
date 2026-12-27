@@ -1,4 +1,5 @@
 mod account;
+mod component;
 mod functions;
 mod host;
 mod lifecycle;
@@ -67,6 +68,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(component::definition())
         .contribute(functions::usage())
         .contribute(lifecycle::contribution(ftp))
         .contribute(

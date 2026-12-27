@@ -1,6 +1,6 @@
 use chrono_tz::Tz;
 use keel_sdk::system::{
-    Features, ManifestPatch, ManifestSource, PreferenceSource, ProblemCounter, SecondFactorSource,
+    ManifestPatch, ManifestSource, PreferenceSource, ProblemCounter, SecondFactorSource,
 };
 use keel_sdk::{DashboardShortcut, DashboardWidget, Db, KeelError, ProductManifest};
 use keel_types::{
@@ -19,25 +19,40 @@ pub(crate) const PLATFORM_BRAND: &str = "keel.brand";
 pub(crate) const PLATFORM_HUE: u16 = 264;
 pub(crate) const PLATFORM_CHROMA: f64 = 0.18;
 pub(crate) const EFFECTIVE_LOGO: &str = "/brand/logo.svg";
+pub(crate) const EFFECTIVE_MARK: &str = "/brand/mark.svg";
 
 pub(crate) fn platform_brand() -> BootBrand {
     BootBrand {
         name: PLATFORM_BRAND.to_owned(),
         logo: None,
+        mark: Some(EFFECTIVE_MARK.to_owned()),
         hue: PLATFORM_HUE,
         chroma: PLATFORM_CHROMA,
     }
 }
 
+pub(crate) fn leading(products: &[&'static ProductManifest]) -> Option<&'static ProductManifest> {
+    let mut mains = products.iter().copied().filter(|main| {
+        products.iter().all(|other| {
+            other.id == main.id || main.bridges.iter().any(|bridge| bridge.to == other.id)
+        })
+    });
+    match (mains.next(), mains.next()) {
+        (Some(main), None) => Some(main),
+        _ => None,
+    }
+}
+
 pub(crate) fn brand(registry: &Registry) -> BootBrand {
-    match registry.products() {
-        [single] => BootBrand {
-            name: single.name.to_owned(),
+    match leading(registry.products()) {
+        Some(main) => BootBrand {
+            name: main.name.to_owned(),
             logo: Some(EFFECTIVE_LOGO.to_owned()),
-            hue: single.brand.hue,
-            chroma: single.brand.chroma,
+            mark: main.mark().map(|_| EFFECTIVE_MARK.to_owned()),
+            hue: main.brand.hue,
+            chroma: main.brand.chroma,
         },
-        _ => platform_brand(),
+        None => platform_brand(),
     }
 }
 
@@ -47,6 +62,7 @@ pub(crate) fn apply(brand: &mut BootBrand, patch: &ManifestPatch) {
     }
     if patch.logo.is_some() {
         brand.logo = Some(EFFECTIVE_LOGO.to_owned());
+        brand.mark = None;
     }
     if let Some(hue) = patch.hue {
         brand.hue = hue;
@@ -71,6 +87,9 @@ pub(crate) fn product_brand(manifest: &ProductManifest) -> BootBrand {
     BootBrand {
         name: manifest.name.to_owned(),
         logo: Some(format!("/brand/{}/logo.svg", manifest.id)),
+        mark: manifest
+            .mark()
+            .map(|_| format!("/brand/{}/mark.svg", manifest.id)),
         hue: manifest.brand.hue,
         chroma: manifest.brand.chroma,
     }
@@ -83,18 +102,9 @@ pub(crate) fn products(registry: &Registry) -> Vec<BootProduct> {
         .map(|manifest| BootProduct {
             id: manifest.id.to_owned(),
             name: manifest.name.to_owned(),
-            edition: None,
             brand: product_brand(manifest),
         })
         .collect()
-}
-
-pub(crate) fn features(registry: &Registry) -> Vec<String> {
-    registry
-        .services()
-        .get::<dyn Features>()
-        .map(|features| features.enabled())
-        .unwrap_or_default()
 }
 
 pub(crate) fn views(registry: &Registry, principal: &Principal) -> Vec<String> {
@@ -310,8 +320,6 @@ pub(crate) async fn payload(
         products: products(registry),
         brand,
         principal: self::principal(principal, totp, tz)?,
-        features: features(registry),
-        license: None,
         menu: menu::project(registry, principal),
         dashboard,
         shortcuts,
@@ -327,10 +335,67 @@ pub(crate) async fn payload(
 mod tests {
     use std::collections::BTreeMap;
 
+    use keel_sdk::{Brand, Bridge, LevelLabels, ModuleDef, Registrar};
     use keel_types::{ErrorCode, Id, Level, Scope, Via, WidgetKind};
     use serde_json::json;
 
     use super::*;
+
+    static LINK: ModuleDef = ModuleDef {
+        id: "link",
+        version: "0.1.0",
+        sdk: keel_sdk::VERSION,
+        requires: &[],
+        migrations: None,
+        init: no_init,
+    };
+
+    static TO_B: [Bridge; 1] = [Bridge {
+        to: "b",
+        local: &LINK,
+        remote: &LINK,
+    }];
+
+    static TO_B_AND_C: [Bridge; 2] = [
+        Bridge {
+            to: "b",
+            local: &LINK,
+            remote: &LINK,
+        },
+        Bridge {
+            to: "c",
+            local: &LINK,
+            remote: &LINK,
+        },
+    ];
+
+    fn no_init(_: &mut Registrar) -> keel_sdk::Result<()> {
+        Ok(())
+    }
+
+    fn product(id: &'static str, bridges: &'static [Bridge]) -> &'static ProductManifest {
+        Box::leak(Box::new(ProductManifest {
+            id,
+            name: id,
+            version: "0.1.0",
+            api: keel_types::DESCRIPTOR_VERSION,
+            brand: Brand {
+                logo: "",
+                hue: 0,
+                chroma: 0.0,
+            },
+            modules: &[],
+            bridges,
+            menu: &[],
+            levels: LevelLabels {
+                labels: &[],
+                disabled: &[],
+            },
+            account_kinds: &[],
+            i18n: &[],
+            assets: &[],
+        }))
+    }
 
     fn someone(level: Level) -> Principal {
         Principal {
@@ -392,6 +457,7 @@ mod tests {
         assert_eq!(brand.hue, 12);
         assert_eq!(brand.chroma, PLATFORM_CHROMA);
         assert!(brand.logo.is_none());
+        assert_eq!(brand.mark.as_deref(), Some(EFFECTIVE_MARK));
         apply(
             &mut brand,
             &ManifestPatch {
@@ -401,6 +467,7 @@ mod tests {
             },
         );
         assert_eq!(brand.logo.as_deref(), Some(EFFECTIVE_LOGO));
+        assert!(brand.mark.is_none());
         assert_eq!(brand.chroma, 0.3);
         assert_eq!(brand.name, "Panel Example");
         assert!(ManifestPatch::default().is_empty());
@@ -503,6 +570,18 @@ mod tests {
                 ("update.about".to_owned(), false)
             ]
         );
+    }
+
+    #[test]
+    fn the_leading_product_is_the_only_one_or_the_one_that_bridges_every_other() {
+        let a = product("a", &TO_B_AND_C);
+        let b = product("b", &[]);
+        let c = product("c", &[]);
+        assert_eq!(leading(&[a]).map(|main| main.id), Some("a"));
+        assert_eq!(leading(&[b, a, c]).map(|main| main.id), Some("a"));
+        assert!(leading(&[product("a", &TO_B), b, c]).is_none());
+        assert!(leading(&[b, c]).is_none());
+        assert!(leading(&[]).is_none());
     }
 
     #[test]

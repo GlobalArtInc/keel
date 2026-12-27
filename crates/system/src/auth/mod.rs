@@ -1,8 +1,10 @@
 pub mod api;
 
 mod address;
+mod admission;
 mod authenticator;
 mod entity;
+mod external;
 mod functions;
 mod grant;
 mod ip_rule;
@@ -10,12 +12,14 @@ mod key;
 mod lifecycle;
 mod limits;
 mod mail;
+mod own;
 mod password;
 mod policy;
 mod reach;
 mod reset;
 mod retire;
 mod session;
+mod sever;
 mod standing;
 mod su;
 mod token;
@@ -32,6 +36,7 @@ use keel_sdk::system::{
 
 use api::{Lockout, LoginMethod, RateLimit};
 use authenticator::CredentialAuthenticator;
+use external::{External, passkey};
 use functions::Local;
 use grant::Grants;
 use ip_rule::IpRules;
@@ -138,6 +143,10 @@ fn init(r: &mut Registrar) -> Result<()> {
     let ip_rules = Arc::new(IpRules::default());
     let reset_limit = Arc::new(ResetLimit::default());
     let reaches = Arc::new(reach::Reaches::default());
+    let external = Arc::new(External::default());
+    let discovery = external.clone();
+    let finishing = external.clone();
+    let (warmed, linked) = (external.clone(), external.clone());
     r.require::<dyn SecretCipher>()
         .require::<dyn SettingsSource>()
         .require::<dyn PermissionCatalogue>()
@@ -155,9 +164,10 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .on_suspend(lifecycle::close_sessions)
                 .on_delete(lifecycle::forget),
         )
+        .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
         .guard(ip_rules.clone())
         .guard(rate_limit)
-        .function(functions::password_set(passwords.clone()))
+        .function(functions::password_set(passwords.clone(), lockout.clone()))
         .function(functions::login(state.clone(), lockout.clone()))
         .function(functions::logout())
         .function(functions::unlock(lockout.clone()))
@@ -166,8 +176,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(token::functions::revoke_function())
         .function(totp::functions::enroll())
         .function(totp::functions::confirm())
-        .function(totp::functions::disable())
-        .function(totp::functions::verify(attempts, lockout))
+        .function(totp::functions::disable(lockout.clone()))
+        .function(totp::functions::verify(attempts, lockout.clone()))
         .function(su::su())
         .function(su::exit())
         .function(key::functions::issue())
@@ -193,8 +203,45 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(reset::functions::confirm(passwords.clone()))
         .function(reset::functions::invite())
         .function(address::functions::get())
-        .function(address::functions::set(passwords.clone()))
+        .function(address::functions::set(passwords.clone(), lockout.clone()))
         .function(address::functions::verify())
+        .function(external::method::list())
+        .function(external::method::get())
+        .function(external::method::new())
+        .function(external::method::offered())
+        .function(external::method::create(external.clone()))
+        .function(external::method::update(external.clone()))
+        .function(external::method::check(external.clone()))
+        .function(external::method::enable(external.clone()))
+        .function(external::method::disable(external.clone()))
+        .function(external::method::delete(external.clone()))
+        .function(external::signin::start(external.clone()))
+        .function(external::signin::finish(external.clone(), lockout.clone()))
+        .before(external::method::CREATE, move |call| {
+            external::method::discover(discovery.clone(), call)
+        })
+        .before(external::signin::FINISH, move |call| {
+            external::signin::prove(finishing.clone(), call, false)
+        })
+        .function(external::identity::overview())
+        .function(external::identity::link(
+            external.clone(),
+            passwords.clone(),
+            lockout.clone(),
+        ))
+        .function(external::identity::confirm(external.clone()))
+        .function(external::identity::unlink())
+        .before(external::identity::LINK, move |call| {
+            external::identity::warm(warmed.clone(), call)
+        })
+        .before(external::identity::CONFIRM, move |call| {
+            external::identity::prove(linked.clone(), call)
+        })
+        .function(passkey::challenge(external.clone()))
+        .function(passkey::verify(external.clone(), lockout.clone()))
+        .function(passkey::begin(external.clone(), passwords.clone(), lockout))
+        .function(passkey::add(external))
+        .function(passkey::delete())
         .permission(reach::PASSWORD_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOKEN_READ, &[Level::User, Level::Reseller])
         .permission(TOKEN_MANAGE, &[Level::User, Level::Reseller])
@@ -216,6 +263,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("key")
                 .order(30)
                 .label("auth.token.list.title"),
+        )
+        .menu(
+            MenuNode::new("access/users/methods", "auth.method.list")
+                .icon("log-in")
+                .order(45)
+                .label("auth.method.list.title"),
         )
         .menu(
             MenuNode::new("access/users/ip-rules", "auth.ip_rule.list")
@@ -263,7 +316,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 31] = [
+    const FUNCTIONS: [&str; 52] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -295,6 +348,27 @@ mod tests {
         address::functions::GET,
         ADDRESS_SET,
         address::functions::VERIFY,
+        "auth.method.list",
+        "auth.method.get",
+        "auth.method.new",
+        "auth.method.offered",
+        "auth.method.create",
+        "auth.method.update",
+        "auth.method.check",
+        "auth.method.enable",
+        "auth.method.disable",
+        "auth.method.delete",
+        "auth.provider.start",
+        "auth.provider.finish",
+        "auth.identity.overview",
+        "auth.identity.link",
+        "auth.identity.confirm",
+        "auth.identity.unlink",
+        "auth.passkey.challenge",
+        "auth.passkey.verify",
+        "auth.passkey.begin",
+        "auth.passkey.add",
+        "auth.passkey.delete",
     ];
 
     #[test]
@@ -363,6 +437,77 @@ mod tests {
                     Mode::Write,
                     Level::Guest
                 ),
+                ("auth.method.list", Kind::List, Mode::Read, Level::Admin),
+                ("auth.method.get", Kind::Get, Mode::Read, Level::Admin),
+                ("auth.method.new", Kind::Get, Mode::Read, Level::Admin),
+                ("auth.method.offered", Kind::Get, Mode::Read, Level::Guest),
+                ("auth.method.create", Kind::Form, Mode::Write, Level::Admin),
+                ("auth.method.update", Kind::Form, Mode::Write, Level::Admin),
+                ("auth.method.check", Kind::Action, Mode::Read, Level::Admin),
+                (
+                    "auth.method.enable",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Admin
+                ),
+                (
+                    "auth.method.disable",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Admin
+                ),
+                (
+                    "auth.method.delete",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Admin
+                ),
+                (
+                    "auth.provider.start",
+                    Kind::Action,
+                    Mode::Read,
+                    Level::Guest,
+                ),
+                (
+                    "auth.provider.finish",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Guest,
+                ),
+                ("auth.identity.overview", Kind::Get, Mode::Read, Level::User),
+                ("auth.identity.link", Kind::Action, Mode::Write, Level::User),
+                (
+                    "auth.identity.confirm",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::User
+                ),
+                (
+                    "auth.identity.unlink",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::User
+                ),
+                (
+                    "auth.passkey.challenge",
+                    Kind::Action,
+                    Mode::Read,
+                    Level::Guest,
+                ),
+                (
+                    "auth.passkey.verify",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::Guest,
+                ),
+                ("auth.passkey.begin", Kind::Action, Mode::Write, Level::User,),
+                ("auth.passkey.add", Kind::Action, Mode::Write, Level::User,),
+                (
+                    "auth.passkey.delete",
+                    Kind::Action,
+                    Mode::Write,
+                    Level::User,
+                ),
             ]
         );
         let names: Vec<&str> = functions.iter().map(|(name, ..)| *name).collect();
@@ -409,6 +554,12 @@ mod tests {
                     "auth.token.list",
                     Some("key"),
                     Some("auth.token.list.title")
+                ),
+                (
+                    "access/users/methods",
+                    "auth.method.list",
+                    Some("log-in"),
+                    Some("auth.method.list.title")
                 ),
                 (
                     "access/users/ip-rules",
@@ -476,7 +627,15 @@ mod tests {
             .of::<MailTemplate>()
             .map(MailTemplate::id)
             .collect();
-        assert_eq!(templates, [mail::RESET_TEMPLATE, mail::VERIFY_TEMPLATE]);
+        assert_eq!(
+            templates,
+            [
+                mail::RESET_TEMPLATE,
+                mail::VERIFY_TEMPLATE,
+                mail::CHANGED_TEMPLATE,
+                mail::LINKED_TEMPLATE
+            ]
+        );
         assert!(registrations.provides.get::<dyn AddressSource>().is_some());
         assert!(
             registrations

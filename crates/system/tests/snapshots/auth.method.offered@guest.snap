@@ -1,0 +1,66 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.method.offered
+  level: guest
+---
+{
+  "keel": 1,
+  "name": "auth.method.offered",
+  "module": "auth",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "guest"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "Offered",
+    "type": "object",
+    "properties": {
+      "address": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "methods": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/OfferedMethod"
+        }
+      },
+      "passkey": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "methods",
+      "passkey"
+    ],
+    "$defs": {
+      "OfferedMethod": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ]
+      }
+    }
+  }
+}

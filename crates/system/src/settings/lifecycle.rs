@@ -1,5 +1,8 @@
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
+
+use super::entity::pref;
+use crate::among::among;
 
 const STATEMENTS: [&str; 2] = [
     "DELETE FROM settings_value WHERE scope_id = $1",
@@ -27,5 +30,13 @@ pub(super) async fn forget(call: Call<Id>) -> Result<()> {
         ))
         .await?;
     }
+    Ok(())
+}
+
+pub(super) async fn forget_principals(call: Call<Vec<Id>>) -> Result<()> {
+    pref::Entity::delete_many()
+        .filter(among(pref::Column::PrincipalId, call.params()))
+        .exec(call.tx()?)
+        .await?;
     Ok(())
 }

@@ -158,9 +158,9 @@ pub(super) mod tests {
         }
         let boot = json!({
             "keel": { "version": "0.1.0", "api": 1 },
-            "products": [{ "id": "shop", "name": "product.shop.brand", "edition": null, "brand": { "name": "product.shop.brand", "hue": 10, "chroma": 0.1 } }],
+            "products": [{ "id": "shop", "name": "product.shop.brand", "brand": { "name": "product.shop.brand", "hue": 10, "chroma": 0.1 } }],
             "brand": { "name": "keel.brand", "hue": 220, "chroma": 0.08 },
-            "principal": null, "features": [], "license": null,
+            "principal": null,
             "menu": [{ "id": "shop", "product": "shop", "label": "menu.shop", "icon": "tag", "items": [
                 { "path": "shop/items", "label": "shop.item.list.title", "func": "shop.item.list", "kind": "list" }
             ] }],

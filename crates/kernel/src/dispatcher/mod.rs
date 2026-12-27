@@ -25,12 +25,13 @@ use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use futures::future::BoxFuture;
 use keel_sdk::runtime::{
-    AfterCommitHook, Before, CallBuilder, CallHandle, Invoked, Invoker, Stored,
+    AfterCommitHook, Before, CallBuilder, CallHandle, CommitHook, Invoked, Invoker, Stored,
 };
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, Client, SessionChange, TaskRunner};
 use keel_sdk::{
     AfterContext, Db, Download, FunctionDef, KeelError, Lines, SettingsSource, TaskHandle,
 };
+use keel_types::descriptor::KeelAttrs;
 use keel_types::{
     CallError, Envelope, ErrorCode, EventSubject, GroupResult, Id, Idempotency, Kind, Level, Meta,
     MetaPrincipal, Mode, Principal, Via,
@@ -193,6 +194,7 @@ struct Origin {
     tz: Tz,
     task: Option<TaskHandle>,
     handled: Arc<AtomicBool>,
+    signed_in: SignedIn,
     pipe: bool,
 }
 
@@ -200,6 +202,7 @@ struct Recorded {
     params: Value,
     client: Option<Client>,
     handled: Arc<AtomicBool>,
+    signed_in: SignedIn,
 }
 
 impl Recorded {
@@ -217,6 +220,7 @@ impl Recorded {
             mut params,
             client,
             handled,
+            signed_in,
         } = self;
         let refused = outcome.is_err() && !handled.load(Ordering::SeqCst);
         target.prepared.drop_undeclared(def.key(), &mut params);
@@ -233,12 +237,21 @@ impl Recorded {
             }
             _ => None,
         };
+        let mut principal = principal.clone();
+        if principal.level == Level::Guest
+            && let Some(login) = signed_in
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        {
+            principal.login = login;
+        }
         AuditEvent {
             request_id: request_id.to_owned(),
             function: def.name().to_owned(),
             module: def.module().to_owned(),
             mode: def.mode(),
-            principal: principal.clone(),
+            principal,
             client,
             params,
             subject,
@@ -279,18 +292,22 @@ fn subject_kind(function: &str) -> &str {
 #[derive(Default)]
 struct CallShared {
     after: Mutex<Vec<AfterCommitHook>>,
+    committed: Mutex<Vec<CommitHook>>,
     outbox: AtomicU64,
     function: String,
     handled: Arc<AtomicBool>,
+    signed_in: SignedIn,
 }
 
 type Shared = Arc<CallShared>;
+type SignedIn = Arc<Mutex<Option<String>>>;
 
 impl CallShared {
-    fn of(function: &str, handled: Arc<AtomicBool>) -> Self {
+    fn of(function: &str, handled: Arc<AtomicBool>, signed_in: SignedIn) -> Self {
         Self {
             function: function.to_owned(),
             handled,
+            signed_in,
             ..Self::default()
         }
     }
@@ -298,6 +315,25 @@ impl CallShared {
     fn entered(&self, function: &str) {
         if self.function == function {
             self.handled.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn joined(&self, handle: &CallHandle) {
+        self.committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(handle.take_on_commit());
+    }
+
+    fn committed(&self) {
+        let hooks = std::mem::take(
+            &mut *self
+                .committed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for hook in hooks {
+            hook();
         }
     }
 
@@ -438,12 +474,15 @@ impl Dispatcher {
                 &request_id,
             );
         };
+        let outside = options.task.is_none();
         let handled = Arc::new(AtomicBool::new(false));
+        let signed_in = SignedIn::default();
         let recorded =
             (audited(target.function.def()) && self.inner.audit.is_some()).then(|| Recorded {
                 params: params.clone(),
                 client: options.client.clone(),
                 handled: handled.clone(),
+                signed_in: signed_in.clone(),
             });
         let outcome = self
             .inner
@@ -458,6 +497,7 @@ impl Dispatcher {
                     tz: options.tz.unwrap_or(Tz::UTC),
                     task: options.task,
                     handled,
+                    signed_in,
                     pipe: options.pipe,
                 },
             )
@@ -475,7 +515,10 @@ impl Dispatcher {
             ));
         }
         match outcome {
-            Ok(executed) => {
+            Ok(mut executed) => {
+                if let Some(hidden) = self.inner.hidden(&principal, outside) {
+                    target.prepared.result.cut(&hidden, &mut executed.data);
+                }
                 if let Some(context) = executed.context
                     && !executed.after.is_empty()
                 {
@@ -577,7 +620,11 @@ impl Inner {
         origin: Origin,
     ) -> Result<Executed, KeelError> {
         let def = target.function.def();
-        let after = Arc::new(CallShared::of(def.name(), origin.handled.clone()));
+        let after = Arc::new(CallShared::of(
+            def.name(),
+            origin.handled.clone(),
+            origin.signed_in.clone(),
+        ));
         if def.is_pipe() {
             return self
                 .open_pipe(target, principal, request_id, params, origin, &after)
@@ -587,6 +634,7 @@ impl Inner {
             .services(self.registry.services().clone())
             .invoker(self.invoker(after.clone()))
             .client(origin.client.clone())
+            .signed_in(origin.signed_in.clone())
             .tz(origin.tz)
             .task(origin.task.clone())
             .read(self.db.clone());
@@ -702,6 +750,7 @@ impl Inner {
                         .services(self.registry.services().clone())
                         .invoker(self.invoker(after.clone()))
                         .client(origin.client)
+                        .signed_in(origin.signed_in)
                         .tz(origin.tz)
                         .task(origin.task)
                         .extra(extra)
@@ -782,6 +831,7 @@ impl Inner {
             }) => {
                 let mut hooks = take(after);
                 hooks.extend(handle.take_after_commit());
+                after.joined(&handle);
                 let context = handle
                     .after_context()
                     .with_db(Db::from_connection(self.db.clone()));
@@ -796,6 +846,7 @@ impl Inner {
                         KeelError::internal("keel.error.write_call_without_transaction")
                     })?;
                 transaction.commit().await?;
+                after.committed();
                 if let (Some(feed), Some(seq)) = (&self.outbox, after.written()) {
                     feed.publish(seq);
                 }
@@ -833,9 +884,12 @@ impl Inner {
         guards::internal(function.def(), handle.principal())?;
         guards::level(access, handle.principal())?;
         guards::permission(&self.registry, access, handle.principal())?;
-        guards::feature(&self.registry, access)?;
+        let outside = entered && handle.task().is_none();
         if entered {
             guards::scope(function.name(), function.def().mode(), handle.principal())?;
+            if outside {
+                guards::component(&self.registry, function.name(), handle.principal())?;
+            }
             if !self.registry.guards().is_empty() {
                 let probe = handle.call(params.clone());
                 for guard in self.registry.guards() {
@@ -849,7 +903,20 @@ impl Inner {
             .prepared
             .params
             .forbidden(handle.principal().level, params)?;
+        if let Some(hidden) = self.hidden(handle.principal(), outside) {
+            target.prepared.params.refuse(&hidden, params)?;
+        }
         target.prepared.validator.validate(params)
+    }
+
+    fn hidden<'a>(
+        &'a self,
+        principal: &'a Principal,
+        outside: bool,
+    ) -> Option<impl Fn(&KeelAttrs) -> bool + 'a> {
+        outside
+            .then(|| guards::hidden(&self.registry, principal))
+            .flatten()
     }
 
     async fn admit_group(
@@ -865,8 +932,11 @@ impl Inner {
         guards::internal(def, handle.principal())?;
         guards::level(&descriptor.access, handle.principal())?;
         guards::permission(&self.registry, &descriptor.access, handle.principal())?;
-        guards::feature(&self.registry, &descriptor.access)?;
         guards::scope(function.name(), def.mode(), handle.principal())?;
+        let outside = handle.task().is_none();
+        if outside {
+            guards::component(&self.registry, function.name(), handle.principal())?;
+        }
         if !self.registry.guards().is_empty() {
             let probe = handle.call(params.clone());
             for guard in self.registry.guards() {
@@ -889,12 +959,14 @@ impl Inner {
             .as_ref()
             .map(|ui| ui.multi.as_slice())
             .unwrap_or_default();
-        group::check_mask(
-            group,
-            multi,
-            &target.prepared.params,
-            handle.principal().level,
-        )?;
+        let hidden = self.hidden(handle.principal(), outside);
+        group::check_mask(group, multi, |name| {
+            let params = &target.prepared.params;
+            params.visible(name, handle.principal().level)
+                && hidden
+                    .as_ref()
+                    .is_none_or(|hidden| params.shows(name, hidden))
+        })?;
         if let Some(validator) = &target.prepared.group {
             validator.validate_at(group::FIELDS, &Value::Object(group.fields.clone()))?;
         }
@@ -1155,6 +1227,7 @@ impl Inner {
             .scope(*outer.account_scope())
             .services(self.registry.services().clone())
             .client(outer.client().cloned())
+            .signed_in(after.signed_in.clone())
             .tz(outer.tz())
             .task(outer.task().cloned())
             .invoker(Arc::new(LocalInvoker {
@@ -1205,6 +1278,7 @@ impl Inner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend(handle.take_after_commit());
+        after.joined(&handle);
         Ok(performed.data)
     }
 }

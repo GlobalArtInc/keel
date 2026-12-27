@@ -31,7 +31,7 @@ KeelPanel and KeelDNS on the same host has one login and sees the objects of bot
 administrator administers both, and a reseller's subtree is the same subtree in every product. A
 product contributes only vocabulary — the account kinds and roles it creates — and its own owned
 tables, which carry `account_id` like any other. What separates products for a principal is
-permission keys and license features, never a second account table. Products on different hosts
+permission keys, never a second account table. Products on different hosts
 remain separate installations with separate trees, synchronised through `origin` and
 `external_id` ([07-ecosystem.md](07-ecosystem.md)).
 
@@ -120,7 +120,7 @@ the product is enabled. `admin` and `owner` hold every registered key of every e
 administrator of the installation administers all of them, and a lower level holds by default
 every key whose module listed that level, whichever product the module belongs to.
 
-A function declares its access as a triple: level, permission and licence feature.
+A function declares its access as a pair: a level and a permission.
 
 ```rust
 function::<ZoneEdit, Saved>("dns.zone.edit")
@@ -156,20 +156,10 @@ The descriptor a client receives is already projected for its principal: columns
 fields above the caller's level or permission are cut out, so the frontend never renders a
 control the server would refuse.
 
-The dispatcher evaluates access before the handler, in a fixed order: level, permission, licence
-feature, token scope, module guards, then the ownership guard described below. A token whose
-scope names one function receives `forbidden` (403) on any other. The full pipeline is in
+The dispatcher evaluates access before the handler, in a fixed order: level, permission, token
+scope, module guards, then the ownership guard described below. A token whose scope names one
+function receives `forbidden` (403) on any other. The full pipeline is in
 [02-functions.md](02-functions.md).
-
-The feature guard answers `license` (402, `keel.error.license` naming the feature) for a function
-whose feature is not in the feature set, and the projection asks the same question with the level
-and the permission, so such a function leaves the descriptor listing, answers 402 for its own
-descriptor and disappears as an action, a row action, a column's inline edit, a dashboard widget
-and a menu item wherever it is referenced; a custom view that needs such a feature is cut too.
-The feature set is every feature of every edition the enabled products declare, as in M4;
-`/boot.features` carries it, so the list and the menu agree. Nothing leases a feature or an edition
-any more (decision 13 of [11-decisions.md](11-decisions.md)), and no guard makes an installation
-read-only. The feature guard itself leaves in 0.8.0.
 
 ## Delegation
 
@@ -207,8 +197,8 @@ Rules for `su`:
   scope answers `not_found`, one at or above the caller's level `auth.error.not_below`, and a
   caller already delegated `auth.error.su_nested`.
 - "Below the caller" is one rule of `auth` for every function that names another principal
-  (`auth.su`, `auth.password.set`, the grants, second factor, reset, login key and address
-  functions): the caller holds `keel.principal.read` at level `user` or above, the target lies in
+  (`auth.su`, `auth.password.set`, `auth.identity.unlink`, the grants, second factor, reset,
+  login key and address functions): the caller holds `keel.principal.read` at level `user` or above, the target lies in
   the caller's `AccountScope` and its stored level is strictly below the caller's, which leaves out
 the caller itself unless a peer token raised its level above its stored one. It
   reads the principals in one statement however many ids it is given. Modules ask the same rule
@@ -242,7 +232,9 @@ the caller itself unless a peer token raised its level above its stored one. It
 - A guest has no principal, so `audit_call.principal_id` is `NULL` and `principal_login` is
   `guest`, except for `auth.login`: its row carries the text of `params.login` cut to 64
   characters as `principal_login`, so the list of sign-ins shows who tried. The name is a claim,
-  never a known principal: `principal_id` stays `NULL`. A call without a string `login` keeps
+  never a known principal: `principal_id` stays `NULL`. A guest function whose parameters carry no
+  login names it with `CallExt::signs_in`, from the handler or a hook, and its row carries that name
+  the same way; for a caller who is signed in the name is ignored. Any other guest call keeps
   `guest`, and rows written earlier stay as they are.
 - Metadata is keyed by the effective principal, so entering a user in the same browser shows that
   user's menu, not the admin's (see `acl_gen` below).
@@ -300,8 +292,8 @@ that demonstrate each item.
 
 Descriptors and `/api/v1/boot` depend on the principal's rights, so their cache key must include
 the principal. The ETag is `hash(build, modules, products, lang, principal_id, acl_gen)`, where
-`modules` is the loaded module set and `products` the enabled products with their editions, so
-enabling a product or changing its edition changes the key. `acl_gen` is a counter in
+`modules` is the loaded module set and `products` the enabled products, so enabling a product
+changes the key. `acl_gen` is a counter in
 `keel_principal` that is incremented in the same transaction that changes the principal's
 permissions, role or account; when an account subtree changes, every principal in that subtree is
 bumped by `path`. Responses are `private, no-store`, and the SSE event `meta.invalidate` tells
@@ -478,6 +470,31 @@ the audit record (one `(principal_id, account_id)` pair per call) and every `Own
 they are. Whether to start with N:M immediately is an open question (see below and
 [11-decisions.md](11-decisions.md)).
 
+### Ways to sign in
+
+Every login has a password unless a sign-in method created it; on top of that it may have linked
+services and passkeys ([05-modules.md](05-modules.md)). Who changes what:
+
+| Who | May |
+|-----|-----|
+| guest | sign in by a method that is on; learn nothing but the names of those methods and the address of the panel |
+| the person, in a session they signed in to | link a service and add a passkey with their password and, if enrolled, a code; unlink and delete their own |
+| the person under `su`, an API token, a peer link or a login key | see their own ways, change none (`auth.error.own_session`) |
+| an `admin` | add, edit, turn on and off and delete methods; `auth.identity.unlink { principal }` on a login below, and `auth.password.set { principal }` |
+
+Nobody links or adds for another: a way in that somebody else made would be theirs. `su` shows
+the ways of the entered user as read-only. `auth.identity.*` and `auth.passkey.begin`, `add` and
+`delete` run under the permission `auth.password.manage`, so a login that may not change its
+password gets no other way in either.
+
+A login created by a member of a group (`createLogin` of an `oidc` method) has no password: its
+provider manages it, so it can neither link nor unlink, the reset by mail writes it nothing, and
+an administrator who wants it to have a password gives one. Removing someone from the group stops
+new sign-ins only; open sessions run to their end and API tokens stay until the method is turned
+off, the link removed or the login deleted. A login deleted while its person stays in the group is
+created again at their next sign-in. Whoever manages a group that creates logins of level `admin`
+manages the installation.
+
 ## What the SDK gives to modules
 
 ### `Owned` and `scope_by_account`
@@ -561,8 +578,7 @@ r.contribute(LimitDef::new("dns.zones", Unit::Count).default(50).unlimited(true)
 ```
 
 Values are stored per account in `keel_limit(account_id, key, value)` and inherited along
-`path`: a reseller cannot grant a customer more than it has itself. An edition ceiling from the
-`license` module is foreseen and not built: no edition of M5 carries a limit. A handler checks
+`path`: a reseller cannot grant a customer more than it has itself. A handler checks
 before creating:
 
 ```rust
@@ -593,7 +609,8 @@ The stored values are read and written by `keel.limit.get { account }` and `keel
 `keel.account.manage` with the ownership guard of `keel.account.*` on `account`: an account outside
 the caller's subtree answers `not_found`, the caller's own account `keel.limit.error.own_account`
 and the root `keel.account.error.root_immutable`, so an account's limits are set only from above.
-`get` answers, for every declared limit in key order, the key, the unit, the account's own value
+`get` answers, for every declared limit in key order except those of a component that is off
+([05-modules.md](05-modules.md)), which stay enforced all the same, the key, the unit, the account's own value
 `own` (`{ kind: "inherit" }` when no row is stored, `{ kind: "value", value }` or `{ kind:
 "unlimited" }`), the effective value (`null` for no limit), the largest value this caller may set,
 `max` (`null` for no ceiling), and whether this caller may set `unlimited`. `set` takes exactly one
@@ -661,12 +678,12 @@ and tokens of such an account stop at once; the SSE event stream and the functio
 their credential again at every keep-alive through the same authenticator and close, a stream whose
 credential now stands for another principal after a last `meta.invalidate`. A byte stream, the
 terminal or the screen of a machine, checks more and sooner: not the credential alone but the
-whole access, the grants, the module guards and the ownership of the object too, once a minute
-while it is open, and at once when an account is suspended or marked for deletion and when somebody
-signs in or out, so a suspended customer loses the machine in a moment. A suspension is checked as
-soon as it is written, not after the handlers of the modules, which may take their time, and once
-more when they have run. The streams that end are those opened with
-a credential that no longer stands, the delegated sessions of actors from the account's subtree
+whole access, the grants, the component, the module guards and the ownership of the object too, once
+a minute while it is open, and at once when an account is suspended or marked for deletion, when a
+component is turned off and when somebody signs in or out, so a suspended customer loses the machine
+in a moment. A suspension is checked as soon as it is written, not after the handlers of the modules,
+which may take their time, and once more when they have run. The streams that end are those opened
+with a credential that no longer stands, the delegated sessions of actors from the account's subtree
 among them; an administrator who opened a machine of the suspended account from their own session
 stays connected ([10-contracts.md](10-contracts.md), "Byte streams").
 `keel.account.suspend` also stores the moment of the suspension in `keel_account.suspended_at`, in
@@ -726,8 +743,12 @@ account in `deleting`, which `doctor` reports; calling delete again runs a new j
 `auth`, `settings`, `notify`, `webhooks` and `svc` of `keel-system` contribute an `on_delete`: `auth`
 removes the tokens, sessions (with the sessions that hang from them by `parent_id_hash`; a session
 that merely pointed at a removed one by `su_id_hash` stays and loses the pointer), login keys and
-challenges, mail tokens, recovery codes, second factors, passwords, addresses and grants of the
-account's principals and of the account; `settings` its values and the principals' preferences;
+challenges, mail tokens, recovery codes, second factors, passwords, passkeys, identities of outside
+sign-in services, addresses and grants of the account's principals and of the account; a token that
+one of them minted under `su` for a principal of another account stays and loses `signed_in_id`,
+the login that signed in, and a sign-in method that created logins in the account no longer creates
+any (`auth_method.create_login`, `new_account_id` and `new_level`, with a new `revision`);
+`settings` its values and the principals' preferences;
 `notify` its messages, problems and pending direct mails through `drop_account` and one more
 statement; `webhooks` its subscriptions and deliveries through `drop_account`. The `plugins`
 module, which only a build with the `plugins` feature carries, contributes none yet, so deleting an
@@ -797,9 +818,38 @@ peer was placed by that peer or by an administrator. The `peers` module checks i
 the transaction of both upserts; origins of any other shape stay open to resellers, and a
 composition without `peers` binds nothing.
 
+`keel.principal.delete { ids }` (user, `keel.principal.manage`, owned) deletes logins and leaves
+their accounts, answering `{ deleted }`. Under the transaction lock `keelprin`, which it takes
+first, it reads the rows ordered by id, refuses with `404` a set with a missing row or an account
+outside the caller's reach, the caller's own login and, in a `su` session, the login that entered it
+with `409 keel.principal.error.delete_own`, a level above the caller's with
+`keel.principal.error.level_above_caller`, and a call after which the root account keeps no `active`
+login of the level `admin` or `owner` with `409 keel.principal.error.last_admin`; the login of a
+plugin, which has the role `plugin`, counts for none, whatever its level. Then it runs the
+`on_delete` of every contributed `PrincipalLifecycle` ([05-modules.md](05-modules.md)) once with all
+the ids, in reverse `requires` order inside the call's transaction: a handler removes the module's
+rows of the logins or refuses, as `peers` does for the login of a link and `plugins` for the login
+of a plugin, and one refusal rolls the whole call back. Last go the kernel's idempotency rows and
+the rows themselves, each only while it still holds the level, the role and the account that were
+checked: a login changed meanwhile answers `409 keel.principal.error.changed` with `login`, one gone
+`404`, and one another table still references, by a token minted meanwhile for example, `409
+keel.principal.error.rows_remain` with `login` and `detail`. Tasks, the audit log and the columns
+naming who made a change keep the id as history; a token the login minted under `su` for another
+stays without its `signed_in_id`. No answer about a credential is cached, so sessions
+and tokens of a deleted login are refused on the next request and its event streams close at the
+next keep-alive, as after a revocation.
+
+`keel.principal.update` and `upsert` keep an administrator as well: a change that takes an `active`
+login of the level `admin` or `owner` out of the root account or below `admin`, or gives it the role
+`plugin`, takes `keelprin` before it writes and answers `last_admin` when no other remains, so of
+two calls that remove or demote each other's logins one is refused. `update` checks the caller's
+reach again on the row it read, and a change is written only over the level, the role and the account
+it read: when another call changed them meanwhile it answers `409 keel.principal.error.changed` with
+`login`, and `404` when the login is gone or out of reach.
+
 Changes to accounts and principals are published through the outbox as `keel.account.created`,
 `suspended`, `resumed` and `deleted` and `keel.principal.created`, `renamed` (a change of the
-login) and `deleted` (each principal removed with its account); `keel.setup.admin` and the
+login) and `deleted` (a principal removed alone or with its account); `keel.setup.admin` and the
 principals of peer links emit nothing. A billing peer with the `identity` role is the source of
 truth, and the installations it pairs with apply its suspensions, resumptions, deletions and
 renames in the `peers` module, through the same functions a local change calls

@@ -669,7 +669,7 @@ mod tests {
         Json(json!({
             "keel": { "version": "0.1.0", "api": 1 },
             "products": [], "brand": { "name": "keel.brand", "hue": 220, "chroma": 0.08 },
-            "principal": principal, "features": [], "license": null, "menu": [], "dashboard": [],
+            "principal": principal, "menu": [], "dashboard": [],
             "views": [], "meta": format!("m-{:016x}", headers.len()), "problems": null
         }))
     }

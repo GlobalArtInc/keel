@@ -165,6 +165,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: None,
+                        ..ConfirmDetails::default()
                     }),
             )
             .row_actions(["renew", "delete"])

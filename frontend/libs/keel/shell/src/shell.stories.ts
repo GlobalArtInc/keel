@@ -1,7 +1,7 @@
 import type { Routes } from '@angular/router';
 import type { TaskRow } from '@globalart/keel/client';
 import type { Boot, Choices, HomePayload } from '@globalart/keel/meta';
-import { SCREEN_PATH } from '@globalart/keel/renderer';
+import { KeelScreenComponent, SCREEN_PATH } from '@globalart/keel/renderer';
 import {
   ACCOUNT_ID,
   KEEL_BOOT,
@@ -15,7 +15,7 @@ import {
   withKeel,
   type CannedAnswer,
 } from '@globalart/keel/testing';
-import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
+import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
 import { of } from 'rxjs';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
 import { KeelHomeComponent } from './home/home.component';
@@ -23,6 +23,8 @@ import { KeelLayoutComponent } from './layout/layout.component';
 import { KeelLoginComponent } from './login/login.component';
 import { KeelSetupComponent } from './login/setup.component';
 import { screenRoutes } from './routes';
+import { TOTP_ENROLL } from './security/totp';
+import { provideKeelShellViews } from './views';
 
 interface ShellArgs {
   screen: 'layout' | 'login' | 'setup';
@@ -211,7 +213,6 @@ function demoOnly(boot: Boot): Boot {
     ...boot,
     products: boot.products.filter((product) => !others.has(product.id)),
     brand: KEEL_BOOT.one.brand,
-    features: boot.features.filter((feature) => !others.has(feature.split('.')[0] ?? '')),
     menu: boot.menu.filter((group) => !others.has(group.product ?? '')),
   };
 }
@@ -284,9 +285,9 @@ export const OneProduct: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByText('Renew the certificates');
-    const logo = canvasElement.querySelector('phx-brand-logo img');
-    await expect(logo).toHaveAttribute('alt', 'Keel Demo');
-    await expect(logo).toHaveAttribute('src', '/brand/logo.svg');
+    await expect(brandTextOf(canvasElement)).toBe('Keel Demo');
+    await expect(canvasElement.querySelector('phx-brand-logo .sign')).not.toBeNull();
+    await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
     await expect(groupsOf(canvasElement)).toEqual(['main', 'monitor', 'system']);
     await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('link', { name: /Notes/ })).toBeInTheDocument();
@@ -306,7 +307,7 @@ export const TwoProducts: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByRole('tree', { name: 'Accounts' });
-    await expect(brandTextOf(canvasElement)).toBe('Keel');
+    await expect(brandTextOf(canvasElement)).toBe('KeelPanel');
     await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
     await expect(groupsOf(canvasElement)).toEqual(['main', 'system']);
     await expect(captionsOf(canvasElement)).toBe(0);
@@ -338,7 +339,7 @@ export const CompactHeader: Story = {
     ]);
     await expect(canvasElement.querySelector('phx-brand-logo .brand')).toHaveAttribute(
       'title',
-      'Keel',
+      'KeelPanel',
     );
   },
 };
@@ -383,6 +384,42 @@ export const Login: Story = {
     await expect(await canvas.findByRole('alert')).toHaveTextContent(
       'The login or the password is wrong',
     );
+  },
+};
+
+export const SignInWays: Story = {
+  name: 'Ways to sign in',
+  args: { screen: 'login' },
+  decorators: [
+    withKeel({
+      level: 'guest',
+      boot: demoOnly(keelDump('guest').boot),
+      calls: {
+        'auth.method.offered': okEnvelope({
+          address: location.origin,
+          methods: [
+            { id: '01J8A0000000000000000000S1', kind: 'oidc', name: 'Example SSO' },
+            { id: '01J8A0000000000000000000S2', kind: 'google', name: 'Google' },
+            { id: '01J8A0000000000000000000S3', kind: 'microsoft', name: 'Microsoft' },
+            { id: '01J8A0000000000000000000S4', kind: 'apple', name: 'Apple' },
+            { id: '01J8A0000000000000000000S5', kind: 'facebook', name: 'Facebook' },
+            { id: '01J8A0000000000000000000S6', kind: 'github', name: 'GitHub' },
+          ],
+          passkey: true,
+        }),
+        'auth.provider.start': errorEnvelope({ code: 'forbidden', key: 'auth.error.locked' }),
+      },
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByRole('button', { name: 'Continue with Example SSO' }),
+    ).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Continue with GitHub' })).toBeInTheDocument();
+    await expect(canvasElement.querySelectorAll('button[type="submit"]')).toHaveLength(1);
+    await userEvent.click(canvas.getByRole('button', { name: 'Continue with Google' }));
+    await expect(await canvas.findByRole('alert')).toBeInTheDocument();
   },
 };
 
@@ -685,6 +722,116 @@ export const SectionsNarrow: Story = {
       await expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
     }
     await expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth);
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  },
+};
+
+const SECURITY_CALLS: Record<string, CannedAnswer> = {
+  ...CALLS,
+  'auth.address.get': okEnvelope({
+    principal: '01J8A0000000000000000000B1',
+    value: 'root@example.com',
+    verified: true,
+    verifiedAt: '2026-12-24T10:00:00Z',
+  }),
+  'auth.identity.overview': okEnvelope({
+    editable: true,
+    password: { set: true, changedAt: '2026-12-24T10:00:00Z' },
+    passkeys: {
+      offered: true,
+      items: [
+        {
+          id: '01J8A0000000000000000000K1',
+          name: 'MacBook Pro',
+          createdAt: '2026-12-25T10:00:00Z',
+          usable: true,
+        },
+      ],
+    },
+    methods: [
+      {
+        id: '01J8A0000000000000000000G1',
+        kind: 'google',
+        name: 'Google',
+        enabled: true,
+        trusted: false,
+        identity: {
+          id: '01J8A0000000000000000000I1',
+          label: 'admin@example.com',
+          createdAt: '2026-12-24T10:00:00Z',
+        },
+      },
+      {
+        id: '01J8A0000000000000000000G2',
+        kind: 'github',
+        name: 'GitHub',
+        enabled: true,
+        trusted: false,
+      },
+      {
+        id: '01J8A0000000000000000000G3',
+        kind: 'oidc',
+        name: 'Example SSO',
+        enabled: true,
+        trusted: false,
+      },
+    ],
+  }),
+};
+
+function withFactor(boot: Boot): Boot {
+  return boot.principal ? { ...boot, principal: { ...boot.principal, totp: true } } : boot;
+}
+
+export const Security: Story = {
+  decorators: [
+    applicationConfig({ providers: [provideKeelShellViews()] }),
+    withKeel({
+      boot: withFactor(KEEL_BOOT.one),
+      calls: SECURITY_CALLS,
+      routes: routesTo(TOTP_ENROLL),
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText('admin@example.com, linked Dec 24, 2026');
+    await expect(canvas.getByRole('button', { name: 'Unlink' })).toBeInTheDocument();
+    await expect(canvas.getAllByRole('button', { name: 'Link' })).toHaveLength(2);
+    await expect(
+      canvas.getByRole('button', { name: 'Remove MacBook Pro, added Dec 25, 2026' }),
+    ).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Disable' })).toBeInTheDocument();
+  },
+};
+
+export const SecurityNarrow: Story = {
+  decorators: [
+    moduleMetadata({ imports: [KeelScreenComponent] }),
+    applicationConfig({ providers: [provideKeelShellViews()] }),
+    withKeel({ boot: withFactor(KEEL_BOOT.one), calls: SECURITY_CALLS }),
+  ],
+  render: () => ({
+    template: `<div style="width: 366px"><keel-screen func="${TOTP_ENROLL}" /></div>`,
+  }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText('admin@example.com, linked Dec 24, 2026');
+    const rows = [...canvasElement.querySelectorAll<HTMLElement>('keel-security-row')];
+    await expect(rows).toHaveLength(6);
+    for (const row of rows) {
+      const about = row.querySelector('.about')?.getBoundingClientRect();
+      const action = row.querySelector('.action')?.getBoundingClientRect();
+      const name = row.querySelector('.name')?.textContent?.trim();
+      if (about === undefined || action === undefined) {
+        throw new Error('a row without its text or its action');
+      }
+      const edge = row.getBoundingClientRect().right;
+      await expect(action.right).toBeLessThanOrEqual(edge);
+      await expect(about.right).toBeLessThanOrEqual(edge);
+      if (name === 'Password' || name === 'GitHub') {
+        await expect(action.left).toBeGreaterThanOrEqual(about.right - 1);
+      }
+    }
     await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   },
 };

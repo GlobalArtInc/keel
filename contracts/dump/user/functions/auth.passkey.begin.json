@@ -1,0 +1,116 @@
+{
+  "keel": 1,
+  "name": "auth.passkey.begin",
+  "module": "auth",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "auth.password.manage"
+  },
+  "params": {
+    "title": "PasskeyBegin",
+    "type": "object",
+    "properties": {
+      "current": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password"
+        }
+      },
+      "code": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        }
+      }
+    },
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "PasskeyBegun",
+    "type": "object",
+    "properties": {
+      "challenge": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      },
+      "rpId": {
+        "type": "string"
+      },
+      "rpName": {
+        "type": "string"
+      },
+      "user": {
+        "$ref": "#/$defs/PasskeyUser"
+      },
+      "algorithms": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "exclude": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "timeout": {
+        "type": "integer",
+        "format": "int64"
+      }
+    },
+    "required": [
+      "challenge",
+      "rpId",
+      "rpName",
+      "user",
+      "algorithms",
+      "exclude",
+      "timeout"
+    ],
+    "$defs": {
+      "PasskeyUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      }
+    }
+  }
+}

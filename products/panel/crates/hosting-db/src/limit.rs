@@ -3,6 +3,7 @@ use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement,
 };
 use keel::sdk::serde_json;
+use keel::sdk::system::Texts;
 
 use crate::{DATABASE_LIMIT, LOGIN_LIMIT, database, login};
 
@@ -11,6 +12,8 @@ const SERIALISE: &str =
 const NAMED: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2 || ':' || $3, 0))";
 pub(crate) const DATABASE_NAME: &str = "hosting_database.database:";
 pub(crate) const LOGIN_NAME: &str = "hosting_database.user:";
+const TURNED_OFF: &str = "hosting.user.error.turned_off";
+const TITLE: &str = "hosting.database.component.title";
 const BUSY: &str = "hosting.database.error.user_busy";
 
 pub(crate) async fn databases<P>(call: &Call<P>, account: &Id) -> Result<()> {
@@ -100,6 +103,21 @@ pub(crate) async fn refuse_busy_users(call: Call<Value>) -> Result<()> {
         Err(KeelError::conflict(BUSY)
             .field("ids")
             .param("databases", databases)
-            .param("users", logins))
+            .param("users", logins)
+            .param("note", note(&call)?))
     }
+}
+
+fn note<P>(call: &Call<P>) -> Result<String> {
+    if call.require::<dyn Components>()?.shown("hosting.database") {
+        return Ok(String::new());
+    }
+    let texts = call.require::<dyn Texts>()?;
+    let say = |key: &str, params: Value| {
+        texts
+            .text(&call.principal().lang, key, &params)
+            .ok_or_else(|| KeelError::internal("keel.error.internal").param("key", key))
+    };
+    let name = say(TITLE, json!({}))?;
+    Ok(format!(". {}", say(TURNED_OFF, json!({ "name": name }))?))
 }

@@ -214,11 +214,13 @@
       },
       {
         "key": "siteCount",
-        "type": "number"
+        "type": "number",
+        "component": "hosting.site"
       },
       {
         "key": "databaseCount",
-        "type": "number"
+        "type": "number",
+        "component": "hosting.database"
       },
       {
         "key": "state",

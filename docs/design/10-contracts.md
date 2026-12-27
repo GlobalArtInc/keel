@@ -58,7 +58,7 @@ below).
 | Route | Purpose |
 |-------|---------|
 | `GET /healthz`, `GET /readyz` | liveness, `{ "status": "ok" }` as soon as the listener is bound; readiness answers `{ "status": "ready" }` once the database answers `SELECT 1`, the migrations are applied and the process is not draining, else `503` with `migrating`, `draining` or `database` ([09-operations.md](09-operations.md)) |
-| `GET /api/v1/boot` | the first request of the frontend: keel version, enabled products, effective brand, principal, menu, features, dashboard, metadata version |
+| `GET /api/v1/boot` | the first request of the frontend: keel version, enabled products, effective brand, principal, menu, dashboard, metadata version |
 | `GET /api/v1/home?q=` | every card of the home screen in one answer, `HomePayload` ([02-functions.md](02-functions.md)) |
 | `GET /api/v1/functions`, `GET /api/v1/functions/{func}` | descriptors, projected under the calling principal |
 | `POST /api/v1/call/{func}` | the call; `GET` is accepted for `kind: list \| get` |
@@ -67,7 +67,8 @@ below).
 | `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
 | `GET /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
-| `GET /brand/logo.svg`, `GET /brand/<id>/logo.svg` | the effective brand's logo and each compiled-in bundle's, served from the bundle's `assets` or the kernel's own mark, `no-store` ([08-frontend.md](08-frontend.md)) |
+| `GET /brand/logo.svg`, `GET /brand/<id>/logo.svg` | the effective brand's logo and each compiled-in bundle's, served from the bundle's `assets` or the kernel's own logo, `no-store` ([08-frontend.md](08-frontend.md)) |
+| `GET /brand/mark.svg`, `GET /brand/<id>/mark.svg` | the sign, under the same headers: a logo uploaded for the host, otherwise the leading enabled product's mark (`/boot` rule, [08-frontend.md](08-frontend.md)) or the kernel's own for the platform brand, `404` for a product without one; by id, the bundle's own mark |
 | `/login?key=…` | the page that redeems a one-time login key same-origin ([07-ecosystem.md](07-ecosystem.md)) |
 | everything else | the embedded shell: an asset by name, or `index.html` for a path whose last segment carries no extension the shell build emits ([09-operations.md](09-operations.md)) |
 
@@ -145,9 +146,14 @@ delivered and hidden. The projection goes further than `access` members: a field
 `required` entry, and with it every mention in `ui.fields`, `ui.pages` and `ui.multi`; an action
 whose `function` or `screen` the caller may not call is cut, and so is its entry in
 `row_actions` and in `empty.action`; a column's inline `edit` is dropped when its function is
-not callable. A descriptor of a function above the caller is not served at all: a guest asking
+not callable. A field with `x-keel.component` and a column with `component` leave the same way while
+the component that covers the key is turned off ([05-modules.md](05-modules.md)). A descriptor of a
+function above the caller is not served at all: a guest asking
 for it receives `401 unauthenticated`, a lower principal `403 forbidden`, and the list under
-`/api/v1/functions` carries only what the caller may call. The three parts of a descriptor —
+`/api/v1/functions` carries only what the caller may call. A function of a component that is turned
+off answers `403` with `keel.error.component_off`, and so does the name of a view of such a
+component, which has no descriptor, when the caller could open the view otherwise: the interface
+shows from it that the part is turned off. Every other unknown name answers `404`. The three parts of a descriptor —
 the parameter schema, the `x-keel` / `x-ui` field attributes inside it, and the separate `ui`
 block — are explained in [02-functions.md](02-functions.md). Conditions (`hidden_if`,
 `show_if`, `required_if`, `readonly_if`) are delivered as the compiled JSON AST, never as the
@@ -182,14 +188,14 @@ source string.
 | `keel` | descriptor data version |
 | `name`, `module` | function name and owning module; the module prefix is enforced at registration |
 | `kind`, `mode` | screen kind and `read \| write`; `mode` selects the dispatcher path (no transaction, no idempotency, no outbox for `read`) |
-| `access` | minimum `level`, required `permission`, licence `feature`; evaluated by the guards |
+| `access` | minimum `level` and required `permission`; evaluated by the guards |
 | `idempotency` | `required` when the function declares `.idempotent(Idempotency::Required)`, absent otherwise; a call without an `Idempotency-Key` then answers `422` (see "Idempotency" below) |
 | `key` | the row key column; its presence makes the function owned, so `OwnedGuard` loads the row's account before the handler ([02-functions.md](02-functions.md)); a function with `ui.read` must name one of its `params` here, since the form loads its values by it: the kernel does not start with a module that breaks the rule and refuses a plugin that does |
 | `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row) and `footer` (one line, in the language of the caller, after the totals at the foot of the list); the example abbreviates its body |
 | `ui.title`, `ui.search` | title key and the columns full-text search runs over |
-| `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `relative` (a `datetime` column only; the compact list of a home card tells the moment as an age), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
+| `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `relative` (a `datetime` column only; the compact list of a home card tells the moment as an age), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `icon_from` (`text` and `link` columns only; names the field of the row that holds the name of the icon of the value), `empty_text` (`text`, `date` and `datetime` columns only; the key of the word shown for an empty value), `component` (a key; the column is left out while the component that covers it is turned off), `beside` (`status` columns only; the narrow list also draws the value as a small tag beside the primary value of the row, when its tone is not `success`), `text_from` (`status` columns only; names the field of the row whose text is shown instead of the word of the value when the row has it, the tone still coming from `map`), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
 | `ui.fixed_if` | a condition over the row: a row for which it holds has no checkbox, no row actions and no default action, and no group action receives it |
-| `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row); `hidden_if` as a condition AST; `formats` for `export`; `count_from` naming a `get` without parameters whose `{ count }` the button shows |
+| `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input, from }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row; `from` names a `get` the client calls with the parameters of the action before the dialog opens, see below); `hidden_if` as a condition AST; `formats` for `export`; `count_from` naming a `get` without parameters whose `{ count }` the button shows; `row_only` keeps the action to the menu of a row, and the freeze refuses it on an action outside `ui.row_actions` or one that `ui.empty.action` names |
 | `ui.row_actions` | which actions appear on a row; the rest are toolbar and group actions |
 | `ui.empty` | empty-state title and the action it offers |
 | `ui.invalidate_on` | event masks; a matching `data.invalidate` on the event stream refreshes the list |
@@ -234,6 +240,12 @@ a long selection, says that nothing is selected and calls nothing.
 action, for a caller who may not call the function. A `count` of `null` and a refused call show no
 number, `0` shows `0`.
 
+`confirm.from` is called with exactly the parameters the action will be called with and answers a
+`ConfirmPreview { title?, banner?, text?, items }`, every string already in the language of the
+caller; the dialog shows the title, the banner, the text and the items in this order. The freeze
+refuses a function that is not registered or not a `get`, and a descriptor leaves `from` out,
+keeping the action and its confirmation, for a caller who may not call the function.
+
 `filter.remote` names a `kind: options` function (see form dynamics below).
 
 ## Metadata version and caching
@@ -241,12 +253,14 @@ number, `0` shows `0`.
 Descriptor responses depend on who asks, so they are cached per principal and invalidated when
 the principal's rights change:
 
-- `ETag = hash(build, modules, products, lang, principal_id, acl_gen)`, rendered as
+- `ETag = hash(build, modules, products, components, lang, principal_id, acl_gen)`, rendered as
   `m-<16 hex>` and quoted as an entity tag; a request whose `If-None-Match` names it is answered
   `304`;
 - `build` is the platform version, the one version of the binary and of every product on it;
   `modules` is the loaded module set with versions and `products` the enabled product ids, so
-  enabling a product changes the key;
+  enabling a product changes the key; `components` is the sorted list of the components that are
+  off, so turning one on or off changes it, and the reply of the call that does it carries the new
+  value;
 - `acl_gen` is a column of `keel_principal`, incremented in the same transaction that changes the
   principal's permissions, role, level or account, and on any change of an ancestor account;
   for a reseller's subtree the increment is applied by `path`;
@@ -256,7 +270,8 @@ the principal's rights change:
 The same value is exposed as `X-Keel-Meta-Version` on call responses and as `meta` in `/boot`,
 which carries it as its `ETag` too; the shell keys its metadata cache by it
 ([08-frontend.md](08-frontend.md)). The catalogue under `/api/v1/i18n` carries the same hash
-computed without a principal, so it changes with the loaded set and the language only. The
+computed without a principal and without the components, so it changes with the loaded set and the
+language only. The
 principal is part of the hash on purpose: a metadata ETag that ignored the principal while the
 body depended on the caller's rights would violate cache semantics — after `auth.su` in the same
 browser the client would show the delegated user another principal's menu. See
@@ -332,16 +347,16 @@ The request side follows these rules:
 | Code | HTTP | Raised when |
 |------|------|-------------|
 | `validation` | 422 | schema validation, `check` presets, `required_if`, or a handler error attached to a field |
-| `forbidden` | 403 | level, permission, token scope or a module guard rejects the call |
-| `forbidden_field` | 403 | a write carries a field whose `x-keel.level` is above the caller's level; `fields[].path` names it — the field is never silently dropped |
+| `forbidden` | 403 | level, permission, token scope or a module guard rejects the call, or the function belongs to a component that is turned off: `keel.error.component_off` with `params: { component, name }`, `name` in the language of the caller |
+| `forbidden_field` | 403 | a write carries a field whose `x-keel.level` is above the caller's level or whose `x-keel.component` is turned off; `fields[].path` names it — the field is never silently dropped |
 | `unauthenticated` | 401 | no valid session, token or cookie |
 | `not_found` | 404 | the row does not exist, or belongs to an account outside the caller's scope (`OwnedGuard` does not reveal existence) |
 | `conflict` | 409 | a uniqueness or state conflict raised by the handler |
 | `idempotency_mismatch` | 409 | the same `Idempotency-Key` with a different body |
 | `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)), or the principal already holds all the byte streams it may ("Byte streams" below) |
-| `license` | 402 | the required `feature` is not in the feature set, which holds every feature the enabled bundles declare, so no function of a product answers it any more; in practice it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
+| `license` | 402 | nothing of this version answers it; it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
-| `unavailable` | 503 | the call cannot be executed now — for example, the node its host operation is addressed to is unreachable |
+| `unavailable` | 503 | the call cannot be executed now — for example, the node its host operation is addressed to is unreachable, a sign-in service does not answer or has no free place for another exchange (`auth.error.provider_unreachable`, `auth.error.busy`) |
 | `peer` | 502 | a call to a neighbour product failed: a refusal of the neighbour carrying its key, params and field errors, or the transport and answer errors of the calling module (`peer.error.unreachable`, `dns_peer.error.unreachable`) |
 | `internal` | 500 | anything else; details go to the log under `requestId`, not into the envelope |
 
@@ -352,6 +367,15 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
 - Browser sessions use the cookie `__Host-keel_session`, one for the installation, carrying an
   opaque `ks_` token; API tokens are `kat_` Bearer tokens, peer tokens `kpt_`, one-time login keys
   `kok_` ([03-access.md](03-access.md)).
+- Signing in through an outside service or with a passkey adds no route and no cookie. The
+  provider returns to `GET /auth/callback/<method id>`, which serves the shell like any page, and
+  the page posts `code`, `state`, `binder` and `iss` to `auth.provider.finish` on the same origin;
+  `auth.provider.start`, `auth.provider.finish`, `auth.passkey.challenge` and
+  `auth.passkey.verify` are guest calls over HTTP alone and answer the session cookie as
+  `auth.login` does. The `binder` of `start` is `x-keel.once`; `state`, `binder`, `code` and the
+  members of a passkey answer are `x-keel.secret`, and binary values travel as base64url without
+  padding. A `401` whose key is not `keel.error.unauthenticated`, such as `auth.error.flow`, is the
+  refusal of that call and not the end of a session.
 - Every API request that does not carry a Bearer token is checked by `Sec-Fetch-Site` /
   `Origin`: a request with `__Host-keel_session`, and a request with no credential at all, even
   when it carries other cookies; a Bearer request is not checked. The check reaches requests
@@ -467,7 +491,7 @@ answered by the call.
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping | is gone |
 | `keel.error.cross_site` | `forbidden`, 403 | the session cookie comes without the `Origin` of this installation | still works |
 | `keel.error.pipe_ticket` | `forbidden`, 403 | the protocols are not `keel.pipe.1` and one ticket, or the ticket is unknown, spent, out of time or another's | is spent if it was another's |
-| the refusal of the function | as the call | the caller may no longer open this object, or its session ended while the handshake was let in | is spent |
+| the refusal of the function | as the call | the caller may no longer open this object, the component of the function was turned off, or the session ended while the handshake was let in | is spent |
 
 - A ticket opens one connection: of two that present it at once, one gets the stream.
 - It belongs to the caller that got it: the same cookie or token, the same `X-Keel-On-Behalf-Of`,
@@ -495,20 +519,20 @@ An open stream outlives neither the rights it was opened with nor the server:
 - The whole of the access is checked again while the bytes go on, 60 seconds after the last check
   that succeeded, the one of the handshake being the first: the cookie or the token still stands for
   the same principal at the same level, and that principal may still open this object, by its grants
-  of the moment, the scope of its token, the features, the module guards and the ownership. A
-  refusal, whatever its code, closes the stream as `expired`. External hooks of plugins are asked at
-  the opening alone.
+  of the moment, the scope of its token, the component of the function, the module guards and the
+  ownership. A refusal, whatever its code, closes the stream as `expired`. External hooks of plugins
+  are asked at the opening alone.
 - A check that read no answer, because the database failed or 10 seconds passed, is logged as a
   warning, leaves the stream open and is repeated after 15 seconds. A stream whose last successful
   check is 5 minutes old is closed as `failed`, so a short fault of the database tears no console
   and nobody works unchecked for longer than that.
 - Some changes make every open stream check at once, at most once a second for each: an account is
   suspended, as soon as that is written and once more when the handlers of the modules have run; an
-  account is resumed, after its handlers; an account is marked for deletion; and a call over HTTP
-  opened or closed a session, that is a sign-in, which revokes the session it replaces, or a
-  sign-out. So the streams of the suspended account and of the closed session end in a moment. A
-  permission taken away, an object given to another account, a revoked token or a session closed
-  from elsewhere is noticed at the next check, within the minute.
+  account is resumed, after its handlers; an account is marked for deletion; a component is turned
+  off; and a call over HTTP opened or closed a session, that is a sign-in, which revokes the session
+  it replaces, or a sign-out. So the streams of the suspended account, of the component and of the
+  closed session end in a moment. A permission taken away, an object given to another account, a
+  revoked token or a session closed from elsewhere is noticed at the next check, within the minute.
 - A check uses the session as any request does and moves its idle deadline, so an open stream keeps
   its session from ending for inactivity for as long as the stream itself lasts; the absolute
   lifetime of the session holds all the same.
@@ -547,7 +571,7 @@ WebSocket closes with where it has one, are:
 | `failed` | 1011 | reading or writing the stream failed, or the rights could not be checked | connects again |
 | `draining` | 1012 | the process is stopping | connects again |
 | `misused` | 1003 | a text frame, a message above 64 KiB, or a frame that breaks the protocol | does not connect again |
-| `expired` | 4001 | the session, the right or the ownership is gone | does not connect again |
+| `expired` | 4001 | the session, the right or the ownership is gone, or the component of the function was turned off | does not connect again |
 | `limit` | 4002 | the stream has been open for 8 hours | does not connect again |
 | `unclaimed` | — | nobody presented the ticket in time, or the process stopped before that | — |
 | `refused` | — | another session presented the ticket, or the right was gone by then | — |
@@ -742,7 +766,7 @@ there. The freeze refuses the attribute beside no `options`, on a field that is 
 a function that is not registered or not an upload, or naming an upload that does not have exactly
 one file field and exactly one other required field, a string, whose name is also a string property of
 the result; that property becomes the value of the select. The projection drops the attribute for a
-caller who may not call the upload function (level, permission or feature).
+caller who may not call the upload function (level or permission).
 
 `ui.result = task` opens the progress modal driven by `task.progress` events
 ([08-frontend.md](08-frontend.md)). `recompute` returns a patch, not the whole value set, so the
@@ -797,10 +821,6 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     modules: &[&keel_host::MODULE, &dns_zones::MODULE, &dns_records::MODULE, &dns_templates::MODULE],
     menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "globe", order: 10 }],
     levels: LevelLabels { labels: &[(Level::User, "product.dns.level.user")], disabled: &[] },
-    editions: &[
-        Edition { id: "lite", features: &["dns.zones"] },
-        Edition { id: "pro", features: &["dns.zones", "dns.dnssec", "dns.secondary"] },
-    ],
     account_kinds: &["user"],
     i18n: &[("en", include_str!("../i18n/en.json")), ("ru", include_str!("../i18n/ru.json"))],
     assets: &[Asset { id: "product.dns.logo", content_type: "image/svg+xml", bytes: include_bytes!("../brand/logo.svg") }],
@@ -830,7 +850,7 @@ behind the `demo` feature.
 ## Plugin manifest and frames
 
 A plugin is an external process, in any language, that registers through the same `Registrar` as
-a compiled module: the frontend, the CLI, audit and the licence do not distinguish the two. Its
+a compiled module: the frontend, the CLI and audit do not distinguish the two. Its
 manifest is `keel-plugin.json`.
 
 ```json
@@ -840,7 +860,11 @@ manifest is `keel-plugin.json`.
   "level": "user", "storage": "kv",
   "rights": { "observe": ["keel.account.*", "auth.login"], "hook": ["dns.zone.delete"], "patch": ["dns.zone.edit"] },
   "functions": [ { "name": "acme.sync.list", "kind": "list", "access": { "level": "user" }, "key": "id",
-                   "params": { "$ref": "keel://ListQuery" }, "ui": { "title": "acme.sync.list.title", "columns": [ … ] } } ],
+                   "params": { "$ref": "keel://ListQuery" },
+                   "result": { "type": "object", "properties": { "data": { "type": "array", "items": { "type": "object",
+                               "properties": { "id": { "type": "string" }, "token": { "type": "string" } } } } } },
+                   "ui": { "title": "acme.sync.list.title", "columns": [ { "key": "id", "type": "text" },
+                           { "key": "token", "type": "text", "access": { "level": "admin" } } ] } } ],
   "patches": [ { "target": "dns.zone.edit", "op": "add_field", "after": "ttl",
                  "field": { "name": "acmeSync", "schema": { "type": "boolean", "default": true }, "store": "acme" } } ],
   "settings": [ { "key": "acme.email", "schema": { "type": "string", "format": "email" } } ],
@@ -860,7 +884,7 @@ manifest is `keel-plugin.json`.
 | `rights.observe` | event masks the plugin receives asynchronously from the outbox, after commit; any event may be observed |
 | `rights.hook` | functions on which the plugin may run a `before` hook and veto; not above its own level and never on `keel.*` / `auth.*`, enforced by the kernel |
 | `rights.patch` | functions whose descriptors the plugin may patch; a patch cannot weaken `access`, and an added field must declare `store` |
-| `functions` | the plugin's own functions with descriptors in the same shape as compiled ones; calls are forwarded to the process |
+| `functions` | the plugin's own functions with descriptors in the same shape as compiled ones; calls are forwarded to the process. `access` takes `level` and `permission` and nothing else. A column with a level needs a `result` schema that describes it, in `data[]` for a list and in `bands.<id>[]` for a report ([02-functions.md](02-functions.md)), or the plugin is refused |
 | `patches` | descriptor patches; `add_field` inserts `field` after the named one |
 | `settings`, `cron`, `menu`, `i18n` | the same contributions a compiled module registers: `SettingDef`, `CronJob`, menu nodes, message catalogues; `problems` and `widgets` sections exist as well |
 
@@ -982,17 +1006,15 @@ descriptors are cached under.
 ```json
 { "keel": { "version": "1.2.0", "api": 1 },
   "products": [
-    { "id": "dns", "name": "product.dns.brand", "edition": null,
+    { "id": "dns", "name": "product.dns.brand",
       "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg",
-                 "hue": 264, "chroma": 0.12 } },
-    { "id": "panel", "name": "product.panel.brand", "edition": null,
+                 "mark": "/brand/dns/mark.svg", "hue": 264, "chroma": 0.12 } },
+    { "id": "panel", "name": "product.panel.brand",
       "brand": { "name": "product.panel.brand", "logo": "/brand/panel/logo.svg",
-                 "hue": 200, "chroma": 0.10 } } ],
-  "brand": { "name": "keel.brand", "hue": 264, "chroma": 0.18 },
+                 "mark": "/brand/panel/mark.svg", "hue": 200, "chroma": 0.10 } } ],
+  "brand": { "name": "product.panel.brand", "logo": "/brand/logo.svg", "mark": "/brand/mark.svg", "hue": 200, "chroma": 0.10 },
   "principal": { "id": "01J8…", "login": "res1", "level": "reseller", "account": "01J8A…",
                  "lang": "ru", "tz": "Europe/Belgrade", "actor": null, "totp": true },
-  "features": ["dns.zones", "dns.dnssec", "panel.users", "panel.web"],
-  "license": null,
   "menu": [
     { "id": "dns", "product": "dns", "label": "menu.dns", "icon": "globe",
       "items": [ { "path": "dns/zones", "label": "dns.zone.list.title", "func": "dns.zone.list",
@@ -1020,13 +1042,11 @@ descriptors are cached under.
 | Field | Meaning |
 |-------|---------|
 | `keel` | version of the installation, which is the version of every product on it, and the API version |
-| `products` | the enabled products in composition order: `id`, `name` (the brand name key), `edition` and the product's own `brand`, with its logo at `/brand/<id>/logo.svg`; `edition` is always `null` since 0.7.0-rc.5 and leaves in 0.8.0 |
-| `brand` | the effective brand: the single enabled product's brand with its logo at `/brand/logo.svg`, otherwise the platform brand `keel.brand` with hue 264, chroma 0.18 and no `logo` member; brand name key, logo path and the theme hue and chroma the shell feeds to `PhxThemeService`; patched per hostname for white-label with the `ManifestPatch` the `ManifestSource` answers for the request's `Host` (`settings_brand`, [05-modules.md](05-modules.md)), every member optional, a patched `name` being literal text rather than a key; the socket boot carries no host and is never patched |
+| `products` | the enabled products in composition order: `id`, `name` (the brand name key) and the product's own `brand`, with its logo at `/brand/<id>/logo.svg` and, when it ships one, its `mark` at `/brand/<id>/mark.svg` |
+| `brand` | the effective brand: the leading enabled product's brand (the only one enabled, or the one whose `bridges` name every other enabled product) with its logo at `/brand/logo.svg`, otherwise the platform brand `keel.brand` with hue 264, chroma 0.18 and no `logo` member; `mark` is `/brand/mark.svg` for the platform brand and for a leading product that ships one, and is absent once a patch carries its own `logo`; brand name key, logo and mark paths and the theme hue and chroma the shell feeds to `PhxThemeService`; patched per hostname for white-label with the `ManifestPatch` the `ManifestSource` answers for the request's `Host` (`settings_brand`, [05-modules.md](05-modules.md)), every member optional, a patched `name` being literal text rather than a key; the socket boot carries no host and is never patched |
 | `principal` | the effective principal with language and time zone from `settings_pref`, the `actor` when delegated (`su`, on-behalf) and whether TOTP is enrolled; `null` for a guest. `tz` is `null` while the principal has no `tz` preference and on the socket; `totp` is `false` for the owner and while no module provides a `SecondFactorSource`; a non-guest principal whose `actor` arrived without delegation is answered with `500 internal` and `keel.error.actor_not_delegated`, as a call would be |
-| `features` | features of every edition of the enabled products, as one list; a function whose `access.feature` is absent is hidden from the menu and answers `402` |
-| `license` | always `null` since 0.7.0-rc.5, as no installation has a licence; the field and its type `BootLicense` leave in 0.8.0 |
 | `menu` | groups of the enabled bundles and the platform groups `access`, `monitor` and `system` in that order, each with `product` (`null` for the platform), `label` and `icon`, and items projected under the principal's level and permissions as `{ path, label, func, kind?, icon?, badge?, order?, children? }`: `path` is the shell route, `label` the node's own key or the screen title of `func`, `func` the function it opens, `kind` its screen kind, absent on the item of a view registered through `r.view`, which has no descriptor, `badge.problem` a problem key whose open count is shown on the item; `order` the `order` of the node or section, which the browser sorts the main block of the sidebar by, absent while 0 and read as 0 when absent; `children` is present on the item of a menu section only, the section's admitted tabs in the same shape, while `func` and `kind` of the section item are those of its first admitted tab, the section carries no badge, and a section without an admitted tab is omitted; the field is absent while empty, so a client that does not know it opens the first tab; a group without a visible item is omitted |
-| `dashboard` | widgets, `BootWidget { kind, func, title?, limit?, query?, screen?, headerless?, aside?, stacked?, columns?, row_action?, hidden?, collapsed? }`, `kind` being `stat`, `list`, `props` or `chart`, `title` an i18n key that replaces the screen title of `func` as the card title, `query` a `WidgetQuery { filters, series }` (equality `filters` fixed on a `list` widget, whose keys must be columns of the list, and `series { key, label }` of a `chart`) `screen` the function or view the card's link opens when it is not `func` (kept only for a principal who may open it), `headerless` a `list` card whose table shows no column header (`DashboardWidget::headerless()`, absent means the header shows), `aside` a card of the right column, `stacked` a `props` card with the label above each value, `columns` the columns of a `list` card by name in the order shown and `row_action` its one row action shown as a button (each only when set), and `collapsed` the card the layout folds; one per `DashboardWidget` contribution whose level the principal meets and whose function it may call: in the stable order of the contributions' `order` (default 0) and then of registration, except that the ones the principal's preference `dashboard.layout { order, hidden, collapsed, shortcuts_hidden, refresh, aside }` names come first in its order, `aside`, when the layout has it, naming the cards of the right column in place of the `aside` flags of the modules, `hidden` set on those the layout hides so the shell can offer them back; names the layout carries that no longer exist are ignored. A `stat` widget's function is a `get` answering `StatValue` (below); empty without a contribution, so `/` redirects to the first menu item. The layout is not part of the metadata version |
+| `dashboard` | widgets, `BootWidget { kind, func, title?, limit?, query?, screen?, headerless?, aside?, stacked?, columns?, row_action?, hidden?, collapsed? }`, `kind` being `stat`, `list`, `props` or `chart`, `title` an i18n key that replaces the screen title of `func` as the card title, `query` a `WidgetQuery { filters, series }` (equality `filters` fixed on a `list` widget, whose keys must be columns of the list and whose `value` is one text or an array of which any matches, `DashboardWidget::filter_any`, and `series { key, label }` of a `chart`) `screen` the function or view the card's link opens when it is not `func` (kept only for a principal who may open it), `headerless` a `list` card whose table shows no column header (`DashboardWidget::headerless()`, absent means the header shows), `aside` a card of the right column, `stacked` a `props` card with the label above each value, `columns` the columns of a `list` card by name in the order shown and `row_action` its one row action shown as a button (each only when set), and `collapsed` the card the layout folds; one per `DashboardWidget` contribution whose level the principal meets and whose function it may call: in the stable order of the contributions' `order` (default 0) and then of registration, except that the ones the principal's preference `dashboard.layout { order, hidden, collapsed, shortcuts_hidden, refresh, aside }` names come first in its order, `aside`, when the layout has it, naming the cards of the right column in place of the `aside` flags of the modules, `hidden` set on those the layout hides so the shell can offer them back; names the layout carries that no longer exist are ignored. A `stat` widget's function is a `get` answering `StatValue` (below); empty without a contribution, so `/` redirects to the first menu item. The layout is not part of the metadata version |
 | `shortcuts` | tiles of the home screen, `BootShortcut { screen, label, icon, badge?, hidden? }`, one per `DashboardShortcut` contribution whose `screen` function or view the principal may open, in the stable order of its `order` and then of registration, `hidden` set on those `dashboard.layout.shortcuts_hidden` names so the shell can offer them back, and `badge` the `get` function without required parameters that a `DashboardShortcut::badge` names (kept only for a principal who may call it), answering `{ text: string | null }`: the shell shows the text as a pill on the tile, and an error or `null` leaves the tile without one; absent while empty |
 | `dashboard_aside` | the `aside` list of the principal's `dashboard.layout`, absent while the layout has none, so the shell knows to keep writing it |
 | `dashboard_refresh` | the seconds between the home screen's refreshes: `dashboard.layout.refresh`, or 60 without one, with 0 meaning never; present only when the principal has a widget or a tile |
@@ -1038,7 +1058,7 @@ Labels in `menu`, `brand.name` and `products[].brand.name` are i18n keys resolve
 from the catalogues served under `/api/v1/i18n`. Over the control socket the same payload is
 answered to the frame `{ "boot": true }` as the owner, as the `data` of an envelope.
 `contracts/fixtures/boot.json` is the golden fixture of this shape as M0 serves it:
-`edition: null`, no lease, no dashboard, no views; `contracts/fixtures/boot-none.json` is the
+no dashboard, no views; `contracts/fixtures/boot-none.json` is the
 payload without a product, written from the kernel's own test, and `contracts/dump/<level>/boot.json`
 the payload of the real binary with the `demo` bundle enabled per level. The three feed the
 shell's Storybook stories of the brand rule as `KEEL_BOOT` of `@globalart/keel/testing`.

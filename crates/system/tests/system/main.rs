@@ -12,16 +12,33 @@ mod audit;
 mod audit_alone;
 #[cfg(feature = "auth")]
 mod auth_grants;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod auth_group;
 #[cfg(feature = "auth")]
 mod auth_guards;
+#[cfg(all(feature = "auth", feature = "settings", feature = "notify"))]
+mod auth_identity;
 #[cfg(feature = "auth")]
 mod auth_keys;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod auth_methods;
+#[cfg(feature = "auth")]
+mod auth_origin;
+#[cfg(all(
+    feature = "auth",
+    feature = "settings",
+    feature = "audit",
+    feature = "notify"
+))]
+mod auth_passkeys;
 #[cfg(feature = "auth")]
 mod auth_passwords;
 #[cfg(feature = "auth")]
 mod auth_pipes;
 #[cfg(feature = "auth")]
 mod auth_policy;
+#[cfg(all(feature = "auth", feature = "settings", feature = "audit"))]
+mod auth_provider;
 #[cfg(feature = "auth")]
 mod auth_retire;
 #[cfg(feature = "auth")]
@@ -40,6 +57,13 @@ mod auth_totp;
 mod backup;
 #[cfg(feature = "backup")]
 mod backup_alone;
+#[cfg(all(
+    feature = "cron",
+    feature = "notify",
+    feature = "settings",
+    feature = "svc"
+))]
+mod components;
 #[cfg(feature = "cron")]
 mod cron;
 #[cfg(feature = "cron")]
@@ -54,6 +78,9 @@ mod cron_alone;
     feature = "update"
 ))]
 mod home;
+#[cfg(feature = "auth")]
+#[allow(dead_code)]
+mod idp;
 #[cfg(any(
     all(feature = "auth", feature = "audit"),
     feature = "cron",
@@ -99,6 +126,18 @@ mod plugins_frames;
 mod plugins_manifest;
 #[cfg(feature = "plugins")]
 mod plugins_process;
+#[cfg(all(
+    feature = "auth",
+    feature = "settings",
+    feature = "notify",
+    feature = "webhooks",
+    feature = "tasks",
+    feature = "audit",
+    feature = "update",
+    feature = "peers",
+    feature = "plugins"
+))]
+mod principal_delete;
 #[cfg(all(feature = "auth", feature = "settings"))]
 mod settings;
 #[cfg(feature = "settings")]

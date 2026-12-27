@@ -1,4 +1,5 @@
 pub mod api;
+mod component;
 mod config;
 mod domain;
 mod domains;
@@ -84,6 +85,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(MAILBOX_LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(component::definition())
         .contribute(limit::domain_usage())
         .contribute(limit::mailbox_usage())
         .contribute(ConfigSection::new::<MailConfig>(SECTION))

@@ -1,9 +1,9 @@
 import type { Boot } from '@globalart/keel/meta';
 
 export const BOOT_NONE: Boot = {
-  keel: { version: '0.7.0-rc.10', api: 1 },
+  keel: { version: '0.8.0-rc.1', api: 1 },
   products: [],
-  brand: { name: 'keel.brand', hue: 264, chroma: 0.18 },
+  brand: { name: 'keel.brand', mark: '/brand/mark.svg', hue: 264, chroma: 0.18 },
   principal: {
     id: '00000000000000000000000000',
     login: 'owner',
@@ -14,8 +14,6 @@ export const BOOT_NONE: Boot = {
     tz: null,
     totp: false,
   },
-  features: [],
-  license: null,
   menu: [
     {
       id: 'access',
@@ -94,11 +92,19 @@ export const BOOT_NONE: Boot = {
         {
           path: 'system/install',
           label: 'keel.menu.install',
-          func: 'keel.product.list',
+          func: 'keel.component.list',
           kind: 'list',
           icon: 'package',
           order: 30,
           children: [
+            {
+              path: 'system/install/components',
+              label: 'keel.component.list.title',
+              func: 'keel.component.list',
+              kind: 'list',
+              icon: 'component',
+              order: 5,
+            },
             {
               path: 'system/install/products',
               label: 'keel.product.list.title',
@@ -115,21 +121,32 @@ export const BOOT_NONE: Boot = {
   dashboard: [{ kind: 'stat', func: 'keel.widget.accounts' }],
   dashboard_refresh: 60,
   views: [],
-  meta: 'm-5a76538f40f56e52',
+  meta: 'm-eb0429991b221062',
   problems: null,
 };
 
 export const BOOT_ONE: Boot = {
-  keel: { version: '0.7.0-rc.10', api: 1 },
+  keel: { version: '0.8.0-rc.1', api: 1 },
   products: [
     {
       id: 'demo',
       name: 'product.demo.brand',
-      edition: null,
-      brand: { name: 'product.demo.brand', logo: '/brand/demo/logo.svg', hue: 264, chroma: 0.18 },
+      brand: {
+        name: 'product.demo.brand',
+        logo: '/brand/demo/logo.svg',
+        mark: '/brand/demo/mark.svg',
+        hue: 264,
+        chroma: 0.18,
+      },
     },
   ],
-  brand: { name: 'product.demo.brand', logo: '/brand/logo.svg', hue: 264, chroma: 0.18 },
+  brand: {
+    name: 'product.demo.brand',
+    logo: '/brand/logo.svg',
+    mark: '/brand/mark.svg',
+    hue: 264,
+    chroma: 0.18,
+  },
   principal: {
     id: '01J8A0000000000000000000B1',
     login: 'root',
@@ -140,8 +157,6 @@ export const BOOT_ONE: Boot = {
     tz: null,
     totp: false,
   },
-  features: [],
-  license: null,
   menu: [
     {
       id: 'demo',
@@ -221,6 +236,14 @@ export const BOOT_ONE: Boot = {
               kind: 'list',
               icon: 'monitor',
               order: 40,
+            },
+            {
+              path: 'access/users/methods',
+              label: 'auth.method.list.title',
+              func: 'auth.method.list',
+              kind: 'list',
+              icon: 'log-in',
+              order: 45,
             },
             {
               path: 'access/users/ip-rules',
@@ -393,11 +416,19 @@ export const BOOT_ONE: Boot = {
         {
           path: 'system/install',
           label: 'keel.menu.install',
-          func: 'keel.product.list',
+          func: 'keel.component.list',
           kind: 'list',
           icon: 'package',
           order: 30,
           children: [
+            {
+              path: 'system/install/components',
+              label: 'keel.component.list.title',
+              func: 'keel.component.list',
+              kind: 'list',
+              icon: 'component',
+              order: 5,
+            },
             {
               path: 'system/install/products',
               label: 'keel.product.list.title',
@@ -475,7 +506,11 @@ export const BOOT_ONE: Boot = {
       func: 'audit.list',
       title: 'audit.widget.signins',
       limit: 5,
-      query: { filters: [{ key: 'function', value: 'auth.login' }] },
+      query: {
+        filters: [
+          { key: 'function', value: ['auth.login', 'auth.provider.finish', 'auth.passkey.verify'] },
+        ],
+      },
       aside: true,
       columns: ['at', 'principalLogin', 'ip', 'status'],
     },
@@ -517,17 +552,33 @@ export const BOOT_TWO: Boot = {
     {
       id: 'dns',
       name: 'product.dns.brand',
-      edition: null,
-      brand: { name: 'product.dns.brand', logo: '/brand/dns/logo.svg', hue: 264, chroma: 0.18 },
+      brand: {
+        name: 'product.dns.brand',
+        logo: '/brand/dns/logo.svg',
+        mark: '/brand/dns/mark.svg',
+        hue: 264,
+        chroma: 0.18,
+      },
     },
     {
       id: 'panel',
       name: 'product.panel.brand',
-      edition: null,
-      brand: { name: 'product.panel.brand', logo: '/brand/panel/logo.svg', hue: 264, chroma: 0.18 },
+      brand: {
+        name: 'product.panel.brand',
+        logo: '/brand/panel/logo.svg',
+        mark: '/brand/panel/mark.svg',
+        hue: 264,
+        chroma: 0.18,
+      },
     },
   ],
-  brand: { name: 'keel.brand', hue: 264, chroma: 0.18 },
+  brand: {
+    name: 'product.panel.brand',
+    logo: '/brand/logo.svg',
+    mark: '/brand/mark.svg',
+    hue: 264,
+    chroma: 0.18,
+  },
   principal: {
     id: '01J8A0000000000000000000B1',
     login: 'res1',
@@ -538,8 +589,6 @@ export const BOOT_TWO: Boot = {
     tz: null,
     totp: false,
   },
-  features: [],
-  license: null,
   menu: [
     {
       id: 'dns',

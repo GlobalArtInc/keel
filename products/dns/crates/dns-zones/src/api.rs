@@ -84,6 +84,11 @@ pub trait ZoneRecords: Send + Sync {
     async fn lines(&self, db: &Db, zone: &Id) -> Result<Vec<RecordLine>>;
 }
 
+#[async_trait]
+pub trait ZoneHandover: Send + Sync {
+    async fn hand_over(&self, db: &Db, zones: &[Id], account: &Id) -> Result<()>;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expansion {
     pub zone: String,

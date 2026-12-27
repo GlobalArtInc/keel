@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "products/*", "products/*/crates/*", "bin/*"]
 
 [workspace.package]
-version = "0.7.0-rc.10"
+version = "0.8.0-rc.1"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -73,6 +73,7 @@ rand = "0.10"
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+ring = "0.17"
 roxmltree = "0.21"
 rust-embed = { version = "8", features = ["debug-embed"] }
 rustix = { version = "1", features = ["fs"] }
@@ -169,6 +170,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-panel]
+opt-level = "s"
+
+[profile.release.package.keel-system]
 opt-level = "s"
 
 [profile.release.package.sqlx-mysql]

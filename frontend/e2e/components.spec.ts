@@ -1,0 +1,115 @@
+import { expect, keelApi, keelSite, keelTest } from '@globalart/keel/testing/playwright';
+import type { Locator, Page } from '@playwright/test';
+import { sectionTabs } from './system-menu';
+
+const TAG = '@panel';
+const COMPONENTS = 'keel.component.list';
+const COMPONENTS_URL = /\/f\/keel\.component\.list$/;
+const SITE_LIST = '/f/hosting.site.list';
+const WEB = 'hosting.site';
+const WEB_NAME = 'Web server';
+const OFF_TITLE = 'Web server is turned off';
+const OPEN_COMPONENTS = 'Open Components';
+
+function list(page: Page): Locator {
+  return page.locator(`keel-list[data-list="${COMPONENTS}"]`);
+}
+
+function row(page: Page, name: string): Locator {
+  return list(page)
+    .locator('phx-list-table .body [role="row"]')
+    .filter({ has: page.locator('[data-column="name"]', { hasText: name }) });
+}
+
+function state(page: Page, name: string): Locator {
+  return row(page, name).locator('[data-column="state"]');
+}
+
+function menu(page: Page, item: string): Locator {
+  return page.locator('phx-sidebar').getByRole('link', { name: item, exact: true });
+}
+
+keelTest.describe('components', { tag: TAG }, () => {
+  keelTest.describe.configure({ mode: 'serial' });
+
+  keelTest.afterAll(async () => {
+    const admin = await keelApi(keelSite()).as('admin');
+    const envelope = await admin.call('keel.component.on', { ids: [WEB] });
+    expect(envelope.ok, JSON.stringify(envelope)).toBe(true);
+    await admin.logout();
+  });
+
+  keelTest(
+    'root turns the web server off without a reload and its old link leads to Components',
+    async ({ page, keel }) => {
+      await keel.asAdmin();
+      await menu(page, 'Installation').click();
+      await expect(page).toHaveURL(COMPONENTS_URL);
+      await expect(sectionTabs(page).getByRole('tab').first()).toHaveText('Components');
+      await expect(
+        sectionTabs(page).getByRole('tab', { name: 'Components', exact: true }),
+      ).toHaveAttribute('aria-selected', 'true');
+      await expect(state(page, WEB_NAME)).toHaveText('On');
+      await expect(menu(page, 'Sites')).toBeVisible();
+      await page.locator('body').evaluate((body) => body.setAttribute('data-kept', 'yes'));
+
+      await row(page, WEB_NAME).locator('.cell_check label').click();
+      await list(page).locator('phx-toolbar button[data-action="off"]').click();
+      const dialog = page.getByRole('alertdialog');
+      await expect(dialog.locator('.title')).toHaveText('Turn off Web server');
+      await expect(dialog.locator('phx-banner')).toContainText(
+        /^\s*Nothing is stopped or deleted\./,
+      );
+      await expect(dialog.locator('.item')).toHaveText([
+        'Sites, Certificates, Site configuration',
+        'FTP accounts, they need Web server',
+        'Site backups, Backup schedules, they need Web server',
+      ]);
+      await dialog.getByRole('button', { name: 'Turn off', exact: true }).click();
+
+      await expect(state(page, WEB_NAME)).toHaveText('Off');
+      await expect(state(page, 'FTP server')).toHaveText('Off with Web server');
+      await expect(menu(page, 'Sites')).toHaveCount(0);
+      await expect(page.locator('body')).toHaveAttribute('data-kept', 'yes');
+
+      await page.goto(SITE_LIST);
+      await expect(page.getByRole('heading', { name: OFF_TITLE, exact: true })).toBeVisible();
+      await page.getByRole('button', { name: OPEN_COMPONENTS, exact: true }).click();
+      await expect(page).toHaveURL(COMPONENTS_URL);
+      await expect(state(page, WEB_NAME)).toHaveText('Off');
+    },
+  );
+
+  keelTest(
+    'alice has no Sites and the old link refuses her without the button',
+    async ({ page, keel }) => {
+      await keel.asUser();
+      await expect(menu(page, 'DNS')).toBeVisible();
+      await expect(menu(page, 'Sites')).toHaveCount(0);
+      await page.goto(SITE_LIST);
+      await expect(page.getByRole('heading', { name: OFF_TITLE, exact: true })).toBeVisible();
+      await expect(
+        page.getByText('Web server is turned off on this server. Ask the administrator.'),
+      ).toBeVisible();
+      await expect(page.getByRole('button', { name: OPEN_COMPONENTS })).toHaveCount(0);
+    },
+  );
+
+  keelTest(
+    'root turns the web server on and Sites and its list are back',
+    async ({ page, keel }) => {
+      await keel.asAdmin();
+      await page.goto(`/f/${COMPONENTS}`);
+      await expect(state(page, WEB_NAME)).toHaveText('Off');
+      await row(page, WEB_NAME).locator('.cell_check label').click();
+      await list(page).locator('phx-toolbar button[data-action="on"]').click();
+
+      await expect(state(page, WEB_NAME)).toHaveText('On');
+      await expect(state(page, 'FTP server')).toHaveText('On');
+      await expect(menu(page, 'Sites')).toBeVisible();
+      await menu(page, 'Sites').click();
+      await expect(page).toHaveURL(/\/f\/hosting\.site\.list$/);
+      await expect(page.locator('keel-list[data-list="hosting.site.list"]')).toBeVisible();
+    },
+  );
+});

@@ -627,6 +627,12 @@ async fn zone_options_offer_only_the_zones_inside_the_callers_scope() {
             .await
             .is_empty()
     );
+    let named = json!({ "values": [mine, theirs, foreign] });
+    assert_eq!(
+        offered(&harness, Who::A1, named.clone()).await,
+        [(mine, "mine.example".to_owned())]
+    );
+    assert_eq!(offered(&harness, Who::Reseller, named).await, reseller);
 }
 
 #[tokio::test]

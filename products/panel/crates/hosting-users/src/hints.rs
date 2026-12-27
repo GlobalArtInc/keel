@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::chrono::Datelike;
-use keel::sdk::system::{PasswordMoment, ReachCaller, SignInReach, Texts};
+use keel::sdk::system::{Components, PasswordMoment, ReachCaller, SignInReach, Texts};
 
 use crate::api::Naming;
 use crate::host::HOME_PREFIX;
@@ -18,6 +18,7 @@ const KEY_LINK: &str = "hosting.user.hint.mailLinkValid";
 const KEY_OWNER: &str = "hosting.user.hint.ownerLogin";
 const KEY_LOGIN_BARE: &str = "hosting.user.hint.loginBare";
 const KEY_LOGIN_STRICT: &str = "hosting.user.hint.loginStrict";
+const KEY_LOGIN_SITES: &str = "hosting.user.hint.loginSites";
 const KEY_LOGIN_FIXED: &str = "hosting.user.hint.loginFixed";
 const KEY_PASSWORD_SET: &str = "hosting.user.hint.passwordSet";
 const KEY_PASSWORD_NEVER: &str = "hosting.user.hint.passwordNever";
@@ -123,13 +124,20 @@ pub(crate) fn login_rule<P>(call: &Call<P>, naming: &Naming) -> Result<String> {
     } else {
         KEY_LOGIN_STRICT
     };
+    let home = home_path(naming, LOGIN_TOKEN);
+    let sites = if call.require::<dyn Components>()?.shown("hosting.site") {
+        say(call, KEY_LOGIN_SITES, json!({ "home": home }))?
+    } else {
+        String::new()
+    };
     say(
         call,
         key,
         json!({
             "max": naming.name_max,
             "user": format!("{}{LOGIN_TOKEN}", naming.prefix),
-            "home": home_path(naming, LOGIN_TOKEN),
+            "home": home,
+            "sites": sites,
         }),
     )
 }

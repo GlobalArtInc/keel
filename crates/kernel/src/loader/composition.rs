@@ -799,7 +799,6 @@ mod tests {
                     disabled: &[],
                 },
                 account_kinds: &[$($kind),*],
-                editions: &[],
                 i18n: &[],
                 assets: &[],
             };
@@ -832,7 +831,6 @@ mod tests {
             disabled: &[],
         },
         account_kinds: &["user"],
-        editions: &[],
         i18n: &[],
         assets: &[],
     };

@@ -91,6 +91,7 @@ impl Inner {
     ) -> CallHandle {
         CallBuilder::new(principal, request_id)
             .services(self.registry.services().clone())
+            .signed_in(after.signed_in.clone())
             .invoker(self.invoker(after))
             .client(client)
             .tz(tz)

@@ -9,6 +9,8 @@ use crate::call::Call;
 use crate::error::Result;
 
 pub type LifecycleHandler = Arc<dyn Fn(Call<Id>) -> BoxFuture<'static, Result<()>> + Send + Sync>;
+pub type PrincipalHandler =
+    Arc<dyn Fn(Call<Vec<Id>>) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountChange {
@@ -124,9 +126,52 @@ impl fmt::Debug for AccountLifecycle {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct PrincipalLifecycle {
+    module: String,
+    delete: Option<PrincipalHandler>,
+}
+
+impl PrincipalLifecycle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn on_delete<F, Fut>(mut self, handler: F) -> Self
+    where
+        F: Fn(Call<Vec<Id>>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.delete = Some(Arc::new(move |call| Box::pin(handler(call))));
+        self
+    }
+
+    pub fn module(&self) -> &str {
+        &self.module
+    }
+
+    pub fn handler(&self) -> Option<&PrincipalHandler> {
+        self.delete.as_ref()
+    }
+
+    pub(crate) fn stamp(&mut self, module: &str) {
+        module.clone_into(&mut self.module);
+    }
+}
+
+impl fmt::Debug for PrincipalLifecycle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PrincipalLifecycle")
+            .field("module", &self.module)
+            .field("handles_delete", &self.delete.is_some())
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use keel_types::Level;
+    use serde_json::json;
 
     use super::*;
     use crate::tests::read_handle;
@@ -160,5 +205,38 @@ mod tests {
             r#"AccountLifecycle { module: "probe", handles: ["suspend", "delete"] }"#
         );
         assert_eq!(AccountChange::Rename.as_str(), "rename");
+    }
+
+    #[tokio::test]
+    async fn a_principal_lifecycle_answers_its_delete_handler_in_the_state_of_the_call_it_is_given()
+    {
+        let mut lifecycle = PrincipalLifecycle::new();
+        assert!(lifecycle.handler().is_none());
+        lifecycle = lifecycle.on_delete(|call: Call<Vec<Id>>| async move {
+            Err(crate::KeelError::conflict("probe.refused")
+                .param("principals", json!(call.params()))
+                .param("request", call.request_id()))
+        });
+        lifecycle.stamp("probe");
+        assert_eq!(lifecycle.module(), "probe");
+        assert_eq!(
+            format!("{lifecycle:?}"),
+            r#"PrincipalLifecycle { module: "probe", handles_delete: true }"#
+        );
+        let handle = read_handle();
+        let outer = handle.call("anything");
+        let delete = lifecycle.handler().expect("the delete handler").clone();
+        let leaving = vec![Id::ROOT_ACCOUNT, Id::generate()];
+        let error = delete(crate::system::call_with(&outer, leaving.clone()))
+            .await
+            .expect_err("the handler refuses");
+        assert_eq!(error.key(), "probe.refused");
+        assert_eq!(error.params()["principals"], json!(leaving));
+        assert_eq!(error.params()["request"], outer.request_id());
+        drop(outer);
+        assert!(
+            handle.finish().is_ok(),
+            "the call made for the handler is dropped with it"
+        );
     }
 }

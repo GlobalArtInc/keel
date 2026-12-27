@@ -1,23 +1,30 @@
+use std::error::Error;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use keel_kernel::tls;
 use keel_release::{Digest, Hasher};
 use tokio::io::AsyncWriteExt;
 
+use super::outcome::one_line;
 use crate::VERSION;
+use crate::error::describe;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const REDIRECT_LIMIT: usize = 10;
+const RETRY_PAUSES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+const RETRY_WITHIN: Duration = Duration::from_secs(600);
 
 pub(crate) enum Source {
     Directory(PathBuf),
     Http {
         base: String,
         client: reqwest::Client,
+        pauses: [Duration; RETRY_PAUSES.len()],
+        retry_until: Instant,
     },
 }
 
@@ -62,6 +69,36 @@ pub(crate) enum SourceError {
         #[source]
         source: io::Error,
     },
+}
+
+impl SourceError {
+    fn is_transient(&self) -> bool {
+        match self {
+            SourceError::Fetch { source, .. } => {
+                !(source.is_builder() || source.is_redirect() || breaks_the_protocol(source))
+            }
+            SourceError::Status { status, .. } => {
+                status.is_server_error() || *status == reqwest::StatusCode::TOO_MANY_REQUESTS
+            }
+            _ => false,
+        }
+    }
+}
+
+fn breaks_the_protocol(error: &(dyn Error + 'static)) -> bool {
+    let mut next = Some(error);
+    while let Some(cause) = next {
+        next = cause.source();
+        if let Some(failed) = cause.downcast_ref::<io::Error>() {
+            if failed.kind() == io::ErrorKind::InvalidData {
+                return true;
+            }
+            if let Some(inner) = failed.get_ref() {
+                next = Some(inner);
+            }
+        }
+    }
+    false
 }
 
 fn plain_http_allowed(insecure_rehearsal: bool, base: &str) -> bool {
@@ -130,7 +167,12 @@ impl Source {
                 )))
                 .build()
                 .map_err(SourceError::Client)?;
-            return Ok(Source::Http { base, client });
+            return Ok(Source::Http {
+                base,
+                client,
+                pauses: RETRY_PAUSES,
+                retry_until: Instant::now() + RETRY_WITHIN,
+            });
         }
         Err(SourceError::Shape(value.to_owned()))
     }
@@ -149,7 +191,52 @@ impl Source {
         }
     }
 
+    async fn retried<T>(
+        &self,
+        mut attempt: impl AsyncFnMut() -> Result<T, SourceError>,
+    ) -> Result<T, SourceError> {
+        let Source::Http {
+            pauses,
+            retry_until,
+            ..
+        } = self
+        else {
+            return attempt().await;
+        };
+        for (made, pause) in (1..).zip(pauses) {
+            let error = match attempt().await {
+                Err(error) if error.is_transient() && Instant::now() + *pause <= *retry_until => {
+                    error
+                }
+                settled => return settled,
+            };
+            eprintln!(
+                "update: attempt {made} of {} failed, the next one starts in {}s: {}",
+                pauses.len() + 1,
+                pause.as_secs(),
+                one_line(&describe(&error))
+            );
+            tokio::time::sleep(*pause).await;
+        }
+        attempt().await
+    }
+
     pub(crate) async fn fetch(&self, relative: &str, limit: u64) -> Result<Vec<u8>, SourceError> {
+        self.retried(async || self.fetch_once(relative, limit).await)
+            .await
+    }
+
+    pub(crate) async fn fetch_to(
+        &self,
+        relative: &str,
+        dest: &Path,
+        limit: u64,
+    ) -> Result<Digest, SourceError> {
+        self.retried(async || self.fetch_to_once(relative, dest, limit).await)
+            .await
+    }
+
+    async fn fetch_once(&self, relative: &str, limit: u64) -> Result<Vec<u8>, SourceError> {
         let location = self.location(relative);
         match self {
             Source::Directory(dir) => {
@@ -186,7 +273,7 @@ impl Source {
         }
     }
 
-    pub(crate) async fn fetch_to(
+    async fn fetch_to_once(
         &self,
         relative: &str,
         dest: &Path,
@@ -229,15 +316,15 @@ impl Source {
             }
             Source::Http { client, .. } => {
                 let mut response = self.get(client, &location).await?;
-                while let Some(chunk) =
-                    response
-                        .chunk()
-                        .await
-                        .map_err(|source| SourceError::Fetch {
-                            location: location.clone(),
-                            source,
-                        })?
-                {
+                loop {
+                    let chunk = match response.chunk().await {
+                        Ok(Some(chunk)) => chunk,
+                        Ok(None) => break,
+                        Err(source) => {
+                            file.flush().await.map_err(write_failed)?;
+                            return Err(SourceError::Fetch { location, source });
+                        }
+                    };
                     written += chunk.len() as u64;
                     if written > limit {
                         return Err(SourceError::TooLarge { location, limit });
@@ -304,6 +391,9 @@ impl fmt::Display for Source {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -459,6 +549,102 @@ mod tests {
             }
         });
         addr
+    }
+
+    fn serve_in_turn(answers: Vec<Vec<u8>>) -> (Source, Arc<AtomicUsize>) {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        std::thread::spawn(move || {
+            for (stream, answer) in listener.incoming().zip(answers) {
+                let Ok(mut stream) = stream else { continue };
+                counted.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(&answer);
+            }
+        });
+        let mut source = Source::parse(&format!("http://{addr}/"), true).unwrap();
+        if let Source::Http { pauses, .. } = &mut source {
+            assert_eq!(*pauses, [Duration::from_secs(2), Duration::from_secs(5)]);
+            *pauses = [Duration::ZERO; 2];
+        }
+        (source, asked)
+    }
+
+    fn answer(status: &str, length: usize, body: &[u8]) -> Vec<u8> {
+        let mut answer =
+            format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")
+                .into_bytes();
+        answer.extend_from_slice(body);
+        answer
+    }
+
+    #[tokio::test]
+    async fn a_download_cut_in_the_middle_starts_over_and_gives_up_after_three_attempts() {
+        let archive: Vec<u8> = (0..200_000u32).map(|index| index as u8).collect();
+        let whole = answer("200 OK", archive.len(), &archive);
+        let mut other = archive.clone();
+        other.reverse();
+        let cut = answer("200 OK", archive.len(), &other[..150_000]);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("archive");
+
+        let (source, asked) = serve_in_turn(vec![cut.clone(), whole.clone()]);
+        let digest = source.fetch_to("archive", &dest, 1 << 20).await.unwrap();
+        assert_eq!(digest, Digest::of(&archive));
+        assert_eq!(std::fs::read(&dest).unwrap(), archive);
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+
+        let (source, asked) = serve_in_turn(vec![cut.clone(), cut.clone(), cut, whole]);
+        assert!(matches!(
+            source.fetch_to("archive", &dest, 1 << 20).await,
+            Err(SourceError::Fetch { .. })
+        ));
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_busy_answer_is_asked_again_and_a_refusal_is_not() {
+        let whole = answer("200 OK", 2, b"ok");
+        let empty = |status: &str| answer(status, 0, b"");
+
+        let (source, asked) = serve_in_turn(vec![
+            empty("503 Service Unavailable"),
+            empty("429 Too Many Requests"),
+            whole.clone(),
+        ]);
+        assert_eq!(source.fetch("head", 1024).await.unwrap(), b"ok");
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+
+        let (mut source, asked) =
+            serve_in_turn(vec![empty("503 Service Unavailable"), whole.clone()]);
+        if let Source::Http { retry_until, .. } = &mut source {
+            assert!(*retry_until > Instant::now() + RETRY_WITHIN - Duration::from_secs(60));
+            *retry_until = Instant::now();
+        }
+        assert!(matches!(
+            source.fetch("head", 1024).await,
+            Err(SourceError::Status { .. })
+        ));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+        for (first, limit) in [
+            (empty("404 Not Found"), 1024),
+            (empty("403 Forbidden"), 1024),
+            (whole.clone(), 1),
+        ] {
+            let (source, asked) = serve_in_turn(vec![first, whole.clone()]);
+            assert!(source.fetch("head", limit).await.is_err());
+            assert_eq!(asked.load(Ordering::SeqCst), 1);
+        }
+
+        let refused = io::Error::other(io::Error::new(io::ErrorKind::InvalidData, "bad cert"));
+        assert!(breaks_the_protocol(&refused));
+        let cut = io::Error::other(io::Error::new(io::ErrorKind::UnexpectedEof, "cut"));
+        assert!(!breaks_the_protocol(&cut));
     }
 
     fn chain(error: &dyn std::error::Error) -> String {

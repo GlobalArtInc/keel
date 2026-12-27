@@ -1,6 +1,7 @@
 use keel::prelude::*;
 
 const LOGO: &str = "product.panel.logo";
+const MARK: &str = "product.panel.mark";
 
 pub static MANIFEST: ProductManifest = ProductManifest {
     id: "panel",
@@ -41,39 +42,22 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[
-        Edition {
-            id: "lite",
-            features: &[
-                "panel.users",
-                "panel.web",
-                "panel.databases",
-                "panel.mail",
-                "panel.ftp",
-                "panel.backup",
-            ],
-        },
-        Edition {
-            id: "pro",
-            features: &[
-                "panel.users",
-                "panel.web",
-                "panel.databases",
-                "panel.mail",
-                "panel.ftp",
-                "panel.backup",
-            ],
-        },
-    ],
     i18n: &[
         ("en", include_str!("../i18n/en.json")),
         ("ru", include_str!("../i18n/ru.json")),
     ],
-    assets: &[Asset {
-        id: LOGO,
-        content_type: "image/svg+xml",
-        bytes: include_bytes!("../brand/logo.svg"),
-    }],
+    assets: &[
+        Asset {
+            id: LOGO,
+            content_type: "image/svg+xml",
+            bytes: include_bytes!("../brand/logo.svg"),
+        },
+        Asset {
+            id: MARK,
+            content_type: "image/svg+xml",
+            bytes: include_bytes!("../brand/mark.svg"),
+        },
+    ],
 };
 
 #[cfg(test)]
@@ -82,10 +66,10 @@ mod tests {
 
     use super::*;
 
-    const PLATFORM_FILL: &str = "#315fcf";
+    const PLATFORM_FILL: &str = "#3a69e4";
 
     #[test]
-    fn the_bundle_names_its_modules_the_dns_bridge_one_group_and_the_lite_and_pro_editions() {
+    fn the_bundle_names_its_modules_the_dns_bridge_and_one_group() {
         assert_eq!(MANIFEST.id, "panel");
         assert_eq!(
             MANIFEST.module_ids().collect::<Vec<_>>(),
@@ -111,24 +95,12 @@ mod tests {
         assert_eq!(MANIFEST.menu[0].id, "panel");
         assert_eq!(MANIFEST.menu[0].label, "menu.panel");
         assert_eq!(MANIFEST.menu[0].icon, "server");
-        let editions: Vec<&str> = MANIFEST.editions.iter().map(|edition| edition.id).collect();
-        assert_eq!(editions, ["lite", "pro"]);
-        let edition = MANIFEST.default_edition().expect("the lite edition");
-        assert_eq!(edition.id, "lite");
-        assert_eq!(
-            edition.features,
-            [
-                "panel.users",
-                "panel.web",
-                "panel.databases",
-                "panel.mail",
-                "panel.ftp",
-                "panel.backup"
-            ]
-        );
         let logo = MANIFEST.logo().expect("the logo asset");
         assert_eq!(logo.id, LOGO);
         assert_eq!(logo.content_type, "image/svg+xml");
+        let mark = MANIFEST.mark().expect("the mark asset");
+        assert_eq!(mark.id, MARK);
+        assert_eq!(mark.content_type, "image/svg+xml");
         for (_, json) in MANIFEST.i18n {
             let messages: Value = serde_json::from_str(json).expect("a JSON dictionary");
             assert_eq!(messages["product"]["panel"]["brand"], json!("KeelPanel"));

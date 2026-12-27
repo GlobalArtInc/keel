@@ -108,6 +108,50 @@
         "title": "Title",
         "updatedAt": "Updated"
       },
+      "component": {
+        "action": {
+          "off": "Turn off",
+          "on": "Turn on"
+        },
+        "column": {
+          "facts": "On this server",
+          "name": "Component",
+          "needs": "Needs",
+          "sections": "Sections",
+          "state": "State"
+        },
+        "empty": "No module of this installation declares a component",
+        "error": {
+          "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
+          "stored": "The state of the components cannot be written: {reason}",
+          "unknown": "No component {id} in this installation"
+        },
+        "facts": {
+          "missing": "{name} is not installed",
+          "unknown": "Unknown"
+        },
+        "list": {
+          "title": "Components"
+        },
+        "note": {
+          "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu."
+        },
+        "preview": {
+          "again": "Turn it on again here at any time.",
+          "again_many": "Turn them on again here at any time.",
+          "and": "{first} and {last}",
+          "goes": "{sections}, they need {needs}",
+          "safe": "Nothing is stopped or deleted.",
+          "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
+          "title": "Turn off {name}",
+          "title_many": "Turn off {count} components"
+        },
+        "state": {
+          "off": "Off",
+          "offWith": "Off with {name}",
+          "on": "On"
+        }
+      },
       "confirm": {
         "count": "Type {count} to confirm",
         "many": "Continue with {action} for {count} items?",
@@ -152,6 +196,7 @@
         "call_still_shared": "The call is still referenced when it should commit",
         "caller_unavailable": "The function {function} cannot be called yet: the dispatcher is not ready",
         "challenge": "The challenge must be {min} to {max} letters, digits, - or _",
+        "component_off": "{name} is turned off on this server. Ask the administrator.",
         "config_missing": "The configuration section {section} is not contributed",
         "conflict": "The change conflicts with the current state",
         "cross_site": "The request comes from another site",
@@ -332,6 +377,7 @@
         "account": "Account",
         "action": {
           "create": "New user",
+          "delete": "Delete",
           "edit": "Edit"
         },
         "column": {
@@ -344,19 +390,26 @@
           "role": "Role",
           "state": "State"
         },
+        "confirm": {
+          "delete": "The login is deleted with its password, sessions, API tokens, webhooks and notifications. Its account and everything in the account stay. This cannot be undone."
+        },
         "create": {
           "title": "New user"
         },
         "empty": "No users yet",
         "error": {
           "account_unknown": "The stored account {account} of user {id} is not a ULID",
+          "changed": "{login} changed while you were editing it; open it again",
+          "delete_own": "{login} is the login you are signed in as; another administrator has to delete it",
           "external_taken": "The external id {externalId} of {origin} belongs to a user outside your reach",
           "id_unknown": "The stored id {id} of a user is not a ULID",
+          "last_admin": "{login} is the last active administrator; create another one first",
           "level_above_caller": "The level {level} is above your own",
           "level_account": "A user of level {level} cannot belong to an account of kind {kind}",
           "level_guest": "A user cannot have the guest level",
           "level_unknown": "The stored level {level} of user {id} is not on the ladder",
-          "login_exists": "A user with this login exists"
+          "login_exists": "A user with this login exists",
+          "rows_remain": "Something still refers to {login} ({detail}); it may have been created during the deletion, try again"
         },
         "lang": "Language",
         "level": "Level",
@@ -391,7 +444,7 @@
           "version": "Version"
         },
         "confirm": {
-          "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again.",
+          "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
           "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
         },
         "empty": "No products are compiled into this installation",
@@ -441,6 +494,9 @@
         "uniqueItems": "The items must be unique"
       },
       "screen": {
+        "component_off": "{name} is turned off",
+        "component_off_open": "Open Components",
+        "component_off_text": "Its sections are hidden. What is already on this server keeps working.",
         "forbidden": "No access",
         "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
         "unsupported": "Screens of kind {kind} are not rendered yet"
@@ -454,7 +510,6 @@
       "shell": {
         "about": {
           "api": "API version",
-          "edition": "Edition {edition}",
           "no_products": "No product is enabled",
           "products": "Products",
           "title": "About this installation",
@@ -471,6 +526,13 @@
           "exit": "Return to your own session"
         },
         "boot_failed": "The installation did not answer; reload the page",
+        "callback": {
+          "back": "Back to sign in",
+          "cancelled": "The sign-in was cancelled",
+          "lost": "This sign-in was started in another browser; start again",
+          "pending": "Finishing the sign-in",
+          "title": "Sign in"
+        },
         "home": {
           "cards": "Cards",
           "chart_empty": "No data for this period",
@@ -515,17 +577,37 @@
         "login": {
           "code": "Code",
           "code_hint": "Enter the code from your authenticator app, or a recovery code",
+          "continue": "Continue with {name}",
           "failed": "Sign-in failed",
           "forgot": "Forgot the password?",
           "key": "Signing in with the login key",
           "key_failed": "The login key was not accepted",
           "login": "Login",
+          "or": "or",
+          "passkey": "Use a passkey",
           "password": "Password",
           "submit": "Sign in",
           "title": "Sign in",
           "verify": "Verify"
         },
         "logout": "Log out",
+        "method": {
+          "add": "Add",
+          "check": {
+            "accepted": "The provider accepts the client and its secret",
+            "action": "Check the connection",
+            "refused": "The provider refuses the client or its secret",
+            "unknown": "The provider answered: {answer}",
+            "unknown_silent": "The provider did not say whether it accepts the client"
+          },
+          "groups": {
+            "declared": "The provider names the groups",
+            "undeclared": "The provider does not say that it names the groups"
+          },
+          "redirect": "Redirect address",
+          "redirect_help": "Enter this address in the settings of the provider",
+          "services": "Service"
+        },
         "multi": {
           "cancel": "Cancel",
           "change": "Change",
@@ -554,7 +636,7 @@
           "tasks": "Tasks"
         },
         "reset": {
-          "done": "The password is changed and every session of the login is closed. Sign in with the new password.",
+          "done": "The password is changed, linked services and passkeys are removed and every session of the login is closed. Sign in with the new password.",
           "failed": "The request failed; try again",
           "intro": "Enter your login. If it has a confirmed email address, a link to choose a new password is mailed to it.",
           "login": "Login",
@@ -572,24 +654,45 @@
           "title": "Keel is restarting"
         },
         "security": {
+          "add": "Add",
+          "add_another": "Add another",
           "address": "Email address",
           "address_none": "No address is set, so the password cannot be reset by mail",
           "address_pending": "{value} waits for confirmation: open the link in the mail sent to it",
           "address_sent": "A confirmation mail is on its way to {value}",
           "address_verified": "{value} is confirmed and receives password reset links",
+          "change": "Change",
+          "changed": "Changed {date}",
           "confirm": "Confirm",
           "disable": "Disable",
           "enroll": "Set up",
-          "enrolled": "A second factor is enrolled",
+          "enrolled": "Set up. Asked after a password and after every linked service",
+          "enrolled_except": "Set up. Asked after a password and after every linked service except {names}",
+          "link": "Link",
+          "link_done": "{name} is linked",
+          "link_done_as": "{name} ({label}) is linked",
+          "linked": "Linked {date}",
+          "linked_label": "{label}, linked {date}",
+          "managed": "Set by an administrator",
           "not_enrolled": "No second factor is enrolled",
+          "not_linked": "Not linked",
+          "passkey_added": "{name}, added {date}",
+          "passkey_elsewhere": "added for another address",
+          "passkey_name": "Name of the passkey",
+          "passkeys": "Passkeys",
           "password": "Password",
           "password_hint": "Change the password of your account",
           "recovery": "Recovery codes",
           "recovery_hint": "Store these codes now: they are shown only once",
+          "remove": "Remove",
+          "revoke_note": "Sessions opened this way are closed and API tokens created from them stop working.",
           "secret": "Secret",
           "secret_hint": "Scan the code or enter the secret in your authenticator app, then confirm with a code",
           "title": "Security",
-          "totp": "Second factor"
+          "totp": "Second factor",
+          "totp_app": "Authenticator app",
+          "unlink": "Unlink",
+          "ways": "Ways to sign in"
         },
         "settings": {
           "default": "Default",
@@ -841,6 +944,7 @@
       "challenge": "Sign-in challenge",
       "error": {
         "account_inactive": "This account is suspended or being deleted, so signing in is closed",
+        "busy": "Too many sign-ins at once; try again in a minute",
         "challenge": "The sign-in challenge is no longer valid; sign in again",
         "code": "The code is wrong",
         "code_required": "A code is required",
@@ -848,28 +952,56 @@
         "current_required": "The current password is required",
         "entropy": "The system gave no randomness",
         "external_id": "Only a neighbouring installation names a user by its external id",
+        "flow": "This sign-in is no longer valid; start again",
         "grant_id": "The stored id {id} of a grant is not a ULID",
         "grant_not_held": "You cannot grant {key}: you do not hold it yourself",
         "grant_principal": "The grant {id} names a user {principal} that cannot be read",
+        "group": "You are not in the group that signs in through {name}",
+        "group_unknown": "{name} did not say which groups you are in",
         "handover": "Only a neighbouring installation acting for its customer hands that customer over with a login key",
         "hashing": "The password could not be processed",
         "http_only": "Signing in is possible over HTTP only",
+        "identity_linked": "This login already has a linked {name} account",
+        "identity_taken": "This {name} account is linked to another login",
+        "identity_unknown": "This {name} account is not linked to any login. Sign in with the password and link it on the Security page",
         "invite_address": "The user has no confirmed email address to mail the link to",
         "ip_denied": "Access from your address is not allowed",
         "ip_rule_action": "The stored action {action} of rule {id} is neither allow nor deny",
         "ip_rule_level": "The stored level {level} of rule {id} is not on the ladder",
         "ip_rule_net": "The stored network {net} of rule {id} cannot be read",
+        "issuer": "The issuer address does not fit ({reason})",
         "key": "The login key is not valid; it may have been used or expired",
         "key_issuer": "The login key names an issuer that cannot be read",
         "key_principal": "The login key names a user that cannot be read",
         "key_target": "Name the user either by its id or by its external id, not both",
-        "locked": "Signing in is locked for this login from your address; try again later",
+        "level_account": "A login of level {level} does not fit an account of kind {kind}",
+        "locked": "Too many failed attempts. Try again later or ask an administrator to unlock the login.",
+        "login_name": "{name} gave no name that can be a login",
+        "login_taken": "The login {login} already exists. Sign in with its password and link the account on the Security page",
+        "method_builtin": "This method is built in",
+        "method_exists": "{kind} is already added",
+        "method_fixed": "The service and its address cannot be changed; add another method",
+        "method_id": "The id of the method does not fit",
+        "method_key": "The private key cannot be read",
+        "method_name": "The name {name} is taken",
+        "method_only_way": "{count} logins have no password; set one for them or delete them first",
+        "method_secret": "Enter the secret again",
         "method_unknown": "The login method {method} is not available",
         "not_below": "The password of a user at level {level} cannot be set by a caller at level {caller}",
         "not_delegated": "You are not acting as another user",
         "not_started": "The auth module has not started",
+        "own_session": "Sign in to this login yourself first: a token, a sign-in link and \"sign in as\" cannot change how it signs in.",
+        "passkey": "The passkey was not accepted",
+        "passkey_address": "A passkey needs a host name; {host} is an address",
+        "passkey_exists": "This passkey is already added",
+        "passkey_limit": "A login has at most {max} passkeys",
+        "passkey_unsupported": "This kind of passkey is not supported",
+        "password_absent": "This login has no password; ask the administrator to set one first",
         "password_login": "The password must differ from the login",
         "password_short": "The password must be at least {min} characters long",
+        "provider_answer": "The answer of {name} did not pass the check ({reason})",
+        "provider_refused": "{name} refused the sign-in",
+        "provider_unreachable": "{name} did not answer; try again or sign in with the password",
         "rate_limited": "Too many requests from your address; wait a minute",
         "redirect": "The landing path must start with a single / and stay inside the installation",
         "reset_limited": "Too many reset requests; try again later",
@@ -879,6 +1011,7 @@
         "session_only": "This call needs a session",
         "session_principal": "The session names a user that cannot be read",
         "shell_url": "The shell address is not set, so no confirmation link can be mailed; ask the administrator to set auth.shell_url",
+        "shell_url_https": "Set auth.shell_url to the https address of this installation first",
         "su_ended": "You can no longer act as this user. You are back in your own session",
         "su_nested": "You are already acting as another user; return first",
         "token_expires_past": "The expiry must lie in the future",
@@ -965,6 +1098,80 @@
         "title": "Sign out"
       },
       "method": "Login method",
+      "method.account": "Account of new logins",
+      "method.action.create": "Add a method",
+      "method.action.disable": "Turn off",
+      "method.action.enable": "Turn on",
+      "method.audience": "Who can sign in",
+      "method.audience.group": "Members of a group",
+      "method.audience.linked": "Linked logins",
+      "method.clientId": "Client ID",
+      "method.column.factor": "Second factor",
+      "method.column.lastSignIn": "Last sign-in",
+      "method.column.linked": "Linked logins",
+      "method.column.name": "Method",
+      "method.column.state": "State",
+      "method.column.who": "Who can sign in",
+      "method.confirm.delete": "The method and every link to it are removed",
+      "method.confirm.disable": "Nobody signs in with this method until it is on again, and the sessions it opened end",
+      "method.create.title": "Add a method",
+      "method.createLogin": "First sign-in",
+      "method.createLogin.caption": "Create a login",
+      "method.factor": "Second factor",
+      "method.factor.ask": "Ask for the code of Keel",
+      "method.factor.trust": "Trust the one of the provider",
+      "method.group": "Group",
+      "method.help.createLogin": "Off: only a login linked beforehand gets in",
+      "method.help.factor": "Trust the provider only if it asks for a second factor itself",
+      "method.help.group": "From the groups claim",
+      "method.help.issuer": "Keel reads the rest from /.well-known/openid-configuration",
+      "method.help.kept": "Leave empty to keep the stored one",
+      "method.help.level": "Not above your own",
+      "method.help.links": "Matters when the client ID changes: with another application the same number may belong to another person",
+      "method.help.secret": "Kept encrypted and never shown again",
+      "method.help.tenant": "The id or the domain of your directory, or consumers for personal accounts",
+      "method.issuer": "Issuer address",
+      "method.keyId": "Key ID",
+      "method.kind": "Service",
+      "method.kind.apple": "Apple",
+      "method.kind.facebook": "Facebook",
+      "method.kind.github": "GitHub",
+      "method.kind.gitlab": "GitLab",
+      "method.kind.google": "Google",
+      "method.kind.microsoft": "Microsoft",
+      "method.kind.oidc": "OpenID Connect",
+      "method.kind.passkey": "Passkeys",
+      "method.kind.password": "Password",
+      "method.level": "Level of new logins",
+      "method.level.admin": "Administrator",
+      "method.level.reseller": "Reseller",
+      "method.level.user": "User",
+      "method.links": "Existing links",
+      "method.links.drop": "Remove",
+      "method.links.keep": "Keep",
+      "method.list.title": "Sign-in methods",
+      "method.name": "Name on the button",
+      "method.never": "Never",
+      "method.note.admins": "Whoever manages this group at the provider manages this installation",
+      "method.page.access": "Who gets in",
+      "method.page.connection": "Connection",
+      "method.page.protection": "Protection",
+      "method.placeholder.secret": "Enter the secret",
+      "method.privateKey": "Private key (.p8)",
+      "method.second.ask": "Asked if set up",
+      "method.second.none": "Not needed",
+      "method.second.trust": "Trusted",
+      "method.secret": "Client secret",
+      "method.state.broken": "Needs attention",
+      "method.state.off": "Off",
+      "method.state.on": "On",
+      "method.teamId": "Team ID",
+      "method.tenant": "Directory (tenant)",
+      "method.update.title": "Sign-in method",
+      "method.who.everyone": "Everyone",
+      "method.who.group": "Group {group}",
+      "method.who.group_creates": "Group {group}, creates logins",
+      "method.who.linked": "Linked logins",
       "password": "Password",
       "password.current": "Current password",
       "password.invite.principal": "User",
@@ -1463,6 +1670,18 @@
           "template": "The stored default template {template} of the account {account} is not an identifier"
         }
       },
+      "component": {
+        "replicas": "{count} zones of other servers",
+        "replicas_kept": "{count} zones of other servers are still served",
+        "replicas_kept_one": "1 zone of another server is still served",
+        "replicas_one": "1 zone of another server",
+        "title": "DNS",
+        "zones": "{count} zones",
+        "zones_kept": "{count} zones are still served",
+        "zones_kept_one": "1 zone is still served",
+        "zones_one": "1 zone",
+        "zones_zero": "no zones"
+      },
       "primary": {
         "action": {
           "add": "Add server",
@@ -1721,6 +1940,7 @@
           "dnssec": "DNSSEC",
           "edit": "Edit",
           "log": "History",
+          "move": "Change account",
           "primaries": "Primary servers",
           "records": "Records",
           "secondaries": "Secondary servers",
@@ -1761,6 +1981,7 @@
         "error": {
           "account": "The stored account {account} of a zone is not an identifier",
           "backup": "The zone file {file} could not be copied into the backup",
+          "changed": "The zones changed while they were being moved. Try again.",
           "exists": "The zone {name} already exists",
           "id": "The stored id {id} of a zone is not an identifier",
           "inside_foreign_zone": "The zone {name} lies inside a zone that belongs to another account",
@@ -1770,6 +1991,7 @@
         },
         "expire": "Expire, seconds",
         "failed": "The zone {name} could not be published: {error}",
+        "ids": "Zones",
         "ip": "IPv4 address the template points to",
         "ip6": "IPv6 address the template points to",
         "list": {
@@ -1783,6 +2005,10 @@
           "zones": "Zones"
         },
         "minimum": "Negative caching TTL, seconds",
+        "move": {
+          "submit": "Change",
+          "title": "Change the account of zones"
+        },
         "name": "Name",
         "page": {
           "main": "Zone",
@@ -2002,6 +2228,14 @@
         "apply": {
           "title": "Change files"
         },
+        "component": {
+          "homes": "{count} home directories",
+          "homes_kept": "{count} home directories stay as they are",
+          "homes_kept_one": "1 home directory stays as it is",
+          "homes_one": "1 home directory",
+          "homes_zero": "no home directories",
+          "title": "Files"
+        },
         "content": "File",
         "error": {
           "detached": "The panel is still starting and cannot reach the home directories yet",
@@ -2111,6 +2345,7 @@
           "reserved": "The name {name} is reserved by the system or by Keel",
           "shared": "The transaction that settles a new user is still held in {holders} places",
           "text": "The text {key} is missing from the dictionaries",
+          "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
           "unchecked": "{name} changed while it was being retried; try again"
         },
         "ftpAccounts": "FTP accounts",
@@ -2122,9 +2357,10 @@
           "inUse": "In use: {count}",
           "limits": "∞ removes the limit",
           "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
-          "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+          "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
           "loginFixed": "The login cannot be changed",
-          "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+          "loginSites": ", sites go to {home}/<domain>",
+          "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
           "mailLink": "Sends a link to set the password to the email above",
           "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
           "minLength": "At least {count} characters",
@@ -2266,6 +2502,21 @@
           "users": "Users",
           "version": "Version"
         },
+        "component": {
+          "databases": "{count} databases",
+          "databases_kept": "{count} databases keep working",
+          "databases_kept_one": "1 database keeps working",
+          "databases_one": "1 database",
+          "databases_zero": "no databases",
+          "logins": "{count} database users",
+          "logins_kept": "{count} database users keep working",
+          "logins_kept_one": "1 database user keeps working",
+          "logins_one": "1 database user",
+          "servers": "{count} servers",
+          "servers_one": "1 server",
+          "servers_zero": "no servers",
+          "title": "Databases"
+        },
         "create": {
           "submit": "Create",
           "title": "New database"
@@ -2315,7 +2566,7 @@
           "unready": "Only databases created on the server can be granted; {name} is not",
           "unready_rights": "{name} is not ready, so its rights may only stay as they are or be taken away altogether",
           "user_adopted": "The database user {name} was taken over from its server; release it instead of deleting it",
-          "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
+          "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first{note}",
           "user_exists": "The database user already exists: {name}",
           "user_made": "The database user {name} was created by the panel; delete it instead, only a user taken over is released",
           "user_pending": "The database user {name} is still being created; change its password and databases once it is ready",
@@ -2584,6 +2835,14 @@
           "suspended": "Suspended",
           "zoneError": "DNS zone error"
         },
+        "component": {
+          "sites": "{count} sites",
+          "sites_kept": "{count} sites keep working, their certificates are renewed",
+          "sites_kept_one": "1 site keeps working, its certificate is renewed",
+          "sites_one": "1 site",
+          "sites_zero": "no sites",
+          "title": "Web server"
+        },
         "config-editor": {
           "noPool": "The site runs no PHP, so no pool is rendered",
           "none": "No sites yet",
@@ -2640,7 +2899,7 @@
           "tls_path": "The certificate path {path} is not a plain absolute path",
           "unprepared": "The document root of the site could not be made; save the site again to retry",
           "user": "No such hosting user",
-          "user_busy": "The user still serves {sites} site(s); delete them first",
+          "user_busy": "The user still serves {sites} site(s); delete them first{note}",
           "user_gone": "The hosting user {user} of the site does not exist on the host",
           "user_pending": "The hosting user {user} is not ready yet"
         },
@@ -2758,6 +3017,14 @@
           "state": "State",
           "suspended": "Suspended"
         },
+        "component": {
+          "accounts": "{count} accounts",
+          "accounts_kept": "{count} FTP accounts keep working",
+          "accounts_kept_one": "1 FTP account keeps working",
+          "accounts_one": "1 account",
+          "accounts_zero": "no accounts",
+          "title": "FTP server"
+        },
         "create": {
           "title": "New FTP account"
         },
@@ -2798,6 +3065,18 @@
         }
       },
       "mail": {
+        "component": {
+          "domains": "{count} mail domains",
+          "domains_kept": "{count} mail domains keep working",
+          "domains_kept_one": "1 mail domain keeps working",
+          "domains_one": "1 mail domain",
+          "mailboxes": "{count} mailboxes",
+          "mailboxes_kept": "{count} mailboxes keep working",
+          "mailboxes_kept_one": "1 mailbox keeps working",
+          "mailboxes_one": "1 mailbox",
+          "mailboxes_zero": "no mailboxes",
+          "title": "Mail server"
+        },
         "domain": {
           "account": "Account",
           "action": {
@@ -2908,6 +3187,19 @@
           "error": "Error",
           "scheduled": "Scheduled",
           "state": "State"
+        },
+        "component": {
+          "backups": "{count} backups",
+          "backups_kept": "{count} backups are kept",
+          "backups_kept_one": "1 backup is kept",
+          "backups_one": "1 backup",
+          "backups_zero": "no backups",
+          "schedules": "{count} schedules",
+          "schedules_kept": "scheduled backups are made",
+          "schedules_kept_one": "scheduled backups are made",
+          "schedules_one": "1 schedule",
+          "schedules_zero": "no schedules",
+          "title": "Site backups"
         },
         "confirm": {
           "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
@@ -3208,6 +3500,7 @@
         }
       },
       "plan": {
+        "dns_off": "DNS is turned off on this server",
         "login": {
           "chosen_taken": "The login {login} is taken. Choose another name or skip this user",
           "invalid": "A login holds 1 to {limit} characters. Rename or skip this user",
@@ -3584,6 +3877,7 @@
         "stable": "Stable"
       },
       "check": {
+        "failure": "{version} was not installed: {error}. Version {running} keeps running, start the update again.",
         "title": "Updates"
       },
       "column": {
@@ -3594,6 +3888,8 @@
         "channelUrl": "Channel address",
         "contract": "Contract of the available version",
         "lastCheck": "Last check",
+        "lastFailure": "Last failed update",
+        "lastFailureAt": "Failed at",
         "latest": "Available",
         "minUpgradeFrom": "Upgrades from",
         "notes": "Release notes",
@@ -3757,6 +4053,7 @@
         "origin": "The origin {origin} does not name the calling installation",
         "paired": "The installation {instanceId} is already paired with this one",
         "principal": "The link {id} names no user that can be read",
+        "principal_linked": "{login} belongs to the link with {peer}; delete the link instead",
         "proof": "The installation at {url} does not prove that it holds the instance key pinned for {instanceId}",
         "protocol": "The other installation speaks protocol {protocol}, and this one supports {supported} and its neighbours",
         "query": "The query parameter {name} is malformed",

@@ -206,7 +206,6 @@ mod tests {
             access: Access {
                 level: Level::User,
                 permission: None,
-                feature: None,
             },
             key: None,
             idempotency: Idempotency::Optional,
@@ -234,6 +233,11 @@ mod tests {
                         links: Vec::new(),
                         relative: false,
                         message: false,
+                        icon_from: None,
+                        empty_text: None,
+                        component: None,
+                        beside: false,
+                        text_from: None,
                     })
                     .collect(),
                 ..ScreenUi::default()

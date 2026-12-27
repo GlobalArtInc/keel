@@ -239,7 +239,6 @@ mod tests {
                 .map(|id| keel_sdk::system::BackupProduct {
                     id: (*id).to_owned(),
                     version: "0.1.0".into(),
-                    edition: None,
                 })
                 .collect(),
             modules: Vec::new(),

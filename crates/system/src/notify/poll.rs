@@ -1,23 +1,49 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
+use keel_sdk::Clock;
+use keel_sdk::system::Components;
+
 use super::super::cron::api::{CronJob, JobRun, JobRunExt};
 use super::api::{ProblemSource, Problems};
-use super::problems::open_of_source;
+use super::problems::{hush, open_of_source};
 
 pub const JOB_ID: &str = "notify.problems.poll";
 pub const SCHEDULE: &str = "* * * * *";
 
-pub type Sources = Arc<OnceLock<Vec<ProblemSource>>>;
+pub struct Polled {
+    pub components: Arc<dyn Components>,
+    pub clock: Arc<dyn Clock>,
+    pub sources: Vec<ProblemSource>,
+}
+
+impl Polled {
+    fn quiet(&self, key: &str, source: &str, subject: &str) -> bool {
+        !self.components.shown(key)
+            || self
+                .sources
+                .iter()
+                .any(|one| one.id() == source && one.is_silent(subject))
+    }
+}
+
+pub type Sources = Arc<OnceLock<Polled>>;
+
+pub(super) fn quiet(sources: &Sources, key: &str, source: &str, subject: &str) -> bool {
+    sources
+        .get()
+        .is_some_and(|polled| polled.quiet(key, source, subject))
+}
 
 pub fn job(sources: Sources) -> CronJob {
     CronJob::new(JOB_ID, SCHEDULE, move |run| {
         let sources = sources.clone();
         async move {
-            let Some(sources) = sources.get() else {
+            let Some(polled) = sources.get() else {
                 return Ok(());
             };
-            for source in sources {
+            hush(&run.db(), &sources, polled.clock.now()).await?;
+            for source in &polled.sources {
                 poll_source(&run, source).await;
             }
             Ok(())

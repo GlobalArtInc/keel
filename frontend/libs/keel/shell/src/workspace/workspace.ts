@@ -137,6 +137,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private readonly tabs = inject(PhxTabsService);
   private readonly lists = signal<Record<string, WorkspaceListState>>({});
   private readonly refreshed = new Subject<void>();
+  private readonly untitled = new Set<string>();
   private readonly storageKey = computed(() => {
     const principal = this.boot.principal();
     return principal === null ? null : `${WORKSPACE_STORAGE_PREFIX}${principal.id}`;
@@ -151,6 +152,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     effect(() => {
       const key = this.storageKey();
       untracked(() => this.hydrate(key));
+    });
+    effect(() => {
+      if (this.i18n.lang() !== null) {
+        untracked(() => this.speak());
+      }
     });
     effect(() => {
       this.tabs.tabs();
@@ -247,13 +253,18 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.refreshed.next();
   }
 
-  retitle(func: string, title: string, failed = false): void {
+  retitle(func: string, title: string, failed = false, replace = false): void {
     const active = this.tabs.activeTab();
     const data = active === null ? null : dataOf(active);
     if (active === null || data === null || data.func !== func) {
       return;
     }
-    if (active.label !== func && data.provisional === undefined && data.failed !== true) {
+    if (
+      !replace &&
+      active.label !== func &&
+      data.provisional === undefined &&
+      data.failed !== true
+    ) {
       return;
     }
     const kept = tabData(data.url, data.func, data.lastActive, data.opener ?? null);
@@ -339,6 +350,10 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   private askTitle(func: string): void {
+    if (this.i18n.lang() === null) {
+      this.untitled.add(func);
+      return;
+    }
     void this.descriptors.get(func).then(
       (descriptor) => {
         const title = descriptor.ui?.title ?? null;
@@ -463,7 +478,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       section === null
         ? this.tabId([`/${SCREEN_PATH}`, func], tree.queryParams)
         : this.numbered(`/${section.path}`, number);
-    return { id, func };
+    return { id: this.heldId(id, url), func };
+  }
+
+  private heldId(id: string, url: string): string {
+    if (this.tabs.has(id)) {
+      return id;
+    }
+    return this.tabs.tabs().find((tab) => urlOf(tab) === url)?.id ?? id;
   }
 
   private tabId(commands: string[], params: Params): string {
@@ -560,6 +582,25 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.lists.set(state.lists);
     this.arrive(this.router.url, null);
     this.repair(state.tabs);
+    this.translateKeyLabels();
+  }
+
+  private speak(): void {
+    this.translateKeyLabels();
+    const funcs = [...this.untitled];
+    this.untitled.clear();
+    for (const func of funcs) {
+      this.askTitle(func);
+    }
+  }
+
+  private translateKeyLabels(): void {
+    for (const tab of this.tabs.tabs()) {
+      const keyed = tab.id === HOME_TAB_ID || dataOf(tab)?.provisional === 'title';
+      if (keyed && this.i18n.has(tab.label)) {
+        this.tabs.update(tab.id, { label: this.i18n.t(tab.label) });
+      }
+    }
   }
 
   private repair(restored: readonly WorkspaceTab[]): void {

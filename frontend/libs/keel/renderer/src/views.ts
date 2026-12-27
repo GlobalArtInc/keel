@@ -13,6 +13,7 @@ import type { PhxTabsService } from '@globalart/phoenix-ui';
 export interface KeelView {
   func: string;
   component: Type<unknown>;
+  title?: string;
 }
 
 export interface KeelViewContext {

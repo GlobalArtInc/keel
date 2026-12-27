@@ -3,11 +3,14 @@ use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement,
 };
 use keel::sdk::serde_json;
+use keel::sdk::system::Texts;
 use keel_hosting_users::api::HostingUsers;
 
 use crate::{LIMIT, site};
 
 const SERIALISE: &str = "SELECT pg_advisory_xact_lock(hashtextextended('hosting_site:' || $1, 0))";
+const TURNED_OFF: &str = "hosting.user.error.turned_off";
+const TITLE: &str = "hosting.site.component.title";
 const BUSY: &str = "hosting.site.error.user_busy";
 
 pub(crate) async fn enforce(call: Call<Value>) -> Result<()> {
@@ -60,6 +63,23 @@ pub(crate) async fn refuse_busy_users(call: Call<Value>) -> Result<()> {
     if busy == 0 {
         Ok(())
     } else {
-        Err(KeelError::conflict(BUSY).field("ids").param("sites", busy))
+        Err(KeelError::conflict(BUSY)
+            .field("ids")
+            .param("sites", busy)
+            .param("note", note(&call)?))
     }
+}
+
+fn note<P>(call: &Call<P>) -> Result<String> {
+    if call.require::<dyn Components>()?.shown("hosting.site") {
+        return Ok(String::new());
+    }
+    let texts = call.require::<dyn Texts>()?;
+    let say = |key: &str, params: Value| {
+        texts
+            .text(&call.principal().lang, key, &params)
+            .ok_or_else(|| KeelError::internal("keel.error.internal").param("key", key))
+    };
+    let name = say(TITLE, json!({}))?;
+    Ok(format!(". {}", say(TURNED_OFF, json!({ "name": name }))?))
 }

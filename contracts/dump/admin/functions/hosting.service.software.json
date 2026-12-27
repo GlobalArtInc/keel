@@ -25,43 +25,64 @@
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "component": "hosting.site"
+        }
       },
       "php": {
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "component": "hosting.site"
+        }
       },
       "mariadb": {
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "component": "hosting.database"
+        }
       },
       "postfix": {
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "component": "hosting.mail"
+        }
       },
       "dovecot": {
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "component": "hosting.mail"
+        }
       },
       "vsftpd": {
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "component": "hosting.ftp"
+        }
       },
       "bind": {
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "component": "dns"
+        }
       }
     }
   },

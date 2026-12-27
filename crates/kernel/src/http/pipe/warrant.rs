@@ -199,6 +199,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
+    use crate::dispatcher::guards::COMPONENT_OFF;
 
     const NEVER: Duration = Duration::from_secs(60 * 60);
     const BRIEF: Duration = Duration::from_millis(1);
@@ -296,7 +297,7 @@ mod tests {
         for gone in [
             KeelError::not_found("keel.error.not_found"),
             KeelError::forbidden("keel.error.permission"),
-            KeelError::license("keel.error.feature"),
+            KeelError::forbidden(COMPONENT_OFF),
             KeelError::conflict("probe.error.busy"),
         ] {
             assert!(refuses(&gone), "{gone:?}");

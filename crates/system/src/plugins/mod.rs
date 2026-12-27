@@ -15,7 +15,7 @@ use keel_sdk::system::{ContextExt, Extensions, ModuleSource, PrincipalSource};
 use crate::notify::api::{ProblemSource, Raise, Severity};
 
 pub use frames::{ERROR_ANSWER, ERROR_FRAME, ERROR_INVOKE, ERROR_TOO_LARGE};
-pub use functions::{DISABLE, ENABLE, ERROR_UNKNOWN, GET, LIST, LOGIN_PREFIX};
+pub use functions::{DISABLE, ENABLE, ERROR_PRINCIPAL, ERROR_UNKNOWN, GET, LIST, LOGIN_PREFIX};
 pub use manifest::FILE;
 pub use process::{ERROR_FAILING, ERROR_STOPPED, PROBLEM_FAILING};
 pub use register::ERROR_UNAVAILABLE;
@@ -48,6 +48,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(ModuleSource::new(discover::discover))
         .contribute(refusals(shared.clone()))
         .contribute(failures(live))
+        .contribute(PrincipalLifecycle::new().on_delete(functions::refuse_plugin))
         .function(functions::list(shared.clone()))
         .function(functions::get(shared.clone()))
         .function(functions::enable(shared))

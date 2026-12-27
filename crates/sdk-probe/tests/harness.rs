@@ -27,7 +27,6 @@ static MANIFEST: ProductManifest = ProductManifest {
         disabled: &[],
     },
     account_kinds: &["user"],
-    editions: &[],
     i18n: &[("en", r#"{ "product": { "probe": { "brand": "Probe" } } }"#)],
     assets: &[],
 };

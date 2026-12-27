@@ -37,6 +37,10 @@ setup_link=""
 dns_zone=cli.e2e.test
 dns_zones=(browser.e2e.test "$dns_zone" token.e2e.test)
 peers_tag=@peers
+signin_tag=@signin
+signin_login=signin.user
+signin_totp_login=signin.totp
+signin_key_login=signin.key
 
 usage() {
   echo "usage: hack/e2e.sh [path/to/keel] [playwright arguments...]" >&2
@@ -532,7 +536,7 @@ e2e_env+=("KEEL_E2E_DNS_ZONE=$dns_zone")
 echo "--- pnpm e2e"
 (
   cd "$frontend"
-  env "${e2e_env[@]}" pnpm e2e --grep-invert "$polled_tag|$setup_tag|$mail_tag|$panel_tag|$peers_tag" "$@"
+  env "${e2e_env[@]}" pnpm e2e --grep-invert "$polled_tag|$setup_tag|$mail_tag|$panel_tag|$peers_tag|$signin_tag" "$@"
 )
 
 echo "--- the zones of the browser, the CLI and the token"
@@ -593,5 +597,29 @@ check "ctl hosting.site.config.get answers the saved override of $config_domain"
 check "the saved override is the directive alone" json_is "$site/config-get.json" "doc['data']['server'] == '$config_directive'"
 check "every file operation ran the worker through agent-exec under the uid of hp_$hosting_user" files_ran_as "$(awk -F: -v k="hp_$hosting_user" '$1 == k {print $3}' "$site/agent/passwd")"
 check "no staged upload or download is left in the transfer root" test -z "$(ls -A "$site/agent/transfer")"
+
+if [ "$scheme" = https ]; then
+  echo "--- pnpm e2e $signin_tag"
+  signin_url="https://localhost:$port"
+  signin_password=$(secret)
+  signin_totp_password=$(secret)
+  signin_key_password=$(secret)
+  create_principal "$site/signin-user.json" "$signin_login" user "$user_account" "$signin_password"
+  create_principal "$site/signin-totp-user.json" "$signin_totp_login" user "$user_account" "$signin_totp_password"
+  create_principal "$site/signin-key-user.json" "$signin_key_login" user "$user_account" "$signin_key_password"
+  check "ctl settings.set points auth.shell_url at $signin_url" keel_ok "$site/signin-url.json" ctl settings.set key=auth.shell_url "value=$signin_url"
+  check "ctl auth.method.enable turns the passkey method on" keel_ok "$site/passkey.json" ctl auth.method.enable id=passkey
+  (
+    cd "$frontend"
+    env "${e2e_env[@]}" "KEEL_E2E_SIGNIN_URL=$signin_url" "KEEL_E2E_SIGNIN_ACCOUNT=$user_account" \
+      "KEEL_E2E_SIGNIN_LOGIN=$signin_login" "KEEL_E2E_SIGNIN_PASSWORD=$signin_password" \
+      "KEEL_E2E_SIGNIN_TOTP_LOGIN=$signin_totp_login" "KEEL_E2E_SIGNIN_TOTP_PASSWORD=$signin_totp_password" \
+      "KEEL_E2E_SIGNIN_KEY_LOGIN=$signin_key_login" "KEEL_E2E_SIGNIN_KEY_PASSWORD=$signin_key_password" \
+      pnpm e2e --grep "$signin_tag"
+  )
+  check "ctl settings.set returns auth.shell_url to $scheme://127.0.0.1:$port" keel_ok "$site/shell-url.json" ctl settings.set key=auth.shell_url "value=$scheme://127.0.0.1:$port"
+else
+  echo "skipping $signin_tag: passkeys need https and the host name localhost"
+fi
 
 stop_serve || fail "keel serve did not stop cleanly"

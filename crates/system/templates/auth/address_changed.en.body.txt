@@ -1,0 +1,5 @@
+The email address for password resets of {principal} was changed to {params.address} on {params.at} from {params.ip}.
+
+Until the new address is confirmed, letters keep coming here.
+
+If this was not you, change the password, set your address again and tell the administrator.

@@ -5,7 +5,7 @@ mod kinds;
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::{Schema, json_schema};
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use keel_sdk::system::AccountSource;
+use keel_sdk::system::{AccountSource, Texts};
 use keel_sdk::{InstanceInfoSource, ServiceKindDef};
 
 use entity::service;
@@ -38,7 +38,11 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let parts = functions::Parts::default();
+    let declared = parts.clone();
     r.require::<dyn Clock>()
+        .require::<dyn Components>()
+        .require::<dyn Texts>()
         .require::<dyn SettingsSource>()
         .require::<dyn AccountSource>()
         .contribute(InstanceInfoSource::new().feature(FEATURE))
@@ -50,7 +54,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(AccountLifecycle::new().on_delete(forget))
         .within(ACCOUNT_SUSPEND, functions::unmarked)
         .within(ACCOUNT_RESUME, functions::unmarked)
-        .derive(|kinds: Vec<ServiceKindDef>, r| kinds::derive(kinds, r))
+        .derive(move |kinds: Vec<ServiceKindDef>, r| kinds::derive(kinds, &parts, r))
+        .start(move |ctx| async move {
+            let _ = declared.set(ctx.contributions::<ComponentDef>().cloned().collect());
+            Ok(())
+        })
         .i18n("en", include_str!("../../i18n/svc/en.json"))
         .i18n("ru", include_str!("../../i18n/svc/ru.json"));
     Ok(())

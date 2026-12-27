@@ -170,25 +170,25 @@ impl Offered {
 )]
 pub(crate) struct LimitValues {
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.site" })))]
     sites: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.database" })))]
     databases: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.database" })))]
     database_users: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.ftp" })))]
     ftp_accounts: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.mail" })))]
     mail_domains: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.mail" })))]
     mailboxes: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "dns" })))]
     dns_zones: Option<Option<u64>>,
 }
 
@@ -220,25 +220,25 @@ impl LimitValues {
 )]
 pub(crate) struct LimitHints {
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "hosting.site" })))]
     sites_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "hosting.database" })))]
     databases_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "hosting.database" })))]
     database_users_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "hosting.ftp" })))]
     ftp_accounts_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "hosting.mail" })))]
     mail_domains_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "hosting.mail" })))]
     mailboxes_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "dns" })))]
     dns_zones_hint: Option<String>,
 }
 

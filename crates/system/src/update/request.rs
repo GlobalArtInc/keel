@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use keel_sdk::serde::{Deserialize, Serialize};
@@ -18,8 +19,15 @@ pub(super) struct Request {
     pub(super) requested_by: String,
 }
 
-fn path_of(data_dir: &Path) -> PathBuf {
+pub(super) fn path_of(data_dir: &Path) -> PathBuf {
     data_dir.join(FILE)
+}
+
+pub(super) async fn is_waiting(path: &Path) -> bool {
+    !matches!(
+        tokio::fs::symlink_metadata(path).await,
+        Err(error) if error.kind() == ErrorKind::NotFound
+    )
 }
 
 pub(super) async fn write(data_dir: &Path, request: &Request) -> Result<PathBuf> {

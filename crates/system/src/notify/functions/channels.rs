@@ -124,6 +124,7 @@ pub fn channel_list() -> FunctionDef {
                         destructive: true,
                         items: Some("name".to_owned()),
                         input: None,
+                        ..ConfirmDetails::default()
                     }),
             )
             .row_actions(["edit", "test", "delete"])

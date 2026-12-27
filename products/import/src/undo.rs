@@ -55,8 +55,9 @@ pub const TRACES: [&str; 5] = [
     "notify_problem",
     "webhook_delivery",
 ];
-pub const WORDS: [(&str, &str); 20] = [
+pub const WORDS: [(&str, &str); 21] = [
     ("auth_grant", WHAT_GRANT),
+    ("auth_method", WHAT_SETTING),
     ("auth_token", WHAT_TOKEN),
     ("dns_record", WHAT_ZONE),
     ("dns_service", WHAT_SERVICE),

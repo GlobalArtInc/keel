@@ -11,7 +11,8 @@ use keel_sdk::types::NotificationLevel;
 use super::api::{Problem, Severity};
 use super::entity::{message, problem};
 use super::messages::{Note, note_of};
-use super::problems::{note_text, problem_of, with_text};
+use super::poll::Sources;
+use super::problems::{hidden, note_text, problem_of, with_text};
 
 pub const MESSAGE_LIST: &str = "notify.message.list";
 pub const MESSAGE_MARK: &str = "notify.message.mark";
@@ -182,14 +183,18 @@ pub fn message_clear() -> FunctionDef {
         })
 }
 
-struct ProblemSource;
+struct ProblemSource(Sources);
 
 #[async_trait]
 impl ListSource for ProblemSource {
     type Row = Problem;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Problem>> {
-        let visible = call.account_scope().apply(problem::Entity::find());
+        let hidden = hidden(call.db(), &self.0).await?;
+        let visible = call
+            .account_scope()
+            .apply(problem::Entity::find())
+            .filter(problem::Column::Id.is_not_in(hidden));
         let page = fetch_page(visible, call, spec).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
@@ -219,7 +224,7 @@ fn severity_tones() -> [(&'static str, Tone); 2] {
     ]
 }
 
-pub fn problem_list() -> FunctionDef {
+pub fn problem_list(sources: Sources) -> FunctionDef {
     let severities: Vec<&str> = Severity::ALL
         .iter()
         .map(|severity| severity.as_str())
@@ -256,7 +261,7 @@ pub fn problem_list() -> FunctionDef {
             .empty("notify.problem.empty", None)
             .invalidate_on(["notify.problem.*"]))
         .default_sort("raisedAt", SortDir::Desc)
-        .source(ProblemSource)
+        .source(ProblemSource(sources))
 }
 
 pub fn problem_get() -> FunctionDef {

@@ -223,7 +223,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `control` | Component | From the schema |
 |-----------|-----------|-----------------|
 | `input` | `phx-input` | `type` `email` or `url` from `format`, `text` otherwise |
-| `password` | `phx-password` | forced by `x-keel.secret` whatever the control says; `generate` from `x-ui.generate` |
+| `password` | `phx-password` | forced by `x-keel.secret` over every control but `textarea`, which a secret of several lines keeps; `generate` from `x-ui.generate` |
 | `select` | `phx-select` | the `enum` as local choices, or the remote mode when `x-keel.options` names a function; on an array of strings a choice of several shown as chips, its choices from the options function or the `enum` of the items, a value the source does not know shown as it is and kept; the freeze refuses it on an array without either |
 | `toggle` | `phx-toggle` | |
 | `checkbox` | `phx-checkbox` | a `boolean` only; the box and the text of `x-ui.caption` stand in the control column, the label of the field stays in the first one, the caption falling back to the label when it is absent |
@@ -264,7 +264,7 @@ components, with the schema deciding what the descriptor leaves open:
   `403 forbidden_field` with the field path, which the form reports by path like a validation
   error.
 - Secret. Fields marked `secret` use the password control, with generation when `x-ui.generate`
-  is set; the same flag masks the value in audit, logs and the support bundle.
+  is set, unless they ask for a textarea; the same flag masks the value in audit, logs and the support bundle.
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
   a copy control, since no replay and no later read answers it again.
 - Notice. A result field of a `form` or an `action` marked `x-ui.notice` holds lines that say what
@@ -363,11 +363,15 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `{ order, hidden }`, the older `{ order }` form being read as before, a composition without
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
-`confirm` (plain or `{ destructive, items, input }`, `input` being `count` for the number of rows or
+`confirm` (plain or `{ destructive, items, input, from }`, `input` being `count` for the number of rows or
 `name` for the value of the primary column of the one row: the dialog names what to type, the button
 stays off until the typed text equals it, Enter before that sends nothing; an action with the role
-`delete` and `name` asks for the name when one row is selected and for the count when several are),
-`hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
+`delete` and `name` asks for the name when one row is selected and for the count when several are;
+`from` names a read function that is called with exactly the parameters of the action before the
+dialog opens, and the `ConfirmPreview` it answers fills the title, the `info` banner, the text and
+the items, the button keeping the label of the action; when the call fails the failure is shown as
+a failed action's and the action does not run, and while it is pending no other confirmation
+opens), `hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
 names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
 icon; `invalidate_on` patterns that trigger a refetch when a matching `data.invalidate` event
 arrives. Column access is not decided in the browser: the descriptor is already projected under the
@@ -401,7 +405,8 @@ selection needs a key a person can read. How the keys travel is in
 [10-contracts.md](10-contracts.md).
 Leaving for the form destroys the list, so the selection is empty when it is shown again. A button
 with `count_from` draws the number after its label in the style of a menu badge; the list reads it
-once when it opens and again whenever it refreshes.
+once when it opens and again whenever it refreshes. An action that is `row_only` stands in the menu
+of a row and nowhere else, the toolbar and the actions of a selection included.
 
 Active column filters show as chips under the actions (`chipsOf` in `list/chips.ts` maps the
 filters and the static options of a column onto chips; a removed option shows its stored value);
@@ -410,6 +415,9 @@ button with the count of active filters appears in front of the pill only while 
 active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
 column cannot be hidden, and the export still carries every column.
+
+A column with `icon_from` draws before its value the icon whose name the row holds in that field,
+and a column with `empty_text` shows the word of that key, muted, where a row has no value.
 
 A `message` column is left out while no row of the loaded page has a value in it and comes back with
 one, on a narrow screen and in the card of the home screen too; the decision is made on loaded rows
@@ -453,7 +461,11 @@ summary of the server does), with the raw number in the title of the cell, the s
 of the home screen and in the sum, average, minimum and maximum of the column, a count staying a
 count, and the raw number in an export; `tags` onto `chips`, joined by a comma into plain text in
 the card of the home screen and on a narrow screen, with no sorting, editing, total or filter; a `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by `Intl.RelativeTimeFormat` in the language of the page) in the compact list of a home card, with the full moment for the pointer and the age renewed every 30 seconds while the page is open. A `status` value is mapped through `map` onto the tone and labelled through
-`<module>.<entity>.<column>.<value>`, a `link` column opens its target as an object tab through
+`<module>.<entity>.<column>.<value>`; on a narrow screen a `status` column with `beside` whose tone
+is not `success` also draws its value as a small tag beside the value of the primary `text` or
+`link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
+word of a cell from that member of the row when it is a non-empty string, the tone still coming from
+`map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
 `PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
 
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
@@ -622,6 +634,18 @@ apply is; translating it is left to the shell.
 registered falls back to the generic renderer for its `kind`. The registry is a first-class
 mechanism, not an escape hatch (see "Custom views" below).
 
+A screen whose function belongs to a component that is turned off (`keel.error.component_off`) is
+an empty state, not an error: `keel.screen.component_off` with the component's `name`,
+`keel.screen.component_off_text` and the button `keel.screen.component_off_open` to
+`keel.component.list`. A principal whose descriptor index lacks that function gets the message of
+the refusal as the text and no button. The tab takes the component's name as its title. When the
+meta version changes, a live screen asks for its descriptor again: it becomes this state if its
+component went off and comes back once the component is on, and nothing else reloads it. A form or
+a wizard with unsaved input is kept, so a save shows the server's refusal like any other. A custom
+view is judged by `/boot.views`: a link to a view that is not listed asks for its descriptor and
+shows the same refusal, and an open view is checked again when the refetched boot stops or starts
+listing it; unsaved input inside a view is not kept.
+
 ### `/shell`
 
 The application frame. The shell application is a call to
@@ -637,12 +661,13 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
 `contracts/icons.json`, so the shell never receives an unknown icon.
 
 - `/boot` is the first request. It returns the `keel` version and API, the enabled products with
-  their brands and editions, the effective brand, the principal with `lang`, `tz`, `actor` and
-  `totp`, the enabled features, the license state, the menu already cut to the principal's level
+  their brands, the effective brand, the principal with `lang`, `tz`, `actor` and
+  `totp`, the menu already cut to the principal's level
   with a `product` on every group, the dashboard, the list of custom views, the meta version and
-  the count of open problems. With exactly one product enabled the effective brand is that
-  product's brand; with several, the effective brand is the platform brand; with none, the shell
-  shows the platform brand and the platform groups only. `phx-layout` and `phx-sidebar` are
+  the count of open problems. The effective brand is the brand of the leading product: the only
+  product enabled, or else the one of several whose `bridges` name every other enabled product
+  (`Bridge::to`); with several and no such product, the effective brand is the platform brand; with
+  none, the shell shows the platform brand and the platform groups only. `phx-layout` and `phx-sidebar` are
   built from `menu` by `sidebarOf`, which merges the groups into at most three blocks whatever the
   number of products: the main block holds the items of every enabled product, with no line
   between products, sorted by the item's `order` (a missing one counts as 0), then by the position
@@ -672,7 +697,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   with a label of its own keeping it. When the function of such a tab is unknown or refused, the
   tab is titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the
   heading of a refusal on the page too), is marked as `failed` in the stored state, and takes the
-  title of the screen, or the function name when it has none, once the screen loads.
+  title of the screen, or the function name when it has none, once the screen loads. A screen of a
+  turned off component renames its tab even when it had a label. A tab whose section has left the
+  menu is still the tab of its last URL, so activating it does not open a second one.
 - A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
   carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
@@ -723,10 +750,13 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   scrolls sideways inside the screen and brings the selected tab into view; with one tab there is no
   strip.
 - The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px, rows of 32 px, item
-  text of 14 px). The header is one row of 56 px: the name or the logo on the left, the search and
-  the pin on the right as 32 px buttons; a long name is cut with an ellipsis and its full text is
+  text of 14 px). The header is one row of 56 px: the brand on the left, the search and
+  the pin on the right as 32 px buttons. The brand is the 19 px sign, painted through a CSS mask
+  in the accent colour, 5 px from the name in semibold 14 px; without a sign it is the logo picture,
+  and without either the name alone. A long name is cut with an ellipsis and its full text is
   its `title`, and the opened search field takes the row and hides the name while it is open. In
-  the rail the header is a column, the mark above the pin and no search. The same holds on a narrow
+  the rail the header is a column, an accent square with the sign, or the initial of the name
+  without one, above the pin and no search. The same holds on a narrow
   screen, where the menu slides over the page. The header belongs to `phx-sidebar`, whose sources
   are not here, so `KeelLayoutComponent` restyles it with `::ng-deep` on `phx-sidebar.dense`;
   in phoenix-ui this is to become a variant of `density="compact"` (a one-row header with 32 px
@@ -769,7 +799,18 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   same-origin `POST auth.key.redeem` itself, because a cross-site navigation would fail the
   `Sec-Fetch-Site` policy; the key is consumed on first use. The first-administrator screen is
   `keel.setup.admin`, a `guest` function that exists while the installation has no administrator
-  and is reached through the one-time `kok_` link printed at first start.
+  and is reached through the one-time `kok_` link printed at first start. Each of these screens
+  is headed by the same brand as the menu, centred, with a 30 px sign and the name in 28 px.
+- Below the password form `/login` offers the ways `auth.method.offered` names: the providers of
+  one's own as wide buttons, then the first of the ready services, the rest as a row of icon
+  buttons, and a passkey where the browser has `PublicKeyCredential`; the password form is drawn at
+  once and a failed list shows no buttons. Opened on another origin than the panel's address, the
+  buttons are links to `/login` there. A service is left for with a record `keel.signin.<state>` in
+  `localStorage` (not `sessionStorage`: a phone may come back in another tab) and returns to the
+  route `/auth/callback/:method`, which strips the query before it calls anything, refuses a return
+  with no record of its own, and finishes a sign-in with `auth.provider.finish` or a link with
+  `auth.identity.confirm`, repeating on `auth.error.busy`. A sign-in that asks for the second factor
+  goes on to the code screen with the challenge held in memory, never in the address.
 - The OwnLate to `PHX_LABELS` bridge feeds the labels phoenix-ui components need from the `phx.*`
   namespace of the translation bundles: the shell provides `PHX_LABELS` with a live object that
   reads `phx.*` of the loaded catalogue, so a language switch changes the labels in place without
@@ -777,17 +818,22 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   kernel's dictionaries carry every key of phoenix-ui's default labels in `en` and `ru`.
 - The theme is derived from the brand: `hue` and `chroma` from `/boot.brand` go through
   `PhxThemeService`, the effective logo is served from `/brand/logo.svg` and each product's from
-  `/brand/<product>/logo.svg`. Every product of the line and the platform brand carry the palette
+  `/brand/<product>/logo.svg`, the signs from `/brand/mark.svg` and `/brand/<product>/mark.svg`;
+  `/brand/mark.svg` is the icon of the browser tab. A sign has no colour of its own in the shell:
+  the theme paints it, so it follows the dark theme and a white-label hue. A white-label logo
+  takes the sign away, since a foreign logo does not stand beside it, and is served as the tab
+  icon too. Every product of the line and the platform brand carry the palette
   of the platform applications, hue 264 and OKLCH chroma 0.18 — the defaults of phoenix-ui — so an
   installation looks the same whichever products are enabled; the brand fields exist for
   white-label, not for a colour per product. `chroma` is the OKLCH chroma itself, 0 to 0.4, while
   `PhxThemeService` takes a multiplier of the 0.18 the phoenix stylesheet applies at 1, so the
   shell divides by that base before feeding it. White-label by hostname is a `ManifestPatch` on
   the server side, answered by the `ManifestSource` of `settings` for the request's host
-  ([05-modules.md](05-modules.md)), so it changes `/boot` and `/brand/logo.svg` and needs no
+  ([05-modules.md](05-modules.md)), so it changes `/boot`, `/brand/logo.svg` and
+  `/brand/mark.svg` and needs no
   product code in the browser.
 - Metadata cache keyed by the meta version. Descriptor responses carry an `ETag` computed from the
-  build, the loaded module set, the enabled products with their editions, the language, the
+  build, the loaded module set, the enabled products, the language, the
   principal id and the principal's `acl_gen`, which is incremented in the same transaction that
   changes the principal's permissions, role or account (for a reseller subtree, by path). Responses
   are `private, no-store`; the shell keeps its own cache keyed by `/boot.meta` and
@@ -800,8 +846,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   products (enabling and disabling bundles, from the `keel.product.*` descriptors), brand and
   support. Every installation has them, without writing any UI: every screen of a system module
   that exists as a descriptor is rendered generically, reached from the menu nodes the modules
-  register — the kernel's `access/users/principals`, `access/users/accounts`, `system/install/products`,
-  `monitor/health` and `monitor/logs/server`, the `auth` tabs `access/users/sessions`,
+  register — the kernel's `access/users/principals`, `access/users/accounts`,
+  `system/install/components`, `system/install/products`, `monitor/health` and `monitor/logs/server`, the `auth` tabs `access/users/sessions`,
   `access/users/tokens`, `access/users/ip-rules` and `access/users/grants`,
   `system/settings/general` and `system/settings/brand` of `settings`, `monitor/logs/audit` of
   `audit`, `monitor/tasks/queue` of `tasks`, `monitor/tasks/cron` of `cron`, `monitor/problems`
@@ -814,10 +860,32 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `provideKeelViews` like a product's view, listed in `frontend/apps/shell/views.json` and counted
   in the custom-views share: the settings value form, which replaces the generic form of
   `settings.set` and takes its control from the schema the row of `settings.get` carries, so an
-  integer setting is a number field and a boolean a toggle; and the security page registered for
-  `auth.totp.enroll`, with the caller's own password change and the second-factor enrolment — the
-  `otpauth://` URI as a QR drawn inline, the secret, the confirmation code and the recovery codes
-  shown the one time they arrive.
+  integer setting is a number field and a boolean a toggle; the form of a sign-in method,
+  registered for `auth.method.create` and `auth.method.update`, which draws the service as cards,
+  shows the return address with a copy button before the method is saved, asks what happens to the
+  existing links only when the client id changes and checks the connection with
+  `auth.method.check`; and the security page registered for `auth.totp.enroll` — the ways to sign
+  in of `auth.identity.overview` (the password, the passkeys, each linked service, with dialogs
+  that ask for the password and, if enrolled, a code), the second factor with the `otpauth://` URI
+  as a QR drawn inline, the secret, the confirmation code and the recovery codes shown the one time
+  they arrive, and the mail address.
+- Components is the kernel's `keel.component.list`, a generic list and the first tab of
+  `system/install`, so Installation opens on it. A row is a component with its icon, its state (a
+  `beside` status that shows `stateText`, "Off with {name}", when only a needed component holds it
+  off), the sections it hides (the labels of its menu nodes, in menu order), what is on this server
+  and what it needs. `keel.component.on` and `keel.component.off` are `group` actions over
+  `{ ids }`: Turn on is hidden for a row that is on or whose needed component is off, Turn off for a
+  row that is off. Turn off is confirmed from `keel.component.preview`. Both emit
+  `keel.component.changed`, which refreshes the list; the menu and the descriptors reload through
+  the meta version.
+  "On this server" is what the `facts` of each component answer, all asked at once with 3 s each; a
+  component whose facts fail, panic or do not come reads "Unknown" and the list still arrives. The
+  words of a held count are the module's, under the key it passes to `holds`: the key itself with
+  `{count}`, `<key>_one` for one and `<key>_zero` for none. A package without a version reads as not installed,
+  and the zero counts beside it are left out. A component that is on, has none of its packages and
+  holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
+  `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
+  counts above zero make up the banner, and the kernel adds none of its own.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
@@ -922,19 +990,17 @@ rule that a gap is closed in phoenix-ui rather than worked around in the Keel ru
 A custom view is a screen written by the product in TypeScript instead of being derived from a
 descriptor. It is registered on both sides.
 
-On the server a module registers the view without a screen descriptor but with access, a menu entry
-and the features it needs, so the menu, the level check and the license guard treat it like any
-function:
+On the server a module registers the view without a screen descriptor but with access and a menu
+entry, so the menu, the level check and the permission check treat it like any function:
 
 ```
-r.view("hosting.file-manager", ViewSpec { access, menu, needs })
+r.view("hosting.file-manager", ViewSpec { access, menu })
 ```
 
 `menu` is an optional `MenuNode` pointing at the view, which goes through the same ownership,
 group and label checks as any node and must carry a label of its own, since a view has no screen
-title; its item in `/boot.menu` carries no `kind`. `access.feature` and `needs` go through the feature
-guard like a function's, so a view whose feature the lease does not grant leaves `/boot.views`
-and the menu.
+title; its item in `/boot.menu` carries no `kind`. A view the principal's level or permission does not
+admit leaves `/boot.views` and the menu.
 
 `/boot.views` lists the registered views. On the client the product registers a component for the
 name through `provideKeelViews([{ func, component }])`, and the component receives:
@@ -1087,8 +1153,8 @@ translate in a served language, a derived key satisfied by its own entry or by `
 `keel-dev i18n extract` writes the catalogue of the dump split per project, the file that seeds
 a project. The dictionaries in the repository are the per-language source, edited there between
 pulls; the freeze's `en` check catches a key without any entry.
-A prefix listed in `retired` belongs to a module that left the build; the pull skips its keys,
-so older versions can still be rebuilt.
+A prefix or a key listed in `retired` belongs to a module that left the build or moved to another
+project; the pull skips its keys, so older versions can still be rebuilt.
 
 `phx.*` is the namespace reserved for `PHX_LABELS`: the labels phoenix-ui components render
 themselves (table chrome, pagination, dialogs) come through the same bundles and are bridged into

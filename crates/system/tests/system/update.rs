@@ -858,6 +858,195 @@ async fn rollback_writes_a_rollback_request() {
     harness.finish().await;
 }
 
+fn site_with_result(channel: &Channel, result: &std::path::Path) -> keel_testkit::Builder {
+    Harness::new()
+        .module(&keel_system::tasks::MODULE)
+        .module(&keel_system::cron::MODULE)
+        .module(&MODULE)
+        .module(&PROBE)
+        .section(
+            SECTION,
+            json!({
+                "channel_url": channel.url(),
+                "insecure_rehearsal_channel": true,
+                "result_path": result,
+            }),
+        )
+}
+
+fn root_side_fails(result: &std::path::Path, version: &str, finished_at: &str, error: &str) {
+    let told = json!({
+        "version": version,
+        "requested_by": "root",
+        "finished_at": finished_at,
+        "ok": false,
+        "error": error,
+    });
+    std::fs::write(result, told.to_string()).expect("the outcome is written");
+}
+
+async fn failures_of(harness: &Harness) -> Vec<String> {
+    harness
+        .database()
+        .rows("SELECT to_version || ' ' || error FROM update_run WHERE failed_at IS NOT NULL ORDER BY requested_at, id")
+        .await
+}
+
+#[tokio::test]
+async fn a_failed_update_frees_the_queue_and_the_check_names_it_until_a_version_is_installed() {
+    let channel = Channel::serve().await;
+    channel.head("stable", &NEXT, RUNNING, 1);
+    channel.version(RUNNING, "0.0.1", 1);
+    let dir = tempfile::tempdir().expect("a directory");
+    let result = dir.path().join("result.json");
+    let harness = site_with_result(&channel, &result).boot().await;
+    let drain = drain(&harness);
+    let quiesced = || drain.is_quiesced().expect("the runner started");
+
+    let (id, state) = run_task(&harness, APPLY).await;
+    assert_eq!(
+        state,
+        TaskState::Done,
+        "{:?}",
+        task_error(&harness, id).await
+    );
+    let quick = task_of(&harness.call(Who::Admin, QUICK, json!({})).await);
+    let now = || keel_sdk::chrono::Utc::now().to_rfc3339();
+    root_side_fails(&result, &NEXT, &now(), "before the request was taken");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(quiesced(), "the request still waits for the root side");
+    root_side_fails(&result, &NEXT, "2020-01-01T00:00:00Z", "an earlier update");
+    std::fs::remove_file(harness.data_dir().join(REQUEST_FILE)).expect("the request is taken");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(
+        quiesced(),
+        "an outcome older than the request is not its own"
+    );
+    let installed = json!({ "version": NEXT.as_str(), "finished_at": now(), "ok": true });
+    std::fs::write(&result, installed.to_string()).expect("the outcome is written");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(quiesced(), "a success waits for the restart");
+    assert!(failures_of(&harness).await.is_empty());
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    assert_eq!(data(&checked)["lastFailure"], Value::Null);
+
+    root_side_fails(&result, &NEXT, &now(), "the connection was cut");
+    assert_eq!(wait_final(&harness, quick).await, TaskState::Done);
+    assert!(!quiesced());
+    let recorded = format!("{} the connection was cut", *NEXT);
+    for _ in 0..200 {
+        if !failures_of(&harness).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(failures_of(&harness).await, [recorded]);
+
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    let status = data(&checked);
+    assert_eq!(
+        status["lastFailure"],
+        json!(format!(
+            "{} was not installed: the connection was cut. Version {RUNNING} keeps running, start the update again.",
+            *NEXT
+        ))
+    );
+    assert!(status["lastFailureAt"].is_string(), "{status}");
+    assert_eq!(status["lastFailureTone"], json!("warning"));
+    assert_eq!(status["allowed"], json!(true));
+
+    harness
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE update_run SET from_version = '0.0.7' WHERE to_version = '{}'",
+            *NEXT
+        ))
+        .await
+        .expect("the run is moved");
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    assert_eq!(data(&checked)["lastFailure"], Value::Null);
+
+    record_run(&harness, "0.0.9", RUNNING).await;
+    record_run(&harness, "0.0.8", RUNNING).await;
+    for sql in [
+        "UPDATE update_run SET requested_at = '2100-01-01T00:00:00Z' WHERE from_version = '0.0.9'",
+        "UPDATE update_run SET requested_at = '2100-01-02T00:00:00Z', failed_at = '2100-01-02T00:00:00Z', error = 'cut' WHERE from_version = '0.0.8'",
+    ] {
+        harness
+            .db()
+            .execute_unprepared(sql)
+            .await
+            .expect("the run is moved");
+    }
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    let status = data(&checked);
+    for field in ["lastFailure", "lastFailureAt", "lastFailureTone"] {
+        assert_eq!(status[field], Value::Null, "{field}");
+    }
+    assert_eq!(status["previous"], json!("0.0.9"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_records_the_failure_the_kernel_before_it_did_not_see_and_clears_one_of_the_running_version()
+ {
+    let channel = Channel::serve().await;
+    channel.head("stable", &NEXT, RUNNING, 1);
+    channel.version(RUNNING, "0.0.1", 1);
+    let dir = tempfile::tempdir().expect("a directory");
+    let result = dir.path().join("result.json");
+    let harness = site_with_result(&channel, &result).boot().await;
+    record_run(&harness, RUNNING, &NEXT).await;
+
+    root_side_fails(&result, &NEXT, "2019-12-31T23:59:59Z", "an earlier update");
+    let database = harness.stop().await;
+    let harness = site_with_result(&channel, &result)
+        .database(database)
+        .boot()
+        .await;
+    assert!(failures_of(&harness).await.is_empty());
+
+    root_side_fails(&result, &NEXT, "2020-01-01T00:01:00Z", "cut");
+    std::fs::write(dir.path().join(REQUEST_FILE), b"{}").expect("a request waits");
+    let database = harness.stop().await;
+    let harness = site_with_result(&channel, &result)
+        .database(database)
+        .data_dir(dir.path())
+        .boot()
+        .await;
+    assert!(failures_of(&harness).await.is_empty());
+
+    let database = harness.stop().await;
+    let harness = site_with_result(&channel, &result)
+        .database(database)
+        .boot()
+        .await;
+    assert_eq!(failures_of(&harness).await, [format!("{} cut", *NEXT)]);
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    assert!(data(&checked)["lastFailure"].is_string());
+
+    record_run(&harness, "0.0.9", RUNNING).await;
+    harness
+        .db()
+        .execute_unprepared(
+            "UPDATE update_run SET requested_at = '2020-01-02T00:00:00Z', failed_at = '2020-01-02T00:01:00Z', error = 'the restart failed' WHERE from_version = '0.0.9'",
+        )
+        .await
+        .expect("the run is marked");
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    assert_eq!(data(&checked)["previous"], Value::Null);
+    let database = harness.stop().await;
+    let harness = site_with_result(&channel, &result)
+        .database(database)
+        .boot()
+        .await;
+    assert_eq!(failures_of(&harness).await, [format!("{} cut", *NEXT)]);
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    assert_eq!(data(&checked)["previous"], json!("0.0.9"));
+    assert_eq!(data(&checked)["lastFailure"], Value::Null);
+    harness.finish().await;
+}
+
 async fn reads(harness: &Harness, who: Who) -> [Value; 3] {
     let mut answers = Vec::new();
     for function in [ABOUT, NOTES, BADGE] {

@@ -124,6 +124,7 @@
       }
     },
     "plan": {
+      "dns_off": "DNS is turned off on this server",
       "login": {
         "chosen_taken": "The login {login} is taken. Choose another name or skip this user",
         "invalid": "A login holds 1 to {limit} characters. Rename or skip this user",

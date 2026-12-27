@@ -72,7 +72,6 @@ export type ColumnFilter =
   | {
       remote: string;
     };
-export type LicenseState = 'none' | 'valid' | 'grace' | 'read_only';
 export type Kind =
   | 'list'
   | 'get'
@@ -210,7 +209,6 @@ export type TaskState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' |
 export interface Access {
   level: Level;
   permission?: string | null;
-  feature?: string | null;
 }
 export interface Account {
   id: Id;
@@ -234,11 +232,13 @@ export interface Action {
   formats?: ExportFormat[];
   disabled?: string | null;
   count_from?: string | null;
+  row_only?: boolean;
 }
 export interface ConfirmDetails {
   destructive?: boolean;
   items?: string | null;
   input?: ConfirmInput | null;
+  from?: string | null;
 }
 export interface Badge {
   problem: string;
@@ -267,6 +267,11 @@ export interface Column {
   links?: ColumnLink[];
   relative?: boolean;
   message?: boolean;
+  icon_from?: string | null;
+  empty_text?: string | null;
+  component?: string | null;
+  beside?: boolean;
+  text_from?: string | null;
 }
 export interface Link {
   screen: string;
@@ -289,8 +294,6 @@ export interface Boot {
   products: BootProduct[];
   brand: BootBrand;
   principal?: BootPrincipal | null;
-  features: string[];
-  license?: BootLicense | null;
   menu: BootMenuGroup[];
   dashboard: BootWidget[];
   shortcuts?: BootShortcut[];
@@ -307,12 +310,12 @@ export interface Platform {
 export interface BootProduct {
   id: string;
   name: string;
-  edition?: string | null;
   brand: BootBrand;
 }
 export interface BootBrand {
   name: string;
   logo?: string | null;
+  mark?: string | null;
   hue: number;
   chroma: number;
 }
@@ -331,11 +334,6 @@ export interface MetaActor {
   login: string;
   level: Level;
   via: ActorVia;
-}
-export interface BootLicense {
-  state: LicenseState;
-  expiresAt?: string | null;
-  graceEndsAt?: string | null;
 }
 export interface BootMenuGroup {
   id: string;
@@ -429,6 +427,12 @@ export interface Choice {
 export interface Choices {
   data: Choice[];
   more: boolean;
+}
+export interface ConfirmPreview {
+  title?: string | null;
+  banner?: string | null;
+  text?: string | null;
+  items: string[];
 }
 export interface Context {
   fields?: Record<string, unknown>;
@@ -628,6 +632,7 @@ export interface KeelAttrs {
   options?: string | null;
   upload?: string | null;
   file?: FileAttrs | null;
+  component?: string | null;
 }
 export interface ListQuery {
   page?: number;

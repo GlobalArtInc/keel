@@ -7,6 +7,7 @@ import type { Boot, BootMenuGroup, Descriptor } from '@globalart/keel/meta';
 import { KEEL_WORKSPACE, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelWorkspace } from '@globalart/keel/shell';
 import { menuEntries, type MenuEntry } from './layout/sidebar';
+import type { WorkspaceTabData } from './workspace/state';
 import { KEEL_BOOT } from '@globalart/keel/testing';
 import { PhxTabsService, type PhxTab } from '@globalart/phoenix-ui';
 
@@ -114,7 +115,12 @@ async function refuse(func: string): Promise<void> {
   question(func).refuse(new Error('forbidden'));
   await settle();
 }
-const i18nStub = { t: (key: string) => MESSAGES[key] ?? key };
+const lang = signal<string | null>('en');
+const i18nStub = {
+  lang,
+  has: (key: string) => lang() !== null && key in MESSAGES,
+  t: (key: string) => (i18nStub.has(key) ? (MESSAGES[key] ?? key) : key),
+};
 
 function workspace(): KeelWorkspace {
   return TestBed.inject(KeelWorkspace);
@@ -193,6 +199,22 @@ async function settle(): Promise<void> {
   await new Promise<void>((done) => setTimeout(done, 0));
 }
 
+function titledTab(
+  func: string,
+  label: string,
+  provisional: WorkspaceTabData['provisional'],
+): PhxTab {
+  const id = `/f/${func}`;
+  return { id, label, data: { url: id, func, lastActive: 1, provisional } };
+}
+
+function store(principal: string, saved: PhxTab[]): void {
+  localStorage.setItem(
+    KEY(principal),
+    JSON.stringify({ v: 2, tabs: saved, active: null, lists: {} }),
+  );
+}
+
 async function go(url: string): Promise<void> {
   await TestBed.inject(Router).navigateByUrl(url);
   await settle();
@@ -207,6 +229,7 @@ describe('the open pages workspace', () => {
     localStorage.clear();
     questions.clear();
     asked.length = 0;
+    lang.set('en');
     payload.set(bootAs(ADMIN));
     TestBed.configureTestingModule({
       providers: [
@@ -315,6 +338,25 @@ describe('the open pages workspace', () => {
     await go('/f/dns.zone.list');
     keel.retitle('dns.zone.list', 'No access', true);
     expect(tab('/f/dns.zone.list').label).toBe('Zones');
+  });
+
+  it('a section that left the menu keeps its tab, which a turned off screen renames', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.create');
+    payload.set(bootAs(ADMIN, [], []));
+    keel.activate(tab('/dns/zones'));
+    await settle();
+    expect(ids()).toEqual(['/dns/zones', '/f/dns.record.create']);
+    expect(tabs().activeId()).toBe('/dns/zones');
+
+    keel.retitle('dns.zone.list', 'DNS', true);
+    expect(tab('/dns/zones').label).toBe('Zone section');
+    keel.retitle('dns.zone.list', 'DNS', true, true);
+    expect(tab('/dns/zones').label).toBe('DNS');
+    keel.retitle('dns.zone.list', 'Zones');
+    expect(tab('/dns/zones').label).toBe('Zones');
   });
 
   it('a tab left before its screen loaded still gets the title of its function', async () => {
@@ -459,6 +501,51 @@ describe('the open pages workspace', () => {
       expect(ids()).toEqual([]);
     },
   );
+
+  it('a restored tab keeps its loading label until the catalogue arrives and is asked for once', async () => {
+    store(ADMIN, [titledTab('dns.zone.create', 'Loading', 'loading')]);
+    lang.set(null);
+    workspace();
+    await settle();
+    expect(tab('/f/dns.zone.create').label).toBe('Loading');
+    expect(asked).toEqual([]);
+
+    lang.set('en');
+    await settle();
+    expect(tab('/f/dns.zone.create').label).toBe('Loading');
+    expect(asked).toEqual(['dns.zone.create']);
+
+    await answer('dns.zone.create', 'dns.zone.create.title');
+    expect(tab('/f/dns.zone.create').label).toBe('Add a zone');
+
+    lang.set('ru');
+    await settle();
+    expect(asked).toEqual(['dns.zone.create']);
+  });
+
+  it('a tab saved with a translation key as its title is translated on restore without a request', async () => {
+    store(ADMIN, [titledTab('dns.zone.create', 'dns.zone.create.title', 'title')]);
+    store(OTHER, [
+      titledTab('dns.zone.edit', 'dns.zone.edit.title', 'title'),
+      titledTab('dns.record.list', 'Records of a.org', 'title'),
+    ]);
+    lang.set(null);
+    workspace();
+    await settle();
+
+    lang.set('en');
+    await settle();
+    expect(tab('/f/dns.zone.create').label).toBe('Add a zone');
+
+    payload.set(bootAs(OTHER));
+    await settle();
+    expect(
+      tabs()
+        .tabs()
+        .map((item) => item.label),
+    ).toEqual(['Edit zone', 'Records of a.org']);
+    expect(asked).toEqual([]);
+  });
 
   it('a restore makes the tab of the current url active', async () => {
     const stored = (id: string, func: string) => ({

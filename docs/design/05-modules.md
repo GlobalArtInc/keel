@@ -45,13 +45,12 @@ product's lib crate as `pub static MANIFEST`:
 | `name`          | The i18n key of the product's name, `product.<id>.brand`, shown in `/boot` and by `keel product list`. |
 | `version`       | `env!("CARGO_PKG_VERSION")` of the bundle crate: the workspace version, shown by `keel product list` and `keel.product.list`. |
 | `api`           | The descriptor version the bundle is written against; must equal `keel_types::DESCRIPTOR_VERSION`, else the start fails naming the product. |
-| `brand`         | `Brand { logo, hue, chroma }` for the shell: the logo is the id of an entry of `assets`, served as `/brand/<id>/logo.svg`; the brand of a single enabled product is the brand of the installation. |
-| `assets`        | `&[Asset { id, content_type, bytes }]`: the files the bundle ships, embedded at compile time, the logo `Brand.logo` names among them; `ProductManifest::asset(id)` and `logo()` read them, the kernel serves the logo at `/brand/<id>/logo.svg` for every compiled-in bundle, enabled or not, since the products screen lists disabled bundles with their logo, and the freeze refuses an id shipped twice. A single enabled product without the asset its brand names answers `404` on `/brand/logo.svg`; the kernel's own mark stands for the platform brand alone. |
+| `brand`         | `Brand { logo, hue, chroma }` for the shell: the logo is the id of an entry of `assets`, served as `/brand/<id>/logo.svg`; the brand of the leading enabled product is the brand of the installation ([08-frontend.md](08-frontend.md)). |
+| `assets`        | `&[Asset { id, content_type, bytes }]`: the files the bundle ships, embedded at compile time, the logo `Brand.logo` names among them; `ProductManifest::asset(id)` and `logo()` read them, the kernel serves the logo at `/brand/<id>/logo.svg` for every compiled-in bundle, enabled or not, since the products screen lists disabled bundles with their logo, and the freeze refuses an id shipped twice. A leading enabled product without the asset its brand names answers `404` on `/brand/logo.svg`; the kernel's own logo and mark stand for the platform brand alone. The optional asset `product.<id>.mark` is the product's sign, a single-colour drawing the shell paints in the accent colour and sets beside the name; `ProductManifest::mark()` reads it and the kernel serves it at `/brand/<id>/mark.svg`. A product without it is shown by its logo. |
 | `modules`       | `&[&ModuleDef]`: the definitions of the modules the product enables, `host` included when its modules need the agent; the composition learns a bundle's modules from here and lists only the platform modules itself. |
 | `bridges`       | `Bridge { to, local, remote }`: the pair of modules through which this product reaches product `to`; `local` is loaded when `to` is enabled on the same installation, `remote` otherwise. The sides are `&ModuleDef`s rather than ids, so a side cannot name a module the binary lacks, and they stay out of `modules`; the loader attributes the chosen side to the bridging bundle. The first bridge is the `panel` bundle's bridge to `dns`, since M5. |
 | `menu`          | Menu groups (`id`, `label`, `icon`, `order`) under which the modules' `MenuNode`s are placed; group ids are unique across enabled bundles and differ from the platform groups `access`, `monitor` and `system`. |
 | `levels`        | `LevelLabels { labels, disabled }`: level labels and disabled levels ([03-access.md](03-access.md)). |
-| `editions`      | Edition ids with their feature sets. Retired: no lease selects an edition any more and every installation has the features of every edition; the field leaves in 0.8. |
 | `account_kinds` | The account kinds the product creates ([03-access.md](03-access.md)): identifiers, never `system`. |
 | `i18n`          | The bundle's own dictionaries, `(lang, json)` pairs: brand name, menu group labels, level labels. |
 
@@ -194,8 +193,8 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   guest. It exists for traffic between installations that a function cannot carry: the hook of
   `peers`, which a delivery's HMAC signature authenticates, and its pull feed, which answers the
   peer token of a link alone ([07-ecosystem.md](07-ecosystem.md)).
-- Custom views, `r.view("hosting.file-manager", ViewSpec { access, menu, needs })`: a screen
-  without a descriptor but with access rules for the menu and features; the registrar checks the
+- Custom views, `r.view("hosting.file-manager", ViewSpec { access, menu })`: a screen
+  without a descriptor but with access rules for the menu; the registrar checks the
   module prefix of the name and refuses a second view or function under it, and `menu`, an
   optional `MenuNode` pointing at the view, joins the module's menu
   ([08-frontend.md](08-frontend.md)).
@@ -269,27 +268,76 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
 | `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
 | `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
+| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs and the names it covers ([Components](#components)) | the kernel |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
-| `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of the password reset without depending on `notify` | `notify` |
+| `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
 | `AgentOp` | A typed host-agent operation: argument and result schemas, handler, policy class | `keel-host` ([06-host.md](06-host.md)) |
 | `BackupSource` | The module's own data in a backup archive | `backup` |
 | `ConfigSection` | The module's own section of `config.yaml`, validated against the type's schema and typed at freeze, `T::default()` when absent | configuration loading ([09-operations.md](09-operations.md)) |
 | `PermissionSource` | The stored grants of a principal, `grants(principal, db)` answering key → held; the transports overlay the answer on `Principal.grants` once per request and the guards read a stored grant over the registered default ([03-access.md](03-access.md)) | `auth` |
-| `ManifestSource` | `patch(host, db)` answering the `ManifestPatch { name?, logo?, hue?, chroma? }` of the effective brand for a request host, every member optional: white-label branding by hostname, applied to `/boot.brand` and `/brand/logo.svg` and never to the socket's boot | `settings` |
+| `ManifestSource` | `patch(host, db)` answering the `ManifestPatch { name?, logo?, hue?, chroma? }` of the effective brand for a request host, every member optional: white-label branding by hostname, applied to `/boot.brand`, `/brand/logo.svg` and `/brand/mark.svg` and never to the socket's boot | `settings` |
 | `ServiceKindDef` | A service type for billing, `ServiceKindDef::new(kind)` over a `ServiceKind` of `keel_sdk::svc` with its `KIND`, `TITLE`, `SCHEMA_VERSION` and its `Params`, `State` and `Account` schemas | `svc` ([07-ecosystem.md](07-ecosystem.md)) |
 | `LimitDef` | An account limit: key, unit, default, level, whether `unlimited` is allowed | `keel_limit` and `call.check_limit` ([03-access.md](03-access.md)) |
 | `LimitUsage` | What one account uses of a limit: the key of a `LimitDef` of the same module and a source that counts it, `LimitUsage::counting(key, |account, db| ...)`; a module contributes it with the counting query its own enforcement runs, so the two never disagree, and a usage whose limit the module does not declare is refused at registration like a duplicate | the edit form of `hosting-users`, "In use" |
 | `AccountLifecycle` | `on_suspend`, `on_resume`, `on_delete`, `on_rename` handlers | `keel.account.*` ([03-access.md](03-access.md)) |
+| `PrincipalLifecycle` | One `on_delete` handler, called once with the ids of all the logins of a call, ascending and without repeats, inside the transaction that deletes them: it removes the module's rows of the logins or refuses the whole call with an error | `keel.principal.delete` ([03-access.md](03-access.md)) |
 | `StatCollector` | A metric: key, unit (`count`, `bytes`, `seconds` or `percent`), an interval of whole minutes and the collector; `new` samples one installation-wide value, `per_account` a value per account id and `per_subject` a value per named subject of an installation-wide key, such as a service | `stats` |
 | `InstanceInfoSource` | Extra `features` and `serviceKinds` of `GET /api/v1/instance`, which the kernel unions, sorts and serves without knowing what they mean: `peers` contributes the feature `peers`, `svc` the feature `svc` and the name of every kind | the instance endpoint ([07-ecosystem.md](07-ecosystem.md)) |
 
-`LimitDef`, `LimitUsage`, `AccountLifecycle`, `SettingDef`, `ConfigSection`, `StatCollector` and `MailTemplate`
+`LimitDef`, `LimitUsage`, `AccountLifecycle`, `PrincipalLifecycle`, `SettingDef`, `ConfigSection`, `StatCollector` and `MailTemplate`
 are part of what the SDK gives every module: a product module contributes a setting or claims a section of `config.yaml` without
 naming `settings` in `requires`, as the `dns` example at the end of this document does, and the
 resolution of a setting is the public trait `SettingsSource` behind `call.setting::<T>(key)`. The
 other points are declared by modules in their `pub mod api`. The last column names where each
 contribution is consumed.
+
+### Components
+
+A component is a set of name prefixes a person turns off and on while the installation runs, such as
+the web server of the panel. A module contributes it:
+
+```rust
+r.contribute(
+    ComponentDef::new("hosting.site", "hosting.site.component.title")
+        .icon("globe")
+        .order(10)
+        .covers(["hosting.certificate", "dns_peer", "dns_local"])
+        .facts(|call| async move {
+            Ok(ComponentFacts::new()
+                .package("nginx", version(&call).await?)
+                .holds("hosting.site.component.sites", count(&call).await?))
+        }),
+);
+```
+
+- The id is a prefix the component covers itself, `covers` adds more. A name belongs to the component
+  with the longest prefix that matches it by whole segments: `dns` covers `dns.record.list` and not
+  `dnsx.list`, and `hosting.file` covers `hosting.file-manager` only when it is listed.
+- A component is off when a person turned it off or when one of its `needs` is off, at any depth.
+  Only the first is stored ([04-storage.md](04-storage.md)), so turning the needed one on again
+  brings the rest back except what was turned off by hand. A component does not turn on while one it
+  needs stays off.
+- `facts` gathers what the page of components shows: the packages it runs on with their versions and
+  how much of what it holds. It gets a reading call without `invoke`, so it asks the database and the
+  services and not other functions. A package the server cannot tell about is logged and left out,
+  and the counts stay. [08-frontend.md](08-frontend.md) lists the keys that word a count.
+- The guard of a component is described in [02-functions.md](02-functions.md): people and their
+  tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
+  of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave
+  something out of its own answer.
+- `x-keel.component` on a property and `Column::component(key)` name the component a field or a
+  column of another module belongs to; a key no loaded component covers is always shown.
+- The state changes between the commit of the call and its reply, so the metadata version of that
+  reply is already the new one ([10-contracts.md](10-contracts.md)) and open tabs read their menu
+  again. If the request is cancelled while the commit is on its way, the memory may stay behind the
+  database until the next change or a restart.
+
+The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
+covers no registered function or view, a prefix of a module outside the product bundles, so the
+platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
+and a title key without `en`. A prefix of a module that is not loaded is allowed, because of the two
+sides of a bridge only one exists.
 
 ## Isolation rules
 
@@ -335,9 +383,8 @@ What module code sees is `ModuleDef`, `Registrar`, `Context` and `Call<P>` with 
 re-entered as a job, answering its `TaskRef`); `Principal`, `Account` and `Level`; `KeelError` with
 an i18n key, an optional field and a source; `ListQuery`, `Page` and `ListSource`, with `fetch_page`
 for a module source that narrows its own query; `MenuNode`; `Secret`; `Id`; the `Owned` trait with
-`scope_by_account`, `resolve_account`, `LimitDef` and `AccountLifecycle`; `SettingDef`,
-`SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup`, `LevelLabels` and
-`Edition`; `Download` and `DownloadOutcome` for the handler of a `download` function and
+`scope_by_account`, `resolve_account`, `LimitDef`, `AccountLifecycle` and `PrincipalLifecycle`; `SettingDef`,
+`SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup` and `LevelLabels`; `Download` and `DownloadOutcome` for the handler of a `download` function and
 `keel_sdk::multipart` with `FileAttrs` for the file fields of an `upload`; `DashboardWidget`, the
 contribution behind `/boot.dashboard`; `Idempotency`, which `.idempotent(Idempotency::Required)` on
 the function builder declares ([02-functions.md](02-functions.md)); `keel_sdk::svc` with
@@ -535,18 +582,12 @@ function of a product, and `hack/conformance.sh target/debug/keel` runs it again
 For each composition the script admits webhook deliveries to private addresses, sets
 `auth.shell_url` to the installation's own address, since pairing sends it, and raises
 `auth.rate.guest_per_minute` to 600, since the logins of the groups and the guest calls of pairing
-pass thirty a minute; `keel product features` must name a feature of each first-party product the
-composition enables and none of the others. The groups:
+pass thirty a minute. The groups:
 
 - The generic row is a webhook subscription, which every composition carries and a user may save:
   a probe is a disabled subscription to a sink address under a mask no event matches, and the
   lists, the errors, the webhooks and the event stream run over probes, the export over
   `keel.principal.list`.
-- `features` checks that the listing names no feature the boot leaves out, and the `402` of a
-  function withheld by the default edition of a bundle the composition enables, from a table of
-  the suite (`note.withheld` behind `demo.withheld` for `demo` on `full`). The table applies only
-  while `/boot.license` reports a state, which no installation does any more, so the group keeps
-  the listing check alone until 0.8 removes it.
 - `fields` is the check that a field shown by the descriptor is accepted, at the level of members,
   since the server evaluates no `show_if`: every field the admin's descriptor carries and the
   user's lacks is refused for the user with `403 forbidden_field` naming exactly those paths, and a
@@ -603,7 +644,7 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 
 | Module | Responsibility | Milestone |
 |--------|----------------|-----------|
-| `auth` | Passwords, sessions, API tokens, one-time login keys, TOTP, `su`, IP rules, rate limit, login methods | M1 |
+| `auth` | Passwords, sessions, API tokens, one-time login keys, TOTP, `su`, IP rules, rate limit, sign-in through outside services and passkeys | M1 |
 | `settings` | Product settings, per-principal preferences, brand | M1 |
 | `audit` | Who, when, what, with which parameters, with what outcome | M1 |
 | `tasks`, `cron` | Long-running operations and periodic jobs | M3 |
@@ -632,13 +673,15 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
 - `auth.login` is a function of level `guest`, so rate limiting, audit and hooks apply to it
   like to any other function. Passwords are argon2id PHC strings in `auth_password`; an unknown
   login and a wrong password are one answer, `auth.error.credentials`, after the same argon2
-  work, since a login without a row is verified against a decoy hash. Login methods are the
-  module's own extension point, `LoginMethod` in `auth::api`, `local` being the built-in one.
+  work, since a login without a row is verified against a decoy hash. `LoginMethod` in
+  `auth::api` is the module's own extension point of `auth.login` alone, `local` being the
+  built-in one; the outside services and passkeys are not behind it but rows of `auth_method`,
+  below.
 - The second factor is TOTP, RFC 6238 over HMAC-SHA1 with six digits and a 30-second step:
   `auth.totp.enroll` answers the secret and its `otpauth://` URI once, `auth.totp.confirm {
   code }` answers ten single-use recovery codes once, `auth.login` for an enrolled principal
   answers `{ state: "totp", challenge }` without a cookie and `auth.totp.verify { challenge,
-  code }` completes the login as `auth.login` would; the secret is stored sealed through the
+  code }` completes the login as the sign-in that asked would, with its method; the secret is stored sealed through the
   kernel's `SecretCipher`, recovery codes and challenges as hashes; a challenge lives five
   minutes and admits five attempts; a step, once matched, is never accepted again.
 - API tokens: `auth.token.create { name, level?, scope?, ipAllow?, expiresAt? }` answers the
@@ -654,11 +697,16 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   out of a login and the victim from another address is unaffected; failures for an unknown
   login are counted the same way, so `auth.error.locked` says nothing about whether the login
   exists; a wrong second-factor code counts as a failure of the pair; `auth.unlock { login }`
-  clears the pairs of a login. The rate limit gives every guest call from one address
-  `auth.rate.guest_per_minute` tokens a minute, `429` beyond. IP rules, `auth.ip_rule.*`, are
-  `allow | deny` rows per CIDR applying to callers at or above their level, enforced by a module
-  guard that never checks a call without a client address — the socket — which is how an
-  operator undoes a rule that locked the browser out.
+  clears the pairs of a login. A wrong current password or second-factor code given to change one's
+  own password, address or second factor is counted by the same policy per login with no address, so
+  a stolen session cannot try them without end and the sign-in form stays open; attempts under way
+  count with the failures, so sending many at once gains nothing, and time or `auth.unlock` clears
+  that count, a right answer does not. The rate limit gives every guest call
+  from one address, an IPv6 one counted by its `/64`, `auth.rate.guest_per_minute` tokens a minute,
+  `429` beyond; it counts `auth.provider.*`, `auth.passkey.challenge`, `auth.passkey.verify`,
+  `auth.identity.link` and `auth.identity.confirm` at every level. IP rules, `auth.ip_rule.*`, are `allow | deny` rows per CIDR applying to callers at
+  or above their level, enforced by a module guard that never checks a call without a client
+  address — the socket — which is how an operator undoes a rule that locked the browser out.
 - Password reset, since M5. An address per principal lives in `auth_principal_address`
   (principal, kind `email`, value, `verified_at`), behind the hidden `AddressSource` seam, and the
   tokens in `auth_mail_token` (the SHA-256 of a `kpr_` reset or `kav_` confirmation token, its
@@ -666,15 +714,19 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   `auth.address.set { principal?, value, current? }` and the guest `auth.address.verify { token }`:
   a principal setting its own address gives its current password, since the address can mail a
   reset link, and gets it unconfirmed with a `kav_` link valid for 24 hours; an admin setting
-  another principal's address confirms it at once. Both reuse `auth.password.manage`. The guest
-  `auth.password.reset.request { login }` answers `{}` whatever the login and does the lookup,
+  another principal's address confirms it at once. Both reuse `auth.password.manage`. While the new
+  address is unconfirmed the row keeps the last confirmed one in `previous`, and reset links and
+  notices go there, through `notify.send_to` with `lastConfirmed`. A principal changing its own
+  address is told of it there by the letter `auth.address.changed`: the new address, the time and
+  the client address. The guest `auth.password.reset.request { login }` answers `{}` whatever the login and does the lookup,
   the token and the mail in an after-commit hook, so neither the answer nor its timing depends on
   the login; it is limited in memory to 3 requests per login and 10 per client address an hour,
-  unknown logins counted too, `429 auth.error.reset_limited` beyond. The link goes only to a
+  unknown logins counted too, `429 auth.error.reset_limited` beyond. The link goes only to the last
   confirmed address and is valid for `auth.password.reset_minutes` (60). The guest
   `auth.password.reset.confirm { token, password }` applies the password policy, uses up every
   open reset token of the principal and revokes every session it holds or acts in; API tokens
-  stay. `auth.password.set` and `auth.address.set` also use up the open reset links.
+  stay, except those opened through a linked service or a passkey that the reset removes. `auth.password.set` and `auth.address.set` also use up the open reset links, and every change
+  of a password the open confirmation links, so an address somebody else set is not confirmed later.
   `auth.password.invite { principal }`, an admin action under `auth.password.manage`, mails the
   same reset link to a principal below the caller, as `auth.address.set` judges it, and only to a
   confirmed address: one without answers `auth.error.invite_address` on `principal`, and an empty
@@ -683,19 +735,38 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   neither limit of the guest request. It is audited like every write, the token never in it.
   `auth.password.set` for another principal revokes, with the reason `password_changed`, every
   session the target holds or acts in, and for the caller's own password every such session but
-  the current one and its delegated child; API tokens stay. Every change of a password, the reset
-  included, also uses up the open second-factor challenges of the principal, so a sign-in started
-  with the old password does not finish. No hash is computed under a lock: a change checks the
+  the current one and its delegated child; API tokens stay. A reset and a password given by an
+  administrator take the login back: where the login had a password, `forget_ways` removes its
+  linked services and passkeys and ends what they opened, tokens included; the first password of
+  a login created by a sign-in removes nothing, and a change of one's own password neither. Every
+  change of a password, the reset included, also uses up the open second-factor challenges of the
+  principal, so a sign-in started with the old password does not finish. A request to reset the
+  password of a login that has a linked service and no password mails nothing, so someone who left
+  the group cannot give themselves one; `auth.password.invite` still does. No hash is computed under a lock: a change checks the
   current password and hashes the new one first, then reads the principal's `auth_password` row
   `FOR UPDATE` and refuses as for a wrong current password if the hash it checked is no longer
   the stored one, and the reset confirms its token again under that lock; a sign-in checks the
   password against the row read without a lock, then reads it `FOR SHARE` and refuses as for a
   wrong password if the hash changed meanwhile, so a sign-in racing a change either sees the new
-  password or opens a session the change then revokes. Every path takes the password row first,
-  before the sessions, tokens, links and challenges of the principal and before the chain of
+  password or opens a session the change then revokes. A path that takes the password row takes
+  it first, before the sessions, tokens, links and challenges of the principal and before the chain of
   accounts from the root down; this holds for the retirement of a link's credentials and for the
   `on_delete` of an account, which takes the password rows of all its principals, ordered by id,
-  before anything else, after the kernel read the account row `FOR SHARE` for the handler. A principal of an account out of
+  before anything else, after the kernel read the account row `FOR SHARE` for the handler. The
+  `on_delete` of principals takes the password rows of all of them `FOR UPDATE` first as well,
+  ordered by id, and the kernel locks no row of `keel_principal` before it: a sign-in in flight
+  either commits first, and the session it opened is deleted, or finds no password row, identity
+  or passkey and is refused. New code takes the rows of `auth` in one order: `auth_password` →
+  `auth_method` → the transaction lock of an outside person, taken only to create their login →
+  `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → the
+  chain of accounts. One older path differs within it: the retirement of a link's credentials takes
+  `auth_token`, then `auth_session`, then `auth_login_challenge`, and a change of a sign-in method
+  that loses a deadlock with it answers `conflict`. A token keeps the method its session was opened with and, in
+  `signed_in_id`, the login that signed in, which under `su` is not the one the token acts for; one
+  minted by a token repeats both. The session or the token it is minted from is held `FOR SHARE`
+  until it is written, and one revoked meanwhile answers `401`, so what ends a method also ends the
+  tokens being minted through it.
+  A principal of an account out of
   service, itself or an ancestor `suspended` or `deleting`, signs in by no path and its sessions and
   tokens are refused on every request ([03-access.md](03-access.md)). A principal
   at or above `owner` is never mailed a link and `confirm` refuses one, so a mailbox is never
@@ -711,8 +782,79 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   read at each check, and evict entries whose window has passed, so a map is bounded by the
   distinct keys of one window; a restart clears them, while IP rules, revocations and login keys
   are rows and survive it.
-- OIDC is a login method for corporate installations and the single sign-on path between
-  products ([07-ecosystem.md](07-ecosystem.md)).
+- Sign-in methods are the rows of `auth_method`: `password`, always on, and `passkey`, both
+  built in; `google`, `microsoft`, `apple`, `facebook`, `github` and `gitlab`, one of each with
+  the kind as its id; and any number of `oidc`, an OpenID Connect provider of one's own, with a
+  lowercase ULID as its id. Everything but the password is off until an administrator adds it or
+  turns it on, and every installation registers its own application at the provider. The client
+  secret or the key of Apple is stored sealed through the `SecretCipher` together with the id of
+  the row, so a ciphertext moved to another row does not open, and no function returns it. A
+  method that is on works while `auth.shell_url` is a usable `https` address and its secret opens,
+  and reads `broken` otherwise. `auth.method.list`, `get`, `new`, `create`, `update`, `check`,
+  `enable`, `disable` and `delete` are the administrator's; `auth.method.offered`, a guest
+  function, names the methods that work, the address of the panel and nothing else. `create`
+  reads the discovery document of the provider in a `before` hook, outside the transaction;
+  kind, issuer and tenant never change afterwards. `check` reads the document and the keys and
+  exchanges a code known to be wrong, to tell whether the provider accepts the client; for a
+  stored method it takes kind, issuer and tenant from the row, so a stored secret never goes to an
+  entered address. `disable` is always allowed and answers the number of `stranded` logins, those
+  with no password; `delete`, and a new client id that drops the links, refuse while there are any
+  (`auth.error.method_only_way`).
+- A sign-in through an outside service is `auth.provider.start`, the provider, a return to
+  `<auth.shell_url>/auth/callback/<id>` and `auth.provider.finish`. The begun sign-in (`state`, the
+  hash of a `binder` the browser keeps in `localStorage`, `nonce`, the PKCE verifier and the
+  revision of the method) lives in the memory of the process for ten minutes and is taken by the
+  first call that presents it, whatever comes of it; a guest displaces only the oldest of its own
+  address or network. Every method has a return address of its own, so the answer of one provider
+  is never exchanged at another. The network is in the `before` hook of `finish`, under its own
+  4.5 s and at most 8 exchanges at once per method and 2 per client address and per signed-in
+  login (`auth.error.busy`); what the hook proved reaches the handler through memory, never as a
+  parameter. The handler locks the method `FOR SHARE` against its revision, checks the group and
+  finds the login in `auth_identity` by `(method, issuer, subject)`: the mail address and the name
+  never pick a login. The ID token is checked for its signature (`RS256`, `ES256`, `EdDSA`),
+  issuer, audience, `exp`, `iat` and `nonce`; GitHub has no ID token and is read by the numeric id
+  of the account; Apple gets no PKCE, GitHub no `nonce`. Outbound requests are `https` alone
+  (`http` on a loopback address in a debug build), follow no redirect and read at most
+  256 KiB. A connection that does not come up, so that nothing has been sent, is tried anew at once:
+  twice after 0.8 s, and the third and last one waits 2 s; a request that may have arrived is never
+  repeated. An attempt takes at most 3 s with its connection and answer, so one request takes at
+  most 4.6 s with the two quick attempts before it. Of the addresses of a name the first two of each
+  family are tried, so that each gets a fair part of that wait. Every sign-in, the password's too,
+  ends in `admission::admit`: the lockout, the account in service, the second factor, the name in
+  the audit trail and a session that keeps its `method`. The second factor is asked after an outside service unless the method trusts the one of
+  the provider, an administrator's statement that no claim is read for. A failed outside sign-in
+  counts against no lockout, since no login is known yet.
+- An `oidc` method may admit the members of a group, the value of the claim `groups` from the ID
+  token or from userinfo, compared exactly at every sign-in and link. With `createLogin` the first
+  sign-in of a member creates a login in the chosen account at the chosen level, role `owner`,
+  language `en`, without a password, named by `preferred_username` in lower case; a taken name is
+  refused, never merged with the login that has it. Login, link and the event
+  `keel.principal.created` are one transaction. Nothing later changes the level of such a login,
+  and leaving the group takes effect at the next sign-in: open sessions and API tokens live on.
+- A person links a service or adds a passkey on the Security page: `auth.identity.overview`,
+  `link`, `confirm`, `unlink` and `auth.passkey.begin`, `add`, `delete`. A change asks for a session
+  the person signed in to themselves (not `su`, not a token, not a session of a peer link or of a
+  login key, `auth.error.own_session`), and adding asks for the password and, if enrolled, a
+  second-factor code as well, counted by the lockout with no address. So that the first account at
+  hand is not linked silently, `link` sends `prompt=select_account` to Google, Microsoft, GitHub and
+  an `oidc` provider whose discovery document lists it in `prompt_values_supported`, and
+  `prompt=login` to GitLab and any other `oidc` provider. A login without a password
+  links and unlinks nothing: its provider manages it. What is added is told to the last confirmed
+  address, if there is one, by the letter `auth.identity.linked`. `auth.identity.unlink { principal }`
+  removes every link and passkey of a login below the caller. The overview names the origin of
+  `auth.shell_url` as `address`, and a page opened at another one leads there to link or add; the
+  rest works anywhere.
+- Passkeys are WebAuthn credentials of the host of `auth.shell_url`, which must be a name, not an
+  IP address; a change of the host leaves the stored ones unusable. A login has at most 20, ES256
+  or RS256, without attestation; user verification is required, so a passkey sign-in asks no
+  second factor. `auth.passkey.challenge` names no credential, so it cannot tell which logins have
+  one. The public key is read from the authenticator data in its one canonical form, and a
+  signature counter that did not grow refuses the sign-in.
+- `sever::of_method` ends what a method opened, for one login or all: the pending second-factor
+  challenges, the sessions with their `su` children and the API tokens. `disable`, `delete`,
+  unlinking, deleting a passkey (the caller's own session stays), a reset, a password given by an
+  administrator and an edit that narrows a method (to a group, to another group, to no longer
+  trusting the second factor, to another client id) all go through it.
 - Fine-grained permissions, keys such as `dns.zone.manage` with defaults per level, are stored by
   `auth` through `PermissionSource`: rows of `auth_grant` (principal, account, key, granted),
   written by `auth.grant.set { principal, key, granted }` under `auth.grant.manage`, listed by
@@ -726,7 +868,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   the ladder, as a separate session with an `actor`; audit records both sides.
 - One-time login keys: `auth.key.issue { principal | externalId, ttl <= 300, redirect }` returns
   a `kok_` key and the relative `url` `/login?key=…`, redeemed by a same-origin `POST
-  auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use.
+  auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use and
+  is refused once the login that issued it is gone, the socket owner excepted.
   `externalId` is accepted only from a caller that arrived through a peer link, and through a link
   the target must be a principal of the peer's origin. `auth.key.handover { ttl, redirect }`, at
   the `user` level, issues the key for the caller itself and answers a call on behalf of a customer
@@ -766,7 +909,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   rows and submits it through `settings.set`, the shell's own value form taking its control from
   the row's schema ([08-frontend.md](08-frontend.md)). A module reads a setting through
   `call.setting::<T>(key)`, behind the public `SettingsSource` this module provides; a
-  composition without the module answers the contributed defaults.
+  composition without the module answers the contributed defaults. `settings.list` leaves out a
+  setting whose key belongs to a component that is off; `settings.get`, `settings.set` and
+  `call.setting` answer as before.
 - `settings_pref` holds per-principal preferences, read and written by `settings.pref.get` and
   `settings.pref.set { key, value }` on the caller's own row: `lang` (a language the catalogue
   carries), `tz` (a zone name the `chrono-tz` table knows), `theme` and `columns.<function>`
@@ -786,7 +931,7 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   their ranges in the schema and say "from the product" when empty, and the logo is an upload,
   `settings.brand.logo { host, logo }` of kind `upload` taking one `image/svg+xml` file of up to
   64 KiB, refused unless it parses as an SVG document without a script element. The patch of the
-  request's `Host`, without its port, goes out in `GET /api/v1/boot` and `/brand/logo.svg`
+  request's `Host`, without its port, goes out in `GET /api/v1/boot`, `/brand/logo.svg` and `/brand/mark.svg`
   ([10-contracts.md](10-contracts.md)). The module's menu nodes are the tabs `system/settings/general` and
   `system/settings/brand`.
 - Everything editable from the UI lives here; `config.yaml` holds only what the process needs to
@@ -841,8 +986,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   day-boundary rule ([10-contracts.md](10-contracts.md)), and `audit.get`; the menu node
   `monitor/logs/audit`. A guest's failed login lands in the root account and is therefore visible to
   admins alone.
-- Home card "Sign-ins": `audit.list` filtered on `function = auth.login`, for admins only, for the
-  same reason: a login is recorded under the guest and the root account, so no user or reseller
+- Home card "Sign-ins": `audit.list` filtered on `function` being `auth.login`,
+  `auth.provider.finish` or `auth.passkey.verify`, for admins only, for the same reason: a login is recorded under the guest and the root account, so no user or reseller
   would ever see a row.
 
 ### tasks and cron
@@ -899,7 +1044,7 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
 - A drain starts no queued job and gives the running ones a grace to stop at a checkpoint. What still
   runs after it goes on until the process stops, and is `interrupted` then. The next start queues the
   resumable ones again, and so does the end of a drain without a restart, as when an update was
-  refused. A handler that panics ends its job as `failed` with `keel.error.internal`; the text of
+  refused or failed. A handler that panics ends its job as `failed` with `keel.error.internal`; the text of
   the panic goes to the log of the process only.
 - U+0000 in the message or checkpoint of a step, in a result or in an error is stored as U+FFFD, as
   it is in the error of a `cron_run`, so a job or a run always ends.
@@ -925,7 +1070,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   object from job id to schedule at admin level, changes a job's schedule without a build.
   Functions, all admin-level and unowned: `cron.job.list` over the contributions joined with
   their last run, `cron.job.run { id }` starting a job now, `cron.run.list`; the menu node
-  `monitor/tasks/cron`. Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
+  `monitor/tasks/cron`. `cron.job.list` leaves out a job whose id belongs to a component that is
+  off, while the scheduler goes on running it, so certificates are still renewed and backups made. Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
   minute 25, which calls the kernel's internal `keel.idempotency.prune` as the owner, since the
   kernel cannot depend on the module that runs jobs ([02-functions.md](02-functions.md)).
 - Home card "Tasks": the first five rows of `task.list`, which keeps its scope (own account
@@ -940,12 +1086,23 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   wrapped by `Problems` and `Notifier` of `notify::api`, so the row and its event
   (`notify.problem.raised`, `notify.problem.cleared`, `notify.message.created`) commit together. A
   raised problem notifies the admins, an account-scoped one the account's principals as well,
-  resolved through the `at_or_above` and `of_account` lookups of `PrincipalSource`. The poll job
+  resolved through the `at_or_above` and `of_account` lookups of `PrincipalSource`; an open problem
+  passes to the account of its latest `raise`, whose principals are then notified as of a new one,
+  while the admins and the principals of the former account hear nothing. The poll job
   `notify.problems.poll`, a `CronJob` on every minute, runs the `ProblemSource` contributions
   and raises and clears what they report. Open problems appear on the dashboard through the
   module's `DashboardWidget` over `notify.problem.list`, as menu badges through `badge.problem`,
   and in the `problems` counters of `GET /api/v1/boot` through the hidden `ProblemCounter` the
   module provides.
+- About a component that is off the module is silent. `raise` of a problem whose key the
+  component covers stores nothing and answers a problem that is not open, with `count` 0. An open
+  one is closed without the `notify.problem.cleared` event, a message or a letter, by `clear` or
+  by the next run of the poll job, because "resolved" would be untrue. `notify.problem.list` and
+  the boot counters leave such open problems out at once; closed ones stay as history, and
+  messages written earlier stay in the inbox. After the component is turned on the poll raises
+  them again. A source says the same of single subjects with
+  `ProblemSource::silent_when(|subject| …)`, asked anew at every raise, clear, poll, list and
+  count: a problem of that source on such a subject is treated as one of a component that is off.
 - Functions: `notify.problem.list` and `notify.problem.get` (unowned, a problem without an
   account visible to admins alone; every row carries `text`, the message of the problem's key
   filled with its params in the caller's language, the key itself when the catalogue has none, and
@@ -1031,6 +1188,12 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   version X. Anti-rollback uses the minimum version in the channel manifest. Before an update the
   queue drains and a logical dump of the database is taken.
 - An update moves every enabled product at once, because there is one binary and one version.
+- An update that failed on the root side is recorded in the last row of `update_run` (`failed_at`,
+  `error`) and frees the task queue at once ([09-operations.md](09-operations.md)). `update.check`
+  answers `lastFailure`, a sentence worded in the language of the caller, and `lastFailureAt` while
+  the last run is a failed one and the installation still runs the version it was updated from;
+  a failed run is no source of the previous version. A start of the version the last run asked for
+  clears its failure.
 - A backup is `tar.zst` with a manifest, `BackupSource` contributions from modules and
   `--with-secret-key` under a passphrase. `BackupSource::new(name, write).restore(read)`: both
   hooks receive the source's directory in the archive, a pool `Db`, the data directory and the
@@ -1157,7 +1320,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   then deletes samples older than `stats.raw_days` (7) and hour buckets older than
   `stats.hour_days` (90); day buckets are kept.
 - `stats.keys` lists the keys with their unit, interval and scope (`installation` or `account`),
-  an installation-wide key to a principal whose scope is every account. `stats.series { key,
+  an installation-wide key to a principal whose scope is every account. A key a turned-off component
+  covers is left out and its series answers like an unknown key, while its samples are still
+  collected. `stats.series { key,
   subject?, from, to, resolution }` answers `points: [{ at, value, min, max, sum, count }]` for
   `raw`, `hour` or `day` over `[from, to)`, `value` being the mean of the bucket and the bucket in
   progress never synthesised. The subject of a per-account key defaults to the caller's account
@@ -1364,17 +1529,17 @@ its place and `on_host`, whether the agent made the thing ([06-host.md](06-host.
 The panel requires the `auth` module, which `hosting-users` names in `requires`: the row action "Sign in as
 the user" of its list calls `auth.su`, and a composition without `auth` does not boot.
 
-| Crate | Module | Feature | What it keeps |
-|-------|--------|---------|---------------|
-| `hosting-users` | `hosting` | `panel.users` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
-| `hosting-web` | `hosting_site` | `panel.web` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problem `hosting.site.outdated`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
-| `hosting-ssl` | `hosting_certificate` | `panel.web` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
-| `hosting-db` | `hosting_database` | `panel.databases` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
-| `hosting-mail` | `hosting_mail` | `panel.mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
-| `hosting-ftp` | `hosting_ftp` | `panel.ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
-| `hosting-backup` | `hosting_backup` | `panel.backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
-| `hosting-services` | `hosting_service` | none | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
-| `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | none | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
+| Crate | Module | What it keeps |
+|-------|--------|---------------|
+| `hosting-users` | `hosting` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
+| `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problem `hosting.site.outdated`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
+| `hosting-ssl` | `hosting_certificate` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
+| `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
+| `hosting-mail` | `hosting_mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
+| `hosting-ftp` | `hosting_ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
+| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
+| `hosting-services` | `hosting_service` | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
+| `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
 `hosting.site.create` makes the document root before it writes the server block, so a new site opens
 with a page. `HostingHomes::prepare(origin, user, path, page)` of `hosting-users` makes each missing
@@ -1767,8 +1932,7 @@ the customer's, so the panel adopts none.
 
 The tiles "New user", "New site" and "New database" and the counters "Sites" and "Databases" come from `hosting`, `hosting_site` and `hosting_database`: a counter names its own series for an account and the installation total for an administrator, and none for a reseller.
 
-The editions `lite` and `pro` grant every feature of the bundle alike; `pro` has none of its own
-yet. The functions of `hosting-services` and the configuration editor are for the operator,
+The functions of `hosting-services` and the configuration editor are for the operator,
 `Level::Admin` without permission keys, since a service action or an nginx directive reaches
 beyond one account; the others carry `<entity>.read` and `<entity>.manage` permission keys held
 by users and resellers. Suspending an account locks its hosting users, database users and FTP
@@ -1816,10 +1980,6 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     modules: &[&keel_host::MODULE, &dns_zones::MODULE, &dns_records::MODULE, &dns_templates::MODULE],
     menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "globe", order: 10 }],
     levels: LevelLabels { labels: &[], disabled: &[] },
-    editions: &[
-        Edition { id: "lite", features: &["dns.zones"] },
-        Edition { id: "pro", features: &["dns.zones", "dns.dnssec"] },
-    ],
     account_kinds: &["user"],
     i18n: &[("en", include_str!("../i18n/en.json")), ("ru", include_str!("../i18n/ru.json"))],
     assets: &[Asset { id: "product.dns.logo", content_type: "image/svg+xml", bytes: include_bytes!("../brand/logo.svg") }],

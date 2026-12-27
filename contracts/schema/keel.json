@@ -13,12 +13,6 @@
             "string",
             "null"
           ]
-        },
-        "feature": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -149,6 +143,9 @@
             "string",
             "null"
           ]
+        },
+        "row_only": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -240,22 +237,6 @@
             }
           ]
         },
-        "features": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "license": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BootLicense"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "menu": {
           "type": "array",
           "items": {
@@ -315,7 +296,6 @@
         "keel",
         "products",
         "brand",
-        "features",
         "menu",
         "dashboard",
         "views",
@@ -329,6 +309,12 @@
           "type": "string"
         },
         "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mark": {
           "type": [
             "string",
             "null"
@@ -349,31 +335,6 @@
         "name",
         "hue",
         "chroma"
-      ]
-    },
-    "BootLicense": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "$ref": "#/$defs/LicenseState"
-        },
-        "expiresAt": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        },
-        "graceEndsAt": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "state"
       ]
     },
     "BootMenuGroup": {
@@ -537,12 +498,6 @@
         },
         "name": {
           "type": "string"
-        },
-        "edition": {
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "brand": {
           "$ref": "#/$defs/BootBrand"
@@ -905,6 +860,33 @@
         },
         "message": {
           "type": "boolean"
+        },
+        "icon_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "empty_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "component": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "beside": {
+          "type": "boolean"
+        },
+        "text_from": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1009,6 +991,12 @@
               "type": "null"
             }
           ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -1017,6 +1005,38 @@
       "enum": [
         "count",
         "name"
+      ]
+    },
+    "ConfirmPreview": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "banner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "items"
       ]
     },
     "Context": {
@@ -2190,6 +2210,12 @@
               "type": "null"
             }
           ]
+        },
+        "component": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -2224,15 +2250,6 @@
         "reseller",
         "admin",
         "owner"
-      ]
-    },
-    "LicenseState": {
-      "type": "string",
-      "enum": [
-        "none",
-        "valid",
-        "grace",
-        "read_only"
       ]
     },
     "Link": {

@@ -7,6 +7,7 @@ const OUT = resolve(import.meta.dirname, '../libs/keel/testing/src/generated/boo
 
 const SINGLE = 'demo';
 const EFFECTIVE_LOGO = '/brand/logo.svg';
+const EFFECTIVE_MARK = '/brand/mark.svg';
 
 const FIXTURES = [
   ['BOOT_NONE', 'fixtures/boot-none.json', (boot) => boot],
@@ -23,10 +24,10 @@ function narrowed(boot, id) {
     brand: {
       name: product.brand.name,
       logo: EFFECTIVE_LOGO,
+      mark: EFFECTIVE_MARK,
       hue: product.brand.hue,
       chroma: product.brand.chroma,
     },
-    features: boot.features.filter((feature) => !others.has(feature.split('.')[0])),
     menu: boot.menu.filter((group) => !others.has(group.product)),
   };
 }

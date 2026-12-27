@@ -41,10 +41,9 @@ describe('KeelBoot', () => {
     expect(boot.loaded()).toBe(true);
     expect(boot.principal()?.login).toBe('res1');
     expect(boot.products().map((product) => product.id)).toEqual(['dns', 'panel']);
-    expect(boot.brand()?.name).toBe('keel.brand');
+    expect(boot.brand()?.name).toBe('product.panel.brand');
     expect(boot.menu().map((group) => group.id)).toEqual(['dns', 'hosting', 'access', 'system']);
     expect(boot.views()).toEqual([]);
-    expect(boot.features()).toEqual([]);
     expect(boot.meta()).toBe(BOOT.meta);
     expect(TestBed.inject(KeelClient).metaVersion()).toBe(BOOT.meta);
 

@@ -121,6 +121,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: None,
+                        ..ConfirmDetails::default()
                     }),
             )
             .action(
@@ -130,6 +131,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .action(Action::new("refresh", ActionRole::Refresh))

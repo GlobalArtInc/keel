@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use keel_types::{
-    Account, BootProblems, CallError, DashboardLayout, DownloadFile, Event, Id, Level, Mode,
-    Principal, TaskState,
+    Account, BootProblems, CallError, DashboardLayout, DownloadFile, Event, EventSubject, Id,
+    Level, Mode, Principal, TaskState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -157,6 +157,33 @@ pub trait PrincipalSource: Send + Sync {
     ) -> Result<Principal>;
 }
 
+const PRINCIPAL: &str = "keel.principal";
+const PRINCIPAL_CREATED: &str = "keel.principal.created";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrincipalCreated<'a> {
+    id: Id,
+    login: &'a str,
+    account_id: Id,
+}
+
+pub fn principal_created<P>(call: &Call<P>, id: Id, login: &str, account: Id) -> Result<()> {
+    call.emit_about(
+        PRINCIPAL_CREATED,
+        EventSubject {
+            kind: PRINCIPAL.to_owned(),
+            id,
+            account_id: Some(account),
+        },
+        &PrincipalCreated {
+            id,
+            login,
+            account_id: account,
+        },
+    )
+}
+
 #[async_trait]
 pub trait ProblemCounter: Send + Sync {
     async fn counts(&self, principal: &Principal, db: &Db) -> Result<BootProblems>;
@@ -172,9 +199,8 @@ pub trait PermissionCatalogue: Send + Sync {
     fn holds(&self, principal: &Principal, key: &str) -> bool;
 }
 
-pub trait Features: Send + Sync {
-    fn enabled(&self) -> Vec<String>;
-    fn allows(&self, feature: &str) -> bool;
+pub trait Components: Send + Sync {
+    fn shown(&self, key: &str) -> bool;
 }
 
 #[derive(Clone, Debug)]
@@ -191,6 +217,18 @@ pub trait AccountSource: Send + Sync {
 
     async fn held_by_id(&self, account: Id, db: &Db) -> Result<Option<Account>> {
         self.by_id(account, db).await
+    }
+}
+
+const SYSTEM_KIND: &str = "system";
+const RESELLER_KIND: &str = "reseller";
+
+pub fn level_fits(level: Level, kind: &str) -> bool {
+    match level {
+        Level::Admin | Level::Owner => kind == SYSTEM_KIND,
+        Level::Reseller => kind == RESELLER_KIND,
+        Level::Service | Level::User => true,
+        Level::Guest => false,
     }
 }
 
@@ -285,6 +323,14 @@ pub struct Address {
 #[async_trait]
 pub trait AddressSource: Send + Sync {
     async fn email(&self, principal: Id, db: &Db) -> Result<Option<Address>>;
+
+    async fn last_confirmed(&self, principal: Id, db: &Db) -> Result<Option<String>> {
+        Ok(self
+            .email(principal, db)
+            .await?
+            .filter(|address| address.verified)
+            .map(|address| address.value))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -350,6 +396,7 @@ pub trait SignInReach: Send + Sync {
 pub trait CallExt {
     fn client(&self) -> Option<&Client>;
     fn session(&self, change: SessionChange);
+    fn signs_in(&self, login: &str);
 }
 
 pub trait ContextExt {
@@ -375,6 +422,14 @@ impl<P> CallExt for Call<P> {
     fn session(&self, change: SessionChange) {
         self.record_session(change);
     }
+
+    fn signs_in(&self, login: &str) {
+        self.sign_in_as(login);
+    }
+}
+
+pub fn call_with<P, T>(call: &Call<P>, params: T) -> Call<T> {
+    Call::from_parts(call.state_clone(), params)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -536,7 +591,6 @@ pub struct BackupManifest {
 pub struct BackupProduct {
     pub id: String,
     pub version: String,
-    pub edition: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -814,6 +868,8 @@ impl fmt::Debug for ExternalHook {
     }
 }
 
+pub const PLUGIN_ROLE: &str = "plugin";
+
 #[derive(Debug)]
 pub struct PluginProcess {
     pub pid: u32,
@@ -1016,6 +1072,24 @@ mod tests {
             format!("{:?}", SessionChange::Set(Secret::new("ks_1"))),
             "Set(Secret(***))"
         );
+    }
+
+    #[test]
+    fn a_level_fits_only_the_kind_of_account_it_manages() {
+        let fitting = |level| {
+            ["system", "reseller", "client"]
+                .into_iter()
+                .filter(|kind| level_fits(level, kind))
+                .collect::<Vec<_>>()
+        };
+        for level in [Level::Admin, Level::Owner] {
+            assert_eq!(fitting(level), ["system"]);
+        }
+        assert_eq!(fitting(Level::Reseller), ["reseller"]);
+        for level in [Level::Service, Level::User] {
+            assert_eq!(fitting(level), ["system", "reseller", "client"]);
+        }
+        assert!(fitting(Level::Guest).is_empty());
     }
 
     #[tokio::test]

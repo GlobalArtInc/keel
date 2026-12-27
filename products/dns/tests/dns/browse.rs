@@ -392,6 +392,7 @@ async fn the_browse_screen_is_full_width_with_received_names_linked_to_their_rec
             ("settings".to_owned(), "dns.settings.edit".to_owned()),
             ("secondaries".to_owned(), "dns.secondary.list".to_owned()),
             ("primaries".to_owned(), "dns.primary.list".to_owned()),
+            ("move".to_owned(), "dns.zone.move".to_owned()),
         ]
     );
     let user = http

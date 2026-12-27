@@ -3,7 +3,6 @@ mod boot;
 mod errors;
 mod events;
 mod export;
-mod features;
 mod fields;
 mod health;
 mod idempotency;
@@ -49,7 +48,7 @@ pub async fn run(settings: Settings) -> Result<Outcome, Failure> {
         report: Report::default(),
         run: Id::generate().to_string().to_lowercase(),
     };
-    let groups: [(&str, Step); 14] = [
+    let groups: [(&str, Step); 13] = [
         ("health", |suite| Box::pin(health::run(suite))),
         ("boot", |suite| Box::pin(boot::run(suite))),
         ("auth", |suite| Box::pin(auth::run(suite))),
@@ -57,7 +56,6 @@ pub async fn run(settings: Settings) -> Result<Outcome, Failure> {
         ("list", |suite| Box::pin(lists::run(suite))),
         ("export", |suite| Box::pin(export::run(suite))),
         ("error", |suite| Box::pin(errors::run(suite))),
-        ("features", |suite| Box::pin(features::run(suite))),
         ("fields", |suite| Box::pin(fields::run(suite))),
         ("webhook", |suite| Box::pin(webhooks::run(suite))),
         ("events", |suite| Box::pin(events::run(suite))),

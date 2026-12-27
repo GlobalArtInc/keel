@@ -1086,6 +1086,11 @@ impl Column {
                 links: Vec::new(),
                 relative: false,
                 message: false,
+                icon_from: None,
+                empty_text: None,
+                component: None,
+                beside: false,
+                text_from: None,
             },
         }
     }
@@ -1167,6 +1172,58 @@ impl Column {
             ));
         }
         self.inner.message = true;
+        self
+    }
+
+    pub fn icon_from(mut self, field: &str) -> Self {
+        if !matches!(self.inner.kind, ColumnType::Text | ColumnType::Link) {
+            self.mistakes.push(format!(
+                "column {} takes an icon from the row but is not a text or link column",
+                self.inner.key
+            ));
+        }
+        self.inner.icon_from = Some(field.to_owned());
+        self
+    }
+
+    pub fn empty_text(mut self, key: &str) -> Self {
+        if !matches!(
+            self.inner.kind,
+            ColumnType::Text | ColumnType::Date | ColumnType::Datetime
+        ) {
+            self.mistakes.push(format!(
+                "column {} has a word for an empty value but is not a text, date or datetime column",
+                self.inner.key
+            ));
+        }
+        self.inner.empty_text = Some(key.to_owned());
+        self
+    }
+
+    pub fn component(mut self, key: &str) -> Self {
+        self.inner.component = Some(key.to_owned());
+        self
+    }
+
+    pub fn beside(mut self) -> Self {
+        if self.inner.kind != ColumnType::Status {
+            self.mistakes.push(format!(
+                "column {} stands beside the name but is not a status column",
+                self.inner.key
+            ));
+        }
+        self.inner.beside = true;
+        self
+    }
+
+    pub fn text_from(mut self, field: &str) -> Self {
+        if self.inner.kind != ColumnType::Status {
+            self.mistakes.push(format!(
+                "column {} takes its word from the row but is not a status column",
+                self.inner.key
+            ));
+        }
+        self.inner.text_from = Some(field.to_owned());
         self
     }
 
@@ -1259,6 +1316,7 @@ impl Action {
                 formats: Vec::new(),
                 disabled: None,
                 count_from: None,
+                row_only: false,
             },
             hidden_if: None,
         }
@@ -1297,6 +1355,11 @@ impl Action {
         self
     }
 
+    pub fn row_only(mut self) -> Self {
+        self.inner.row_only = true;
+        self
+    }
+
     pub fn confirm(mut self) -> Self {
         self.inner.confirm = Some(Confirm::Simple(true));
         self
@@ -1325,7 +1388,6 @@ impl Action {
 pub struct ViewSpec {
     pub access: Access,
     pub menu: Option<MenuNode>,
-    pub needs: Vec<String>,
 }
 
 impl ViewSpec {
@@ -1334,10 +1396,8 @@ impl ViewSpec {
             access: Access {
                 level,
                 permission: None,
-                feature: None,
             },
             menu: None,
-            needs: Vec::new(),
         }
     }
 
@@ -1348,15 +1408,6 @@ impl ViewSpec {
 
     pub fn menu(mut self, node: MenuNode) -> Self {
         self.menu = Some(node);
-        self
-    }
-
-    pub fn needs<I, S>(mut self, features: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.needs = features.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -1727,6 +1778,95 @@ mod tests {
                 def.compile(&def.column_keys()),
                 Err(UiError::Misuse(message)) if message.contains("not a text or link column")
             ));
+        }
+    }
+
+    #[test]
+    fn the_row_icon_the_empty_word_and_the_row_only_action_reach_the_screen_and_come_back() {
+        let def: UiDef = List::new("t")
+            .column(Column::new("name", ColumnType::Text).icon_from("icon"))
+            .column(Column::new("seen", ColumnType::Datetime).empty_text("m.r.never"))
+            .action(
+                Action::new("on", ActionRole::Button)
+                    .function("m.r.on")
+                    .row_only(),
+            )
+            .row_actions(["on"])
+            .into();
+        let screen = def.compile(&def.column_keys()).expect("admitted");
+        let wire = serde_json::to_value(&screen).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "title": "t",
+                "columns": [
+                    { "key": "name", "type": "text", "icon_from": "icon" },
+                    { "key": "seen", "type": "datetime", "empty_text": "m.r.never" }
+                ],
+                "actions": [{ "id": "on", "role": "button", "function": "m.r.on", "row_only": true }],
+                "row_actions": ["on"]
+            })
+        );
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), screen);
+    }
+
+    #[test]
+    fn a_row_icon_and_an_empty_word_are_refused_on_a_column_of_another_kind() {
+        let refusal = |column: Column| -> String {
+            let def: UiDef = List::new("t").column(column).into();
+            match def.compile(&def.column_keys()) {
+                Err(UiError::Misuse(message)) => message,
+                other => panic!("{other:?}"),
+            }
+        };
+        for kind in [ColumnType::Text, ColumnType::Link] {
+            let def: UiDef = List::new("t")
+                .column(Column::new("name", kind).icon_from("icon"))
+                .into();
+            assert!(def.compile(&def.column_keys()).is_ok(), "{kind:?}");
+        }
+        for kind in [ColumnType::Text, ColumnType::Date, ColumnType::Datetime] {
+            let def: UiDef = List::new("t")
+                .column(Column::new("seen", kind).empty_text("m.r.never"))
+                .into();
+            assert!(def.compile(&def.column_keys()).is_ok(), "{kind:?}");
+        }
+        for kind in [ColumnType::Status, ColumnType::Datetime] {
+            let message = refusal(Column::new("name", kind).icon_from("icon"));
+            assert!(message.contains("not a text or link column"), "{message}");
+        }
+        for kind in [ColumnType::Link, ColumnType::Number] {
+            let message = refusal(Column::new("seen", kind).empty_text("m.r.never"));
+            assert!(
+                message.contains("not a text, date or datetime column"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_column_names_its_component_and_only_a_status_stands_beside_the_name_or_takes_its_word() {
+        let state = |kind| Column::new("state", kind).component("m.e");
+        let def: UiDef = List::new("t")
+            .column(state(ColumnType::Status).beside().text_from("stateText"))
+            .into();
+        let screen = def.compile(&def.column_keys()).unwrap();
+        assert_eq!(screen.columns[0].component.as_deref(), Some("m.e"));
+        assert!(screen.columns[0].beside);
+        assert_eq!(screen.columns[0].text_from.as_deref(), Some("stateText"));
+        for (column, mistake) in [
+            (
+                state(ColumnType::Text).beside(),
+                "column state stands beside the name but is not a status column",
+            ),
+            (
+                state(ColumnType::Text).text_from("stateText"),
+                "column state takes its word from the row but is not a status column",
+            ),
+        ] {
+            let def: UiDef = List::new("t").column(column).into();
+            let refused = def.compile(&def.column_keys()).unwrap_err().to_string();
+            assert!(refused.contains(mistake), "{refused}");
         }
     }
 
@@ -2183,6 +2323,7 @@ mod tests {
                         destructive: true,
                         items: Some("name".into()),
                         input: Some(ConfirmInput::Count),
+                        ..ConfirmDetails::default()
                     }),
             )
             .action(
@@ -2214,26 +2355,22 @@ mod tests {
     }
 
     #[test]
-    fn a_view_spec_starts_from_a_level_and_collects_the_permission_menu_and_features() {
+    fn a_view_spec_starts_from_a_level_and_collects_the_permission_and_menu() {
         let spec = ViewSpec::new(Level::Reseller)
             .permission("hosting.file.manage")
-            .menu(MenuNode::new("hosting/files", "hosting.file-manager").icon("folder"))
-            .needs(["hosting.web"]);
+            .menu(MenuNode::new("hosting/files", "hosting.file-manager").icon("folder"));
         assert_eq!(
             spec,
             ViewSpec {
                 access: Access {
                     level: Level::Reseller,
                     permission: Some("hosting.file.manage".into()),
-                    feature: None,
                 },
                 menu: Some(MenuNode::new("hosting/files", "hosting.file-manager").icon("folder")),
-                needs: vec!["hosting.web".into()],
             }
         );
         let bare = ViewSpec::new(Level::User);
         assert!(bare.access.permission.is_none());
         assert!(bare.menu.is_none());
-        assert!(bare.needs.is_empty());
     }
 }

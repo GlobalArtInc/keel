@@ -68,8 +68,6 @@ pub(crate) enum UpdateError {
         version: Version,
         described: Version,
     },
-    #[error("{version} is the version bin/current points at")]
-    AlreadyCurrent { version: Version },
     #[error(
         "{version} is below the current {current} and is not the version bin/previous points at ({previous}); a request moves down only to the previous version"
     )]
@@ -142,7 +140,7 @@ pub(crate) enum UpdateError {
     Join(#[source] tokio::task::JoinError),
 }
 
-fn io_error(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> UpdateError {
+pub(super) fn io_error(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> UpdateError {
     let path = path.to_owned();
     move |source| UpdateError::Io {
         action,
@@ -171,9 +169,7 @@ impl Runner {
     pub(crate) async fn install(&self, request: &Request) -> Result<Installed, UpdateError> {
         let current = self.read_link(&self.current_link())?;
         if current.version == request.version {
-            return Err(UpdateError::AlreadyCurrent {
-                version: request.version.clone(),
-            });
+            return self.finish(current.version, request);
         }
         println!(
             "update: {} from {} requested by {}; current {}",
@@ -238,12 +234,28 @@ impl Runner {
         println!("update: installed {}", dest.display());
         self.switch(&current, &request.version)?;
         let units = self.refresh_units(&request.version)?;
-        self.restart(false).await?;
         Ok(Installed {
             version: request.version.clone(),
             channel: request.channel,
             requested_by: request.requested_by.clone(),
             previous: current.version,
+            units,
+        })
+    }
+
+    fn finish(&self, current: Version, request: &Request) -> Result<Installed, UpdateError> {
+        self.installed_manifest(&current)?;
+        println!(
+            "update: bin/current already points at {current}, requested by {}; finishing the installation",
+            request.requested_by
+        );
+        let previous = self.recorded_previous()?;
+        let units = self.refresh_units(&current)?;
+        Ok(Installed {
+            previous: previous.unwrap_or_else(|| current.clone()),
+            version: current,
+            channel: request.channel,
+            requested_by: request.requested_by.clone(),
             units,
         })
     }
@@ -296,13 +308,16 @@ impl Runner {
         })
     }
 
+    fn recorded_previous(&self) -> Result<Option<Version>, UpdateError> {
+        let link = self.previous_link();
+        if !link.is_symlink() {
+            return Ok(None);
+        }
+        Ok(Some(self.read_link(&link)?.version))
+    }
+
     fn admits_descent(&self, current: &Link, target: &Manifest) -> Result<(), UpdateError> {
-        let previous_link = self.previous_link();
-        let previous = if previous_link.is_symlink() {
-            Some(self.read_link(&previous_link)?.version)
-        } else {
-            None
-        };
+        let previous = self.recorded_previous()?;
         if previous.as_ref() != Some(&target.version) {
             return Err(UpdateError::NotPrevious {
                 version: target.version.clone(),
@@ -425,7 +440,7 @@ impl Runner {
         Ok(names)
     }
 
-    async fn restart(&self, stop_kernel: bool) -> Result<(), UpdateError> {
+    pub(crate) async fn restart(&self, stop_kernel: bool) -> Result<(), UpdateError> {
         self.systemctl(&["daemon-reload"]).await?;
         self.systemctl(&["restart", PRIVILEGED_UNIT]).await?;
         if stop_kernel {
@@ -477,7 +492,7 @@ fn replace_link(link: &Path, target: &Path) -> Result<(), UpdateError> {
     fs::rename(&staged, link).map_err(io_error("replace the link", link))
 }
 
-fn write_replacing(dest: &Path, content: &[u8], mode: u32) -> Result<(), UpdateError> {
+pub(super) fn write_replacing(dest: &Path, content: &[u8], mode: u32) -> Result<(), UpdateError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(io_error("create", parent))?;
     let name = dest

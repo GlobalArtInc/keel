@@ -1,0 +1,245 @@
+{
+  "keel": 1,
+  "name": "auth.method.list",
+  "module": "auth",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_MethodRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/MethodRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "MethodRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          },
+          "factor": {
+            "type": "string"
+          },
+          "linked": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "lastSignIn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "builtin": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "icon",
+          "name",
+          "state",
+          "who",
+          "factor",
+          "linked",
+          "builtin"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "auth.method.list.title",
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "auth.method.update",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "truthy": "builtin"
+            }
+          }
+        ],
+        "icon_from": "icon"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "broken": "danger",
+          "off": "neutral",
+          "on": "success"
+        }
+      },
+      {
+        "key": "who",
+        "type": "text"
+      },
+      {
+        "key": "factor",
+        "type": "text"
+      },
+      {
+        "key": "linked",
+        "type": "number"
+      },
+      {
+        "key": "lastSignIn",
+        "type": "datetime",
+        "empty_text": "auth.method.never"
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "auth.method.create",
+        "icon": "plus"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "auth.method.update",
+        "default": true,
+        "hidden_if": {
+          "truthy": "builtin"
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "auth.method.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "count"
+        },
+        "hidden_if": {
+          "truthy": "builtin"
+        }
+      },
+      {
+        "id": "enable",
+        "role": "button",
+        "function": "auth.method.enable",
+        "icon": "power",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "state",
+            "off"
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "disable",
+        "role": "button",
+        "function": "auth.method.disable",
+        "icon": "power-off",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "state",
+                "off"
+              ]
+            },
+            {
+              "eq": [
+                "id",
+                "password"
+              ]
+            }
+          ]
+        },
+        "row_only": true
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "enable",
+      "disable",
+      "delete"
+    ],
+    "invalidate_on": [
+      "auth.method.*"
+    ]
+  }
+}

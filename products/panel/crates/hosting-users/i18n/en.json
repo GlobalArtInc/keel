@@ -51,6 +51,14 @@
       "apply": {
         "title": "Change files"
       },
+      "component": {
+        "homes": "{count} home directories",
+        "homes_kept": "{count} home directories stay as they are",
+        "homes_kept_one": "1 home directory stays as it is",
+        "homes_one": "1 home directory",
+        "homes_zero": "no home directories",
+        "title": "Files"
+      },
       "content": "File",
       "error": {
         "detached": "The panel is still starting and cannot reach the home directories yet",
@@ -160,6 +168,7 @@
         "reserved": "The name {name} is reserved by the system or by Keel",
         "shared": "The transaction that settles a new user is still held in {holders} places",
         "text": "The text {key} is missing from the dictionaries",
+        "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
         "unchecked": "{name} changed while it was being retried; try again"
       },
       "ftpAccounts": "FTP accounts",
@@ -171,9 +180,10 @@
         "inUse": "In use: {count}",
         "limits": "∞ removes the limit",
         "login": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to 32",
-        "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+        "loginBare": "Signs in to the panel and names the system user; lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
         "loginFixed": "The login cannot be changed",
-        "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}, sites go to {home}/<domain>",
+        "loginSites": ", sites go to {home}/<domain>",
+        "loginStrict": "Signs in to the panel; the system user is {user}, lowercase letters, digits, _ and -, up to {max}. Home: {home}{sites}",
         "mailLink": "Sends a link to set the password to the email above",
         "mailLinkValid": "Sends a link valid for {minutes} minutes to the email above",
         "minLength": "At least {count} characters",

@@ -1,5 +1,6 @@
 pub mod api;
 mod choices;
+mod component;
 mod config;
 mod database;
 mod databases;
@@ -138,6 +139,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(component::definition())
         .contribute(limit::database_usage())
         .contribute(limit::login_usage())
         .contribute(figure::databases())

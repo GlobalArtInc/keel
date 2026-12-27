@@ -1,0 +1,58 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.provider.start
+  level: guest
+---
+{
+  "keel": 1,
+  "name": "auth.provider.start",
+  "module": "auth",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "guest"
+  },
+  "params": {
+    "title": "ProviderStart",
+    "type": "object",
+    "properties": {
+      "method": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 26
+      }
+    },
+    "required": [
+      "method"
+    ]
+  },
+  "result": {
+    "title": "ProviderStarted",
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "binder": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "url",
+      "state",
+      "binder",
+      "expiresAt"
+    ]
+  }
+}

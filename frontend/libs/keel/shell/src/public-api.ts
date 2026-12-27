@@ -4,6 +4,9 @@ export { KEEL_PRODUCTS, KeelProducts, provideKeelProducts } from './products';
 export type { KeelProduct } from './products';
 export { FUNC_PARAM, keelRoutes, provideKeelRouter, screenRoutes } from './routes';
 export {
+  CALLBACK_METHOD,
+  CALLBACK_PATH,
+  CALLBACK_ROOT,
   GUEST_LANG,
   HOME_URL,
   KeelStartup,
@@ -16,6 +19,7 @@ export {
   authRoute,
   firstSegment,
   hasDashboard,
+  keelArrival,
   keelGuard,
   keelHome,
   keelLogout,
@@ -43,6 +47,33 @@ export {
   LOGIN_VERIFY_KEY,
 } from './login/login.component';
 export type { LoginNotice, LoginStep } from './login/login.component';
+export {
+  KeelSignInWaysComponent,
+  LEAVE_PATIENCE_MS,
+  LOGIN_CONTINUE_KEY,
+  LOGIN_OR_KEY,
+  LOGIN_PASSKEY_KEY,
+  offerOf,
+} from './login/ways.component';
+export type { SignInFailure, SignInOffer, SignInWay } from './login/ways.component';
+export { KEEL_PAGE_ADDRESS, trustedAddress } from './login/address';
+export type { PageAddress } from './login/address';
+export { ATTEMPT_LIFETIME_MS, ATTEMPT_PREFIX, KeelSignInAttempts } from './login/attempts';
+export type { AttemptPurpose, SignInAttempt, TakenAttempt } from './login/attempts';
+export { KeelSignInState } from './login/sign-in-state';
+export type { LinkedIdentity, ProviderArrival } from './login/sign-in-state';
+export {
+  AUTH_BUSY_KEY,
+  BUSY_DELAY_MS,
+  BUSY_REPEATS,
+  CALLBACK_BACK_KEY,
+  CALLBACK_CANCELLED_KEY,
+  CALLBACK_LOST_KEY,
+  CALLBACK_PENDING_KEY,
+  CALLBACK_TITLE_KEY,
+  KeelCallbackComponent,
+} from './login/callback.component';
+export type { CallbackExit, CallbackOrigin, CallbackState } from './login/callback.component';
 export {
   KeelSetupComponent,
   SETUP_DONE_KEY,
@@ -199,7 +230,6 @@ export type {
 } from './notifications/notification-centre.component';
 export {
   ABOUT_API_KEY,
-  ABOUT_EDITION_KEY,
   ABOUT_NO_PRODUCTS_KEY,
   ABOUT_PRODUCTS_KEY,
   ABOUT_TITLE_KEY,
@@ -241,16 +271,17 @@ export {
   QUIET_ZONE,
   SECURITY_CONFIRM_KEY,
   SECURITY_DISABLE_KEY,
+  SECURITY_ENROLLED_EXCEPT_KEY,
   SECURITY_ENROLLED_KEY,
   SECURITY_ENROLL_KEY,
   SECURITY_NOT_ENROLLED_KEY,
-  SECURITY_PASSWORD_HINT_KEY,
   SECURITY_PASSWORD_KEY,
   SECURITY_RECOVERY_HINT_KEY,
   SECURITY_RECOVERY_KEY,
   SECURITY_SECRET_HINT_KEY,
   SECURITY_SECRET_KEY,
   SECURITY_TITLE_KEY,
+  SECURITY_TOTP_APP_KEY,
   SECURITY_TOTP_KEY,
   TOTP_CONFIRM,
   TOTP_DISABLE,
@@ -277,10 +308,39 @@ export {
   ownAddressDescriptor,
 } from './security/address.component';
 export type { AddressState, AddressView } from './security/address.component';
-export { KeelSecurityComponent, MODAL_WIDTH } from './security/security.component';
-export type { PasswordState } from './security/security.component';
+export {
+  KeelSecurityComponent,
+  MODAL_WIDTH,
+  PASSWORD_MODAL_WIDTH,
+} from './security/security.component';
+export { KeelSecurityRowComponent } from './security/row.component';
+export { KeelPasswordChangeComponent } from './security/password.component';
+export type { PasswordState } from './security/password.component';
+export { KeelOwnerConfirmComponent } from './security/confirm.component';
+export type {
+  ConfirmAnswer,
+  ConfirmForm,
+  ConfirmOutcome,
+  ConfirmRequest,
+  ConfirmRun,
+  ConfirmStep,
+} from './security/confirm.component';
+export { deviceName } from './security/ways';
+export type { OverviewState } from './security/ways';
 export { KeelTotpEnrollComponent } from './security/enroll.component';
 export type { EnrollStage } from './security/enroll.component';
 export { KeelTotpDisableComponent } from './security/disable.component';
 
-export const KEEL_SHELL_VERSION = '0.7.0-rc.10';
+export {
+  METHOD_CHECK,
+  METHOD_CREATE,
+  METHOD_GET,
+  METHOD_KINDS,
+  METHOD_NEW,
+  METHOD_UPDATE,
+} from './method/method';
+export { KeelMethodCardsComponent } from './method/method-cards.component';
+export { KeelMethodFormComponent } from './method/method-form.component';
+export type { MethodState } from './method/method-form.component';
+
+export const KEEL_SHELL_VERSION = '0.8.0-rc.1';

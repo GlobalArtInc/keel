@@ -202,12 +202,12 @@ function activeFuncs(fixture: ComponentFixture<unknown>): string[] {
 const MAIN_DNS: ShownGroup = { id: 'main', label: 'KeelDNS', items: ['Zones /f/dns.zone.list'] };
 const MAIN_UNDER_PLATFORM: ShownGroup = {
   id: 'main',
-  label: 'Keel',
+  label: 'KeelPanel',
   items: ['Zones /f/dns.zone.list'],
 };
 const MAIN_BOTH: ShownGroup = {
   id: 'main',
-  label: 'Keel',
+  label: 'KeelPanel',
   items: ['Zones /f/dns.zone.list', 'Sites /f/hosting.site.list'],
 };
 const MONITOR: ShownGroup = {
@@ -221,7 +221,7 @@ const SYSTEM: ShownGroup = { id: 'system', label: 'System', items: [USERS, SETTI
 const INSTALL: ShownGroup = {
   id: 'system',
   label: 'System',
-  items: ['Access /f/keel.principal.list', 'Installation /f/keel.product.list'],
+  items: ['Access /f/keel.principal.list', 'Installation /f/keel.component.list'],
 };
 
 function entry(path: string, func: string, order?: number): BootMenuItem {
@@ -273,12 +273,23 @@ describe('the sidebar rule', () => {
   it('one product shows its items as the main block, then one block of access and system, under the product brand', async () => {
     const fixture = await render(oneProduct());
     expect(groupsOf(fixture)).toEqual([MAIN_DNS, SYSTEM]);
+    expect(brandShown(fixture)).toEqual({ alt: null, text: 'KeelDNS' });
+    const glyph = fixture.nativeElement.querySelector('phx-brand-logo .mark .glyph') as HTMLElement;
+    expect(glyph.style.getPropertyValue('--keel-brand-mark')).toBe('url("/brand/dns/mark.svg")');
+    expect(levelShown(fixture)).toBe('Partner');
+  });
+
+  it('a brand without a mark shows its logo picture and the initial in the collapsed menu', async () => {
+    const boot = oneProduct();
+    delete boot.brand.mark;
+    const fixture = await render(boot);
     expect(brandShown(fixture)).toEqual({ alt: 'KeelDNS', text: null });
     expect(fixture.nativeElement.querySelector('phx-brand-logo img')?.getAttribute('src')).toBe(
       '/brand/dns/logo.svg',
     );
-    expect(fixture.nativeElement.querySelector('phx-brand-logo .mark')?.textContent).toBe('K');
-    expect(levelShown(fixture)).toBe('Partner');
+    expect(fixture.nativeElement.querySelector('phx-brand-logo .mark')?.textContent?.trim()).toBe(
+      'K',
+    );
   });
 
   it('no caption is printed, every block keeps its accessible name and is divided from the one before and the sidebar is packed', async () => {
@@ -287,7 +298,7 @@ describe('the sidebar rule', () => {
     expect(element.querySelectorAll('phx-sidebar .eyebrow')).toHaveLength(0);
     const groups = [...element.querySelectorAll<HTMLElement>('phx-sidebar-group.group')];
     expect(groups.map((group) => group.classList.contains('divided'))).toEqual([true, true]);
-    expect(groupsOf(fixture).map((group) => group.label)).toEqual(['Keel', 'System']);
+    expect(groupsOf(fixture).map((group) => group.label)).toEqual(['KeelPanel', 'System']);
     const sidebar = fixture.debugElement.query(By.directive(PhxSidebarComponent))
       .componentInstance as PhxSidebarComponent;
     expect(sidebar.density()).toBe('compact');
@@ -298,7 +309,7 @@ describe('the sidebar rule', () => {
     boot.menu.reverse();
     const fixture = await render(boot);
     expect(groupsOf(fixture)).toEqual([MAIN_BOTH, SYSTEM]);
-    expect(brandShown(fixture)).toEqual({ alt: null, text: 'Keel' });
+    expect(brandShown(fixture)).toEqual({ alt: null, text: 'KeelPanel' });
     expect(fixture.nativeElement.querySelector('phx-brand-logo img')).toBeNull();
     expect(fixture.nativeElement.querySelector('phx-sidebar-group.section')).toBeNull();
     expect(levelShown(fixture)).toBe('Reseller');
@@ -354,7 +365,7 @@ describe('the sidebar rule', () => {
   it('a product with no visible item adds nothing to the main block', async () => {
     const fixture = await render(withoutVisibleItem());
     expect(groupsOf(fixture)).toEqual([MAIN_UNDER_PLATFORM, SYSTEM]);
-    expect(brandShown(fixture)).toEqual({ alt: null, text: 'Keel' });
+    expect(brandShown(fixture)).toEqual({ alt: null, text: 'KeelPanel' });
   });
 
   it('a platform group of an unknown id follows the system block instead of vanishing', () => {
@@ -369,7 +380,7 @@ describe('the sidebar rule', () => {
     const items = sidebarOf(boot, (key) => key).find((group) => group.id === 'system')?.items;
     expect(items?.map((item) => item.func)).toEqual([
       'keel.principal.list',
-      'keel.product.list',
+      'keel.component.list',
       'extra.one',
     ]);
   });
@@ -400,7 +411,7 @@ describe('the sidebar rule', () => {
       ['system', 'menu.system', 2],
     ]);
     expect(shape(withSecondGroup())).toEqual([
-      ['main', 'keel.brand', 3],
+      ['main', 'product.panel.brand', 3],
       ['system', 'menu.system', 2],
     ]);
     const empty = twoProducts();
@@ -409,12 +420,15 @@ describe('the sidebar rule', () => {
     expect(brandOf({ name: 'keel.brand', hue: 264, chroma: 0.18 }, () => 'keel')).toEqual({
       name: 'keel',
       logo: null,
-      mark: 'K',
+      mark: null,
+      initial: 'K',
     });
-    expect(brandOf({ name: 'x', logo: '/brand/logo.svg', hue: 1, chroma: 0.1 }, () => '')).toEqual({
+    const marked = { name: 'x', logo: '/brand/logo.svg', mark: '/brand/mark.svg' };
+    expect(brandOf({ ...marked, hue: 1, chroma: 0.1 }, () => '')).toEqual({
       name: '',
       logo: '/brand/logo.svg',
-      mark: '',
+      mark: '/brand/mark.svg',
+      initial: '',
     });
   });
 });
