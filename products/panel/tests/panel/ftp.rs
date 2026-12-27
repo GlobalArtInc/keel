@@ -8,7 +8,8 @@ use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{
-    PATIENCE, Site, chosen, composed_ftp, create, data, eventually, panel, rows, state_becomes,
+    PATIENCE, Site, chosen, chosen_by, composed_ftp, create, data, eventually, panel, rows,
+    state_becomes, without_sites,
 };
 
 const CREATE: &str = "hosting.ftp.create";
@@ -527,6 +528,10 @@ async fn a_site_asked_for_by_value_is_offered_whatever_its_name() {
         assert_eq!(own, [second.as_str()], "{function}");
         let foreign = chosen(&harness, Who::A2, function, &[&second]).await;
         assert!(foreign.is_empty(), "{function}: {foreign:?}");
+        for caller in without_sites(&harness, Who::A1, function) {
+            let unread = chosen_by(&harness, &caller, function, &[&second]).await;
+            assert!(unread.is_empty(), "{function}: {unread:?}");
+        }
     }
     harness.finish().await;
 }

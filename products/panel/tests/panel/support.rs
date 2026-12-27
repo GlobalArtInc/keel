@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+use keel::types::Scope;
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Builder, Harness, Reply, SoftwareHost, Who, tokio};
@@ -489,8 +490,27 @@ pub(crate) async fn chosen(
     function: &str,
     values: &[&str],
 ) -> Vec<String> {
+    chosen_by(harness, harness.principal(who), function, values).await
+}
+
+pub(crate) fn without_sites(harness: &Harness, who: Who, function: &str) -> [Principal; 2] {
+    let mut unpermitted = harness.principal(who).clone();
+    unpermitted
+        .grants
+        .insert("hosting.site.read".to_owned(), false);
+    let mut token = harness.principal(who).clone();
+    token.scope = Scope::Functions(vec![function.to_owned()]);
+    [unpermitted, token]
+}
+
+pub(crate) async fn chosen_by(
+    harness: &Harness,
+    caller: &Principal,
+    function: &str,
+    values: &[&str],
+) -> Vec<String> {
     let query = json!({ "values": values, "search": "no-such-name", "cursor": "zzzz", "limit": 1 });
-    let reply = harness.call(who, function, query).await;
+    let reply = harness.call_as_principal(caller, function, query).await;
     let mut found: Vec<String> = data(&reply)["data"]
         .as_array()
         .expect("choices")
