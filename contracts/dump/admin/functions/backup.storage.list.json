@@ -94,9 +94,17 @@
           },
           "used": {
             "type": [
-              "string",
+              "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "copies": {
             "type": [
@@ -293,7 +301,11 @@
       },
       {
         "key": "used",
-        "type": "text"
+        "type": "bytes"
+      },
+      {
+        "key": "limit",
+        "type": "bytes"
       },
       {
         "key": "copies",
