@@ -299,12 +299,17 @@ everything inside them (`/etc/x` too); and any folder that has a forbidden one i
   former ones before the container stops, and the list of the owner is replaced only when the new
   container has passed its check. After a refusal or a failure the former files are all there and
   still belong to the container.
+- The files a `recreate` brings are written beside the former ones too. When the new container has
+  passed its check they join the list of the owner, each in the place of the one with its name. A
+  file the description does not mount is not kept.
 - While a container is being changed, `file.put` and `file.remove` of its files are refused with
   `containers.failed.in_progress`: the end of the change would replace what they have written.
-- The contents of a `change` that is refused or has failed are dropped as soon as the former
-  container is back. What a cut has left behind goes before the next `change` of the same container
-  or when the service starts for the first time after a boot of the server. The container before the
-  last change keeps its files for as long as it can be brought back.
+- The contents of a `change` or a `recreate` that is refused or has failed are dropped as soon as
+  the former container is back, and those of one that was cut before its first step as soon as the
+  service closes it. What a cut has left before the change was recorded goes before the next one
+  that brings files to the same container, or when the service starts for the first time after a
+  boot of the server. The container before the last change keeps its files for as long as it can be
+  brought back.
 - `secret: true` means that no read of the agent gives the content out and that the journal records
   only the size. The file lies on the disk readable by root; there is no encryption here.
 
@@ -331,7 +336,9 @@ adopted, and never from its description and the policy of today: the engine publ
 it was told to at the creation. After a change of `site_address` the ports of the containers made
 before stay closed at the old address to everyone but the panel, whether they run or not. Such a
 container is not started again (`containers.failed.address_changed`); recreating it moves it to the
-new address.
+new address. While it runs, a `recreate` or a `change` is refused with the same answer before
+anything stops, because the container could not come back if the new one failed: it is stopped first
+and recreated then. An `update.start` goes on.
 
 - **The addresses of the panel are taken only from `agent.yaml` of this server.** Root writes them
   when the server is connected. An empty list refuses publication from this server. The frame of an
@@ -352,14 +359,16 @@ new address.
   starts, and the former one if it has to return. When either would find its port taken, nothing is
   stopped. The step that stops the container asks once more, because the service may have come back
   long after the request. The ports of a foreign container are the ones the engine names, on every
-  address too. A container in the network of the server has none there, so its listeners count as
-  taken while it runs.
+  address too. A container in the network of the server is a violator, and its `adopt` is refused
+  before the ports are looked at (`containers.denied.violator`).
 - The rules of a new port are laid before the new container is created and those of the former one
   stay beside them, so at no moment is a port open wider than its container asks.
-- Podman takes the ports of a container as soon as it is prepared, in the state `initialized`, before
-  it runs. A listener found then is the container itself and not a neighbour. A prepared container
-  is stopped without waiting: nothing runs in it yet. The previous container that a failed
-  `update.revert` left prepared is stopped too, so that the current one finds its ports free.
+- Podman takes the ports of a container as soon as it is prepared, in the state `initialized`,
+  before it runs. A listener found then is the container itself and not a neighbour. A prepared
+  container is stopped without waiting: nothing runs in it yet. The previous container that a
+  failed `update.revert` left prepared is stopped too, so that the current one finds its ports
+  free. If it keeps them all the same, the way back goes on without it and the operation ends with
+  an error; it is not removed.
 - The agent never touches foreign ports or foreign tables: SSH or port 1501 cannot be closed through
   Keel.
 
@@ -472,6 +481,9 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   stop delays neither the rules nor the containers that failed.
 - A restart of an own container whose agent was killed is closed as interrupted on the next pass, as
   soon as nobody holds `leads/<op>`. The container then comes up by the rules of a reboot.
+- A change whose agent was killed after it was recorded and before its first step is closed the
+  same way. Nothing was stopped yet, so the container goes on and is free for the next operation.
+  When the first step cannot be written and the agent lives, the record is taken back at once.
 - A way back is refused before the current container stops when the previous one could not start: a
   network, a file or a folder of it is gone, or its ports were published on another address. An
   update is not held up by an old address, it is what brings the new one.

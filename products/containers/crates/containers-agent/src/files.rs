@@ -153,10 +153,11 @@ impl<'a> Files<'a> {
         guard: &Guard<'_>,
         owner: &Owner,
         new: &[(&FileName, Content, bool)],
+        staying: usize,
     ) -> Result<Vec<HeldFile>, Error> {
         guard.holds(self.store)?;
         self.owner_is_known(owner)?;
-        if new.len() > FILES_PER_OWNER {
+        if staying + new.len() > FILES_PER_OWNER {
             return Err(Error::TooManyFiles {
                 owner: owner.clone(),
                 most: FILES_PER_OWNER,
@@ -192,6 +193,25 @@ impl<'a> Files<'a> {
         let shelf = self.store.dir(FILES)?.ensure_private(&owner.directory())?;
         stored::save(&shelf, INDEX, &files)?;
         self.drop_unused(owner, &shelf)
+    }
+
+    pub(crate) fn name_also(
+        &self,
+        guard: &Guard<'_>,
+        owner: &Owner,
+        files: &[HeldFile],
+    ) -> Result<(), Error> {
+        if files.iter().all(|file| file.owner != *owner) {
+            return self.tidy(guard, owner);
+        }
+        let mut index = self.list(owner)?;
+        for file in files.iter().filter(|file| file.owner == *owner) {
+            match index.iter().position(|known| known.name == file.name) {
+                Some(place) => index[place] = file.clone(),
+                None => index.push(file.clone()),
+            }
+        }
+        self.name_only(guard, owner, &index)
     }
 
     pub fn remove(&self, guard: &Guard<'_>, owner: &Owner, name: &FileName) -> Result<bool, Error> {

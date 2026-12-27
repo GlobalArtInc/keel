@@ -9,7 +9,7 @@ use keel_containers_rules::names::{ContainerId, OperationId};
 use keel_containers_rules::ports::{Protocol, Taken};
 use serde_json::{Value, json};
 
-use super::fake::{Cut, DIGESTS, image_id, mounted, set_running};
+use super::fake::{Cut, DIGESTS, bare_name, image_id, mounted, set_running};
 use super::{
     Room, STACKS, alone, asked, create, id, key, listens, op, own, plain, shop, shop_on_podman,
     spec,
@@ -71,6 +71,18 @@ pub(super) fn cut(room: &Room, after: usize, performed: bool) {
         performed,
         has_come: false,
     });
+}
+
+pub(super) fn cut_at_the_stop(room: &Room) {
+    let fake = room.fake.clone();
+    let die = move || {
+        fake.world().cut = Some(Cut {
+            after: 0,
+            performed: false,
+            has_come: false,
+        });
+    };
+    room.fake.world().on_call = Some(("/stop", Box::new(die)));
 }
 
 pub(super) fn cut_has_come(room: &Room) -> bool {
@@ -463,15 +475,7 @@ fn two_containers_have_the_same_number_on_different_addresses() {
 fn a_port_taken_before_the_service_comes_back_leaves_the_old_container_running() {
     let room = shop();
     let old = own(&room);
-    let fake = room.fake.clone();
-    let die = move || {
-        fake.world().cut = Some(Cut {
-            after: 0,
-            performed: false,
-            has_come: false,
-        });
-    };
-    room.fake.world().on_call = Some(("/stop", Box::new(die)));
+    cut_at_the_stop(&room);
     update(&room.server(), 2, &old).unwrap_err();
     assert!(cut_has_come(&room));
     let listening = ["127.0.0.1", "::"].map(|address| listens(address, 18080));
@@ -486,6 +490,24 @@ fn a_port_taken_before_the_service_comes_back_leaves_the_old_container_running()
     assert_eq!(only_running(&room), OLD);
 }
 
+fn leave_prepared_at_the_start(room: &Room, id: &ContainerId) {
+    let (fake, busy, held) = (room.fake.clone(), room.ports.busy.clone(), id.clone());
+    let prepare = move || {
+        let mut world = fake.world();
+        let inspect = world.containers.get_mut(held.as_str()).unwrap();
+        inspect["State"]["Status"] = json!("initialized");
+        busy.lock().unwrap().push(listens("127.0.0.1", 18080));
+        if !world.keeps_prepared {
+            let let_go = move || busy.lock().unwrap().clear();
+            world.on_call = Some(("/stop", Box::new(let_go)));
+        }
+    };
+    let mut world = room.fake.world();
+    let name = bare_name(&world.containers[id.as_str()]).to_owned();
+    world.refusing = Some(("start", name));
+    world.on_call = Some(("/start", Box::new(prepare)));
+}
+
 #[test]
 fn a_previous_container_podman_only_prepared_lets_its_ports_go() {
     let room = shop_on_podman();
@@ -496,24 +518,9 @@ fn a_previous_container_podman_only_prepared_lets_its_ports_go() {
         let request: UpdateRevert = asked(json!({ "op": op(number), "id": new }));
         finish(&server, &op(number), server.update_revert(&request))
     };
-    let prepared = json!("initialized");
-    let (fake, busy, id) = (room.fake.clone(), room.ports.busy.clone(), old.clone());
-    let state = prepared.clone();
-    let prepare = move || {
-        let mut world = fake.world();
-        world.containers.get_mut(id.as_str()).unwrap()["State"]["Status"] = state;
-        busy.lock().unwrap().push(listens("127.0.0.1", 18080));
-        world.on_call = Some(("/stop", Box::new(move || busy.lock().unwrap().clear())));
-    };
-    {
-        let mut world = room.fake.world();
-        world.refusing = Some(("start", OLD.to_owned()));
-        world.on_call = Some(("/start", Box::new(prepare)));
-    }
-    assert_eq!(
-        failed(revert(3).unwrap()),
-        "containers.failed.engine_refused"
-    );
+    leave_prepared_at_the_start(&room, &old);
+    let refused = failed(revert(3).unwrap());
+    assert_eq!(refused, "containers.failed.engine_refused");
     assert_eq!(only_running(&room), NEW);
 
     let stop = json!({ "op": op(4), "id": new });
@@ -521,15 +528,35 @@ fn a_previous_container_podman_only_prepared_lets_its_ports_go() {
     {
         let mut world = room.fake.world();
         world.refusing = None;
-        world.containers.get_mut(old.as_str()).unwrap()["State"]["Status"] = prepared;
+        let inspect = world.containers.get_mut(old.as_str()).unwrap();
+        inspect["State"]["Status"] = json!("initialized");
     }
-    room.ports
-        .busy
-        .lock()
-        .unwrap()
-        .push(listens("127.0.0.1", 18080));
+    *room.ports.busy.lock().unwrap() = vec![listens("127.0.0.1", 18080)];
     assert_eq!(new_id(revert(5).unwrap()), old);
     only_running(&room);
+}
+
+#[test]
+fn a_return_ends_with_an_error_when_the_previous_container_keeps_its_ports() {
+    for (port, ending, left) in [
+        (18081, "containers.failed.engine_refused", vec![NEW]),
+        (18080, "containers.failed.not_returned", vec![]),
+    ] {
+        let room = shop_on_podman();
+        let server = room.server();
+        let old = own(&room);
+        let mut spec = spec();
+        spec["ports"][0]["server_port"] = json!(port);
+        let request: Recreate = asked(json!({ "op": op(2), "id": old, "spec": spec }));
+        let new = new_id(finish(&server, &op(2), server.recreate(&request)).unwrap());
+        room.fake.world().keeps_prepared = true;
+        leave_prepared_at_the_start(&room, &old);
+        let request: UpdateRevert = asked(json!({ "op": op(3), "id": new }));
+        let begun = server.update_revert(&request);
+        let refused = failed(finish(&server, &op(3), begun).unwrap());
+        assert_eq!(refused, ending);
+        assert_eq!(room.fake.world().running(), left);
+    }
 }
 
 #[test]

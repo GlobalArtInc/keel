@@ -6,8 +6,10 @@ use keel_containers_agent::{Edit, FILE_LIMIT, Outcome, Refused, Server};
 use keel_containers_rules::names::ContainerId;
 use serde_json::{Value, json};
 
+use super::fake::DIGESTS;
+use super::keeper::{Time, begin, boot};
 use super::steps::{
-    NEW, OLD, cut, cut_has_come, failed, finish, hold_beside, new_id, only_running,
+    NEW, OLD, cut, cut_at_the_stop, cut_has_come, failed, finish, hold_beside, new_id, only_running,
 };
 use super::{Room, SECRET, asked, key, listens, op, shop, shop_on_podman, spec};
 
@@ -20,15 +22,19 @@ struct Shape {
     files: Vec<String>,
 }
 
-fn standing(server: &Server) -> ContainerId {
+fn with_files() -> Value {
     let mut spec = spec();
     spec["files"] = json!([{ "name": "app.conf", "target": "/etc/app.conf" }]);
     spec["secrets"] = json!([{ "name": "key.pem", "target": "/etc/key.pem" }]);
+    spec
+}
+
+fn standing(server: &Server) -> ContainerId {
     let files = json!([
         { "name": "app.conf", "content": "first of them" },
         { "name": "key.pem", "content": KEY, "secret": true },
     ]);
-    let request = json!({ "op": op(1), "spec": spec, "files": files, "start": true });
+    let request = json!({ "op": op(1), "spec": with_files(), "files": files, "start": true });
     server.create(&asked(request)).unwrap().id.unwrap()
 }
 
@@ -74,6 +80,16 @@ fn change(
     what["id"] = json!(id);
     let request: Edit = asked(what);
     finish(server, &op(number), server.change(&request))
+}
+
+fn recreate(
+    server: &Server,
+    number: usize,
+    id: &ContainerId,
+    files: &Value,
+) -> Result<Outcome, Refused> {
+    let request = json!({ "op": op(number), "id": id, "spec": with_files(), "files": files });
+    finish(server, &op(number), server.recreate(&asked(request)))
 }
 
 #[test]
@@ -283,6 +299,96 @@ fn a_change_without_its_image_is_refused_before_anything_stops() {
     assert!(room.fake.calls().is_empty());
     assert_eq!(only_running(&room), OLD);
     assert!(!room.kept().contains("unwanted"));
+}
+
+#[test]
+fn a_recreate_gives_its_files_to_the_container_only_when_it_has_come_up() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let (none, before) = (json!([]), shape(&room, old.as_str()).files);
+    let new = json!([{ "name": "key.pem", "content": TOKEN, "secret": true }]);
+    room.fake.world().refusing = Some(("start", NEW.to_owned()));
+    let refused = failed(recreate(&server, 2, &old, &new).unwrap());
+    assert_eq!(refused, "containers.failed.engine_refused");
+    assert!(!room.kept().contains(TOKEN));
+    let mine = [listens("127.0.0.1", 18080)];
+    hold_beside(&room, &mine, &[listens("::", 18080)]);
+    assert_eq!(key(recreate(&server, 3, &old, &new)), "failed.refused");
+    assert!(!room.kept().contains(TOKEN));
+
+    hold_beside(&room, &mine, &[]);
+    let second = new_id(recreate(&server, 4, &old, &none).unwrap());
+    assert_eq!(shape(&room, second.as_str()).files, before);
+    let third = new_id(recreate(&server, 5, &second, &new).unwrap());
+    let fourth = new_id(recreate(&server, 6, &third, &none).unwrap());
+    let token = format!("/etc/key.pem {TOKEN}");
+    let after = shape(&room, fourth.as_str()).files;
+    assert_eq!(after, [before[0].as_str(), token.as_str()]);
+}
+
+#[test]
+fn a_running_container_that_could_not_return_to_its_address_is_not_stopped() {
+    let room = shop();
+    let at = |site: &str| -> Server {
+        room.server_with(json!({
+            "engine": "docker", "site_address": site, "panel_addresses": ["10.20.0.1"],
+        }))
+    };
+    let old = standing(&at("10.20.0.5"));
+    let server = at("10.20.0.6");
+    room.fake.calls();
+    let what = json!({ "files": [file("unwanted")] });
+    let refused = change(&server, 2, &old, what).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.address_changed");
+    assert_eq!(refused.params()["address"], "10.20.0.5");
+    let refused = key(recreate(&server, 3, &old, &json!([])));
+    assert_eq!(refused, "failed.address_changed");
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
+    assert!(!room.kept().contains("unwanted"));
+
+    let stop = json!({ "op": op(4), "id": old });
+    assert_eq!(key(server.stop(&asked(stop))), "yes");
+    new_id(recreate(&server, 5, &old, &json!([])).unwrap());
+    only_running(&room);
+}
+
+#[test]
+fn a_change_without_its_first_step_holds_the_container_no_longer_than_its_service() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    boot(&room, "one");
+    let time = Time::default();
+    drop(begin(&room, &time).unwrap());
+    let what = || json!({ "files": [file("second of them")] });
+    let record = |number| room.state().join(format!("ops/{}.json", op(number)));
+
+    cut_at_the_stop(&room);
+    change(&server, 2, &old, what()).unwrap_err();
+    assert!(cut_has_come(&room));
+    let mut begun: Value = serde_json::from_slice(&fs::read(record(2)).unwrap()).unwrap();
+    begun["content"]["step"] = Value::Null;
+    fs::write(record(2), begun.to_string()).unwrap();
+    assert_eq!(key(change(&server, 3, &old, what())), "failed.in_progress");
+    assert!(room.kept().contains("second of them"));
+    begin(&room, &time).unwrap().pass();
+    let ended = finish(&server, &op(2), server.advance(&op(2), SystemTime::now()));
+    assert_eq!(failed(ended.unwrap()), "containers.failed.interrupted");
+    assert_eq!(only_running(&room), OLD);
+    assert!(!room.kept().contains("second of them"));
+
+    let lost = record(4);
+    let image: &'static str = format!("{}/json", DIGESTS[0]).leak();
+    let lose = move || fs::remove_file(&lost).unwrap();
+    room.fake.world().on_call = Some((image, Box::new(lose)));
+    change(&server, 4, &old, what()).unwrap_err();
+    assert!(room.fake.world().on_call.is_none());
+    assert_eq!(only_running(&room), OLD);
+    assert!(!room.kept().contains("second of them"));
+    new_id(change(&server, 5, &old, what()).unwrap());
+    only_running(&room);
 }
 
 #[test]

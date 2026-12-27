@@ -88,7 +88,7 @@ impl Server {
             .collect()
     }
 
-    fn addresses_are_allowed(&self, published: &[Published]) -> Result<(), Refused> {
+    pub(crate) fn addresses_are_allowed(&self, published: &[Published]) -> Result<(), Refused> {
         let site = self.policy.site_address();
         let moved = |port: &&Published| port.panel_only && port.address != site;
         match published.iter().find(moved) {

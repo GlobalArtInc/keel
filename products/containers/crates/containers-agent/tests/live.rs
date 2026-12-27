@@ -208,6 +208,22 @@ fn the_ports_and_files_of_a_container_are_changed(live: &Live) {
     assert!(server.list().unwrap().containers.is_empty());
 }
 
+fn a_prepared_container_lets_its_port_go_when_it_is_stopped(live: &Live) {
+    let image = format!("{REPOSITORY}:3.20");
+    let place = ("127.0.0.1", 18083);
+    let publish = format!("{}:{}:80", place.0, place.1);
+    let id = live.cli(&["create", "--publish", &publish, &image, "sleep", "900"]);
+    live.cli(&["init", &id]);
+    let state = || live.cli(&["inspect", "--format", "{{.State.Status}}", &id]);
+    assert_eq!(state(), "initialized");
+    assert!(TcpListener::bind(place).is_err());
+    let stop = json!({ "op": op(23), "id": id, "grace": 0 });
+    live.server.stop(&asked(stop)).unwrap();
+    assert_eq!(state(), "exited");
+    drop(TcpListener::bind(place).unwrap());
+    live.cli(&["rm", &id]);
+}
+
 #[test]
 #[ignore = "needs a server with a live engine, see tests/live.sh"]
 fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
@@ -341,6 +357,7 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
     server.volume_remove(&asked(remove)).unwrap();
 
     if live.engine == "podman" {
+        a_prepared_container_lets_its_port_go_when_it_is_stopped(&live);
         let image = live.image_with_an_annotation();
         let mut wanted = spec("annotated", &live.digest("annotated"), "exec sleep 900");
         wanted["image"]["reference"] = json!(image);

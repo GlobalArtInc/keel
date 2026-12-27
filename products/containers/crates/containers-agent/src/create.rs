@@ -266,11 +266,22 @@ impl Server {
     ) -> Result<Vec<HeldFile>, Refused> {
         let files = self.store.files();
         let owner = Owner::Container(number);
+        let mut contents = Vec::new();
         for file in new {
             let content = Content::new(file.content.as_str())?;
-            files.put(&held.guard, &owner, &file.name, &content, file.secret)?;
+            contents.push((&file.name, content, file.secret));
         }
-        let mut known = files.list(&owner)?;
+        let mut known = Vec::new();
+        if record.current.bound.is_some() && !new.is_empty() {
+            let mut staying = files.list(&owner)?;
+            staying.retain(|held| new.iter().all(|file| file.name != held.name));
+            known = files.put_aside(&held.guard, &owner, &contents, staying.len())?;
+        } else {
+            for (name, content, secret) in &contents {
+                files.put(&held.guard, &owner, name, content, *secret)?;
+            }
+        }
+        known.extend(files.list(&owner)?);
         if let Some(stack) = &record.stack {
             known.extend(files.list(&Owner::Stack(stack.clone()))?);
         }

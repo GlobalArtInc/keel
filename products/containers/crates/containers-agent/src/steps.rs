@@ -295,11 +295,6 @@ impl Underway {
         }
     }
 
-    fn is_in_the_way(&self, look: &Look, new: &Watched) -> bool {
-        let stays = self.change == Change::Revert;
-        new.is_alive() || stays && is_prepared(look, &new.inspect.typed.state)
-    }
-
     fn bind(&mut self, made: Made) {
         match self.change {
             Change::Update | Change::Recreate | Change::Edit => self.pending.next = Some(made),
@@ -312,6 +307,10 @@ impl Underway {
 
 pub(crate) fn goes_on(operation: &Operation) -> bool {
     Change::of(operation).is_some() && operation.step.is_some()
+}
+
+pub(crate) fn has_no_step(operation: &Operation) -> bool {
+    Change::of(operation).is_some() && operation.step.is_none()
 }
 
 fn broken() -> Refused {
@@ -347,8 +346,13 @@ impl Server {
             if !request.files.is_empty() {
                 self.may_change(look, &Owner::Container(number), Wanted::FilePut)?;
             }
-            let files = self.put_files(held, number, record, spec, &request.files)?;
-            self.replace(held, &old, spec, &files, op, Change::Recreate)
+            let replaced = self
+                .put_files(held, number, record, spec, &request.files)
+                .and_then(|files| self.replace(held, &old, spec, &files, op, Change::Recreate));
+            if replaced.is_err() {
+                self.drop_leftovers(&held.guard, number);
+            }
+            replaced
         })
     }
 
@@ -495,7 +499,7 @@ impl Server {
         }
         let made = &entry.container.current;
         if made.bound.is_some() || pending.former.is_some() {
-            return self.forget_change(held, entry);
+            return self.forget_change(&held.guard, entry);
         }
         if let Some(id) = self.id_of(&held.look, made.engine_name.as_str())? {
             clear(&held.look, &id)?;
@@ -563,23 +567,44 @@ impl Server {
             let pending = entry.container.pending.as_ref();
             pending.is_some_and(|pending| pending.operation == *op)
         }) {
-            self.forget_change(&held, entry)?;
+            self.forget_change(&held.guard, entry)?;
         }
         let held = self.held(held.guard)?;
-        match prepare(&held).map_err(|refused| refused.hiding(secrets)) {
-            Ok(number) => {
-                let (step, now) = (Step::Stop.name()?, SystemTime::now());
-                operations.step(&held.guard, op, &step, Some(number), now)?;
-                Ok(())
-            }
-            Err(refused) => {
-                self.finish(&held.guard, op, Err(refused.clone()))?;
-                Err(refused)
-            }
+        let step = Step::Stop.name()?;
+        let begun = prepare(&held)
+            .map_err(|refused| refused.hiding(secrets))
+            .and_then(|number| {
+                let now = SystemTime::now();
+                let written = operations.step(&held.guard, op, &step, Some(number), now);
+                written.map_err(|error| {
+                    if let Err(left) = self.take_back(&held.guard, op, number) {
+                        tracing::error!(%op, %left, "a change that has not begun is not taken back yet");
+                    }
+                    Refused::from(error)
+                })
+            });
+        match begun {
+            Ok(()) => Ok(()),
+            Err(refused) => self.finish(&held.guard, op, Err(refused)).map(drop),
         }
     }
 
-    fn forget_change(&self, held: &Held<'_>, entry: &Numbered) -> Result<(), Refused> {
+    fn take_back(
+        &self,
+        guard: &Guard<'_>,
+        op: &OperationId,
+        number: Number,
+    ) -> Result<(), Refused> {
+        let operation = self.store.operations().get(op)?;
+        if operation.is_some_and(|operation| operation.step.is_some()) {
+            return Ok(());
+        }
+        let container = self.store.containers().get(number)?;
+        let container = container.ok_or(Error::UnknownContainer(number))?;
+        self.forget_change(guard, &Numbered { number, container })
+    }
+
+    fn forget_change(&self, guard: &Guard<'_>, entry: &Numbered) -> Result<(), Refused> {
         let containers = self.store.containers();
         let mut record = entry.container.clone();
         let is_adopted = record
@@ -587,9 +612,10 @@ impl Server {
             .take()
             .is_some_and(|pending| pending.former.is_some());
         if is_adopted {
-            containers.remove(&held.guard, entry.number)?;
+            containers.remove(guard, entry.number)?;
         } else {
-            containers.save(&held.guard, entry.number, &record)?;
+            containers.save(guard, entry.number, &record)?;
+            self.drop_leftovers(guard, entry.number);
         }
         Ok(())
     }
@@ -670,7 +696,7 @@ impl Server {
             Ok((&file.name, content, file.secret))
         });
         let new = new.collect::<Result<Vec<_>, Error>>()?;
-        Ok(self.store.files().put_aside(guard, owner, &new)?)
+        Ok(self.store.files().put_aside(guard, owner, &new, 0)?)
     }
 
     fn drop_leftovers(&self, guard: &Guard<'_>, number: Number) {
@@ -705,6 +731,9 @@ impl Server {
             &look.taint,
             &look.facts.bounds,
         )?;
+        if matches!(change, Change::Recreate | Change::Edit) && container.is_running() {
+            self.addresses_are_allowed(&made.published)?;
+        }
         self.ports_pass_on(look, container, None, &made.published, &ready.published())?;
         let mut record = entry.container.clone();
         record.pending = Some(Pending {
@@ -1019,7 +1048,7 @@ impl Server {
         let operations = self.store.operations();
         operations.finish(guard, &operation.id, outcome.clone(), now)?;
         if has_failed
-            && Change::of(operation) == Some(Change::Edit)
+            && matches!(Change::of(operation), Some(Change::Edit | Change::Recreate))
             && let Some(number) = operation.container
         {
             self.drop_leftovers(guard, number);
@@ -1218,10 +1247,11 @@ impl Server {
                 if let Some(bound) = oldest.and_then(|made| made.bound.as_ref()) {
                     discard(look, bound.id.as_str())?;
                 }
+                let (files, owner) = (self.store.files(), Owner::Container(number));
                 if underway.change == Change::Edit && new.files != old.files {
-                    let owner = Owner::Container(number);
-                    let files = self.store.files();
                     files.name_only(&held.guard, &owner, &new.files)?;
+                } else if underway.change == Change::Recreate {
+                    files.name_also(&held.guard, &owner, &new.files)?;
                 }
                 Some(old)
             }
@@ -1241,16 +1271,22 @@ impl Server {
     fn stop_new(&self, operation: &Operation, now: SystemTime) -> Result<Progress, Refused> {
         let underway = self.underway(operation)?;
         let look = self.look()?;
-        if let Some(container) = underway.successor_in(&look)?
-            && underway.is_in_the_way(&look, container)
-        {
+        if let Some(container) = underway.successor_in(&look)? {
             let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
-            if container.is_paused() {
-                unpause(&look, id)?;
-            }
-            match container.is_alive() {
-                true => stop(&look, id, grace)?,
-                false => stop_and_free(&look, id, Duration::ZERO)?,
+            let is_kept = underway.change == Change::Revert;
+            if container.is_alive() {
+                if container.is_paused() {
+                    unpause(&look, id)?;
+                }
+                stop(&look, id, grace)?;
+            } else if is_kept
+                && is_prepared(&look, &container.inspect.typed.state)
+                && let Err(refused) = stop_and_free(&look, id, Duration::ZERO)
+            {
+                if refused.is_passing() {
+                    return Err(refused);
+                }
+                tracing::error!(%id, %refused, "the previous container keeps its ports");
             }
         }
         self.move_on(operation, Step::UndoRemove, now)
@@ -1264,7 +1300,7 @@ impl Server {
     ) -> Result<Progress, Refused> {
         let mut underway = self.underway(operation)?;
         let left = underway.successor_in(&held.look)?;
-        if left.is_some_and(|left| underway.is_in_the_way(&held.look, left)) {
+        if left.is_some_and(Watched::is_alive) {
             return self.go(&held.guard, &operation.id, Step::UndoStop, now);
         }
         if underway.change != Change::Revert {
@@ -1301,9 +1337,7 @@ impl Server {
         now: SystemTime,
     ) -> Result<Progress, Refused> {
         let underway = self.underway(operation)?;
-        let is_left = |new: &Watched| {
-            underway.change != Change::Revert || underway.is_in_the_way(&held.look, new)
-        };
+        let is_left = |new: &Watched| underway.change != Change::Revert || new.is_alive();
         if underway.successor_in(&held.look)?.is_some_and(is_left) {
             return self.go(&held.guard, &operation.id, Step::UndoStop, now);
         }

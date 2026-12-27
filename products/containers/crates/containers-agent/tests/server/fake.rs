@@ -39,6 +39,7 @@ pub struct World {
     pub is_podman: bool,
     pub without_names: bool,
     pub without_images: bool,
+    pub keeps_prepared: bool,
     pub log: String,
     pub started_early: bool,
     pub registries: Option<Value>,
@@ -107,9 +108,7 @@ impl Fake {
             Some((version, rest)) if version.starts_with('v') => rest,
             _ => path,
         };
-        if method == "POST" {
-            self.act_on(path);
-        }
+        self.act_on(path);
         let mut world = self.world();
         if method != "GET" {
             world.calls.push(format!("{method} {path}"));
@@ -429,6 +428,7 @@ impl World {
             }
             ("POST", ["start"]) if running => return (304, Value::Null),
             ("POST", ["stop"]) if inspect["State"]["Status"] == "created" => {}
+            ("POST", ["stop"]) if is_prepared && self.keeps_prepared => {}
             ("POST", ["stop"]) if !running && !is_prepared => return (304, Value::Null),
             ("POST", ["start" | "restart"]) => {
                 let fails = crashing.is_some_and(|image| inspect["Image"] == image);
@@ -549,7 +549,7 @@ fn held_ports(inspect: &Value) -> Vec<(&str, &Value)> {
     held.collect()
 }
 
-fn bare_name(inspect: &Value) -> &str {
+pub fn bare_name(inspect: &Value) -> &str {
     inspect["Name"].as_str().unwrap().trim_start_matches('/')
 }
 
