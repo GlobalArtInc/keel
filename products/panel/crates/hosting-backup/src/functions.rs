@@ -33,6 +33,7 @@ const SEND: &str = "hosting.backup.send";
 const WITHOUT_ARCHIVE: &str = "!available";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
+const INCOMPLETE: &str = "hosting.backup.confirm.incomplete";
 const FROM_HERE: &str = "hosting.backup.confirm.from_here";
 const FROM_STORAGE_MIB: &str = "hosting.backup.confirm.from_storage_mib";
 const FROM_STORAGE_GIB: &str = "hosting.backup.confirm.from_storage_gib";
@@ -275,6 +276,9 @@ fn previewed(
     let mut said = vec![(RESTORES, Value::Null)];
     if !row.postgres.0.is_empty() {
         said.push((RESTORES_POSTGRES, Value::Null));
+    }
+    if row.is_incomplete() {
+        said.push((INCOMPLETE, json!({ "count": row.left_out })));
     }
     said.push(stored.map_or((FROM_HERE, Value::Null), from_storage));
     let text: Vec<String> = said
@@ -598,6 +602,8 @@ mod tests {
                 storage_id: None,
                 keep_remote: None,
                 unsent: None,
+                left_out: None,
+                left_out_first: None,
                 created_at: now,
                 updated_at: now,
             };
