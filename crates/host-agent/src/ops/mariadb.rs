@@ -8,22 +8,29 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::address::LOCALHOST;
-use self::journal::{Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, USER, account};
+use self::journal::{
+    Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, UNSUPPORTED, USER, account,
+};
 use super::locks::{Claim, Held, Locks};
 use super::turns::Object;
 use super::{Call, Dest, seal};
 use crate::policy::Policy;
 use crate::process;
-use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
+use crate::protocol::{
+    ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, ERROR_UNSUPPORTED, Failure,
+};
 
 mod address;
+mod definer;
 mod journal;
+mod loader;
 pub(crate) mod server;
 
 const CLIENT: &str = "mariadb";
 const DUMP: &str = "mariadb-dump";
 const DUMPS_ROOT: &str = "dumps";
 const SANDBOX: &str = "--sandbox";
+const BINARY_MODE: &str = "--binary-mode";
 const CHARSET: &str = "--default-character-set=utf8mb4";
 const SKIP_COMMENTS: &str = "--skip-comments";
 const HOST: &str = LOCALHOST;
@@ -332,6 +339,7 @@ impl<'a> Scope<'a> {
         }
         block
             .then(format!("DROP DATABASE IF EXISTS {};", identifier(name)))
+            .then(format!("DROP USER IF EXISTS {};", loader::definer(name)))
             .then(self.journal.release(DATABASE, name, None));
         self.apply(&block, None)
     }
@@ -756,7 +764,6 @@ fn dump(call: &Call<'_>, database: &str, dest: &Dest) -> Result<Value, Failure> 
 
 fn import(call: &Call<'_>, database: &str, source: &Dest) -> Result<Value, Failure> {
     dumps_root(source)?;
-    let (program, mut args) = client(call)?;
     let path = call.resolve(source)?;
     let mut file = OpenOptions::new()
         .read(true)
@@ -764,14 +771,13 @@ fn import(call: &Call<'_>, database: &str, source: &Dest) -> Result<Value, Failu
         .open(&path)
         .map_err(|error| Failure::io(path.display(), &error))?;
     seal::verify(&path, &mut file)?;
-    args.push(database.to_owned());
-    process::from_file(program, &args, file, call.policy.timeout(CLIENT))?;
+    loader::import(call, database, file)?;
     Ok(json!({}))
 }
 
 fn client<'a>(call: &'a Call<'_>) -> Result<(&'a Path, Vec<String>), Failure> {
     let (program, base) = entry(call, CLIENT)?;
-    Ok((program, pinned(base, &[SANDBOX, CHARSET])))
+    Ok((program, pinned(base, &[SANDBOX, BINARY_MODE, CHARSET])))
 }
 
 fn pinned(base: &[String], flags: &[&str]) -> Vec<String> {
@@ -888,20 +894,21 @@ fn literal(value: &str) -> String {
     quoted
 }
 
-fn redact(failure: Failure, secret: Option<&str>) -> Failure {
-    let mut lines = Vec::new();
+fn unechoed(detail: &str) -> impl Iterator<Item = &str> {
     let mut echoed = false;
-    for line in failure.detail.lines() {
-        if line == ECHO {
-            echoed = !echoed;
-        } else if !echoed {
-            lines.push(match secret {
-                Some(_) => line.split_once(" near ").map_or(line, |(head, _)| head),
-                None => line,
-            });
-        }
-    }
-    let mut detail = lines.join("\n");
+    detail.lines().filter(move |line| {
+        let bound = *line == ECHO;
+        echoed ^= bound;
+        !bound && !echoed
+    })
+}
+
+fn redact(failure: Failure, secret: Option<&str>) -> Failure {
+    let lines = unechoed(&failure.detail).map(|line| match secret {
+        Some(_) => line.split_once(" near ").map_or(line, |(head, _)| head),
+        None => line,
+    });
+    let mut detail = lines.collect::<Vec<_>>().join("\n");
     let masked = secret.filter(|secret| secret.chars().count() >= REDACTED_LENGTH);
     if let Some(secret) = masked {
         detail = detail
@@ -912,6 +919,7 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
         (NOT_OURS, ERROR_POLICY),
         (TAKEN, ERROR_EXISTS),
         (MISSING, ERROR_NOT_FOUND),
+        (UNSUPPORTED, ERROR_UNSUPPORTED),
     ] {
         let marker = format!("({state}) at line ");
         if let Some(message) = detail
@@ -993,15 +1001,21 @@ mod tests {
     fn the_client_reads_every_statement_as_utf8mb4_and_a_dump_carries_no_comment() {
         let policy = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
         assert_eq!(
-            pinned(&policy(&["--batch"]), &[SANDBOX, CHARSET]),
-            ["--batch", SANDBOX, CHARSET]
+            pinned(&policy(&["--batch"]), &[SANDBOX, BINARY_MODE, CHARSET]),
+            ["--batch", SANDBOX, BINARY_MODE, CHARSET]
         );
         assert_eq!(
             pinned(
-                &policy(&["--default-character-set=gbk", SANDBOX]),
-                &[SANDBOX, CHARSET]
+                &policy(&["--default-character-set=gbk", "--binary-mode=0", SANDBOX]),
+                &[SANDBOX, BINARY_MODE, CHARSET]
             ),
-            ["--default-character-set=gbk", SANDBOX, CHARSET]
+            [
+                "--default-character-set=gbk",
+                "--binary-mode=0",
+                SANDBOX,
+                BINARY_MODE,
+                CHARSET
+            ]
         );
         assert_eq!(
             pinned(
@@ -1179,6 +1193,7 @@ mod tests {
                 "root",
                 "debian-sys-maint",
                 "public",
+                "keel.definer.shop",
                 "kd_site",
             ] {
                 assert!(bare_name_of(call, name).is_err(), "{name}");
@@ -1290,7 +1305,7 @@ mod tests {
                 assert_eq!(
                     call,
                     &format!(
-                        "--batch --sandbox --default-character-set=utf8mb4\n{SESSION}\n{statement}\n"
+                        "--batch --sandbox --binary-mode --default-character-set=utf8mb4\n{SESSION}\n{statement}\n"
                     )
                 );
             }
@@ -1312,7 +1327,7 @@ mod tests {
                 ),
                 (
                     json!({ "statement": "database.drop", "database": "hp_a_wp" }),
-                    "DROP DATABASE IF EXISTS `hp_a_wp`;",
+                    "DROP DATABASE IF EXISTS `hp_a_wp`;\nDROP USER IF EXISTS 'keel.definer.hp_a_wp'@'localhost';",
                     "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'hp_a_wp';",
                 ),
             ] {
@@ -1366,6 +1381,14 @@ mod tests {
                 ),
                 (
                     json!({ "statement": "user.create", "user": "public", "password": "pw" }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "user.create", "user": "keel.definer.shop", "password": "pw" }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "user.unlock", "user": "keel.definer.shop" }),
                     ERROR_POLICY,
                 ),
                 (
@@ -1426,6 +1449,7 @@ mod tests {
             let drop = block_of(&calls[0]);
             let check = drop.find("IF NOT EXISTS (SELECT 1 FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'shop' AND `host` = '' AND `product` = 'panel') THEN SIGNAL SQLSTATE 'KA001'").unwrap();
             assert!(check < drop.find("DROP DATABASE IF EXISTS `shop`;").unwrap());
+            assert!(drop.contains("DROP USER IF EXISTS 'keel.definer.shop'@'localhost';"));
             assert!(drop.contains("REVOKE ALL PRIVILEGES ON `shop`.* FROM "));
             let grant = block_of(&calls[1]);
             let action = grant

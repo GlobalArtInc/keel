@@ -34,7 +34,7 @@ const AS_KEEPER: [&str; 3] = [
     "--regid=keel-panel-pg",
     "--init-groups",
 ];
-const AS_NOBODY: [&str; 3] = ["--reuid=nobody", "--regid=nogroup", "--clear-groups"];
+pub(super) const AS_NOBODY: [&str; 3] = ["--reuid=nobody", "--regid=nogroup", "--clear-groups"];
 const PSQL: &str = "psql";
 const PG_DUMP: &str = "pg_dump";
 const PG_RESTORE: &str = "pg_restore";
@@ -572,7 +572,7 @@ fn room(volume: &Path, needed: u64, what: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn random<const BYTES: usize>() -> Result<String, Failure> {
+pub(super) fn random<const BYTES: usize>() -> Result<String, Failure> {
     let mut random = [0_u8; BYTES];
     File::open(RANDOM)
         .and_then(|mut source| source.read_exact(&mut random))
@@ -624,7 +624,7 @@ fn logins(access: &[Access]) -> Result<(), Failure> {
     }
 }
 
-fn owned(flags: &[&str]) -> Vec<String> {
+pub(super) fn owned(flags: &[&str]) -> Vec<String> {
     flags.iter().map(|flag| (*flag).to_owned()).collect()
 }
 

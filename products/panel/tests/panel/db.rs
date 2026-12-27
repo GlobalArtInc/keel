@@ -13,7 +13,7 @@ use crate::support::{
 };
 
 const CLIENT: &str =
-    "mariadb --batch --sandbox --skip-column-names --default-character-set=utf8mb4";
+    "mariadb --batch --sandbox --skip-column-names --binary-mode --default-character-set=utf8mb4";
 const SESSION: &str = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';";
 const JOURNAL: [&str; 15] = [
     "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_CREATE_USER');",
@@ -54,13 +54,9 @@ fn journaled(statement: &str, journal: &str) -> Vec<String> {
     [CLIENT, SESSION]
         .into_iter()
         .chain(JOURNAL)
-        .chain([
-            "BEGIN NOT ATOMIC",
-            statement,
-            journal,
-            "END//",
-            "DELIMITER ;",
-        ])
+        .chain(["BEGIN NOT ATOMIC"])
+        .chain(statement.lines())
+        .chain([journal, "END//", "DELIMITER ;"])
         .map(str::to_owned)
         .collect()
 }
@@ -345,7 +341,7 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
             "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
         ]),
         journaled(
-            "DROP DATABASE IF EXISTS `hp_alice_blog`;",
+            "DROP DATABASE IF EXISTS `hp_alice_blog`;\nDROP USER IF EXISTS 'keel.definer.hp_alice_blog'@'localhost';",
             "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'hp_alice_blog';",
         ),
     ]);
