@@ -529,6 +529,7 @@ mod tests {
             "containers.op.state",
             ADDRESSES,
             ENGINE_INFO,
+            FILE_READ,
             GET,
             IMAGE_LIST,
             LIST,

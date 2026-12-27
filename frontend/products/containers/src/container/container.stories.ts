@@ -181,11 +181,11 @@ function editing(row: FileRow, content: string, contentHelp: string): Story {
 export const EditOpenFile: Story = editing(
   OPEN_FILE_ROW,
   'listen = 8080\nworkers = 4\n',
-  en.containers.container['file.hint.content'],
+  en.containers.container.file.hint.content,
 );
 
 export const EditSecretFile: Story = editing(
   SECRET_FILE_ROW,
   '',
-  en.containers.container['file.hint.kept'],
+  en.containers.container.file.hint.kept,
 );
