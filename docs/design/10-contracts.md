@@ -524,8 +524,10 @@ HTTP/2 has no `Upgrade`, so there the handshake is the extended `CONNECT` of
 [RFC 8441](https://www.rfc-editor.org/rfc/rfc8441), which the installation announces in its
 settings: `CONNECT` with `:protocol` set to `websocket`, the same path and headers, answered `200`
 in place of `101`. A proxy that speaks HTTP/2 to the installation turns the one into the other by
-itself. The checks, the refusals and the frames are the same, and the stream shares its connection
-with other requests, which go on when it ends. No other route takes `CONNECT`.
+itself. A `Sec-WebSocket-Key` that a proxy leaves in the `CONNECT` is answered with
+`Sec-WebSocket-Accept`, because the browser behind the proxy checks it. The checks, the refusals and
+the frames are the same, and the stream shares its connection with other requests, which go on when
+it ends. No other route takes `CONNECT`.
 
 What is wrong is told by an ordinary envelope before the connection turns into a WebSocket, checked
 in this order, a credential that is not valid and a foreign `Origin` before all of it, as on any
