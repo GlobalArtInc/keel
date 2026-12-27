@@ -4,13 +4,13 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::system::{Caller, CallerOptions};
-use keel::types::{CallError, Scope, TaskState};
+use keel::types::{CallError, ErrorCode, Scope, TaskState};
 use keel_containers::MANIFEST;
 use keel_system::cron::api::{Outcome, owner};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Builder, Harness, Who, tokio};
 
-use crate::create::{ended, reason};
+use crate::create::{ended, new_digest, reason};
 use crate::support::{
     Agent, Answer, PATIENCE, container, done, eventually, failed, first_polled, hex, id_of,
     listing, own, polled, ran, rows, running,
@@ -31,6 +31,8 @@ const PREVIEW: &str = "containers.container.remove.preview";
 pub(super) const OP_STOP: &str = "containers.stop";
 pub(super) const OP_REMOVE: &str = "containers.remove";
 const RESTART: &str = "containers.container.restart";
+const REVERT: &str = "containers.container.revert";
+const OP_REVERT: &str = "containers.update.revert";
 pub(super) const DOMAIN: &str = "shop.example";
 pub(super) const PUBLISHED: &str = "SELECT domain || ' ' || port || ' ' || target FROM containers_publication WHERE state <> 'leaving' ORDER BY domain";
 pub(super) const LEFT: &str =
@@ -50,6 +52,7 @@ const NO_ZONE: &str = "hosting.site.error.no_zone";
 const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
 const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id";
 const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
+pub(super) const PORT_PUBLISHED: &str = "containers.publication.error.port_published";
 pub(super) const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 pub(super) const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
 pub(super) const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
@@ -62,6 +65,7 @@ const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_fi
 pub(super) const IN_PROGRESS: &str = "containers.failed.in_progress";
 const NOT_OFFERED: &str = "containers.container.error.not_offered";
 const RECREATED: &str = "containers.container.error.recreated";
+const PORTS_CHANGED: &str = "containers.container.error.ports_changed";
 pub(super) const CANCELLED: &str = "containers.container.error.cancelled";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
@@ -88,6 +92,51 @@ fn recorded(mut wanted: Value, domain: &str) -> Value {
 
 pub(super) fn port(address: &str, server_port: u16, container_port: &str) -> Value {
     json!({ "address": address, "server_port": server_port, "container_port": container_port })
+}
+
+fn opened(server_port: u16, inside: u16) -> Value {
+    json!({
+        "address": "127.0.0.1", "server_port": server_port, "container_port": inside,
+        "protocol": "tcp",
+    })
+}
+
+pub(super) fn remembers(agent: &Agent, mut one: Value, previous: Value) {
+    let described = |ports: Value| {
+        json!({
+            "name": one["name"], "image": { "reference": one["image"] }, "restart": "always",
+            "ports": ports,
+        })
+    };
+    let spec = described(json!([]));
+    let previous = match previous {
+        Value::Null => Value::Null,
+        ports => described(ports),
+    };
+    one["spec"] = spec;
+    one["previous"] = previous;
+    one["mounts"] = json!([]);
+    agent.answers("containers.get", Answer::Gives(one));
+}
+
+fn updated(previous: Value) -> Agent {
+    let agent = docker();
+    let mut api = own("api", 'a', true, 1);
+    api["record"]["has_previous"] = json!(true);
+    api["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
+    let mut jobs = own("jobs", 'b', true, 2);
+    jobs["ports"] = json!([port("127.0.0.1", 8083, "80/tcp")]);
+    let all = listing(vec![api.clone(), jobs], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    remembers(&agent, api, previous);
+    agent
+}
+
+async fn not_returned(harness: &Harness, agent: &Agent, wanted: Value) -> CallError {
+    let refused = error(harness, REVERT, wanted).await;
+    assert!(agent.asked(OP_REVERT).is_empty());
+    assert!(rows(harness, OPERATIONS).await.is_empty());
+    refused
 }
 
 fn docker() -> Agent {
@@ -1558,5 +1607,80 @@ async fn the_record_needs_a_mask_of_its_own_and_keeldns_that_is_on() {
         on_field(&harness, CREATE, recorded(plain, DOMAIN)).await,
         at("domain", "dns_peer.error.elsewhere")
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_without_the_published_port_does_not_return_whatever_the_caller_says() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = updated(json!([opened(8081, 81)]));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let mut wanted = picked(&harness, "api").await;
+    let same = json!([opened(8081, 80)]);
+    let forged = json!({ "engine_id": hex('a'), "ports": same, "previous": same });
+    for recorded in [Value::Null, forged] {
+        wanted["recorded"] = recorded;
+        let refused = not_returned(&harness, &agent, wanted.clone()).await;
+        assert_eq!(refused.key, PORT_PUBLISHED);
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert_eq!(refused.params["domain"], json!(DOMAIN));
+    }
+    leads_to(&harness, 8081).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_does_not_return_to_a_port_of_another_domain() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = updated(json!([opened(8083, 80)]));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let taken = asked(&harness, "jobs", &user, "80/tcp", DOMAIN).await;
+    data(&harness, CREATE, taken).await;
+    let api = picked(&harness, "api").await;
+    let refused = not_returned(&harness, &agent, api).await;
+    assert_eq!(refused.key, SERVER_PORT_TAKEN);
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_does_not_return_while_its_ports_are_not_known() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = updated(Value::Null);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let api = picked(&harness, "api").await;
+    let refused = not_returned(&harness, &agent, api.clone()).await;
+    assert_eq!(refused.key, PORTS_CHANGED);
+    let another = own("api", 'c', true, 1);
+    remembers(&agent, another, json!([]));
+    let refused = not_returned(&harness, &agent, api.clone()).await;
+    assert_eq!(refused.key, PORTS_CHANGED);
+    agent.answers("containers.get", Answer::Silent);
+    let refused = not_returned(&harness, &agent, api).await;
+    assert_eq!(refused.key, "containers.server.error.no_answer");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_follows_a_previous_version_that_had_another_port_of_the_server() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = updated(json!([opened(8090, 80)]));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let made = json!({ "container": 1, "id": hex('c'), "image": new_digest() });
+    let state = json!({ "step": "commit", "outcome": { "done": made.clone() } });
+    agent.answers(OP_REVERT, done(made));
+    agent.answers("containers.update.state", Answer::Gives(state));
+    let mut api = own("api", 'c', true, 1);
+    api["ports"] = json!([port("127.0.0.1", 8090, "80/tcp")]);
+    let all = listing(vec![api], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    data(&harness, REVERT, picked(&harness, "api").await).await;
+    ended(&harness, REVERT, "done").await;
+    assert_eq!(agent.asked(OP_REVERT)[0]["id"], json!(hex('a')));
+    leads_to(&harness, 8090).await;
     harness.finish().await;
 }

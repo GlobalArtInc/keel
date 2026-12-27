@@ -7,9 +7,10 @@ use keel_testkit::{Harness, Who, tokio};
 use crate::create::{ended, new_digest, reason};
 use crate::publications::{
     CANCELLED, CREATE, DELETE, DOMAIN, EDIT, IN_PROGRESS, LEAVE, LEFT, LIST, OP_REMOVE, OP_STOP,
-    OPERATIONS, PORT_LEAVING, PUBLICATION, PUBLISHED, SERVER_PORT_RESTS, SERVER_PORT_TAKEN, SITES,
-    STILL_LEAVING, STILL_LEAVING_OFF, TOKEN_SCOPE, UNPUBLISH_FIRST, asked, at, booted, can, error,
-    finished, hosted, leads_to, on_field, port, ports, tried, waits, web_off, with_panel,
+    OPERATIONS, PORT_LEAVING, PORT_PUBLISHED, PUBLICATION, PUBLISHED, SERVER_PORT_RESTS,
+    SERVER_PORT_TAKEN, SITES, STILL_LEAVING, STILL_LEAVING_OFF, TOKEN_SCOPE, UNPUBLISH_FIRST,
+    asked, at, booted, can, error, finished, hosted, leads_to, on_field, port, ports, tried, waits,
+    web_off, with_panel,
 };
 use crate::support::{
     Agent, Answer, container, done, hex, id_of, listing, own, polled, rows, running,
@@ -24,7 +25,6 @@ const RESTART: &str = "containers.stack.restart";
 const REMOVE: &str = "containers.stack.remove";
 const PREVIEW: &str = "containers.stack.remove.preview";
 const STACK: &str = "SELECT name FROM containers_stack";
-const PORT_PUBLISHED: &str = "containers.publication.error.port_published";
 const FOLLOW_OFF: &str = "containers.publication.error.follow_off";
 const FOLLOW_CLOSED: &str = "containers.publication.error.follow_closed";
 const NOT_APPLICABLE: &str = "containers.stack.error.not_applicable";

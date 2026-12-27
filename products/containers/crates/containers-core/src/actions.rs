@@ -1,15 +1,18 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
+use keel::types::ErrorCode;
 use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
 
-use crate::api::Publications;
+use crate::api::{HostPort, Publications};
 use crate::busy::{self, ENGINE, of_container, of_image, of_network, of_volume};
 use crate::entity::{container, image, network, volume};
 use crate::offers;
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
+use crate::ports::{self, Recorded};
 use crate::text::say;
 
 pub(crate) const START: &str = "containers.container.start";
@@ -51,6 +54,7 @@ pub(crate) const ERROR_NETWORK_NAME: &str = "containers.network.error.name";
 const REMOVING: &str = "containers.container.confirm.remove";
 const REMOVING_PUBLISHED: &str = "containers.container.confirm.remove_published";
 const UNPUBLISH: &str = "unpublish";
+const FIELD_PORTS: &str = "ports";
 
 pub(crate) const NAME_MAX: usize = 63;
 pub(crate) const REFERENCE_MAX: usize = 255;
@@ -72,6 +76,16 @@ struct Removal {
     id: String,
     #[serde(default)]
     unpublish: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersContainerRevert")]
+struct Reversion {
+    id: String,
+    #[serde(default)]
+    #[schemars(skip)]
+    recorded: Option<Value>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -106,8 +120,8 @@ pub(crate) fn all() -> Vec<FunctionDef> {
         on_container(START, ops::START, OPERATE, |may| may.start),
         on_container(STOP, ops::STOP, OPERATE, |may| may.stop),
         on_container(RESTART, ops::RESTART, OPERATE, |may| may.restart),
-        on_container(REVERT, ops::UPDATE_REVERT, MANAGE, |may| may.revert),
         update(),
+        revert(),
         remove(),
         remove_preview(),
         image_pull(),
@@ -178,6 +192,73 @@ fn update() -> FunctionDef {
             )
             .await
         })
+}
+
+fn revert() -> FunctionDef {
+    function::<Reversion, Accepted>(REVERT)
+        .kind(Kind::Action)
+        .access(Level::Admin, MANAGE)
+        .key("id")
+        .unowned()
+        .audit_result()
+        .handler(|call: Call<Reversion>| async move {
+            let Reversion { id, recorded } = call.params();
+            let recorded = recorded.clone();
+            let recorded = recorded.ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
+            let recorded: Recorded = serde_json::from_value(recorded)?;
+            let tx = call.tx()?;
+            let server = stored(tx, id).await?.server_id;
+            if !call.require::<dyn Servers>()?.lock(tx, &server).await? {
+                return Err(KeelError::not_found(ERROR_SERVER));
+            }
+            let row = container_of(&call, id, |may| may.revert).await?;
+            let is_same = row.engine_id.as_ref() == Some(&recorded.engine_id);
+            let previous = recorded.previous.filter(|_| is_same);
+            let previous = previous.ok_or_else(|| ports::changed(&row))?;
+            let ports: Vec<HostPort> = previous.iter().map(HostPort::from).collect();
+            let publications = call.require::<dyn Publications>()?;
+            publications
+                .may_change(tx, &row.server_id, &row.name, &ports)
+                .await?;
+            for port in &ports {
+                if port.is_for_websites() {
+                    let port = port.server_port;
+                    publications
+                        .may_take(tx, &row.server_id, &row.name, port, FIELD_PORTS)
+                        .await
+                        .map_err(without_field)?;
+                }
+            }
+            let server = server_of(&call, &row.server_id).await?;
+            operation::start(
+                &call,
+                Order {
+                    server,
+                    function: REVERT,
+                    objects: of_container(&row),
+                    args: operation::asked_for(&row),
+                    name: row.name,
+                    op: ops::UPDATE_REVERT,
+                },
+            )
+            .await
+        })
+}
+
+pub(crate) async fn look_back(call: Call<Value>) -> Result<Before> {
+    let given: One = serde_json::from_value(call.params().clone())
+        .map_err(|_| KeelError::validation("keel.error.validation"))?;
+    let row = offered(stored(call.db(), &given.id).await?, |may| may.revert)?;
+    let recorded = ports::read(&call, &row).await?;
+    Ok(Before::Enrich(json!({ "recorded": recorded })))
+}
+
+fn without_field(error: KeelError) -> KeelError {
+    if error.field_path().is_none() {
+        return error;
+    }
+    let told = KeelError::with_key(error.code(), error.key());
+    ports::with_params(told, error.params().clone())
 }
 
 fn remove() -> FunctionDef {
@@ -453,7 +534,13 @@ async fn container_of<P>(
     id: &str,
     is_offered: fn(&offers::Offers) -> bool,
 ) -> Result<container::Model> {
-    let row = stored(call.tx()?, id).await?;
+    offered(stored(call.tx()?, id).await?, is_offered)
+}
+
+fn offered(
+    row: container::Model,
+    is_offered: fn(&offers::Offers) -> bool,
+) -> Result<container::Model> {
     if is_offered(&offers::container(&row)) {
         Ok(row)
     } else {

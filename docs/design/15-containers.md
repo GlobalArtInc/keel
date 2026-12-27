@@ -1086,6 +1086,14 @@ with its field renamed to the one of the form (`target` is `port`).
   while KeelPanel is off and the website is not known to be gone). Like the creation of a container, the
   question may write a missing `gone_at` on a connection of its own, so whoever asks holds the row of the
   server and no row of a publication.
+- `containers.container.revert` brings the previous version back with the ports it had, so it asks the
+  same as an apply: `may_change` with all those ports, then `may_take` for every TCP port at `127.0.0.1`,
+  under the lock of the server. The ports come from the agent (`containers.get`), which is asked before
+  the transaction; what a caller sends in their place is overwritten. When the agent does not answer, its
+  refusal is passed on and no operation is put. When it knows no previous version, or the container is not
+  the one it told of, the answer is `containers.container.error.ports_changed`; the operation compares the
+  container once more before the server is told to change it. The containers are read before the operation
+  is closed and again after it: between its end and the reading nobody can publish a port that is gone.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
 - Deleting a container, whoever made or changed it, while its name on that server is published is

@@ -15,6 +15,7 @@ mod operation;
 mod ops;
 mod page;
 mod poll;
+mod ports;
 mod read;
 mod registry;
 mod store;
@@ -87,6 +88,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(change::update())
         .function(change::delete())
         .function(change::check())
+        .before(actions::REVERT, actions::look_back)
         .before(change::CREATE, change::probe_create)
         .before(change::UPDATE, change::probe_update)
         .before(change::CHECK, change::probe_check)

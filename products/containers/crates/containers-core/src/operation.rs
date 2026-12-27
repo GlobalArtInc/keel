@@ -27,6 +27,7 @@ use crate::entity::{Names, container, operation};
 use crate::jobs::{BUSY, OTHER};
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
+use crate::ports;
 use crate::read::ask;
 use crate::registry::login::{Access, credentials};
 use crate::text::say;
@@ -571,7 +572,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             ]),
         }
     });
-    if trail.is_some() {
+    if trail.is_some() || row.op == ops::UPDATE_REVERT {
         read_again(poller, db, &server, &voice).await;
     }
     let closing = Closing {
@@ -716,7 +717,12 @@ async fn addressed(db: &Db, row: &operation::Model) -> Result<std::result::Resul
     };
     let asked = args.as_object_mut().and_then(|args| args.remove(ASKED));
     if asked.is_some_and(|asked| !is_still(&asked, &found)) {
-        return Ok(Err(refused(RECREATED)));
+        let key = if row.op == ops::REMOVE {
+            RECREATED
+        } else {
+            ports::CHANGED
+        };
+        return Ok(Err(refused(key)));
     }
     let which = match (&found.engine_id, found.number) {
         (Some(id), _) => Some(("id", json!(id))),

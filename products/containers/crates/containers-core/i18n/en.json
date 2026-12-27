@@ -63,6 +63,7 @@
         "operation": "There is no operation {id}",
         "other": "The server refused for a reason without a description: {key}",
         "port_inside": "Enter the port inside the container",
+        "ports_changed": "{name} was changed meanwhile. Open its page again and repeat",
         "recreated": "While the deletion waited, {name} was created again outside Keel. The new container was not deleted. If it is not needed either, delete it too.",
         "repeated": "{name} is given twice",
         "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
