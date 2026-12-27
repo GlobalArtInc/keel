@@ -456,6 +456,9 @@ impl Stand {
         let parcel = parcel(self.harness.data_dir(), "first", text);
         let id = self.queue(parcel).await.expect("is queued");
         self.until(STATES, &["first|stored"]).await;
+        let sending = "state IN ('queued', 'running')";
+        let left = format!("SELECT id FROM task_job WHERE function = '{SEND}' AND {sending}");
+        self.until(&left, &[]).await;
         id
     }
 
