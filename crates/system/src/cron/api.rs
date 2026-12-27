@@ -13,6 +13,7 @@ use keel_sdk::system::{Caller, CallerOptions};
 use keel_sdk::types::{Scope, Via};
 use keel_sdk::{Db, Id, KeelError, Level, Principal, Result};
 
+pub use super::pace::{ERROR_MISSING, Every, Hour, Pace, Timing, Weekday};
 #[cfg(feature = "plugins")]
 use super::schedule::Schedule;
 use super::scheduler::{Begin, Core};
