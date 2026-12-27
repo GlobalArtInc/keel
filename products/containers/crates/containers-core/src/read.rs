@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
@@ -290,20 +290,17 @@ fn of_the_server(engine: &[Told], service: &[Problem]) -> Vec<Cause> {
         .iter()
         .filter(|problem| problem.container.is_none())
         .map(|problem| &problem.failure);
-    let mut causes = Vec::new();
-    for told in engine.iter().chain(service) {
-        if causes.len() == INNER {
-            break;
-        }
-        let cause = Cause {
+    let mut met = HashSet::new();
+    engine
+        .iter()
+        .chain(service)
+        .filter(|told| met.insert((&told.key, &told.params)))
+        .take(INNER)
+        .map(|told| Cause {
             key: told.key.clone(),
             params: told.params.clone(),
-        };
-        if !causes.contains(&cause) {
-            causes.push(cause);
-        }
-    }
-    causes
+        })
+        .collect()
 }
 
 fn is_inside(path: &str, mount: &str) -> bool {
@@ -344,6 +341,41 @@ mod tests {
             load_of(Some(&sample(200, 1000)), &sample(1, 2000)).cpu,
             None
         );
+    }
+
+    #[test]
+    fn a_problem_of_the_server_is_told_once_in_the_order_it_was_met() {
+        let told = |params: Value| Told {
+            params: params.as_object().expect("the parameters").clone(),
+            ..Told::plain("containers.failed.policy")
+        };
+        let of = |container, params| Problem {
+            container,
+            failure: told(params),
+        };
+        let engine = [told(json!({ "a": 2, "b": 1 })), told(json!({ "a": 1 }))];
+        let mut service = vec![
+            of(None, json!({ "b": 1, "a": 2 })),
+            of(Some(1), json!({ "a": 3 })),
+            of(None, json!({ "a": "1" })),
+            of(None, json!({ "a": 1 })),
+        ];
+        let params = |causes: Vec<Cause>| -> Vec<Value> {
+            let params = causes.into_iter().map(|cause| cause.params);
+            params.map(Value::Object).collect()
+        };
+        assert_eq!(
+            params(of_the_server(&engine, &service)),
+            [
+                json!({ "a": 2, "b": 1 }),
+                json!({ "a": 1 }),
+                json!({ "a": "1" })
+            ]
+        );
+        service.extend((0..INNER).map(|number| of(None, json!({ "n": number }))));
+        let causes = params(of_the_server(&engine, &service));
+        assert_eq!(causes.len(), INNER);
+        assert_eq!(causes[INNER - 1], json!({ "n": INNER - 4 }));
     }
 
     #[test]
