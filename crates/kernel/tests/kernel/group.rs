@@ -10,7 +10,7 @@ use keel_sdk::system::{
     AuditEvent, AuditSink, Caller, CallerOptions, ExternalHook, ParamMasker, TaskRunner, TaskSink,
     TaskSpec,
 };
-use keel_sdk::{Registrar, TaskHandle, migrator};
+use keel_sdk::{Registrar, TaskHandle, TaskStop, migrator};
 use keel_testkit::{Harness, Reply, TestDatabase, Who};
 use keel_types::{ErrorCode, TaskState};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
@@ -245,8 +245,8 @@ impl TaskSink for SinkDouble {
         None
     }
 
-    fn is_cancelled(&self) -> bool {
-        false
+    fn stop(&self) -> Option<TaskStop> {
+        None
     }
 
     fn output_path(&self) -> PathBuf {
@@ -388,6 +388,9 @@ fn edit(multi: &[&str]) -> FunctionDef {
             .multi(multi.iter().copied()))
         .handler(|call: Call<CardEdit>| async move {
             let params = call.params();
+            if let Some(node) = params.id {
+                call.on_node(node);
+            }
             TRACE
                 .handled
                 .lock()
@@ -892,6 +895,12 @@ async fn a_group_edit_above_the_threshold_becomes_a_job_of_chunks() {
         ]
     );
     assert_eq!(RUNNER.spawned_for(&caller).len(), 1);
+    let audited = TRACE.audit_of(&format!("task-{id}"));
+    assert_eq!(audited.len(), 1);
+    assert_eq!(
+        audited[0].nodes, ids,
+        "the chunks and their rows share one list"
+    );
     harness.finish().await;
 }
 

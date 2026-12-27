@@ -73,6 +73,7 @@ const RAW: &str = "message";
 const NO_SITE_USERS: &str = "containers.failed.no_site_users";
 const SETUP: &str = "keel containers setup";
 const ROOT: &str = "/";
+const STATE: &str = "state";
 
 static JOBS: LazyLock<Arc<Jobs>> = LazyLock::new(Arc::default);
 
@@ -132,15 +133,15 @@ struct Asked {
 
 pub(crate) fn all() -> Vec<AgentOp> {
     vec![
-        op(ENGINE_INFO, |server, _: &Nothing| server.engine_info()),
-        op(USAGE, |server, _: &Nothing| server.usage()),
-        op(LIST, |server, _: &Nothing| server.list()),
-        op(GET, |server, one: &One| server.get(one)),
-        op(SAMPLES, |server, asked: &Samples| server.samples(asked)),
-        op("containers.logs", |server, asked: &LogsRequest| {
+        read(ENGINE_INFO, |server, _: &Nothing| server.engine_info()),
+        read(USAGE, |server, _: &Nothing| server.usage()),
+        read(LIST, |server, _: &Nothing| server.list()),
+        read(GET, |server, one: &One| server.get(one)),
+        read(SAMPLES, |server, asked: &Samples| server.samples(asked)),
+        read("containers.logs", |server, asked: &LogsRequest| {
             server.logs(asked)
         }),
-        op("containers.env.read", |server, one: &One| {
+        read("containers.env.read", |server, one: &One| {
             server.env_read(one)
         }),
         job(CREATE, |server, asked: &Create, _| server.create(asked)),
@@ -159,16 +160,16 @@ pub(crate) fn all() -> Vec<AgentOp> {
         job(UPDATE_REVERT, |server, asked: &UpdateRevert, _| {
             server.update_revert(asked)
         }),
-        op(UPDATE_STATE, |server, asked: &Asked| {
+        read(UPDATE_STATE, |server, asked: &Asked| {
             server.update_state(&asked.op)
         }),
-        op("containers.op.state", |server, asked: &Asked| {
+        read("containers.op.state", |server, asked: &Asked| {
             server.op_state(&asked.op)
         }),
-        told_of(OP_WAIT, |op| Ok(JOBS.view(op))),
-        told_of(OP_CANCEL, |op| JOBS.stop(op)),
-        op(PROBLEMS, |server, _: &Nothing| server.problems()),
-        op(IMAGE_LIST, |server, _: &Nothing| server.image_list()),
+        wait(),
+        cancel(),
+        read(PROBLEMS, |server, _: &Nothing| server.problems()),
+        read(IMAGE_LIST, |server, _: &Nothing| server.image_list()),
         job(IMAGE_PULL, |server, asked: &ImagePull, hand| {
             let mut layers = Layers::default();
             server.image_pull(asked, &mut |said| {
@@ -181,34 +182,34 @@ pub(crate) fn all() -> Vec<AgentOp> {
                 ControlFlow::Continue(())
             })
         }),
-        op(IMAGE_REMOVE, |server, asked: &ImageRemove| {
+        change(IMAGE_REMOVE, |server, asked: &ImageRemove| {
             server.image_remove(asked)
         }),
-        op(VOLUME_LIST, |server, _: &Nothing| server.volume_list()),
-        op(VOLUME_CREATE, |server, asked: &VolumeCreate| {
+        read(VOLUME_LIST, |server, _: &Nothing| server.volume_list()),
+        change(VOLUME_CREATE, |server, asked: &VolumeCreate| {
             server.volume_create(asked)
         }),
-        op(VOLUME_REMOVE, |server, asked: &VolumeRemove| {
+        change(VOLUME_REMOVE, |server, asked: &VolumeRemove| {
             server.volume_remove(asked)
         }),
-        op(NETWORK_LIST, |server, _: &Nothing| server.network_list()),
-        op(ADDRESSES, |server, _: &Nothing| server.addresses()),
-        op(NETWORK_CREATE, |server, asked: &NetworkCreate| {
+        read(NETWORK_LIST, |server, _: &Nothing| server.network_list()),
+        read(ADDRESSES, |server, _: &Nothing| server.addresses()),
+        change(NETWORK_CREATE, |server, asked: &NetworkCreate| {
             server.network_create(asked)
         }),
-        op(NETWORK_REMOVE, |server, asked: &NetworkRemove| {
+        change(NETWORK_REMOVE, |server, asked: &NetworkRemove| {
             server.network_remove(asked)
         }),
-        op(FILE_READ, |server, asked: &FileRead| {
+        read(FILE_READ, |server, asked: &FileRead| {
             server.file_read(asked)
         }),
-        op("containers.file.put", |server, asked: &FilePut| {
+        change("containers.file.put", |server, asked: &FilePut| {
             server.file_put(asked)
         }),
-        op("containers.file.remove", |server, asked: &FileRemove| {
+        change("containers.file.remove", |server, asked: &FileRemove| {
             server.file_remove(asked)
         }),
-        op(FOLDER_CREATE, |server, asked: &FolderCreate| {
+        change(FOLDER_CREATE, |server, asked: &FolderCreate| {
             server.folder_create(asked)
         }),
         job(ENGINE_RESTART, |server, asked: &EngineRestart, _| {
@@ -217,18 +218,37 @@ pub(crate) fn all() -> Vec<AgentOp> {
     ]
 }
 
-fn op<A, R>(name: &'static str, run: fn(&Server, &A) -> Result<R, Refused>) -> AgentOp
+fn read<A, R>(name: &'static str, run: fn(&Server, &A) -> Result<R, Refused>) -> AgentOp
 where
     A: DeserializeOwned + 'static,
     R: Serialize + 'static,
 {
+    AgentOp::read::<Given<A>, Value>(name, answering(name, run)).policy(CLASS)
+}
+
+fn change<A, R>(name: &'static str, run: fn(&Server, &A) -> Result<R, Refused>) -> AgentOp
+where
+    A: DeserializeOwned + 'static,
+    R: Serialize + 'static,
+{
+    AgentOp::on_object::<Given<A>, Value>(name, |_| STATE.to_owned(), answering(name, run))
+        .policy(CLASS)
+}
+
+fn answering<A, R>(
+    name: &'static str,
+    run: fn(&Server, &A) -> Result<R, Refused>,
+) -> impl Fn(&dyn AgentScope, Given<A>) -> Result<Value, AgentOpError> + Send + Sync + 'static
+where
+    A: 'static,
+    R: Serialize + 'static,
+{
     debug_assert!(!is_in_the_background(name), "{name}");
-    AgentOp::new::<Given<A>, Value>(name, move |scope: &dyn AgentScope, Given(asked)| {
+    move |scope: &dyn AgentScope, Given(asked)| {
         let server = open(scope)?;
         let answer = run(&server, &asked).map_err(|refused| told(name, &refused))?;
         written(name, &answer).ok_or_else(|| refused(&Failed::plain(BAD_ANSWER)))
-    })
-    .policy(CLASS)
+    }
 }
 
 fn job<A, R>(name: &'static str, run: fn(&Server, &A, &Hand) -> Result<R, Refused>) -> AgentOp
@@ -237,7 +257,7 @@ where
     R: Serialize + 'static,
 {
     debug_assert!(is_in_the_background(name), "{name}");
-    AgentOp::new::<Given<A>, Value>(name, move |scope: &dyn AgentScope, Given(asked)| {
+    let begin = move |scope: &dyn AgentScope, Given(asked): Given<A>| {
         let server = open(scope)?;
         let number = asked.number().clone();
         let seal = sealed(name, &asked).ok_or_else(|| refused(&Failed::plain(BAD_ANSWER)))?;
@@ -262,8 +282,8 @@ where
         );
         let view = begun.map_err(|key| refused(&Failed::plain(key)))?;
         written(name, &view).ok_or_else(|| refused(&Failed::plain(BAD_ANSWER)))
-    })
-    .policy(CLASS)
+    };
+    AgentOp::on_object::<Given<A>, Value>(name, |_| STATE.to_owned(), begin).policy(CLASS)
 }
 
 fn sealed(name: &str, asked: &impl Serialize) -> Option<Digest> {
@@ -276,11 +296,25 @@ fn sealed(name: &str, asked: &impl Serialize) -> Option<Digest> {
     }
 }
 
+fn wait() -> AgentOp {
+    AgentOp::read::<Given<Asked>, Value>(OP_WAIT, told_of(OP_WAIT, |op| Ok(JOBS.view(op))))
+        .policy(CLASS)
+}
+
+fn cancel() -> AgentOp {
+    AgentOp::on_object::<Given<Asked>, Value>(
+        OP_CANCEL,
+        |Given(asked)| asked.op.to_string(),
+        told_of(OP_CANCEL, |op| JOBS.stop(op)),
+    )
+    .policy(CLASS)
+}
+
 fn told_of(
     name: &'static str,
     look: fn(&OperationId) -> Result<Option<View>, &'static str>,
-) -> AgentOp {
-    AgentOp::new::<Given<Asked>, Value>(name, move |scope: &dyn AgentScope, Given(asked)| {
+) -> impl Fn(&dyn AgentScope, Given<Asked>) -> Result<Value, AgentOpError> + Send + Sync + 'static {
+    move |scope: &dyn AgentScope, Given(asked)| {
         let server = open(scope)?;
         let known = look(&asked.op).map_err(|key| refused(&Failed::plain(key)))?;
         let view = match known {
@@ -295,8 +329,7 @@ fn told_of(
             }
         };
         written(name, &view).ok_or_else(|| refused(&Failed::plain(BAD_ANSWER)))
-    })
-    .policy(CLASS)
+    }
 }
 
 pub(crate) fn is_in_the_background(name: &str) -> bool {
@@ -476,6 +509,49 @@ mod tests {
             connected.iter().map(String::as_str).collect::<Vec<_>>(),
             methods.into_iter().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_read_waits_for_no_change_a_change_holds_the_state_and_a_cancel_its_operation() {
+        let access = |name: &str, args: Value| {
+            let ops = all();
+            let op = ops.iter().find(|op| op.name() == name).expect(name);
+            op.access(&args)
+        };
+        let reads: BTreeSet<String> = all()
+            .iter()
+            .filter(|op| matches!(op.access(&json!({})), Ok(AgentAccess::Read)))
+            .map(|op| op.name().to_owned())
+            .collect();
+        let expected = [
+            "containers.env.read",
+            "containers.logs",
+            "containers.op.state",
+            ADDRESSES,
+            ENGINE_INFO,
+            GET,
+            IMAGE_LIST,
+            LIST,
+            NETWORK_LIST,
+            OP_WAIT,
+            PROBLEMS,
+            SAMPLES,
+            UPDATE_STATE,
+            USAGE,
+            VOLUME_LIST,
+        ];
+        assert_eq!(reads, BTreeSet::from(expected.map(str::to_owned)));
+        let number = "01JFZ3QK5V8N2M4R6T7W9XY001";
+        let state = AgentAccess::Object(STATE.to_owned());
+        let volume = json!({ "op": number, "name": "data" });
+        assert_eq!(access(VOLUME_REMOVE, volume), Ok(state.clone()));
+        let restart = json!({ "op": number });
+        assert_eq!(access(ENGINE_RESTART, restart.clone()), Ok(state));
+        let own = AgentAccess::Object(number.to_owned());
+        assert_eq!(access(OP_CANCEL, restart), Ok(own));
+        for op in all() {
+            assert_ne!(op.access(&json!({})), Ok(AgentAccess::Host), "{op:?}");
+        }
     }
 
     #[test]

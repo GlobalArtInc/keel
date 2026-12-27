@@ -117,6 +117,22 @@ pub(crate) async fn underway<P>(call: &Call<P>) -> Result<Vec<operation::Model>>
     Ok(alive)
 }
 
+pub(crate) async fn orphaned(
+    db: &Db,
+    runner: &dyn TaskRunner,
+) -> Result<Vec<(operation::Model, TaskState)>> {
+    let waiting = unfinished().filter(operation::Column::State.eq(State::Waiting.as_str()));
+    let mut orphaned = Vec::new();
+    for row in waiting.all(db).await? {
+        if let Some(state @ (TaskState::Done | TaskState::Failed | TaskState::Cancelled)) =
+            task_state(&row, runner).await?
+        {
+            orphaned.push((row, state));
+        }
+    }
+    Ok(orphaned)
+}
+
 fn objects_of(row: &operation::Model) -> impl Iterator<Item = &str> {
     let first = row.object.as_deref();
     first
@@ -173,14 +189,20 @@ async fn is_alive(
     runner: &dyn TaskRunner,
     now: DateTime<Utc>,
 ) -> Result<bool> {
+    Ok(match task_state(row, runner).await? {
+        Some(TaskState::Queued | TaskState::Running) => true,
+        Some(TaskState::Interrupted) => now - row.updated_at < FRESH,
+        Some(TaskState::Done | TaskState::Failed | TaskState::Cancelled) | None => false,
+    })
+}
+
+async fn task_state(row: &operation::Model, runner: &dyn TaskRunner) -> Result<Option<TaskState>> {
     let Some(task) = row.task.as_deref().and_then(|task| task.parse::<Id>().ok()) else {
-        return Ok(false);
+        return Ok(None);
     };
     match runner.state(task).await {
-        Ok(TaskState::Queued | TaskState::Running) => Ok(true),
-        Ok(TaskState::Interrupted) => Ok(now - row.updated_at < FRESH),
-        Ok(TaskState::Done | TaskState::Failed | TaskState::Cancelled) => Ok(false),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Ok(state) => Ok(Some(state)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }

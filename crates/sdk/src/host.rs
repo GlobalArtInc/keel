@@ -1,9 +1,12 @@
 use std::fmt;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use keel_types::without_value;
+use chrono::{DateTime, Utc};
+use keel_types::{AgentJob, JobState, without_value};
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Serialize;
 use serde::de::{
@@ -14,8 +17,55 @@ use serde_json::Value;
 
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_RESULT: &str = "host.error.io";
+const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
+const KEY_LIMIT: usize = 256;
 const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
+const CONNECTED_FOR: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AgentCaller {
+    Kernel,
+    Link,
+    Console,
+    Agent,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentContact {
+    pub recorded_at: Option<DateTime<Utc>>,
+    pub age: Option<Duration>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    this_boot: bool,
+}
+
+impl AgentContact {
+    pub fn new(
+        recorded_at: Option<DateTime<Utc>>,
+        age: Option<Duration>,
+        revoked_at: Option<DateTime<Utc>>,
+    ) -> Self {
+        Self {
+            recorded_at,
+            age,
+            revoked_at,
+            this_boot: false,
+        }
+    }
+
+    pub fn of_this_boot(mut self) -> Self {
+        self.this_boot = true;
+        self
+    }
+
+    pub fn connected(&self) -> bool {
+        self.this_boot
+            && self.revoked_at.is_none()
+            && self.age.is_some_and(|age| age <= CONNECTED_FOR)
+    }
+}
 
 pub trait AgentScope {
     fn product(&self) -> &str;
@@ -30,6 +80,18 @@ pub trait AgentScope {
         DEFAULT_TIMEOUT
     }
 
+    fn caller(&self) -> AgentCaller {
+        AgentCaller::Kernel
+    }
+
+    fn contact(&self) -> Option<AgentContact> {
+        None
+    }
+
+    fn jobs(&self) -> &dyn AgentJobs {
+        &NoJobs
+    }
+
     fn authenticate(&self, _purpose: &str, _bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
         Err(keyless())
     }
@@ -41,6 +103,51 @@ pub trait AgentScope {
         _tag: &[u8],
     ) -> Result<bool, AgentOpError> {
         Err(keyless())
+    }
+}
+
+pub trait AgentJobs {
+    fn start(&self, job: &AgentJob) -> Result<JobState, AgentOpError>;
+
+    fn state(&self, id: &str) -> Result<JobState, AgentOpError>;
+
+    fn log(&self, id: &str, lines: usize) -> Result<String, AgentOpError>;
+
+    fn cancel(&self, id: &str) -> Result<JobState, AgentOpError>;
+
+    fn forget(&self, id: &str) -> Result<(), AgentOpError>;
+}
+
+struct NoJobs;
+
+impl NoJobs {
+    fn refused<T>() -> Result<T, AgentOpError> {
+        Err(AgentOpError::new(
+            ERROR_UNAVAILABLE,
+            "this agent runs no jobs",
+        ))
+    }
+}
+
+impl AgentJobs for NoJobs {
+    fn start(&self, _: &AgentJob) -> Result<JobState, AgentOpError> {
+        Self::refused()
+    }
+
+    fn state(&self, _: &str) -> Result<JobState, AgentOpError> {
+        Self::refused()
+    }
+
+    fn log(&self, _: &str, _: usize) -> Result<String, AgentOpError> {
+        Self::refused()
+    }
+
+    fn cancel(&self, _: &str) -> Result<JobState, AgentOpError> {
+        Self::refused()
+    }
+
+    fn forget(&self, _: &str) -> Result<(), AgentOpError> {
+        Self::refused()
     }
 }
 
@@ -108,12 +215,48 @@ impl AgentHome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentAccess {
+    Read,
     Host,
+    Object(String),
     Home(AgentHome),
 }
 
+pub struct AgentStream(UnixStream);
+
+impl From<UnixStream> for AgentStream {
+    fn from(stream: UnixStream) -> Self {
+        Self(stream)
+    }
+}
+
+impl From<OwnedFd> for AgentStream {
+    fn from(descriptor: OwnedFd) -> Self {
+        Self(UnixStream::from(descriptor))
+    }
+}
+
+impl From<AgentStream> for OwnedFd {
+    fn from(stream: AgentStream) -> Self {
+        Self::from(stream.0)
+    }
+}
+
+impl fmt::Debug for AgentStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentStream").finish_non_exhaustive()
+    }
+}
+
 type Handler = dyn Fn(&dyn AgentScope, Value) -> Result<Value, AgentOpError> + Send + Sync;
+type Opener =
+    dyn Fn(&dyn AgentScope, Value) -> Result<(Value, AgentStream), AgentOpError> + Send + Sync;
 type Accessor = dyn Fn(&Value) -> Result<AgentAccess, AgentOpError> + Send + Sync;
+
+#[derive(Clone)]
+enum Answering {
+    Plain(Arc<Handler>),
+    Stream(Arc<Opener>),
+}
 
 #[derive(Clone)]
 pub struct AgentOp {
@@ -122,7 +265,9 @@ pub struct AgentOp {
     args: Schema,
     result: Schema,
     access: Arc<Accessor>,
-    handler: Arc<Handler>,
+    limit: Option<Duration>,
+    at_console: bool,
+    handler: Answering,
 }
 
 impl AgentOp {
@@ -134,18 +279,54 @@ impl AgentOp {
         A: DeserializeOwned + JsonSchema,
         R: Serialize + JsonSchema,
     {
-        let erased = move |scope: &dyn AgentScope, args: Value| {
-            let result = handler(scope, decoded(&args)?)?;
-            serde_json::to_value(result)
-                .map_err(|error| AgentOpError::new(ERROR_RESULT, error.to_string()))
-        };
+        let erased =
+            move |scope: &dyn AgentScope, args: Value| encoded(handler(scope, decoded(&args)?)?);
+        Self::answering::<A, R>(name, AgentAccess::Host, Answering::Plain(Arc::new(erased)))
+    }
+
+    fn answering<A: JsonSchema, R: JsonSchema>(
+        name: &str,
+        access: AgentAccess,
+        handler: Answering,
+    ) -> Self {
         Self {
             name: name.to_owned(),
             class: None,
             args: schema_for!(A),
             result: schema_for!(R),
-            access: Arc::new(|_| Ok(AgentAccess::Host)),
-            handler: Arc::new(erased),
+            access: Arc::new(move |_| Ok(access.clone())),
+            limit: None,
+            at_console: false,
+            handler,
+        }
+    }
+
+    pub fn read<A, R>(
+        name: &str,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<R, AgentOpError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        Self {
+            access: Arc::new(|_| Ok(AgentAccess::Read)),
+            ..Self::new(name, handler)
+        }
+    }
+
+    pub fn on_object<A, R>(
+        name: &str,
+        key: impl Fn(&A) -> String + Send + Sync + 'static,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<R, AgentOpError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        Self {
+            access: Arc::new(move |args| object(key(&decoded(args)?))),
+            ..Self::new(name, handler)
         }
     }
 
@@ -162,6 +343,34 @@ impl AgentOp {
             access: Arc::new(move |args| Ok(AgentAccess::Home(home(&decoded(args)?)))),
             ..Self::new(name, handler)
         }
+    }
+
+    pub fn stream<A, R>(
+        name: &str,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<(R, AgentStream), AgentOpError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        let erased = move |scope: &dyn AgentScope, args: Value| {
+            let (result, stream) = handler(scope, decoded(&args)?)?;
+            Ok((encoded(result)?, stream))
+        };
+        Self::answering::<A, R>(name, AgentAccess::Read, Answering::Stream(Arc::new(erased)))
+    }
+
+    pub fn answers_within(mut self, limit: Duration) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    pub fn at_console(mut self) -> Self {
+        self.at_console = true;
+        self
     }
 
     pub fn policy(mut self, class: &str) -> Self {
@@ -195,8 +404,40 @@ impl AgentOp {
         (self.access)(args)
     }
 
+    pub fn answer_limit(&self) -> Option<Duration> {
+        self.limit
+    }
+
+    pub fn is_stream(&self) -> bool {
+        matches!(self.handler, Answering::Stream(_))
+    }
+
+    pub fn is_at_console(&self) -> bool {
+        self.at_console
+    }
+
     pub fn run(&self, scope: &dyn AgentScope, args: Value) -> Result<Value, AgentOpError> {
-        (self.handler)(scope, args)
+        match &self.handler {
+            Answering::Plain(handler) => handler(scope, args),
+            Answering::Stream(_) => Err(AgentOpError::new(
+                ERROR_RESULT,
+                format!("{} answers with a stream", self.name),
+            )),
+        }
+    }
+
+    pub fn open(
+        &self,
+        scope: &dyn AgentScope,
+        args: Value,
+    ) -> Result<(Value, AgentStream), AgentOpError> {
+        match &self.handler {
+            Answering::Stream(opener) => opener(scope, args),
+            Answering::Plain(_) => Err(AgentOpError::new(
+                ERROR_RESULT,
+                format!("{} answers without a stream", self.name),
+            )),
+        }
     }
 }
 
@@ -205,11 +446,84 @@ fn decoded<A: DeserializeOwned>(args: &Value) -> Result<A, AgentOpError> {
         .map_err(|error| AgentOpError::new(ERROR_ARGS, without_value(&error)))
 }
 
+fn encoded<R: Serialize>(result: R) -> Result<Value, AgentOpError> {
+    serde_json::to_value(result).map_err(|error| AgentOpError::new(ERROR_RESULT, error.to_string()))
+}
+
+fn object(key: String) -> Result<AgentAccess, AgentOpError> {
+    if key.is_empty() || key.len() > KEY_LIMIT {
+        return Err(AgentOpError::new(
+            ERROR_ARGS,
+            format!("the key of the object is between 1 and {KEY_LIMIT} bytes"),
+        ));
+    }
+    Ok(AgentAccess::Object(key))
+}
+
 impl fmt::Debug for AgentOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AgentOp")
             .field("name", &self.name)
             .field("class", &self.class())
+            .finish_non_exhaustive()
+    }
+}
+
+pub trait AgentConsole {
+    fn call(&self, op: &str, args: Value) -> Result<Value, AgentOpError>;
+
+    fn say(&self, line: &str);
+
+    fn ask(&self, question: &str) -> Option<String>;
+}
+
+type Runner = dyn Fn(&dyn AgentConsole, &[String]) -> Result<(), AgentOpError> + Send + Sync;
+
+#[derive(Clone)]
+pub struct AgentCommand {
+    product: String,
+    name: String,
+    about: String,
+    run: Arc<Runner>,
+}
+
+impl AgentCommand {
+    pub fn new(
+        product: &str,
+        name: &str,
+        about: &str,
+        run: impl Fn(&dyn AgentConsole, &[String]) -> Result<(), AgentOpError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            product: product.to_owned(),
+            name: name.to_owned(),
+            about: about.to_owned(),
+            run: Arc::new(run),
+        }
+    }
+
+    pub fn product(&self) -> &str {
+        &self.product
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    pub fn run(&self, console: &dyn AgentConsole, args: &[String]) -> Result<(), AgentOpError> {
+        (self.run)(console, args)
+    }
+}
+
+impl fmt::Debug for AgentCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentCommand")
+            .field("product", &self.product)
+            .field("name", &self.name)
             .finish_non_exhaustive()
     }
 }
@@ -479,6 +793,9 @@ impl ConfigTemplate {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::sync::{Mutex, mpsc};
+
     use serde::Deserialize;
     use serde_json::json;
 
@@ -502,6 +819,93 @@ mod tests {
         fn caller_uid(&self) -> u32 {
             990
         }
+    }
+
+    #[test]
+    fn a_scope_that_offers_no_jobs_answers_unavailable() {
+        let scope = Scope(json!({}));
+        let limits = keel_types::JobLimits::new(1 << 30, Duration::from_secs(60));
+        let jobs = scope.jobs();
+        for refused in [
+            jobs.start(&AgentJob::new("a", "/bin/true", limits))
+                .map(drop),
+            jobs.state("a").map(drop),
+            jobs.log("a", 10).map(drop),
+            jobs.cancel("a").map(drop),
+            jobs.forget("a"),
+        ] {
+            assert_eq!(refused.unwrap_err().key(), "host.error.unavailable");
+        }
+    }
+
+    #[test]
+    fn a_scope_is_the_panels_own_and_knows_no_link_unless_it_says_otherwise() {
+        let scope = Scope(json!({}));
+        assert_eq!(scope.caller(), AgentCaller::Kernel);
+        assert_eq!(scope.contact(), None);
+    }
+
+    #[test]
+    fn a_node_is_connected_by_a_record_of_this_boot_a_minute_old_at_most_and_not_revoked() {
+        let at = Some(DateTime::from_timestamp(1_800_000_000, 0).unwrap());
+        let seconds = |age: u64| Some(Duration::from_secs(age));
+        for (contact, connected) in [
+            (
+                AgentContact::new(at, seconds(60), None).of_this_boot(),
+                true,
+            ),
+            (
+                AgentContact::new(at, seconds(61), None).of_this_boot(),
+                false,
+            ),
+            (AgentContact::new(at, seconds(1), None), false),
+            (AgentContact::new(at, seconds(1), at).of_this_boot(), false),
+            (AgentContact::new(at, None, None).of_this_boot(), false),
+            (AgentContact::default(), false),
+        ] {
+            assert_eq!(contact.connected(), connected, "{contact:?}");
+        }
+    }
+
+    struct Terminal(Mutex<Vec<String>>);
+
+    impl AgentConsole for Terminal {
+        fn call(&self, op: &str, args: Value) -> Result<Value, AgentOpError> {
+            Ok(json!({ "op": op, "args": args }))
+        }
+
+        fn say(&self, line: &str) {
+            self.0.lock().unwrap().push(line.to_owned());
+        }
+
+        fn ask(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_command_of_the_console_carries_its_names_and_runs_with_the_arguments_it_is_given() {
+        let purge = AgentCommand::new("vm", "trash", "List or empty the trash", |console, args| {
+            match console.ask("really?") {
+                Some(_) => Err(AgentOpError::new("vm.error.asked", "")),
+                None => {
+                    let answer = console.call("vm.trash.purge", json!(args))?;
+                    console.say(&format!("{} {}", answer["op"], answer["args"]));
+                    Ok(())
+                }
+            }
+        });
+        assert_eq!(
+            (purge.product(), purge.name(), purge.about()),
+            ("vm", "trash", "List or empty the trash")
+        );
+        let terminal = Terminal(Mutex::default());
+        purge.run(&terminal, &["purge".to_owned()]).unwrap();
+        assert_eq!(
+            *terminal.0.lock().unwrap(),
+            [r#""vm.trash.purge" ["purge"]"#]
+        );
+        assert!(format!("{purge:?}").contains("trash"), "{purge:?}");
     }
 
     #[derive(Deserialize, JsonSchema)]
@@ -572,7 +976,12 @@ mod tests {
         assert_eq!(host.access(&json!({ "name": "a" })), Ok(AgentAccess::Host));
 
         let home = |args: &Args| AgentHome::new("homes", &args.name).and("mail", "m1");
-        let op = AgentOp::in_home::<Args, Answer>("vm.libvirt.copy", home, answer);
+        let limit = Duration::from_secs(5);
+        let op = AgentOp::in_home::<Args, Answer>("vm.libvirt.copy", home, answer)
+            .answers_within(limit)
+            .at_console();
+        assert_eq!(op.answer_limit(), Some(limit));
+        assert!(op.is_at_console());
         let AgentAccess::Home(named) = op.access(&json!({ "name": "a" })).unwrap() else {
             panic!("the operation names no home");
         };
@@ -585,6 +994,99 @@ mod tests {
         let scope = Scope(json!({ "greeting": "hello" }));
         let answered = op.run(&scope, json!({ "name": "a" })).unwrap();
         assert_eq!(answered["path"], "/zones/a");
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Machine {
+        #[serde(alias = "machine")]
+        id: u32,
+    }
+
+    fn start(_: &dyn AgentScope, args: Machine) -> Result<u32, AgentOpError> {
+        Ok(args.id)
+    }
+
+    #[test]
+    fn an_agent_op_changes_the_host_reads_or_changes_the_object_its_decoded_arguments_name() {
+        let limit = Duration::from_secs(5);
+        let host = AgentOp::new::<Machine, u32>("vm.host.tune", start);
+        assert_eq!(host.access(&json!({ "id": 7 })), Ok(AgentAccess::Host));
+        assert_eq!(host.answer_limit(), None);
+        let read = AgentOp::read::<Machine, u32>("vm.machine.get", start).answers_within(limit);
+        assert_eq!(read.access(&json!({ "id": 7 })), Ok(AgentAccess::Read));
+        assert_eq!(read.answer_limit(), Some(limit));
+        assert!(!read.is_at_console());
+        assert!(read.at_console().is_at_console());
+        let key = |args: &Machine| args.id.to_string();
+        let object = AgentOp::on_object::<Machine, u32>("vm.machine.start", key, start);
+        let scope = Scope(json!({}));
+        for spelling in [r#"{"id":7}"#, r#"{ "\u0069d": 7 }"#, r#"{"machine":7}"#] {
+            let args: Value = serde_json::from_str(spelling).unwrap();
+            let access = object.access(&args);
+            assert_eq!(
+                access,
+                Ok(AgentAccess::Object("7".to_owned())),
+                "{spelling}"
+            );
+            assert_eq!(object.run(&scope, args), Ok(json!(7)), "{spelling}");
+        }
+        for refused in [json!({}), json!({ "id": "7" }), json!({ "id": 7, "x": 1 })] {
+            let error = object.access(&refused).unwrap_err();
+            assert_eq!(error.key(), "host.error.args", "{refused}");
+            assert_eq!(object.run(&scope, refused).unwrap_err(), error);
+        }
+        let sized = AgentOp::on_object::<Machine, u32>(
+            "vm.machine.stop",
+            |args| "k".repeat(args.id as usize),
+            start,
+        );
+        assert!(sized.access(&json!({ "id": 256 })).is_ok());
+        for bytes in [0, 257] {
+            let error = sized.access(&json!({ "id": bytes })).unwrap_err();
+            assert_eq!(error.key(), "host.error.args", "{bytes}");
+        }
+    }
+
+    #[test]
+    fn a_stream_operation_reads_and_opens_a_working_stream_beside_its_result() {
+        let (hand, handed) = mpsc::channel();
+        let console = AgentOp::stream::<Machine, u32>("vm.machine.console", move |_, args| {
+            let (kernel, product) = UnixStream::pair()
+                .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))?;
+            hand.send(product)
+                .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))?;
+            Ok((args.id, AgentStream::from(OwnedFd::from(kernel))))
+        });
+        let scope = Scope(json!({}));
+        assert!(console.is_stream());
+        assert_eq!(console.access(&json!({ "id": 7 })), Ok(AgentAccess::Read));
+        let (data, stream) = console.open(&scope, json!({ "id": 7 })).unwrap();
+        assert_eq!(data, json!(7));
+        assert_eq!(format!("{stream:?}"), "AgentStream { .. }");
+        let mut kernel = UnixStream::from(OwnedFd::from(stream));
+        kernel.write_all(b"ping").unwrap();
+        drop(kernel);
+        let mut read = String::new();
+        let mut product = handed.recv().unwrap();
+        product.read_to_string(&mut read).unwrap();
+        assert_eq!(read, "ping");
+        let refused = console
+            .open(&scope, json!({ "id": 7, "x": 1 }))
+            .unwrap_err();
+        assert_eq!(refused.key(), "host.error.args");
+        assert_eq!(
+            console.run(&scope, json!({ "id": 7 })),
+            Err(AgentOpError::new(
+                "host.error.io",
+                "vm.machine.console answers with a stream"
+            ))
+        );
+        let plain = AgentOp::new::<Machine, u32>("vm.machine.start", start);
+        assert!(!plain.is_stream());
+        assert_eq!(
+            plain.open(&scope, json!({ "id": 7 })).unwrap_err(),
+            AgentOpError::new("host.error.io", "vm.machine.start answers without a stream")
+        );
     }
 
     #[derive(Deserialize, JsonSchema)]

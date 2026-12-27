@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const WORK: &str = "probe.work";
+const BRIEF: &str = "probe.work.brief";
 const CLASS: &str = "probe";
 const DELETE: &str = "host.user.delete";
 const ALICE: &str = "keel-demo-alice";
@@ -53,10 +54,10 @@ impl Events {
     }
 }
 
-fn work(events: &Arc<Events>) -> Operation {
+fn work(name: &str, events: &Arc<Events>) -> Operation {
     let asked = Arc::clone(events);
     let events = Arc::clone(events);
-    Operation::new(WORK, CLASS, move |_, args| {
+    Operation::new(name, CLASS, move |_, args| {
         let mark = args["mark"].as_str().unwrap();
         events.record(&format!("enter {mark}"));
         match args["end"].as_str() {
@@ -118,6 +119,10 @@ struct Site {
 
 impl Site {
     fn start() -> Self {
+        Self::within(180)
+    }
+
+    fn within(answer_seconds: u64) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         for sub in ["www", "maildirs", "dumps", "bin", "spool"] {
@@ -137,7 +142,7 @@ impl Site {
             tool(root, name, body);
         }
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000009 }}\n  file_roots: {{ www: {root}/www, maildirs: {root}/maildirs, dumps: {root}/dumps }}\n  exec_allow: [{{ mariadb: [{root}/bin/mariadb] }}, {{ mariadb-dump: [{root}/bin/mariadb-dump] }}]\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ probe: {{ homes: www, maildirs: maildirs }} }} }}\n    dns: {{ drop_in_prefix: keel-dns- }}\n  tools: {{ getent: {root}/bin/getent, usermod: {root}/bin/usermod, userdel: {root}/bin/userdel, cron_spool: {root}/spool }}\n",
+            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000009 }}\n  file_roots: {{ www: {root}/www, maildirs: {root}/maildirs, dumps: {root}/dumps }}\n  exec_allow: [{{ mariadb: [{root}/bin/mariadb] }}, {{ mariadb-dump: [{root}/bin/mariadb-dump] }}]\n  timeouts: {{ answer_seconds: {answer_seconds} }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ probe: {{ homes: www, maildirs: maildirs }} }} }}\n    dns: {{ drop_in_prefix: keel-dns- }}\n  tools: {{ getent: {root}/bin/getent, usermod: {root}/bin/usermod, userdel: {root}/bin/userdel, cron_spool: {root}/spool }}\n",
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).unwrap();
@@ -148,7 +153,13 @@ impl Site {
             fs::metadata(root).unwrap().uid(),
             root.join("templates"),
         )
-        .extend(vec![work(&events)], Vec::new())
+        .extend(
+            vec![
+                work(WORK, &events).answers_within(10 * PATIENCE),
+                work(BRIEF, &events),
+            ],
+            Vec::new(),
+        )
         .unwrap();
         let socket = root.join("agent.sock");
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -318,6 +329,31 @@ fn a_deletion_whose_account_moved_while_it_waited_waits_for_the_new_home_too() {
 }
 
 #[test]
+fn what_gets_no_turn_within_the_limit_of_its_answer_is_busy_and_never_done() {
+    let site = Site::within(3);
+    let former = site.working(ALICE, "former");
+    let present = site.working("keel-demo-moved", "present");
+    let brief = site.demo(BRIEF, json!({ "home": ALICE, "mark": "brief" }));
+    assert_eq!(brief.refused(), "host.error.busy");
+
+    let alice = site.demo(DELETE, json!({ "name": "kd_alice" }));
+    site.eventually("the account is looked up", || {
+        site.called("getent kd_alice") > 0
+    });
+    site.homes("keel-demo-moved");
+    site.open("former");
+    former.done();
+    assert_eq!(alice.refused(), "host.error.busy");
+
+    site.open("present");
+    present.done();
+    let bob = site.demo(DELETE, json!({ "name": "kd_bob" }));
+    assert_eq!(bob.done(), json!({ "removed": true }));
+    assert_eq!(site.called("usermod kd_alice"), 0);
+    assert_eq!(site.events.at("enter brief"), None);
+}
+
+#[test]
 fn a_request_the_policy_or_its_arguments_refuse_does_not_wait_for_the_home() {
     let site = Site::start();
     let working = site.working(ALICE, "work");
@@ -388,6 +424,9 @@ fn a_copy_of_mariadb_holds_back_the_creation_and_the_removal_of_its_own_database
         site.eventually(copy, || root.join(format!("{copy}-runs")).exists());
         let listed = mariadb(json!({ "statement": "database.list" })).done();
         assert_eq!(listed, json!({ "databases": [], "unassigned": [] }));
+        let absent = json!({ "dest": { "root": "www", "name": "keel-demo-none" } });
+        let removed = site.demo("host.fs.remove", absent).done();
+        assert_eq!(removed, json!({ "removed": false }));
         let elsewhere = json!({ "root": "www", "name": "keel-demo-1.sql" });
         let refused = json!({ "statement": copy, "database": "kd_shop", side: elsewhere });
         assert_eq!(mariadb(refused).refused(), "host.error.policy", "{copy}");

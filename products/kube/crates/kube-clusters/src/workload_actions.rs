@@ -515,6 +515,7 @@ impl Actor {
             subject: Some(subject.to_owned()),
             params,
             result: None,
+            nodes: Vec::new(),
             outcome,
             at: self.clock.now(),
             elapsed: started.elapsed(),

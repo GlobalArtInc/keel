@@ -287,6 +287,7 @@ fn neighbour(harness: &Harness, params: Value) -> AuditEvent {
         params,
         subject: None,
         result: None,
+        nodes: Vec::new(),
         outcome: AuditOutcome::Committed,
         at: harness.clock().now(),
         elapsed: Duration::ZERO,

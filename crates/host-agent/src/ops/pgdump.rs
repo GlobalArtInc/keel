@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::script::{HELD, Staging, VERSION};
-use super::turns::{Object, Turn, Turns};
+use super::locks::{Claim, Locks};
+use super::turns::Object;
 use super::{Call, Dest, exec, parse, seal};
 use crate::policy::Policy;
 use crate::process::{self, Input};
@@ -22,8 +23,8 @@ use crate::software;
 
 mod script;
 
-const OP_DUMP: &str = "host.postgres.dump";
-const OP_IMPORT: &str = "host.postgres.import";
+pub(super) const OP_DUMP: &str = "host.postgres.dump";
+pub(super) const OP_IMPORT: &str = "host.postgres.import";
 const PROGRAM: &str = "postgresql";
 const LIMIT: &str = "mariadb-dump";
 const DUMPS_ROOT: &str = "dumps";
@@ -136,25 +137,60 @@ struct Errand<'a> {
     limit: Option<Duration>,
 }
 
+impl Dump {
+    fn path(&self, call: &Call<'_>) -> Result<PathBuf, Failure> {
+        database_name(&self.database)?;
+        dumps_root(&self.dest)?;
+        call.resolve(&self.dest)
+    }
+}
+
+impl Import {
+    fn path(&self, call: &Call<'_>) -> Result<PathBuf, Failure> {
+        database_name(&self.database)?;
+        logins(&self.access)?;
+        dumps_root(&self.source)?;
+        call.resolve(&self.source)
+    }
+}
+
+pub(super) fn claim(call: &Call<'_>, locks: &Locks, request: &Request) -> Result<Claim, Failure> {
+    let database = if request.op == OP_DUMP {
+        let args = parse::<Dump>(&request.args)?;
+        args.path(call)?;
+        args.database
+    } else {
+        let args = parse::<Import>(&request.args)?;
+        args.path(call)?;
+        args.database
+    };
+    let limit = Cluster::open(call.policy, Instant::now())?.limit;
+    let refusal = format!(
+        "another dump or restore of the PostgreSQL database {database} did not end within {} s",
+        limit.as_secs()
+    );
+    Ok(locks
+        .objects([Object::PostgresDatabase(database)])
+        .within(limit, refusal))
+}
+
 pub(super) fn execute(
     call: &Call<'_>,
-    turns: &Turns,
+    since: Instant,
     request: &Request,
 ) -> Option<Result<Value, Failure>> {
     let args = &request.args;
     match request.op.as_str() {
-        OP_DUMP => Some(parse(args).and_then(|args| dump(call, turns, args))),
-        OP_IMPORT => Some(parse(args).and_then(|args| import(call, turns, args))),
+        OP_DUMP => Some(parse(args).and_then(|args| dump(call, since, args))),
+        OP_IMPORT => Some(parse(args).and_then(|args| import(call, since, args))),
         _ => None,
     }
 }
 
-fn dump(call: &Call<'_>, turns: &Turns, args: Dump) -> Result<Value, Failure> {
-    let mut cluster = Cluster::open(call.policy)?;
-    let database = database_name(&args.database)?;
-    dumps_root(&args.dest)?;
-    let target = call.resolve(&args.dest)?;
-    let _turn = cluster.turn(turns, database)?;
+fn dump(call: &Call<'_>, since: Instant, args: Dump) -> Result<Value, Failure> {
+    let mut cluster = Cluster::open(call.policy, since)?;
+    let target = args.path(call)?;
+    let database = args.database.as_str();
     cluster.supported()?;
     let held = cluster.held(database)?;
     cluster.bound(held.size);
@@ -168,19 +204,16 @@ fn dump(call: &Call<'_>, turns: &Turns, args: Dump) -> Result<Value, Failure> {
     Ok(json!({ "bytes": bytes, "size": held.size }))
 }
 
-fn import(call: &Call<'_>, turns: &Turns, args: Import) -> Result<Value, Failure> {
-    let mut cluster = Cluster::open(call.policy)?;
-    let database = database_name(&args.database)?;
-    logins(&args.access)?;
-    dumps_root(&args.source)?;
-    let path = call.resolve(&args.source)?;
+fn import(call: &Call<'_>, since: Instant, args: Import) -> Result<Value, Failure> {
+    let mut cluster = Cluster::open(call.policy, since)?;
+    let path = args.path(call)?;
+    let database = args.database.as_str();
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(OFlag::O_NOFOLLOW.bits())
         .open(&path)
         .map_err(|error| Failure::io(path.display(), &error))?;
     seal::verify(&path, &mut file)?;
-    let _turn = cluster.turn(turns, database)?;
     cluster.supported()?;
     let held = cluster.held(database)?;
     let lifetime = cluster
@@ -207,14 +240,14 @@ fn import(call: &Call<'_>, turns: &Turns, args: Import) -> Result<Value, Failure
 }
 
 impl<'p> Cluster<'p> {
-    fn open(policy: &'p Policy) -> Result<Self, Failure> {
+    fn open(policy: &'p Policy, since: Instant) -> Result<Self, Failure> {
         software::permitted(policy, PROGRAM)?;
         let limit = policy.timeout(LIMIT);
         Ok(Self {
             policy,
             port: port(&policy.tools().postgresql_socket)?,
             limit,
-            deadline: Instant::now() + limit,
+            deadline: since + limit,
             share: None,
         })
     }
@@ -224,19 +257,6 @@ impl<'p> Cluster<'p> {
         self.deadline = self.deadline.min(Instant::now() + time);
         self.share = Some(Share { time, size });
         time
-    }
-
-    fn turn<'t>(&self, turns: &'t Turns, database: &str) -> Result<Turn<'t>, Failure> {
-        let object = Object::PostgresDatabase(database.to_owned());
-        turns.take_by(object, self.deadline).ok_or_else(|| {
-            Failure::new(
-                ERROR_BUSY,
-                format!(
-                    "another dump or restore of the PostgreSQL database {database} did not end within {} s",
-                    self.limit.as_secs()
-                ),
-            )
-        })
     }
 
     fn left(&self) -> Result<Duration, Failure> {

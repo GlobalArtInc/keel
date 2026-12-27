@@ -429,6 +429,7 @@ fn event<P>(
         subject: Some(row.id.clone()),
         params: named,
         result: None,
+        nodes: Vec::new(),
         outcome: AuditOutcome::Committed,
         at: call.require::<dyn Clock>()?.now(),
         elapsed: Duration::ZERO,

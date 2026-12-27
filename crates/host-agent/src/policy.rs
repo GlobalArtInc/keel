@@ -42,9 +42,14 @@ const ACCOUNT_NAME_LIMIT: usize = 32;
 const OVERFLOW_IDS: [u32; 2] = [65534, 65535];
 const DEFAULT_KILL: &str = "kill";
 pub(crate) const DEFAULT_KEEL: &str = "/proc/self/exe";
+const DEFAULT_JOURNALCTL: &str = "journalctl";
+const DEFAULT_JOBS: &str = "/var/lib/keel-agent/jobs";
+const DEFAULT_CREDENTIALS: &str = "/run/keel-agent/credentials";
+const DEFAULT_UNITS: &str = "/run/systemd/system";
 const VERSION_WILDCARD: char = '*';
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
+const ANSWER_MARGIN_SECONDS: u64 = 60;
 const PACKAGE_NAME_LIMIT: usize = 128;
 
 pub(crate) mod tool {
@@ -63,12 +68,13 @@ pub(crate) mod tool {
     pub(crate) const KILL: &str = "kill";
     pub(crate) const KEEL: &str = "keel";
     pub(crate) const SYSTEMD_RUN: &str = "systemd_run";
+    pub(crate) const JOURNALCTL: &str = "journalctl";
     pub(crate) const RUNUSER: &str = "runuser";
     pub(crate) const PG_CREATECLUSTER: &str = "pg_createcluster";
     pub(crate) const PG_LSCLUSTERS: &str = "pg_lsclusters";
     pub(crate) const SYSTEMD_TMPFILES: &str = "systemd_tmpfiles";
 
-    pub(super) const RUN: [&str; 19] = [
+    pub(super) const RUN: [&str; 20] = [
         SYSTEMCTL,
         GETENT,
         USERADD,
@@ -84,6 +90,7 @@ pub(crate) mod tool {
         KILL,
         KEEL,
         SYSTEMD_RUN,
+        JOURNALCTL,
         RUNUSER,
         PG_CREATECLUSTER,
         PG_LSCLUSTERS,
@@ -220,6 +227,8 @@ struct Timeouts {
     default_seconds: u64,
     #[serde(default, deserialize_with = "timeout_tools")]
     tools: BTreeMap<String, u64>,
+    #[serde(default)]
+    answer_seconds: Option<u64>,
 }
 
 fn timeout_tools<'de, D>(deserializer: D) -> Result<BTreeMap<String, u64>, D::Error>
@@ -254,6 +263,7 @@ impl Default for Timeouts {
         Self {
             default_seconds: DEFAULT_TIMEOUT_SECONDS,
             tools: BTreeMap::new(),
+            answer_seconds: None,
         }
     }
 }
@@ -462,6 +472,14 @@ pub(crate) struct Tools {
     pub(crate) dpkg: PathBuf,
     #[serde(default = "default_systemd_run")]
     pub(crate) systemd_run: PathBuf,
+    #[serde(default = "default_journalctl")]
+    pub(crate) journalctl: PathBuf,
+    #[serde(default = "default_jobs")]
+    pub(crate) jobs: PathBuf,
+    #[serde(default = "default_credentials")]
+    pub(crate) credentials: PathBuf,
+    #[serde(default = "default_units")]
+    pub(crate) units: PathBuf,
     #[serde(default = "default_software_dir")]
     pub(crate) software_dir: PathBuf,
     #[serde(default = "default_agent_dir")]
@@ -560,6 +578,22 @@ fn default_systemd_run() -> PathBuf {
     PathBuf::from(DEFAULT_SYSTEMD_RUN)
 }
 
+fn default_journalctl() -> PathBuf {
+    PathBuf::from(DEFAULT_JOURNALCTL)
+}
+
+fn default_jobs() -> PathBuf {
+    PathBuf::from(DEFAULT_JOBS)
+}
+
+fn default_credentials() -> PathBuf {
+    PathBuf::from(DEFAULT_CREDENTIALS)
+}
+
+fn default_units() -> PathBuf {
+    PathBuf::from(DEFAULT_UNITS)
+}
+
 fn default_software_dir() -> PathBuf {
     PathBuf::from(DEFAULT_SOFTWARE_DIR)
 }
@@ -622,6 +656,10 @@ impl Default for Tools {
             keel: default_keel(),
             dpkg: default_dpkg(),
             systemd_run: default_systemd_run(),
+            journalctl: default_journalctl(),
+            jobs: default_jobs(),
+            credentials: default_credentials(),
+            units: default_units(),
             software_dir: default_software_dir(),
             agent_dir: default_agent_dir(),
             runuser: default_runuser(),
@@ -810,13 +848,21 @@ impl Policy {
             }
         }
         for (name, seconds) in
-            std::iter::once(("default_seconds", &policy.timeouts.default_seconds)).chain(
-                policy
-                    .timeouts
-                    .tools
-                    .iter()
-                    .map(|(name, seconds)| (name.as_str(), seconds)),
-            )
+            std::iter::once(("default_seconds", &policy.timeouts.default_seconds))
+                .chain(
+                    policy
+                        .timeouts
+                        .answer_seconds
+                        .iter()
+                        .map(|seconds| ("answer_seconds", seconds)),
+                )
+                .chain(
+                    policy
+                        .timeouts
+                        .tools
+                        .iter()
+                        .map(|(name, seconds)| (name.as_str(), seconds)),
+                )
         {
             if !(1..=MAX_TIMEOUT_SECONDS).contains(seconds) {
                 return Err(PolicyError::Timeout {
@@ -867,6 +913,10 @@ impl Policy {
             ("keel", &policy.tools.keel),
             ("dpkg", &policy.tools.dpkg),
             ("systemd_run", &policy.tools.systemd_run),
+            ("journalctl", &policy.tools.journalctl),
+            ("jobs", &policy.tools.jobs),
+            ("credentials", &policy.tools.credentials),
+            ("units", &policy.tools.units),
             ("software_dir", &policy.tools.software_dir),
             ("agent_dir", &policy.tools.agent_dir),
             ("runuser", &policy.tools.runuser),
@@ -981,6 +1031,18 @@ impl Policy {
                 .copied()
                 .unwrap_or(self.timeouts.default_seconds),
         )
+    }
+
+    pub(crate) fn answer_limit(&self) -> Duration {
+        let timeouts = &self.timeouts;
+        Duration::from_secs(timeouts.answer_seconds.unwrap_or_else(|| {
+            timeouts
+                .tools
+                .values()
+                .copied()
+                .fold(timeouts.default_seconds, u64::max)
+                + ANSWER_MARGIN_SECONDS
+        }))
     }
 
     pub(crate) fn allows_package(&self, name: &str) -> bool {
@@ -1276,9 +1338,14 @@ policy:
         assert_eq!(policy.timeout("nginx.test"), Duration::from_secs(5));
         assert_eq!(policy.timeout("apt_get"), Duration::from_secs(1800));
         assert_eq!(policy.timeout("systemctl"), Duration::from_secs(30));
-        let policy = Policy::parse("policy:\n  timeouts: { tools: { keel: 9 } }\n").unwrap();
+        let policy = Policy::parse(
+            "policy:\n  timeouts: { tools: { keel: 9, systemd_run: 10, journalctl: 11 } }\n",
+        )
+        .unwrap();
         assert_eq!(policy.timeout("getent"), Duration::from_secs(120));
         assert_eq!(policy.timeout("keel"), Duration::from_secs(9));
+        assert_eq!(policy.timeout("systemd_run"), Duration::from_secs(10));
+        assert_eq!(policy.timeout("journalctl"), Duration::from_secs(11));
     }
 
     #[test]
@@ -1302,6 +1369,39 @@ policy:
             PolicyError::TimeoutTool(name) if name == "certbot"
         ));
         assert!(Policy::parse("policy:\n  timeouts: { default_seconds: 86400 }\n").is_ok());
+    }
+
+    #[test]
+    fn the_answer_limit_is_bounded_and_by_default_a_minute_over_the_longest_process_limit() {
+        for (timeouts, seconds) in [
+            ("{ answer_seconds: 5 }", 5),
+            ("{ answer_seconds: 86400 }", 86400),
+            ("{ default_seconds: 30 }", 90),
+            (
+                "{ default_seconds: 30, tools: { apt_get: 1800, keel: 9 } }",
+                1860,
+            ),
+            ("{ tools: { keel: 9 } }", 180),
+        ] {
+            let policy = Policy::parse(&format!("policy:\n  timeouts: {timeouts}\n")).unwrap();
+            assert_eq!(
+                policy.answer_limit(),
+                Duration::from_secs(seconds),
+                "{timeouts}"
+            );
+        }
+        let policy = Policy::parse("policy: {}\n").unwrap();
+        assert_eq!(policy.answer_limit(), Duration::from_secs(180));
+        for refused in ["0", "86401"] {
+            let text = format!("policy:\n  timeouts: {{ answer_seconds: {refused} }}\n");
+            assert!(
+                matches!(
+                    Policy::parse(&text).unwrap_err(),
+                    PolicyError::Timeout { name } if name == "answer_seconds"
+                ),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -1367,6 +1467,14 @@ policy:
             Path::new("/run/keel-panel-pg")
         );
         assert_eq!(policy.tools().keel, Path::new("/proc/self/exe"));
+        assert_eq!(policy.tools().systemd_run, Path::new("systemd-run"));
+        assert_eq!(policy.tools().journalctl, Path::new("journalctl"));
+        assert_eq!(policy.tools().jobs, Path::new("/var/lib/keel-agent/jobs"));
+        assert_eq!(
+            policy.tools().credentials,
+            Path::new("/run/keel-agent/credentials")
+        );
+        assert_eq!(policy.tools().units, Path::new("/run/systemd/system"));
         assert_eq!(policy.tools().runuser, Path::new("runuser"));
         assert_eq!(policy.tools().system_root, Path::new("/"));
         assert_eq!(policy.tools().agent_dir, Path::new("/var/lib/keel-agent"));

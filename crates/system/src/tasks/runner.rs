@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
@@ -11,6 +11,7 @@ use keel_sdk::sea_orm::{
 };
 use keel_sdk::serde_json;
 use keel_sdk::system::{Frame, LiveEvents, ParamMasker, TaskRunner, TaskSpec};
+pub use keel_sdk::task::INTERRUPTED_KEY as ERROR_INTERRUPTED;
 use keel_sdk::types::{CallError, TaskProgress, TaskState};
 use tokio::sync::Notify;
 
@@ -21,7 +22,6 @@ use super::worker::{ACTING, STOP_GRACE, in_service, quiesce};
 use crate::nul;
 
 pub const FRAME_KIND: &str = "task.progress";
-pub const ERROR_INTERRUPTED: &str = "task.error.interrupted";
 pub const ERROR_NOT_RUNNING: &str = "task.error.not_running";
 pub const ERROR_NOT_FOUND: &str = "task.error.not_found";
 pub const ERROR_NOT_LOCAL: &str = "task.error.not_local";
@@ -36,8 +36,27 @@ pub(super) struct Shared {
     pub data_dir: PathBuf,
     pub wake: Notify,
     pub settled: Notify,
+    pub max_running: usize,
     draining: AtomicBool,
-    running: Mutex<BTreeMap<Id, Arc<JobSink>>>,
+    stopping: AtomicBool,
+    jobs: Mutex<Jobs>,
+}
+
+pub(super) type Running = Vec<(Id, Arc<JobSink>)>;
+
+#[derive(Default)]
+struct Jobs {
+    running: BTreeMap<Id, Arc<JobSink>>,
+    requeue: bool,
+}
+
+impl Jobs {
+    fn running(&self) -> Running {
+        self.running
+            .iter()
+            .map(|(id, sink)| (*id, sink.clone()))
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -46,8 +65,17 @@ pub struct Runner {
 }
 
 impl Shared {
+    fn jobs(&self) -> MutexGuard<'_, Jobs> {
+        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn is_draining(&self) -> bool {
-        self.draining.load(Ordering::SeqCst)
+        self.stopping.load(Ordering::SeqCst) || self.draining.load(Ordering::SeqCst)
+    }
+
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.wake.notify_one();
     }
 
     pub fn drain(&self) {
@@ -56,40 +84,45 @@ impl Shared {
     }
 
     pub fn resume(&self) {
+        self.requeue();
         self.draining.store(false, Ordering::SeqCst);
         self.wake.notify_one();
     }
 
-    pub fn running(&self) -> Vec<(Id, Arc<JobSink>)> {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .map(|(id, sink)| (*id, sink.clone()))
-            .collect()
+    pub fn requeue(&self) {
+        self.jobs().requeue = true;
+    }
+
+    pub fn running(&self) -> Running {
+        self.jobs().running()
+    }
+
+    pub fn take_requeue(&self) -> (Running, bool) {
+        let mut jobs = self.jobs();
+        let requeue = std::mem::take(&mut jobs.requeue);
+        (jobs.running(), requeue)
     }
 
     pub fn running_sink(&self, id: Id) -> Option<Arc<JobSink>> {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&id)
-            .cloned()
+        self.jobs().running.get(&id).cloned()
     }
 
     pub fn start_running(&self, id: Id, sink: Arc<JobSink>) {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, sink);
+        self.jobs().running.insert(id, sink);
     }
 
-    pub fn stop_running(&self, id: Id) {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&id);
+    pub fn stop_running(&self, id: Id, requeue: bool) {
+        {
+            let mut jobs = self.jobs();
+            jobs.running.remove(&id);
+            jobs.requeue |= requeue;
+        }
         self.wake.notify_one();
+        self.settled.notify_waiters();
+    }
+
+    pub fn leave_unclaimed(&self, id: Id) {
+        self.jobs().running.remove(&id);
         self.settled.notify_waiters();
     }
 
@@ -157,6 +190,8 @@ impl Shared {
             finished_at: Set(None),
             file_name: Set(None),
             file_type: Set(None),
+            sequence: Set(Some(spec.sequence).filter(|keys| !keys.is_empty())),
+            cancel_requested: Set(false),
         }
         .insert(db)
         .await?;
@@ -235,6 +270,63 @@ impl Shared {
             Some(Expr::cust(in_service())),
         )
         .await
+    }
+
+    pub async fn cancel(&self, id: Id) -> Result<()> {
+        if self.end_unbegun(id).await? {
+            return Ok(());
+        }
+        let pressed = self.press(id).await?;
+        if pressed && self.flag(id) {
+            return Ok(());
+        }
+        let row = self.load(id).await?;
+        match state_of(&row)? {
+            TaskState::Queued | TaskState::Cancelled if pressed => Ok(()),
+            TaskState::Interrupted if pressed && row.resumable => Ok(()),
+            TaskState::Running if self.flag(id) => Ok(()),
+            TaskState::Running => Err(KeelError::conflict(ERROR_NOT_LOCAL).param("id", row.id)),
+            state => Err(KeelError::conflict(ERROR_FINISHED)
+                .param("id", row.id)
+                .param("state", state.as_str())),
+        }
+    }
+
+    async fn end_unbegun(&self, id: Id) -> Result<bool> {
+        let ended = self
+            .transition_if(
+                id,
+                &[TaskState::Queued],
+                TaskState::Cancelled,
+                Outcome::Ended,
+                Some(job::Column::StartedAt.is_null()),
+            )
+            .await?;
+        Ok(ended.is_some())
+    }
+
+    async fn press(&self, id: Id) -> Result<bool> {
+        let open = [TaskState::Queued.as_str(), TaskState::Running.as_str()];
+        let goes_on = Condition::all()
+            .add(job::Column::State.eq(TaskState::Interrupted.as_str()))
+            .add(job::Column::Resumable.eq(true));
+        let pressed = job::Entity::update_many()
+            .filter(job::Column::Id.eq(id.to_string()))
+            .filter(
+                Condition::any()
+                    .add(job::Column::State.is_in(open))
+                    .add(goes_on),
+            )
+            .col_expr(job::Column::CancelRequested, Expr::value(true))
+            .exec(&self.db)
+            .await?;
+        Ok(pressed.rows_affected > 0)
+    }
+
+    fn flag(&self, id: Id) -> bool {
+        self.running_sink(id)
+            .map(|sink| sink.request_cancel())
+            .is_some()
     }
 
     async fn transition_if(
@@ -335,6 +427,7 @@ impl Runner {
         live: Arc<dyn LiveEvents>,
         masker: Arc<dyn ParamMasker>,
         data_dir: &Path,
+        max_running: usize,
     ) -> Arc<Shared> {
         let shared = Arc::new(Shared {
             db,
@@ -344,8 +437,10 @@ impl Runner {
             data_dir: data_dir.to_path_buf(),
             wake: Notify::new(),
             settled: Notify::new(),
+            max_running,
             draining: AtomicBool::new(false),
-            running: Mutex::new(BTreeMap::new()),
+            stopping: AtomicBool::new(false),
+            jobs: Mutex::default(),
         });
         if self.shared.set(shared.clone()).is_err() {
             tracing::warn!("the task runner was started twice; the first start stays");
@@ -440,29 +535,10 @@ impl TaskRunner for Runner {
     }
 
     async fn cancel(&self, id: Id) -> Result<()> {
-        let shared = self.shared()?;
-        let row = shared.load(id).await?;
-        match state_of(&row)? {
-            TaskState::Running if let Some(sink) = shared.running_sink(id) => {
-                sink.request_cancel();
-                Ok(())
-            }
-            TaskState::Queued => {
-                shared
-                    .transition(
-                        id,
-                        &[TaskState::Queued],
-                        TaskState::Cancelled,
-                        Outcome::Ended,
-                    )
-                    .await?;
-                Ok(())
-            }
-            TaskState::Running => Err(KeelError::conflict(ERROR_NOT_LOCAL).param("id", row.id)),
-            state => Err(KeelError::conflict(ERROR_FINISHED)
-                .param("id", row.id)
-                .param("state", state.as_str())),
-        }
+        let shared = self.shared()?.clone();
+        tokio::spawn(async move { shared.cancel(id).await })
+            .await
+            .map_err(|error| KeelError::internal("keel.error.internal").source(error))?
     }
 
     async fn cancel_queued(&self, db: &Db, account: Id, except: Id) -> Result<u64> {
@@ -548,6 +624,8 @@ mod tests {
             finished_at: None,
             file_name: None,
             file_type: None,
+            sequence: None,
+            cancel_requested: false,
         };
         let error = state_of(&row).expect_err("paused is not a state");
         assert_eq!(error.key(), ERROR_STATE);

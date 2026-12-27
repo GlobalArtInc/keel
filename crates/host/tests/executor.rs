@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -10,7 +11,7 @@ use keel_host::api::{Attributes, CronJob, Dest, HostExecutor, Origin};
 use keel_sdk::prelude::*;
 use keel_sdk::types::{Envelope, ErrorCode};
 use keel_testkit::{Harness, Who};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -102,6 +103,11 @@ struct Size {
     bytes: u64,
 }
 
+#[derive(Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
+struct Echoing {
+    product: String,
+}
+
 fn page_origin(principal: &Principal, request_id: &str) -> Origin {
     Origin::new(PRODUCT, principal, request_id)
 }
@@ -132,6 +138,21 @@ fn size(scope: &dyn AgentScope, args: SizeArgs) -> std::result::Result<Size, Age
     })
 }
 
+fn echo(
+    scope: &dyn AgentScope,
+    _: Nothing,
+) -> std::result::Result<(Echoing, AgentStream), AgentOpError> {
+    let (near, far) = UnixStream::pair()
+        .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))?;
+    std::thread::spawn(move || std::io::copy(&mut &far, &mut &far));
+    Ok((
+        Echoing {
+            product: scope.product().to_owned(),
+        },
+        AgentStream::from(near),
+    ))
+}
+
 static PROBE: ModuleDef = ModuleDef {
     id: "probe",
     version: "0.1.0",
@@ -146,7 +167,8 @@ fn probe(r: &mut Registrar) -> Result<()> {
         .contribute(
             ConfigTemplate::new(PAGE_TEMPLATE, "<h1>{{ title }}</h1>\n").validate(PAGE_CHECK),
         )
-        .contribute(AgentOp::new::<SizeArgs, Size>("probe.size", size).policy("probe"));
+        .contribute(AgentOp::new::<SizeArgs, Size>("probe.size", size).policy("probe"))
+        .contribute(AgentOp::stream::<Nothing, Echoing>("probe.echo", echo).policy("probe"));
     r.function(
         function::<Page, Published>("probe.publish")
             .kind(Kind::Action)
@@ -669,5 +691,72 @@ async fn the_typed_client_speaks_the_catalogue_of_the_agent() {
             >= 15,
         "{text}"
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_module_opens_a_stream_through_the_agent_and_talks_over_it() {
+    let site = Site::new();
+    let harness = Harness::new()
+        .module(&keel_host::MODULE)
+        .module(&PROBE)
+        .agent(&site.policy())
+        .boot()
+        .await;
+    let host = harness
+        .registry()
+        .services()
+        .get::<dyn HostExecutor>()
+        .expect("the host module provides the executor");
+    let client = host.on(page_origin(harness.principal(Who::Admin), "req-stream"));
+    let echoing = Echoing {
+        product: PRODUCT.to_owned(),
+    };
+
+    let (opened, stream) = client
+        .stream::<_, Echoing>("probe.echo", &Nothing {})
+        .await
+        .unwrap();
+    assert_eq!(opened, echoing);
+    let sent: Vec<u8> = (0..1024 * 1024_u32).map(|at| (at % 251) as u8).collect();
+    let (mut read, mut write) = tokio::io::split(stream);
+    let mut heard = Vec::new();
+    let (written, received) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(
+            async {
+                write.write_all(&sent).await?;
+                write.shutdown().await
+            },
+            read.read_to_end(&mut heard),
+        )
+    })
+    .await
+    .expect("the echo ends once the module shuts its side down");
+    written.unwrap();
+    received.unwrap();
+    assert!(heard == sent, "{} bytes came back", heard.len());
+
+    fs::write(site.path("pages").join("keel-probe-note"), "note").unwrap();
+    let plain = client
+        .stream::<_, Size>(
+            "probe.size",
+            &SizeArgs {
+                name: "keel-probe-note".to_owned(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(plain.key(), "host.error.frame");
+    let detail = plain.params()["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("probe.size without a stream"), "{detail}");
+
+    let answered: Echoing = tokio::time::timeout(
+        Duration::from_secs(20),
+        client.op("probe.echo", &Nothing {}),
+    )
+    .await
+    .expect("an operation that opens a stream answers an ordinary call")
+    .unwrap();
+    assert_eq!(answered, echoing);
     harness.finish().await;
 }

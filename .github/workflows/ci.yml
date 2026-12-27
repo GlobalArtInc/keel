@@ -267,6 +267,14 @@ jobs:
         if: matrix.part == 'kernel'
         run: cargo test -p keel-kernel -p keel-types -p keel-sdk -p keel-client -p keel-host -p keel-host-agent
 
+      - name: The jobs of the agent against the systemd of the runner
+        if: matrix.part == 'kernel'
+        run: |
+          cargo test -p keel-host-agent --test jobs_systemd --no-run --message-format=json > "$RUNNER_TEMP/jobs-systemd.json"
+          binary=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "jobs_systemd") | .executable' "$RUNNER_TEMP/jobs-systemd.json")
+          test -x "$binary"
+          sudo "$binary" --ignored --test-threads=1
+
       - name: A byte stream through a real Envoy
         if: matrix.part == 'kernel'
         shell: bash

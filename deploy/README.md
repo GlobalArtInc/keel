@@ -206,10 +206,14 @@ overwrite.
 ## The host agent
 
 `keel-privileged.service` serves the host policy of `/etc/keel/agent.yaml` on
-`/run/keel/agent.sock`. The socket admits the account `keel` alone, checked by peer credentials
-(`--user` names another account for a rehearsal). Every operation of the catalogue is one line in
-`journalctl -u keel-privileged` with the actor, the request id and the outcome, and a request
-outside the policy is refused with `host.error.policy` and appears there too. A
+`/run/keel/agent.sock`. The socket admits two uids, checked by peer credentials: the account `keel`
+(`--user` names another account for a rehearsal), and root, which may only read and call the
+operations kept for the console of the host; any other is turned away. Root connects with
+`keel agent`, which needs neither the panel nor the database: `keel agent status` tells whether the
+agent answers and which versions are installed, and `keel agent --help` lists the commands the
+products bring. Every operation of the catalogue is one line in `journalctl -u keel-privileged` with
+the actor, the request id, the caller and the outcome, and a request outside the policy is refused
+with `host.error.policy` and appears there too. A
 `host.user.delete` that had to end processes adds one more line with the outcome
 `processes_stopped`, the same actor and request id, the user, its uid and the number of processes
 sent SIGTERM and SIGKILL, summed over the rounds, and the number of rounds:
@@ -264,17 +268,22 @@ an agent error reaches the form as its key (`host.error.*`) with the tool's outp
 While no enabled product loads `host`, `keel doctor` reports the agent as not in use.
 
 Every process an operation runs has a time limit, so a tool that never exits cannot hold the
-lock all operations take; a plugin the agent spawns is a long-lived service by design, not a
-process of an operation, and has no limit. When the limit passes, the process and its process group are killed, the
+lock all changes of the host take; a plugin the agent spawns is a long-lived service by design, not a
+process of an operation, and has no limit. A job, the service `keel-job-<product>-<id>` that carries work
+longer than an operation, has the limits of its own it was started with. When the limit passes, the process and its process group are killed, the
 lock is released, the operation answers `host.error.timeout` and its journal line carries that
 outcome. The limits are the `timeouts` section: `default_seconds`, 120 when the section is
 missing, and `tools`, a map from a tool to its own seconds. A tool is named as the policy names it:
 a check such as `nginx.test`, an entry of `exec_allow` such as `certbot`, or one of the tools the
 agent runs, `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`,
-`apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel` and `systemd_run`; a name the policy
-does not know, a limit of zero and one over 86400 seconds are refused when the policy is read. The
-limit holds for each process, so an operation that runs several may take their sum. The release
-ships:
+`apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run` and
+`journalctl`; a name the policy does not know, a limit of zero and one over 86400 seconds are refused when the policy is read. The
+limit holds for each process, so an operation that runs several may take their sum. `answer_seconds`
+of the same section bounds the answer of an operation, the wait for the lock included, by default the
+longest limit of a process plus 60 seconds, and 24 hours 30 minutes for a copy of a database or of a
+site: past it a call that did not start answers `host.error.busy`, and one that did answers
+`host.error.timeout`, goes on under its lock and leaves a second journal line,
+`outcome=returned_late`, when it returns. The release ships:
 
 | Tool | Seconds | Used by |
 |---|---|---|
@@ -518,11 +527,12 @@ name: a dump that changed after `mariadb-dump` wrote it is not packed, an archiv
 the pack is not unpacked, and `import` loads only a dump in `dumps` that the unpack wrote as root
 with its digest intact. An archive that leaves the server goes with a tag from
 `hosting.backup.vouch`, made with the key of the agent in `/var/lib/keel-agent`, a directory of root
-with mode 0700 that the agent makes at the first such request; when the archive comes back through
-the root `transfer`, the agent unpacks it only with that tag. The key is in no backup of the panel.
-The `mariadb` entry of `exec_allow` carries `--sandbox`, and the agent adds it when an entry lacks
-it, so the client refuses the shell and file commands of a dump. A schedule per site is five cron
-fields in UTC checked at the top of every hour by the job `hosting.backup.scheduled`, and each finished backup keeps the newest archives of the
+with mode 0700 that also holds the records of its jobs and that the agent makes when it first needs
+it; when the archive comes back through the root `transfer`, the agent unpacks it only with that tag.
+The key is in no backup of the panel. The `mariadb` entry of `exec_allow` carries `--sandbox`, and
+the agent adds it when an entry lacks it, so the client refuses the shell and file commands of a
+dump. A schedule per site is five cron fields in UTC checked at the top of every hour by the job
+`hosting.backup.scheduled`, and each finished backup keeps the newest archives of the
 site, seven or the count of its schedule. Deleting a site or its account removes its archives. The
 archive root is `hosting_backup.archives_dir` of `config.yaml`; `hack/panel-vm.sh backup` proves a
 backup, a restore and the retention on a machine. The archives stay on this host: a remote target
@@ -858,15 +868,16 @@ describes, or install on a fresh machine with `--product panel`.
 ## Uninstalling
 
 ```
-./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /run/keel, the user keel, and drops the database keel and the role keel
+./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
 Both ask for confirmation unless `--yes` is passed. Without `--purge` nothing in Postgres is
-touched, and the key of the agent in `/var/lib/keel-agent` stays; with it the key is gone, and a new
-installation does not take back the site archives the old one signed. On a server prepared by
-`keel containers setup` both also stop the containers of keel and remove `keel-containers.service`, `keel-podman.service`, `keel-containers.slice` and, last, the
+touched, and `/var/lib/keel-agent` stays with the key of the agent and the records of its jobs; with
+it the key is gone, and a new installation does not take back the site archives the old one signed.
+On a server prepared by `keel containers setup` both also stop the containers of keel and remove
+`keel-containers.service`, `keel-podman.service`, `keel-containers.slice` and, last, the
 nftables table `keel_containers`; the containers, their images, volumes and `/var/lib/keel-containers`
 stay, and the script prints what removes them. `/etc/containers/containers.conf.d/10-keel.conf` stays
 too: it names the port of the name server of Podman, and the containers left on the server find each

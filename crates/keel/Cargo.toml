@@ -29,8 +29,10 @@ zstd = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
+keel-host = { workspace = true }
 keel-system = { workspace = true, features = ["auth", "settings", "tasks", "cron", "notify", "webhooks", "audit", "update", "backup", "peers", "svc", "stats"] }
 keel-testkit = { workspace = true }
 rustls = { workspace = true }
 schemars = { workspace = true }
 sea-orm = { workspace = true }
+tokio-rustls = { workspace = true }

@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::MutexGuard;
 use std::thread;
 use std::time::Duration;
 
@@ -13,8 +12,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::homedir::{Fresh, Root, entry_owners};
+use super::locks::{Claim, Held, Locks};
 use super::reap::{self, Stopped};
-use super::turns::{Object, Turn, Turns};
+use super::turns::Object;
 use super::{Call, Dest, OP_USER_DELETE};
 use crate::accounts::{Accounts, User};
 use crate::journal::{self, Stop};
@@ -315,37 +315,6 @@ pub(super) struct Who<'a> {
     pub(super) request_id: &'a str,
 }
 
-struct Leaving<'t> {
-    user: User,
-    _agent: MutexGuard<'t, ()>,
-    _turn: Turn<'t>,
-}
-
-impl<'t> Leaving<'t> {
-    fn of(call: &Call<'_>, turns: &'t Turns, name: &str) -> Result<Option<Self>, Failure> {
-        let mut expected = standing(call, name)?.map(|(_, home)| home);
-        loop {
-            let turn = expected
-                .clone()
-                .map(|home| turns.take([Object::Directory(home)]));
-            let agent = turns.agent();
-            let Some((user, home)) = standing(call, name)? else {
-                return Ok(None);
-            };
-            if let Some(turn) = turn
-                && expected.as_ref() == Some(&home)
-            {
-                return Ok(Some(Self {
-                    user,
-                    _agent: agent,
-                    _turn: turn,
-                }));
-            }
-            expected = Some(home);
-        }
-    }
-}
-
 fn standing(call: &Call<'_>, name: &str) -> Result<Option<(User, PathBuf)>, Failure> {
     let Some(user) = call.accounts().user(name)? else {
         return Ok(None);
@@ -373,21 +342,33 @@ fn canonical_home(home: &Path) -> Result<PathBuf, Failure> {
     }
 }
 
+pub(super) fn claim(call: &Call<'_>, locks: &Locks, args: &Delete) -> Result<Claim, Failure> {
+    call.account_name(&args.name)?;
+    call.uid_range()?;
+    let claim = match standing(call, &args.name)? {
+        Some((_, home)) => locks.host_and(Object::Directory(home)),
+        None => locks.host(),
+    };
+    Ok(claim.then(locks.accounts_alone()))
+}
+
 pub(super) fn delete(
     call: &Call<'_>,
-    turns: &Turns,
+    held: &Held,
     who: Who<'_>,
     args: Delete,
-) -> Result<Value, Failure> {
+) -> Result<Option<Value>, Failure> {
     call.account_name(&args.name)?;
     let range = call.uid_range()?;
     let accounts = call.accounts();
-    let Some(leaving) = Leaving::of(call, turns, &args.name)? else {
-        return Ok(json!({ "removed": false }));
+    let Some((user, home)) = standing(call, &args.name)? else {
+        return Ok(Some(json!({ "removed": false })));
     };
-    let user = &leaving.user;
+    if !held.covers(&Object::Directory(home)) {
+        return Ok(None);
+    }
     let remove_home = if call.bare() {
-        args.remove_home && removable_home(call, user)?
+        args.remove_home && removable_home(call, &user)?
     } else {
         args.remove_home
     };
@@ -416,7 +397,7 @@ pub(super) fn delete(
         || reap::stop_user(range, user.uid, &args.name, &mut stopped),
         || process::succeed(&tools.userdel, &argv, timeout).map(drop),
     );
-    report(call, &who, user, stopped, rounds);
+    report(call, &who, &user, stopped, rounds);
     outcome?;
     if let Some(group) = accounts.group(&args.name)?
         && range.contains(group.gid)
@@ -429,9 +410,11 @@ pub(super) fn delete(
         )?;
     }
     if call.bare() && args.remove_home {
-        return Ok(json!({ "removed": true, "home_removed": remove_home }));
+        return Ok(Some(
+            json!({ "removed": true, "home_removed": remove_home }),
+        ));
     }
-    Ok(json!({ "removed": true }))
+    Ok(Some(json!({ "removed": true })))
 }
 
 pub(crate) fn silence(

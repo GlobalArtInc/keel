@@ -156,6 +156,15 @@
           "elapsedMs": {
             "type": "integer",
             "format": "int64"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-keel": {
+              "level": "admin"
+            }
           }
         },
         "required": [
@@ -169,7 +178,8 @@
           "via",
           "paramsRedacted",
           "status",
-          "elapsedMs"
+          "elapsedMs",
+          "nodes"
         ]
       },
       "Notice": {
@@ -366,6 +376,13 @@
       {
         "key": "requestId",
         "type": "text"
+      },
+      {
+        "key": "nodes",
+        "type": "tags",
+        "access": {
+          "level": "admin"
+        }
       }
     ],
     "empty": {

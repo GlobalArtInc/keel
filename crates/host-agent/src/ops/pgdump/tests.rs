@@ -1,17 +1,17 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::script::key;
-use super::{DETAIL_LIMIT, share_of};
-use crate::ops::{Context, execute, seal};
+use super::{Cluster, DETAIL_LIMIT, share_of};
+use crate::ops::{Context, answered, locks, seal};
 use crate::policy::Policy;
 use crate::protocol::{
     ERROR_ARGS, ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_IO, ERROR_NO_SPACE, ERROR_NOT_FOUND,
-    ERROR_POLICY, ERROR_TIMEOUT, ERROR_UNAVAILABLE, ERROR_UNSUPPORTED, Failure,
+    ERROR_POLICY, ERROR_TIMEOUT, ERROR_UNAVAILABLE, ERROR_UNSUPPORTED, Failure, Request,
 };
 use crate::stub::write_tool;
 
@@ -45,6 +45,7 @@ if [ -e ROOT/broken ]; then printf '%s%s\n' "$(cat ROOT/broken)" "$PGPASSWORD" >
 "#;
 const ADDRESS: &str = "--no-password --dbname=";
 const SIZE: u64 = 8192;
+const PATIENCE: Duration = Duration::from_secs(60);
 
 struct Site {
     dir: tempfile::TempDir,
@@ -89,8 +90,8 @@ impl Site {
         }
     }
 
-    fn run(&self, op: &str, args: Value) -> Result<Value, Failure> {
-        let request = serde_json::from_value(json!({
+    fn asked(op: &str, args: Value) -> Request {
+        serde_json::from_value(json!({
             "id": 1,
             "op": op,
             "actor": { "login": "alice", "level": "user" },
@@ -98,9 +99,14 @@ impl Site {
             "product": "panel",
             "args": args,
         }))
-        .unwrap();
-        let _others = self.context.turns.agent();
-        execute(&self.context, &request)
+        .unwrap()
+    }
+
+    fn run(&self, op: &str, args: Value) -> Result<Value, Failure> {
+        let request = Self::asked(op, args);
+        let host = &self.context.locks.host();
+        let _others = locks::held(host, PATIENCE).unwrap();
+        answered(&self.context, &request).map(|returned| returned.data)
     }
 
     fn dump(&self, database: &str, root: &str) -> Result<Value, Failure> {
@@ -247,6 +253,45 @@ fn a_dump_that_outlasts_its_time_says_how_much_it_got_and_why() {
         "{detail}"
     );
     assert!(!site.dir.path().join("dumps/keel-panel-1.dump").exists());
+}
+
+#[test]
+fn a_second_copy_of_a_database_waits_as_long_as_the_limit_of_the_tool_and_not_of_the_answer() {
+    let site = Site::within("postgresql", 1);
+    let copy = |op: &str, database: &str| {
+        let place = json!({ "root": "dumps", "name": "keel-panel-1.dump" });
+        let args = match op {
+            "host.postgres.dump" => json!({ "database": database, "dest": place }),
+            _ => json!({ "database": database, "source": place, "size": SIZE }),
+        };
+        let claim = site.context.claim(&Site::asked(op, args)).unwrap();
+        locks::held(&claim, PATIENCE)
+    };
+    let _first = copy("host.postgres.dump", "shop").unwrap();
+    for op in ["host.postgres.dump", "host.postgres.import"] {
+        let refused = copy(op, "shop").err().unwrap();
+        assert_eq!(
+            (refused.key.as_str(), refused.detail.as_str()),
+            (
+                ERROR_BUSY,
+                "another dump or restore of the PostgreSQL database shop did not end within 1 s"
+            )
+        );
+    }
+    assert!(copy("host.postgres.dump", "blog").is_ok());
+}
+
+#[test]
+fn the_time_a_copy_waited_is_taken_from_the_time_it_works() {
+    let site = Site::within("postgresql", 60);
+    let since = Instant::now() - Duration::from_secs(50);
+    let mut cluster = Cluster::open(&site.context.policy, since).unwrap();
+    assert!(cluster.left().unwrap() <= Duration::from_secs(10));
+    cluster.bound(SIZE);
+    assert!(cluster.left().unwrap() <= Duration::from_secs(10));
+    let since = Instant::now() - Duration::from_secs(60);
+    let spent = Cluster::open(&site.context.policy, since).unwrap();
+    assert_eq!(spent.left().unwrap_err().key, ERROR_TIMEOUT);
 }
 
 #[test]

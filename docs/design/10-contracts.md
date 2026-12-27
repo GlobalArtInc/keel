@@ -393,7 +393,7 @@ The request side follows these rules:
 | `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)), or the principal already holds all the byte streams it may ("Byte streams" below) |
 | `license` | 402 | nothing of this version answers it; it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
-| `unavailable` | 503 | the call cannot be executed now — for example, the cluster node that owns the function is unreachable, a sign-in service does not answer or has no free place for another exchange (`auth.error.provider_unreachable`, `auth.error.busy`) |
+| `unavailable` | 503 | the call cannot be executed now — for example, the node its host operation is addressed to is unreachable, a sign-in service does not answer or has no free place for another exchange (`auth.error.provider_unreachable`, `auth.error.busy`) |
 | `peer` | 502 | a call to a neighbour product failed: a refusal of the neighbour carrying its key, params and field errors, or the transport and answer errors of the calling module (`peer.error.unreachable`, `dns_peer.error.unreachable`) |
 | `internal` | 500 | anything else; details go to the log under `requestId`, not into the envelope |
 
@@ -554,7 +554,7 @@ answered by the call.
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping | is gone |
 | `keel.error.cross_site` | `forbidden`, 403 | the session cookie comes without an `Origin`; a foreign one, `cross-site` and `same-site` are refused before all of this | still works |
 | `keel.error.pipe_ticket` | `forbidden`, 403 | the protocols are not `keel.pipe.1` and one ticket, or the ticket is unknown, spent, out of time or another's | is spent if it was another's |
-| the refusal of the function | as the call | the caller may no longer open this object, or its session ended while the handshake was let in | is spent |
+| the refusal of the function | as the call | the caller may no longer open this object, the component of the function was turned off, or the session ended while the handshake was let in | is spent |
 
 - A ticket opens one connection: of two that present it at once, one gets the stream.
 - It belongs to the caller that got it: the same cookie or token, the same `X-Keel-On-Behalf-Of`,
@@ -597,12 +597,13 @@ An open stream outlives neither the rights it was opened with nor the server:
   nobody works on for longer than about two minutes after the last check that succeeded.
 - Some changes make every open stream check at once, at most once a second for each: an account is
   suspended, as soon as that is written and once more when the handlers of the modules have run; an
-  account is resumed, after its handlers; an account is marked for deletion; and a call opened or
-  closed a session, that is a sign-in, which revokes the session it replaces, or a sign-out, though
-  its client may have left before the answer. So the streams of the suspended account and of the
-  closed session end in a moment. A permission taken away, another level, an object given to another
-  account, a component turned off, a revoked token, a session closed from elsewhere or the session of
-  another user that was left is noticed at the next check, within the minute.
+  account is resumed, after its handlers; an account is marked for deletion; a login is deleted; a
+  component is turned off; and a call opened or closed a session, that is a sign-in, which revokes
+  the session it replaces, or a sign-out, though its client may have left before the answer. So the
+  streams of the suspended account, of the deleted login, of the component and of the closed session
+  end in a moment. A permission taken away, another level, an object given to another account, a
+  revoked token, a session closed from elsewhere or the session of another user that was left is
+  noticed at the next check, within the minute.
 - A check uses the session as any request does and moves its idle deadline, so an open stream keeps
   its session from ending for inactivity for as long as the stream itself lasts; the absolute
   lifetime of the session holds all the same.
@@ -634,13 +635,13 @@ WebSocket closes with where it has one, are:
 
 | `reason` | Code | When | The browser |
 |----------|------|------|-------------|
-| `done` | 1000 | the stream ended by itself | offers to connect again |
+| `done` | 1000 | the stream ended by itself; one the agent of the host relays also when that agent restarts | offers to connect again |
 | `left` | — | the client closed the stream or disappeared | — |
 | `silent` | 1011 | the client said nothing for 90 seconds | connects again |
 | `failed` | 1011 | reading or writing the stream failed, more than 1 MiB of input waited for the machine, or the rights could not be checked | connects again |
 | `draining` | 1012 | the process is stopping | connects again |
 | `misused` | 1003 | a text frame, a message above 64 KiB, or a frame that breaks the protocol | does not connect again |
-| `expired` | 4001 | the session, the right or the ownership is gone | does not connect again |
+| `expired` | 4001 | the session, the right or the ownership is gone, or the component of the function was turned off | does not connect again |
 | `limit` | 4002 | the stream has been open for 8 hours | does not connect again |
 | `unclaimed` | — | the client left before its stream was open, nobody presented the ticket in time, or the process stopped before that | — |
 | `refused` | — | another session presented the ticket, or the right was gone by then | — |
@@ -1043,9 +1044,12 @@ the owner of the patch cleans its own storage.
 ## Host agent protocol
 
 The privileged process of the installation speaks JSON Lines with the kernel over
-`/run/keel/agent.sock`; the socket accepts only the uid `keel`, checked with `SO_PEERCRED`. The
-same protocol later runs over mTLS gRPC to a remote node without the module knowing which it
-talks to ([06-host.md](06-host.md)).
+`/run/keel/agent.sock`; the socket accepts the uid `keel` and, for reads and the operations kept for
+the console of the host, root, checked with `SO_PEERCRED` ([13-cluster.md](13-cluster.md),
+"Who calls the agent"). The same protocol later reaches a remote node through tunnels of HTTP/2 over
+TLS 1.3 ([13-cluster.md](13-cluster.md), "Tunnels"), without the module knowing which it talks to. On
+the socket, the successful answer of an operation made with `AgentOp::stream` is the ordinary line and
+exactly one descriptor beside it.
 
 ```jsonl
 → {"id":1,"op":"host.template.apply","actor":{"login":"alice","level":"user"},"request_id":"req-1a2b","product":"dns",

@@ -250,6 +250,19 @@ async fn an_account_marked_for_deletion_loses_its_open_streams_before_the_job_ru
 }
 
 #[tokio::test]
+async fn a_deleted_login_loses_its_open_streams_at_once_and_the_others_keep_theirs() {
+    let (harness, http) = boot(harness()).await;
+    let mut theirs = connected(&http, Who::A1, "login-deleted").await;
+    let mut kept = connected(&http, Who::A2, "login-kept").await;
+    let ids = json!({ "ids": [harness.principal(Who::A1).id] });
+    let reply = harness.call(Who::Admin, "keel.principal.delete", ids).await;
+    assert!(reply.data().is_some(), "{:?}", reply.error());
+    theirs.expires().await;
+    kept.answers().await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn signing_out_ends_the_open_streams_of_that_session_alone() {
     let (harness, http) = boot(harness()).await;
     let mut left = connected(&http, Who::A1, "signed-out").await;

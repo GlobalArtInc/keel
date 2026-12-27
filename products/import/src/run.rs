@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use keel::prelude::*;
+use keel::sdk::TaskStop;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, Value as SqlValue};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, CallerOptions};
-use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
+use keel::sdk::task::{CANCELLED_KEY, INTERRUPTED_KEY, TaskHandle};
 use keel::types::{ErrorCode, TaskState};
 
 use crate::apply::{self, Failing, Marked, Pick};
@@ -222,7 +223,7 @@ async fn task_alive<P>(call: &Call<P>, task: &str) -> Result<bool> {
     match answer {
         Ok(answer) => {
             let found: TaskShown = serde_json::from_value(answer)?;
-            Ok(!found.state.is_final())
+            Ok(!found.state.is_final() || found.state == TaskState::Interrupted)
         }
         Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
         Err(error) => Err(error),
@@ -655,7 +656,7 @@ impl Runner<'_> {
             .await?;
         match self.work(&run).await {
             Ok(ran) => Ok(ran),
-            Err(error) if error.key() == CANCELLED_KEY => Err(error),
+            Err(error) if matches!(error.key(), CANCELLED_KEY | INTERRUPTED_KEY) => Err(error),
             Err(error) => Err(self.interrupted(&run, error).await),
         }
     }
@@ -686,6 +687,17 @@ impl Runner<'_> {
 
     async fn interrupted(&self, run: &str, error: KeelError) -> KeelError {
         match self.close(run, Ending::Interrupted, Some(&error)).await {
+            Ok(_) => error,
+            Err(closing) => error.source(closing),
+        }
+    }
+
+    async fn stopped(&self, run: &str, stop: TaskStop) -> KeelError {
+        let error = self.task.stopped(stop);
+        if stop == TaskStop::Interrupted {
+            return error;
+        }
+        match self.close(run, Ending::Cancelled, None).await {
             Ok(_) => error,
             Err(closing) => error.source(closing),
         }
@@ -745,12 +757,8 @@ impl Runner<'_> {
                 done += 1;
                 continue;
             }
-            if self.task.is_cancelled() {
-                let cancelled = self.task.cancelled();
-                return Err(match self.close(run, Ending::Cancelled, None).await {
-                    Ok(_) => cancelled,
-                    Err(closing) => cancelled.source(closing),
-                });
+            if let Some(stop) = self.task.stop() {
+                return Err(self.stopped(run, stop).await);
             }
             let failed_parent = match item.kind.as_str() {
                 KIND_USER | KIND_ZONE if !item.updates() => item

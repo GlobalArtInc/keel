@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use keel_sdk::TaskHandle;
 use keel_sdk::prelude::*;
+use keel_sdk::{TaskHandle, TaskStop};
 use tokio::time::{Instant, sleep};
 
 use super::{
@@ -14,6 +14,8 @@ const POLL: Duration = Duration::from_secs(1);
 const SILENCE_PATIENCE: Duration = Duration::from_secs(60);
 const LEFT_RUNNING: &str =
     "The task is cancelled, but the change of the software goes on in the host agent";
+const LEFT_FOR_LATER: &str =
+    "The task is interrupted, but the change of the software goes on in the host agent";
 
 #[derive(Debug, Default)]
 pub struct Patience {
@@ -42,9 +44,13 @@ pub async fn follow_software(task: &TaskHandle, host: &Host<'_>, job: &str) -> R
     let mut reported = None;
     let mut patience = Patience::default();
     loop {
-        if task.is_cancelled() {
-            task.log(LEFT_RUNNING).await?;
-            return Err(task.cancelled());
+        if let Some(stop) = task.stop() {
+            task.log(match stop {
+                TaskStop::Cancelled => LEFT_RUNNING,
+                TaskStop::Interrupted => LEFT_FOR_LATER,
+            })
+            .await?;
+            return Err(task.stopped(stop));
         }
         let progress = match software.progress(job, from).await {
             Ok(progress) => progress,
@@ -141,7 +147,7 @@ mod tests {
 
     #[derive(Default)]
     struct Sink {
-        cancelled: bool,
+        stop: Option<TaskStop>,
         seen: Mutex<Vec<String>>,
     }
 
@@ -184,8 +190,8 @@ mod tests {
             None
         }
 
-        fn is_cancelled(&self) -> bool {
-            self.cancelled
+        fn stop(&self) -> Option<TaskStop> {
+            self.stop
         }
 
         fn output_path(&self) -> PathBuf {
@@ -261,19 +267,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_cancelled_task_stops_looking_and_says_the_change_goes_on() {
-        let recorder = Recorder::answering(Vec::new());
-        let executor: &dyn HostExecutor = &recorder;
-        let sink = Arc::new(Sink {
-            cancelled: true,
-            ..Sink::default()
-        });
-        let task = TaskHandle::new(sink.clone());
-        let cancelled = follow_software(&task, &executor.on(origin()), "00676c0f2a1b2c3d")
-            .await
-            .unwrap_err();
-        assert_eq!(cancelled.key(), "task.error.cancelled");
-        assert_eq!(*sink.seen.lock().unwrap(), [LEFT_RUNNING]);
-        assert!(recorder.calls().is_empty());
+    async fn a_cancelled_or_drained_task_stops_looking_and_says_the_change_goes_on() {
+        for (stop, key, line) in [
+            (TaskStop::Cancelled, "task.error.cancelled", LEFT_RUNNING),
+            (
+                TaskStop::Interrupted,
+                "task.error.interrupted",
+                LEFT_FOR_LATER,
+            ),
+        ] {
+            let recorder = Recorder::answering(Vec::new());
+            let executor: &dyn HostExecutor = &recorder;
+            let sink = Arc::new(Sink {
+                stop: Some(stop),
+                ..Sink::default()
+            });
+            let task = TaskHandle::new(sink.clone());
+            let stopped = follow_software(&task, &executor.on(origin()), "00676c0f2a1b2c3d")
+                .await
+                .unwrap_err();
+            assert_eq!(stopped.key(), key);
+            assert_eq!(*sink.seen.lock().unwrap(), [line]);
+            assert!(recorder.calls().is_empty());
+        }
     }
 }

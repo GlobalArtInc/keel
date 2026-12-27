@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use self::address::LOCALHOST;
 use self::journal::{Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, USER, account};
-use super::turns::{Object, Turns};
+use super::locks::{Claim, Held, Locks};
+use super::turns::Object;
 use super::{Call, Dest, seal};
 use crate::policy::Policy;
 use crate::process;
@@ -166,10 +167,33 @@ enum Mode<'a> {
     Bare,
 }
 
-pub(super) fn exec(call: &Call<'_>, turns: &Turns, statement: Statement) -> Result<Value, Failure> {
+pub(super) fn copies(args: &Value) -> bool {
+    matches!(
+        args.get("statement").and_then(Value::as_str),
+        Some("dump" | "import")
+    )
+}
+
+pub(super) fn claim(
+    call: &Call<'_>,
+    locks: &Locks,
+    statement: &Statement,
+) -> Result<Claim, Failure> {
     let scope = Scope::of(call)?;
-    let _turn = statement.object(&scope)?.map(|object| turns.take([object]));
-    let agent = turns.agent();
+    Ok(match (statement, statement.object(&scope)?) {
+        (_, None) => locks.host(),
+        (Statement::Dump { .. } | Statement::Import { .. }, Some(object)) => locks.copy(object),
+        (_, Some(object)) => locks.host_and(object),
+    })
+}
+
+pub(super) fn exec(
+    call: &Call<'_>,
+    held: &mut Held,
+    statement: Statement,
+) -> Result<Value, Failure> {
+    let scope = Scope::of(call)?;
+    statement.object(&scope)?;
     match statement {
         Statement::DatabaseCreate { database } => scope.create_database(&database),
         Statement::DatabaseDrop { database } => scope.drop_database(&database),
@@ -205,12 +229,12 @@ pub(super) fn exec(call: &Call<'_>, turns: &Turns, statement: Statement) -> Resu
         ),
         Statement::Dump { database, dest } => {
             let database = scope.reachable(&database)?;
-            drop(agent);
+            held.release_host();
             dump(call, database, &dest)
         }
         Statement::Import { database, source } => {
             let database = scope.reachable(&database)?;
-            drop(agent);
+            held.release_host();
             import(call, database, &source)
         }
     }
@@ -907,6 +931,13 @@ fn redact(failure: Failure, secret: Option<&str>) -> Failure {
 }
 
 #[cfg(test)]
+fn exec_held(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
+    let claim = claim(call, &Locks::default(), &statement)?;
+    let mut held = super::locks::held(&claim, call.policy.timeout(CLIENT))?;
+    exec(call, &mut held, statement)
+}
+
+#[cfg(test)]
 mod fuzz;
 
 #[cfg(test)]
@@ -922,7 +953,7 @@ mod tests {
     use crate::stub::write_tool;
 
     fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
-        super::exec(call, &Turns::default(), statement)
+        exec_held(call, statement)
     }
 
     #[test]
@@ -1046,6 +1077,7 @@ mod tests {
             product: policy.product(product).unwrap(),
             naming: policy.naming(product).unwrap(),
             product_id: product,
+            jobs: &crate::ops::jobs::Table::default(),
         };
         body(&call)
     }

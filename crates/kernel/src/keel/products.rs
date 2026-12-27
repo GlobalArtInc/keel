@@ -185,6 +185,7 @@ fn request_restart<P>(call: &Call<P>, wanted: ProductState, id: &str) -> Result<
                 params: json!({ "reason": reason, "requestedAt": requested_at }),
                 principal: context.principal().clone(),
                 class: RESTART_CLASS.to_owned(),
+                sequence: Vec::new(),
                 resumable: false,
                 request_id: Some(context.request_id().to_owned()),
             })

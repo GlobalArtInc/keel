@@ -89,6 +89,7 @@ The binary exposes the following subcommands:
 | `serve`          | `keel`       | the kernel process: HTTP/TLS listener, control socket, modules       |
 | `ctl`            | local caller | calls functions over the control socket; the caller is identified by peer credentials |
 | `privileged`     | root         | the single privileged code path: policies `update` and `host`        |
+| `agent`          | root         | the console of this host: `status` and the commands the products bring, over the agent socket, without the panel ([13-cluster.md](13-cluster.md), "Who calls the agent") |
 | `migrate`        | `keel`       | migration operations                                                 |
 | `product`        | `keel`       | lists, enables and disables product bundles                          |
 | `update`         | `keel`       | checks the channel, applies an update or rolls back, over the control socket |
@@ -158,9 +159,11 @@ One installation per host; nothing is namespaced by product:
 | `/var/lib/keel/tasks/`      | task logs and output files, `<id>.log` and `<id>.out` per task    |
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
 | `/run/keel/agent.sock`      | host agent socket                                                 |
+| `/run/keel-agent/`          | credentials of a job while it starts, root's alone                |
+| `/run/systemd/system/keel-job-.service.d/` | the step that records how a job ended                             |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
 | `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
-| `/var/lib/keel-agent/`      | the key the host agent signs its archives with; owned by root     |
+| `/var/lib/keel-agent/`      | `archive.key`, the key the host agent signs its archives with, and `jobs/`, the records of its jobs; root's alone |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
 | cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
@@ -316,8 +319,10 @@ the unit files from the release and restarts `keel-privileged.service` together 
 `keel.service`, so the privileged process is always the build of the kernel. The design fixes the
 four unit files, the file the path unit watches and the order of steps in the update. The flag
 spellings are those of `keel privileged --help`: `--socket` and `--policy` with the defaults
-above, `--user keel`, the one account the agent socket admits, and `--templates
-/etc/keel/templates`, the operator's template overrides; `update --from-request` with
+above, `--node /etc/keel/node.yaml`, the file that makes this host a node of a cluster, `--user
+keel`, the account the agent socket admits beside root at the console
+([13-cluster.md](13-cluster.md), "Who calls the agent"), and `--templates /etc/keel/templates`, the
+operator's template overrides; `update --from-request` with
 `--request`, `--result`, `--channel-url` (an `https://` base, a `file://` URL or an absolute
 directory; an `http://` base only together with `--insecure-rehearsal-channel`), `--opt`,
 `--unit-dir`, `--systemctl` and `--release-key`, which exist so that a test or a rehearsal drives
@@ -513,8 +518,9 @@ Every key is optional. `database` may instead be a TCP URL such as
 certificate under `<data_dir>/tls`. The values above for `log` are also its defaults. The defaults
 of `socket`, `data_dir` and `database` are fixed by the kernel, not by a product bundle. The
 enabled products are not a configuration key: they live in the database. Sections of modules
-(`host`, `update`, `plugin`) are added by their `ConfigSection` contributions; their keys are not
-fixed by this revision ([06-host.md](06-host.md)), except those of `plugin`: `timeout_ms` (10000,
+(`host`, `update`, `task`, `plugin`) are added by their `ConfigSection` contributions; their keys are
+not fixed by this revision ([06-host.md](06-host.md)), except `max_running` of `task` (32, the jobs
+that run at once, 4 to 1024, [05-modules.md](05-modules.md)) and those of `plugin`: `timeout_ms` (10000,
 the answer time of every frame), `failures` (5, the failures that open the breaker), `quiet_ms`
 (60000, the quiet period before the trial and the uptime after which a daemon's count of failures
 starts again), `liveness_ms` (30000) and `backoff_ms` (1000, the first pause before a restart,
@@ -745,14 +751,15 @@ An update runs in two halves separated by the privilege boundary:
    directory whose whole name is that of a dump is touched, never through a symbolic link, and a
    failed removal is a warning in the journal that stops neither the update nor the restart. The
    log of the task names what was removed; the path in the log of an old task, and in `update_run`,
-   may name a dump that is gone. Draining stops the task worker from starting a queued job and lets
-   running jobs see the cancellation at their next checkpoint; a refused update lifts the drain at
-   once.
-   After a written request the kernel looks every two seconds for the outcome the root side leaves
-   (step 4): a failure lifts the drain at once and is written into the row of `update_run`
-   (`failed_at`, `error`), a success keeps it for the restart, five minutes from it at least, and
-   without a readable outcome the drain is lifted after fifteen minutes should the service still
-   run.
+   may name a dump that is gone. Draining stops the task worker from starting a queued job and tells
+   running jobs at their next checkpoint that they are interrupted, which is not a cancellation: a
+   resumable one leaves its work as it stands. A refused update lifts the drain at once. After a
+   written request the kernel looks every two seconds for the outcome the root side leaves (step 4):
+   a failure lifts the drain at once and is written into the row of `update_run` (`failed_at`,
+   `error`), a success keeps it for the restart, five minutes from it at least, and without a
+   readable outcome the drain is lifted after fifteen minutes should the service still run. When the
+   drain is lifted, the resumable jobs that had stopped for it go on from their checkpoints without
+   a restart.
 3. The kernel writes `update.request` with the requested version, channel and the requesting
    principal; an unconsumed request is replaced. The whole of steps 1 to 3 is the task
    `update.apply`, run from the button of the screen "Updates" or by `keel update apply`. A call

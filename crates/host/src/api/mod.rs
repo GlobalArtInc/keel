@@ -12,7 +12,7 @@ use keel_sdk::serde::de::DeserializeOwned;
 use keel_sdk::serde_json;
 use keel_sdk::types::without_value;
 
-use crate::frame::{ERROR_ARGS, ERROR_FRAME, failure};
+use crate::frame::{ERROR_ARGS, ERROR_FRAME, ERROR_UNAVAILABLE, failure};
 
 const INSTALLATION: &str = "keel";
 
@@ -44,6 +44,10 @@ pub trait HostExecutor: Send + Sync {
 
     async fn execute_long(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
         self.execute(origin, op, args).await
+    }
+
+    async fn open(&self, _origin: &Origin, _op: &str, _args: Value) -> Result<(Value, ByteStream)> {
+        Err(failure(ERROR_UNAVAILABLE, "this executor opens no streams"))
     }
 }
 
@@ -183,6 +187,16 @@ impl Host<'_> {
         )
     }
 
+    pub async fn stream<A, R>(&self, name: &str, args: &A) -> Result<(R, ByteStream)>
+    where
+        A: Serialize + Sync,
+        R: DeserializeOwned,
+    {
+        let args = serde_json::to_value(args).map_err(|error| failure(ERROR_ARGS, error))?;
+        let (data, stream) = self.executor.open(&self.origin, name, args).await?;
+        Ok((answered(name, data)?, stream))
+    }
+
     async fn call<R: DeserializeOwned>(&self, op: &str, args: Value) -> Result<R> {
         answered(op, self.executor.execute(&self.origin, op, args).await?)
     }
@@ -309,5 +323,18 @@ mod tests {
                 ("note.digest.stat".to_owned(), json!({ "name": "x" })),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_executor_that_opens_no_streams_answers_unavailable() {
+        let recorder = Recorder::answering(vec![]);
+        let executor: &dyn HostExecutor = &recorder;
+        let error = executor
+            .on(origin())
+            .stream::<Value, Value>("note.digest.follow", &json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.key(), "host.error.unavailable");
+        assert!(recorder.calls().is_empty());
     }
 }

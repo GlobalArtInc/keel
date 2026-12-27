@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
-use keel::sdk::sea_orm::ConnectionTrait;
+use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
 use keel::types::CallError;
@@ -20,6 +20,7 @@ const NETWORK: &str = "containers.network.create";
 const NETWORKS: &str = "containers.network.list";
 pub(crate) const MAKE: &str = "containers.create";
 const WAIT: &str = "containers.op.wait";
+const CANCEL: &str = "containers.op.cancel";
 const STEPS: [&str; 4] = [PULL, VOLUME, NETWORK, MAKE];
 const PASSWORD: &str = "hunter2-of-the-registry";
 const OPEN_VALUE: &str = "https-of-the-magazine";
@@ -28,6 +29,7 @@ const LOGIN_HOST: &str = "auth.example.net";
 pub(crate) const SEALED: &str = "SELECT coalesce(values_sealed, '-') FROM containers_operation";
 const LAST: &str =
     "SELECT concat_ws('|', function, state) FROM containers_operation ORDER BY id DESC LIMIT 1";
+const TASKS: &str = "SELECT state FROM task_job";
 const REASON: &str = "SELECT error FROM containers_operation ORDER BY id DESC LIMIT 1";
 const WRITTEN: [&str; 5] = [
     "containers_operation",
@@ -92,7 +94,7 @@ async fn keep_login(harness: &Harness, host: &str) {
 
 pub(crate) async fn ended(harness: &Harness, function: &str, state: &str) {
     eventually("the operation ends", async || {
-        let tasks = rows(harness, "SELECT state FROM task_job").await;
+        let tasks = rows(harness, TASKS).await;
         !tasks.is_empty()
             && tasks
                 .iter()
@@ -504,7 +506,7 @@ async fn a_creation_cancelled_while_the_image_is_pulled_makes_nothing() {
     ready(&agent);
     agent.answers(PULL, running());
     agent.answers(WAIT, running());
-    agent.answers("containers.op.cancel", running());
+    agent.answers(CANCEL, running());
 
     let accepted = crate::data(&harness, CREATE, magazine()).await;
     eventually("the pull is asked about", async || {
@@ -514,13 +516,88 @@ async fn a_creation_cancelled_while_the_image_is_pulled_makes_nothing() {
     let task = json!({ "id": accepted["task"]["id"] });
     crate::data(&harness, "task.cancel", task).await;
     eventually("the agent is told to stop", async || {
-        !agent.asked("containers.op.cancel").is_empty()
+        !agent.asked(CANCEL).is_empty()
     })
     .await;
     agent.answers(WAIT, failed("containers.failed.interrupted", json!({})));
     ended(&harness, CREATE, "cancelled").await;
     assert_eq!(agent.order(&STEPS), [PULL]);
     assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_creation_cancelled_right_before_the_panel_stops_is_cancelled_after_the_start() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(PULL, running());
+    agent.answers(WAIT, running());
+    agent.answers(CANCEL, running());
+
+    let accepted = crate::data(&harness, CREATE, magazine()).await;
+    eventually("the pull is asked about", async || {
+        !agent.asked(WAIT).is_empty()
+    })
+    .await;
+    let task = json!({ "id": accepted["task"]["id"] });
+    crate::data(&harness, "task.cancel", task).await;
+    eventually("the agent is told to stop", async || {
+        !agent.asked(CANCEL).is_empty()
+    })
+    .await;
+    let database = stopped_halfway(harness).await;
+    assert_eq!(database.rows(TASKS).await, ["interrupted"]);
+    assert_eq!(database.rows(LAST).await, [format!("{CREATE}|sent")]);
+
+    agent.answers(WAIT, failed("containers.failed.interrupted", json!({})));
+    let harness = agent.boot_on(database).await;
+    ended(&harness, CREATE, "cancelled").await;
+    assert_eq!(rows(&harness, TASKS).await, ["cancelled"]);
+    assert_eq!(agent.order(&STEPS), [PULL]);
+    let told = json!({ "op": agent.asked(PULL)[0]["op"] });
+    assert_eq!(agent.asked(CANCEL), [told.clone(), told]);
+    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_creation_cancelled_before_it_is_sent_is_closed_even_while_the_tasks_drain() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    let drain = harness.registry().services().get::<Drain>();
+    let drain = drain.expect("the tasks module provides the drain");
+    drain.quiesce(Id::generate()).await.expect("a quiet panel");
+    let accepted = crate::data(&harness, CREATE, magazine()).await;
+    let gate = harness.db().begin().await.expect("a transaction");
+    gate.execute_unprepared("LOCK TABLE containers_operation IN ACCESS EXCLUSIVE MODE")
+        .await
+        .expect("the operations are held");
+    drain.resume().expect("the runner is up");
+    eventually("the task begins", async || {
+        rows(&harness, TASKS).await == ["running"]
+    })
+    .await;
+
+    let task = json!({ "id": accepted["task"]["id"] });
+    crate::data(&harness, "task.cancel", task).await;
+    let (quiesced, ()) = tokio::join!(drain.quiesce(Id::generate()), async {
+        eventually("the tasks drain", async || {
+            drain.is_quiesced().expect("the runner is up")
+        })
+        .await;
+        gate.commit().await.expect("the operations are released");
+    });
+    let quiesced = quiesced.expect("a quiet panel");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    ended(&harness, CREATE, "cancelled").await;
+    assert_eq!(rows(&harness, TASKS).await, ["cancelled"]);
+    assert_eq!(
+        reason(&harness).await["key"],
+        json!("containers.container.error.cancelled")
+    );
+    assert!(agent.order(&STEPS).is_empty());
     harness.finish().await;
 }
 

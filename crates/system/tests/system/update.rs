@@ -117,8 +117,8 @@ fn init(r: &mut Registrar) -> Result<()> {
                         .task()
                         .ok_or_else(|| KeelError::internal("probe.error.inline"))?;
                     for step in 0..1200u64 {
-                        if task.is_cancelled() {
-                            return Err(task.cancelled());
+                        if let Some(stop) = task.stop() {
+                            return Err(task.stopped(stop));
                         }
                         task.progress(step, None, None).await?;
                         tokio::time::sleep(Duration::from_millis(50)).await;

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use keel_sdk::TaskStop;
 use keel_sdk::prelude::*;
 use keel_sdk::system::TaskSink;
 use keel_sdk::types::{TaskProgress, TaskState};
@@ -15,6 +16,7 @@ pub struct JobSink {
     row: job::Model,
     id: Id,
     cancelled: AtomicBool,
+    interrupted: AtomicBool,
     seq: AtomicI64,
     last: Mutex<Reported>,
     file: Mutex<Option<DownloadFile>>,
@@ -41,6 +43,7 @@ impl JobSink {
             row,
             id,
             cancelled: AtomicBool::new(false),
+            interrupted: AtomicBool::new(false),
             seq: AtomicI64::new(last_seq),
             last: Mutex::new(last),
             file: Mutex::new(None),
@@ -54,6 +57,12 @@ impl JobSink {
             .clone()
     }
 
+    pub(super) fn claimed(&self, row: &job::Model) {
+        if row.cancel_requested {
+            self.request_cancel();
+        }
+    }
+
     pub fn request_cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
     }
@@ -62,12 +71,12 @@ impl JobSink {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    pub fn function(&self) -> &str {
-        &self.row.function
+    pub fn saw_interruption(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst)
     }
 
-    pub fn class(&self) -> &str {
-        &self.row.class
+    pub fn function(&self) -> &str {
+        &self.row.function
     }
 
     pub(super) fn row(&self) -> &job::Model {
@@ -152,8 +161,15 @@ impl TaskSink for JobSink {
         self.row.checkpoint_json.clone()
     }
 
-    fn is_cancelled(&self) -> bool {
-        self.cancel_requested() || self.shared.is_draining()
+    fn stop(&self) -> Option<TaskStop> {
+        if self.cancel_requested() {
+            return Some(TaskStop::Cancelled);
+        }
+        if !self.shared.is_draining() {
+            return None;
+        }
+        self.interrupted.store(true, Ordering::SeqCst);
+        Some(TaskStop::Interrupted)
     }
 
     fn output_path(&self) -> PathBuf {

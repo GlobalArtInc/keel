@@ -1,15 +1,21 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
-use keel_host_agent::{Agent, AgentError, Failure, Operation, OperationCall, Policy, Template};
+use keel_host_agent::{
+    Access, Agent, AgentError, Caller, Failure, Operation, OperationCall, Policy, Template,
+};
 use keel_kernel::Composition;
 use keel_sdk::schemars::JsonSchema;
-use keel_sdk::{AgentOp, AgentOpError, AgentScope, ConfigTemplate, ModuleDef, Registrar};
+use keel_sdk::{
+    AgentAccess, AgentCaller, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    ConfigTemplate, JobState, ModuleDef, Registrar,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -21,6 +27,11 @@ const DIGEST_CHECK: &str = "note.digest";
 const DIGEST_STAT: &str = "note.digest.stat";
 const DIGEST_PEEK: &str = "note.digest.peek";
 const DIGEST_CLASS: &str = "note";
+const JOB_STATE: &str = "note.job.state";
+const JOB_CLASS: &str = "note.job";
+const CALLER: &str = "note.caller";
+const PURGE: &str = "note.purge";
+const PURGED_FILE: &str = "keel-demo-purged";
 const SIGN: &str = "note.sign";
 const SIGN_CLASS: &str = "sign";
 const MARK: &str = "note.mark";
@@ -106,6 +117,25 @@ fn peek(_: &dyn AgentScope, args: PeekArgs) -> Result<Peek, AgentOpError> {
 
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "keel_sdk::schemars")]
+struct JobArgs {
+    id: String,
+}
+
+fn job_state(scope: &dyn AgentScope, args: JobArgs) -> Result<JobState, AgentOpError> {
+    scope.jobs().state(&args.id)
+}
+
+fn caller(scope: &dyn AgentScope, _: Value) -> Result<String, AgentOpError> {
+    Ok(format!("{:?}", scope.caller()))
+}
+
+fn purge(scope: &dyn AgentScope, _: Value) -> Result<(), AgentOpError> {
+    fs::write(scope.resolve("notes", PURGED_FILE)?, "")
+        .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "keel_sdk::schemars")]
 struct SignArgs {
     text: String,
     tag: Option<[u8; 32]>,
@@ -134,8 +164,11 @@ fn sign(scope: &dyn AgentScope, args: SignArgs) -> Result<Signed, AgentOpError> 
 
 fn note_init(r: &mut Registrar) -> keel_sdk::Result<()> {
     r.contribute(ConfigTemplate::new(DIGEST_TEMPLATE, DIGEST_TEXT).validate(DIGEST_CHECK))
-        .contribute(AgentOp::new::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS))
+        .contribute(AgentOp::read::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS))
         .contribute(AgentOp::new::<PeekArgs, Peek>(DIGEST_PEEK, peek).policy(DIGEST_CLASS))
+        .contribute(AgentOp::read::<JobArgs, JobState>(JOB_STATE, job_state).policy(JOB_CLASS))
+        .contribute(AgentOp::read::<Value, String>(CALLER, caller))
+        .contribute(AgentOp::new::<Value, ()>(PURGE, purge).at_console())
         .contribute(AgentOp::new::<SignArgs, Signed>(SIGN, sign).policy(SIGN_CLASS))
         .contribute(AgentOp::new::<SignArgs, Signed>(MARK, sign).policy(MARK_CLASS));
     Ok(())
@@ -210,26 +243,58 @@ impl AgentScope for Scope<'_, '_> {
     }
 
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError> {
-        self.0
-            .resolve(root, name)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.resolve(root, name).map_err(failed)
     }
 
     fn caller_uid(&self) -> u32 {
         self.0.caller_uid()
     }
 
+    fn caller(&self) -> AgentCaller {
+        match self.0.caller() {
+            Caller::Kernel => AgentCaller::Kernel,
+            Caller::Link => AgentCaller::Link,
+            Caller::Console => AgentCaller::Console,
+        }
+    }
+
+    fn jobs(&self) -> &dyn AgentJobs {
+        self
+    }
+
     fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
-        self.0
-            .authenticate(purpose, bytes)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.authenticate(purpose, bytes).map_err(failed)
     }
 
     fn is_authentic(&self, purpose: &str, bytes: &[u8], tag: &[u8]) -> Result<bool, AgentOpError> {
-        self.0
-            .is_authentic(purpose, bytes, tag)
-            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+        self.0.is_authentic(purpose, bytes, tag).map_err(failed)
     }
+}
+
+impl AgentJobs for Scope<'_, '_> {
+    fn start(&self, job: &AgentJob) -> Result<JobState, AgentOpError> {
+        self.0.jobs().start(job).map_err(failed)
+    }
+
+    fn state(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().state(id).map_err(failed)
+    }
+
+    fn log(&self, id: &str, lines: usize) -> Result<String, AgentOpError> {
+        self.0.jobs().log(id, lines).map_err(failed)
+    }
+
+    fn cancel(&self, id: &str) -> Result<JobState, AgentOpError> {
+        self.0.jobs().cancel(id).map_err(failed)
+    }
+
+    fn forget(&self, id: &str) -> Result<(), AgentOpError> {
+        self.0.jobs().forget(id).map_err(failed)
+    }
+}
+
+fn failed(failure: Failure) -> AgentOpError {
+    AgentOpError::new(failure.key(), failure.detail())
 }
 
 fn demo_contributions() -> (Vec<AgentOp>, Vec<ConfigTemplate>) {
@@ -245,19 +310,55 @@ fn demo_contributions() -> (Vec<AgentOp>, Vec<ConfigTemplate>) {
     )
 }
 
+fn operation(op: AgentOp) -> Operation {
+    let name = op.name().to_owned();
+    let class = op.class().to_owned();
+    let limit = op.answer_limit();
+    let at_console = op.is_at_console();
+    let named = op.clone();
+    let operation = if op.is_stream() {
+        Operation::stream(&name, &class, move |call, args| {
+            op.open(&Scope(call), args)
+                .map(|(data, stream)| (data, OwnedFd::from(stream)))
+                .map_err(failure)
+        })
+    } else {
+        Operation::new(&name, &class, move |call, args| {
+            op.run(&Scope(call), args).map_err(failure)
+        })
+    };
+    let operation = operation.access(move |args| named.access(args).map(access).map_err(failure));
+    let operation = if at_console {
+        operation.at_console()
+    } else {
+        operation
+    };
+    match limit {
+        Some(limit) => operation.answers_within(limit),
+        None => operation,
+    }
+}
+
+fn access(access: AgentAccess) -> Access {
+    match access {
+        AgentAccess::Read => Access::Read,
+        AgentAccess::Host => Access::Host,
+        AgentAccess::Object(key) => Access::Object(key),
+        AgentAccess::Home(home) => Access::Home {
+            root: home.root().to_owned(),
+            name: home.name().to_owned(),
+            beside: home.beside().to_vec(),
+        },
+    }
+}
+
+fn failure(error: AgentOpError) -> Failure {
+    Failure::new(error.key(), error.detail())
+}
+
 fn demo_catalogue() -> (Vec<Operation>, Vec<Template>) {
     let (ops, templates) = demo_contributions();
-    let operations = ops
-        .into_iter()
-        .map(|op| {
-            let name = op.name().to_owned();
-            let class = op.class().to_owned();
-            Operation::new(&name, &class, move |call, args| {
-                op.run(&Scope(call), args)
-                    .map_err(|error| Failure::new(error.key(), error.detail()))
-            })
-        })
-        .collect();
+    let operations = ops.into_iter().map(operation).collect();
     let templates = templates
         .iter()
         .map(|template| Template::new(template.id(), template.text(), template.check()))
@@ -276,8 +377,15 @@ struct Site {
 
 impl Site {
     fn start(prefix: &str) -> Self {
+        Self::start_on(prefix, false)
+    }
+
+    fn start_on(prefix: &str, node: bool) -> Self {
         capture_journal();
-        let dir = tempfile::tempdir().expect("a temporary directory");
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("a temporary directory");
         let root = dir.path();
         for sub in ["zones", "notes", "dumps", "bin", "cron.d", "templates/note"] {
             fs::create_dir_all(root.join(sub)).expect("the tree");
@@ -300,13 +408,14 @@ impl Site {
         .expect("the package archive");
         write_stubs(root);
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }}, {SIGN_CLASS}: {{}}, {MARK_CLASS}: {{}} }} }}\n    dns: {{ drop_in_prefix: keel-dns-, classes: {{ {SIGN_CLASS}: {{}} }} }}\n  tools:\n    agent_dir: {root}/agent\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n",
+            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }}, {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}}, {MARK_CLASS}: {{}} }} }}\n    dns: {{ drop_in_prefix: keel-dns-, classes: {{ {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}} }} }}\n  tools:\n    agent_dir: {root}/agent\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n    jobs: {root}/jobs\n    credentials: {root}/credentials\n",
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).expect("the policy");
         let policy = Policy::load(&root.join("agent.yaml")).expect("the policy parses");
         let (operations, templates) = demo_catalogue();
-        let agent = Agent::new(policy, uid, root.join("templates"))
+        let agent = Agent::for_user(policy, "tester", root.join("templates"), node)
+            .expect("the admitted account is found")
             .extend(operations, templates)
             .expect("the demo catalogue extends the agent");
         let socket = root.join("run/agent.sock");
@@ -1342,6 +1451,24 @@ fn a_product_agent_op_is_executed_under_its_policy_class_and_audited() {
 }
 
 #[test]
+fn an_operation_kept_for_the_console_is_closed_to_the_admitted_uid_which_its_handlers_know_by_name()
+{
+    for (prefix, node, caller) in [("caller", false, "Kernel"), ("caller-node", true, "Link")] {
+        let mut site = Site::start_on(prefix, node);
+        let answer = site.call(CALLER, "demo", json!({}));
+        assert_eq!(data(&answer), caller);
+        let answer = site.call(PURGE, "demo", json!({}));
+        let detail = refused(&answer, "host.error.policy");
+        assert!(detail.contains("console"), "{detail}");
+        assert!(!site.root().join("notes").join(PURGED_FILE).exists());
+        let line = site.audit_line(site.last_id());
+        let named = format!("caller={}", caller.to_lowercase());
+        assert!(line.contains(&named), "{named} in {line}");
+        assert!(line.contains("outcome=host.error.policy"), "{line}");
+    }
+}
+
+#[test]
 fn a_tag_of_the_agent_is_authentic_only_for_the_product_and_the_class_it_was_made_for() {
     let mut site = Site::start("sign");
     let unknown = [0_u8; 32];
@@ -1372,6 +1499,27 @@ fn a_tag_of_the_agent_is_authentic_only_for_the_product_and_the_class_it_was_mad
 }
 
 #[test]
+fn a_product_sees_no_job_of_another_through_its_operation() {
+    let mut site = Site::start("job");
+    let record = site.root().join("jobs/demo/copy-1");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&record)
+        .expect("the record");
+    fs::write(
+        record.join("job.json"),
+        r#"{ "version": 1, "digest": "", "unit": "", "started_at": "2026-12-24T12:00:00Z" }"#,
+    )
+    .expect("the job");
+    let args = json!({ "id": "copy-1" });
+    let own = site.call(JOB_STATE, "demo", args.clone());
+    assert_ne!(own["error"]["key"], "host.error.not_found", "{own}");
+    let foreign = site.call(JOB_STATE, "dns", args);
+    refused(&foreign, "host.error.not_found");
+}
+
+#[test]
 fn the_agent_refuses_an_operation_named_like_the_catalogue_or_contributed_twice() {
     let noop = |name: &str| Operation::new(name, "note", |_, args| Ok(args));
     let refused = Agent::new(Policy::default(), 0, PathBuf::from("/nonexistent"))
@@ -1386,6 +1534,13 @@ fn the_agent_refuses_an_operation_named_like_the_catalogue_or_contributed_twice(
         .extend(vec![noop("note.a"), noop("note.a")], Vec::new())
         .err();
     assert!(matches!(refused, Some(AgentError::OperationTwice(name)) if name == "note.a"));
+    let console = Operation::stream("note.b", "note", |_, _| {
+        Err(Failure::new("host.error.io", "never opened"))
+    });
+    let refused = Agent::new(Policy::default(), 0, PathBuf::from("/nonexistent"))
+        .extend(vec![console.at_console()], Vec::new())
+        .err();
+    assert!(matches!(refused, Some(AgentError::StreamAtConsole(name)) if name == "note.b"));
     let template = || Template::new(DIGEST_TEMPLATE, "x", None);
     let refused = Agent::new(Policy::default(), 0, PathBuf::from("/nonexistent"))
         .extend(Vec::new(), vec![template(), template()])

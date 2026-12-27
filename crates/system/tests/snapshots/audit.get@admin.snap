@@ -114,6 +114,15 @@ info:
       "elapsedMs": {
         "type": "integer",
         "format": "int64"
+      },
+      "nodes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-keel": {
+          "level": "admin"
+        }
       }
     },
     "required": [
@@ -127,7 +136,8 @@ info:
       "via",
       "paramsRedacted",
       "status",
-      "elapsedMs"
+      "elapsedMs",
+      "nodes"
     ]
   }
 }

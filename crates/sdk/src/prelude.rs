@@ -2,10 +2,11 @@ pub use std::sync::Arc;
 
 pub use async_trait::async_trait;
 pub use keel_types::{
-    Access, ActionRole, Choice, Choices, ColumnType, ConfirmContent, ConfirmDetails, ConfirmInput,
-    ConfirmOption, ConfirmPreview, DownloadFile, DownloadRef, EventSubject, ExportFormat,
-    FileAttrs, GroupResult, Id, Idempotency, Kind, Level, ListQuery, LogLevel, LogLine, Mode,
-    NoteTone, Notice, NoticeLink, NoticeTone, OptionsQuery, Page, PageColumn, PageColumnType,
+    Access, ActionRole, AgentJob, Choice, Choices, ColumnType, ConfirmContent, ConfirmDetails,
+    ConfirmInput, ConfirmOption, ConfirmPreview, DownloadFile, DownloadRef, EventSubject,
+    ExportFormat, FileAttrs, GroupResult, Id, Idempotency, JobCredential, JobFile, JobFileMode,
+    JobLimits, JobNetwork, JobPhase, JobState, JobUser, Kind, Level, ListQuery, LogLevel, LogLine,
+    Mode, NoteTone, Notice, NoticeLink, NoticeTone, OptionsQuery, Page, PageColumn, PageColumnType,
     PageColumns, PipeTicket, Principal, ScreenResult, SortDir, TaskRef, Tone, Total, WidgetKind,
 };
 pub use schemars::JsonSchema;
@@ -28,7 +29,10 @@ pub use crate::download::{Download, DownloadOutcome};
 pub use crate::error::{KeelError, Result};
 pub use crate::function::{FunctionDef, function};
 pub use crate::guard::Guard;
-pub use crate::host::{AgentAccess, AgentHome, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+pub use crate::host::{
+    AgentAccess, AgentCaller, AgentCommand, AgentConsole, AgentContact, AgentHome, AgentJobs,
+    AgentOp, AgentOpError, AgentScope, AgentStream, ConfigTemplate,
+};
 pub use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 pub use crate::limit::{LimitDef, LimitUsage, UsageSource};
 pub use crate::list::{ListSource, ListSpec, count_rows, entity_source, fetch_page};

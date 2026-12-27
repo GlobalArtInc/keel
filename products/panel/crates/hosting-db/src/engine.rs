@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
-use keel::sdk::task::{CANCELLED_KEY, TaskHandle};
+use keel::sdk::task::{CANCELLED_KEY, INTERRUPTED_KEY, TaskHandle};
 use keel::types::Scope;
 use keel_host::api::{
     Host, Origin, Patience, SoftwareAction, SoftwareList, SoftwareModule, SoftwareOptions,
@@ -63,6 +63,14 @@ pub(crate) struct Attempt {
 impl Attempt {
     pub(crate) fn left_no_trace(&self) -> bool {
         self.marked && !self.begun
+    }
+
+    pub(crate) fn keeps_the_mark(&self, refused: &KeelError) -> bool {
+        match refused.key() {
+            INTERRUPTED_KEY => true,
+            CANCELLED_KEY => !self.left_no_trace(),
+            _ => false,
+        }
     }
 }
 
@@ -163,14 +171,17 @@ impl PhpModule {
         host: &Host<'_>,
         wanted: bool,
     ) -> Result<()> {
-        let added = if task.is_cancelled() {
-            Err(task.cancelled())
+        let added = if let Some(stop) = task.stop() {
+            Err(task.stopped(stop))
         } else if wanted {
             self.add(call, task, host).await
         } else {
             Ok(())
         };
-        if wanted && added.is_err() {
+        let failed = added
+            .as_ref()
+            .is_err_and(|refused| refused.key() != INTERRUPTED_KEY);
+        if wanted && failed {
             task.log(&spoken(call, self.failed, json!({}))?).await?;
         }
         added
@@ -215,6 +226,10 @@ pub(crate) fn as_seen(seen: SoftwarePresence, now: SoftwarePresence, begun: bool
     now == seen || now == SoftwarePresence::Absent || (begun && now == SoftwarePresence::Partial)
 }
 
+fn is_stop(error: &KeelError) -> bool {
+    matches!(error.key(), CANCELLED_KEY | INTERRUPTED_KEY)
+}
+
 pub(crate) async fn finish_running(task: &TaskHandle, host: &Host<'_>) -> Result<()> {
     let Some(job) = host.software().list().await?.job else {
         return Ok(());
@@ -231,7 +246,7 @@ pub(crate) async fn finish_running(task: &TaskHandle, host: &Host<'_>) -> Result
         return Ok(());
     }
     match follow_software(task, host, &job).await {
-        Err(stopped) if stopped.key() == CANCELLED_KEY => Err(stopped),
+        Err(stopped) if is_stop(&stopped) => Err(stopped),
         Err(failed) => {
             tracing::warn!(
                 job,
@@ -256,6 +271,7 @@ pub(crate) async fn queued<P>(call: &Call<P>, function: &str, params: Value) -> 
                 params,
                 principal,
                 class: CLASS.to_owned(),
+                sequence: Vec::new(),
                 resumable: true,
                 request_id: Some(call.request_id().to_owned()),
             },
@@ -387,6 +403,28 @@ mod tests {
         absent["state"] = json!("absent");
         for php in [module(true, true), module(false, false), absent, json!({})] {
             assert!(MODULE.lacking(&software(json!({}), php)).is_none());
+        }
+    }
+
+    #[test]
+    fn an_interrupted_removal_keeps_its_mark_and_a_cancelled_one_only_after_it_began() {
+        let kept = |begun: bool, key: &'static str| {
+            let attempt = Attempt {
+                marked: true,
+                begun,
+            };
+            attempt.keeps_the_mark(&KeelError::conflict(key))
+        };
+        for (key, before, after) in [
+            (INTERRUPTED_KEY, true, true),
+            (CANCELLED_KEY, false, true),
+            (HOST_FRAME, false, false),
+        ] {
+            assert_eq!(
+                (kept(false, key), kept(true, key)),
+                (before, after),
+                "{key}"
+            );
         }
     }
 

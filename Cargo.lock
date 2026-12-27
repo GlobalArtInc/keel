@@ -2279,6 +2279,7 @@ dependencies = [
  "axum",
  "clap",
  "keel-client",
+ "keel-host",
  "keel-host-agent",
  "keel-kernel",
  "keel-release",
@@ -2298,6 +2299,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "zstd",
 ]
@@ -2664,6 +2666,7 @@ name = "keel-host-agent"
 version = "0.8.0-rc.43"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "hmac 0.13.0",
  "keel-kernel",
  "keel-sdk",
@@ -2957,6 +2960,23 @@ dependencies = [
  "keel-kube-clusters",
  "keel-system",
  "tracing",
+]
+
+[[package]]
+name = "keel-link"
+version = "0.8.0-rc.43"
+dependencies = [
+ "base64 0.22.1",
+ "hmac 0.13.0",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "x509-parser",
 ]
 
 [[package]]

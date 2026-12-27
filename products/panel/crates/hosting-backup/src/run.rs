@@ -341,6 +341,7 @@ pub(crate) async fn queue_restore<P>(call: &Call<P>, id: &Id) -> Result<TaskRef>
                 params: json!({ "id": id }),
                 principal,
                 class: CLASS.to_owned(),
+                sequence: Vec::new(),
                 resumable: false,
                 request_id: Some(call.request_id().to_owned()),
             },

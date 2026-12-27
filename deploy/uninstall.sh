@@ -18,6 +18,9 @@ CONTAINER_TABLE=keel_containers
 CONTAINER_LIB=/var/lib/keel-containers
 CONTAINER_NAMES=/etc/containers/containers.conf.d/10-keel.conf
 SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")
+JOBS='keel-job-*.service'
+JOBS_DROP_IN_DIR=/run/systemd/system/keel-job-.service.d
+AGENT_RUN=/run/keel-agent
 LINK=/usr/local/bin/keel
 PG_SOCKET_DIR=/run/postgresql
 
@@ -32,13 +35,16 @@ usage() {
 usage: uninstall.sh [--purge [--keep-backups]] [--yes]
 
 Without --purge: stops and disables keel.service, keel-privileged.service,
-keel-update.path and keel-update.service, removes the units and the drop-in
-$UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the sockets
-$RUN/agent.sock and $RUN/core.sock they left behind, $LINK and $OPT.
+keel-update.path and keel-update.service, ends the jobs of the host agent that
+run ($JOBS), removes the units, the drop-in
+$UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the drop-in of
+the jobs, the sockets $RUN/agent.sock and $RUN/core.sock they left
+behind, $LINK and $OPT.
 The configuration in $ETC (config.yaml and the host agent policy agent.yaml),
 the data in $LIB, the records of the software jobs in $SOFTWARE,
-the key of the host agent in $AGENT, the unix user keel and the
-Postgres database keel stay in place.
+the key of the host agent and the records of its other jobs in
+$AGENT, the unix user keel and the Postgres database keel stay in
+place.
 
 On a server prepared by keel containers setup it also stops the containers keel
 runs and removes ${CONTAINER_UNITS[*]}
@@ -49,11 +55,12 @@ $CONTAINER_NAMES stays as well: it names the port of
 the name server of Podman, and the containers left depend on it.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE,
-$AGENT, $RUN, the unix user and group keel, and drops the database keel and the role keel
-from the Postgres server on $PG_SOCKET_DIR. The Postgres server itself
-is left installed. The backup archives under $LIB/backups go with $LIB;
-take one with "keel backup --with-secret-key" and copy it elsewhere first,
-or pass --keep-backups to leave $LIB/backups in place.
+$AGENT, $RUN, $AGENT_RUN, the unix user and group keel, and drops the
+database keel and the role keel from the Postgres server on $PG_SOCKET_DIR.
+The Postgres server itself is left installed. The backup archives under
+$LIB/backups go with $LIB; take one with "keel backup --with-secret-key"
+and copy it elsewhere first, or pass --keep-backups to leave $LIB/backups
+in place.
 
   --purge         remove the data as well
   --keep-backups  with --purge, keep $LIB/backups and remove the rest of $LIB
@@ -121,7 +128,7 @@ confirm() {
   say ""
   if [ "$purge" -eq 1 ]; then
     say "This removes keel from $(hostname) together with its data:"
-    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $AGENT, $RUN,"
+    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $AGENT, $RUN, $AGENT_RUN,"
     say "  the unix user and group keel, the database keel and the role keel."
     if [ "$keep_backups" -eq 1 ]; then
       say "  $LIB/backups is kept."
@@ -136,6 +143,7 @@ confirm() {
   if has_containers_setup; then
     say "  The containers keel runs are stopped; they, their images and volumes stay."
   fi
+  say "  The jobs of the host agent that run ($JOBS) end."
   say ""
   if [ "$yes" -eq 1 ]; then
     return
@@ -162,6 +170,7 @@ remove_service() {
         say "$unit is not installed"
       fi
     done
+    systemctl stop "$JOBS" || true
   else
     say "systemd is not running; the unit files are removed without stopping anything"
   fi
@@ -180,6 +189,10 @@ remove_service() {
   done
   if [ -d "$UNIT_DROP_IN_DIR" ] && rmdir "$UNIT_DROP_IN_DIR" 2>/dev/null; then
     say "removed $UNIT_DROP_IN_DIR"
+  fi
+  if [ -e "$JOBS_DROP_IN_DIR" ]; then
+    rm -rf "$JOBS_DROP_IN_DIR"
+    say "removed $JOBS_DROP_IN_DIR"
   fi
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || true
@@ -372,9 +385,9 @@ drop_database() {
 }
 
 remove_data() {
-  begin "removing $ETC, $LIB, $SOFTWARE, $AGENT and $RUN"
+  begin "removing $ETC, $LIB, $SOFTWARE, $AGENT, $RUN and $AGENT_RUN"
   local path entry
-  for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT"; do
+  for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN"; do
     if [ -e "$path" ]; then
       rm -rf "$path"
       say "removed $path"
