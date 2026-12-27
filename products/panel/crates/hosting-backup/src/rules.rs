@@ -168,11 +168,15 @@ pub(crate) fn edit() -> FunctionDef {
 }
 
 fn form() -> Form {
-    let when = std::iter::once("enabled").chain(Timing::FIELDS);
+    timed(
+        Form::new("hosting.backup.rule.edit.title").read(GET),
+        std::iter::once("enabled").chain(Timing::FIELDS),
+    )
+}
+
+pub(crate) fn timed<'a>(form: Form, when: impl IntoIterator<Item = &'a str>) -> Form {
     Timing::shown(
-        Form::new("hosting.backup.rule.edit.title")
-            .read(GET)
-            .page("when", when)
+        form.page("when", when)
             .page("keeping", ["keepLocal", "storage", "keepRemote"]),
     )
     .field("keepRemote")

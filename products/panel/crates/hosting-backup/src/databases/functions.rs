@@ -9,7 +9,10 @@ use super::row::{Column as Field, Entity, Model};
 use super::shelf::label_of;
 use super::start::{Begun, enqueued, wake_after_commit};
 use super::vault::Vault;
-use super::{MISSING, NAME_MAX, NAMES_MAX, NOT_THERE, SOURCE, TAKE, apart, making};
+use super::{
+    MISSING, NAME_MAX, NAMES_MAX, NOT_THERE, SCOPE_DATABASE, SCOPE_SERVER, SOURCE, TAKE, apart,
+    making,
+};
 use crate::back::Found;
 use crate::functions::{bytes, created_at, places, reason, scheduled, stage};
 use crate::names;
@@ -18,12 +21,13 @@ use crate::run::NOT_READY;
 use crate::seat::{Attempt, Kept, Voice};
 use crate::{COPY_SETTLED, MANAGE, OWN_CHANGES, READ, STATE_ACTIVE};
 
-const LIST: &str = "hosting.backup.database.list";
-const RUN: &str = "hosting.backup.database.run";
+pub(crate) const LIST: &str = "hosting.backup.database.list";
+pub(crate) const RUN: &str = "hosting.backup.database.run";
 const DELETE: &str = "hosting.backup.database.delete";
 const PREVIEW: &str = "hosting.backup.database.delete.preview";
 const DOWNLOAD: &str = "hosting.backup.database.download";
 const NONE_STARTED: &str = "hosting.backup.database.none_started";
+const NONE_NAMED: &str = "hosting.backup.database.error.none";
 const CONTENT_TYPE: &str = "application/octet-stream";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -63,11 +67,12 @@ struct Deleted {
 #[schemars(crate = "keel::sdk::schemars")]
 struct Chosen {
     server: Id,
-    #[schemars(
-        length(min = 1, max = NAMES_MAX),
-        inner(length(min = 1, max = NAME_MAX))
-    )]
+    #[serde(default)]
+    #[schemars(length(max = NAMES_MAX), inner(length(min = 1, max = NAME_MAX)))]
     databases: Vec<String>,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = NAME_MAX))]
+    database: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -88,6 +93,7 @@ fn texts_of(ids: &[Id]) -> Vec<String> {
 pub(crate) fn list() -> FunctionDef {
     let screen = List::new("hosting.backup.database.list.title")
         .search(["database", "serverName"])
+        .scope([SCOPE_SERVER, SCOPE_DATABASE])
         .column(
             Column::new("database", ColumnType::Text)
                 .icon_from("icon")
@@ -102,6 +108,15 @@ pub(crate) fn list() -> FunctionDef {
         .column(reason())
         .column(bytes())
         .column(scheduled())
+        .action(
+            Action::new("copy", ActionRole::New)
+                .function(RUN)
+                .params([
+                    ("server", "$screen.params.server"),
+                    ("database", "$screen.params.database"),
+                ])
+                .icon("plus"),
+        )
         .action(
             Action::new("download", ActionRole::Download)
                 .function(DOWNLOAD)
@@ -143,13 +158,22 @@ async fn started(call: &Call<Chosen>) -> Result<Begun> {
     let chosen = call.params();
     let tx = call.tx()?;
     let server = making::known(call, &chosen.server.to_string()).await?;
-    if let Some(name) = with_a_nul(&chosen.databases) {
+    let named: Vec<String> = chosen
+        .databases
+        .iter()
+        .chain(&chosen.database)
+        .cloned()
+        .collect();
+    if let Some(name) = with_a_nul(&named) {
         return Err(KeelError::validation(NOT_THERE)
             .field("databases")
             .param("database", name)
             .param("server", server.name.as_str()));
     }
-    let databases: BTreeSet<String> = chosen.databases.iter().cloned().collect();
+    if named.is_empty() {
+        return Err(KeelError::validation(NONE_NAMED).field("databases"));
+    }
+    let databases: BTreeSet<String> = named.into_iter().collect();
     let tasks = enqueued(call, tx, &server.id, databases, false).await?;
     let begun = Begun::of(call, &tasks, NONE_STARTED)?;
     wake_after_commit(call, tasks)?;

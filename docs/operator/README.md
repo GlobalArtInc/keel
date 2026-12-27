@@ -738,8 +738,11 @@ one copy on this server.
 ### Databases on another PostgreSQL server
 
 The panel can copy the databases of a PostgreSQL server that is connected to it over the network. Each
-server has a rule of its own, and it is off until you turn it on. An administrator sets it with commands;
-the `id` of the server is in the answer of `keel ctl hosting.database.server.list`.
+server has a rule of its own, and it is off until you turn it on. An administrator sets it in "Backups",
+"Rules", in the row "Databases on" with the name of the server. The form lists the databases, says which
+of them the panel cannot read and shows the commands for the other server. The copies are listed in
+"Backups", "Copies". The same can be done with commands; the `id` of the server is in the answer of
+`keel ctl hosting.database.server.list`.
 
 This server needs `pg_dump` that is not older than the other server:
 
@@ -767,13 +770,13 @@ Then turn the rule on. This one copies every database of the server at 1 at nigh
 copies of each on this server and the 30 newest in the storage:
 
 ```
-runuser -u keel -- keel ctl hosting.backup.database.rule.edit server=<id> enabled=true every=day at=01:00 all=true keepLocal=3 keepRemote=30 storage=<id of the storage>
+runuser -u keel -- keel ctl hosting.backup.database.rule.edit server=<id> enabled=true every=day at=01:00 which=all keepLocal=3 keepRemote=30 storage=<id of the storage>
 ```
 
 A database made later is copied without a change of the rule. To copy only some of them, give their names:
 
 ```
-runuser -u keel -- keel ctl hosting.backup.database.rule.edit server=<id> enabled=true every=day at=01:00 all=false names='["shop","wiki"]' keepLocal=3
+runuser -u keel -- keel ctl hosting.backup.database.rule.edit server=<id> enabled=true every=day at=01:00 which=chosen databases='[{"database":"shop","copy":true},{"database":"wiki","copy":true}]' keepLocal=3
 ```
 
 Each command writes the whole rule anew, so without `storage` the new copies stay on this server. The

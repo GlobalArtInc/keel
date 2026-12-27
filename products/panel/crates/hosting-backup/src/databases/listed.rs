@@ -1,16 +1,82 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::sea_orm;
+use keel::sdk::sea_orm::{
+    ColumnTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+};
 use keel_system::backup::api::Copies;
 
-use super::SOURCE;
-use super::row::{Entity, Model};
+use super::row::{Column as Field, Entity, Model, RUNNING};
+use super::{SCOPE_DATABASE, SCOPE_SERVER, SOURCE};
+use crate::STATE_PENDING;
 use crate::listed::Stage;
 use crate::plan::Plan;
 use crate::seat::{Attempt, Kept, Passage, Voice};
 
-const ICON: &str = "database";
+pub(crate) const ICON: &str = "database";
+const HEADING: &str = "hosting.backup.database.list.heading";
+
+#[derive(Default)]
+pub(crate) struct Copied {
+    pub(crate) server_name: String,
+    pub(crate) newest_first: Vec<Attempt>,
+}
+
+#[derive(FromQueryResult)]
+struct OfOne {
+    server_id: String,
+    server_name: String,
+    database: String,
+    #[sea_orm(nested)]
+    attempt: Attempt,
+}
+
+pub(crate) async fn copied(db: &Db) -> Result<BTreeMap<(String, String), Copied>> {
+    let newest_first = Entity::find()
+        .select_only()
+        .columns([Field::ServerId, Field::ServerName, Field::Database])
+        .columns([
+            Field::Id,
+            Field::State,
+            Field::Error,
+            Field::Local,
+            Field::StorageId,
+            Field::Unsent,
+            Field::Bytes,
+            Field::CreatedAt,
+        ])
+        .order_by_desc(Field::CreatedAt)
+        .order_by_desc(Field::Id)
+        .into_model::<OfOne>()
+        .all(db)
+        .await?;
+    let mut copied: BTreeMap<(String, String), Copied> = BTreeMap::new();
+    for one in newest_first {
+        let mut attempt = one.attempt;
+        if attempt.state == RUNNING {
+            STATE_PENDING.clone_into(&mut attempt.state);
+        }
+        let of_database = copied.entry((one.server_id, one.database)).or_default();
+        if of_database.newest_first.is_empty() {
+            of_database.server_name = one.server_name;
+        }
+        of_database.newest_first.push(attempt);
+    }
+    Ok(copied)
+}
+
+fn scoped<'a>(query: &'a ListQuery, name: &str) -> Result<Option<&'a str>> {
+    query
+        .scope
+        .get(name)
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+        })
+        .transpose()
+}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -60,9 +126,18 @@ impl ListSource for Listing {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
-        let page = fetch_page(Entity::find(), call, spec).await?;
+        let database = scoped(call.params(), SCOPE_DATABASE)?;
+        let mut select = Entity::find();
+        if let Some(server) = scoped(call.params(), SCOPE_SERVER)? {
+            select = select.filter(Field::ServerId.eq(server));
+        }
+        if let Some(database) = database {
+            select = select.filter(Field::Database.eq(database));
+        }
+        let page = fetch_page(select, call, spec).await?;
         let db = call.db();
         let voice = Voice::of(call).await?;
+        let heading = database.map(|database| voice.say(HEADING, json!({ "database": database })));
         let sending = sending_servers(db, &page.data).await?;
         let ids: Vec<String> = page.data.iter().map(|row| row.id.clone()).collect();
         let copies = call.require::<dyn Copies>()?;
@@ -89,7 +164,7 @@ impl ListSource for Listing {
             data,
             total: page.total,
             totals: page.totals,
-            heading: page.heading,
+            heading: heading.or(page.heading),
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,

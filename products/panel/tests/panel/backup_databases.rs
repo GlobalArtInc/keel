@@ -28,6 +28,10 @@ const DOWNLOAD: &str = "hosting.backup.database.download";
 const RULE_GET: &str = "hosting.backup.database.rule.get";
 const RULE_EDIT: &str = "hosting.backup.database.rule.edit";
 const RULE_RUN: &str = "hosting.backup.database.rule.run";
+const RULE_FORM: &str = "hosting.backup.database.rule.form";
+const RULE_OPTIONS: &str = "hosting.backup.database.rule.options";
+const RULES: &str = "hosting.backup.rules";
+const OVERVIEW: &str = "hosting.backup.overview";
 const CHECK: &str = "hosting.backup.database.check";
 const SERVER: &str = "remote";
 const DUMP: &str = "PGDMP";
@@ -259,7 +263,8 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
     arrived(&harness, &one).await;
     let chosen = json!({ "ids": [one, two] });
     let of = json!({ "server": Id::generate() });
-    let rule = json!({ "server": Id::generate(), "enabled": true, "schedule": "0 3 * * *", "all": true, "keepLocal": 3 });
+    let rule = json!({ "server": Id::generate(), "enabled": true, "schedule": "0 3 * * *", "which": "all", "keepLocal": 3 });
+    let offered = json!({ "scope": { "server": Id::generate() } });
 
     for who in [Who::Reseller, Who::A1] {
         for (function, params) in [
@@ -275,6 +280,8 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
             (RULE_EDIT, rule.clone()),
             (RULE_RUN, of.clone()),
             (CHECK, of.clone()),
+            (RULE_FORM, of.clone()),
+            (RULE_OPTIONS, offered.clone()),
         ] {
             let (code, _) = refused(&harness, who, function, params).await;
             assert_eq!(code, ErrorCode::Forbidden, "{function}");
@@ -433,26 +440,28 @@ async fn a_server_has_one_rule_and_what_it_cannot_keep_is_refused_by_field() {
         "enabled",
         "schedule",
         "at",
-        "all",
+        "which",
         "keepLocal",
         "keepRemote",
         "nextAt",
     ]
     .map(|field| data(&unset)[field].clone());
-    let expected = json!([false, "0 1 * * *", "01:00", true, 3, 30, null]);
+    let expected = json!([false, "0 1 * * *", "01:00", "all", 3, 30, null]);
     assert_eq!(json!(shown), expected);
 
-    let rule = |all: bool, local: u32| json!({ "server": remote.server, "enabled": true, "schedule": "30 4 * * *", "all": all, "names": [], "keepLocal": local });
-    for (all, local, field, key) in [
+    let rule = |which: &str, local: u32| json!({ "server": remote.server, "enabled": true, "schedule": "30 4 * * *", "which": which, "databases": [], "keepLocal": local });
+    for (which, local, field, key) in [
         (
-            false,
+            "chosen",
             3,
-            "names",
+            "databases",
             "hosting.backup.database.rule.error.names",
         ),
-        (true, 0, "keepLocal", "hosting.backup.rule.error.no_place"),
+        ("all", 0, "keepLocal", "hosting.backup.rule.error.no_place"),
     ] {
-        let reply = harness.call(Who::Admin, RULE_EDIT, rule(all, local)).await;
+        let reply = harness
+            .call(Who::Admin, RULE_EDIT, rule(which, local))
+            .await;
         let error = reply.error().expect("a refusal");
         assert_eq!(error.fields[0].path, field);
         assert_eq!(error.fields[0].key.as_deref(), Some(key));
@@ -460,8 +469,8 @@ async fn a_server_has_one_rule_and_what_it_cannot_keep_is_refused_by_field() {
     assert!(rows(&harness, RULED).await.is_empty());
 
     let (one, two) = tokio::join!(
-        harness.call(Who::Admin, RULE_EDIT, rule(true, 1)),
-        harness.call(Who::Admin, RULE_EDIT, rule(true, 2)),
+        harness.call(Who::Admin, RULE_EDIT, rule("all", 1)),
+        harness.call(Who::Admin, RULE_EDIT, rule("all", 2)),
     );
     for reply in [one, two] {
         assert_eq!(data(&reply)["schedule"], "30 4 * * *");
@@ -481,7 +490,7 @@ async fn a_rule_takes_what_the_server_has_and_asks_a_silent_one_again_in_an_hour
     let remote = ready(&harness).await;
     let server = remote.server.as_str();
     let port = port_of(&harness, server).await;
-    let rule = json!({ "server": server, "enabled": true, "every": "day", "at": "03:00", "all": true, "keepLocal": 3 });
+    let rule = json!({ "server": server, "enabled": true, "every": "day", "at": "03:00", "which": "all", "keepLocal": 3 });
     data(&harness.call(Who::Admin, RULE_EDIT, rule).await);
     let (fresh, absent) = (remote.name("fresh"), remote.name("absent"));
     execute(&harness, &format!("CREATE DATABASE \"{fresh}\"")).await;
@@ -526,7 +535,7 @@ async fn a_rule_takes_what_the_server_has_and_asks_a_silent_one_again_in_an_hour
     ended(&harness).await;
 
     reach_at(&harness, server, &port).await;
-    let off = json!({ "server": server, "enabled": false, "schedule": "0 3 * * *", "all": false, "names": [absent, fresh], "keepLocal": 3 });
+    let off = json!({ "server": server, "enabled": false, "schedule": "0 3 * * *", "which": "chosen", "databases": [{ "database": absent, "copy": true }, { "database": fresh, "copy": true }], "keepLocal": 3 });
     data(&harness.call(Who::Admin, RULE_EDIT, off).await);
     let mut reader = harness.principal(Who::Admin).clone();
     reader.scope = Scope::ReadOnly;
@@ -554,6 +563,194 @@ async fn a_rule_takes_what_the_server_has_and_asks_a_silent_one_again_in_an_hour
     nothing_says(&harness, remote.password()).await;
     clean(&harness, &remote).await;
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_form_of_a_rule_marks_what_cannot_be_read_and_keeps_the_choice_while_a_server_is_silent()
+ {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let silent = unreachable(&harness).await;
+    let (closed, open) = (remote.name("closed"), remote.name("open"));
+    let absent = remote.name("absent");
+    for name in [&closed, &open] {
+        execute(&harness, &format!("CREATE DATABASE \"{name}\"")).await;
+    }
+    execute_inside(&closed, "CREATE TABLE ledger (id int)").await;
+    let chosen = |server: &str| json!({ "server": server, "enabled": true, "every": "day", "at": "03:00", "which": "chosen", "databases": [{ "database": closed, "copy": true }, { "database": absent, "copy": true }, { "database": open, "copy": false }], "keepLocal": 3 });
+    let saved = json!([{ "database": absent, "copy": true }, { "database": closed, "copy": true }]);
+    let offered = async |server: &str| {
+        let wanted = json!({ "scope": { "server": server } });
+        let reply = harness.call(Who::Admin, RULE_OPTIONS, wanted).await;
+        data(&reply)["data"].as_array().expect("choices").clone()
+    };
+    let hinted = |choices: &[Value], name: &str| {
+        let choice = choices.iter().find(|choice| choice["value"] == name);
+        choice.expect("a choice")["hint"]
+            .as_str()
+            .map(str::to_owned)
+    };
+
+    data(
+        &harness
+            .call(Who::Admin, RULE_EDIT, chosen(&remote.server))
+            .await,
+    );
+    let choices = offered(&remote.server).await;
+    let unread = hinted(&choices, &closed).expect("a hint");
+    assert!(unread.ends_with(" · no right to read"), "{unread}");
+    let read = hinted(&choices, &open).expect("a hint");
+    assert!(!read.contains("no right"), "{read}");
+    assert_eq!(
+        hinted(&choices, &absent).as_deref(),
+        Some("not on the server")
+    );
+    let of = json!({ "server": remote.server });
+    let form = harness.call(Who::Admin, RULE_FORM, of).await;
+    let form = data(&form);
+    assert_eq!(
+        json!([form["which"], form["databases"]]),
+        json!(["chosen", saved])
+    );
+    let advised = form["notes"].as_array().expect("notes");
+    assert!(
+        advised.iter().any(|note| {
+            note["command"].to_string().contains("pg_read_all_data")
+                && note["text"].to_string().contains(remote.login())
+        }),
+        "{advised:?}"
+    );
+
+    data(&harness.call(Who::Admin, RULE_EDIT, chosen(&silent)).await);
+    let of = json!({ "server": silent });
+    let form = harness.call(Who::Admin, RULE_FORM, of).await;
+    let form = data(&form);
+    assert_eq!(form["databases"], saved);
+    assert_eq!(
+        form["notes"],
+        json!([{ "tone": "warning", "title": "", "text": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is." }])
+    );
+    let held: Vec<Value> = offered(&silent)
+        .await
+        .iter()
+        .map(|choice| json!([choice["value"], choice["hint"]]))
+        .collect();
+    assert_eq!(held, [json!([absent, null]), json!([closed, null])]);
+    let all = json!({ "server": silent, "enabled": true, "every": "day", "at": "03:00", "which": "all", "keepLocal": 3 });
+    let kept = harness.call(Who::Admin, RULE_EDIT, all).await;
+    assert_eq!(data(&kept)["databases"], saved);
+
+    let unknown = json!({ "scope": { "server": Id::generate() } });
+    let refusal = refused(&harness, Who::Admin, RULE_OPTIONS, unknown).await;
+    let gone = "hosting.backup.database.error.server".to_owned();
+    assert_eq!(refusal, (ErrorCode::NotFound, gone));
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn databases_stand_in_the_rules_and_in_the_copies_of_the_administrator_alone() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let silent = unreachable(&harness).await;
+    execute(&harness, CONNECTED).await;
+    let of_server = async || {
+        let listed = harness.call(Who::Admin, RULES, json!({})).await;
+        let rows = data(&listed)["data"].as_array().expect("rows");
+        let row = rows.iter().find(|row| row["kind"] == "server");
+        row.expect("the server").clone()
+    };
+    let unset = of_server().await;
+    assert_eq!(
+        json!([
+            unset["id"],
+            unset["subject"],
+            unset["scope"],
+            unset["mode"],
+            unset["icon"]
+        ]),
+        json!([
+            silent,
+            "Databases on Remote",
+            "turned off",
+            "off",
+            "database"
+        ])
+    );
+    ruled(&harness, &silent, 5, 5).await;
+    assert_eq!(of_server().await["scope"], "all databases");
+    execute(&harness, "UPDATE hosting_backup_rule SET error = 'hosting.backup.database.rule.error.slow', error_params = '{\"server\": \"Remote\", \"seconds\": 4}'").await;
+    let failed = of_server().await["scope"].to_string();
+    assert!(failed.contains("within 4 seconds"), "{failed}");
+    execute(&harness, "UPDATE hosting_backup_rule SET error = NULL, error_params = NULL, every = false, names = '[\"blog\", \"shop\"]'").await;
+    assert_eq!(of_server().await["scope"], "Databases: 2");
+
+    kept(&harness, &silent, "shop", 0, "active").await;
+    kept(&harness, "gone", "shop", 1, "active").await;
+    let listed = harness.call(Who::Admin, OVERVIEW, json!({})).await;
+    let listed = data(&listed);
+    let mut rows: Vec<Value> = listed["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            json!([
+                row["id"],
+                row["domain"],
+                row["kind"],
+                row["copies"],
+                row["copyable"]
+            ])
+        })
+        .collect();
+    rows.sort_by_key(Value::to_string);
+    assert_eq!(
+        rows,
+        [
+            json!([format!("{silent}/blog"), "blog", "database", 0, true]),
+            json!([
+                format!("{silent}/shop"),
+                "shop (Remote)",
+                "database",
+                1,
+                true
+            ]),
+            json!(["gone/shop", "shop (Remote)", "database", 1, null]),
+        ]
+    );
+    let footer = listed["footer"].as_str().expect("a footer");
+    assert!(footer.starts_with("Sites: 0, databases: 3."), "{footer}");
+    for who in [Who::Reseller, Who::A1] {
+        let page = harness.call(who, OVERVIEW, json!({})).await;
+        assert_eq!(data(&page)["data"], json!([]), "{who:?}");
+        assert_eq!(data(&page).get("footer"), None, "{who:?}");
+    }
+
+    let of = json!({ "scope": { "server": silent, "database": "shop" } });
+    let page = harness.call(Who::Admin, LIST, of).await;
+    let page = data(&page);
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["heading"], "Backups of the database shop");
+    let nothing = json!({ "server": silent });
+    let reply = harness.call(Who::Admin, RUN, nothing).await;
+    let unnamed = &reply.error().expect("a refusal").fields[0];
+    assert_eq!(
+        (unnamed.path.as_str(), unnamed.key.as_deref()),
+        ("databases", Some("hosting.backup.database.error.none"))
+    );
+    let one = json!({ "server": silent, "database": "shop" });
+    let begun = harness.call(Who::Admin, RUN, one).await;
+    assert_eq!(data(&begun)["started"], 1);
+    ended(&harness).await;
+    harness.finish().await;
+}
+
+async fn unreachable(harness: &Harness) -> String {
+    let id = Id::generate().to_string();
+    let server = REMOTE.replace("'remote'", &format!("'{id}'"));
+    execute(harness, &server).await;
+    id
 }
 
 #[derive(Default)]

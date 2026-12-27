@@ -14,14 +14,15 @@ use keel_system::cron::api::{Pace, Timing};
 
 use super::functions::with_a_nul;
 use super::making::{SERVER_GONE, known};
+use super::screen::{self, OPTIONS};
 use super::{NAME_MAX, NAMES_MAX, NOT_THERE};
 use crate::backup::Names;
-use crate::rules::{RuleView, STORAGE_MAX, hold, sound, stored};
+use crate::rules::{RuleView, STORAGE_MAX, STORAGES, hold, sound, stored};
 use crate::seat::Voice;
 use crate::{KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, names, rule};
 
 const GET: &str = "hosting.backup.database.rule.get";
-const EDIT: &str = "hosting.backup.database.rule.edit";
+pub(crate) const EDIT: &str = "hosting.backup.database.rule.edit";
 const NO_NAMES: &str = "hosting.backup.database.rule.error.names";
 const EVERY_NIGHT: &str = "0 1 * * *";
 const EVERY_HOUR: &str = "0 * * * *";
@@ -35,6 +36,28 @@ pub(super) struct OfServer {
     pub(super) server: Id,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupDatabaseWhich",
+    rename_all = "lowercase"
+)]
+enum Which {
+    All,
+    Chosen,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingBackupDatabaseTick")]
+struct Tick {
+    #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "key": true })))]
+    database: String,
+    #[serde(default)]
+    copy: bool,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
@@ -43,17 +66,34 @@ struct Edit {
     enabled: bool,
     #[serde(flatten)]
     timing: Timing,
-    all: bool,
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
+    which: Which,
     #[serde(default)]
-    #[schemars(length(max = NAMES_MAX), inner(length(min = 1, max = NAME_MAX)))]
-    names: Vec<String>,
-    #[schemars(range(min = 0, max = KEEP_MAX))]
+    #[schemars(
+        with = "Vec<Tick>",
+        length(max = NAMES_MAX),
+        extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix" }))
+    )]
+    databases: Option<Vec<Tick>>,
+    #[schemars(
+        range(min = 0, max = KEEP_MAX),
+        extend("x-ui" = json!({ "help": "hosting.backup.help.keepLocal" }))
+    )]
     keep_local: u32,
     #[serde(default)]
-    #[schemars(range(min = 0, max = KEEP_REMOTE_MAX))]
+    #[schemars(
+        range(min = 0, max = KEEP_REMOTE_MAX),
+        extend("x-ui" = json!({ "help": "hosting.backup.help.keepRemote", "unlimited": false }))
+    )]
     keep_remote: Option<u32>,
     #[serde(default)]
-    #[schemars(length(min = 1, max = STORAGE_MAX))]
+    #[schemars(
+        length(min = 1, max = STORAGE_MAX),
+        extend(
+            "x-keel" = json!({ "options": STORAGES }),
+            "x-ui" = json!({ "help": "hosting.backup.help.storage", "clearable": true })
+        )
+    )]
     storage: Option<String>,
 }
 
@@ -64,15 +104,30 @@ struct Edit {
     rename = "HostingBackupDatabaseRule",
     rename_all = "camelCase"
 )]
-struct ServerRule {
+pub(super) struct ServerRule {
     server: String,
     server_name: String,
-    all: bool,
-    names: Vec<String>,
+    which: Which,
+    databases: Vec<Tick>,
     #[serde(flatten)]
     rule: RuleView,
     error: Option<String>,
     error_at: Option<DateTime<Utc>>,
+}
+
+pub(crate) fn ruled(saved: Option<rule::Model>) -> RuleView {
+    match saved {
+        Some(row) => RuleView::of(Some(row)),
+        None => RuleView {
+            enabled: false,
+            schedule: EVERY_NIGHT.to_owned(),
+            pace: Pace::of(EVERY_NIGHT),
+            keep_local: KEEP_HERE,
+            keep_remote: KEEP_THERE,
+            storage: None,
+            next_at: None,
+        },
+    }
 }
 
 impl ServerRule {
@@ -81,42 +136,43 @@ impl ServerRule {
         server: RemoteServer,
         saved: Option<rule::Model>,
     ) -> Result<Self> {
-        let Some(row) = saved else {
-            return Ok(Self {
-                server: server.id,
-                server_name: server.name,
-                all: true,
-                names: Vec::new(),
-                rule: RuleView {
-                    enabled: false,
-                    schedule: EVERY_NIGHT.to_owned(),
-                    pace: Pace::of(EVERY_NIGHT),
-                    keep_local: KEEP_HERE,
-                    keep_remote: KEEP_THERE,
-                    storage: None,
-                    next_at: None,
-                },
-                error: None,
-                error_at: None,
-            });
-        };
-        let error = match row.error.as_deref() {
-            Some(key) => {
+        let error = match saved
+            .as_ref()
+            .and_then(|row| row.error.as_deref().map(|key| (row, key)))
+        {
+            Some((row, key)) => {
                 let params = row.error_params.clone().unwrap_or_default();
                 Some(Voice::of(call).await?.say(key, params))
             }
             None => None,
         };
+        let every = saved.as_ref().is_none_or(rule::Model::takes_all);
+        let chosen = saved.as_ref().map(rule::Model::chosen).unwrap_or_default();
         Ok(Self {
             server: server.id,
             server_name: server.name,
-            all: row.takes_all(),
-            names: row.chosen(),
+            which: if every { Which::All } else { Which::Chosen },
+            databases: chosen
+                .into_iter()
+                .map(|database| Tick {
+                    database,
+                    copy: true,
+                })
+                .collect(),
             error,
-            error_at: row.error_at,
-            rule: RuleView::of(Some(row)),
+            error_at: saved.as_ref().and_then(|row| row.error_at),
+            rule: ruled(saved),
         })
     }
+}
+
+pub(super) async fn viewed<P>(call: &Call<P>, server: RemoteServer) -> Result<ServerRule> {
+    let saved = rule::of_server(&server.id).one(call.db()).await?;
+    let mut view = ServerRule::of(call, server, saved).await?;
+    if view.rule.storage.is_none() {
+        view.rule.keep_remote = KEEP_THERE;
+    }
+    Ok(view)
 }
 
 pub(crate) fn get() -> FunctionDef {
@@ -126,12 +182,7 @@ pub(crate) fn get() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OfServer>| async move {
             let server = known(&call, &call.params().server.to_string()).await?;
-            let saved = rule::of_server(&server.id).one(call.db()).await?;
-            let mut view = ServerRule::of(&call, server, saved).await?;
-            if view.rule.storage.is_none() {
-                view.rule.keep_remote = KEEP_THERE;
-            }
-            Ok(view)
+            viewed(&call, server).await
         })
 }
 
@@ -139,7 +190,9 @@ pub(crate) fn edit() -> FunctionDef {
     function::<Edit, ServerRule>(EDIT)
         .kind(Kind::Form)
         .access(Level::Admin, MANAGE)
+        .key("server")
         .unowned()
+        .ui(screen::form())
         .handler(|call: Call<Edit>| async move {
             let params = call.params();
             let now = call.require::<dyn Clock>()?.now();
@@ -147,17 +200,20 @@ pub(crate) fn edit() -> FunctionDef {
             let keep_local = stored(params.keep_local);
             let keep_remote = params.keep_remote.map(stored);
             sound(keep_local, keep_remote, params.storage.as_deref())?;
-            if params.enabled && !params.all && params.names.is_empty() {
-                return Err(KeelError::validation(NO_NAMES).field("names"));
-            }
+            let every = params.which == Which::All;
+            let ticked: Option<Vec<String>> = params.databases.as_ref().map(|rows| {
+                rows.iter()
+                    .filter(|row| row.copy)
+                    .map(|row| row.database.clone())
+                    .collect()
+            });
             let server = known(&call, &params.server.to_string()).await?;
-            if let Some(name) = with_a_nul(&params.names) {
+            if let Some(name) = ticked.as_deref().and_then(with_a_nul) {
                 return Err(KeelError::validation(NOT_THERE)
-                    .field("names")
+                    .field("databases")
                     .param("database", name)
                     .param("server", server.name.as_str()));
             }
-            let chosen: BTreeSet<String> = params.names.iter().cloned().collect();
             let tx = call.tx()?;
             if let Some(storage) = params.storage.as_deref() {
                 hold(tx, storage).await?;
@@ -169,12 +225,20 @@ pub(crate) fn edit() -> FunctionDef {
                 keep_remote: Set(keep_remote.unwrap_or(0)),
                 storage_id: Set(params.storage.clone()),
                 next_at: Set(next_at),
-                every: Set(Some(params.all)),
-                names: Set(Some(Names(chosen.into_iter().collect()))),
+                every: Set(Some(every)),
                 updated_at: Set(now),
                 ..Default::default()
             };
             let row = own_row(tx, &server.id, wanted.clone(), now).await?;
+            let chosen: BTreeSet<String> =
+                ticked.unwrap_or_else(|| row.chosen()).into_iter().collect();
+            if params.enabled && !every && chosen.is_empty() {
+                return Err(KeelError::validation(NO_NAMES).field("databases"));
+            }
+            let wanted = rule::ActiveModel {
+                names: Set(Some(Names(chosen.into_iter().collect()))),
+                ..wanted
+            };
             let settled = match (params.enabled, &row.error) {
                 (true, None) => wanted,
                 (true, Some(_)) => rule::ActiveModel {

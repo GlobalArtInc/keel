@@ -7,10 +7,12 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::{EntityTrait, FromQueryResult, QueryOrder, QuerySelect};
 use keel::types::{Filter, FilterOp, FilterValue};
+use keel_hosting_db::api::RemotePostgres;
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
 use crate::away::SOURCE;
+use crate::databases::{self, Copied};
 use crate::functions::{CREATE, LIST, SITE_COPIES};
 use crate::listed::SCOPE_SITE;
 use crate::plan::Plan;
@@ -24,6 +26,9 @@ pub(crate) const OVERVIEW: &str = "hosting.backup.overview";
 const TOTAL: &str = "hosting.backup.overview.total";
 const TOTAL_FIRST: &str = "hosting.backup.overview.total_first";
 const TOTAL_OFF: &str = "hosting.backup.overview.total_off";
+const TOTAL_DATABASES: &str = "hosting.backup.overview.total_databases";
+const TOTAL_DATABASES_FIRST: &str = "hosting.backup.overview.total_databases_first";
+const TOTAL_DATABASES_OFF: &str = "hosting.backup.overview.total_databases_off";
 const NOTICE_TITLE: &str = "hosting.backup.overview.notice.title";
 const NOTICE_TEXT: &str = "hosting.backup.overview.notice.text";
 const NOTICE_OPEN: &str = "hosting.backup.overview.notice.open";
@@ -40,6 +45,12 @@ const LAST_AT: &str = "lastAt";
 const COPIES: &str = "copies";
 const ALL: &str = "all";
 const ATTENTION: &str = "attention";
+const IS_A_DATABASE: &str = "kind == 'database'";
+const IS_NO_DATABASE: &str = "kind != 'database'";
+const DATABASE_PARAMS: [(&str, &str); 2] = [
+    (databases::SCOPE_SERVER, "$server"),
+    (databases::SCOPE_DATABASE, "$database"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -106,6 +117,7 @@ impl Standing {
 )]
 enum Subject {
     Site,
+    Database,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -126,6 +138,36 @@ struct Row {
     copies: usize,
     size: Option<i64>,
     icon: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copyable: Option<bool>,
+}
+
+impl Row {
+    fn of(voice: &Voice, id: String, domain: String, kind: Subject, judged: &Judged<'_>) -> Self {
+        let newest = judged.newest;
+        Self {
+            id,
+            domain,
+            kind,
+            state: judged.state,
+            reason: judged.troubled.and_then(|seat| voice.reason(seat)),
+            last_at: newest.map(|seat| seat.attempt.created_at),
+            places: newest.map(|seat| voice.places(seat)).unwrap_or_default(),
+            copies: judged.copies,
+            size: newest.and_then(|seat| seat.attempt.bytes),
+            icon: match kind {
+                Subject::Site => SITE_ICON,
+                Subject::Database => databases::ICON,
+            },
+            server: None,
+            database: None,
+            copyable: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -142,6 +184,16 @@ impl Cover {
                 None => rule.is_some_and(|rule| rule.enabled),
             },
             is_sent: Plan::of(rule, exception).remote.is_some(),
+        }
+    }
+
+    fn of_database(rule: Option<&rule::Model>, database: &str) -> Self {
+        Self {
+            is_copied: rule.is_some_and(|rule| {
+                rule.enabled
+                    && (rule.takes_all() || rule.chosen().iter().any(|name| name == database))
+            }),
+            is_sent: Plan::of(rule, None).remote.is_some(),
         }
     }
 }
@@ -247,18 +299,37 @@ fn told(voice: &Voice, rows: &[Row]) -> Option<String> {
     let that_are = |are: fn(Standing) -> bool| rows.iter().filter(|row| are(row.state)).count();
     let off = that_are(|state| state == Standing::Off);
     let first = that_are(|state| state == Standing::First);
+    let databases = rows
+        .iter()
+        .filter(|row| row.kind == Subject::Database)
+        .count();
+    let sites = rows.len() - databases;
     if off == rows.len() {
-        return Some(voice.say(TOTAL_OFF, json!({ "all": off })));
+        let key = if databases > 0 {
+            TOTAL_DATABASES_OFF
+        } else {
+            TOTAL_OFF
+        };
+        let numbers = json!({ "all": off, "sites": sites, "databases": databases });
+        return Some(voice.say(key, numbers));
     }
     let attention = that_are(Standing::needs_attention);
     let numbers = json!({
         "all": rows.len(),
+        "sites": sites,
+        "databases": databases,
         "well": rows.len() - off - first - attention,
         "attention": attention,
         "first": first,
         "off": off,
     });
-    Some(voice.say(if first > 0 { TOTAL_FIRST } else { TOTAL }, numbers))
+    let key = match (databases > 0, first > 0) {
+        (false, false) => TOTAL,
+        (false, true) => TOTAL_FIRST,
+        (true, false) => TOTAL_DATABASES,
+        (true, true) => TOTAL_DATABASES_FIRST,
+    };
+    Some(voice.say(key, numbers))
 }
 
 fn warning(voice: &Voice) -> Notice {
@@ -303,6 +374,66 @@ impl Overview {
         }
         Ok(of_sites)
     }
+
+    async fn databases(call: &Call<ListQuery>, voice: &Voice) -> Result<Vec<Row>> {
+        let db = call.db();
+        let mut copied = databases::copied(db).await?;
+        let rules: BTreeMap<String, rule::Model> = rule::of_servers()
+            .all(db)
+            .await?
+            .into_iter()
+            .filter_map(|rule| Some((rule.server_id.clone()?, rule)))
+            .collect();
+        let servers: BTreeMap<String, String> = call
+            .require::<dyn RemotePostgres>()?
+            .servers(db)
+            .await?
+            .into_iter()
+            .map(|server| (server.id, server.name))
+            .collect();
+        for (server, rule) in &rules {
+            if !rule.takes_all() && servers.contains_key(server) {
+                for database in rule.chosen() {
+                    copied.entry((server.clone(), database)).or_default();
+                }
+            }
+        }
+        let doubtful: Vec<String> = copied
+            .values()
+            .flat_map(|of_database| known_by_copies(&of_database.newest_first))
+            .collect();
+        let copies = call.require::<dyn Copies>()?;
+        let kept = Kept::of(db, copies.as_ref(), databases::SOURCE, &doubtful).await?;
+        let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, database) in copied.keys() {
+            *named.entry(database).or_default() += 1;
+        }
+        Ok(copied
+            .iter()
+            .map(|(key, of_database)| {
+                let (server, database) = key;
+                let Copied {
+                    server_name,
+                    newest_first,
+                } = of_database;
+                let current = servers.get(server);
+                let label = if named.get(database.as_str()) > Some(&1) {
+                    format!("{database} ({})", current.unwrap_or(server_name))
+                } else {
+                    database.clone()
+                };
+                let cover = Cover::of_database(current.and(rules.get(server)), database);
+                let judged = judged(newest_first, &kept, cover);
+                let id = format!("{server}/{database}");
+                Row {
+                    server: Some(server.clone()),
+                    database: Some(database.clone()),
+                    copyable: current.map(|_| true),
+                    ..Row::of(voice, id, label, Subject::Database, &judged)
+                }
+            })
+            .collect())
+    }
 }
 
 #[async_trait]
@@ -338,27 +469,20 @@ impl ListSource for Overview {
                 let of_site = attempts.get(&site.id).map(Vec::as_slice);
                 let cover = Cover::of(rule.as_ref(), exceptions.get(&site.id));
                 let judged = judged(of_site.unwrap_or_default(), &kept, cover);
-                let newest = judged.newest;
-                Row {
-                    id: site.id,
-                    domain: site.domain,
-                    kind: Subject::Site,
-                    state: judged.state,
-                    reason: judged.troubled.and_then(|seat| voice.reason(seat)),
-                    last_at: newest.map(|seat| seat.attempt.created_at),
-                    places: newest.map(|seat| voice.places(seat)).unwrap_or_default(),
-                    copies: judged.copies,
-                    size: newest.and_then(|seat| seat.attempt.bytes),
-                    icon: SITE_ICON,
-                }
+                Row::of(&voice, site.id, site.domain, Subject::Site, &judged)
             })
             .collect();
+        if voice.is_of_an_administrator() {
+            rows.extend(Self::databases(call, &voice).await?);
+        }
         let footer = told(&voice, &rows);
         let is_asleep = voice.is_of_an_administrator()
             && rule.is_none_or(|rule| !rule.enabled)
-            && rows
-                .iter()
-                .any(|row| row.state == Standing::Off && !exceptions.contains_key(&row.id));
+            && rows.iter().any(|row| {
+                row.kind == Subject::Site
+                    && row.state == Standing::Off
+                    && !exceptions.contains_key(&row.id)
+            });
         let looked_for = query.search.to_lowercase();
         rows.retain(|row| {
             wanted.contains(&row.state) && row.domain.to_lowercase().contains(&looked_for)
@@ -403,6 +527,7 @@ fn screen() -> List {
         .column(
             Column::new(DOMAIN, ColumnType::Link)
                 .to(SITE_COPIES, [(SCOPE_SITE, "$id")])
+                .to_if(IS_A_DATABASE, databases::LIST, DATABASE_PARAMS)
                 .icon_from("icon")
                 .sortable()
                 .primary(),
@@ -449,16 +574,34 @@ fn screen() -> List {
                 .screen(SITE_COPIES)
                 .params([(SCOPE_SITE, "$id")])
                 .icon("archive")
-                .row_only(),
+                .row_only()
+                .hidden_if(IS_A_DATABASE),
         )
         .action(
             Action::new("copy", ActionRole::Button)
                 .screen(CREATE)
                 .params([("site", "$id")])
                 .icon("plus")
-                .row_only(),
+                .row_only()
+                .hidden_if(IS_A_DATABASE),
         )
-        .row_actions(["copies", "copy"])
+        .action(
+            Action::new("databaseCopies", ActionRole::Button)
+                .screen(databases::LIST)
+                .params(DATABASE_PARAMS)
+                .icon("archive")
+                .row_only()
+                .hidden_if(IS_NO_DATABASE),
+        )
+        .action(
+            Action::new("databaseCopy", ActionRole::Button)
+                .function(databases::RUN)
+                .params(DATABASE_PARAMS)
+                .icon("plus")
+                .row_only()
+                .hidden_if("!copyable"),
+        )
+        .row_actions(["copies", "copy", "databaseCopies", "databaseCopy"])
         .invalidate_on([OWN_CHANGES, SITE_CHANGES, COPY_SETTLED])
 }
 

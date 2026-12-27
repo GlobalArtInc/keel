@@ -1381,6 +1381,15 @@ The footer counts all sites the caller sees, whatever the filter: in order are `
 missing and a site without an exception is `off`, an administrator gets a warning that opens
 `hosting.backup.rule.edit`.
 
+An administrator also has a row for every database of another server that has a copy, or that the rule of
+its server lists by name. Its `kind` is `database`, its icon `database`, and it stands by the same states,
+with the rule of its server in place of the rule of all sites; a copy being made is `running`. The server
+is not asked, so a database the rule takes with all the others has a row from its first attempt on.
+`domain` holds its name, with the name of the server in brackets when another database of the list has the
+same name. Such a row carries `server` and `database`, and `copyable` while the panel still has the
+server. With databases in the list the footer counts sites and databases apart. Nobody else gets these
+rows, and the answer and the queries of everybody else do not change.
+
 A copy that waits because its storage is down or full has no error of its own, so an administrator reads
 that the storage of that name is not available or is full. The state of the storage comes with its name
 from `choices`.
@@ -1426,7 +1435,9 @@ list by date names the site in every row; the list of a site has no column for i
 restore, and "Send to the storage" stands for a row that is `sendable`, for an administrator alone.
 Before a restore or a deletion every chosen backup is named by its site and the time it was made. The
 overview and both lists are read again after `backup.copy.settled`, which says that the sending of a
-copy ended, well or not.
+copy ended, well or not. A row of a database links to `hosting.backup.database.list` with `scope.server`
+and `scope.database`, and its menu opens that list and starts a copy of the database through
+`hosting.backup.database.run`.
 
 **A site in the form of a backup.** A form asks `hosting.backup.sites` for the site it already holds
 by searching for its id. A search that is an id, and `values`, answer with those of the named sites
@@ -1481,6 +1492,13 @@ words (`Pace` of `cron`); how many copies stay where. The row of the rule cannot
 own action opens `hosting.backup.rule.edit`. Above the rows stands a line saying that a new site comes
 under the rule at once, or, while the rule is off, the warning that opens it.
 
+After the exceptions stands a row for every PostgreSQL server of the network, by name, with the `kind`
+`server` and the id of the server, also while its rule was never saved. `scope` says that it is turned
+off, that all databases are taken or how many are listed, or else why the last hourly pass got no list.
+The server is not asked. The row cannot be selected. Its link and its menu open
+`hosting.backup.database.rule.edit`, and its menu starts the rule through
+`hosting.backup.database.rule.run`; a rule of its own and the deletion do not apply to it.
+
 **The screens.** The forms of the rule and of a schedule take the time from lists (`Timing` of `cron`);
 a call that gives only `schedule` works too. An optional number of these forms has no switch for
 unlimited. The mode `off` hides when the site is backed up and where its copies stay; what is hidden is
@@ -1520,11 +1538,13 @@ a server, also of those that take no connections. Every function is for administ
 
 | Function | What it does |
 |---|---|
-| `hosting.backup.database.list` | the copies by date, with the places, the state and the reason of the rows of sites |
-| `hosting.backup.database.run` | takes `server` and `databases`, starts one task for each database that is not being copied already and answers their number in `started` |
+| `hosting.backup.database.list` | the copies by date, with the places, the state and the reason of the rows of sites. `scope.server` and `scope.database` narrow it, and with a database the answer has a `heading` with its name. Its button that makes a copy takes both from the scope, so it works only in the narrowed list |
+| `hosting.backup.database.run` | takes `server` and `databases`, or one `database`, starts one task for each database that is not being copied already and answers their number in `started` |
 | `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
 | `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
-| `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where |
+| `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where. Neither asks the server which databases it has |
+| `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get` and `notes`, the warnings above its fields |
+| `hosting.backup.database.rule.options` | the databases of the form, with `scope.server`: the name, and as `hint` the size, the owner and whether the login of the panel cannot read it. A listed database the server no longer has says so |
 | `hosting.backup.database.rule.run` | starts the copies of the rule now, also while it is off, and answers their number in `started` |
 | `hosting.backup.database.check` | which databases of a `server` the login of the panel reads whole, what the others lack and the commands that give it |
 
@@ -1546,11 +1566,21 @@ earlier ones. Copies of a database the panel does not know are counted by its na
 rule, or its rule is off, a copy stays on this server and at least 7 are kept.
 
 The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a
-server. Its fields are those of the rule of all sites and two more: `all` takes every database, and
-without it `names` lists the databases. Until it is saved, `.rule.get` shows a rule that is off: every
-day at 01:00, all databases, 3 copies on the server and 30 in a storage. A rule that is on and has
-neither `all` nor a name is refused on `names`. The names are not compared with the server, which may be
-away while the rule is saved.
+server. Its fields are those of the rule of all sites and two more: `which` is `all`, every database and
+the later ones too, or `chosen`, and `databases` lists the chosen ones as `{ database, copy }`, of which
+those with `copy` are kept. A call without `databases` keeps the saved list, which is what the form sends
+while it takes all. Until the rule is saved, `.rule.get` shows a rule that is off: every day at 01:00,
+all databases, 3 copies on the server and 30 in a storage. A rule that is on, chooses and has no database
+is refused on `databases`. The names are not compared with the server, which may be away while the rule
+is saved.
+
+The form of the rule has the sections of the rule of all sites, after one that says which databases.
+`.rule.form` and `.rule.options` share one look at a server: it is kept for 10 seconds, a second caller
+waits for the first instead of asking again, and it ends after 8 seconds. When the login of the panel
+cannot read every database, `notes` holds the commands of `.check` that give reading only in one warning
+and those that give more than reading in another, which says so. When the server does not answer in time,
+a warning says that the list cannot be shown; the options are then the saved names, and saving keeps
+them.
 
 The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
 that came due in a transaction of its own, before it asks any server, so a panel that stops in between

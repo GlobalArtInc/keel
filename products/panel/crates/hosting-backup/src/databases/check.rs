@@ -23,7 +23,7 @@ const AT_ONCE: usize = 4;
     rename = "HostingBackupDatabaseState",
     rename_all = "camelCase"
 )]
-enum State {
+pub(super) enum State {
     Readable,
     Closed,
     Unchecked,
@@ -68,7 +68,7 @@ impl What {
     rename = "HostingBackupDatabaseLacking",
     rename_all = "camelCase"
 )]
-struct Lacking {
+pub(super) struct Lacking {
     what: What,
     count: u64,
     names: Vec<String>,
@@ -82,10 +82,10 @@ struct Lacking {
     rename = "HostingBackupDatabaseCommand",
     rename_all = "camelCase"
 )]
-struct Command {
-    sql: String,
+pub(super) struct Command {
+    pub(super) sql: String,
     what: What,
-    beyond_reading: bool,
+    pub(super) beyond_reading: bool,
     databases: Vec<String>,
 }
 
@@ -157,7 +157,11 @@ pub(crate) fn check() -> FunctionDef {
         })
 }
 
-async fn in_time<T, F, Fut>(names: Vec<String>, deadline: Instant, look: F) -> Vec<Option<T>>
+pub(super) async fn in_time<T, F, Fut>(
+    names: Vec<String>,
+    deadline: Instant,
+    look: F,
+) -> Vec<Option<T>>
 where
     F: Fn(String) -> Fut,
     Fut: Future<Output = T>,
@@ -207,7 +211,7 @@ fn checked(
     }
 }
 
-fn state_of(looked: Option<&Result<Readable>>) -> State {
+pub(super) fn state_of(looked: Option<&Result<Readable>>) -> State {
     match looked {
         Some(Ok(readable)) if readable.is_complete() => State::Readable,
         Some(Ok(_)) => State::Closed,
@@ -215,7 +219,7 @@ fn state_of(looked: Option<&Result<Readable>>) -> State {
     }
 }
 
-fn lacks(readable: &Readable, commands: &mut Vec<Command>) -> Vec<Lacking> {
+pub(super) fn lacks(readable: &Readable, commands: &mut Vec<Command>) -> Vec<Lacking> {
     let mut owners = readable.large_objects.iter();
     readable
         .remedies()
