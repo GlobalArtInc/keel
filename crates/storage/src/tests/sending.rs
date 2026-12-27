@@ -3,12 +3,11 @@ use std::future::ready;
 use std::io::{self, Cursor, ErrorKind};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, ReadBuf, duplex};
-use tokio::time::{sleep, timeout};
 
 use super::server::{Fake, Reply, Seen, refusal, xml};
 use crate::client::Client;
@@ -83,16 +82,35 @@ async fn sent(
     source: impl AsyncRead + Unpin + Send,
 ) -> Result<(), Unsent> {
     let size = u64::try_from(size).unwrap();
-    movable(client.send("a", size, source, || false, |_| ready(true))).await
+    movable(client.send(
+        "a",
+        size,
+        source,
+        || false,
+        |_| ready(true),
+        |_| ready(true),
+    ))
+    .await
 }
 
 fn count(fake: &Fake, method: &str, query: &str) -> usize {
-    let seen = fake.seen();
-    seen.iter().filter(|seen| seen.asks(method, query)).count()
+    fake.count(method, query)
 }
 
 fn lost(why: Why) -> Result<(), Unsent> {
-    Err(Unsent { why, left: None })
+    Err(Unsent {
+        why,
+        stored: false,
+        left: None,
+    })
+}
+
+fn unsure(why: Why) -> Result<(), Unsent> {
+    Err(Unsent {
+        why,
+        stored: true,
+        left: None,
+    })
 }
 
 #[test]
@@ -115,6 +133,7 @@ async fn a_small_source_goes_in_one_piece_and_a_large_one_in_parts() {
             size as u64,
             Cursor::new(body.clone()),
             || false,
+            |_| ready(true),
             |source: Cursor<Vec<u8>>| {
                 confirmed.store(source.position() as usize, Ordering::SeqCst);
                 ready(true)
@@ -176,7 +195,14 @@ async fn a_source_the_caller_does_not_confirm_is_not_stored() {
         let (fake, client) = stand(|_, _| None);
         let source = Cursor::new(bytes(size));
         let result = client
-            .send("a", size as u64, source, || false, |_| ready(false))
+            .send(
+                "a",
+                size as u64,
+                source,
+                || false,
+                |_| ready(true),
+                |_| ready(false),
+            )
             .await;
         assert_eq!(result, lost(Why::Rejected));
         assert_eq!(count(&fake, "PUT", "uploadId=") > 0, size > PART);
@@ -193,6 +219,7 @@ async fn a_refused_part_ends_the_upload_and_the_first_failure_is_told() {
     let result = sent(&client, 3 * PART, Cursor::new(bytes(3 * PART))).await;
     let expected = Unsent {
         why: Why::Storage(Fault::Denied),
+        stored: false,
         left: Some("up+1".to_owned()),
     };
     assert_eq!(result, Err(expected));
@@ -214,23 +241,22 @@ async fn a_stop_or_a_dropped_sending_leaves_no_upload() {
             source,
             move || sign.load(Ordering::SeqCst),
             |_| ready(true),
+            |_| ready(true),
         );
         if is_dropped {
-            assert!(timeout(Duration::from_secs(1), sending).await.is_err());
+            tokio::select! {
+                sent = sending => panic!("{sent:?}"),
+                () = fake.until(2, "PUT", "partNumber=") => {}
+            }
         } else {
             let stop = async {
-                sleep(Duration::from_millis(300)).await;
+                fake.until(2, "PUT", "partNumber=").await;
                 stopped.store(true, Ordering::SeqCst);
             };
             let (result, ()) = tokio::join!(sending, stop);
             assert_eq!(result, lost(Why::Stopped));
         }
-        for _ in 0..100 {
-            if count(&fake, "DELETE", "") > 0 {
-                break;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
+        fake.until(1, "DELETE", "").await;
         assert_eq!(count(&fake, "DELETE", "uploadId=up%2B1"), 1);
         assert_eq!(count(&fake, "POST", "uploadId="), 0);
     }
@@ -238,11 +264,12 @@ async fn a_stop_or_a_dropped_sending_leaves_no_upload() {
 
 #[tokio::test]
 async fn an_error_inside_a_good_status_is_an_error() {
-    for (code, asked, fault) in [
-        ("AccessDenied", 1, Fault::Denied),
+    for (code, asked, stored, fault) in [
+        ("AccessDenied", 1, false, Fault::Denied),
         (
             "InternalError",
             6,
+            true,
             Fault::Refused {
                 status: 200,
                 code: Some("InternalError".to_owned()),
@@ -252,7 +279,8 @@ async fn an_error_inside_a_good_status_is_an_error() {
         let (fake, client) =
             stand(move |seen, _| seen.asks("POST", "uploadId=").then(|| refusal(200, code)));
         let result = sent(&client, 2 * PART, Cursor::new(bytes(2 * PART))).await;
-        assert_eq!(result, lost(Why::Storage(fault)));
+        let expected = if stored { unsure } else { lost };
+        assert_eq!(result, expected(Why::Storage(fault)));
         assert_eq!(count(&fake, "POST", "uploadId="), asked);
         assert_eq!(count(&fake, "DELETE", "uploadId="), 1);
     }
@@ -263,7 +291,7 @@ async fn a_finished_upload_whose_answer_was_lost_counts_only_when_the_object_is_
     for (old, expected) in [
         (None, Ok(())),
         (Some(PART), Ok(())),
-        (Some(2 * PART), lost(Why::Storage(Fault::Missing))),
+        (Some(2 * PART), unsure(Why::Storage(Fault::Missing))),
     ] {
         let asked = AtomicUsize::new(0);
         let (_fake, client) = stand(move |seen, shelf| {
@@ -287,6 +315,130 @@ async fn a_finished_upload_whose_answer_was_lost_counts_only_when_the_object_is_
 }
 
 #[tokio::test]
+async fn a_finish_without_any_answer_is_settled_by_the_object() {
+    for is_stored in [true, false] {
+        let (_fake, mut client) = stand(move |seen, shelf| {
+            if !seen.asks("POST", "uploadId=") {
+                return None;
+            }
+            if is_stored {
+                shelf.answer(seen);
+            }
+            Some(Reply::Silence)
+        });
+        client.finish = Duration::from_millis(200);
+        client.pauses = &[];
+        let result = sent(&client, 2 * PART, Cursor::new(bytes(2 * PART))).await;
+        let expected = if is_stored {
+            Ok(())
+        } else {
+            unsure(Why::Storage(Fault::Slow))
+        };
+        assert_eq!(result, expected);
+    }
+}
+
+#[tokio::test]
+async fn a_stop_after_the_confirmation_waits_for_the_end_but_not_for_ever() {
+    for (size, is_answered) in [
+        (PART / 2, true),
+        (PART / 2, false),
+        (2 * PART, true),
+        (2 * PART, false),
+    ] {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let sign = Arc::clone(&stopped);
+        let (notice, noticed) = mpsc::channel();
+        let noticed = Mutex::new(noticed);
+        let (_fake, mut client) = stand(move |seen, _| {
+            let is_last =
+                seen.asks("POST", "uploadId=") || (seen.method == "PUT" && seen.query.is_empty());
+            if !is_last {
+                return None;
+            }
+            sign.store(true, Ordering::SeqCst);
+            let _ = noticed.lock().unwrap().recv();
+            (!is_answered).then_some(Reply::Silence)
+        });
+        if !is_answered {
+            client.grace = Duration::from_millis(100);
+        }
+        let is_stopped = || {
+            let is_stopped = stopped.load(Ordering::SeqCst);
+            if is_stopped {
+                let _ = notice.send(());
+            }
+            is_stopped
+        };
+        let source = Cursor::new(bytes(size));
+        let result = client
+            .send(
+                "a",
+                size as u64,
+                source,
+                is_stopped,
+                |_| ready(true),
+                |_| ready(true),
+            )
+            .await;
+        let expected = if is_answered {
+            Ok(())
+        } else {
+            unsure(Why::Stopped)
+        };
+        assert_eq!(result, expected, "{size}");
+    }
+}
+
+#[tokio::test]
+async fn the_id_of_an_upload_is_told_before_the_first_part() {
+    for (size, told) in [(PART / 2, None), (2 * PART, Some("up+1"))] {
+        let (fake, client) = stand(|_, _| None);
+        let known = Mutex::new(None);
+        let begun = |id: &str| {
+            *known.lock().unwrap() = Some(id.to_owned());
+            ready(false)
+        };
+        let source = Cursor::new(bytes(size));
+        let result = client
+            .send("a", size as u64, source, || false, begun, |_| ready(true))
+            .await;
+        assert_eq!(known.into_inner().unwrap().as_deref(), told);
+        let parts = (
+            count(&fake, "PUT", "partNumber="),
+            count(&fake, "DELETE", ""),
+        );
+        if told.is_some() {
+            assert_eq!((result, parts), (lost(Why::Rejected), (0, 1)));
+        } else {
+            assert_eq!((result, parts), (Ok(()), (0, 0)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_large_sending_tells_what_is_wrong_with_the_keys_and_the_clock() {
+    let clock = Fault::Clock {
+        server: None,
+        date: None,
+    };
+    for (code, fault) in [
+        ("SignatureDoesNotMatch", Fault::SecretKey),
+        ("RequestTimeTooSkewed", clock),
+    ] {
+        let (_fake, client) = stand(move |seen, _| {
+            Some(if seen.method == "HEAD" {
+                xml(403, "")
+            } else {
+                refusal(403, code)
+            })
+        });
+        let result = sent(&client, 2 * PART, Cursor::new(bytes(2 * PART))).await;
+        assert_eq!(result, lost(Why::Storage(fault)));
+    }
+}
+
+#[tokio::test]
 async fn a_stored_object_of_another_size_is_an_error() {
     let (_fake, client) = stand(|seen, _| {
         let size = ("Content-Length", "3".to_owned());
@@ -294,7 +446,7 @@ async fn a_stored_object_of_another_size_is_an_error() {
     });
     for size in [PART / 2, 2 * PART] {
         let result = sent(&client, size, Cursor::new(bytes(size))).await;
-        assert_eq!(result, lost(Why::Size { found: Some(3) }));
+        assert_eq!(result, unsure(Why::Size { found: Some(3) }));
     }
 }
 

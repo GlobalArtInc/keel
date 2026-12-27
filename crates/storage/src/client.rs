@@ -12,15 +12,18 @@ use tokio::time::{sleep, timeout};
 use crate::address::{self, CONNECT, LookUp, Network};
 use crate::answer;
 use crate::encode;
-use crate::fault::{Fault, Invalid};
+use crate::fault::{Failed, Fault, Invalid};
 use crate::keys::Keys;
 use crate::object::Object;
-use crate::place::Place;
+use crate::place::{Place, is_class};
 use crate::sign::{self, Request};
 use crate::{tls, xml};
 
 const AGENT: &str = "keel-storage";
 const LIMIT: Duration = Duration::from_secs(60);
+const SPAN: Duration = Duration::from_secs(60);
+const FINISH: Duration = Duration::from_secs(600);
+const GRACE: Duration = Duration::from_secs(10);
 const SLOWEST: u64 = 32 << 10;
 const PART: u64 = 16 << 20;
 const PAUSES: &[Duration] = &[
@@ -32,6 +35,7 @@ const PAUSES: &[Duration] = &[
 ];
 const HASH: &str = "x-amz-content-sha256";
 const DATE: &str = "x-amz-date";
+const CLASS: &str = "x-amz-storage-class";
 
 #[derive(Clone)]
 pub struct Client {
@@ -39,8 +43,12 @@ pub struct Client {
     pub(crate) network: Network,
     pub(crate) place: Place,
     keys: Keys,
+    pub(crate) class: Option<String>,
     region: Arc<Mutex<String>>,
     pub(crate) limit: Duration,
+    pub(crate) span: Duration,
+    pub(crate) finish: Duration,
+    pub(crate) grace: Duration,
     pub(crate) pauses: &'static [Duration],
     pub(crate) part: u64,
     pub(crate) now: fn() -> DateTime<Utc>,
@@ -71,6 +79,7 @@ pub(crate) struct Ask<'a> {
     pub method: Method,
     pub key: Option<String>,
     pub query: Vec<(&'static str, &'a str)>,
+    pub class: Option<&'a str>,
     pub body: Payload,
 }
 
@@ -84,12 +93,17 @@ impl<'a> Ask<'a> {
             method,
             key,
             query,
+            class: None,
             body: Payload::of(Bytes::new()),
         }
     }
 
     pub(crate) fn with(self, body: Payload) -> Self {
         Self { body, ..self }
+    }
+
+    pub(crate) fn classed(self, class: Option<&'a str>) -> Self {
+        Self { class, ..self }
     }
 }
 
@@ -128,10 +142,24 @@ impl Client {
             region: Arc::new(Mutex::new(place.region().to_owned())),
             place,
             keys,
+            class: None,
             limit: LIMIT,
+            span: SPAN,
+            finish: FINISH,
+            grace: GRACE,
             pauses: PAUSES,
             part: PART,
             now: Utc::now,
+        })
+    }
+
+    pub fn with_class(self, class: Option<&str>) -> Result<Self, Invalid> {
+        if class.is_some_and(|class| !is_class(class)) {
+            return Err(Invalid::Class);
+        }
+        Ok(Self {
+            class: class.map(str::to_owned),
+            ..self
         })
     }
 
@@ -143,13 +171,17 @@ impl Client {
     }
 
     pub async fn put(&self, key: &str, bytes: Bytes) -> Result<(), Fault> {
-        self.placed(key, Payload::of(bytes)).await
+        self.placed(key, Payload::of(bytes))
+            .await
+            .map_err(Fault::from)
     }
 
-    pub(crate) async fn placed(&self, key: &str, body: Payload) -> Result<(), Fault> {
+    pub(crate) async fn placed(&self, key: &str, body: Payload) -> Result<(), Failed> {
         let key = self.place.object(key)?;
-        let ask = Ask::new(Method::PUT, Some(key), Vec::new()).with(body);
-        self.told(&ask).await.map(drop)
+        let ask = Ask::new(Method::PUT, Some(key), Vec::new())
+            .classed(self.class.as_deref())
+            .with(body);
+        self.settled(&ask, self.patience_for(&ask)).await.map(drop)
     }
 
     pub async fn get(&self, key: &str) -> Result<Object, Fault> {
@@ -193,15 +225,16 @@ impl Client {
     }
 
     pub(crate) async fn told(&self, ask: &Ask<'_>) -> Result<(HeaderMap, String), Fault> {
-        let limit = self.patience(u64::try_from(ask.body.bytes.len()).unwrap_or(u64::MAX));
-        self.told_within(ask, limit).await
+        self.settled(ask, self.patience_for(ask))
+            .await
+            .map_err(Fault::from)
     }
 
-    pub(crate) async fn told_within(
+    pub(crate) async fn settled(
         &self,
         ask: &Ask<'_>,
         limit: Duration,
-    ) -> Result<(HeaderMap, String), Fault> {
+    ) -> Result<(HeaderMap, String), Failed> {
         self.retried(|| async move {
             let told = async {
                 let answer = self.once(ask).await?;
@@ -215,22 +248,29 @@ impl Client {
         .await
     }
 
+    fn patience_for(&self, ask: &Ask<'_>) -> Duration {
+        self.patience(u64::try_from(ask.body.bytes.len()).unwrap_or(u64::MAX))
+    }
+
     fn patience(&self, size: u64) -> Duration {
         self.limit + Duration::from_secs(size / SLOWEST)
     }
 
-    async fn retried<T, F>(&self, attempt: impl Fn() -> F) -> Result<T, Fault>
+    async fn retried<T, F>(&self, attempt: impl Fn() -> F) -> Result<T, Failed>
     where
         F: Future<Output = Result<T, Fault>>,
     {
         let mut pauses = self.pauses.iter();
+        let mut unsure = false;
         loop {
-            match attempt().await {
-                Err(fault) if fault.is_passing() => match pauses.next() {
-                    Some(pause) => sleep(*pause).await,
-                    None => return Err(fault),
-                },
-                settled => return settled,
+            let fault = match attempt().await {
+                Ok(done) => return Ok(done),
+                Err(fault) => fault,
+            };
+            unsure |= fault.is_unsure();
+            match pauses.next() {
+                Some(pause) if fault.is_passing() => sleep(*pause).await,
+                _ => return Err(Failed { fault, unsure }),
             }
         }
     }
@@ -259,6 +299,12 @@ impl Client {
         let url = self.place.url(&path, &query).ok_or(Fault::Name)?;
         let time = (self.now)();
         let date = sign::moment(time);
+        let mut headers = vec![
+            ("host", host.as_str()),
+            (HASH, ask.body.hash.as_str()),
+            (DATE, date.as_str()),
+        ];
+        headers.extend(ask.class.map(|class| (CLASS, class)));
         let pass = sign::authorization(
             &self.keys,
             region,
@@ -267,11 +313,7 @@ impl Client {
                 method: ask.method.as_str(),
                 path: &path,
                 query: &query,
-                headers: &[
-                    ("host", host.as_str()),
-                    (HASH, ask.body.hash.as_str()),
-                    (DATE, date.as_str()),
-                ],
+                headers: &headers,
                 payload: &ask.body.hash,
             },
         );
@@ -279,10 +321,13 @@ impl Client {
         let mut request = self
             .http
             .request(ask.method.clone(), url)
-            .header(HOST, host)
+            .header(HOST, &host)
             .header(HASH, &ask.body.hash)
-            .header(DATE, date)
+            .header(DATE, &date)
             .header(AUTHORIZATION, pass);
+        if let Some(class) = ask.class {
+            request = request.header(CLASS, class);
+        }
         if matches!(ask.method, Method::PUT | Method::POST) {
             request = request
                 .header(CONTENT_LENGTH, ask.body.bytes.len())
@@ -292,7 +337,7 @@ impl Client {
         if answer.status().is_success() {
             Ok(answer)
         } else {
-            Err(answer::fault(answer, ask.key.is_some(), region).await)
+            Err(answer::fault(answer, ask, region).await)
         }
     }
 }

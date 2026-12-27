@@ -3,8 +3,8 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use super::server::{BUCKET, Fake, PREFIX, Reply, SECRET, Seen, refusal, xml};
-use crate::fault::Fault;
-use crate::listing::Stored;
+use crate::fault::{Fault, Invalid};
+use crate::listing::{After, Stored};
 use crate::sign::hash_of;
 
 fn refused(status: u16, code: Option<&str>) -> Fault {
@@ -42,6 +42,8 @@ async fn every_refusal_has_its_own_name_and_is_not_repeated() {
         (403, "AccessDenied", Fault::Denied),
         (403, "QuotaExceeded", Fault::NoRoom),
         (507, "Anything", Fault::NoRoom),
+        (400, "InvalidStorageClass", Fault::Class),
+        (403, "InvalidObjectState", Fault::Class),
         (409, "Odd1", refused(409, Some("Odd1"))),
         (501, "NotImplemented", refused(501, Some("NotImplemented"))),
         (400, "words of it", refused(400, None)),
@@ -51,6 +53,66 @@ async fn every_refusal_has_its_own_name_and_is_not_repeated() {
         let (fault, seen) = put_to(move || refusal(status, &code)).await;
         assert_eq!(fault, expected);
         assert_eq!(seen.len(), 1, "{expected:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_bare_404_means_a_missing_object_only_where_no_words_can_come() {
+    let fake = Fake::start(|_| xml(404, "<html/>"));
+    let client = fake.client();
+    assert_eq!(client.head("a").await, Ok(None));
+    assert_eq!(client.delete("a").await, Err(Fault::NotStorage));
+    assert_eq!(client.abort("a", "up").await, Err(Fault::NotStorage));
+    assert_eq!(client.get("a").await.unwrap_err(), Fault::NotStorage);
+    let put = client.put("a", Bytes::new()).await;
+    assert_eq!(put, Err(Fault::NotStorage));
+}
+
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let place = "http://storage.example.com/elsewhere".to_owned();
+    let (fault, seen) =
+        put_to(move || Reply::Answer(307, vec![("Location", place.clone())], String::new())).await;
+    assert_eq!((fault, seen.len()), (refused(307, None), 1));
+}
+
+#[tokio::test]
+async fn the_storage_class_is_signed_and_goes_only_with_a_new_object() {
+    let fake = Fake::start(|seen| match seen.method.as_str() {
+        "POST" => xml(
+            200,
+            "<InitiateMultipartUploadResult><UploadId>up</UploadId></InitiateMultipartUploadResult>",
+        ),
+        _ => Reply::Answer(200, vec![("ETag", "\"one\"".to_owned())], String::new()),
+    });
+    let client = fake.client().with_class(Some("COLD_1")).unwrap();
+    client.put("a", Bytes::from("copy")).await.unwrap();
+    client.begin("a").await.unwrap();
+    let part = client
+        .part("a", "up", 1, Bytes::from("copy"))
+        .await
+        .unwrap();
+    let _ = client.complete("a", "up", &[part]).await;
+    client.head("a").await.unwrap();
+    client.delete("a").await.unwrap();
+    let told: Vec<(String, bool)> = fake
+        .seen()
+        .iter()
+        .map(|seen| {
+            let is_signed = seen
+                .header("authorization")
+                .contains("x-amz-date;x-amz-storage-class,");
+            (seen.header("x-amz-storage-class").to_owned(), is_signed)
+        })
+        .collect();
+    let with = ("COLD_1".to_owned(), true);
+    let without = (String::new(), false);
+    assert_eq!(told[..2], [with.clone(), with]);
+    assert_eq!(told.len(), 6);
+    assert!(told[2..].iter().all(|told| *told == without));
+    for class in ["", "cold", "A B", &"A".repeat(33)] {
+        let class = fake.client().with_class(Some(class));
+        assert_eq!(class.err(), Some(Invalid::Class));
     }
 }
 
@@ -201,8 +263,8 @@ async fn a_list_gives_only_the_keys_under_the_prefix() {
     };
     assert_eq!(listed.objects, [stored("a b+c"), stored("z")]);
     assert_eq!(listed.skipped, 4);
-    assert_eq!(listed.next.as_deref(), Some("z"));
-    let again = fake.client().list("", Some("z")).await;
+    assert_eq!(listed.next, Some(After::key("z")));
+    let again = fake.client().list("", listed.next.as_ref()).await;
     assert_eq!(again, Err(Fault::NotStorage));
     let query = &fake.seen()[1].query;
     assert_eq!(
@@ -217,6 +279,41 @@ async fn a_list_gives_only_the_keys_under_the_prefix() {
         foreign.client().list("", None).await,
         Err(Fault::NotStorage)
     );
+}
+
+#[tokio::test]
+async fn a_list_goes_on_by_the_token_of_the_storage() {
+    let page = |token: &str, key: &str| {
+        format!(
+            "<ListBucketResult><IsTruncated>{}</IsTruncated><NextContinuationToken>{token}</NextContinuationToken>{key}</ListBucketResult>",
+            !token.is_empty()
+        )
+    };
+    let last = "<Contents><Key>keel/site/a</Key><Size>5</Size></Contents>";
+    let fake = Fake::start(move |seen| {
+        let is_second = seen.query.contains("continuation-token=one%2F%2B%3D");
+        xml(
+            200,
+            &if is_second {
+                page("", last)
+            } else {
+                page("one/+=", "")
+            },
+        )
+    });
+    let client = fake.client();
+    let all = client.list_all("", 2).await.unwrap();
+    assert_eq!((all.objects.len(), all.next), (1, None));
+    assert!(!fake.seen()[1].query.contains("start-after"));
+    assert_eq!(client.list_all("", 1).await, Err(Fault::TooMany));
+
+    let long = "t".repeat(4097);
+    for (token, asked) in [("same", 2), (long.as_str(), 1)] {
+        let body = page(token, "");
+        let fake = Fake::start(move |_| xml(200, &body));
+        let all = fake.client().list_all("", 9).await;
+        assert_eq!((all, fake.seen().len()), (Err(Fault::NotStorage), asked));
+    }
 }
 
 #[tokio::test]
@@ -244,6 +341,25 @@ async fn unfinished_uploads_are_listed_page_by_page() {
     assert_eq!(found(&first), ("one".to_owned(), 1));
     assert_eq!(found(&second), ("two".to_owned(), 1));
     assert_eq!((second.skipped, second.next), (1, None));
+    let all = client.uploads_all("", 2).await.unwrap();
+    assert_eq!((all.uploads.len(), all.skipped), (2, 2));
+    assert_eq!(client.uploads_all("", 1).await, Err(Fault::TooMany));
+
+    let circle = Fake::start(|seen| {
+        let next = if seen.query.contains("upload-id-marker=one") {
+            "two"
+        } else {
+            "one"
+        };
+        xml(
+            200,
+            &format!(
+                "<ListMultipartUploadsResult><IsTruncated>true</IsTruncated><NextKeyMarker>keel/site/a</NextKeyMarker><NextUploadIdMarker>{next}</NextUploadIdMarker></ListMultipartUploadsResult>"
+            ),
+        )
+    });
+    let all = circle.client().uploads_all("", 9).await;
+    assert_eq!((all, circle.seen().len()), (Err(Fault::NotStorage), 3));
 }
 
 #[tokio::test]

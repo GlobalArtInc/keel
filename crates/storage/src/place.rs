@@ -13,6 +13,7 @@ const BUCKET: RangeInclusive<usize> = 3..=63;
 const PREFIX_CAP: usize = 512;
 const KEY_CAP: usize = 1 << 10;
 const REGION_CAP: usize = 64;
+const CLASS_CAP: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
@@ -225,4 +226,11 @@ pub(crate) fn is_region(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub(crate) fn is_class(text: &str) -> bool {
+    (1..=CLASS_CAP).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
 }

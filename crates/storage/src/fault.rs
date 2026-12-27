@@ -27,6 +27,8 @@ pub enum Invalid {
     Secret,
     #[error("this is not a certificate in PEM")]
     Ca,
+    #[error("this is not the name of a storage class")]
+    Class,
     #[error("this server has no list of trusted certificates")]
     Trust,
 }
@@ -64,6 +66,8 @@ pub enum Fault {
     Denied,
     #[error("the storage has no room left")]
     NoRoom,
+    #[error("the storage does not take the storage class or does not read from it")]
+    Class,
     #[error("the storage has no such object")]
     Missing,
     #[error("this is not the name of an object")]
@@ -72,6 +76,8 @@ pub enum Fault {
     Mismatch,
     #[error("the address answers with something else than a storage does")]
     NotStorage,
+    #[error("the storage holds more than is listed at once")]
+    TooMany,
     #[error("the storage refuses with the status {status}")]
     Refused { status: u16, code: Option<String> },
 }
@@ -88,6 +94,36 @@ impl Fault {
             _ => false,
         }
     }
+
+    pub(crate) fn is_unsure(&self) -> bool {
+        match self {
+            Self::Unreachable | Self::Slow | Self::NotStorage => true,
+            Self::Refused { status: 200, .. } => self.is_passing(),
+            Self::Refused { status, .. } => *status >= 500,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Failed {
+    pub fault: Fault,
+    pub unsure: bool,
+}
+
+impl From<Fault> for Failed {
+    fn from(fault: Fault) -> Self {
+        Self {
+            unsure: fault.is_unsure(),
+            fault,
+        }
+    }
+}
+
+impl From<Failed> for Fault {
+    fn from(failed: Failed) -> Self {
+        failed.fault
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -100,7 +136,7 @@ pub enum Why {
     Source(io::ErrorKind),
     #[error("the source is shorter or longer than was said")]
     Length,
-    #[error("the source did not pass the check of the caller")]
+    #[error("the caller did not confirm the sending")]
     Rejected,
     #[error("the stored object has another size")]
     Size { found: Option<u64> },
@@ -110,5 +146,6 @@ pub enum Why {
 #[error("{why}")]
 pub struct Unsent {
     pub why: Why,
+    pub stored: bool,
     pub left: Option<String>,
 }

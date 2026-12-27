@@ -4,7 +4,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use keel_types::Id;
 use reqwest::Method;
+use tokio::time::{Instant, timeout, timeout_at};
 
+use crate::address::CONNECT;
 use crate::client::{Ask, Client};
 use crate::fault::Fault;
 use crate::listing::named;
@@ -12,6 +14,7 @@ use crate::place::Style;
 use crate::{sign, xml};
 
 const LIMIT: Duration = Duration::from_secs(15);
+const TIDY: Duration = Duration::from_secs(15);
 const FOLDER: &str = "check";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,48 +77,35 @@ impl Client {
     }
 
     async fn checked(self) -> Checked {
-        let client = match self.found().await {
-            Ok(client) => client,
-            Err(failed) => return self.verdict(Some(failed), false),
+        let span = self.span;
+        let mut walk = Walk {
+            client: self,
+            step: Step::Address,
+            key: format!("{FOLDER}/{}", Id::generate()),
+            wrote: Wrote::Nothing,
+            upload: None,
         };
-        let key = format!("{FOLDER}/{}", Id::generate());
-        let (failed, left) = client.probed(&key).await;
-        client.verdict(failed, left)
-    }
-
-    fn verdict(&self, failed: Option<(Step, Fault)>, left: bool) -> Checked {
+        let fault = match timeout(span, walk.steps()).await {
+            Ok(walked) => walked.err(),
+            Err(_) => Some(Fault::Slow),
+        };
+        let (kept, left) = walk.tidied().await;
+        let failed = fault.map(|fault| (walk.step, fault));
         Checked {
-            failed,
-            region: self.region(),
-            style: self.place.style(),
+            failed: failed.or(kept.map(|fault| (Step::Delete, fault))),
+            region: walk.client.region(),
+            style: walk.client.place.style(),
             left,
         }
     }
 
-    async fn found(&self) -> Result<Self, (Step, Fault)> {
-        let place = &self.place;
-        self.network
-            .reach(place.literal(), &place.name(), place.port())
-            .await
-            .map_err(|fault| (Step::Address, fault))?;
-        let Err(fault) = self.opened().await else {
-            return Ok(self.clone());
-        };
-        if is_about_style(&fault)
-            && let Some(place) = place.styled(place.style().other())
-        {
-            let mut other = self.clone();
-            other.place = place;
-            if other.opened().await.is_ok() {
-                return Ok(other);
-            }
+    async fn restyled(&self, fault: &Fault) -> Option<Self> {
+        if !is_about_style(fault) {
+            return None;
         }
-        let step = match fault {
-            Fault::Forbidden | Fault::Plain | Fault::Unknown => Step::Address,
-            Fault::Certificate | Fault::Handshake => Step::Tls,
-            _ => Step::List,
-        };
-        Err((step, fault))
+        let mut other = self.clone();
+        other.place = self.place.styled(self.place.style().other())?;
+        other.opened().await.is_ok().then_some(other)
     }
 
     async fn opened(&self) -> Result<(), Fault> {
@@ -129,36 +119,6 @@ impl Client {
         let (_, text) = self.told(&Ask::new(Method::GET, None, query)).await?;
         let document = xml::document(&text).ok_or(Fault::NotStorage)?;
         named(document.root_element(), "ListBucketResult").map(drop)
-    }
-
-    async fn probed(&self, key: &str) -> (Option<(Step, Fault)>, bool) {
-        let body = Bytes::from(sign::hash_of(key.as_bytes()));
-        if let Err(fault) = self.put(key, body.clone()).await {
-            let left = fault.is_passing() && self.delete(key).await.is_err();
-            return (Some((Step::Write, fault)), left);
-        }
-        let mut failed = self
-            .same(key, &body)
-            .await
-            .err()
-            .map(|fault| (Step::Read, fault));
-        let mut left = false;
-        if failed.is_none() {
-            match self.begin(key).await {
-                Ok(upload) => {
-                    if let Err(fault) = self.abort(key, &upload).await {
-                        failed = Some((Step::Parts, fault));
-                        left = true;
-                    }
-                }
-                Err(fault) => failed = Some((Step::Parts, fault)),
-            }
-        }
-        if let Err(fault) = self.removed(key).await {
-            failed = failed.or(Some((Step::Delete, fault)));
-            left = true;
-        }
-        (failed, left)
     }
 
     async fn same(&self, key: &str, body: &Bytes) -> Result<(), Fault> {
@@ -178,11 +138,99 @@ impl Client {
     }
 
     async fn removed(&self, key: &str) -> Result<(), Fault> {
-        self.delete(key).await?;
-        match self.head(key).await? {
-            None => Ok(()),
-            Some(_) => Err(Fault::Mismatch),
+        let end = Instant::now() + TIDY;
+        timeout_at(end, self.delete(key))
+            .await
+            .unwrap_or(Err(Fault::Slow))?;
+        match timeout_at(end, self.head(key)).await {
+            Ok(Ok(Some(_))) => Err(Fault::Mismatch),
+            _ => Ok(()),
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrote {
+    Nothing,
+    Refused,
+    Unknown,
+    Whole,
+}
+
+struct Walk {
+    client: Client,
+    step: Step,
+    key: String,
+    wrote: Wrote,
+    upload: Option<String>,
+}
+
+impl Walk {
+    async fn steps(&mut self) -> Result<(), Fault> {
+        self.found().await?;
+        self.step = Step::Write;
+        let body = Bytes::from(sign::hash_of(self.key.as_bytes()));
+        self.wrote = Wrote::Unknown;
+        if let Err(fault) = self.client.put(&self.key, body.clone()).await {
+            if !fault.is_passing() {
+                self.wrote = Wrote::Refused;
+            }
+            return Err(fault);
+        }
+        self.wrote = Wrote::Whole;
+        self.step = Step::Read;
+        self.client.same(&self.key, &body).await?;
+        self.step = Step::Parts;
+        let upload = self.client.begin(&self.key).await?;
+        self.upload = Some(upload.clone());
+        self.client.abort(&self.key, &upload).await?;
+        self.upload = None;
+        Ok(())
+    }
+
+    async fn found(&mut self) -> Result<(), Fault> {
+        let place = &self.client.place;
+        self.client
+            .network
+            .reach(place.literal(), &place.name(), place.port(), CONNECT)
+            .await?;
+        self.step = Step::List;
+        let Err(fault) = self.client.opened().await else {
+            return Ok(());
+        };
+        if let Some(other) = self.client.restyled(&fault).await {
+            self.client = other;
+            return Ok(());
+        }
+        self.step = match fault {
+            Fault::Forbidden | Fault::Plain | Fault::Unknown => Step::Address,
+            Fault::Certificate | Fault::Handshake => Step::Tls,
+            _ => Step::List,
+        };
+        Err(fault)
+    }
+
+    async fn tidied(&self) -> (Option<Fault>, bool) {
+        let removing = async {
+            match self.wrote {
+                Wrote::Nothing => Ok(()),
+                Wrote::Whole => self.client.removed(&self.key).await,
+                Wrote::Refused | Wrote::Unknown => timeout(TIDY, self.client.delete(&self.key))
+                    .await
+                    .unwrap_or(Err(Fault::Slow)),
+            }
+        };
+        let aborting = async {
+            match &self.upload {
+                Some(upload) => timeout(TIDY, self.client.abort(&self.key, upload))
+                    .await
+                    .unwrap_or(Err(Fault::Slow)),
+                None => Ok(()),
+            }
+        };
+        let (removed, aborted) = tokio::join!(removing, aborting);
+        let left = aborted.is_err() || (removed.is_err() && self.wrote != Wrote::Refused);
+        (removed.err(), left)
     }
 }
 

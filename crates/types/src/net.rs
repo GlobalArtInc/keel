@@ -143,6 +143,17 @@ mod tests {
             ("2001:db8::7", false, false),
             ("64:ff9b::a00:7", true, false),
             ("2002:a00:7::1", true, false),
+            ("100.63.255.255", false, false),
+            ("100.64.0.0", true, true),
+            ("100.127.255.255", true, true),
+            ("100.128.0.0", false, false),
+            ("198.17.255.255", false, false),
+            ("198.18.0.0", true, true),
+            ("198.19.255.255", true, true),
+            ("198.20.0.0", false, false),
+            ("192.0.0.0", true, true),
+            ("192.0.0.255", true, true),
+            ("192.0.1.0", false, false),
         ] {
             let address = text.parse().unwrap();
             assert_eq!(

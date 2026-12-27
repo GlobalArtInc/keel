@@ -280,18 +280,42 @@ the binary, and only a few calls are needed, so the client is our own.
 the way the bucket is named, in the path or in the host name. It writes, reads, measures, lists and
 deletes objects, and it starts, fills, finishes, cancels and lists uploads in parts. Every request
 is signed with Signature Version 4, and the hash of the body is always the real one. Every key is
-taken under the prefix. A key from a list that is outside the prefix or cannot be asked for is
-left out and counted.
+taken under the prefix. A key from a list that is outside the prefix or cannot be asked for is left
+out and counted. A list goes on by the token of the storage, and by the last key when the storage
+gives none. `list_all` and `uploads_all` walk every page up to a limit of the caller; more than
+that is an error of its own and never a shortened list. A 404 counts as "no such object" only when
+the storage says so in its own words, or in the answer to `HEAD`, which has no words. `get` tells
+the size the storage announces, and the time allowed for the reading grows with that size, so the
+caller compares `size()` with the size it expects before it reads.
+
+**Storage class.** A client can be given a storage class, for example a colder and cheaper one. The
+signed header `x-amz-storage-class` goes with the write of an object, also the one of the check,
+and with the start of an upload in parts, and with nothing else. When the storage does not know the
+class, or the class does not let an object be read back, the error is `Class`.
 
 **Sending a file.** `send` takes a source of a known length. Below 16 MiB it is one request; from
 there on it goes in parts of 16 MiB, or larger ones when there would be more than 9000 parts. Two
 parts travel at a time, and no more than two are in memory. The caller gets the source back before
-the object is finished and says whether it is right, for example whether the hash of the archive
-fits. A source of another length, a refusal, a stop and a dropped call cancel the upload. When the
-cancelling fails too, the first failure is told together with the id of the upload that stays. An
-upload whose id never arrived, because the answer to its start was lost or the process died, is
-found with `uploads`. After the end the size of the object is compared; the ETag is not, because it
-means something else at every storage.
+the object is finished and says in `confirm` whether it is right, for example whether the hash of
+the archive fits. A source of another length, a refusal, a stop and a dropped call cancel the
+upload. When the cancelling fails too, the first failure is told together with the id of the upload
+that stays. After the end the size of the object is compared; the ETag is not, because it means
+something else at every storage.
+
+**Unfinished uploads.** `begun` gives the caller the id of an upload before the first part goes
+out, so the id can be written down and the upload cancelled after a crash; when it answers `false`,
+nothing is sent and the upload is cancelled. It is not called for an object that goes in one
+request. The written id is the main way to clean up. `uploads` is the spare one, for an id that
+never arrived because the answer to the start was lost: some storages list unfinished uploads only
+when they are asked for the full name of the object, not for a prefix.
+
+**A stop and an unknown end.** A stop takes effect at once until `confirm` has answered. After that
+the write is brought to its end, but for no longer than 10 seconds after the stop is noticed. When
+the answer to the end of an upload is lost, the client looks at the object: with the right size,
+and no object of that size there before, the sending has succeeded. In every other failure `stored`
+says whether an object of ours may be under the key: it is true when the write went out and its
+outcome is unknown, or when the size is wrong. The caller then deletes the object or writes over
+it. It is false when the storage clearly refused or nothing was written.
 
 **Repeats.** A lost connection, a 5xx answer other than 501, 505 and 507, `SlowDown` and
 `RequestTimeout` are repeated up to five times after 1, 4, 15, 60 and 120 seconds. Any other
@@ -302,8 +326,8 @@ the metadata services of clouds, multicast, the zero network and broadcast are r
 network and the server itself are allowed, because a storage often stands there. `http` is allowed
 only when every address of the name is private or the server itself. Each new connection looks the
 name up again and goes only to addresses that passed these rules (`keel_types::net`). Redirects are
-not followed, and a proxy from the environment is not used. A certificate is always checked; an
-own CA can be added to the ones the server trusts.
+not followed, and a proxy from the environment is not used. A certificate is always checked; an own
+CA can be added to the ones the server trusts.
 
 **Region.** The client starts with `us-east-1`. When the storage names another region in a header,
 in `<Region>` or in `<Endpoint>`, the request is repeated once with it, at the same address: the
@@ -311,14 +335,18 @@ address from the answer is never used.
 
 **The check.** `check` walks the steps address, TLS, list, write, read, parts and delete, and tells
 which one failed. It returns the region and the way of naming the bucket that worked, so the caller
-can keep them. The object it writes, `<prefix>/check/<id>`, is removed also when a step fails or
-the caller leaves; when that is not possible, the answer says so.
+can keep them. All steps together have 60 seconds; when they are over, the check ends at the step
+it has reached with `Slow`. The addresses of a name share the time for the first connection, so a
+silent one does not hide the next. The object it writes, `<prefix>/check/<id>`, is removed also
+when a step fails, the time is over or the caller leaves, and the removal has 15 seconds of its
+own. When that is not possible, the answer says so. A deletion the storage has accepted counts,
+also when the key is not allowed to look afterwards.
 
 **Errors.** Every known refusal has a name of its own: the access key, the secret key, the bucket,
-the region, the clock, the right, the room. Any other is a status and a code of letters and digits.
-The text of the storage, the secret key and the signature are in no error and in no debug output.
-The body of an answer is read up to 1 MiB, and a page of a list holds 200 keys so that the longest
-keys fit.
+the region, the clock, the right, the room, the storage class. Any other is a status and a code of
+letters and digits. The text of the storage, the secret key and the signature are in no error and
+in no debug output. The body of an answer is read up to 1 MiB, and a page of a list holds 200 keys
+so that the longest keys fit.
 
 ## Kernel tables
 

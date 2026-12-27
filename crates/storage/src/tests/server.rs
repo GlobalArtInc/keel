@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -8,6 +8,8 @@ use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair}
 use rustls::crypto::ring::default_provider;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use tokio::sync::watch;
+use tokio::time::timeout;
 
 use crate::address::LookUp;
 use crate::client::Client;
@@ -65,7 +67,7 @@ type Handler = dyn Fn(&Seen) -> Reply + Send + Sync;
 pub(super) struct Fake {
     pub port: u16,
     pub ca: String,
-    seen: Arc<Mutex<Vec<Seen>>>,
+    seen: watch::Sender<Vec<Seen>>,
 }
 
 impl Fake {
@@ -101,8 +103,8 @@ impl Fake {
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = Arc::clone(&seen);
+        let seen = watch::Sender::new(Vec::new());
+        let log = seen.clone();
         let handler: Arc<Handler> = Arc::new(handler);
         thread::spawn(move || {
             for socket in listener.incoming().flatten() {
@@ -129,7 +131,17 @@ impl Fake {
     }
 
     pub(super) fn seen(&self) -> Vec<Seen> {
-        self.seen.lock().unwrap().clone()
+        self.seen.borrow().clone()
+    }
+
+    pub(super) fn count(&self, method: &str, query: &str) -> usize {
+        count(&self.seen.borrow(), method, query)
+    }
+
+    pub(super) async fn until(&self, number: usize, method: &str, query: &str) {
+        let mut seen = self.seen.subscribe();
+        let enough = seen.wait_for(|seen| count(seen, method, query) >= number);
+        timeout(HOLD, enough).await.unwrap().unwrap();
     }
 
     pub(super) fn client(&self) -> Client {
@@ -141,6 +153,10 @@ impl Fake {
     }
 }
 
+fn count(seen: &[Seen], method: &str, query: &str) -> usize {
+    seen.iter().filter(|seen| seen.asks(method, query)).count()
+}
+
 fn client_to(endpoint: &str, ca: Option<&str>) -> Client {
     client_at(endpoint, ca, vec![Ipv4Addr::LOCALHOST.into()])
 }
@@ -150,6 +166,10 @@ pub(super) fn client_at(endpoint: &str, ca: Option<&str>, places: Vec<IpAddr>) -
         let places = places.clone();
         Box::pin(async move { Ok(places) })
     });
+    client_by(endpoint, ca, look_up)
+}
+
+pub(super) fn client_by(endpoint: &str, ca: Option<&str>, look_up: LookUp) -> Client {
     let place = Place::new(endpoint, BUCKET, PREFIX, None, Style::Path).unwrap();
     let keys = Keys::new("ACCESS1", SECRET).unwrap();
     let mut client = Client::assembled(place, keys, ca, look_up).unwrap();
@@ -157,11 +177,11 @@ pub(super) fn client_at(endpoint: &str, ca: Option<&str>, places: Vec<IpAddr>) -
     client
 }
 
-fn serve(stream: &mut (impl Read + Write), log: &Mutex<Vec<Seen>>, handler: &Handler) {
+fn serve(stream: &mut (impl Read + Write), log: &watch::Sender<Vec<Seen>>, handler: &Handler) {
     let Some(request) = request(stream) else {
         return;
     };
-    log.lock().unwrap().push(request.clone());
+    log.send_modify(|seen| seen.push(request.clone()));
     let Reply::Answer(status, headers, body) = handler(&request) else {
         let _ = stream.read(&mut [0; 1]);
         return;

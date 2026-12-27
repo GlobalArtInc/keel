@@ -1,6 +1,9 @@
 use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::server::{BUCKET, Fake, PREFIX, client_at, xml};
+use super::server::{BUCKET, Fake, PREFIX, client_at, client_by, xml};
+use crate::address::LookUp;
 use crate::fault::{Fault, Invalid};
 use crate::keys::Keys;
 use crate::place::{Place, Style};
@@ -81,6 +84,25 @@ async fn an_address_of_a_cloud_or_of_a_link_is_never_connected_to() {
     assert_eq!(trap.head("a").await, Err(Fault::Forbidden));
     let nowhere = client_at("https://storage.example.com", None, Vec::new());
     assert_eq!(nowhere.head("a").await, Err(Fault::Unknown));
+}
+
+#[tokio::test]
+async fn a_name_that_turns_to_a_closed_address_is_not_followed() {
+    let fake = Fake::start(|_| xml(200, ""));
+    let asked = AtomicBool::new(false);
+    let look_up: LookUp = Arc::new(move |_| {
+        let place: IpAddr = if asked.swap(true, Ordering::SeqCst) {
+            [169, 254, 169, 254].into()
+        } else {
+            [127, 0, 0, 1].into()
+        };
+        Box::pin(async move { Ok(vec![place]) })
+    });
+    let endpoint = format!("http://storage.example.com:{}", fake.port);
+    let client = client_by(&endpoint, None, look_up);
+    assert_eq!(client.head("a").await, Ok(Some(0)));
+    assert_eq!(client.head("a").await, Err(Fault::Forbidden));
+    assert_eq!(fake.seen().len(), 1);
 }
 
 #[tokio::test]

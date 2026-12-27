@@ -1,8 +1,9 @@
 use chrono::{DateTime, Utc};
 use reqwest::header::{DATE, HeaderMap};
-use reqwest::{Response, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use roxmltree::Node;
 
+use crate::client::Ask;
 use crate::fault::Fault;
 use crate::place::is_region;
 use crate::xml;
@@ -11,7 +12,7 @@ const REGION: &str = "x-amz-bucket-region";
 const ERROR: &str = "Error";
 const CODE_CAP: usize = 64;
 
-pub(crate) async fn fault(answer: Response, is_object: bool, used: &str) -> Fault {
+pub(crate) async fn fault(answer: Response, ask: &Ask<'_>, used: &str) -> Fault {
     let status = answer.status();
     let headers = answer.headers().clone();
     let text = match xml::text(answer).await {
@@ -23,7 +24,7 @@ pub(crate) async fn fault(answer: Response, is_object: bool, used: &str) -> Faul
         Some(document) if document.root_element().tag_name().name() == ERROR => {
             told(status, &headers, document.root_element(), used)
         }
-        _ => silent(status, &headers, is_object, used),
+        _ => silent(status, &headers, ask, used),
     }
 }
 
@@ -39,13 +40,14 @@ pub(crate) fn hidden(text: &str) -> Result<(), Fault> {
     }
 }
 
-fn silent(status: StatusCode, headers: &HeaderMap, is_object: bool, used: &str) -> Fault {
+fn silent(status: StatusCode, headers: &HeaderMap, ask: &Ask<'_>, used: &str) -> Fault {
     if let Some(found) = region_of(headers, used) {
         return Fault::Region { found: Some(found) };
     }
     match status {
-        StatusCode::NOT_FOUND if is_object => Fault::Missing,
-        StatusCode::FORBIDDEN if is_object => Fault::Denied,
+        StatusCode::NOT_FOUND if ask.method == Method::HEAD => Fault::Missing,
+        StatusCode::NOT_FOUND => Fault::NotStorage,
+        StatusCode::FORBIDDEN if ask.key.is_some() => Fault::Denied,
         StatusCode::INSUFFICIENT_STORAGE => Fault::NoRoom,
         _ => refused(status, None),
     }
@@ -59,6 +61,7 @@ fn told(status: StatusCode, headers: &HeaderMap, error: Node<'_, '_>, used: &str
         "NoSuchBucket" | "InvalidBucketName" => Fault::Bucket,
         "NoSuchKey" | "NoSuchUpload" => Fault::Missing,
         "QuotaExceeded" => Fault::NoRoom,
+        "InvalidStorageClass" | "InvalidObjectState" => Fault::Class,
         "RequestTimeTooSkewed" => Fault::Clock {
             server: xml::value(error, "ServerTime").and_then(moment),
             date: headers

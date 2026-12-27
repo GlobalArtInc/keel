@@ -1,7 +1,8 @@
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener};
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use super::server::{Fake, Reply, Seen, client_at, refusal, xml};
 use crate::check::Step;
@@ -70,13 +71,8 @@ async fn a_check_names_the_step_that_fails() {
             false,
             0,
         ),
-        (|seen| seen.method == "PUT", Step::Write, false, 0),
-        (
-            |seen| seen.method == "GET" && seen.query.is_empty(),
-            Step::Read,
-            false,
-            1,
-        ),
+        (|seen| seen.method == "PUT", Step::Write, false, 1),
+        (is_read, Step::Read, false, 1),
         (|seen| seen.method == "POST", Step::Parts, false, 1),
         (
             |seen| seen.method == "DELETE" && seen.query.is_empty(),
@@ -91,8 +87,7 @@ async fn a_check_names_the_step_that_fails() {
         assert_eq!(checked.failed, Some((step, Fault::Denied)));
         assert_eq!((checked.left, deletes(&fake)), (left, removed), "{step:?}");
     }
-    let other =
-        stand(|seen| (seen.method == "GET" && seen.query.is_empty()).then(|| xml(200, "other")));
+    let other = stand(|seen| is_read(seen).then(|| xml(200, "other")));
     let checked = other.client().check().await;
     assert_eq!(checked.failed, Some((Step::Read, Fault::Mismatch)));
     let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -101,6 +96,80 @@ async fn a_check_names_the_step_that_fails() {
     drop(nobody);
     let checked = gone.client().check().await;
     assert_eq!(checked.failed, Some((Step::Address, Fault::Unreachable)));
+}
+
+fn is_read(seen: &Seen) -> bool {
+    seen.method == "GET" && seen.query.is_empty()
+}
+
+#[tokio::test]
+async fn a_deleted_object_counts_as_removed_unless_it_is_still_shown() {
+    let blind = stand(|seen| {
+        (is_read(seen) || seen.method == "HEAD").then(|| refusal(403, "AccessDenied"))
+    });
+    let checked = blind.client().check().await;
+    assert_eq!(checked.failed, Some((Step::Read, Fault::Denied)));
+    assert!(!checked.left);
+    let kept = stand(|seen| (seen.method == "HEAD").then(|| xml(200, "")));
+    let checked = kept.client().check().await;
+    assert_eq!(checked.failed, Some((Step::Delete, Fault::Mismatch)));
+    assert!(checked.left);
+}
+
+#[tokio::test]
+async fn an_unanswered_write_leaves_an_object_only_when_it_cannot_be_deleted() {
+    for (is_deleted, left) in [(true, false), (false, true)] {
+        let fake = stand(move |seen| match seen.method.as_str() {
+            "PUT" => Some(refusal(503, "SlowDown")),
+            "DELETE" if !is_deleted => Some(refusal(403, "AccessDenied")),
+            _ => None,
+        });
+        let checked = fake.client().check().await;
+        assert!(matches!(checked.failed, Some((Step::Write, _))));
+        assert_eq!((checked.left, deletes(&fake)), (left, 1));
+    }
+}
+
+#[tokio::test]
+async fn the_time_of_a_check_ends_at_a_step_and_the_object_is_still_removed() {
+    let fake = stand(|seen| is_read(seen).then_some(Reply::Silence));
+    let mut client = fake.client();
+    client.span = Duration::from_secs(1);
+    let checked = client.check().await;
+    assert_eq!(checked.failed, Some((Step::Read, Fault::Slow)));
+    assert_eq!((checked.left, deletes(&fake)), (false, 1));
+}
+
+#[tokio::test]
+async fn a_check_nobody_waits_for_still_removes_its_object() {
+    let (release, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let fake = stand(move |seen| {
+        if is_read(seen) {
+            let _ = held.lock().unwrap().recv();
+        }
+        None
+    });
+    let client = fake.client();
+    tokio::select! {
+        checked = client.check() => panic!("{checked:?}"),
+        () = fake.until(2, "GET", "") => {}
+    }
+    drop(release);
+    fake.until(2, "DELETE", "").await;
+    assert_eq!(deletes(&fake), 1);
+}
+
+#[tokio::test]
+async fn a_silent_address_leaves_time_for_the_next_one() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let places = vec!["198.51.100.7".parse().unwrap(), Ipv4Addr::LOCALHOST.into()];
+    let client = client_at("https://storage.example.com", None, places);
+    let reached = client
+        .network
+        .reach(None, "storage.example.com", port, Duration::from_secs(1));
+    assert_eq!(reached.await, Ok(()));
 }
 
 #[tokio::test]

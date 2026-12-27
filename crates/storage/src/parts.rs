@@ -1,15 +1,12 @@
-use std::time::Duration;
-
 use bytes::Bytes;
 use reqwest::Method;
 use reqwest::header::ETAG;
 
 use crate::client::{Ask, Client, Payload};
-use crate::fault::Fault;
+use crate::fault::{Failed, Fault};
 use crate::listing::{id, named};
 use crate::xml;
 
-const FINISH: Duration = Duration::from_secs(600);
 const SPACE: &str = "http://s3.amazonaws.com/doc/2006-03-01/";
 const TAG_CAP: usize = 1 << 10;
 
@@ -28,7 +25,8 @@ impl Part {
 impl Client {
     pub async fn begin(&self, key: &str) -> Result<String, Fault> {
         let key = self.place.object(key)?;
-        let ask = Ask::new(Method::POST, Some(key), vec![("uploads", "")]);
+        let ask =
+            Ask::new(Method::POST, Some(key), vec![("uploads", "")]).classed(self.class.as_deref());
         let (_, text) = self.told(&ask).await?;
         let document = xml::document(&text).ok_or(Fault::NotStorage)?;
         let root = named(document.root_element(), "InitiateMultipartUploadResult")?;
@@ -69,6 +67,17 @@ impl Client {
     }
 
     pub async fn complete(&self, key: &str, upload: &str, parts: &[Part]) -> Result<(), Fault> {
+        self.completed(key, upload, parts)
+            .await
+            .map_err(Fault::from)
+    }
+
+    pub(crate) async fn completed(
+        &self,
+        key: &str,
+        upload: &str,
+        parts: &[Part],
+    ) -> Result<(), Failed> {
         let key = self.place.object(key)?;
         let parts: String = parts
             .iter()
@@ -83,9 +92,10 @@ impl Client {
             format!("<CompleteMultipartUpload xmlns=\"{SPACE}\">{parts}</CompleteMultipartUpload>");
         let ask = Ask::new(Method::POST, Some(key), vec![("uploadId", upload)])
             .with(Payload::of(Bytes::from(body)));
-        let (_, text) = self.told_within(&ask, FINISH).await?;
+        let (_, text) = self.settled(&ask, self.finish).await?;
         let document = xml::document(&text).ok_or(Fault::NotStorage)?;
-        named(document.root_element(), "CompleteMultipartUploadResult").map(drop)
+        named(document.root_element(), "CompleteMultipartUploadResult")?;
+        Ok(())
     }
 
     pub async fn abort(&self, key: &str, upload: &str) -> Result<(), Fault> {

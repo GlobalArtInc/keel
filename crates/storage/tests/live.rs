@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use keel_storage::{Client, Fault, Keys, Place, Style, Unsent, Why};
+use keel_storage::{After, Client, Fault, Keys, Place, Style, Unsent, Why};
 use ring::digest::{SHA256, digest};
 use tokio::io::{AsyncWriteExt as _, duplex};
 
@@ -64,6 +64,7 @@ async fn objects_of_any_size_come_back_as_they_were_sent() {
             source,
             || false,
             |_| ready(true),
+            |_| ready(true),
         )
         .await
         .unwrap();
@@ -84,7 +85,10 @@ async fn objects_of_any_size_come_back_as_they_were_sent() {
     let listed = client.list("", None).await.unwrap();
     assert_eq!((listed.skipped, &listed.next), (0, &None));
     assert_eq!(keys(listed), ["a b+c%41é.tar", "sub/large.tar"]);
-    let rest = client.list("", Some("a b+c%41é.tar")).await.unwrap();
+    let rest = client
+        .list("", Some(&After::key("a b+c%41é.tar")))
+        .await
+        .unwrap();
     assert_eq!(keys(rest), ["sub/large.tar"]);
 
     for key in ["a b+c%41é.tar", "sub/large.tar", "never/was"] {
@@ -112,6 +116,7 @@ async fn a_stopped_upload_leaves_nothing_unfinished() {
         source,
         || stopped.load(Ordering::SeqCst),
         |_| ready(true),
+        |_| ready(true),
     );
     let feeding = async {
         feed.write_all(&bytes(PART + 5)).await.unwrap();
@@ -123,6 +128,7 @@ async fn a_stopped_upload_leaves_nothing_unfinished() {
     let (sent, ()) = tokio::join!(sending, feeding);
     let expected = Unsent {
         why: Why::Stopped,
+        stored: false,
         left: None,
     };
     assert_eq!(sent, Err(expected));

@@ -11,6 +11,7 @@ use crate::xml::{self, children, value};
 
 const PAGE: &str = "200";
 const ID_CAP: usize = 2 << 10;
+const TOKEN_CAP: usize = 4 << 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stored {
@@ -23,7 +24,22 @@ pub struct Stored {
 pub struct Listed {
     pub objects: Vec<Stored>,
     pub skipped: usize,
-    pub next: Option<String>,
+    pub next: Option<After>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct After(Past);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Past {
+    Key(String),
+    Token(String),
+}
+
+impl After {
+    pub fn key(key: &str) -> Self {
+        Self(Past::Key(key.to_owned()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +53,7 @@ pub struct Upload {
 pub struct Mark {
     key: String,
     id: String,
+    passed: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,9 +64,30 @@ pub struct Uploads {
 }
 
 impl Client {
-    pub async fn list(&self, prefix: &str, after: Option<&str>) -> Result<Listed, Fault> {
+    pub async fn list_all(&self, prefix: &str, pages: usize) -> Result<Listed, Fault> {
+        let mut all = self.list(prefix, None).await?;
+        for _ in 1..pages {
+            let Some(next) = all.next.take() else {
+                return Ok(all);
+            };
+            let page = self.list(prefix, Some(&next)).await?;
+            all.objects.extend(page.objects);
+            all.skipped += page.skipped;
+            all.next = page.next;
+        }
+        match all.next {
+            None => Ok(all),
+            Some(_) => Err(Fault::TooMany),
+        }
+    }
+
+    pub async fn list(&self, prefix: &str, after: Option<&After>) -> Result<Listed, Fault> {
         let within = self.place.within(prefix)?;
-        let after = after.map(|after| self.place.full(after));
+        let (after, used) = match after {
+            Some(After(Past::Key(key))) => (Some(self.place.full(key)), None),
+            Some(After(Past::Token(token))) => (None, Some(token.as_str())),
+            None => (None, None),
+        };
         let mut query = vec![
             ("encoding-type", "url"),
             ("list-type", "2"),
@@ -58,6 +96,9 @@ impl Client {
         ];
         if let Some(after) = &after {
             query.push(("start-after", after));
+        }
+        if let Some(used) = used {
+            query.push(("continuation-token", used));
         }
         let (_, text) = self.told(&Ask::new(Method::GET, None, query)).await?;
         let document = xml::document(&text).ok_or(Fault::NotStorage)?;
@@ -89,12 +130,34 @@ impl Client {
             last = Some(full);
         }
         if is_cut(root) {
-            let last = last
-                .filter(|last| after.as_ref().is_none_or(|after| last > after))
-                .ok_or(Fault::NotStorage)?;
-            listed.next = self.place.own(&last).map(str::to_owned);
+            let next = match value(root, "NextContinuationToken") {
+                Some(token) if token.len() > TOKEN_CAP || Some(token) == used => None,
+                Some(token) => Some(Past::Token(token.to_owned())),
+                None => last
+                    .filter(|last| after.as_ref().is_none_or(|after| last > after))
+                    .and_then(|last| self.place.own(&last).map(str::to_owned))
+                    .map(Past::Key),
+            };
+            listed.next = Some(After(next.ok_or(Fault::NotStorage)?));
         }
         Ok(listed)
+    }
+
+    pub async fn uploads_all(&self, prefix: &str, pages: usize) -> Result<Uploads, Fault> {
+        let mut all = self.uploads(prefix, None).await?;
+        for _ in 1..pages {
+            let Some(next) = all.next.take() else {
+                return Ok(all);
+            };
+            let page = self.uploads(prefix, Some(&next)).await?;
+            all.uploads.extend(page.uploads);
+            all.skipped += page.skipped;
+            all.next = page.next;
+        }
+        match all.next {
+            None => Ok(all),
+            Some(_) => Err(Fault::TooMany),
+        }
     }
 
     pub async fn uploads(&self, prefix: &str, after: Option<&Mark>) -> Result<Uploads, Fault> {
@@ -134,14 +197,18 @@ impl Client {
             }
         }
         if is_cut(root) {
-            let next = Mark {
-                key: name(root, "NextKeyMarker", is_encoded).ok_or(Fault::NotStorage)?,
-                id: id(root, "NextUploadIdMarker").ok_or(Fault::NotStorage)?,
+            let key = name(root, "NextKeyMarker", is_encoded).ok_or(Fault::NotStorage)?;
+            let id = id(root, "NextUploadIdMarker").ok_or(Fault::NotStorage)?;
+            let mut passed = match after {
+                Some(after) if key < after.key => return Err(Fault::NotStorage),
+                Some(after) if key == after.key => after.passed.clone(),
+                _ => Vec::new(),
             };
-            if after.is_some_and(|after| next.key < after.key || next == *after) {
+            if passed.contains(&id) {
                 return Err(Fault::NotStorage);
             }
-            found.next = Some(next);
+            passed.push(id.clone());
+            found.next = Some(Mark { key, id, passed });
         }
         Ok(found)
     }

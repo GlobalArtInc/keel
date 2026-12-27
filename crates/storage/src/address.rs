@@ -7,7 +7,7 @@ use futures::future::BoxFuture;
 use keel_types::net;
 use reqwest::dns::{self, Addrs, Resolve, Resolving};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::fault::Fault;
 
@@ -65,27 +65,27 @@ impl Network {
         literal: Option<IpAddr>,
         name: &str,
         port: u16,
+        span: Duration,
     ) -> Result<(), Fault> {
-        let reached = async {
-            let places = match literal {
-                Some(place) => {
-                    self.admits(&[place])?;
-                    vec![place]
-                }
-                None => self.places(name).await?,
-            };
-            let places: Vec<SocketAddr> = places
-                .into_iter()
-                .map(|place| SocketAddr::new(place, port))
-                .collect();
-            TcpStream::connect(places.as_slice())
+        let end = Instant::now() + span;
+        let places = match literal {
+            Some(place) => {
+                self.admits(&[place])?;
+                vec![place]
+            }
+            None => timeout_at(end, self.places(name))
                 .await
-                .map(drop)
-                .map_err(|_| Fault::Unreachable)
+                .unwrap_or(Err(Fault::Unreachable))?,
         };
-        timeout(CONNECT, reached)
-            .await
-            .unwrap_or(Err(Fault::Unreachable))
+        let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
+        for (waiting, place) in (1..=count).rev().zip(places) {
+            let share = end.saturating_duration_since(Instant::now()) / waiting;
+            let connecting = TcpStream::connect(SocketAddr::new(place, port));
+            if matches!(timeout(share, connecting).await, Ok(Ok(_))) {
+                return Ok(());
+            }
+        }
+        Err(Fault::Unreachable)
     }
 }
 
