@@ -7,7 +7,8 @@ use keel::sdk::system::{Caller, PermissionCatalogue};
 use keel_containers_core::api::{Subject, subject, subjects_in};
 
 use crate::api::{
-    Certificate, Condition, Deed, Look, Place, SITE_PENDING, SITE_SUSPENDED, SITE_TROUBLE, Websites,
+    Asking, Certificate, Condition, Deed, Look, Place, SITE_PENDING, SITE_SUSPENDED, SITE_TROUBLE,
+    Websites,
 };
 use crate::asker::Asker;
 use crate::change::{CREATE, DELETE, EDIT, NOT_FOUND, is_local};
@@ -128,7 +129,7 @@ async fn rows_of(
     let ways = Ways {
         fit: port::fit(websites, caller.as_ref(), is_local, found).await?,
         is_here: websites.is_here(),
-        is_on: websites.is_on(asker),
+        is_on: websites.is_on(asker.components()),
     };
     let mut open = if websites.may(asker, Deed::Publish) {
         ways.fit.clone()
@@ -166,7 +167,7 @@ fn listed(
     rights: &Rights,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Vec<Listed> {
-    let ports = port::tcp(found);
+    let ports = port::tcp(&found.ports);
     let mut published: BTreeMap<u16, publication::Model> = rows
         .into_iter()
         .map(|row| (port::number(row.port), row))
@@ -233,7 +234,7 @@ fn waits(
     }
     match target {
         None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),
-        Some(_) if port::leads(found, inside, &row.target) => None,
+        Some(_) if port::leads(&found.ports, inside, &row.target) => None,
         Some(target) if target.is_none() || (ways.is_here && !ways.fit.contains(&inside)) => {
             let params = json!({ "port": port, "former": on_server });
             Some(say(NOTE_PORT_APART, params))

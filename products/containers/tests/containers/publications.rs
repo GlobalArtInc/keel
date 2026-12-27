@@ -33,7 +33,8 @@ pub(super) const OP_REMOVE: &str = "containers.remove";
 const RESTART: &str = "containers.container.restart";
 pub(super) const DOMAIN: &str = "shop.example";
 pub(super) const PUBLISHED: &str = "SELECT domain || ' ' || port || ' ' || target FROM containers_publication WHERE state <> 'leaving' ORDER BY domain";
-const LEFT: &str = "SELECT state || ' ' || (gone_at IS NOT NULL)::text FROM containers_publication";
+pub(super) const LEFT: &str =
+    "SELECT state || ' ' || (gone_at IS NOT NULL)::text FROM containers_publication";
 const WAITS: &str = "SELECT state FROM task_job WHERE state = 'running' AND message = 'containers.container.progress.unpublish'";
 pub(super) const OPERATIONS: &str = "SELECT id FROM containers_operation";
 pub(super) const PUBLICATION: &str = "SELECT id FROM containers_publication";
@@ -42,19 +43,19 @@ pub(super) const SITES: &str =
 const HELD: &str = "SELECT port || ' ' || container || ' ' || domain FROM containers_publication_port ORDER BY port";
 const MOVES: &str =
     "SELECT count(*)::text FROM keel_outbox WHERE type = 'containers.publication.changed'";
-const LEAVE: &str = "UPDATE containers_publication SET state = 'leaving'";
+pub(super) const LEAVE: &str = "UPDATE containers_publication SET state = 'leaving'";
 const COMPONENT_OFF: &str = "keel.error.component_off";
 pub(super) const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const NO_ZONE: &str = "hosting.site.error.no_zone";
 const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
 const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id";
 const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
-const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
+pub(super) const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 pub(super) const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
-const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
-const SERVER_PORT_RESTS: &str = "containers.publication.error.server_port_rests";
+pub(super) const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
+pub(super) const SERVER_PORT_RESTS: &str = "containers.publication.error.server_port_rests";
 const SERVER_PORT_RESTS_OFF: &str = "containers.publication.error.server_port_rests_off";
-const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken";
+pub(super) const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken";
 pub(super) const UNPUBLISH_FIRST: &str = "containers.publication.error.unpublish_first";
 const UNPUBLISH_FIRST_OFF: &str = "containers.publication.error.unpublish_first_off";
 const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_first_web_off";
@@ -212,6 +213,19 @@ async fn published_twice(harness: &Harness) {
     second["domain"] = json!("next.example");
     data(harness, CREATE, second).await;
     tried(harness).await;
+}
+
+pub(super) async fn web_off(harness: &Harness) {
+    let off = json!({ "ids": ["hosting.site"], "hide": true });
+    data(harness, crate::OFF, off).await;
+    eventually("the component is off", async || {
+        harness
+            .registry()
+            .components()
+            .off()
+            .contains("hosting.site")
+    })
+    .await;
 }
 
 pub(super) async fn finished(harness: &Harness) {
@@ -956,16 +970,7 @@ async fn while_the_web_server_is_off_nothing_is_published_or_moved_and_only_unpu
     let first = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
     data(&harness, CREATE, first).await;
     let id = rows(&harness, PUBLICATION).await.remove(0);
-    let off = json!({ "ids": ["hosting.site"], "hide": true });
-    data(&harness, crate::OFF, off).await;
-    eventually("the component is off", async || {
-        harness
-            .registry()
-            .components()
-            .off()
-            .contains("hosting.site")
-    })
-    .await;
+    web_off(&harness).await;
 
     let second = asked(&harness, "api", &user, "81/tcp", "next.example").await;
     for (func, params) in [

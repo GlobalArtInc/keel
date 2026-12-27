@@ -23,6 +23,7 @@ use crate::ready::{container_id, remove as remove_step};
 use crate::sight::{IN_PROGRESS, Sight, is_member};
 use crate::spec::restart_of;
 use crate::stored::{ERROR_STORED, Stored};
+use crate::websites;
 
 pub(crate) const APPLY: &str = "containers.stack.apply";
 pub(crate) const START: &str = "containers.stack.start";
@@ -138,6 +139,7 @@ pub(crate) fn apply() -> FunctionDef {
             let stored = Stored::load(call.tx()?, &row.id, Arc::clone(&cipher)).await?;
             let applied = stored.applied(&row)?;
             let looked = look(stored.text(&row)?, applied, row.expected, sight).await?;
+            let looked = websites::asked(&call, call.tx()?, &row.server_id, looked).await?;
             let plan = looked.plan(&row.id, row.revision)?;
             let (Some(plan), Some(ready)) = (plan, looked.ready) else {
                 return Err(KeelError::conflict(ERROR_NOT_APPLICABLE).param("name", row.name));

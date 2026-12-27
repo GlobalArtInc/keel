@@ -115,7 +115,7 @@ pub enum Standing {
 pub trait Websites: Send + Sync {
     fn is_here(&self) -> bool;
 
-    fn is_on(&self, asking: &dyn Asking) -> bool;
+    fn is_on(&self, components: &dyn Components) -> bool;
 
     fn may(&self, asking: &dyn Asking, deed: Deed) -> bool;
 

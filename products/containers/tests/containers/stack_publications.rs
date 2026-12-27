@@ -1,23 +1,34 @@
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
-use keel::types::Scope;
+use keel::types::{ErrorCode, Scope};
+use keel_containers::MANIFEST;
 use keel_testkit::{Harness, Who, tokio};
 
-use crate::create::{ended, reason};
+use crate::create::{ended, new_digest, reason};
 use crate::publications::{
-    CANCELLED, CREATE, DELETE, DOMAIN, EDIT, IN_PROGRESS, LIST, OP_REMOVE, OP_STOP, OPERATIONS,
-    PUBLICATION, PUBLISHED, SITES, STILL_LEAVING, TOKEN_SCOPE, UNPUBLISH_FIRST, asked, at, booted,
-    can, error, finished, hosted, leads_to, on_field, port, ports, tried, waits, with_panel,
+    CANCELLED, CREATE, DELETE, DOMAIN, EDIT, IN_PROGRESS, LEAVE, LEFT, LIST, OP_REMOVE, OP_STOP,
+    OPERATIONS, PORT_LEAVING, PUBLICATION, PUBLISHED, SERVER_PORT_RESTS, SERVER_PORT_TAKEN, SITES,
+    STILL_LEAVING, STILL_LEAVING_OFF, TOKEN_SCOPE, UNPUBLISH_FIRST, asked, at, booted, can, error,
+    finished, hosted, leads_to, on_field, port, ports, tried, waits, web_off, with_panel,
 };
-use crate::support::{Agent, Answer, done, id_of, listing, own, polled, rows, running};
-use crate::{PANEL_SERVER, data};
+use crate::support::{
+    Agent, Answer, container, done, hex, id_of, listing, own, polled, rows, running,
+};
+use crate::{PANEL_SERVER, data, run};
 
 const GET: &str = "containers.stack.get";
 const SAVE: &str = "containers.stack.save";
+const PLAN: &str = "containers.stack.plan";
+const APPLY: &str = "containers.stack.apply";
 const RESTART: &str = "containers.stack.restart";
 const REMOVE: &str = "containers.stack.remove";
 const PREVIEW: &str = "containers.stack.remove.preview";
 const STACK: &str = "SELECT name FROM containers_stack";
+const PORT_PUBLISHED: &str = "containers.publication.error.port_published";
+const FOLLOW_OFF: &str = "containers.publication.error.follow_off";
+const FOLLOW_CLOSED: &str = "containers.publication.error.follow_closed";
+const NOT_APPLICABLE: &str = "containers.stack.error.not_applicable";
+const PLAN_CHANGED: &str = "containers.stack.error.plan_changed";
 const STEPS: [&str; 2] = [OP_STOP, OP_REMOVE];
 const WEB: &str = "site-web";
 const BOTH: &str = "next.example, shop.example";
@@ -36,20 +47,97 @@ fn serves(agent: &Agent, containers: Vec<Value>) {
     agent.answers("containers.list", Answer::Gives(all));
 }
 
+fn web_on(server_port: u16) -> Agent {
+    let agent = Agent::start();
+    let opened = [port("127.0.0.1", server_port, "80/tcp")];
+    serves(&agent, vec![service("web", 'a', 1, &opened)]);
+    agent
+}
+
+fn web(rest: &str) -> String {
+    format!("{FILE}    {rest}\n")
+}
+
 async fn published(harness: &Harness) -> Value {
+    published_from(harness, WEB).await
+}
+
+async fn published_from(harness: &Harness, name: &str) -> Value {
     let user = hosted(harness, "alice", 30001).await;
-    let wanted = asked(harness, WEB, &user, "80/tcp", DOMAIN).await;
+    let wanted = asked(harness, name, &user, "80/tcp", DOMAIN).await;
     data(harness, CREATE, wanted.clone()).await;
     tried(harness).await;
     wanted
 }
 
-async fn saved(harness: &Harness) -> Value {
+async fn unpublished(harness: &Harness) {
+    let id = rows(harness, PUBLICATION).await.remove(0);
+    data(harness, DELETE, json!({ "id": id })).await;
+}
+
+async fn saves(harness: &Harness, file: &str, before: Option<&Value>) -> Value {
     let stack = json!({
-        "server": rows(harness, PANEL_SERVER).await.remove(0), "name": "site", "file": FILE,
+        "server": rows(harness, PANEL_SERVER).await.remove(0), "name": "site", "file": file,
         "variables": [], "files": [],
+        "stack": before.map(|saved| &saved["id"]),
+        "revision": before.map(|saved| &saved["revision"]),
     });
-    data(harness, SAVE, stack).await["id"].clone()
+    data(harness, SAVE, stack).await
+}
+
+async fn saved(harness: &Harness) -> Value {
+    saves(harness, FILE, None).await["id"].clone()
+}
+
+async fn planned(harness: &Harness, stack: &Value) -> Value {
+    data(harness, PLAN, json!({ "id": stack["id"] })).await
+}
+
+async fn looked_at(harness: &Harness, stack: &mut Value, file: &str) -> Value {
+    let saved = saves(harness, file, Some(&*stack)).await;
+    *stack = saved;
+    let plan = planned(harness, stack).await;
+    assert_eq!(stack["checked"]["blocked"], plan["checked"]["blocked"]);
+    plan
+}
+
+fn blocked(plan: &Value) -> Vec<&str> {
+    let told = plan["checked"]["blocked"].as_array().expect("messages");
+    assert_eq!(plan["plan"].is_null(), !told.is_empty(), "{plan}");
+    for one in told {
+        assert_eq!(one["params"]["domain"], json!(DOMAIN), "{plan}");
+    }
+    let keys = told.iter().map(|one| one["key"].as_str().expect("a key"));
+    keys.collect()
+}
+
+fn to_apply(stack: &Value, plan: &Value) -> Value {
+    json!({ "id": stack["id"], "revision": plan["revision"], "plan": plan["plan"] })
+}
+
+fn remakes_web(agent: &Agent, digit: char) {
+    let made = json!({ "container": 1, "id": hex(digit), "image": new_digest() });
+    let mut up = container(WEB, digit, "own", true);
+    up["health"] = json!("healthy");
+    up["previous"] = Value::Null;
+    up["mounts"] = json!([]);
+    up["spec"] = json!({
+        "name": WEB, "image": { "reference": "docker.io/library/nginx:1.29" }, "restart": "always",
+    });
+    let nothing = json!({ "container": null });
+    let state = json!({ "step": "commit", "outcome": { "done": made.clone() } });
+    for (op, answer) in [
+        (
+            "containers.image.pull",
+            done(json!({ "image": new_digest() })),
+        ),
+        ("containers.network.create", Answer::Gives(nothing)),
+        ("containers.recreate", done(made)),
+        ("containers.update.state", Answer::Gives(state)),
+        ("containers.get", Answer::Gives(up)),
+    ] {
+        agent.answers(op, answer);
+    }
 }
 
 fn pair() -> Agent {
@@ -302,5 +390,150 @@ async fn a_stack_whose_removal_waits_is_removed_once_after_a_restart() {
     finished(&harness).await;
     harness.clock().advance(TimeDelta::seconds(60));
     removed(&harness, &agent).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_of_another_domain_is_not_given_to_a_service_until_it_has_rested() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    let mut api = own("api", 'a', true, 1);
+    api["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
+    serves(&agent, vec![api]);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published_from(&harness, "api").await;
+
+    let mut stack = saves(&harness, FILE, None).await;
+    let plan = looked_at(&harness, &mut stack, &web("ports: ['8081:80']")).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN]);
+    unpublished(&harness).await;
+    let plan = planned(&harness, &stack).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_RESTS]);
+    finished(&harness).await;
+    harness.clock().advance(TimeDelta::seconds(60));
+    assert!(blocked(&planned(&harness, &stack).await).is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_file_that_drops_a_published_port_is_saved_and_not_applied_until_the_port_has_rested() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let mut stack = saves(&harness, FILE, None).await;
+
+    let other = "services:\n  other:\n    image: nginx:1.29\n".to_owned();
+    for file in [other, web("ports: ['8081:81']"), FILE.to_owned()] {
+        let plan = looked_at(&harness, &mut stack, &file).await;
+        assert_eq!(blocked(&plan), [PORT_PUBLISHED], "{file}");
+        assert_eq!(
+            plan["checked"]["blocked"][0]["params"],
+            json!({ "name": WEB, "domain": DOMAIN, "port": "80/tcp" })
+        );
+    }
+    let mut asked = to_apply(&stack, &planned(&harness, &stack).await);
+    asked["plan"] = json!("0");
+    assert_eq!(error(&harness, APPLY, asked).await.key, NOT_APPLICABLE);
+    let renamed = web("ports: ['8081:80']\n    container_name: shop");
+    let plan = looked_at(&harness, &mut stack, &renamed).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN, PORT_PUBLISHED]);
+    let plan = looked_at(&harness, &mut stack, &web("ports: ['8081:80']")).await;
+    assert!(blocked(&plan).is_empty());
+    assert_eq!(plan["checked"]["websites"], json!([]));
+
+    looked_at(&harness, &mut stack, FILE).await;
+    run(harness.db(), LEAVE).await;
+    let away = "ALTER TABLE hosting_site RENAME TO hosting_site_away";
+    run(harness.db(), away).await;
+    let unread = error(&harness, PLAN, json!({ "id": stack["id"] })).await;
+    assert_eq!(unread.code, ErrorCode::Internal);
+    let back = "ALTER TABLE hosting_site_away RENAME TO hosting_site";
+    run(harness.db(), back).await;
+    run(harness.db(), "DELETE FROM hosting_site").await;
+    assert_eq!(blocked(&planned(&harness, &stack).await), [PORT_LEAVING]);
+    assert_eq!(rows(&harness, LEFT).await, ["leaving true"]);
+    harness.clock().advance(TimeDelta::seconds(59));
+    assert_eq!(blocked(&planned(&harness, &stack).await), [PORT_LEAVING]);
+    harness.clock().advance(TimeDelta::seconds(1));
+    assert!(blocked(&planned(&harness, &stack).await).is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_domain_follows_a_service_that_an_apply_moves_to_another_port_of_the_server() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let mut stack = saves(&harness, FILE, None).await;
+    let plan = looked_at(&harness, &mut stack, &web("ports: ['3306:80']")).await;
+    assert_eq!(blocked(&plan), [FOLLOW_CLOSED]);
+    assert_eq!(plan["checked"]["blocked"][0]["params"]["to"], json!("3306"));
+
+    let plan = looked_at(&harness, &mut stack, &web("ports: ['8090:80']")).await;
+    assert!(blocked(&plan).is_empty());
+    assert_eq!(
+        plan["checked"]["websites"],
+        json!([{ "service": "web", "domain": DOMAIN, "from": 8081, "to": 8090 }])
+    );
+    let mut token = harness.principal(Who::Admin).clone();
+    token.scope = Scope::Functions(vec!["containers.stack.*".to_owned()]);
+    let pick = json!({ "id": stack["id"] });
+    let reply = harness.call_as_principal(&token, PLAN, pick).await;
+    let unlisted = reply.data().expect("a plan");
+    assert!(blocked(unlisted).is_empty());
+    assert_eq!(unlisted["checked"]["websites"], json!([]));
+
+    remakes_web(&agent, 'd');
+    let opened = [port("127.0.0.1", 8090, "80/tcp")];
+    serves(&agent, vec![service("web", 'd', 1, &opened)]);
+    data(&harness, APPLY, to_apply(&stack, &plan)).await;
+    ended(&harness, APPLY, "done").await;
+    leads_to(&harness, 8090).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_published_service_keeps_its_port_while_its_website_cannot_follow() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let mut stack = saves(&harness, FILE, None).await;
+    web_off(&harness).await;
+    let plan = looked_at(&harness, &mut stack, &web("ports: ['8090:80']")).await;
+    assert_eq!(blocked(&plan), [FOLLOW_OFF]);
+    let database = harness.stop().await;
+
+    let alone = with_panel(transfer.path()).enabled([MANIFEST.id]);
+    let harness = agent.boot_on_of(database, alone).await;
+    assert_eq!(blocked(&planned(&harness, &stack).await), [FOLLOW_OFF]);
+    let plan = looked_at(&harness, &mut stack, &web("ports: ['8081:80']")).await;
+    assert!(blocked(&plan).is_empty());
+    run(harness.db(), LEAVE).await;
+    let plan = looked_at(&harness, &mut stack, FILE).await;
+    assert_eq!(blocked(&plan), [STILL_LEAVING_OFF]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_plan_is_not_applied_once_its_port_was_published_or_unpublished_after_the_look() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let mut stack = saves(&harness, FILE, None).await;
+    let before = looked_at(&harness, &mut stack, &web("ports: ['8090:80']")).await;
+    assert!(blocked(&before).is_empty());
+    published(&harness).await;
+    let refused = error(&harness, APPLY, to_apply(&stack, &before)).await;
+    assert_eq!(refused.key, PLAN_CHANGED);
+
+    let shown = planned(&harness, &stack).await;
+    assert!(blocked(&shown).is_empty());
+    unpublished(&harness).await;
+    let refused = error(&harness, APPLY, to_apply(&stack, &shown)).await;
+    assert_eq!(refused.key, NOT_APPLICABLE);
+    assert!(rows(&harness, OPERATIONS).await.is_empty());
     harness.finish().await;
 }

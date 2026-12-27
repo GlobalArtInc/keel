@@ -21,6 +21,7 @@ use crate::refusal::{Refusals, Refused, told};
 use crate::sight::{Message, Sight};
 use crate::spec::{Described, Whole, restart_of, translated};
 use crate::stored::{HeldFile, Placed, Snapshot, Stored};
+use crate::websites::WebsiteRow;
 
 pub(crate) const ERROR_READER: &str = "containers.stack.error.reader";
 const CONTAINER: &str = "container";
@@ -42,7 +43,7 @@ static READING: Semaphore = Semaphore::const_new(AT_ONCE);
 pub(crate) struct Checked {
     applicable: bool,
     refusals: Vec<Refused>,
-    blocked: Vec<Message>,
+    pub(crate) blocked: Vec<Message>,
     services: Vec<ServiceRow>,
     missing_variables: Vec<String>,
     missing_files: Vec<String>,
@@ -50,6 +51,7 @@ pub(crate) struct Checked {
     folders: Vec<Folder>,
     changes: Option<Vec<ChangeRow>>,
     changes_unknown: bool,
+    pub(crate) websites: Vec<WebsiteRow>,
     pub(crate) unrecorded: bool,
 }
 
@@ -236,6 +238,7 @@ impl Looked {
                 "revision": revision,
                 "changes": self.checked.changes,
                 "folders": self.checked.folders,
+                "websites": self.checked.websites,
                 "containers": members.map(|one| json!([one.id, one.engine_id])).collect::<Vec<_>>(),
             })
         });
@@ -375,6 +378,7 @@ fn answer(text: Text, applied: Option<Snapshot>, expected: i32, sight: Sight) ->
             folders,
             changes: Some(changes),
             changes_unknown,
+            websites: Vec::new(),
             unrecorded,
             blocked,
         },
@@ -396,6 +400,7 @@ fn refused(refusals: Refusals, whole: &Whole<'_>, notes: &[Note], sight: &Sight)
             folders: Vec::new(),
             changes: None,
             changes_unknown: false,
+            websites: Vec::new(),
             unrecorded: false,
         },
         ready: None,

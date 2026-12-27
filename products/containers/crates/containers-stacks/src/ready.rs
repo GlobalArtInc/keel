@@ -59,11 +59,11 @@ impl Turn {
         present.is_some_and(|present| present.id == one.id)
     }
 
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         self.described.spec.name.as_str()
     }
 
-    fn service(&self) -> &str {
+    pub(crate) fn service(&self) -> &str {
         self.described.service.as_str()
     }
 

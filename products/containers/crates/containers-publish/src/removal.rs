@@ -4,7 +4,7 @@ use keel::types::ErrorCode;
 use keel_containers_core::api::{Subject, subject};
 
 use crate::MANAGE;
-use crate::api::Websites;
+use crate::api::{Asking, Websites};
 use crate::asker::Asker;
 use crate::change::{DELETE, hold, withdraw};
 use crate::entity::publication;
@@ -64,7 +64,7 @@ async fn released<P: Send + Sync>(
         return Ok(());
     }
     let asker = Asker::of(call)?;
-    if !websites.is_on(&asker) {
+    if !websites.is_on(asker.components()) {
         return Err(refused(PUBLISHED_WEB_OFF, name, &live));
     }
     if !unpublish {

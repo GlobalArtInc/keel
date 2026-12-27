@@ -1,0 +1,93 @@
+use std::collections::BTreeSet;
+
+use keel::prelude::*;
+use keel::types::ErrorCode;
+use keel_containers_core::api::{HostPort, Publications};
+
+use crate::check::Looked;
+use crate::ready::{Ready, Turn};
+use crate::sight::Message;
+
+const FIELD_PORTS: &str = "ports";
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersStackWebsite")]
+pub(crate) struct WebsiteRow {
+    service: String,
+    domain: String,
+    from: u16,
+    to: u16,
+}
+
+#[derive(Default)]
+struct Told {
+    blocked: Vec<Message>,
+    websites: Vec<WebsiteRow>,
+}
+
+impl Told {
+    fn unless_refused<T: Default>(&mut self, answer: Result<T>) -> Result<T> {
+        match answer {
+            Err(error) if error.code() == ErrorCode::Conflict => {
+                self.blocked.push(Message::of(&error));
+                Ok(T::default())
+            }
+            answer => answer,
+        }
+    }
+}
+
+pub(crate) async fn asked<P>(
+    call: &Call<P>,
+    db: &Db,
+    server: &str,
+    mut looked: Looked,
+) -> Result<Looked> {
+    let Some(ready) = &looked.ready else {
+        return Ok(looked);
+    };
+    let publications = call.require::<dyn Publications>()?;
+    let told = told(publications.as_ref(), db, server, ready).await?;
+    if !told.blocked.is_empty() {
+        looked.ready = None;
+    }
+    looked.checked.blocked.extend(told.blocked);
+    if publications.may_list(call.principal())? {
+        looked.checked.websites = told.websites;
+    }
+    Ok(looked)
+}
+
+async fn told(
+    publications: &dyn Publications,
+    db: &Db,
+    server: &str,
+    ready: &Ready,
+) -> Result<Told> {
+    let mut told = Told::default();
+    for turn in ready.turns.iter().filter(|turn| turn.deed.makes()) {
+        let ports = turn.described.spec.ports.iter();
+        let ports: Vec<HostPort> = ports.map(HostPort::from).collect();
+        let change = publications.may_change(db, server, turn.name(), &ports);
+        let moved = told.unless_refused(change.await)?.into_iter();
+        told.websites.extend(moved.map(|moved| WebsiteRow {
+            service: turn.service().to_owned(),
+            domain: moved.domain,
+            from: moved.from,
+            to: moved.to,
+        }));
+        for port in ports.iter().filter(|port| port.is_for_websites()) {
+            let port = port.server_port;
+            let take = publications.may_take(db, server, turn.name(), port, FIELD_PORTS);
+            told.unless_refused(take.await)?;
+        }
+    }
+    let names: BTreeSet<&str> = ready.turns.iter().map(Turn::name).collect();
+    let members = ready.members().into_iter();
+    for one in members.filter(|one| !names.contains(one.name.as_str())) {
+        let change = publications.may_change(db, server, &one.name, &[]);
+        told.unless_refused(change.await)?;
+    }
+    Ok(told)
+}

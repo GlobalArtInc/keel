@@ -923,6 +923,21 @@ that there is something to apply although no container changes: the text, the va
 services differ from the applied ones, a failed apply left another number of expected services, or a
 volume or a network is missing. Without steps and without it an apply is refused.
 
+**Domains.** Checking, saving, planning and applying ask the module of publications about every service
+that would be made or made again and about every container whose name the file no longer has, by the
+rules of section 18. What it refuses joins `blocked` with the domain in it. Such a file can be saved, but
+it has no plan and is not applied: when it asks for a port another domain leads to or has just left, and
+when a published port of the stack itself would disappear with its service, with another
+`container_name` or with another port inside. The website is not withdrawn by itself, since a slip in the
+file would cost its certificate. A published port that only gets another number on the server is applied,
+and `websites` in the answer lists it: `service`, `domain`, `from` and `to`. The website moves after the
+end of the operation; if the apply fails and the former container is back, it has not moved. The rows are
+part of the mark, so if a port that the apply moves or drops is published or unpublished after the look,
+the mark is another one or there is no plan any more, and the apply is refused. A caller who may not read
+`containers.publication.list` gets no rows, neither in the answer nor in the mark, but the refusals name
+the domain to whoever may read the stack. An error while the publications are read is an error of the
+call and never a permission.
+
 **What counts as applied.** With the applied text Keel keeps, sealed, a mark of every service, made
 of its whole description with its values and files, and the engine number of the container made from
 it. A service stays when both agree. It is recreated when the mark differs, when the container was
@@ -1059,7 +1074,18 @@ with its field renamed to the one of the form (`target` is `port`).
   It is refused on `serverPort`, with the domain, while a live publication of another container leads to
   that port, a `leaving` one has not rested its 60 seconds, or the port is held for another container.
   With KeelPanel off a website that is not known to be gone keeps the port, and the answer says to turn
-  KeelPanel on. The container itself gets its own port back at once. Stacks do not ask yet.
+  KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
+  port at `127.0.0.1` of every service it is to make, under the same lock.
+- Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
+  the container will have, or with none if it goes away. A port without an address is one at `127.0.0.1`.
+  The answer is a refusal or the list of the websites that will follow. A live publication refuses when
+  its port inside is gone or has no address at `127.0.0.1` (`port_published`), when the number on the
+  server changes while KeelPanel or its component Web server is off (`follow_off`), and when a website may
+  not lead to the new number (`follow_closed`). A `leaving` one refuses until it has rested, unless the
+  container keeps the port of the server the website leads to (`port_leaving`, or `still_leaving_off`
+  while KeelPanel is off and the website is not known to be gone). Like the creation of a container, the
+  question may write a missing `gone_at` on a connection of its own, so whoever asks holds the row of the
+  server and no row of a publication.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
 - Deleting a container, whoever made or changed it, while its name on that server is published is

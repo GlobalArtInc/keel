@@ -25,23 +25,33 @@ pub(crate) fn number(stored: i32) -> u16 {
     u16::try_from(stored).unwrap_or_default()
 }
 
-pub(crate) fn tcp(subject: &Subject) -> BTreeMap<u16, Option<String>> {
-    let mut found: BTreeMap<u16, Option<String>> = BTreeMap::new();
-    for port in &subject.ports {
+pub(crate) fn tcp(ports: &[HostPort]) -> BTreeMap<u16, Option<String>> {
+    let mut found: BTreeMap<u16, Option<u16>> = BTreeMap::new();
+    for port in ports {
         if let Some(inside) = inside(&port.container_port) {
-            let target = found.entry(inside).or_default();
-            if target.is_none() {
-                *target = target_of(port);
-            }
+            let lowest = found.entry(inside).or_default();
+            let own = port.is_for_websites().then_some(port.server_port);
+            *lowest = lowest.iter().copied().chain(own).min();
         }
     }
+    let found = found.into_iter();
     found
+        .map(|(inside, lowest)| (inside, lowest.map(target)))
+        .collect()
 }
 
-pub(crate) fn leads(subject: &Subject, port: u16, target: &str) -> bool {
-    subject.ports.iter().any(|one| {
-        inside(&one.container_port) == Some(port) && target_of(one).as_deref() == Some(target)
-    })
+pub(crate) fn leads(ports: &[HostPort], port: u16, target: &str) -> bool {
+    ports
+        .iter()
+        .any(|one| inside(&one.container_port) == Some(port) && holds_at(one, target))
+}
+
+pub(crate) fn holds(ports: &[HostPort], target: &str) -> bool {
+    ports.iter().any(|one| holds_at(one, target))
+}
+
+fn holds_at(port: &HostPort, held: &str) -> bool {
+    port.is_for_websites() && target(port.server_port) == held
 }
 
 pub(crate) fn address(subject: &Subject, port: u16) -> Option<String> {
@@ -60,10 +70,6 @@ pub(crate) fn address(subject: &Subject, port: u16) -> Option<String> {
     } else {
         format!("{address}:{}", found.server_port)
     })
-}
-
-fn target_of(port: &HostPort) -> Option<String> {
-    (port.address == Ipv4Addr::LOCALHOST.to_string()).then(|| target(port.server_port))
 }
 
 pub(crate) fn target(server_port: u16) -> String {
@@ -99,7 +105,7 @@ pub(crate) async fn fit(
     if !is_local || !subject.is_own {
         return Ok(BTreeSet::new());
     }
-    let targets: Vec<(u16, String)> = tcp(subject)
+    let targets: Vec<(u16, String)> = tcp(&subject.ports)
         .into_iter()
         .filter_map(|(port, target)| Some((port, target?)))
         .collect();
@@ -148,7 +154,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            tcp(&subject),
+            tcp(&subject.ports),
             BTreeMap::from([
                 (80, Some("http://127.0.0.1:8081".to_owned())),
                 (9000, None),
@@ -163,6 +169,20 @@ mod tests {
         ] {
             assert_eq!(address(&subject, inside).as_deref(), on_server, "{inside}");
         }
+    }
+
+    #[test]
+    fn the_lowest_port_takes_the_website_in_any_order_and_a_udp_one_holds_nothing() {
+        let ports = [
+            at("127.0.0.1", 8090, "80/tcp"),
+            at("127.0.0.1", 8081, "80/tcp"),
+            at("127.0.0.1", 5353, "53/udp"),
+        ];
+        assert_eq!(tcp(&ports), BTreeMap::from([(80, Some(target(8081)))]));
+        assert!(leads(&ports, 80, &target(8090)));
+        assert!(!leads(&ports, 81, &target(8090)));
+        assert!(holds(&ports, &target(8090)));
+        assert!(!holds(&ports, &target(5353)));
     }
 
     #[test]

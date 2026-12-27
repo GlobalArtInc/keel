@@ -28,7 +28,7 @@ const LEAVING: &str = "containers.publication.error.leaving";
 const IN_PROGRESS: &str = "containers.failed.in_progress";
 const GONE: &str = "containers.publication.error.gone";
 const PUBLISHED: &str = "containers.publication.error.published";
-const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
+pub(crate) const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 const PORT_TCP: &str = "containers.publication.error.port_tcp";
 const PORT_MISSING: &str = "containers.publication.error.port_missing";
 const PORT_ADDRESS: &str = "containers.publication.error.port_address";
@@ -525,7 +525,7 @@ async fn opening<P>(
             .param("port", asked)
     };
     let port = port::inside(asked).ok_or_else(|| on_port(PORT_TCP))?;
-    let target = port::tcp(found)
+    let target = port::tcp(&found.ports)
         .remove(&port)
         .ok_or_else(|| on_port(PORT_MISSING))?
         .ok_or_else(|| on_port(PORT_ADDRESS))?;
