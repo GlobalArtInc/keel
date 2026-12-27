@@ -54,13 +54,14 @@ const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
   exit 100
 fi
 "#;
-const APT_GET: &str = r#"verb=$1; mode=real; names=
+const APT_GET: &str = r#"verb=$1; mode=real; names=; anew=
 shift
 while [ $# -gt 0 ]; do
   case $1 in
     -o) shift ;;
     --simulate) mode=plan ;;
     --print-uris) mode=size ;;
+    --reinstall) anew=1 ;;
     -*) ;;
     *) names="$names $1" ;;
   esac
@@ -70,8 +71,15 @@ done
 if [ "$verb" = install ]; then
   for name in $names; do case $name in php-*) names="$names php8.4-${name#php-}" ;; postgresql) names="$names postgresql-$(cat ROOT/postgres-release)" ;; esac; done
 fi
+stands() {
+  awk -F'\t' -v name="$1" -v state="$2" '$1 == name && $2 ~ state { found = 1 } END { exit !found }' ROOT/packages
+}
+skipped() {
+  [ "$verb" = install ] && [ -z "$anew" ] && stands "$1" '^.H' && echo "$1 is already the newest version."
+}
 if [ $mode = plan ]; then
   for name in $names; do
+    skipped "$name" && continue
     case $name in mariadb-*) version=1:11.8.9+ds-0+deb13u1 ;; *) version=1 ;; esac
     if [ "$verb" = remove ]; then echo "Remv $name [$version]"; else echo "Inst $name ($version Debian:13 [all])"; fi
   done
@@ -84,6 +92,8 @@ cp ROOT/left ROOT/units/php8.4-fpm.service
 cp ROOT/left-file ROOT/files/php8.4-fpm.service
 if [ -f ROOT/refused ]; then cat ROOT/refused >&2; exit 100; fi
 for name in $names; do
+  skipped "$name" && continue
+  if [ -n "$anew" ] && stands "$name" '^.[UF] '; then echo "E: Internal Error, No file name for $name" >&2; exit 100; fi
   echo "$verb $name"
   awk -F'\t' -v name="$name" '$1 != name' ROOT/packages > ROOT/packages.new
   [ "$verb" = install ] && printf '%s\tii \t%s\n' "$name" 8.4.29-1~deb13u1 >> ROOT/packages.new

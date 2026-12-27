@@ -326,7 +326,13 @@ job twice.
 2. `packages`: `apt-get install` with `DEBIAN_FRONTEND=noninteractive`, `--no-install-recommends`,
    `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` with
    `APT::Get::Purge` and `APT::Get::AutomaticRemove` off, whatever the configuration of apt says;
-   then dpkg is asked whether the result is there.
+   then dpkg is asked whether the result is there. When a package the installation needs is half
+   installed, as a removal cut in `postrm` leaves it, or marked as to be reinstalled, `--reinstall` is
+   added to the plan, the space and the installation: apt-get calls such a package the newest version
+   and otherwise leaves it without its files. That call names only such packages and missing ones. A
+   package that is unpacked and not configured is configured by `dpkg --configure -a` before or by
+   apt-get itself, and is not named, since with `--reinstall` apt-get looks for an archive of it that
+   it did not fetch and fails.
 3. `configure`: for PHP the check `php<version>-fpm.test` of the policy, or `php-fpm<version> -t`, of
    the version the job changes and of those that run. Another installed version with a wrong
    configuration is a line of the log.
@@ -1170,9 +1176,11 @@ is its own.
   `partial`. A repeated installation goes through all the checks again; a repeated removal asks a
   server that runs, and goes on without asking one that is down when the mark of the removal is there
   and dpkg says that the package is already half removed; a package broken in another way is
-  `host.error.stopped`. An installation over an interrupted removal repairs the package and treats the
-  server as one that was there before: a failure does not stop it or take it out of the start of the
-  host, and a server that starts with the host and is still down after dpkg is started again.
+  `host.error.stopped`. An installation over an interrupted removal repairs the package on the data
+  and the settings that are there: it is unpacked anew when dpkg had begun to take its files, and only
+  when the data fits as above, and else configured. The server is treated as one that was there before:
+  a failure does not stop it or take it out of the start of the host, and a server that starts with the
+  host and is still down after dpkg is started again.
 
 ## Audit
 
