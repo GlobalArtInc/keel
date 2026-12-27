@@ -4,7 +4,9 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel::sdk::system::Texts;
 
-use crate::actions::{REMOVE, REMOVE_PREVIEW, RESTART, REVERT, START, STOP, UPDATE};
+use crate::actions::{
+    REMOVE, REMOVE_PREVIEW, RESTART, REVERT, REVERT_PREVIEW, START, STOP, UPDATE,
+};
 use crate::api::Projects;
 use crate::busy::Busy;
 use crate::create::CREATE;
@@ -199,7 +201,12 @@ pub(crate) fn list() -> FunctionDef {
             .action(on_row("stop", STOP, "power", "!canStop").confirm())
             .action(on_row("restart", RESTART, "rotate-cw", "!canRestart").confirm())
             .action(on_row("update", UPDATE, "download", "!canUpdate").confirm())
-            .action(on_row("revert", REVERT, "undo-2", "!canRevert").confirm())
+            .action(
+                on_row("revert", REVERT, "undo-2", "!canRevert").confirm_with(ConfirmDetails {
+                    from: Some(REVERT_PREVIEW.to_owned()),
+                    ..ConfirmDetails::default()
+                }),
+            )
             .action(
                 on_row("remove", REMOVE, "trash", "!canRemove").confirm_with(ConfirmDetails {
                     from: Some(REMOVE_PREVIEW.to_owned()),

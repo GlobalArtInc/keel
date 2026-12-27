@@ -350,6 +350,28 @@ new address.
 - A container is always given an explicit address. The default is 127.0.0.1. A port open to the
   world goes past the site, its certificate and the firewall of the server; the screen asks to
   confirm it and the list shows it.
+- A port open to the world stands on one exact address of the server; `0.0.0.0` and `::` are refused.
+  The panel learns the addresses from the agent, with the operation `containers.addresses`. Like
+  `network.list` it only reads and is always allowed. It answers the addresses the interfaces have
+  now, first the public ones and then the private ones, IPv4 before IPv6. A server behind NAT has
+  private ones only. When the interfaces cannot be read, the operation is refused; an empty list
+  would say that the server has no address.
+- Left out are the addresses no port is opened to the world on: loopback, link-local
+  (`169.254.0.0/16`, `fe80::/10`), unspecified and multicast ones; `site_address`, where a port is
+  seen by the panel alone; and the bridges of the engine: `docker0`, `docker_gwbridge`, the bridge a
+  network of Docker names in `com.docker.network.bridge.name` or, when it names none, `br-` with the
+  first 12 characters of its number, and the interface Podman names for a network. No other bridge is
+  left out for its name, because `br0` or `vmbr0` often has the address of the server itself. For the
+  same reason the interface of a network of Podman counts only when Podman makes it: with `macvlan`, or
+  a bridge in the mode `unmanaged`, it is one of the server.
+- The address is recorded with the container. When it goes from the server later, the engine cannot
+  take the port there, and the container does not start until the port is closed to the world.
+- Therefore `update.start`, `recreate`, `change`, `update.revert` and `adopt` are refused with
+  `containers.failed.address_gone` before anything stops when a port open to the world would stand on
+  an address no interface of the server has, and the step that stops the container asks once more.
+  Only the ports of the new container are asked about, so closing or removing the very port that lost
+  its address goes through. When the interfaces cannot be read, such a change is refused too
+  (`containers.failed.addresses`).
 - Service ports are closed on every address: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432 and
   everything below 1024. Any other port is refused only when a listener is in its way.
 - A listener is in the way when it has the same number, the same protocol and an address the two
@@ -375,6 +397,42 @@ new address.
   removed.
 - The agent never touches foreign ports or foreign tables: SSH or port 1501 cannot be closed through
   Keel.
+
+### Changing the ports of a container
+
+The ports of a single container of Keel on the server of the panel are added, changed, opened, closed
+and removed in the panel (`containers.container.port.*`, section 19). The ports of a service of a stack
+are in the file of the stack, and those of a container somebody else made are not touched.
+
+- A new port is always TCP and stands on `127.0.0.1`. Opening it to the internet is a step of its own:
+  the port moves from `127.0.0.1` to one address out of those the agent tells of at that moment. The
+  panel refuses every other address, and `0.0.0.0`, `::`, a loopback and a multicast one even if the
+  agent named it. Closing brings the port back to `127.0.0.1`.
+- A port is open or closed by where it stands and not by a rule of nftables. The engine writes the
+  address into the container, so it holds without Keel, after a restart of the server and with any
+  firewall, and the list shows what the engine does. A port behind a rule would be open to everyone for
+  as long as the rule is missing.
+- The engine cannot change the ports of a container there is, so every change is the operation
+  `containers.change`: the container is made again with the same settings and does not answer for a few
+  seconds. It is started even if it was stopped. If the new one does not come up, the former one returns
+  with the ports it had, and the operation ends as failed. `.edit` with the numbers the port already has
+  changes nothing and is refused on `serverPort` (`containers.container.port.error.same`).
+- One former version is kept for a return, and after a change of ports it is the container as it was
+  just before, with its former ports. The version kept until then goes away; the forms say so.
+- A return may therefore open a port to the internet that was closed since. The confirmation of
+  `containers.container.revert` comes from `containers.container.revert.preview`, which asks the agent
+  for the ports and warns when the previous version has a port away from loopback that the present one
+  has not, by address, number and protocol. The confirmation then sends `open: true`. Without it the
+  return is refused under the lock of the server with `containers.container.error.revert_opens` and the
+  addresses, so a caller of the API has to say it too. When the agent does not answer, the confirmation
+  does not open.
+- The panel takes the ports from the agent (`containers.get`) before the transaction and sends back the
+  whole list with one port changed. What a caller sends in their place is refused, and so is a change
+  when the container has been made again since (`containers.container.error.ports_changed`). When the
+  agent does not answer, its refusal is passed on and no operation is put.
+- A change that was cut short is finished under its number: the panel asks the server what became of the
+  order and does not give it a second time.
+- A UDP port can only be removed.
 
 ### The port of a container that is down
 
@@ -1087,16 +1145,24 @@ with its field renamed to the one of the form (`target` is `port`).
   not lead to the new number (`follow_closed`). A `leaving` one refuses until it has rested, unless the
   container keeps the port of the server the website leads to (`port_leaving`, or `still_leaving_off`
   while KeelPanel is off and the website is not known to be gone). Like the creation of a container, the
-  question may write a missing `gone_at` on a connection of its own, so whoever asks holds the row of the
-  server and no row of a publication.
-- `containers.container.revert` brings the previous version back with the ports it had, so it asks the
-  same as an apply: `may_change` with all those ports, then `may_take` for every TCP port at `127.0.0.1`,
-  under the lock of the server. The ports come from the agent (`containers.get`), which is asked before
-  the transaction; what a caller sends in their place is overwritten. When the agent does not answer, its
-  refusal is passed on and no operation is put. When it knows no previous version, or the container is not
-  the one it told of, the answer is `containers.container.error.ports_changed`; the operation compares the
-  container once more before the server is told to change it. The containers are read before the operation
-  is closed and again after it: between its end and the reading nobody can publish a port that is gone.
+  question may write a missing `gone_at` on a connection of its own, so whoever asks inside a transaction
+  holds the row of the server and no row of a publication. `containers.container.port.list` asks without
+  a transaction and holds nothing: its answer only draws the buttons, and the change asks again under the
+  lock.
+- `containers.container.revert` brings the previous version back with the ports it had, so once the
+  ports it opens are confirmed (section 9) it asks the same as an apply: `may_change` with all those
+  ports, then `may_take` for every TCP port at `127.0.0.1`, under the lock of the server. The ports come
+  from the agent (`containers.get`), which is asked before the transaction; what a caller sends in their
+  place is overwritten. When the agent does not answer, its refusal is passed on and no operation is
+  put. When it knows no previous version, or the container is not the one it told of, the answer is
+  `containers.container.error.ports_changed`; the operation compares the container once more before the
+  server is told to change it. The containers are read before the operation is closed and again after
+  it: between its end and the reading nobody can publish a port that is gone.
+- The functions `containers.container.port.*` ask the same way: `may_change` with the whole new list and
+  `may_take` for a port that is new at `127.0.0.1`. A published port is therefore neither removed, nor
+  opened to the internet, nor given another port inside (`port_published`); unpublish it first. It may
+  get another port of the server, and the website follows it after the operation. When the new container
+  does not come up, the website stays where it was.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
 - Deleting a container, whoever made or changed it, while its name on that server is published is
@@ -1217,7 +1283,39 @@ network included.
 `containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
 (section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual
 words and, for a published container, a warning with the domains and the option `unpublish`, which the
-confirmation always sends. A caller of the API sends it by itself.
+confirmation always sends. A caller of the API sends it by itself. `containers.container.revert` takes
+`open` in the same way, and `containers.container.revert.preview` fills its confirmation (section 9).
+
+The ports of a container are `containers.container.port.list`, `.get` (what the forms open with),
+`.add`, `.edit`, `.open`, `.close`, `.remove` and the choices `.addresses`. Reading the list needs
+`containers.container.read`, everything else `containers.container.manage`. The list takes the
+container in `scope.container`. Its rows have one key made of the container and the place of the port,
+`<container>/<address>:<port of the server>/<protocol>`, such as `…/127.0.0.1:8080/tcp` or
+`…/[2001:db8::1]:8080/tcp`, because a form sends nothing but its key and the fields it shows. The server
+takes the container from before the first `/` and compares the rest, as text, with the ports the agent
+tells of; a key that names no port of the container is answered with `ports_changed`. The rights, the
+lock and the operation are those of the container.
+
+| Function | Parameters |
+|----------|------------|
+| `.add` | `id` (of the container), `port` (inside), `serverPort` (1024–65535; the same rule as at the creation when it is not given) |
+| `.edit` | `id` (of the row), `port`, `serverPort`; the address stays |
+| `.open` | `id` (of the row), `address` (one of `.addresses`, which take the row in `scope.id`) |
+| `.close`, `.remove` | `id` (of the row) |
+
+| Member of a row | Meaning |
+|-----------------|---------|
+| `id`, `container` | the key above and the container |
+| `address`, `serverPort`, `port` | where the port comes out on the server, and the port inside such as `80/tcp` |
+| `canChange`, `canRemove`, `canOpen`, `canClose` | what may be done with the port now: nothing while an operation on the container is under way |
+
+For a container Keel did not make the list shows the ports of the last reading and allows nothing. For
+one of its own it asks the agent, and answers the refusal of the agent when it is silent. A change is
+refused with `containers.container.port.error.in_stack` for a service of a stack, `.address` on
+`address`, `.repeated` when the container already has that port at that address, `.same` when an edit
+changes nothing, and
+`containers.failed.in_progress` while another operation on the container is under way.
+`containers.container.get` answers `canChangePorts`: whether the container has these functions at all.
 
 The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
 `.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart`,

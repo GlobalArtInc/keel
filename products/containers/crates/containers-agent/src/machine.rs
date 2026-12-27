@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use keel_containers_engine::Kind;
 use keel_containers_rules::policy::Policy;
 use keel_containers_rules::ports::{Protocol, Published, TABLE, Taken, closing, table};
+use nix::ifaddrs::getifaddrs;
 
 use crate::programs::{Program, Programs};
-use crate::system::{BusyPorts, System};
+use crate::system::{BusyPorts, Interface, System};
 
 const LISTENERS: [(&str, Protocol, &str, bool); 4] = [
     ("tcp", Protocol::Tcp, "0A", true),
@@ -79,6 +80,21 @@ impl System for Machine {
         let found = (host, 0).to_socket_addrs();
         let found = found.map_err(|error| error.to_string())?;
         Ok(found.map(|address| address.ip()).collect())
+    }
+
+    fn interfaces(&self) -> Result<Vec<Interface>, String> {
+        let found = getifaddrs().map_err(|error| format!("getifaddrs: {error}"))?;
+        Ok(found
+            .filter_map(|one| {
+                let address = one.address?;
+                let four = address.as_sockaddr_in().map(|four| IpAddr::V4(four.ip()));
+                let six = address.as_sockaddr_in6().map(|six| IpAddr::V6(six.ip()));
+                Some(Interface {
+                    name: one.interface_name,
+                    address: four.or(six)?,
+                })
+            })
+            .collect())
     }
 
     fn busy_ports(&self) -> Result<BusyPorts, String> {

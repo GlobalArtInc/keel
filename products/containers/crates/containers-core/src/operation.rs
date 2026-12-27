@@ -572,7 +572,8 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             ]),
         }
     });
-    if trail.is_some() || row.op == ops::UPDATE_REVERT {
+    let has_other_ports = [ops::CHANGE, ops::UPDATE_REVERT].contains(&row.op.as_str());
+    if trail.is_some() || has_other_ports {
         read_again(poller, db, &server, &voice).await;
     }
     let closing = Closing {
@@ -810,6 +811,15 @@ impl Courier<'_> {
             ops::CREATE => self.create(row, left).await,
             ops::UPDATE_REVERT => {
                 let args = json!({ "op": row.id, "id": row.args["id"] });
+                Ok(self.change(&errand_of(row, args)).await)
+            }
+            ops::CHANGE => {
+                let args = json!({
+                    "op": row.id,
+                    "id": row.args["id"],
+                    "ports": row.args["ports"],
+                    "files": row.args["files"],
+                });
                 Ok(self.change(&errand_of(row, args)).await)
             }
             _ => {

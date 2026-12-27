@@ -17,6 +17,7 @@ use crate::entity::{container, volume};
 use crate::offers::{self, Offers};
 use crate::ops;
 use crate::poll::PRODUCT;
+use crate::ports::is_changeable;
 use crate::read;
 use crate::text::say;
 use crate::wire::{ContainerDetail, Mount, Port};
@@ -68,6 +69,7 @@ struct Shown {
     can_remove: bool,
     can_update: bool,
     can_revert: bool,
+    can_change_ports: bool,
     image: ImageView,
     cpu: Option<f64>,
     cpu_limit: Option<f64>,
@@ -251,6 +253,7 @@ impl Shown {
             can_remove: may.remove,
             can_update: may.update,
             can_revert: may.revert,
+            can_change_ports: server.local && is_changeable(row, &may),
             image: ImageView {
                 name,
                 tag,
@@ -409,7 +412,7 @@ fn before(previous: &RecordedSpec, present: &ImageView) -> Option<String> {
     }
 }
 
-fn address_of(address: &str) -> Option<IpAddr> {
+pub(crate) fn address_of(address: &str) -> Option<IpAddr> {
     if address.is_empty() {
         Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     } else {

@@ -18,16 +18,25 @@ import { ContainersAddressComponent } from './address.component';
 import {
   CONTAINER_GET,
   CONTAINER_LOGS,
+  PORT_LIST,
   PUBLICATION_LIST,
   type ContainerPage,
+  type PortRow,
   type PublicationRow,
 } from './container';
 import { ContainersContainerComponent } from './container.component';
 import {
+  EXPOSED,
+  EXPOSED_PORT_ROW,
+  EXPOSED_ROW,
   FOREIGN,
   HEALTHY,
   HOSTING_OFF_ROWS,
+  LOCAL_PORT_ROW,
+  NO_PORTS,
+  OWNED,
   PENDING_ROW,
+  PUBLISHED_PORT_ROW,
   PUBLISHED_ROW,
   REMOVE_PUBLISHED,
   REMOVE_UNPUBLISHED,
@@ -44,6 +53,9 @@ const STOP = 'containers.container.stop';
 const UNPUBLISH = 'containers.publication.delete';
 const REMOVE = 'containers.container.remove';
 const REMOVE_PREVIEW = 'containers.container.remove.preview';
+const PORT_ADD = 'containers.container.port.add';
+const PORT_CLOSE = 'containers.container.port.close';
+const PORT_REMOVE = 'containers.container.port.remove';
 const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop-api', server: 'app-1' };
 
 function ok(data: unknown): Envelope {
@@ -59,6 +71,7 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
 
 interface Published {
   list: CannedAnswer;
+  ports?: CannedAnswer;
 }
 
 interface CertificateCase {
@@ -86,6 +99,9 @@ async function render(
       [REMOVE]: ok(TASK),
       [REMOVE_PREVIEW]: ok(removal),
       ...(publications && { [PUBLICATION_LIST]: publications.list }),
+      ...(publications?.ports && { [PORT_LIST]: publications.ports }),
+      [PORT_CLOSE]: ok(TASK),
+      [PORT_REMOVE]: ok(TASK),
     },
     descriptors: [...described, logs, ...(publications ? listed : [])],
   });
@@ -122,6 +138,25 @@ async function render(
 
 function renderShop(list: CannedAnswer, later: ContainerPage[] = []) {
   return render(SHOP, true, later, { list });
+}
+
+function renderPorts(page: ContainerPage, ports: PortRow[], publications: PublicationRow[] = []) {
+  return render(page, true, [], {
+    list: pageEnvelope(publications),
+    ports: pageEnvelope(ports),
+  });
+}
+
+async function menuOf(
+  fixture: ComponentFixture<unknown>,
+  element: HTMLElement,
+  port: string,
+): Promise<string[]> {
+  portRow(element, port).querySelector<HTMLElement>('button.more')?.click();
+  await settle(fixture);
+  return [...document.querySelectorAll('.cdk-overlay-container phx-dropdown-item')].map(
+    (item) => `${item.getAttribute('data-of')}.${item.getAttribute('data-action')}`,
+  );
 }
 
 function portRow(element: HTMLElement, port: string): HTMLElement {
@@ -588,5 +623,110 @@ describe('the page of a container', () => {
     const buttons = [...element.querySelectorAll('.address .tools button')];
     expect(buttons).toHaveLength(2);
     expect(buttons.every((button) => button.hasAttribute('disabled'))).toBe(true);
+  });
+
+  it('offers to change, open and remove an ordinary port and keeps Publish a button', async () => {
+    const { client, element, fixture } = await renderPorts(
+      OWNED,
+      [LOCAL_PORT_ROW],
+      [UNPUBLISHED_ROW],
+    );
+    expect(client.callsOf(PORT_LIST).map((call) => call.params)).toEqual([
+      { page: 1, pageSize: 200, scope: { container: OWNED.id } },
+    ]);
+    expect(portRow(element, '9090/tcp').querySelector('[data-action="publish"]')).not.toBeNull();
+    expect(await menuOf(fixture, element, '9090/tcp')).toEqual([
+      'port.edit',
+      'port.open',
+      'port.remove',
+    ]);
+  });
+
+  it('puts the actions of the publication between those of a published port', async () => {
+    const { element, fixture } = await renderPorts(OWNED, [PUBLISHED_PORT_ROW], [PUBLISHED_ROW]);
+    expect(await menuOf(fixture, element, '8080/tcp')).toEqual([
+      'port.edit',
+      'publication.edit',
+      'publication.unpublish',
+    ]);
+  });
+
+  it('warns about a port open to the world and offers to close it', async () => {
+    const { element, fixture } = await renderPorts(EXPOSED, [EXPOSED_PORT_ROW], [EXPOSED_ROW]);
+    const row = portRow(element, '9090/tcp');
+    expect(row.querySelector('.exposed')?.textContent).toContain(
+      'containers.container.view.address.internet',
+    );
+    expect(row.querySelector('[data-action="publish"]')).toBeNull();
+    expect(portRow(element, '8080/tcp').querySelector('.exposed')).toBeNull();
+    expect(await menuOf(fixture, element, '9090/tcp')).toEqual([
+      'port.edit',
+      'port.close',
+      'port.remove',
+    ]);
+  });
+
+  it('closes and removes a port after a confirmation and reads the card again', async () => {
+    const { client, confirm, element, fixture } = await renderPorts(EXPOSED, [EXPOSED_PORT_ROW]);
+    await menuOf(fixture, element, '9090/tcp');
+    menuItem('close')?.click();
+    await settle(fixture);
+    await menuOf(fixture, element, '9090/tcp');
+    menuItem('remove')?.click();
+    await settle(fixture);
+
+    const params = [{ id: EXPOSED_PORT_ROW.id }];
+    expect(client.callsOf(PORT_CLOSE).map((call) => call.params)).toEqual(params);
+    expect(client.callsOf(PORT_REMOVE).map((call) => call.params)).toEqual(params);
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ destructive: true }));
+    expect(client.callsOf(PORT_LIST)).toHaveLength(3);
+    expect(client.callsOf(PUBLICATION_LIST)).toHaveLength(3);
+  });
+
+  it('opens the forms of a port from its menu', async () => {
+    const { element, fixture, screen } = await renderPorts(OWNED, [LOCAL_PORT_ROW]);
+    await menuOf(fixture, element, '9090/tcp');
+    menuItem('open')?.click();
+    expect(screen).toHaveBeenCalledWith({
+      screen: 'containers.container.port.open',
+      params: { id: LOCAL_PORT_ROW.id },
+    });
+  });
+
+  it('keeps the card of a container without ports to add one', async () => {
+    const { element, find, screen } = await renderPorts(NO_PORTS, []);
+    expect(find('.address .none')?.textContent).toContain('containers.container.view.address.none');
+    expect(element.querySelector('.address table')).toBeNull();
+
+    find('.address [data-action="add"]')?.click();
+    expect(screen).toHaveBeenCalledWith({
+      screen: PORT_ADD,
+      params: { id: NO_PORTS.id },
+    });
+  });
+
+  it('leaves the ports of a container of a stack alone', async () => {
+    const { client, find } = await renderPorts(SHOP, [LOCAL_PORT_ROW], [UNPUBLISHED_ROW]);
+    expect(client.callsOf(PORT_LIST)).toEqual([]);
+    expect(find('.address [data-action="add"]')).toBeNull();
+    expect(find('.address button.more')).toBeNull();
+  });
+
+  it('publishes while the ports cannot be read and reads them again on demand', async () => {
+    const failed = errorEnvelope({ code: 'unavailable', key: 'keel.error.unavailable' });
+    const { element, find, fixture, screen } = await render(OWNED, true, [], {
+      list: pageEnvelope([UNPUBLISHED_ROW]),
+      ports: [failed, pageEnvelope([LOCAL_PORT_ROW])],
+    });
+    expect(element.querySelectorAll('.address .unread')).toHaveLength(1);
+    expect(find('.address .ports-unread')).not.toBeNull();
+    expect(find('.address button.more')).toBeNull();
+    portRow(element, '9090/tcp').querySelector<HTMLElement>('[data-action="publish"]')?.click();
+    expect(screen).toHaveBeenCalledTimes(1);
+
+    find('.address .ports-unread button')?.click();
+    await settle(fixture);
+    expect(find('.address .ports-unread')).toBeNull();
+    expect(portRow(element, '9090/tcp').querySelector('button.more')).not.toBeNull();
   });
 });

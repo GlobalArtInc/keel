@@ -16,7 +16,7 @@ use crate::look::{Look, Watched, ids_of, record_of};
 use crate::ranges::Ranges;
 use crate::refused::Refused;
 use crate::server::{Held, Server};
-use crate::system::BusyPorts;
+use crate::system::{BusyPorts, Interface};
 
 const PREPARED: &str = "initialized";
 const IN_USE: &str = "address already in use";
@@ -102,6 +102,35 @@ impl Server {
         }
     }
 
+    pub(crate) fn interfaces(&self) -> Result<Vec<Interface>, Refused> {
+        self.system
+            .interfaces()
+            .map_err(|message| Refused::new("containers.failed.addresses").with("message", message))
+    }
+
+    fn addresses_are_here(&self, published: &[Published]) -> Result<(), Refused> {
+        let open = published.iter().filter(|port| port.open);
+        let open: Vec<IpAddr> = open
+            .map(|port| port.address.to_canonical())
+            .filter(|address| !address.is_unspecified())
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let interfaces = self.interfaces()?;
+        let is_gone = |address: &&IpAddr| {
+            interfaces
+                .iter()
+                .all(|one| one.address.to_canonical() != **address)
+        };
+        match open.iter().find(is_gone) {
+            Some(address) => {
+                Err(Refused::new("containers.failed.address_gone").with("address", address))
+            }
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn ports_are_free(
         &self,
         published: &[Published],
@@ -134,6 +163,7 @@ impl Server {
         former: &[Published],
         new: &[Published],
     ) -> Result<(), Refused> {
+        self.addresses_are_here(new)?;
         let held = held_ports(look, old);
         let mut own = held.clone();
         own.extend(next.into_iter().flat_map(|next| held_ports(look, next)));

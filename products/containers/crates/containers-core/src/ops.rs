@@ -34,6 +34,7 @@ pub(crate) const VOLUME_LIST: &str = "containers.volume.list";
 pub(crate) const VOLUME_CREATE: &str = "containers.volume.create";
 pub(crate) const VOLUME_REMOVE: &str = "containers.volume.remove";
 pub(crate) const NETWORK_LIST: &str = "containers.network.list";
+pub(crate) const ADDRESSES: &str = "containers.addresses";
 pub(crate) const NETWORK_CREATE: &str = "containers.network.create";
 pub(crate) const NETWORK_REMOVE: &str = "containers.network.remove";
 pub(crate) const FOLDER_CREATE: &str = "containers.folder.create";
@@ -190,6 +191,7 @@ pub(crate) fn all() -> Vec<AgentOp> {
             server.volume_remove(asked)
         }),
         op(NETWORK_LIST, |server, _: &Nothing| server.network_list()),
+        op(ADDRESSES, |server, _: &Nothing| server.addresses()),
         op(NETWORK_CREATE, |server, asked: &NetworkCreate| {
             server.network_create(asked)
         }),

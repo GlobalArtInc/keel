@@ -37,10 +37,12 @@ const ERROR_NETWORK_FOREIGN: &str = "containers.container.error.network_foreign"
 const ERROR_NAME_RESERVED: &str = "containers.container.error.name_reserved";
 const ERROR_TOO_MANY: &str = "containers.container.error.too_many";
 const NAME_TAKEN: &str = "containers.refusal.name_taken";
-const PORT_CLOSED: &str = "containers.refusal.port_closed";
+pub(crate) const PORT_CLOSED: &str = "containers.refusal.port_closed";
 const TARGET_TWICE: &str = "containers.refusal.target_twice";
 const SECRETS: &str = "secrets";
-const SERVER_PORT: &str = "serverPort";
+pub(crate) const SERVER_PORT: &str = "serverPort";
+pub(crate) const SERVER_PORT_MIN: u16 = 1024;
+pub(crate) const PORT_MAX: u16 = 65_535;
 const NUMBER_MAX: usize = 256;
 const PATH_MAX: usize = 1024;
 const VARIABLE_MAX: usize = 128;
@@ -127,10 +129,10 @@ struct NewContainer {
     #[schemars(length(min = 1, max = NAME_MAX), extend("x-keel" = json!({ "options": NETWORKS }), "x-ui" = json!({ "help": "containers.container.hint.network" })))]
     network: Option<String>,
     #[serde(default)]
-    #[schemars(range(min = 1, max = 65_535), extend("x-ui" = json!({ "unlimited": false, "help": "containers.container.hint.port" })))]
+    #[schemars(range(min = 1, max = PORT_MAX), extend("x-ui" = drawn_inside()))]
     port: Option<u16>,
     #[serde(default)]
-    #[schemars(range(min = 1024, max = 65_535), extend("x-ui" = json!({ "unlimited": false, "help": "containers.container.hint.server_port" })))]
+    #[schemars(range(min = SERVER_PORT_MIN, max = PORT_MAX), extend("x-ui" = drawn_on_server()))]
     server_port: Option<u16>,
     #[serde(default)]
     #[schemars(length(max = NUMBER_MAX), extend("x-ui" = json!({ "control": "list", "help": "containers.container.hint.variables" })))]
@@ -402,23 +404,32 @@ fn described(asked: &NewContainer) -> Result<Spec> {
 }
 
 fn ports(asked: &NewContainer) -> Result<Vec<Port>> {
-    let Some(inside) = asked.port else {
-        return if asked.server_port.is_some() {
-            Err(no_port())
-        } else {
-            Ok(Vec::new())
-        };
-    };
-    let server = asked.server_port.unwrap_or_else(|| usual_port(inside));
+    match (asked.port, asked.server_port) {
+        (Some(inside), server) => Ok(vec![port_of_this_server(inside, server)?]),
+        (None, Some(_)) => Err(no_port()),
+        (None, None) => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn port_of_this_server(inside: u16, server: Option<u16>) -> Result<Port> {
+    let server = server.unwrap_or_else(|| usual_port(inside));
     if is_closed(server) {
         return Err(KeelError::validation(PORT_CLOSED).field(SERVER_PORT));
     }
-    Ok(vec![Port {
+    Ok(Port {
         address: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         server_port: NonZeroU16::new(server).ok_or_else(no_port)?,
         container_port: NonZeroU16::new(inside).ok_or_else(no_port)?,
         protocol: Protocol::Tcp,
-    }])
+    })
+}
+
+pub(crate) fn drawn_inside() -> Value {
+    json!({ "unlimited": false, "help": "containers.container.hint.port" })
+}
+
+pub(crate) fn drawn_on_server() -> Value {
+    json!({ "unlimited": false, "help": "containers.container.hint.server_port" })
 }
 
 fn no_port() -> KeelError {

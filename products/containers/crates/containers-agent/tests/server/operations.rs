@@ -5,7 +5,7 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use keel_containers_agent::{Error, ImagePull, Outcome, Progress, Server, Store};
+use keel_containers_agent::{Error, ImagePull, Interface, Outcome, Progress, Server, Store};
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, Name};
 use keel_containers_rules::taint::{HostPath, Uses};
@@ -210,6 +210,89 @@ fn a_container_is_not_made_in_the_network_of_a_violator_unless_root_trusts_it() 
     assert_eq!(room.fake.world().containers.len(), 2);
     let policy = json!({ "engine": "docker", "trusted_networks": ["shop"] });
     assert_eq!(key(room.server_with(policy).create(&create(4))), "yes");
+}
+
+#[test]
+fn the_addresses_of_the_server_are_told_without_those_no_port_is_opened_on() {
+    let told = |room: &Room, engine: &str, found: &[(&str, &str)]| {
+        let found = found.iter().map(|(name, address)| Interface {
+            name: (*name).to_owned(),
+            address: address.parse().unwrap(),
+        });
+        *room.ports.interfaces.lock().unwrap() = Some(found.collect());
+        let policy = json!({
+            "engine": engine, "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"],
+        });
+        let told = room.server_with(policy).addresses().unwrap().addresses;
+        Vec::from_iter(told.iter().map(ToString::to_string))
+    };
+    let docker = shop();
+    assert_eq!(key(docker.server().addresses()), "failed.addresses");
+    let ours = format!("br-{}", "a".repeat(12));
+    let found = [
+        ("lo", "127.0.0.1"),
+        ("lo", "::1"),
+        ("eth1", "fd00::7"),
+        ("eth1", "192.168.0.7"),
+        ("eth1", "10.20.0.5"),
+        ("eth0", "2001:db8::7"),
+        ("eth0", "fe80::7"),
+        ("eth0", "169.254.0.7"),
+        ("vmbr0", "203.0.113.7"),
+        ("vmbr0:1", "203.0.113.7"),
+        ("br-lan", "192.168.1.7"),
+        ("docker0", "172.17.0.1"),
+        (ours.as_str(), "172.18.0.1"),
+    ];
+    let expected = [
+        "203.0.113.7",
+        "2001:db8::7",
+        "192.168.0.7",
+        "192.168.1.7",
+        "fd00::7",
+    ];
+    assert_eq!(told(&docker, "docker", &found), expected);
+    let behind_nat = [("lo", "127.0.0.1"), ("eth0", "192.168.0.7")];
+    assert_eq!(told(&docker, "docker", &behind_nat), ["192.168.0.7"]);
+    let named = json!({ "Options": { "com.docker.network.bridge.name": "shop0" } });
+    let named = named.as_object().unwrap().clone();
+    let mut world = docker.fake.world();
+    world.network_details.insert("shop".to_owned(), named);
+    drop(world);
+    let found = [
+        ("shop0", "172.18.0.1"),
+        ("docker_gwbridge", "172.19.0.1"),
+        ("eth0", "192.168.0.7"),
+    ];
+    assert_eq!(told(&docker, "docker", &found), ["192.168.0.7"]);
+
+    let podman = shop_on_podman();
+    let mut world = podman.fake.world();
+    for (name, digit, details) in [
+        ("shop", "a", json!({ "network_interface": "podman1" })),
+        (
+            "outside",
+            "c",
+            json!({ "driver": "macvlan", "network_interface": "eth0" }),
+        ),
+        (
+            "machines",
+            "d",
+            json!({ "network_interface": "vmbr0", "options": { "mode": "unmanaged" } }),
+        ),
+    ] {
+        world.networks.insert(name.to_owned(), digit.repeat(64));
+        let details = details.as_object().unwrap().clone();
+        world.network_details.insert(name.to_owned(), details);
+    }
+    drop(world);
+    let found = [
+        ("podman1", "10.89.0.1"),
+        ("eth0", "203.0.113.7"),
+        ("vmbr0", "203.0.113.8"),
+    ];
+    let expected = ["203.0.113.7", "203.0.113.8"];
+    assert_eq!(told(&podman, "podman", &found), expected);
 }
 
 fn framed(stream: u8, record: &str) -> String {
