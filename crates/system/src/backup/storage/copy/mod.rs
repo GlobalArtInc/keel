@@ -2,9 +2,12 @@ mod archive;
 mod clean;
 mod describe;
 mod entity;
+mod fetch;
+mod open;
 mod pass;
 mod place;
 mod problems;
+mod read;
 mod room;
 mod send;
 mod service;
@@ -20,6 +23,8 @@ use tokio::time::timeout;
 
 use crate::cron::api::CronJob;
 
+pub use fetch::Fetched;
+pub use open::Opened;
 pub(super) use pass::awake;
 pub(super) use place::{followed, movable};
 use service::Ledger;
