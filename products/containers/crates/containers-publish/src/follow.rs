@@ -8,11 +8,11 @@ use keel_containers_core::api::{Subject, subject_named, subjects_named};
 use keel_containers_servers::api::Servers;
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
 
-use crate::api::{Asking, Deed, Websites};
+use crate::api::{Asking, DELETED, Deed, Forgetting, Websites};
 use crate::asker::Asker;
 use crate::change::{NOT_FOUND, Nothing, Opening, Pick, held, is_local, lead};
 use crate::entity::{LEAVING, publication};
-use crate::keeper::Keeper;
+use crate::keeper::{Keeper, Rows};
 use crate::{MANAGE, READ, port};
 
 const FOLLOW: &str = "containers.publication.follow";
@@ -38,7 +38,7 @@ struct Behind {
     ids: Vec<String>,
 }
 
-pub(crate) fn follow() -> FunctionDef {
+pub(crate) fn follow(keeper: Arc<Keeper>) -> FunctionDef {
     function::<Pick, Followed>(FOLLOW)
         .kind(Kind::Action)
         .access(Level::Admin, MANAGE)
@@ -46,13 +46,16 @@ pub(crate) fn follow() -> FunctionDef {
         .unowned()
         .internal()
         .audit_result()
-        .handler(|call: Call<Pick>| async move {
-            let target = followed(&call).await?;
-            Ok(Followed { target })
+        .handler(move |call: Call<Pick>| {
+            let keeper = Arc::clone(&keeper);
+            async move {
+                let target = followed(&call, &keeper).await?;
+                Ok(Followed { target })
+            }
         })
 }
 
-async fn followed(call: &Call<Pick>) -> Result<Option<String>> {
+async fn followed(call: &Call<Pick>, keeper: &Keeper) -> Result<Option<String>> {
     let row = match held(call, &call.params().id).await {
         Ok(row) => row,
         Err(error) if error.key() == NOT_FOUND => return Ok(None),
@@ -64,29 +67,57 @@ async fn followed(call: &Call<Pick>) -> Result<Option<String>> {
     };
     let websites = call.require::<dyn Websites>()?;
     let asker = Asker::of(call)?;
+    let caller = call.require::<dyn Caller>()?;
     let is_local = is_local(call, &found).await?;
-    match moved(websites.as_ref(), &asker, is_local, &row, &found).await? {
-        Some(to) => {
-            let row = lead(call, websites.as_ref(), &asker, row, found, to).await?;
-            Ok(Some(row.target))
+    let to = moved(
+        websites.as_ref(),
+        &asker,
+        caller.as_ref(),
+        is_local,
+        &row,
+        &found,
+    );
+    let Some(to) = to.await? else {
+        return Ok(None);
+    };
+    let tx = call.tx()?;
+    let port = port::on_server(&to.target)?;
+    if keeper
+        .occupied(tx, &row.server_id, name, port)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let site = row.site_id.clone();
+    match lead(call, websites.as_ref(), &asker, row, found, to).await {
+        Ok(row) => Ok(Some(row.target)),
+        Err(error) if error.key() == NOT_FOUND => {
+            let now = call.require::<dyn Clock>()?.now();
+            Rows.gone(tx, &[site], now).await?;
+            call.emit(DELETED, &json!({}))?;
+            Ok(None)
         }
-        None => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
-pub(crate) fn behind() -> FunctionDef {
+pub(crate) fn behind(keeper: Arc<Keeper>) -> FunctionDef {
     function::<Nothing, Behind>(BEHIND)
         .kind(Kind::Get)
         .access(Level::Admin, READ)
         .unowned()
         .internal()
-        .handler(|call: Call<Nothing>| async move {
-            let ids = left_behind(&call).await?;
-            Ok(Behind { ids })
+        .handler(move |call: Call<Nothing>| {
+            let keeper = Arc::clone(&keeper);
+            async move {
+                let ids = left_behind(&call, &keeper).await?;
+                Ok(Behind { ids })
+            }
         })
 }
 
-async fn left_behind(call: &Call<Nothing>) -> Result<Vec<String>> {
+async fn left_behind(call: &Call<Nothing>, keeper: &Keeper) -> Result<Vec<String>> {
     let websites = call.require::<dyn Websites>()?;
     let asker = Asker::of(call)?;
     if !websites.may(&asker, Deed::Retarget) {
@@ -112,17 +143,38 @@ async fn left_behind(call: &Call<Nothing>) -> Result<Vec<String>> {
         .into_iter()
         .map(|found| (found.name.clone(), found))
         .collect();
+    let caller = call.require::<dyn Caller>()?;
     let mut ids = Vec::new();
     for row in &rows {
         let Some(found) = row.container.as_ref().and_then(|name| found.get(name)) else {
             continue;
         };
-        let to = moved(websites.as_ref(), &asker, server.local, row, found).await?;
-        if to.is_some() {
-            ids.push(row.id.clone());
+        let to = moved(
+            websites.as_ref(),
+            &asker,
+            caller.as_ref(),
+            server.local,
+            row,
+            found,
+        );
+        let Some(to) = to.await? else {
+            continue;
+        };
+        match is_open(call.db(), keeper, found, &to).await {
+            Ok(false) => {}
+            Ok(true) | Err(_) => ids.push(row.id.clone()),
         }
     }
     Ok(ids)
+}
+
+async fn is_open(db: &Db, keeper: &Keeper, found: &Subject, to: &Opening) -> Result<bool> {
+    let port = port::on_server(&to.target)?;
+    keeper
+        .confirm_on(db, &found.server, &found.name, port)
+        .await?;
+    let occupied = keeper.occupied(db, &found.server, &found.name, port);
+    Ok(occupied.await?.is_none())
 }
 
 fn live() -> Select<publication::Entity> {
@@ -134,6 +186,7 @@ fn live() -> Select<publication::Entity> {
 async fn moved(
     websites: &dyn Websites,
     asking: &dyn Asking,
+    caller: &dyn Caller,
     is_local: bool,
     row: &publication::Model,
     found: &Subject,
@@ -141,19 +194,20 @@ async fn moved(
     if row.is_leaving()
         || found.is_leaving
         || found.is_busy
+        || !found.is_running
         || !websites.may(asking, Deed::Retarget)
     {
         return Ok(None);
     }
     let port = port::number(row.port);
+    if port::leads(found, port, &row.target) {
+        return Ok(None);
+    }
     let Some(target) = port::tcp(found).remove(&port).flatten() else {
         return Ok(None);
     };
-    if target == row.target {
-        return Ok(None);
-    }
-    let open = port::open(websites, asking, is_local, found).await?;
-    Ok(open.contains(&port).then_some(Opening { port, target }))
+    let fit = port::fit(websites, caller, is_local, found).await?;
+    Ok(fit.contains(&port).then_some(Opening { port, target }))
 }
 
 pub(crate) async fn after_poll(call: Call<Value>) -> Result<()> {
@@ -180,9 +234,13 @@ pub(crate) fn job(keeper: Arc<Keeper>) -> CronJob {
     CronJob::new(JOB, EVERY_FIVE_MINUTES, move |run: JobRun| {
         let keeper = Arc::clone(&keeper);
         async move {
-            keeper.forget_ports().await?;
+            let swept = keeper.sweep_ports().await;
             let caller = run.caller();
-            catch_up(caller.as_ref(), &run.request_id()).await
+            let caught = catch_up(caller.as_ref(), &run.request_id()).await;
+            match (swept, caught) {
+                (Err(error), Err(other)) => Err(error.param("other", other.to_string())),
+                (swept, caught) => swept.and(caught),
+            }
         }
     })
 }

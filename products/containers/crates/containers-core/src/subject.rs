@@ -83,6 +83,7 @@ impl Deeds {
             stands_alone: is_own && is_alone,
             is_leaving,
             is_busy,
+            is_running: row.running,
             ports: recorded_ports(&row)
                 .into_iter()
                 .map(|port| HostPort {

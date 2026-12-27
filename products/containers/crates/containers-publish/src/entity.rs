@@ -58,6 +58,7 @@ pub(crate) mod held_port {
         #[sea_orm(primary_key, auto_increment = false)]
         pub port: i32,
         #[sea_orm(primary_key, auto_increment = false)]
+        pub site_id: String,
         pub container: String,
         pub domain: String,
         pub until: DateTimeUtc,

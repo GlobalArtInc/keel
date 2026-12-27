@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 
 use keel::prelude::*;
+use keel::sdk::system::Caller;
 use keel::types::ErrorCode;
 use keel_containers_core::api::{HostPort, Subject};
 
@@ -37,6 +38,12 @@ pub(crate) fn tcp(subject: &Subject) -> BTreeMap<u16, Option<String>> {
     found
 }
 
+pub(crate) fn leads(subject: &Subject, port: u16, target: &str) -> bool {
+    subject.ports.iter().any(|one| {
+        inside(&one.container_port) == Some(port) && target_of(one).as_deref() == Some(target)
+    })
+}
+
 fn target_of(port: &HostPort) -> Option<String> {
     (port.address == Ipv4Addr::LOCALHOST.to_string()).then(|| target(port.server_port))
 }
@@ -54,27 +61,41 @@ pub(crate) fn on_server(target: &str) -> Result<u16> {
 pub(crate) async fn open(
     websites: &dyn Websites,
     asking: &dyn Asking,
+    caller: &dyn Caller,
     is_local: bool,
     subject: &Subject,
 ) -> Result<BTreeSet<u16>> {
-    if !is_local || !subject.stands_alone || !websites.may(asking, Deed::Publish) {
+    if websites.may(asking, Deed::Publish) {
+        fit(websites, caller, is_local, subject).await
+    } else {
+        Ok(BTreeSet::new())
+    }
+}
+
+pub(crate) async fn fit(
+    websites: &dyn Websites,
+    caller: &dyn Caller,
+    is_local: bool,
+    subject: &Subject,
+) -> Result<BTreeSet<u16>> {
+    if !is_local || !subject.stands_alone {
         return Ok(BTreeSet::new());
     }
     let targets: Vec<(u16, String)> = tcp(subject)
         .into_iter()
         .filter_map(|(port, target)| Some((port, target?)))
         .collect();
-    let mut open = BTreeSet::new();
+    let mut fit = BTreeSet::new();
     for some in targets.chunks(TARGETS_AT_ONCE) {
         let asked = some.iter().map(|(_, target)| target.clone()).collect();
-        let admitted = websites.admitted(asking, asked).await?;
-        open.extend(
+        let admitted = websites.admitted(caller, asked).await?;
+        fit.extend(
             some.iter()
                 .filter(|(_, target)| admitted.contains(target))
                 .map(|(port, _)| *port),
         );
     }
-    Ok(open)
+    Ok(fit)
 }
 
 #[cfg(test)]
@@ -100,6 +121,7 @@ mod tests {
             stands_alone: true,
             is_leaving: false,
             is_busy: false,
+            is_running: true,
             ports: vec![
                 at("", 8080, "80/tcp"),
                 at("127.0.0.1", 8081, "80/tcp"),

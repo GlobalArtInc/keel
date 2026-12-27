@@ -4,13 +4,13 @@ use std::sync::OnceLock;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, ContextExt};
 use keel_containers_core::api::Publications;
 
-use crate::api::{Asking, Forgetting, Websites};
-use crate::entity::{LEAVING, publication};
+use crate::api::{Asking, Forgetting, Standing, Websites};
+use crate::entity::{LEAVING, held_port, publication};
 use crate::{held, port};
 
 const NOT_STARTED: &str = "containers.publication.error.not_started";
@@ -20,7 +20,13 @@ const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
 const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
 const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken";
 const SERVER_PORT_RESTS: &str = "containers.publication.error.server_port_rests";
+const SERVER_PORT_RESTS_OFF: &str = "containers.publication.error.server_port_rests_off";
 const REST: TimeDelta = TimeDelta::seconds(60);
+
+pub(crate) struct Occupied {
+    key: &'static str,
+    domain: String,
+}
 
 struct Attached {
     websites: Arc<dyn Websites>,
@@ -50,9 +56,83 @@ impl Keeper {
             .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
     }
 
-    pub(crate) async fn forget_ports(&self) -> Result<()> {
+    pub(crate) async fn sweep_ports(&self) -> Result<()> {
         let attached = self.attached()?;
-        held::forget_ports(&attached.db, attached.clock.now()).await
+        let mut first = None;
+        let mut unknown = Vec::new();
+        for row in held::all(&attached.db).await? {
+            let is_released = match attached.is_released(&row).await {
+                Ok(is_released) => is_released,
+                Err(error) => {
+                    first.get_or_insert(error);
+                    unknown.push(row.site_id.clone());
+                    false
+                }
+            };
+            if !is_released {
+                held::prolong(&attached.db, &row, attached.clock.now()).await?;
+            }
+        }
+        held::forget(&attached.db, attached.clock.now()).await?;
+        match first {
+            Some(error) => Err(error.param("websites", unknown)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) async fn confirm_on(
+        &self,
+        db: &Db,
+        server: &str,
+        container: &str,
+        port: u16,
+    ) -> Result<()> {
+        let rows = of_others(server, container, port)
+            .filter(publication::Column::State.eq(LEAVING))
+            .all(db)
+            .await?;
+        self.attached()?.confirm(&unconfirmed(&rows)).await
+    }
+
+    pub(crate) async fn occupied(
+        &self,
+        db: &Db,
+        server: &str,
+        container: &str,
+        port: u16,
+    ) -> Result<Option<Occupied>> {
+        let attached = self.attached()?;
+        let now = attached.clock.now();
+        let rows = of_others(server, container, port)
+            .order_by_asc(publication::Column::Domain)
+            .all(db)
+            .await?;
+        let by = |key: &'static str, domain: &str| {
+            Ok(Some(Occupied {
+                key,
+                domain: domain.to_owned(),
+            }))
+        };
+        if let Some(row) = rows.iter().find(|row| !row.is_leaving()) {
+            return by(SERVER_PORT_TAKEN, &row.domain);
+        }
+        let unknown = if attached.websites.is_here() {
+            SERVER_PORT_RESTS
+        } else {
+            SERVER_PORT_RESTS_OFF
+        };
+        if let Some(row) = rows.iter().find(|row| row.gone_at.is_none()) {
+            return by(unknown, &row.domain);
+        }
+        if let Some(row) = rows.iter().find(|row| is_resting(row, now)) {
+            return by(SERVER_PORT_RESTS, &row.domain);
+        }
+        for row in held::of_others(db, server, container, port).await? {
+            if row.until > now || !attached.is_released(&row).await? {
+                return by(unknown, &row.domain);
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -71,6 +151,29 @@ impl Attached {
             .add(publication::Column::State.eq(LEAVING));
         gone(&self.db, of_missing, self.clock.now()).await
     }
+
+    async fn is_released(&self, row: &held_port::Model) -> Result<bool> {
+        let standing = self
+            .websites
+            .standing(self.caller.as_ref(), &row.site_id)
+            .await?;
+        let held = port::target(port::number(row.port));
+        Ok(match standing {
+            Standing::Serving(target) => target.as_ref() != Some(&held),
+            Standing::Unsettled => false,
+            Standing::Gone => true,
+        })
+    }
+}
+
+fn of_others(server: &str, container: &str, port: u16) -> Select<publication::Entity> {
+    let of_another = Condition::any()
+        .add(publication::Column::Container.is_null())
+        .add(publication::Column::Container.ne(container));
+    publication::Entity::find()
+        .filter(publication::Column::ServerId.eq(server))
+        .filter(publication::Column::Target.eq(port::target(port)))
+        .filter(of_another)
 }
 
 fn unconfirmed(rows: &[publication::Model]) -> Vec<&publication::Model> {
@@ -132,33 +235,12 @@ impl Publications for Keeper {
         port: u16,
         field: &str,
     ) -> Result<()> {
-        let refused = |key: &str, domain: &str| {
-            Err(KeelError::conflict(key)
+        self.confirm_on(tx, server, container, port).await?;
+        match self.occupied(tx, server, container, port).await? {
+            Some(by) => Err(KeelError::conflict(by.key)
                 .field(field)
                 .param("port", port.to_string())
-                .param("domain", domain))
-        };
-        let of_another = Condition::any()
-            .add(publication::Column::Container.is_null())
-            .add(publication::Column::Container.ne(container));
-        let rows = publication::Entity::find()
-            .filter(publication::Column::ServerId.eq(server))
-            .filter(publication::Column::Target.eq(port::target(port)))
-            .filter(of_another)
-            .order_by_asc(publication::Column::Domain)
-            .all(tx)
-            .await?;
-        if let Some(row) = rows.iter().find(|row| !row.is_leaving()) {
-            return refused(SERVER_PORT_TAKEN, &row.domain);
-        }
-        let attached = self.attached()?;
-        attached.confirm(&unconfirmed(&rows)).await?;
-        let now = attached.clock.now();
-        if let Some(row) = rows.iter().find(|row| is_resting(row, now)) {
-            return refused(SERVER_PORT_RESTS, &row.domain);
-        }
-        match held::domain_on(tx, server, container, port, now).await? {
-            Some(domain) => refused(SERVER_PORT_RESTS, &domain),
+                .param("domain", by.domain)),
             None => Ok(()),
         }
     }

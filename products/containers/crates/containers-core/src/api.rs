@@ -65,6 +65,7 @@ pub struct Subject {
     pub stands_alone: bool,
     pub is_leaving: bool,
     pub is_busy: bool,
+    pub is_running: bool,
     pub ports: Vec<HostPort>,
 }
 
