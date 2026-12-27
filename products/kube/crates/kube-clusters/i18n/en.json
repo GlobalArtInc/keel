@@ -99,7 +99,7 @@
       }
     },
     "cluster": {
-      "access": "Rights",
+      "access": "Access",
       "access.full": "Everything",
       "access.submit": "Save",
       "access.title": "Change the access",
@@ -136,7 +136,7 @@
         "disconnect": "The cluster, its workloads and its releases leave the panel, and the stored key is erased. Nothing changes in the cluster itself: if it holds an account made for Keel, the command that removes it is shown next."
       },
       "connect": {
-        "address": "Address",
+        "address": "API address",
         "addressFromFile": "Taken from the file",
         "addressHint": "The panel must be able to reach it",
         "answer": "Paste the answer",
@@ -157,7 +157,7 @@
         "copyFailed": "The text could not be copied",
         "download": "Download",
         "file": "File",
-        "fileHint": "Made from the rights above. Read it, then apply it yourself: Keel has no access yet",
+        "fileHint": "Made from what you chose above. Read it, then apply it yourself: Keel has no access yet",
         "found": "Found in the cluster",
         "foundNamespaces": "Namespaces",
         "foundSystem": "{total}, with {system} system ones",
@@ -181,7 +181,7 @@
         "result.unknownBecause": "Unknown: {reason}",
         "result.yes": "Yes",
         "result.yesVersion": "Yes, Kubernetes {version}",
-        "rights": "Rights",
+        "rights": "Access",
         "rightsFull": "Everything",
         "rightsView": "Only look",
         "rightsWork": "Change workloads and their settings",
@@ -442,7 +442,7 @@
       "scope.all": "In the whole cluster",
       "scope.named": "Only in some namespaces",
       "secrets": "Let Keel show values of Secrets",
-      "server": "Address",
+      "server": "API address",
       "state": {
         "connected": "Connected",
         "error": "Error",
