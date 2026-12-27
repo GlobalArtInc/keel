@@ -280,8 +280,8 @@ Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, Mari
 BIND, Postfix and Dovecot, each with its state and version. A program that is not installed reads
 `Not installed`; MariaDB and PostgreSQL then offer `Install`. Installed PHP leads to the page of its modules.
 When the host agent does not answer, or is of a version before the software catalogue, the programs
-are listed without a state. A part is turned off and on as a whole; of the programs only MariaDB has
-`Turn off` and `Turn on` of its own, described below. With one program selected, `Install`
+are listed without a state. A part is turned off and on as a whole; of the programs MariaDB and
+PostgreSQL have `Turn off` and `Turn on` of their own, described below. With one program selected, `Install`
 opens the installation of a program that is not there and `Remove` removes one that is, after a question; both are
 also in the menu of the row.
 A program the panel cannot install or remove has neither. `Modules` in the menu of the row of PHP opens
@@ -381,6 +381,21 @@ knows, the row of MariaDB says "Off, mariadb is still running": the panel does n
 itself. Press Turn off once more to stop it, or Turn on to keep it; when databases were made on it
 meanwhile, Turn off is refused until they are deleted.
 
+PostgreSQL for clients is turned off alone the same way, in its own row or from the shell:
+
+```
+runuser -u keel -- keel ctl keel.component.off ids='["hosting.database:postgresql"]'
+```
+
+It stops `postgresql@17-clients` and takes it out of the start of the server; its data and settings are
+kept. The PostgreSQL that holds the data of the panel is another server and keeps running, and so do
+MariaDB, Databases and the database servers added by their address. The server "PostgreSQL on this
+server" leaves the list and the forms, and the panel neither checks it, sets a new password for it nor
+reports that it is down. As with MariaDB, Turn off is refused while the panel has a database or a
+database user there, turning Databases on does not start it, and while it is off PostgreSQL is neither
+installed nor removed. A version of the panel before this one does not know that it is off: Turn on of
+Databases there starts it.
+
 Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
 servers retry theirs for some days. Mail that sites send through `sendmail` waits in the queue; a site
 that connects to port 25 of this server gets an error. If the panel sends its own mail through this
@@ -414,7 +429,8 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 ```
 
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
-`hosting.mail` and `hosting.backup`, and `hosting.database:mariadb` for MariaDB alone;
+`hosting.mail` and `hosting.backup`, and `hosting.database:mariadb` and `hosting.database:postgresql`
+for one database server alone;
 `keel ctl keel.component.list` shows the state of each.
 
 ## PHP modules
@@ -503,7 +519,7 @@ address, login and password itself and sets a new password when the old one is r
 PostgreSQL" there, or `Remove` in the row of PostgreSQL in Components, takes the server away once no
 database and no database user of the panel is on it. While it is being removed it takes no new
 databases. When a removal breaks off, `Remove` finishes it and `Install` keeps the server. Turn
-Databases on before you remove PostgreSQL: while the part is off the removal is refused.
+Databases and PostgreSQL on before you remove PostgreSQL: while either is off the removal is refused.
 
 When somebody has changed the files of this server so that the panel no longer knows it as its own,
 the row in Components shows no state and says what is wrong, and the panel neither installs nor

@@ -25,7 +25,7 @@ use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 pub(crate) use agent::{LocalRow, mariadb_row};
 use cluster::free_name;
-pub(crate) use cluster::{Gate, Keeper, local};
+pub(crate) use cluster::{ERROR_ABSENT, Gate, Keeper, local};
 
 use crate::component::servers_off;
 use crate::databases::{Deleted, MANAGE, taken_or};
