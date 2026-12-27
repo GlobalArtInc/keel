@@ -1146,8 +1146,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   screen that was turned off is not returned to. The highlighted entry
   is that of the active function, else of the nearest earlier tab of the block. The sign, or the name
   in the header when there is no strip, is a link to `/`. On the home screen the sign has
-  `aria-current="page"`, and the area whose menu is shown is marked by its background alone, without
-  `aria-current`.
+  `aria-current="page"`. The menu shows the area opened last, while the strip marks an area, by its
+  background and `aria-current`, only when the open screen belongs to it, so on the home screen none
+  is marked.
 - A section without `own_menu` of which the caller sees two or more entries is a branch of the menu of
   its area, and so is a section of a section with `own_menu`; `/boot` serves a section without
   `own_menu` that has one visible entry as that entry. A branch header opens and closes the branch and
@@ -1263,7 +1264,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `phx-sidebar`: the name of the area, or the brand when there is no strip, then the search, then the
   pin of `phx-sidebar`, the last two as 32 px buttons; on a phone the name, the search and a button
   that closes the menu. The brand is the 19 px sign, painted through a CSS mask in the accent colour,
-  5 px from the name in semibold 14 px; without a sign it is the logo picture, and without either the
+  6 px from the name in semibold 14 px; without a sign it is the logo picture, and without either the
   name alone. A long name is cut with an ellipsis and its full text is its `title`, and the opened
   search field takes the row and hides the name while it is open. In the rail the header is a column,
   an accent square with the sign, or the initial of the name without one, above the pin and no search.
@@ -1332,7 +1333,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `/brand/mark.svg` is the icon of the browser tab. A sign has no colour of its own in the shell:
   the theme paints it, so it follows the dark theme and a white-label hue. A white-label logo
   takes the sign away, since a foreign logo does not stand beside it, and is served as the tab
-  icon too. Every product of the line and the platform brand carry the palette
+  icon too. The sign is one for the whole line, a slanted K of two shapes; a product differs by the
+  name beside it, not by a letter of its own, so that the tab and the strip say Keel whichever
+  product leads. The name beside a sign is set in Albert Sans 600, the face the logo files are drawn
+  in, and falls back to the interface face for a script it lacks. Every product of the line and the
+  platform brand carry the palette
   of the platform applications, hue 264 and OKLCH chroma 0.18 — the defaults of phoenix-ui — so an
   installation looks the same whichever products are enabled; the brand fields exist for
   white-label, not for a colour per product. `chroma` is the OKLCH chroma itself, 0 to 0.4, while

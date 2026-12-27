@@ -22,7 +22,7 @@ export function markImage(mark: string): string {
   styles: `
     :host {
       display: flex;
-      gap: 5px;
+      gap: 6px;
       align-items: center;
       min-width: 0;
       max-width: 100%;
@@ -30,6 +30,7 @@ export function markImage(mark: string): string {
     }
     :host([data-size='page']) {
       justify-content: center;
+      gap: 9px;
     }
     .sign {
       flex: none;
@@ -44,8 +45,10 @@ export function markImage(mark: string): string {
     .brand {
       min-width: 0;
       overflow: hidden;
-      font: 600 14px / 18px var(--phx-font-sans);
-      letter-spacing: -0.012em;
+      font:
+        600 14px / 18px 'Albert Sans',
+        var(--phx-font-sans);
+      letter-spacing: -0.02em;
       text-overflow: ellipsis;
       white-space: nowrap;
     }

@@ -41,6 +41,7 @@
               "node_modules/@fontsource/ibm-plex-sans/latin-600.css",
               "node_modules/@fontsource/ibm-plex-sans/cyrillic-600.css",
               "node_modules/@fontsource/ibm-plex-mono/400.css",
+              "node_modules/@fontsource/albert-sans/latin-600.css",
               "node_modules/@globalart/phoenix-ui/styles/phoenix-ui.css",
               ".storybook/preview.css"
             ]
@@ -59,6 +60,7 @@
               "node_modules/@fontsource/ibm-plex-sans/latin-600.css",
               "node_modules/@fontsource/ibm-plex-sans/cyrillic-600.css",
               "node_modules/@fontsource/ibm-plex-mono/400.css",
+              "node_modules/@fontsource/albert-sans/latin-600.css",
               "node_modules/@globalart/phoenix-ui/styles/phoenix-ui.css",
               ".storybook/preview.css"
             ]
@@ -204,6 +206,7 @@
               "node_modules/@fontsource/ibm-plex-sans/latin-600.css",
               "node_modules/@fontsource/ibm-plex-sans/cyrillic-600.css",
               "node_modules/@fontsource/ibm-plex-mono/400.css",
+              "node_modules/@fontsource/albert-sans/latin-600.css",
               "node_modules/@globalart/phoenix-ui/styles/phoenix-ui.css"
             ],
             "allowedCommonJsDependencies": ["qrcode"],

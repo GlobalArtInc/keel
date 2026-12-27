@@ -21,7 +21,6 @@ function area(id: string, over: Partial<AreaLink> = {}): AreaLink {
     icon: null,
     url: `/f/${id}`,
     badge: null,
-    shown: false,
     current: false,
     divided: false,
     ...over,
@@ -85,10 +84,7 @@ describe('the parts of the menu by areas', () => {
   beforeEach(words);
 
   it('says which area is open and that the home page is', async () => {
-    const fixture = await strip(
-      [area('dns', { shown: true, current: true }), area('monitor')],
-      false,
-    );
+    const fixture = await strip([area('dns', { current: true }), area('monitor')], false);
     expect(one(fixture, 'a[data-area="dns"]').getAttribute('aria-current')).toBe('true');
     expect(one(fixture, 'a[data-area="monitor"]').getAttribute('aria-current')).toBeNull();
     expect(one(fixture, 'a[data-home]').getAttribute('aria-current')).toBeNull();
