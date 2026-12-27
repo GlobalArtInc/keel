@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::sdk::serde_json;
 use keel_testkit::{Harness, tokio};
 
 use crate::composed;
@@ -14,6 +15,44 @@ const SERVER: &str = "SELECT concat_ws('|', state, engine, engine_version, cores
 const STATE: &str = "SELECT state FROM containers_server";
 const CLAIMS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(health, '-'), coalesce(want, '-'), coalesce(length(service)::text, '-'), coalesce(to_char(started_at, 'YYYY'), '-'), to_char(seen_at, 'YYYY')) FROM containers_container ORDER BY name";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'containers.%' ORDER BY type";
+const KERNEL: &str = include_str!("../../../../crates/kernel/i18n/en.json");
+const POLICY: &str = "containers.failed.policy";
+const TROUBLES: &str = "SELECT DISTINCT concat_ws('|', one->>'key', one->'params'->>'key') FROM containers_server, jsonb_array_elements(problems) AS one";
+
+fn unsaid(key: &str) -> String {
+    format!("The server refused for a reason without a description: {key}")
+}
+
+fn parametrized(place: &str, words: &Value, found: &mut Vec<String>) {
+    match words {
+        Value::Object(inner) => {
+            for (name, words) in inner {
+                parametrized(&format!("{place}.{name}"), words, found);
+            }
+        }
+        Value::String(text) if text.contains('{') => {
+            found.extend(place.strip_prefix(".keel.").map(str::to_owned));
+        }
+        _ => {}
+    }
+}
+
+async fn troubled(agent: &Agent, harness: &Harness, failures: &[(&str, Value)]) {
+    let problems = failures.iter().map(
+        |(key, params)| json!({ "container": null, "failure": { "key": key, "params": params } }),
+    );
+    agent.answers("containers.problems", Answer::Gives(problems.collect()));
+    polled(harness).await;
+}
+
+async fn assert_told(harness: &Harness, problem: &str) {
+    let servers = listed(harness, "containers.server.list").await;
+    assert_eq!(servers["data"][0]["problem"], json!(problem));
+    assert_eq!(
+        notes(harness, "containers.container.list").await,
+        [format!("This server: {problem}")]
+    );
+}
 
 async fn notes(harness: &Harness, function: &str) -> Vec<String> {
     listed(harness, function).await["notes"]
@@ -294,8 +333,6 @@ async fn an_answer_with_claims_nobody_can_believe_is_cleaned_and_its_honest_part
         ]
     );
     assert_eq!(rows(&harness, VOLUMES).await, ["data|2048|[\"web\"]"]);
-    let unsaid =
-        |key: &str| format!("The server refused for a reason without a description: {key}");
     let page = listed(&harness, "containers.container.list").await;
     let mut shown = page["data"].as_array().expect("the rows").iter();
     let odd = shown.find(|row| row["name"] == "odd").expect("the row");
@@ -309,6 +346,83 @@ async fn an_answer_with_claims_nobody_can_believe_is_cleaned_and_its_honest_part
             unsaid("containers.failed.policy")
         ))
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn no_reason_of_an_agent_is_told_with_a_sentence_of_the_kernel() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    for (borrowed, shown) in [
+        ("keel.component.error.carries_panel", "?"),
+        ("containers.component.error.carries_panel", "?"),
+        (".component.error.carries_panel", "?"),
+        ("x.component.error.carries_panel", "?"),
+        ("a b.component.error.carries_panel", "a"),
+    ] {
+        troubled(&agent, &harness, &[(borrowed, json!({ "id": "x" }))]).await;
+        assert_told(&harness, &unsaid(shown)).await;
+        for name in ["reason", "cause", "name"] {
+            let params = json!({ name: borrowed, "id": "x" });
+            troubled(&agent, &harness, &[(POLICY, params)]).await;
+            assert_told(&harness, &unsaid(POLICY)).await;
+        }
+    }
+
+    let kernel: Value = serde_json::from_str(KERNEL).expect("a dictionary");
+    let mut rests = Vec::new();
+    parametrized("", &kernel, &mut rests);
+    assert!(rests.len() > 100, "{rests:?}");
+    let borrowed: Vec<String> = rests
+        .iter()
+        .flat_map(|rest| [format!("x.{rest}"), format!("containers.{rest}")])
+        .collect();
+    let failures: Vec<(&str, Value)> = borrowed
+        .iter()
+        .flat_map(|text| {
+            [
+                (text.as_str(), json!({ "id": "x" })),
+                (POLICY, json!({ "reason": text, "id": "x" })),
+            ]
+        })
+        .collect();
+    troubled(&agent, &harness, &failures).await;
+    let mut stored = rows(&harness, TROUBLES).await;
+    stored.sort();
+    assert_eq!(
+        stored,
+        [
+            "containers.container.error.other|?",
+            "containers.container.error.other|containers.failed.policy",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_name_with_dots_in_an_honest_reason_is_told_as_it_was() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    for name in [
+        "docker.io/library/nginx:1",
+        "shop.example.com",
+        "10.0.0.5",
+        "nginx.service",
+        "secrets[0].name",
+    ] {
+        troubled(
+            &agent,
+            &harness,
+            &[(POLICY, json!({ "field": name, "reason": name }))],
+        )
+        .await;
+        let mut stored = rows(&harness, TROUBLES).await;
+        assert_eq!(stored.pop().as_deref(), Some(POLICY), "{name}");
+    }
+    let reason = "docker.io/library/nginx:1";
+    troubled(&agent, &harness, &[(POLICY, json!({ "reason": reason }))]).await;
+    let policy = "The containers section of the host agent policy is not valid";
+    assert_told(&harness, &format!("{policy}: {reason}")).await;
     harness.finish().await;
 }
 

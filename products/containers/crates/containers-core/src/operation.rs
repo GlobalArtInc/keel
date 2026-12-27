@@ -1056,7 +1056,7 @@ impl Courier<'_> {
                 Ok(Underway {
                     outcome: Some(outcome),
                     ..
-                }) => return Some(settled(outcome)),
+                }) => return Some(settled(outcome, self.texts)),
                 Ok(Underway { step, stuck, .. }) => {
                     unreached = 0;
                     if still.is_over(step.as_ref(), self.clock.now()) {
@@ -1348,7 +1348,7 @@ impl Still {
     }
 }
 
-fn settled(outcome: Outcome) -> Ending {
+fn settled(outcome: Outcome, texts: &dyn Texts) -> Ending {
     match outcome {
         Outcome {
             failed: Some(told), ..
@@ -1357,7 +1357,7 @@ fn settled(outcome: Outcome) -> Ending {
             failed: Some(mut told),
             ..
         } => {
-            clean::weighed(&mut told.key, &mut told.params);
+            clean::weighed(&mut told.key, &mut told.params, texts);
             let mut params = told.params;
             params.insert("cause".to_owned(), json!(told.key));
             Ending::Refused(Told {

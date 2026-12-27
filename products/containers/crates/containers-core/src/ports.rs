@@ -6,6 +6,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
+use keel::sdk::system::Texts;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::timeout;
 use keel::types::{ErrorCode, NoteTone};
@@ -193,7 +194,8 @@ struct Ports;
 pub(crate) async fn detail<P>(call: &Call<P>, row: &container::Model) -> Result<ContainerDetail> {
     let engine_id = row.engine_id.as_deref().ok_or_else(|| changed(row))?;
     let mut detail = told(call, row, ops::GET, json!({ "id": engine_id })).await?;
-    clean::detail(&mut detail, &row.server_id);
+    let texts = call.require::<dyn Texts>()?;
+    clean::detail(&mut detail, texts.as_ref(), &row.server_id);
     Ok(detail)
 }
 
@@ -209,7 +211,8 @@ pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Re
 pub async fn server_addresses<P>(call: &Call<P>, server: &Server) -> Result<Vec<IpAddr>> {
     let op = ops::ADDRESSES;
     let found: Result<Addresses> = answered(call, server, op, json!({})).await?;
-    let found = found.map_err(|error| untold(&error, &server.id, op))?;
+    let texts = call.require::<dyn Texts>()?;
+    let found = found.map_err(|error| untold(&error, texts.as_ref(), &server.id, op))?;
     Ok(found.addresses)
 }
 
@@ -229,8 +232,8 @@ async fn answered<P, R: DeserializeOwned>(
         .map_err(|_| KeelError::unavailable(NO_ANSWER))
 }
 
-fn untold(error: &KeelError, subject: &str, op: &str) -> KeelError {
-    let Fault { key, params, .. } = read::fault(error);
+fn untold(error: &KeelError, texts: &dyn Texts, subject: &str, op: &str) -> KeelError {
+    let Fault { key, params, .. } = read::fault(error, texts);
     tracing::warn!(subject, op, key, "the agent refused to answer");
     with_params(KeelError::unavailable(key), params)
 }
@@ -251,7 +254,8 @@ pub(crate) async fn told<P, R: DeserializeOwned>(
     args: Value,
 ) -> Result<R> {
     let heard = heard(call, row, op, args).await?;
-    heard.map_err(|error| untold(&error, &row.name, op))
+    let texts = call.require::<dyn Texts>()?;
+    heard.map_err(|error| untold(&error, texts.as_ref(), &row.name, op))
 }
 
 pub(crate) fn changed(row: &container::Model) -> KeelError {

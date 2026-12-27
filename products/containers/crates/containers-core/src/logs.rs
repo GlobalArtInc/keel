@@ -106,7 +106,7 @@ async fn admitted(call: &Call<Asked>) -> Result<(Follow, LogPage)> {
         after,
     };
     let first = follow.ask().await.map_err(|error| {
-        let Fault { key, params, .. } = read::fault(&error);
+        let Fault { key, params, .. } = read::fault(&error, texts.as_ref());
         unread(&key, Value::Object(params))
     })?;
     Ok((follow, first))
@@ -184,7 +184,7 @@ impl Follow {
             page = match answer {
                 Ok(page) => page,
                 Err(error) => {
-                    let Fault { key, params, .. } = read::fault(&error);
+                    let Fault { key, params, .. } = read::fault(&error, self.texts.as_ref());
                     let reason = say(self.texts.as_ref(), &self.lang, &key, Value::Object(params));
                     return self.say(tx, NOTE_BROKEN, json!({ "reason": reason })).await;
                 }

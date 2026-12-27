@@ -3,11 +3,12 @@ use std::collections::{BTreeMap, HashMap};
 use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::Map;
+use keel::sdk::system::Texts;
 use keel::types::ErrorCode;
 use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen};
 use keel_host::api::{Host, SystemInfo, Ticks};
 
-use crate::clean::{INNER, MOST, Sieve};
+use crate::clean::{self, INNER, Losses, MOST, Sieve};
 use crate::ops;
 use crate::wire::{
     Container, EngineInfo, Image, Listing, Network, Problem, Sample, Told, Usage, Volume,
@@ -31,7 +32,7 @@ pub(crate) struct Reading {
     pub(crate) problems: Option<Vec<Problem>>,
     pub(crate) load: HashMap<String, Load>,
     pub(crate) seen: Seen,
-    pub(crate) sieve: Sieve,
+    pub(crate) losses: Losses,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -51,11 +52,12 @@ pub(crate) struct Former {
 pub(crate) async fn read(
     host: &Host<'_>,
     former: &mut Former,
+    texts: &dyn Texts,
 ) -> std::result::Result<Reading, Fault> {
-    let mut sieve = Sieve::default();
+    let mut sieve = Sieve::new(texts);
     let mut engine: EngineInfo = ask(host, ops::ENGINE_INFO, json!({}))
         .await
-        .map_err(|error| fault(&error))?;
+        .map_err(|error| fault(&error, texts))?;
     if !ENGINES.contains(&engine.kind.as_str()) {
         return Err(plain(FaultKind::Broken, BAD_ANSWER));
     }
@@ -69,7 +71,7 @@ pub(crate) async fn read(
     }
     let mut listing: Listing = ask(host, ops::LIST, json!({}))
         .await
-        .map_err(|error| fault(&error))?;
+        .map_err(|error| fault(&error, texts))?;
     sieve.listing(&mut listing);
     for broken in listing.broken.iter().take(BROKEN_TOLD) {
         tracing::warn!(
@@ -119,7 +121,7 @@ pub(crate) async fn read(
         problems,
         load,
         seen,
-        sieve,
+        losses: sieve.losses(),
     })
 }
 
@@ -182,14 +184,15 @@ fn asked_for(
     ids.iter().filter_map(move |id| samples.remove_entry(*id))
 }
 
-pub(crate) fn fault(error: &KeelError) -> Fault {
-    let Some(told) = Told::by_the_agent(error) else {
+pub(crate) fn fault(error: &KeelError, texts: &dyn Texts) -> Fault {
+    let Some(mut told) = Told::by_the_agent(error) else {
         return match error.key() {
             "host.error.policy" => plain(FaultKind::NoPolicy, NO_SECTION),
             _ if error.code() == ErrorCode::Unavailable => plain(FaultKind::Silent, NO_ANSWER),
             _ => plain(FaultKind::Broken, BAD_ANSWER),
         };
     };
+    clean::weighed(&mut told.key, &mut told.params, texts);
     let kind = match told.key.as_str() {
         "containers.failed.no_engine" => FaultKind::NoEngine,
         "containers.failed.two_engines"

@@ -229,6 +229,9 @@ async fn the_page_takes_the_answer_about_a_container_for_a_claim() {
     told["previous"] = Value::Null;
     told["health"] = json!("great");
     told["ports"][0]["address"] = json!("127.0.0.1\u{202e}");
+    let ports = told["ports"].as_array_mut().expect("the ports");
+    let port = ports[1].clone();
+    ports.resize(1200, port);
     let mounts = told["mounts"].as_array_mut().expect("the mounts");
     mounts[0]["source"] = json!("da\u{0}ta");
     let last = mounts[3].clone();
@@ -238,6 +241,7 @@ async fn the_page_takes_the_answer_about_a_container_for_a_claim() {
     let page = shown(&harness, "proxy").await;
     assert_eq!(page["health"], Value::Null);
     assert_eq!(page["ports"][0]["address"], json!("127.0.0.1"));
+    assert_eq!(page["ports"].as_array().map(Vec::len), Some(1200));
     assert_eq!(page["volumes"][0]["name"], json!("data"));
     assert_eq!(page["volumes"].as_array().map(Vec::len), Some(999));
     harness.finish().await;
@@ -465,6 +469,15 @@ async fn an_open_log_says_why_it_broke_and_is_refused_while_the_agent_is_silent(
         "{}",
         answer.body
     );
+
+    let borrowed = json!({ "reason": "x.component.error.carries_panel", "id": "x" });
+    agent.answers(
+        AGENT_LOGS,
+        Answer::Refuses("containers.failed.policy", borrowed),
+    );
+    let body = http.get(Who::Admin, &log_of(&id)).await.body;
+    let unsaid = "refused for a reason without a description: containers.failed.policy";
+    assert!(body.contains(unsaid) && !body.contains("as root"), "{body}");
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

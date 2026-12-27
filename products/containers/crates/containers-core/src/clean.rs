@@ -1,9 +1,11 @@
-use std::collections::BTreeMap;
-use std::mem;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+use std::{iter, mem};
 
 use keel::prelude::*;
-use keel::sdk::serde_json::Map;
-use keel::types::is_key;
+use keel::sdk::serde_json::{self, Map};
+use keel::sdk::system::Texts;
+use keel::types::shared_keys;
 
 use crate::offers::{FOREIGN, OWN, VIOLATOR};
 use crate::store::{HEALTH, PROJECT, SERVICE};
@@ -19,11 +21,52 @@ const NAME_BYTES: usize = 2048;
 const ID_BYTES: usize = 512;
 const LIST: usize = 20_000;
 const COPIES: usize = 16 << 20;
+const PORTS: usize = 65_536;
 pub(crate) const INNER: usize = 1000;
 pub(crate) const MOST: i64 = 1 << 53;
 const KINDS: [&str; 3] = [OWN, FOREIGN, VIOLATOR];
-const OURS: [&str; 2] = ["containers.", "host.error."];
-const KEYS_INSIDE: [&str; 5] = ["cause", "denied", "error", "reason", "why"];
+const LANG: &str = "en";
+const UNSAID: &str = "?";
+const OF_THE_HOST: [&str; 24] = [
+    "host.error.args",
+    "host.error.busy",
+    "host.error.config_broken",
+    "host.error.conflict",
+    "host.error.exec_failed",
+    "host.error.foreign",
+    "host.error.frame",
+    "host.error.held",
+    "host.error.interrupted",
+    "host.error.io",
+    "host.error.no_space",
+    "host.error.not_found",
+    "host.error.not_started",
+    "host.error.policy",
+    "host.error.port",
+    "host.error.reload_failed",
+    "host.error.render_failed",
+    "host.error.stopped",
+    "host.error.timeout",
+    "host.error.unavailable",
+    "host.error.unknown_op",
+    "host.error.unreachable",
+    "host.error.unsupported",
+    "host.error.validate_failed",
+];
+const LABELS: [&str; 12] = [
+    "keel.brand",
+    "keel.createdAt",
+    "keel.id",
+    "keel.kind",
+    "keel.lang",
+    "keel.login",
+    "keel.name",
+    "keel.role",
+    "keel.state",
+    "keel.title",
+    "keel.type",
+    "keel.updatedAt",
+];
 const COMMAND: &str = "command";
 const COMMANDS: [&str; 3] = [
     "keel containers setup",
@@ -31,16 +74,45 @@ const COMMANDS: [&str; 3] = [
     "systemctl start keel-podman.service",
 ];
 
+static KNOWN: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+    let mut keys = BTreeSet::from(OF_THE_HOST.map(str::to_owned));
+    match serde_json::from_str::<Value>(include_str!("../i18n/en.json")) {
+        Ok(words) => gather(String::new(), &words, &mut keys),
+        Err(error) => {
+            tracing::error!(%error, "the dictionary of containers is not read, so no reason has words");
+        }
+    }
+    keys
+});
+
 #[derive(Debug, Default)]
-pub(crate) struct Sieve {
+pub(crate) struct Losses {
     dropped: BTreeMap<&'static str, usize>,
     unknown: Option<String>,
     unknowns: usize,
+}
+
+pub(crate) struct Sieve<'a> {
+    texts: &'a dyn Texts,
+    losses: Losses,
     longest: usize,
     copied: usize,
 }
 
-impl Sieve {
+impl<'a> Sieve<'a> {
+    pub(crate) fn new(texts: &'a dyn Texts) -> Self {
+        Self {
+            texts,
+            losses: Losses::default(),
+            longest: 0,
+            copied: 0,
+        }
+    }
+
+    pub(crate) fn losses(self) -> Losses {
+        self.losses
+    }
+
     pub(crate) fn engine(&mut self, engine: &mut EngineInfo) {
         plain(&mut engine.version);
         plain(&mut engine.root_dir);
@@ -124,24 +196,6 @@ impl Sieve {
         }
     }
 
-    pub(crate) fn report(&self, server: &str) {
-        if !self.dropped.is_empty() {
-            tracing::warn!(
-                server,
-                dropped = ?self.dropped,
-                "the agent sent more than the panel takes; the rest is dropped"
-            );
-        }
-        if let Some(unknown) = &self.unknown {
-            tracing::warn!(
-                server,
-                unknown,
-                count = self.unknowns,
-                "the agent gave reasons with a key or a command the panel does not know"
-            );
-        }
-    }
-
     fn container(&mut self, one: &mut Container) {
         named(&mut one.id, ID_BYTES);
         named(&mut one.name, NAME_BYTES);
@@ -162,7 +216,7 @@ impl Sieve {
         for reason in &mut one.reasons {
             self.reason(&mut reason.key, &mut reason.params);
         }
-        self.cut("ports", &mut one.ports, INNER);
+        self.cut("ports", &mut one.ports, PORTS);
         for port in &mut one.ports {
             plain(&mut port.address);
             plain(&mut port.container_port);
@@ -192,9 +246,9 @@ impl Sieve {
     }
 
     fn reason(&mut self, key: &mut String, params: &mut Map<String, Value>) {
-        if let Some(unknown) = weigh(key, params) {
-            self.unknowns += 1;
-            self.unknown.get_or_insert(unknown);
+        if let Some(unknown) = weigh(key, params, self.texts) {
+            self.losses.unknowns += 1;
+            self.losses.unknown.get_or_insert(unknown);
         }
     }
 
@@ -223,40 +277,58 @@ impl Sieve {
         let extra = list.len().saturating_sub(most);
         if extra > 0 {
             list.truncate(most);
-            *self.dropped.entry(what).or_default() += extra;
+            *self.losses.dropped.entry(what).or_default() += extra;
         }
     }
 }
 
-pub(crate) fn detail(detail: &mut ContainerDetail, server: &str) {
-    let mut sieve = Sieve::default();
+impl Losses {
+    pub(crate) fn report(&self, server: &str) {
+        if !self.dropped.is_empty() {
+            tracing::warn!(
+                server,
+                dropped = ?self.dropped,
+                "the agent sent more than the panel takes; the rest is dropped"
+            );
+        }
+        if let Some(unknown) = &self.unknown {
+            tracing::warn!(
+                server,
+                unknown,
+                count = self.unknowns,
+                "the agent gave reasons with a key, a command or a text the panel does not take"
+            );
+        }
+    }
+}
+
+pub(crate) fn detail(detail: &mut ContainerDetail, texts: &dyn Texts, server: &str) {
+    let mut sieve = Sieve::new(texts);
     sieve.container(&mut detail.view);
-    sieve.cut("published ports", &mut detail.published, INNER);
+    sieve.cut("published ports", &mut detail.published, PORTS);
     sieve.cut("mounts", &mut detail.mounts, INNER);
     for mount in &mut detail.mounts {
         for text in [&mut mount.kind, &mut mount.source, &mut mount.path] {
             plain(text);
         }
     }
-    sieve.report(server);
+    sieve.losses().report(server);
 }
 
-pub(crate) fn weighed(key: &mut String, params: &mut Map<String, Value>) {
-    if let Some(unknown) = weigh(key, params) {
+pub(crate) fn weighed(key: &mut String, params: &mut Map<String, Value>, texts: &dyn Texts) {
+    if let Some(unknown) = weigh(key, params, texts) {
         tracing::warn!(
             unknown,
-            "the agent refused with a key or a command the panel does not know"
+            "the agent refused with a key, a command or a text the panel does not take"
         );
     }
 }
 
-pub(crate) fn is_ours(key: &str) -> bool {
-    key.len() <= PARAM
-        && OURS.iter().any(|prefix| key.starts_with(prefix))
-        && key.chars().all(is_of_a_key)
+pub(crate) fn is_known(key: &str) -> bool {
+    KNOWN.contains(key)
 }
 
-fn weigh(key: &mut String, params: &mut Map<String, Value>) -> Option<String> {
+fn weigh(key: &mut String, params: &mut Map<String, Value>, texts: &dyn Texts) -> Option<String> {
     *params = mem::take(params)
         .into_iter()
         .filter(|(_, value)| !value.is_array() && !value.is_object())
@@ -265,12 +337,12 @@ fn weigh(key: &mut String, params: &mut Map<String, Value>) -> Option<String> {
             other => (line(&name), other),
         })
         .collect();
-    let unknown = if is_ours(key) {
+    let unknown = if is_known(key) {
         params
             .get(COMMAND)
             .filter(|command| !COMMANDS.iter().any(|known| *command == known))
             .map(Value::to_string)
-            .or_else(|| foreign_key_in(params))
+            .or_else(|| borrowed_in(params, texts))
     } else {
         Some(line(key))
     };
@@ -280,18 +352,60 @@ fn weigh(key: &mut String, params: &mut Map<String, Value>) -> Option<String> {
             .take_while(|one| is_of_a_key(*one))
             .take(PARAM)
             .collect();
+        let named = if is_borrowed(&named, texts) {
+            UNSAID.to_owned()
+        } else {
+            named
+        };
         *params = Map::from_iter([("key".to_owned(), Value::String(named))]);
         NO_WORDS.clone_into(key);
     }
     unknown
 }
 
-fn foreign_key_in(params: &Map<String, Value>) -> Option<String> {
-    KEYS_INSIDE
+fn borrowed_in(params: &Map<String, Value>, texts: &dyn Texts) -> Option<String> {
+    params
         .iter()
-        .filter_map(|name| params.get(*name)?.as_str())
-        .find(|text| is_key(text) && !is_ours(text))
+        .filter(|(name, _)| *name != COMMAND)
+        .filter_map(|(_, value)| value.as_str())
+        .find(|text| is_borrowed(text, texts))
         .map(str::to_owned)
+}
+
+fn is_borrowed(text: &str, texts: &dyn Texts) -> bool {
+    let text = text.trim_end_matches('.');
+    if is_known(text) {
+        return false;
+    }
+    let none = json!({});
+    let said = |key: &str| texts.text(LANG, key, &none);
+    iter::once(text.to_owned())
+        .chain(shared_keys(text))
+        .filter_map(|key| said(&key))
+        .any(|found| {
+            !LABELS
+                .iter()
+                .any(|label| said(label).as_ref() == Some(&found))
+        })
+}
+
+fn gather(place: String, words: &Value, keys: &mut BTreeSet<String>) {
+    match words {
+        Value::Object(inner) => {
+            for (name, words) in inner {
+                let place = if place.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{place}.{name}")
+                };
+                gather(place, words, keys);
+            }
+        }
+        Value::String(_) => {
+            keys.insert(place);
+        }
+        _ => {}
+    }
 }
 
 fn is_of_a_key(one: char) -> bool {
@@ -330,21 +444,36 @@ fn named(text: &mut String, bytes: usize) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::fs;
 
-    use keel::sdk::serde_json;
     use keel_containers_agent::unit_of;
     use keel_containers_engine::Kind;
 
     use super::*;
 
     const STOPPED: &str = "containers.failed.engine_stopped";
+    const POLICY: &str = "containers.failed.policy";
+    static SHARED: [(&str, &str); 3] = [
+        ("keel.component.error.carries_panel", "run as root: {id}"),
+        ("keel.confirm.name", "Type {name}"),
+        ("keel.name", "Name"),
+    ];
+
+    struct Kernel;
+
+    impl Texts for Kernel {
+        fn text(&self, _: &str, key: &str, _: &Value) -> Option<String> {
+            iter::once(key.to_owned())
+                .chain(shared_keys(key))
+                .find_map(|key| SHARED.iter().find(|(known, _)| *known == key))
+                .map(|(_, words)| (*words).to_owned())
+        }
+    }
 
     fn said(key: &str, params: Value) -> (String, Value) {
         let mut key = key.to_owned();
         let mut params = params.as_object().expect("the parameters").clone();
-        weighed(&mut key, &mut params);
+        weighed(&mut key, &mut params, &Kernel);
         (key, Value::Object(params))
     }
 
@@ -370,24 +499,66 @@ mod tests {
     }
 
     #[test]
-    fn a_parameter_names_no_sentence_of_another_module() {
-        let policy = "containers.failed.policy";
-        for name in KEYS_INSIDE {
-            for foreign in ["keel.component.error.carries_panel", "keel.\u{200b}a.b"] {
+    fn no_text_of_an_agent_leads_the_kernel_to_a_sentence_of_its_own() {
+        for borrowed in [
+            "keel.component.error.carries_panel",
+            "containers.component.error.carries_panel",
+            ".component.error.carries_panel",
+            "x.component.error.carries_panel",
+            "a b.component.error.carries_panel",
+            "x.\u{200b}component.error.carries_panel..",
+            "x.confirm.name",
+        ] {
+            assert_eq!(said(borrowed, json!({ "id": "x" })).0, NO_WORDS);
+            for name in ["reason", "cause", "name", "field"] {
                 assert_eq!(
-                    said(policy, json!({ name: foreign, "id": "x" })),
-                    (NO_WORDS.to_owned(), json!({ "key": policy }))
+                    said(POLICY, json!({ name: borrowed, "id": "x" })),
+                    (NO_WORDS.to_owned(), json!({ "key": POLICY })),
+                    "{name}: {borrowed}"
                 );
             }
-            for params in [
-                json!({ name: "containers.denied.violator" }),
-                json!({ name: "the field engine: 29.1.3 is not known" }),
-            ] {
-                assert_eq!(said(policy, params.clone()), (policy.to_owned(), params));
-            }
-            let nested = json!({ name: STOPPED, "command": "id" });
-            assert_eq!(said(policy, nested).0, NO_WORDS);
         }
+        let shown = said("x.component.error.carries_panel", json!({}));
+        assert_eq!(shown.1, json!({ "key": UNSAID }));
+    }
+
+    #[test]
+    fn a_name_with_dots_is_told_as_it_was() {
+        for text in [
+            "docker.io/library/nginx:1",
+            "shop.example.com",
+            "10.0.0.5",
+            "nginx.service",
+            "secrets[0].name",
+            "containers.denied.violator",
+            "the field engine: 29.1.3 is not known",
+        ] {
+            let params = json!({ "reason": text, "name": text });
+            assert_eq!(said(POLICY, params.clone()), (POLICY.to_owned(), params));
+        }
+        let nested = json!({ "reason": STOPPED, "command": "id" });
+        assert_eq!(said(POLICY, nested).0, NO_WORDS);
+    }
+
+    #[test]
+    fn the_labels_of_the_kernel_are_bare_words() {
+        let kernel = include_str!("../../../../../crates/kernel/i18n/en.json");
+        let words: Value = serde_json::from_str(kernel).expect("a dictionary");
+        for label in LABELS {
+            let found = words.pointer(&format!("/{}", label.replace('.', "/")));
+            let found = found.and_then(Value::as_str).expect(label);
+            assert!(found.chars().all(char::is_alphanumeric), "{label}: {found}");
+        }
+    }
+
+    #[test]
+    fn the_keys_of_the_host_are_those_of_its_dictionary() {
+        let host = include_str!("../../../../../crates/host/i18n/en.json");
+        let mut keys = BTreeSet::new();
+        let words: Value = serde_json::from_str(host).expect("a dictionary");
+        gather(String::new(), &words, &mut keys);
+        keys.retain(|key| key.starts_with("host.error."));
+        assert_eq!(keys, BTreeSet::from(OF_THE_HOST.map(str::to_owned)));
     }
 
     #[test]
@@ -487,7 +658,7 @@ mod tests {
             layers: i64::MAX,
             volumes: BTreeMap::new(),
         };
-        let mut sieve = Sieve::default();
+        let mut sieve = Sieve::new(&Kernel);
         sieve.volumes(&mut volumes);
         sieve.images(&mut images);
         sieve.usage(&mut usage);
@@ -495,12 +666,12 @@ mod tests {
         assert_eq!((images[0].size, images[0].used_by.len()), (0, 8));
         assert_eq!(images[0].used_by[0].len(), NAME_BYTES);
         assert_eq!(
-            sieve.dropped,
+            sieve.losses.dropped,
             BTreeMap::from([("volumes", 2), ("users of an image", 992)])
         );
         let mut sieve = Sieve {
             longest: NAME_BYTES,
-            ..Sieve::default()
+            ..Sieve::new(&Kernel)
         };
         let mut users = vec!["a".to_owned(); INNER];
         sieve.users("users of an image", &mut users, INNER);
