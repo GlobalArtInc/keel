@@ -55,6 +55,7 @@
           "containers.network",
           "containers.refusal",
           "containers.registry",
+          "containers.task",
           "containers.violation",
           "containers.volume"
         ],
