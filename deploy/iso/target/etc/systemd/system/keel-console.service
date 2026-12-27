@@ -1,0 +1,14 @@
+[Unit]
+Description=Show the state of Keel on the console
+Documentation=https://github.com/GlobalArtInc/keel
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/keel-setup/console
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

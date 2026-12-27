@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+. "$(dirname "$0")/common.sh"
+
+PAGE=/run/issue.d/50-keel.issue
+LAST_PAGE=/etc/issue.d/50-keel.issue
+CLEAR=$'\e[H\e[2J\e[3J'
+
+wanted() {
+  local version
+  version=$(shown version)
+  if [ -z "$version" ]; then
+    version=$(answer version)
+  fi
+  if [ -z "$version" ]; then
+    case $(answer channel) in
+      beta) version="the newest test release" ;;
+      *) version="the newest release" ;;
+    esac
+  fi
+  printf '%s\n' "$version"
+}
+
+page_waiting() {
+  local reason
+  reason=$(shown reason)
+  cat <<TEXT
+Keel is not installed yet on $(hostname)
+
+  Version:  $(wanted)
+  Address:  $(address)
+  Waiting:  ${reason:-for the network}
+
+  Nothing of Keel is on this server yet. It tries again every 30 seconds and
+  goes on by itself as soon as this works.
+
+  Details: sign in as root and run
+    journalctl -fu keel-setup
+TEXT
+}
+
+page_installing() {
+  cat <<TEXT
+Keel is being installed on $(hostname)
+
+  Version:  $(wanted)
+  Products: $(answer products)
+  Address:  $(address)
+  Step:     $(shown step)
+  Started:  $(shown started)
+
+  Do not switch the server off. This screen changes by itself.
+
+  Details: sign in as root and run
+    journalctl -fu keel-setup
+TEXT
+}
+
+page_failed() {
+  cat <<TEXT
+Keel was not installed on $(hostname)
+
+  Version:  $(wanted)
+  Products: $(answer products)
+  Failed:   $(shown step)
+  Reason:   $(shown reason)
+
+  To clean up and try again, sign in here as root and run
+    keel-setup retry
+  To choose other products or another version, run for example
+    keel-setup retry --products panel --channel stable
+    keel-setup retry --products panel --version 0.6.0
+  To read the log:
+    journalctl -u keel-setup
+TEXT
+}
+
+page_ready() {
+  local key=$1 host
+  host=$(address)
+  cat <<TEXT
+Keel $(installed_version) is ready on $(hostname)
+
+Open this link in a browser to create the first administrator:
+
+https://$host:$PORT/setup?key=$key
+
+TEXT
+  if root_over_ssh; then
+    cat <<TEXT
+To copy the link instead of typing it, run this on your computer:
+  ssh root@$host keel-setup link
+TEXT
+  else
+    cat <<TEXT
+Root cannot sign in over SSH: no SSH key was given and the password is not
+allowed there. Type the link from this screen. To print it again, sign in here
+as root and run
+  keel-setup link
+TEXT
+  fi
+  cat <<TEXT
+
+The browser warns about the certificate. Its SHA-256 fingerprint is:
+$(fingerprint | sed -E 's/^(.{48})/\1\n/' | sed 's/^/  /')
+
+The link works once and changes when Keel restarts; this screen follows.
+TEXT
+}
+
+page_no_link() {
+  cat <<TEXT
+Keel $(installed_version) is installed on $(hostname)
+
+  Panel:  https://$(address):$PORT/
+  State:  $(systemctl is-active keel.service || true)
+
+  The link for the first administrator appears here when Keel is running.
+  Details: sign in as root and run
+    journalctl -u keel
+TEXT
+}
+
+installed_version() {
+  local target
+  target=$(readlink "$KEEL") || true
+  basename "$(dirname "${target:-unknown/unknown}")"
+}
+
+render() {
+  local key
+  if [ -e "$STATE/done" ]; then
+    key=$(setup_key) || key=""
+    if [ -n "$key" ]; then
+      page_ready "$key"
+    else
+      page_no_link
+    fi
+    return
+  fi
+  case $(shown state) in
+    installing) page_installing ;;
+    failed) page_failed ;;
+    *) page_waiting ;;
+  esac
+}
+
+show() {
+  local file=$1 text=$2
+  install -d -m 0755 "$(dirname "$file")"
+  printf '%s%s\n\n' "$CLEAR" "$text" >"$file.new"
+  mv "$file.new" "$file"
+  agetty --reload || say "the login prompt was not redrawn"
+}
+
+previous=""
+while :; do
+  if [ -e "$STATE/done" ] && administrator_exists; then
+    rm -f "$PAGE"
+    show "$LAST_PAGE" "Keel on \\n
+
+  Panel:  https://\\4:$PORT/"
+    chmod 0644 "$LAST_PAGE"
+    systemctl disable keel-console.service
+    exit 0
+  fi
+  text=$(render)
+  if [ "$text" != "$previous" ]; then
+    show "$PAGE" "${text//\\/\\\\}"
+    previous=$text
+  fi
+  sleep 5
+done

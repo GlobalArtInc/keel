@@ -1,0 +1,11 @@
+Template: debian-installer/keel-answers/title
+Type: text
+Description: Read the answers from a medium labelled KEELANSWERS
+
+Template: keel-answers/failed
+Type: error
+Description: The answer file was not used
+ A medium labelled KEELANSWERS is attached, but ${REASON}.
+ .
+ None of its answers is in use and nothing was changed on this server. Correct
+ the medium and start again, or continue and answer the questions by hand.

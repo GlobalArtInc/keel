@@ -1,0 +1,62 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+. /usr/lib/keel-setup/questions.sh
+
+db_capb backup
+db_x_loadtemplatefile /usr/share/keel-setup/keel-setup.templates keel-setup
+db_subst keel-setup/products IDS "$PRODUCTS"
+db_settitle debian-installer/keel-setup/title
+
+mkdir -p "$STATE_DIR"
+
+step=1
+back=0
+while [ "$step" -le 5 ]; do
+  case $step in
+    1)
+      db_input high keel-setup/products || true
+      ;;
+    2)
+      name_the_heads
+      db_input high keel-setup/version || true
+      ;;
+    3)
+      db_get keel-setup/version
+      if [ "$RET" != exact ]; then
+        if [ "$back" -eq 1 ]; then
+          step=2
+        else
+          step=4
+        fi
+        continue
+      fi
+      db_input high keel-setup/exact-version || true
+      ;;
+    4)
+      db_input high keel-setup/ssh-key || true
+      ;;
+    5)
+      describe_access
+      db_input high keel-setup/ssh-password || true
+      ;;
+  esac
+  if ! db_go; then
+    back=1
+    step=$((step - 1))
+    if [ "$step" -eq 0 ]; then
+      exit 10
+    fi
+    continue
+  fi
+  back=0
+  case $step in
+    1) accept_products || continue ;;
+    2) accept_version_choice || continue ;;
+    3) accept_exact_version || continue ;;
+    4) accept_key || continue ;;
+  esac
+  step=$((step + 1))
+done
+
+write_answers
