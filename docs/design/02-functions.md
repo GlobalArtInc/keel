@@ -676,6 +676,20 @@ internal function. A function that is not `internal` is refused with
 `keel.error.invoke_not_internal`, so this is not a second `invoke`. The method belongs to modules
 compiled into the binary; the bridge of the plugins and the export keep to `call.invoke`.
 
+What a nested call is to the rest of the kernel is the same for both methods:
+
+- **On whose behalf.** The principal of the outer call, unchanged: the same person or token, the
+  same `via` and the same account scope. Nothing raises it to `internal`.
+- **What it does not pass.** The guards that modules register, the component guard and the external
+  hooks look at calls that enter from outside, and the outer call has passed them.
+- **Audit.** One event, of the outer function with its parameters and its outcome; the inner function
+  is not named in it. A module that invokes an internal function therefore takes what matters, such
+  as the domain, as a parameter of its own function.
+- **Its end.** It takes none of the places for writes and has no time limit of its own: it runs in the
+  task, under the limit and in the transaction of the outer call. A client that goes away stops
+  neither. When the outer call fails, runs out of its time or is cut by a stop, everything the inner
+  function wrote is rolled back with it and no `after_commit` callback of either runs.
+
 ### Outbox
 
 `call.emit(type, &data)` appends an event to `keel_outbox` inside the call's transaction. If the
