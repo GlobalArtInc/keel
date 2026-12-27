@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use keel_sdk::system::Texts;
+use keel_types::shared_keys;
 use serde_json::{Map, Value};
 
-use crate::export::shared_keys;
 use crate::loader::REQUIRED_LANGUAGE;
 use crate::loader::i18n::find;
 

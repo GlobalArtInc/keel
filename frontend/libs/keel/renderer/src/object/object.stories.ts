@@ -1,7 +1,9 @@
 import { ACCOUNT_ID, errorEnvelope, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
+import type { Descriptor } from '@globalart/keel/meta';
 import { KeelScreenComponent } from '../screen';
+import { KeelObjectComponent } from './object.component';
 
 interface ObjectArgs {
   func: string;
@@ -134,5 +136,73 @@ export const UpdateBlocked: Story = {
     await expect(
       canvas.getByText('The running version is below the minimum the channel upgrades from'),
     ).toBeInTheDocument();
+  },
+};
+
+const SITE: Descriptor = {
+  keel: 1,
+  name: 'demo.site.get',
+  module: 'demo',
+  kind: 'get',
+  mode: 'read',
+  access: { level: 'admin' },
+  params: { type: 'object' },
+  result: {
+    type: 'object',
+    properties: {
+      name: { type: 'string' },
+      databases: { type: 'array', items: { type: 'string' } },
+      domains: { type: 'array', items: { type: 'string' } },
+      tags: { type: 'array', items: { type: 'string' } },
+      failure: { type: ['string', 'null'] },
+    },
+  },
+  ui: { title: 'demo.site.get.title' },
+};
+
+const SITE_MESSAGES = {
+  demo: {
+    site: {
+      get: { title: 'Site' },
+      name: 'Name',
+      databases: 'Databases',
+      domains: 'Domains',
+      tags: 'Tags',
+      failure: 'Last failure',
+    },
+  },
+};
+
+export const ListValues: Story = {
+  name: 'List values and an empty one',
+  decorators: [
+    moduleMetadata({ imports: [KeelObjectComponent] }),
+    withKeel({
+      messages: SITE_MESSAGES,
+      calls: {
+        'demo.site.get': okEnvelope({
+          name: 'site-1',
+          databases: [
+            'shop: 481 MiB of 512 MiB in use (94%), nightly copies',
+            'blog: 297 MiB of 1 GiB in use (29%), nightly copies',
+            'archive: 2.1 GiB of 4 GiB in use (52%)',
+          ],
+          domains: [
+            'a.org: verified, primary, users 12, 3',
+            'b.org: verified, takes no new users',
+            'c.io:no',
+          ],
+          tags: ['edge'],
+          failure: null,
+        }),
+      },
+    }),
+  ],
+  render: () => ({
+    props: { descriptor: SITE },
+    template: '<keel-object [descriptor]="descriptor" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.textContent).toContain('site-1'));
   },
 };

@@ -1015,9 +1015,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   private translateKeyLabels(): void {
     for (const tab of this.tabs.tabs()) {
-      const keyed = tab.id === HOME_TAB_ID || dataOf(tab)?.provisional === 'title';
-      if (keyed && this.i18n.has(tab.label)) {
-        this.tabs.update(tab.id, { label: this.i18n.t(tab.label) });
+      const key =
+        tab.id === HOME_TAB_ID
+          ? HOME_TITLE_KEY
+          : dataOf(tab)?.provisional === 'title'
+            ? tab.label
+            : null;
+      if (key !== null && this.i18n.has(key)) {
+        this.tabs.update(tab.id, { label: this.i18n.t(key) });
       }
     }
   }

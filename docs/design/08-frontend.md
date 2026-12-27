@@ -579,6 +579,28 @@ age is counted from the clock of the browser, and a moment ahead of that clock s
 width of the column is measured by an age, not by the full moment. A column with `links` keeps the
 cell of its links.
 
+An empty cell of a list, in the table, in the card of a narrow screen and in the card of the home
+screen, is a muted dash; a flag, the actions of a row and the totals of the footer are not. A cell
+of the wide table that wraps to several lines breaks at spaces only: a word longer than the cell
+ends in an ellipsis, the whole value being in the title of the cell. A word of 48 characters or
+more, a key or a fingerprint, breaks between characters instead and takes no more lines than the
+cell has. A card of a narrow screen, where a touch screen has no tooltip, never ends a wrapped word
+in an ellipsis: collapsed or open, it breaks a long word wherever it has to, so two long names that
+differ only at their ends stay apart, and the open card shows every wrapped value whole. The primary
+value of a card breaks the same way when it is a link or a plain line of text.
+
+A collapsed card of a narrow screen says one `status` value of its row, the dot and the word, on a
+line of its own under the primary column, which keeps the width of the card; the open card shows it
+among the other fields. The column is the `status` column with the key `state`, else the first
+`status` column, so a kind or a way of signing in standing first does not take the place of the
+state. The `state` column has the line in every row that holds a value. A first `status` column
+standing in for it has the line only in a row whose tone is not neutral, since a grey "Cluster" or
+"Memo" says nothing about a state and only lengthens the list; a row without the line shows the
+value in the open card, as any other column. The word is the one of the table cell, `text_from`
+included. A list with a `beside` status
+column has no such line: what is not a success is said there by the small tag beside the primary
+value, and a list without a primary `text` or `link` column has neither the line nor the tag.
+
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
 the names of the task functions do. A key is a dotted word without spaces, resolved as every label
 is, the shared keys included; when a whole value has no words of its own, the words of
@@ -668,7 +690,8 @@ in the tab of a menu section, one nested in a screen and one without a workspace
 The object renderer shows a `get` from its result schema on `phx-prop-list`: the properties in
 schema order, nested objects flattened to dotted paths, a date-time in the principal's language
 and zone, a plain date as the wire text, a boolean through the shared value labels, an enum through
-`<module>.<entity>.<field>.<value>`, an absent value as a dash and anything without a shape as
+`<module>.<entity>.<field>.<value>`, an absent value as a muted dash, a list of several values as a
+column with one value on a line, a list of one as plain text, and anything without a shape as
 JSON. A row is labelled by the column key `<module>.<entity>.column.<path>`, since a `get`'s result
 mirrors the row of its list and the dictionaries already carry the column headers, and, when that
 key has no entry, by `<module>.<entity>.<path>`, which is the label of a form field and often a
@@ -1017,7 +1040,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the screen, by the same rule, once the screen loads. A stored tab that carries the function name
   is renamed on restore by the same rule. A screen of a turned off component renames its tab even
   when it had a label. A tab whose section has left the menu is still the tab of its last URL, so
-  activating it does not open a second one.
+  activating it does not open a second one. The pinned
+  `home` tab follows the catalogue, so it has its words even when it was made before the language
+  arrived. A block of tabs, the chain of a page and its child, is as wide as its titles and shrinks
+  only when the strip has no room left. A tab of the block keeps a gap for its close button after
+  the title, and a crowded strip takes that gap before it cuts the title.
 - A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
   carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
@@ -1611,7 +1638,13 @@ a manual list.
 
 Shared labels live under `keel.*` and are inherited: a field, column or action without a
 module-specific key resolves to the shared key with the same tail, `keel.<tail>`, so common
-names such as `id`, `name`, `state` or `createdAt` are translated once. The kernel ships the
+names such as `id`, `name`, `state` or `createdAt` are translated once. The shell and the server
+find a shared key by one rule: after its own entry a key is asked for as `keel.` and the key
+without its first two segments, then without its first one, then without its first three
+(`shop.order.line.action.delete` reads `keel.action.delete`). The last depth applies to a key whose
+third segment is not a member kind (`action`, `band`, `chart`, `column`, `confirm`, `done` or
+`page`, which is a member of an entity of two segments) and whose tail after three segments is not
+`title`, so `shop.order.line.title` does not read `keel.title`. The kernel ships the
 shared labels `keel.{id,name,title,kind,state,login,role,lang,createdAt,updatedAt}`,
 `keel.column.*` for the same names, `keel.action.{create,edit,delete,refresh,export}` and
 `keel.page.main`, and a derived key is satisfied by either its own entry or the shared one. Keys
@@ -1625,7 +1658,11 @@ follow the wire member names of [10-contracts.md](10-contracts.md), so the kerne
 At registry freeze the server verifies that every key it will emit has a translation at least for
 `en`, that a bundle's dictionaries are JSON objects, and that no message anywhere uses a
 placeholder format other than `{name}` (see the module lifecycle in
-[05-modules.md](05-modules.md)).
+[05-modules.md](05-modules.md)). A derived key passes by its own entry or by any shared key the
+rule of shared labels above finds for it, so `dns.zone.column.name` passes with
+`keel.zone.column.name` alone, and the title of an entity of three segments does not pass with
+`keel.title` alone. A missing one is reported with `keel.<tail>`, the tail being the key without the
+entity prefix, or with the first shared key where the rule does not ask for that one.
 
 ### Placeholders
 
@@ -1667,7 +1704,8 @@ difference, and the bundles are compiled into the binary, because the server Kee
 on may have no outbound access and cannot fetch translations at runtime. `keel-dev i18n missing`
 derives every key the descriptors of the dump emit by the table above, adds the menu labels, the
 product names and every leaf of `en`, and fails CI on any key the committed dictionaries do not
-translate in a served language, a derived key satisfied by its own entry or by `keel.<tail>`;
+translate in a served language, a derived key satisfied by its own entry or by a shared key the
+rule of shared labels above finds for it;
 `keel-dev i18n extract` writes the catalogue of the dump split per project, the file that seeds
 a project. The dictionaries in the repository are the per-language source, edited there between
 pulls; the freeze's `en` check catches a key without any entry.
