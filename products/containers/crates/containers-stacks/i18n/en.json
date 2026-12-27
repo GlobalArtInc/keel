@@ -227,7 +227,7 @@
         "file": {
           "changes": "Only changes",
           "mode": "View of the file",
-          "new_hint": "Ports are open only to the server itself. A domain for a stack cannot be set up yet.",
+          "new_hint": "Ports are open only to the server itself. After the stack is applied, a port can be published on a domain through KeelPanel.",
           "title": "compose.yaml",
           "whole": "Whole file"
         },
