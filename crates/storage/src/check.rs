@@ -58,11 +58,9 @@ pub struct Checked {
 
 impl Client {
     pub async fn check(&self) -> Checked {
-        let client = Self {
-            limit: self.limit.min(LIMIT),
-            pauses: &self.pauses[..self.pauses.len().min(1)],
-            ..self.clone()
-        };
+        let mut client = self.clone();
+        client.limit = client.limit.min(LIMIT);
+        client.pauses = &client.pauses[..client.pauses.len().min(1)];
         match tokio::spawn(client.checked()).await {
             Ok(checked) => checked,
             Err(error) if error.is_panic() => panic::resume_unwind(error.into_panic()),
@@ -106,10 +104,8 @@ impl Client {
         if is_about_style(&fault)
             && let Some(place) = place.styled(place.style().other())
         {
-            let other = Self {
-                place,
-                ..self.clone()
-            };
+            let mut other = self.clone();
+            other.place = place;
             if other.opened().await.is_ok() {
                 return Ok(other);
             }
