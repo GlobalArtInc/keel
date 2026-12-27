@@ -18,6 +18,8 @@ use crate::run::{SITE_ROW, detail};
 pub(crate) const SOURCE: &str = "hosting.backup";
 const NO_DATABASE: &str = "keel.error.service_missing";
 const REFUSED: &str = "host.error.policy";
+const NOT_FOUND: &str = "host.error.not_found";
+pub(crate) const ARCHIVE_GONE: &str = "backup.copy.error.missing";
 const UNRECORDED: &str = "the agent recorded no digest of ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -125,7 +127,7 @@ pub(crate) async fn send<P>(call: &Call<P>, host: &Host<'_>, row: &backup::Model
         "a site backup could not be queued for its storage and stays on this server"
     );
     let mut told = backup::ActiveModel {
-        unsent: Set(stands.then(|| detail(&refused))),
+        unsent: Set(stands.then(|| told_of(&refused))),
         updated_at: Set(call.require::<dyn Clock>()?.now()),
         ..Default::default()
     };
@@ -154,6 +156,14 @@ pub(crate) async fn stay<P>(call: &Call<P>, row: &backup::Model) -> Result<()> {
         .exec(call.db())
         .await?;
     Ok(())
+}
+
+fn told_of(refused: &KeelError) -> String {
+    if refused.key() == NOT_FOUND {
+        ARCHIVE_GONE.to_owned()
+    } else {
+        detail(refused)
+    }
 }
 
 fn is_unrecorded(refused: &KeelError) -> bool {

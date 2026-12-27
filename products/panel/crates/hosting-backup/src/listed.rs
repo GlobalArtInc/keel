@@ -1,8 +1,11 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
+use crate::plan::storages_of;
 use crate::seat::{Attempt, Kept, Passage, Seat, Voice, WHEN};
 use crate::{STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup};
 
@@ -82,6 +85,7 @@ impl Listing {
         call: &Call<ListQuery>,
         voice: &Voice,
         site: &str,
+        is_sent: bool,
     ) -> Result<Option<Notice>> {
         let newest_first = call
             .account_scope()
@@ -101,9 +105,9 @@ impl Listing {
         let kept = Kept::of(call.db(), copies.as_ref(), &ids).await?;
         let left: Vec<(Seat<'_>, Passage)> = newest_first
             .iter()
-            .map(|one| kept.seat(one))
+            .map(|one| kept.seat(one).when_meant(is_sent))
+            .filter(|seat| seat.is_only_here())
             .filter_map(|seat| Some((seat, seat.passage()?)))
-            .filter(|(_, passage)| matches!(passage, Passage::Failed | Passage::Waiting))
             .collect();
         let worst = left
             .iter()
@@ -150,12 +154,21 @@ impl ListSource for Listing {
         }
         let page = fetch_page(select, call, spec).await?;
         let voice = Voice::of(call).await?;
+        let sites: BTreeSet<&str> = page
+            .data
+            .iter()
+            .map(|row| row.site_id.as_str())
+            .chain(site)
+            .collect();
+        let sent = storages_of(call.db(), &sites).await?;
         let (heading, notice) = match site {
             Some(site) => (
                 Self::domain_of(call, site, &page.data)
                     .await?
                     .map(|domain| voice.say(HEADING, json!({ "domain": domain }))),
-                Self::only_here(call, &voice, site).await?.map(Box::new),
+                Self::only_here(call, &voice, site, sent.contains_key(site))
+                    .await?
+                    .map(Box::new),
             ),
             None => (page.heading, page.notice),
         };
@@ -167,7 +180,8 @@ impl ListSource for Listing {
             .into_iter()
             .map(|row| {
                 let attempt = Attempt::of(&row);
-                let seat = kept.seat(&attempt);
+                let is_sent = sent.contains_key(&row.site_id);
+                let seat = kept.seat(&attempt).when_meant(is_sent);
                 Listed {
                     stage: Stage::of(seat),
                     places: voice.places(seat),

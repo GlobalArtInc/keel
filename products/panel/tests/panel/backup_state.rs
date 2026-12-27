@@ -21,6 +21,8 @@ const ATTIC: &str = "01K5ZCM3RJ5X0V0H2Q9W8E7R6T";
 const COPIES: &str = "SELECT source_id || ' ' || state FROM backup_copy ORDER BY created_at, id";
 const FAILED: &str =
     "UPDATE backup_copy SET state = 'error', attempts = 1, error = 'backup.copy.error.missing'";
+const CHANGED: &str =
+    "UPDATE backup_copy SET state = 'error', attempts = 1, error = 'backup.copy.error.changed'";
 
 async fn second_storage(harness: &Harness) {
     let connected = CONNECTED.replace(STORAGE, ATTIC).replace("Cellar", "Attic");
@@ -95,11 +97,33 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
         json!(["sending", "queued", null, null])
     );
     execute(&harness, "UPDATE backup_storage SET state = 'down'").await;
+    execute(&harness, CHANGED).await;
+    let general = "The copy did not reach the storage and is only on this server";
+    let advised = "The archive on this server is not the one this copy was made of, so it is not sent. Choose the backup and press “Send to the storage”.";
+    for (who, text) in [(Who::Admin, advised), (Who::A1, general)] {
+        let page = seen(&harness, who, LIST, by_site.clone()).await;
+        assert_eq!(
+            json!([page["notice"]["title"], page["notice"]["text"]]),
+            json!([only_here, text])
+        );
+    }
+    ruled(&harness, 5, 0).await;
+    for who in [Who::Admin, Who::A1] {
+        let page = seen(&harness, who, OVERVIEW, json!({})).await;
+        assert_eq!(page["data"][0]["state"], "ok");
+        let page = seen(&harness, who, LIST, by_site.clone()).await;
+        let row = &page["data"][0];
+        assert_eq!(
+            json!([row["stage"], row["sending"], row["reason"], page["notice"]]),
+            json!(["ready", null, null, null])
+        );
+    }
+    ruled(&harness, 5, 5).await;
     execute(&harness, FAILED).await;
     let page = seen(&harness, Who::Admin, LIST, by_site.clone()).await;
     assert_eq!(
-        page["notice"]["text"],
-        "The archive is no longer on this server. Choose the backup and press “Send to the storage”."
+        json!([page["data"][0]["stage"], page["notice"]]),
+        json!(["unsent", null])
     );
 
     let whole = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
@@ -126,13 +150,14 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
         json!(["first", null, 0, null])
     );
 
-    let general = "The copy did not reach the storage and is only on this server";
+    let gone =
+        "The file of this backup is no longer on the server, and it never reached the storage";
     for who in [Who::A1, Who::Reseller] {
         let page = seen(&harness, who, OVERVIEW, json!({})).await;
         assert_eq!(page["total"], 2);
-        assert_eq!(page["data"][0]["reason"], general);
+        assert_eq!(page["data"][0]["reason"], gone);
         let page = seen(&harness, who, LIST, by_site.clone()).await;
-        assert_eq!(page["notice"]["text"], general);
+        assert_eq!(page["notice"], Value::Null);
         let row = &page["data"][0];
         assert_eq!(
             json!([
@@ -142,7 +167,7 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
                 row["places"],
                 row["reason"]
             ]),
-            json!([id, "unsent", "failed", ["Server"], general])
+            json!([id, "unsent", "failed", ["Server"], gone])
         );
         assert_eq!(row.get("storageId"), None);
     }
@@ -294,7 +319,10 @@ async fn a_copy_that_did_not_arrive_is_sent_at_once_to_the_storage_of_its_rule()
     execute(&harness, FAILED).await;
     let sent = harness.call(Who::Admin, SEND, ids.clone()).await;
     assert_eq!(data(&sent)["sent"], 1);
-    assert_eq!(rows(&harness, COPIES).await, queued);
+    eventually("a copy in error is tried at once as well", async || {
+        rows(&harness, tried).await == ["queued 2 backup.storage.error.sealed"]
+    })
+    .await;
     arrived(&harness, &id).await;
     assert_eq!(refusal(Who::Admin).await, conflict("nothing_to_send"));
     harness.finish().await;
@@ -340,7 +368,10 @@ async fn a_copy_the_rule_would_delete_is_not_sent_and_another_storage_takes_one_
     assert_eq!(data(&sent)["sent"], 1);
     let [error, stored] = before;
     let after = [format!("{old} Attic queued"), error, stored];
-    assert_eq!(rows(&harness, kept).await, after);
+    eventually("the other storage takes the copy", async || {
+        rows(&harness, kept).await == after
+    })
+    .await;
     harness.finish().await;
 }
 

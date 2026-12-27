@@ -7,13 +7,14 @@ use keel::sdk::sea_orm::FromQueryResult;
 use keel::sdk::system::Texts;
 use keel_system::backup::api::{Copies, CopyState, CopyView, StorageChoice, StorageState, choices};
 
-use crate::away::{Away, SOURCE};
+use crate::away::{ARCHIVE_GONE, Away, SOURCE};
 use crate::{STATE_ACTIVE, STATE_ERROR, backup};
 
 const HERE: &str = "hosting.backup.place.here";
 const STORAGE: &str = "hosting.backup.place.storage";
 const NOT_MADE: &str = "hosting.backup.reason.failed";
 const NOT_SENT: &str = "hosting.backup.reason.unsent";
+const NO_FILE: &str = "hosting.backup.reason.missing";
 const NOT_YET_SENT: &str = "hosting.backup.reason.waiting";
 const STORAGE_DOWN: &str = "hosting.backup.reason.storage_down";
 const STORAGE_FULL: &str = "hosting.backup.reason.storage_full";
@@ -124,6 +125,7 @@ impl Kept {
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
             storages: &self.storages,
+            is_meant_for_a_storage: true,
         }
     }
 }
@@ -133,6 +135,7 @@ pub(crate) struct Seat<'a> {
     pub(crate) attempt: &'a Attempt,
     copies: &'a [CopyView],
     storages: &'a BTreeMap<String, StorageChoice>,
+    is_meant_for_a_storage: bool,
 }
 
 struct Trouble<'a> {
@@ -155,7 +158,29 @@ impl<'a> Seat<'a> {
         self.attempt.is_made() && (self.attempt.local || self.is_stored())
     }
 
+    pub(crate) fn when_meant(self, is_meant_for_a_storage: bool) -> Self {
+        Self {
+            is_meant_for_a_storage,
+            ..self
+        }
+    }
+
+    pub(crate) fn is_only_here(self) -> bool {
+        let is_held_up = matches!(self.passage(), Some(Passage::Waiting | Passage::Failed));
+        is_held_up && !self.is_archive_gone()
+    }
+
+    fn is_archive_gone(self) -> bool {
+        self.fault().is_some_and(|(key, _)| key == ARCHIVE_GONE)
+    }
+
     pub(crate) fn passage(self) -> Option<Passage> {
+        self.progress().filter(|passage| {
+            self.is_meant_for_a_storage || matches!(passage, Passage::Queued | Passage::Sending)
+        })
+    }
+
+    fn progress(self) -> Option<Passage> {
         if !self.is_whole_here() {
             return None;
         }
@@ -221,7 +246,11 @@ impl<'a> Seat<'a> {
                 told: self.fault().or_else(|| self.obstacle()),
             }),
             Passage::Failed => Some(Trouble {
-                general: NOT_SENT,
+                general: if self.is_archive_gone() {
+                    NO_FILE
+                } else {
+                    NOT_SENT
+                },
                 told: self.fault(),
             }),
         }

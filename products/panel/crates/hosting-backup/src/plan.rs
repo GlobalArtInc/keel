@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
@@ -62,6 +64,28 @@ impl Plan {
     pub(crate) fn storage(self) -> Option<String> {
         self.remote.map(|remote| remote.storage)
     }
+}
+
+pub(crate) async fn storages_of(
+    db: &Db,
+    sites: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, String>> {
+    if sites.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let rule = rule::of_sites().one(db).await?;
+    let exceptions = schedule::Entity::find()
+        .filter(schedule::Column::SiteId.is_in(sites.iter().copied()))
+        .all(db)
+        .await?;
+    Ok(sites
+        .iter()
+        .filter_map(|site| {
+            let own = exceptions.iter().find(|own| own.site_id == *site);
+            let storage = Plan::of(rule.as_ref(), own).storage()?;
+            Some(((*site).to_owned(), storage))
+        })
+        .collect())
 }
 
 fn own(site: &schedule::Model) -> usize {

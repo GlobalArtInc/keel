@@ -12,7 +12,7 @@ use keel_system::backup::api::Copies;
 use keel_system::notify::api::{Problems, Raise, Severity};
 
 use crate::away::{Away, Places, SOURCE, begin, commit, settled};
-use crate::plan::Plan;
+use crate::plan::{Plan, Remote};
 use crate::{STATE_ACTIVE, backup, run};
 
 pub(crate) const PROBLEM: &str = "hosting.backup.problem.unsent";
@@ -50,6 +50,12 @@ struct Seen {
     plan: Plan,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Surplus {
+    pub(crate) copies: BTreeSet<String>,
+    pub(crate) keep: usize,
+}
+
 #[derive(Default)]
 struct Cleared {
     removed: BTreeSet<String>,
@@ -66,7 +72,11 @@ impl Held<'_> {
     }
 
     fn is_waiting(&self) -> bool {
-        self.is_local && matches!(self.away, Away::Failed | Away::Queued | Away::Sending)
+        self.is_on_the_way() || (self.is_local && self.away == Away::Failed)
+    }
+
+    fn is_on_the_way(&self) -> bool {
+        self.is_local && matches!(self.away, Away::Queued | Away::Sending)
     }
 }
 
@@ -158,12 +168,9 @@ fn weigh<'a>(newest_first: &[Held<'a>], plan: &Plan, moment: Moment) -> Verdict<
             .extend(that_are(Away::Nowhere).map(|row| row.id));
         verdict.archives.extend(&verdict.unsent);
     }
-    if let Some(remote) = &plan.remote {
-        let mut stored = newest_first.iter().filter(|row| row.is_there()).peekable();
-        if let Some(agreed) = stored.peek().and_then(|newest| newest.keep) {
-            let keep = remote.keep.max(agreed);
-            verdict.copies = stored.skip(keep).map(|row| row.id).collect();
-        }
+    if let Some(keep) = in_force(newest_first, plan) {
+        let stored = newest_first.iter().filter(|row| row.is_there());
+        verdict.copies = stored.skip(keep).map(|row| row.id).collect();
     }
     let newest = newest_first
         .iter()
@@ -179,32 +186,42 @@ fn weigh<'a>(newest_first: &[Held<'a>], plan: &Plan, moment: Moment) -> Verdict<
     verdict
 }
 
+fn in_force(newest_first: &[Held<'_>], plan: &Plan) -> Option<usize> {
+    let Remote { keep, .. } = plan.remote.as_ref()?;
+    let newest = newest_first.iter().find(|row| row.is_there())?;
+    Some(newest.keep?.max(*keep))
+}
+
 pub(crate) async fn surplus(
     db: &Db,
     copies: &dyn Copies,
     site: &str,
-    arriving: &BTreeSet<String>,
-) -> Result<BTreeSet<String>> {
+    chosen: &BTreeSet<String>,
+) -> Result<Option<Surplus>> {
     let seen = Seen::now(db, copies, site).await?;
     let nothing = BTreeSet::new();
     let held = seen.held(&nothing);
-    Ok(surplus_among(held, &seen.plan, arriving))
+    Ok(surplus_among(held, &seen.plan, chosen))
 }
 
 fn surplus_among(
     mut held: Vec<Held<'_>>,
     plan: &Plan,
-    arriving: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    for row in held.iter_mut().filter(|row| arriving.contains(row.id)) {
-        row.away = Away::Stored;
+    chosen: &BTreeSet<String>,
+) -> Option<Surplus> {
+    for row in &mut held {
+        if chosen.contains(row.id) || row.is_on_the_way() {
+            row.away = Away::Stored;
+        }
     }
     let extra = weigh(&held, plan, Moment::Hour).copies;
-    arriving
+    let copies = chosen
         .iter()
         .filter(|id| extra.contains(id.as_str()))
         .cloned()
-        .collect()
+        .collect();
+    let keep = in_force(&held, plan)?;
+    Some(Surplus { copies, keep })
 }
 
 fn agreed(before: &Verdict<'_>, now: &Verdict<'_>) -> BTreeSet<String> {
@@ -356,7 +373,6 @@ async fn raise<P>(call: &Call<P>, row: &backup::Model) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::Remote;
 
     fn plan(local: usize, keep: Option<usize>) -> Plan {
         Plan {
@@ -477,18 +493,30 @@ mod tests {
     #[test]
     fn a_copy_sent_by_hand_is_surplus_when_the_rule_would_delete_it_on_arrival() {
         let table = [
-            ("a:-stored/2 b:-stored/2 c:failed", 2, "c", ""),
-            ("a:-stored/2 b:-stored/2 c:failed", 3, "c", "c"),
-            ("a:-stored/2 b:failed c:-stored", 2, "b", "b"),
-            ("a:failed/1 b:-stored/3 c:-stored/3", 1, "a", "a"),
-            ("a:here b:here", 1, "a b", "a b"),
-            ("a:here/1 b:here/1 c:queued", 1, "a b c", "a"),
+            ("a:-stored/2 b:-stored/2 c:failed", 2, "c", Some(("c", 2))),
+            ("a:-stored/2 b:-stored/2 c:failed", 3, "c", Some(("", 3))),
+            (
+                "a:-stored/3 b:-stored c:-stored d:failed",
+                1,
+                "d",
+                Some(("d", 3)),
+            ),
+            ("a:-stored/2 b:failed c:-stored", 2, "b", Some(("", 2))),
+            ("a:queued/2 b:sending c:failed", 2, "c", Some(("c", 2))),
+            ("a:failed/2 b:queued c:queued", 2, "a", Some(("", 2))),
+            ("a:failed/1 b:-stored/3 c:-stored/3", 1, "a", Some(("", 1))),
+            ("a:here/1 b:here/1 c:queued", 1, "a b", Some(("b", 1))),
+            ("a:here b:here", 1, "a b", None),
         ];
-        for (rows, keep, sent, wanted) in table {
-            let arriving: BTreeSet<String> = sent.split(' ').map(str::to_owned).collect();
-            let found = surplus_among(backups(rows), &plan(1, Some(keep)), &arriving);
-            let left: Vec<&str> = sent.split(' ').filter(|id| !found.contains(*id)).collect();
-            assert_eq!(left.join(" "), wanted, "{rows} {keep}");
+        for (rows, keep, sent, expected) in table {
+            let chosen: BTreeSet<String> = sent.split(' ').map(str::to_owned).collect();
+            let found = surplus_among(backups(rows), &plan(1, Some(keep)), &chosen);
+            let found = found.map(|surplus| {
+                let copies: Vec<String> = surplus.copies.into_iter().collect();
+                (copies.join(" "), surplus.keep)
+            });
+            let expected = expected.map(|(copies, keep)| (copies.to_owned(), keep));
+            assert_eq!(found, expected, "{rows} {keep}");
         }
     }
 

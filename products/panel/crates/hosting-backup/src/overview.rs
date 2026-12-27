@@ -144,14 +144,14 @@ fn judged<'a>(newest_first: &'a [Attempt], kept: &'a Kept, cover: Cover) -> Judg
     let is_latest = |state: &str| latest.is_some_and(|latest| latest.state == state);
     let newest = newest_first
         .iter()
-        .map(|one| kept.seat(one))
+        .map(|one| kept.seat(one).when_meant(cover.is_sent))
         .find(|seat| seat.is_ready());
     let passage = newest.and_then(Seat::passage);
     let state = if is_latest(STATE_ERROR) {
         Standing::Failed
-    } else if cover.is_sent && passage == Some(Passage::Failed) {
+    } else if passage == Some(Passage::Failed) {
         Standing::Unsent
-    } else if cover.is_sent && passage == Some(Passage::Waiting) {
+    } else if passage == Some(Passage::Waiting) {
         Standing::Waiting
     } else if is_latest(STATE_PENDING) {
         Standing::Running
@@ -398,6 +398,7 @@ mod tests {
 
     type Sent = (CopyState, bool, &'static str);
     type Shown = (&'static str, bool, Option<&'static str>, Option<Sent>);
+    type Case<'a> = (&'a [Shown], Cover, Standing, Option<usize>, usize);
 
     const fn sent(state: CopyState, has_a_fault: bool, storage: &'static str) -> Shown {
         (
@@ -468,7 +469,7 @@ mod tests {
 
     #[test]
     fn a_site_stands_by_its_last_attempt_then_by_its_newest_backup_then_by_its_rule() {
-        let table: [(&[Shown], Cover, Standing, Option<usize>, usize); 24] = [
+        let table: [Case<'_>; 24] = [
             (&[], COPIED, Standing::First, None, 0),
             (&[], NOT_COPIED, Standing::Off, None, 0),
             (&[LOST], NOT_COPIED, Standing::Failed, None, 0),

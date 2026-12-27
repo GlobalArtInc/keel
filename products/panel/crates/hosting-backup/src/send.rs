@@ -9,13 +9,13 @@ use keel_system::cron::api::owner;
 
 use crate::away::{SOURCE, parcel};
 use crate::config::BackupConfig;
-use crate::count::surplus;
+use crate::count::{Surplus, surplus};
 use crate::ops::Vouched;
-use crate::plan::{Plan, Remote};
+use crate::plan::storages_of;
 use crate::run::SITE_ROW;
 use crate::seat::{Attempt, Kept, Remedy};
 use crate::tend::TEND;
-use crate::{MANAGE, backup, rule, schedule};
+use crate::{MANAGE, backup};
 
 const SEND: &str = "hosting.backup.send";
 const NOTHING: &str = "hosting.backup.error.nothing_to_send";
@@ -37,34 +37,17 @@ struct Asked {
     sent: usize,
 }
 
-async fn planned(tx: &Db, rows: &[backup::Model]) -> Result<BTreeMap<String, Remote>> {
-    let sites: BTreeSet<&str> = rows.iter().map(|row| row.site_id.as_str()).collect();
-    let rule = rule::of_sites().one(tx).await?;
-    let exceptions = schedule::Entity::find()
-        .filter(schedule::Column::SiteId.is_in(sites.iter().copied()))
-        .all(tx)
-        .await?;
-    Ok(sites
-        .into_iter()
-        .filter_map(|site| {
-            let own = exceptions.iter().find(|own| own.site_id == site);
-            let remote = Plan::of(rule.as_ref(), own).remote?;
-            Some((site.to_owned(), remote))
-        })
-        .collect())
-}
-
 async fn standing(
     tx: &Db,
     copies: &dyn Copies,
     ids: &[String],
-    planned: &BTreeMap<String, Remote>,
+    planned: &BTreeMap<String, String>,
 ) -> Result<BTreeSet<String>> {
     let known = copies.of(tx, SOURCE, ids).await?;
     let storages: BTreeSet<String> = known
         .into_iter()
         .map(|copy| copy.storage_id)
-        .chain(planned.values().map(|remote| remote.storage.clone()))
+        .chain(planned.values().cloned())
         .collect();
     let storages: Vec<String> = storages.into_iter().collect();
     let standing = held(tx, &storages).await?;
@@ -99,24 +82,30 @@ async fn tend_soon<P>(call: &Call<P>) -> Result<()> {
     Ok(())
 }
 
-type Fresh<'a> = (&'a backup::Model, &'a Remote, Remedy);
+type Fresh<'a> = (&'a backup::Model, &'a String, Remedy);
 
 async fn refuse_surplus(
     tx: &Db,
     copies: &dyn Copies,
     fresh: &[Fresh<'_>],
-    arriving: &BTreeSet<String>,
+    chosen: &BTreeSet<String>,
 ) -> Result<()> {
     let sites: BTreeSet<&str> = fresh
         .iter()
         .map(|(row, _, _)| row.site_id.as_str())
         .collect();
     for site in sites {
-        let extra = surplus(tx, copies, site, arriving).await?;
-        if let Some((row, remote, _)) = fresh.iter().find(|(row, _, _)| extra.contains(&row.id)) {
+        let Some(Surplus {
+            copies: extra,
+            keep,
+        }) = surplus(tx, copies, site, chosen).await?
+        else {
+            continue;
+        };
+        if let Some((row, _, _)) = fresh.iter().find(|(row, _, _)| extra.contains(&row.id)) {
             return Err(KeelError::conflict(SURPLUS)
                 .param("site", row.domain.as_str())
-                .param("count", remote.keep));
+                .param("count", keep));
         }
     }
     Ok(())
@@ -134,11 +123,11 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
         .lock_exclusive()
         .all(tx)
         .await?;
-    let planned = planned(tx, &rows).await?;
+    let sites: BTreeSet<&str> = rows.iter().map(|row| row.site_id.as_str()).collect();
+    let planned = storages_of(tx, &sites).await?;
     let standing = standing(tx, copies.as_ref(), &ids, &planned).await?;
     let kept = Kept::of(tx, copies.as_ref(), &ids).await?;
-    let mut arriving = BTreeSet::new();
-    let mut on_the_way = Vec::new();
+    let mut chosen = BTreeSet::new();
     let mut fresh = Vec::new();
     let mut is_tended = false;
     for row in &rows {
@@ -146,35 +135,33 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
         let Some(remedy) = kept.seat(&attempt).remedy() else {
             continue;
         };
-        arriving.insert(row.id.clone());
+        chosen.insert(row.id.clone());
         if remedy == Remedy::Hurry {
-            on_the_way.push(row.id.clone());
             continue;
         }
         is_tended |= remedy == Remedy::Tend;
-        let remote = planned
+        let storage = planned
             .get(&row.site_id)
-            .filter(|remote| standing.contains(&remote.storage))
+            .filter(|storage| standing.contains(*storage))
             .ok_or_else(|| KeelError::conflict(NO_STORAGE).param("site", row.domain.as_str()))?;
-        fresh.push((row, remote, remedy));
+        fresh.push((row, storage, remedy));
     }
-    if arriving.is_empty() {
+    if chosen.is_empty() {
         return Err(KeelError::conflict(NOTHING));
     }
-    refuse_surplus(tx, copies.as_ref(), &fresh, &arriving).await?;
-    copies.hurry(tx, SOURCE, &on_the_way).await?;
-    for (row, remote, remedy) in fresh {
+    refuse_surplus(tx, copies.as_ref(), &fresh, &chosen).await?;
+    for (row, storage, remedy) in fresh {
         if remedy == Remedy::Queue {
             let vouched = vouched(row)
                 .ok_or_else(|| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))?;
             let path = PathBuf::from(config.archive_path(&row.file));
             copies
-                .queue(tx, &remote.storage, parcel(row, &vouched, path)?)
+                .queue(tx, storage, parcel(row, &vouched, path)?)
                 .await?;
         }
         backup::Entity::update_many()
             .set(backup::ActiveModel {
-                storage_id: Set(Some(remote.storage.clone())),
+                storage_id: Set(Some(storage.clone())),
                 unsent: Set(None),
                 updated_at: Set(now),
                 ..Default::default()
@@ -183,12 +170,12 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
             .exec(tx)
             .await?;
     }
+    let chosen: Vec<String> = chosen.into_iter().collect();
+    copies.hurry(tx, SOURCE, &chosen).await?;
     if is_tended {
         tend_soon(call).await?;
     }
-    Ok(Asked {
-        sent: arriving.len(),
-    })
+    Ok(Asked { sent: chosen.len() })
 }
 
 pub(crate) fn send() -> FunctionDef {

@@ -111,6 +111,7 @@
       },
       "reason": {
         "failed": "The backup could not be made",
+        "missing": "The file of this backup is no longer on the server, and it never reached the storage",
         "storage_down": "The storage “{storage}” is not available",
         "storage_full": "The storage “{storage}” is full",
         "unsent": "The copy did not reach the storage and is only on this server",

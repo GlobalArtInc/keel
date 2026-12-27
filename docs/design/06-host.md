@@ -1361,7 +1361,7 @@ number of queries does not depend on the number of sites. `state` is the first o
 | `state` | When |
 |---|---|
 | `failed` | the last attempt ended with an error |
-| `unsent` | the plan names a storage, and the copy of the newest ready backup is in `error` or was never handed over |
+| `unsent` | the plan names a storage, which was to get the newest ready backup, but the copy is in `error` or could not be handed over |
 | `waiting` | the plan names a storage, and the copy of the newest ready backup is queued after an error, or its storage does not work |
 | `running` | the last attempt is being made |
 | `sending` | the copy of the newest ready backup is being sent, or is queued without an error for a storage that works |
@@ -1382,6 +1382,9 @@ A copy that waits because its storage is down or full has no error of its own, s
 that the storage of that name is not available or is full. The state of the storage comes with its name
 from `choices`.
 
+A backup that no storage was ever to get is neither `unsent` nor `waiting`. When the plan of a site names
+no storage, none of its backups is, whatever became of their copies. The list follows the same rule.
+
 `hosting.backup.list` has these fields in every row, made by the same code:
 
 | Field | What it says |
@@ -1398,7 +1401,10 @@ reads a general sentence and "Storage", since a reason can name a path of the se
 the domain, and a warning above the list when a copy of the site is `waiting` or `failed`, so that the
 backup is only on the server. The warning counts all backups of the site, not those of the page, and
 gives the reason of the newest `failed` one, or else of the newest `waiting` one. For a `failed` one an
-administrator also reads how to send it by hand.
+administrator also reads how to send it by hand. A copy that failed because the archive is gone from the
+server is `unsent`, but the warning leaves it out, since there is nothing left to send, and everybody
+else reads a sentence of its own. `unsent` of the row keeps the key `backup.copy.error.missing` when the
+archive was gone before the copy was queued.
 
 **Sending by hand.** `hosting.backup.send` is for administrators. It takes backups that are whole on this
 server and have not arrived:
@@ -1406,7 +1412,7 @@ server and have not arrived:
 | The copy | What happens |
 |---|---|
 | queued or being sent | `Copies::hurry`: a queued one is tried at once, also when its storage does not work |
-| in `error` | it is queued again through `Copies::queue` |
+| in `error` | it is queued again through `Copies::queue` and then tried at once in the same way |
 | none | the storage is written in the row, and `hosting.backup.tend` runs as a task to queue it, since only the agent can vouch for the archive |
 
 In the last two cases the storage is the one the plan of the site names now; without one the call is
@@ -1415,10 +1421,11 @@ server is passed over, and when nothing is left the answer is `hosting.backup.er
 
 A copy that arrives is counted like any other, and the usual pass follows. `keep_remote` of the row stays
 as it is, but when the backup sent by hand is the newest one in the storage, its number comes into force,
-and the older copies over it are deleted. So the call first counts as if all it takes had arrived, with
-the function that counts for the pass. When that would delete a copy of the last two cases at once, the
-whole call is refused with `hosting.backup.error.surplus`, the site and the number of the plan, and
-nothing is sent. A copy that is queued already is never refused, because it goes without the call as
+and the older copies over it are deleted. So the call first counts as if all it takes and all copies
+of the site that are queued or being sent had arrived, with the function that counts for the pass. When
+that would delete a copy of the last two cases at once, the whole call is refused with
+`hosting.backup.error.surplus`, and nothing is sent. The refusal names the site and the number that is in
+force in this count: that of the plan or that of the newest copy, whichever is larger. A copy that is queued already is never refused, because it goes without the call as
 well.
 
 **Running a rule now.** `hosting.backup.rules.run` is for administrators and takes `ids` of the list of
@@ -1426,8 +1433,11 @@ rules: `sites` is every site without an exception, any other id is the site of t
 the mode `off` or while the rule is off. An unknown id refuses the whole call. A site whose backup is
 already waiting in the queue or being made is left out, and so is a site with databases while they are
 turned off. The tasks are the same `hosting.backup.run` that the hourly job starts, and they are written
-in the transaction of the call; the rows of the rules are locked, so two calls at once do not take a site
-twice. `started` is how many began, and `next_at` stays as it is.
+in the transaction of the call. The rows of the rules are locked, so two calls at once do not take a site
+twice, with two exceptions: while the rule was never saved there is no row to lock, and a task of the
+hourly job can start next to the call. Then a site may be backed up once more than needed, which changes
+neither the schedule nor the number of copies that are kept. `started` is how many began, and `next_at`
+stays as it is.
 
 **The rules as a list.** `hosting.backup.rules` shows an administrator the rule in the first row, with
 the id `sites` and the number of sites without an exception, also when the rule is off or was never
