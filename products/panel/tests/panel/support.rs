@@ -71,6 +71,7 @@ exit 0
 const DPKG_QUERY: &str = "echo \"dpkg-query $*\" >> LOG\nif [ -f ROOT/dpkg-query.broken ]; then echo 'dpkg-query: the database is locked' >&2; exit 2; fi\nshift 2\nif [ $# -eq 0 ]; then\n  printf 'php8.4-fpm\\tii \\t8.4.29-1~deb13u1\\n'\n  set -- nginx php-fpm mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd\nfi\nmissing=0\nfor name; do\n  case $name in\n    nginx) version='1.26.3-3+deb13u1';;\n    php-fpm) version='2:8.4+96';;\n    mariadb-server|mariadb-client) version='1:11.8.3-0+deb13u1';;\n    postfix) version='3.10.5-1~deb13u1';;\n    dovecot-core|dovecot-imapd|dovecot-lmtpd) version='1:2.4.1+dfsg1-6';;\n    *) missing=1; continue;;\n  esac\n  printf '%s\\tii \\t%s\\n' \"$name\" \"$version\"\ndone\nexit $missing\n";
 const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -e ROOT/stopped-mariadb ]; then echo \"ERROR 2002 (HY000): Can't connect to local server through socket '/run/mysqld/mysqld.sock' (2)\" >&2; exit 1; fi\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\ncase \"$input\" in *'HEX(`host`) AS `h`'*) printf 'keel-row\\t6C6F63616C686F7374\\nkeel-end\\n';; *SCHEMATA*) if [ -f ROOT/mariadb-databases ]; then cat ROOT/mariadb-databases; fi;; esac\n";
 const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nif [ -f ROOT/hold-mariadb-dump ]; then : > ROOT/held-mariadb-dump; while [ -f ROOT/hold-mariadb-dump ]; do sleep 0.05; done; rm -f ROOT/held-mariadb-dump; fi\nfor last; do :; done\nif [ -e \"ROOT/stops-at-$last\" ]; then : > ROOT/disabled-mariadb; : > ROOT/stopped-mariadb; fi\nif [ -e ROOT/stopped-mariadb ]; then echo \"mariadb-dump: Got error: 2002: Can't connect to local server\" >&2; exit 2; fi\nprintf -- '-- dump of %s\\n' \"$last\"\n";
+const SETPRIV: &str = "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";
 const KEEL: &str = r#"echo "keel $*" >> LOG
 [ "$1" = agent-exec ] && [ "$2" = --uid ] || exit 126
@@ -153,6 +154,7 @@ impl Site {
             ("systemctl", SYSTEMCTL),
             ("mariadb", MARIADB),
             ("mariadb-dump", MARIADB_DUMP),
+            ("setpriv", SETPRIV),
             ("tar", TAR),
             ("dpkg-query", DPKG_QUERY),
             ("keel", KEEL),
@@ -209,6 +211,7 @@ impl Site {
     groupadd: {bin}/groupadd
     groupdel: {bin}/groupdel
     usermod: {bin}/usermod
+    setpriv: {bin}/setpriv
     systemctl: {bin}/systemctl
     dpkg_query: {bin}/dpkg-query
     shells: {shells}

@@ -408,7 +408,7 @@ impl Site {
         .expect("the package archive");
         write_stubs(root);
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }}, {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}}, {MARK_CLASS}: {{}} }} }}\n    dns: {{ drop_in_prefix: keel-dns-, classes: {{ {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}} }} }}\n  tools:\n    agent_dir: {root}/agent\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n    jobs: {root}/jobs\n    credentials: {root}/credentials\n",
+            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }}, {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}}, {MARK_CLASS}: {{}} }} }}\n    dns: {{ drop_in_prefix: keel-dns-, classes: {{ {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}} }} }}\n  tools:\n    agent_dir: {root}/agent\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n    jobs: {root}/jobs\n    credentials: {root}/credentials\n    setpriv: {root}/bin/setpriv\n",
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).expect("the policy");
@@ -564,6 +564,11 @@ fi
     );
     stub(
         root,
+        "setpriv",
+        "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+    );
+    stub(
+        root,
         "mariadb-dump",
         "{ printf 'mariadb-dump|'; printf '%s|' \"$@\"; printf '\\n'; } >> LOG\nfor last; do :; done\nprintf -- '-- dump of %s\\n' \"$last\"\n",
     );
@@ -707,7 +712,7 @@ fn mariadb_exec_runs_a_fixed_statement_with_quoted_names_and_dumps_into_a_root()
     let line = site.audit_line(site.last_id());
     assert!(line.contains("op=mariadb.exec"), "{line}");
     assert!(line.contains("outcome=ok"), "{line}");
-    let client = "mariadb|--batch|--sandbox|--default-character-set=utf8mb4|";
+    let client = "mariadb|--batch|--sandbox|--binary-mode|--default-character-set=utf8mb4|";
     let calls = site.calls();
     let invocations = calls
         .split(|line| line == client)
@@ -764,7 +769,7 @@ fn mariadb_exec_runs_a_fixed_statement_with_quoted_names_and_dumps_into_a_root()
         ),
         (
             invocations[6],
-            "DROP DATABASE IF EXISTS `kd_site_wp`;",
+            "DROP DATABASE IF EXISTS `kd_site_wp`;\nDROP USER IF EXISTS 'keel.definer.kd_site_wp'@'localhost';",
             "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'kd_site_wp';",
         ),
     ] {
@@ -775,16 +780,10 @@ fn mariadb_exec_runs_a_fixed_statement_with_quoted_names_and_dumps_into_a_root()
             .rposition(|line| line == "BEGIN NOT ATOMIC")
             .map(|at| &seed[at..])
             .expect("the block of the statement");
-        assert_eq!(
-            block,
-            [
-                "BEGIN NOT ATOMIC",
-                statement,
-                journal,
-                "END//",
-                "DELIMITER ;"
-            ]
-        );
+        let mut expected = vec!["BEGIN NOT ATOMIC"];
+        expected.extend(statement.lines());
+        expected.extend([journal, "END//", "DELIMITER ;"]);
+        assert_eq!(block, expected);
         assert!(
             seed.iter()
                 .any(|line| line.contains("VALUES ('demo', 'kd_');")),
@@ -902,6 +901,8 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+const LOADING: &str = "mariadb|--batch|--sandbox|--binary-mode|--default-character-set=utf8mb4|--comments|--local-infile=0|--host=localhost|--protocol=socket|--user=keel.definer.kd_site_wp|kd_site_wp|";
+
 fn sealed_dump(site: &Site, name: &str, content: &str) -> PathBuf {
     let dump = site.root().join("dumps").join(name);
     fs::write(&dump, content).expect("a dump");
@@ -926,13 +927,19 @@ fn mariadb_exec_imports_only_a_dump_the_agent_sealed_into_one_database() {
         json!({ "statement": "import", "database": "kd_site_wp", "source": { "root": "dumps", "name": "keel-demo-2.sql" } }),
     );
     assert_eq!(data(&answer), &json!({}));
+    let calls = site.calls();
+    let loaded = calls
+        .iter()
+        .position(|line| line == LOADING)
+        .expect("the client that loads the dump");
     assert_eq!(
-        site.calls(),
-        [
-            "mariadb|--batch|--sandbox|--default-character-set=utf8mb4|kd_site_wp|",
-            "DROP TABLE IF EXISTS `t`;",
-            "CREATE TABLE `t` (a INT);",
-        ]
+        calls[loaded + 1..],
+        ["DROP TABLE IF EXISTS `t`;", "CREATE TABLE `t` (a INT);"]
+    );
+    let locked = "ALTER USER 'keel.definer.kd_site_wp'@'localhost' ACCOUNT LOCK;";
+    assert!(
+        calls[..loaded].iter().any(|line| line == locked),
+        "{calls:?}"
     );
     std::os::unix::fs::symlink(&dump, site.root().join("dumps/keel-demo-3.sql")).expect("a link");
     sealed_dump(&site, "keel-demo-4.sql", "CREATE TABLE `u` (a INT);\n");
@@ -999,7 +1006,7 @@ fn mariadb_exec_imports_only_a_dump_the_agent_sealed_into_one_database() {
         let line = site.audit_line(site.last_id());
         assert!(line.contains(&format!("outcome={key}")), "{args}: {line}");
     }
-    assert_eq!(site.calls().len(), 3, "{:?}", site.calls());
+    assert_eq!(site.calls(), calls);
 }
 
 #[test]
@@ -1048,10 +1055,7 @@ fn mariadb_exec_runs_the_client_sandboxed_so_a_shell_escape_in_a_dump_runs_nothi
     );
     let detail = refused(&answer, "host.error.exec_failed");
     assert!(detail.contains("sandbox"), "{detail}");
-    assert_eq!(
-        site.calls().first().map(String::as_str),
-        Some("mariadb|--batch|--sandbox|--default-character-set=utf8mb4|kd_site_wp|")
-    );
+    assert!(site.calls().iter().any(|line| line == LOADING));
     assert!(!marker.exists(), "the shell escape ran");
 }
 

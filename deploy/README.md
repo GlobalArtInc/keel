@@ -521,11 +521,12 @@ The databases are dumped through `mariadb.exec` into `dumps` first; the agent op
 `hosting.backup.pack` of the policy class `backup` walks the document root and the maildirs by
 descriptor without following a link, and `hosting.backup.unpack` puts the files back as the
 hosting user and the mail as the owner of `/var/lib/keel-panel-mail`, while `mariadb.exec import`
-loads the dumps. The agent records the SHA-256 of every dump and archive it writes in a file
-`.<name>.sha256` beside it, owned by root with mode 0600, which no operation of the catalogue can
-name: a dump that changed after `mariadb-dump` wrote it is not packed, an archive that changed after
-the pack is not unpacked, and `import` loads only a dump in `dumps` that the unpack wrote as root
-with its digest intact. An archive that leaves the server goes with a tag from
+loads each dump as an account of its database. The agent records the SHA-256 of every dump and
+archive it writes in a file `.<name>.sha256` beside it, owned by root with mode 0600, which no
+operation of the catalogue can name: a dump that changed after `mariadb-dump` wrote it is not packed,
+an archive that changed after the pack is not unpacked, and `import` loads only a dump in `dumps`
+that the unpack wrote as root with its digest intact. An archive that leaves the server
+goes with a tag from
 `hosting.backup.vouch`, made with the key of the agent in `/var/lib/keel-agent`, a directory of root
 with mode 0700 that also holds the records of its jobs and that the agent makes when it first needs
 it; when the archive comes back through the root `transfer`, the agent unpacks it only with that tag.
