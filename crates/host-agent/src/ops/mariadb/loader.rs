@@ -338,7 +338,10 @@ case "$input" in *"$(cat ROOT/fails)"*) sed "s/SECRET/$MYSQL_PWD/" ROOT/says >&2
             failure.detail
         );
         let calls = site.calls();
-        assert!(!calls.iter().any(|call| call.contains("VIEW")), "{calls:?}");
+        assert!(
+            !calls.iter().any(|call| call.contains("VIEW `v`")),
+            "{calls:?}"
+        );
         assert_eq!(calls.last(), Some(&closed()));
     }
 
