@@ -282,7 +282,7 @@
           "too_many": "The file names too many contexts",
           "unreadable": "This is not a kubeconfig file"
         },
-        "forbidden": "The key has no right to ask the cluster",
+        "forbidden": "The account of Keel has no right to this in the cluster",
         "key": "The address changes only together with a new key",
         "metrics": "The cluster has no metrics.k8s.io",
         "missing": "This is needed",
@@ -773,7 +773,7 @@
       },
       "ready": {
         "not_ready": "Not ready",
-        "paused": "Paused",
+        "paused": "Suspended",
         "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
@@ -838,7 +838,7 @@
         "open": "Open"
       },
       "column": {
-        "message": "Status",
+        "message": "Message",
         "namespace": "Namespace",
         "ready": "Ready"
       },
@@ -848,7 +848,7 @@
       },
       "ready": {
         "not_ready": "Not ready",
-        "paused": "Paused",
+        "paused": "Suspended",
         "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
@@ -889,7 +889,7 @@
       },
       "ready": {
         "not_ready": "Not ready",
-        "paused": "Paused",
+        "paused": "Suspended",
         "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
@@ -958,7 +958,7 @@
         "open": "Open"
       },
       "column": {
-        "message": "Status",
+        "message": "Message",
         "namespace": "Namespace",
         "ready": "Ready"
       },
@@ -968,7 +968,7 @@
       },
       "ready": {
         "not_ready": "Not ready",
-        "paused": "Paused",
+        "paused": "Suspended",
         "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
@@ -1151,7 +1151,7 @@
       },
       "ready": {
         "not_ready": "Not ready",
-        "paused": "Paused",
+        "paused": "Suspended",
         "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
@@ -1369,7 +1369,7 @@
           "title": "There is no such object"
         },
         "silent": {
-          "text": "{reason}. Open the page again to repeat",
+          "text": "{reason}",
           "title": "The object was not read"
         }
       },
@@ -1658,10 +1658,10 @@
       "recheck": "Check again",
       "refresh": "Refresh",
       "showing": {
-        "count": "{count} namespaces",
+        "count": "Showing {count} chosen namespaces",
         "elsewhere": "{count} more in other namespaces",
         "none": "No problems in the chosen namespaces",
-        "one": "1 namespace",
+        "one": "Showing 1 chosen namespace",
         "pods": "{running} in {count} namespaces",
         "podsInOne": "{running} in 1 namespace"
       },

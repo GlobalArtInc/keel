@@ -178,7 +178,7 @@ async fn the_page_of_a_node_shows_what_it_is_and_the_pods_on_it() {
             ["kube.node.fact.kernel", "6.1.0"],
             ["kube.node.fact.runtime", "containerd://2.0"],
             ["kube.node.fact.architecture", "arm64"],
-            ["kube.node.fact.cpu", "3.92"],
+            ["kube.node.fact.cpu", "3.92 cores"],
             ["kube.node.fact.memory", "8.0 GiB"],
             ["kube.node.fact.pods", "110"],
             ["kube.node.fact.taints", "gpu=yes:NoSchedule, edge"],

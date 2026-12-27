@@ -86,7 +86,8 @@ impl Own for Nodes {
                 Column::new(STATUS, ColumnType::Status)
                     .sortable()
                     .filter_options(NodeStatus::ALL.map(NodeStatus::key))
-                    .map(NodeStatus::ALL.map(|status| (status.key(), tone(status)))),
+                    .map(NodeStatus::ALL.map(|status| (status.key(), tone(status))))
+                    .beside(),
             ),
             CPU_TOTAL | MEMORY_TOTAL => None,
             CPU | MEMORY => Some(Column::new(own.key, ColumnType::Text).sortable()),

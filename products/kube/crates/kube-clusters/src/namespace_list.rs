@@ -59,7 +59,8 @@ impl Own for Namespaces {
                 Column::new(STATUS, ColumnType::Status)
                     .sortable()
                     .filter_options([ACTIVE, TERMINATING])
-                    .map([(ACTIVE, Tone::Success), (TERMINATING, Tone::Warning)]),
+                    .map([(ACTIVE, Tone::Success), (TERMINATING, Tone::Warning)])
+                    .beside(),
             ),
             _ => Some(plain(own)),
         }

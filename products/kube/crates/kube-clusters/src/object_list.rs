@@ -1229,7 +1229,12 @@ fn is_placed(section: &Section) -> bool {
 
 pub(crate) fn plain(own: &OwnColumn) -> Column {
     if let Some(standing) = own.standing {
-        return standing.column(own.key);
+        let column = standing.column(own.key);
+        return if own.is_beside {
+            column.beside()
+        } else {
+            column
+        };
     }
     let kind = match own.shape {
         Shape::Number => ColumnType::Number,
@@ -1370,6 +1375,7 @@ mod tests {
             shape: Shape::Number,
             standing: None,
             is_placed: false,
+            is_beside: false,
         },
         OwnColumn {
             key: "class",
@@ -1378,6 +1384,7 @@ mod tests {
             shape: Shape::Text,
             standing: None,
             is_placed: false,
+            is_beside: false,
         },
     ];
 
@@ -1511,6 +1518,7 @@ mod tests {
             shape: Shape::Size,
             standing: None,
             is_placed: false,
+            is_beside: false,
         }];
         let sized = |size: &str| Line {
             pause_unread: false,
