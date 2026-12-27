@@ -11,7 +11,7 @@ use keel::types::{ErrorCode, Scope, Via};
 use keel::{ExitCode, Runtime};
 use keel_host::api::{HostExecutor, Origin};
 use keel_system::cron::api::{Outcome, Scheduler};
-use keel_testkit::{Harness, Reply, Who, tokio};
+use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 use tar::{Archive, EntryType};
 
 use crate::mail::{domain_of_a1, mail};
@@ -24,17 +24,24 @@ use crate::support::{
 
 pub(crate) const DOMAIN: &str = "shop.example.org";
 const ADDRESS: &str = "info@shop.example.org";
-const DATABASE: &str = "hp_shop_wp";
+pub(crate) const DATABASE: &str = "hp_shop_wp";
 const CLIENTS: &str = "INSERT INTO hosting_database_server (id, name, kind, via, host, port, login, password_enc, tls, state, cluster, socket, created_at, updated_at) VALUES ('01K5ZCM3RJ5X0V0H2Q9W8E7R6T', 'Clients', 'postgresql', 'network', '127.0.0.1', 1, 'keel', 'sealed', 'off', 'connected', '17/clients', '/run/keel-panel-pg', now(), now()) RETURNING id";
 const PASSWORD: &str = "correct horse battery";
 const CREATE: &str = "hosting.backup.create";
 pub(crate) const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
-const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting_backup/download";
+pub(crate) const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting_backup/download";
 
 pub(crate) async fn panel(site: &Site, at: Option<DateTime<Utc>>) -> Harness {
-    let builder = mail(site, composed(site)).section(
+    panel_of(site, composed(site), at).await
+}
+
+pub(crate) async fn panel_of(site: &Site, base: Builder, at: Option<DateTime<Utc>>) -> Harness {
+    let builder = mail(site, base).section(
         "hosting_backup",
-        json!({ "archives_dir": site.path("backups").display().to_string() }),
+        json!({
+            "archives_dir": site.path("backups").display().to_string(),
+            "transfer_dir": site.path("transfer").display().to_string(),
+        }),
     );
     match at {
         Some(at) => builder.clock(at),
@@ -185,7 +192,7 @@ pub(crate) fn archive(site: &Site, id: &str) -> PathBuf {
         .join(format!("keel-panel-{id}.tar.zst"))
 }
 
-fn leftovers(site: &Site, root: &str) -> Vec<String> {
+pub(crate) fn leftovers(site: &Site, root: &str) -> Vec<String> {
     fs::read_dir(site.path(root))
         .expect("the root")
         .map(|entry| {
@@ -657,11 +664,16 @@ async fn a_backup_cut_by_a_restart_becomes_an_error_that_can_be_deleted() {
     for name in own.iter().chain([&foreign]) {
         fs::write(site.path("dumps").join(name), "-- half").expect("a dump left behind");
     }
+    let upload = format!("keel-panel-upload-{run}");
+    for name in [&format!("keel-panel-{run}.tar.zst"), &upload] {
+        fs::write(site.path("transfer").join(name), "half").expect("a file left behind");
+    }
     let database = harness.stop().await;
 
     let harness = composed(&site).database(database).boot().await;
-    eventually("only the dumps of cut backups are removed", async || {
+    eventually("only the files of cut backups are removed", async || {
         leftovers(&site, "dumps") == [foreign.clone()]
+            && leftovers(&site, "transfer") == [upload.clone()]
     })
     .await;
     let stored = "SELECT state || ' ' || coalesce(error, '-') FROM hosting_backup ORDER BY 1 DESC";
@@ -1000,14 +1012,7 @@ async fn under_bare_names_a_bare_home_and_an_old_prefixed_home_are_packed_and_re
 async fn while_the_databases_are_off_only_sites_without_databases_here_are_backed_up() {
     let site = Site::new();
     let start: DateTime<Utc> = "2026-09-26T02:30:00Z".parse().expect("an instant");
-    let harness = mail(&site, composed_data(&site))
-        .section(
-            "hosting_backup",
-            json!({ "archives_dir": site.path("backups").display().to_string() }),
-        )
-        .clock(start)
-        .boot()
-        .await;
+    let harness = panel_of(&site, composed_data(&site), Some(start)).await;
     let (held, _) = hosted(&harness, &site).await;
     let database = json!({ "name": DATABASE });
     let database = created(&harness, "hosting.database.create", database).await;

@@ -21,16 +21,20 @@ pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
     let executor = ctx.require::<dyn HostExecutor>()?;
     ctx.spawn(async move {
         let host = executor.on(Origin::installation(PRODUCT, &started.to_string()));
-        match run::sweep_dumps(&host, &started).await {
-            Ok(0) => {}
-            Ok(files) => tracing::warn!(
-                files,
-                "removed the dumps that site backups and restores cut short by the last stop had left"
-            ),
-            Err(error) => tracing::error!(
-                error = %error,
-                "the dumps left by site backups and restores cut short by the last stop were not all removed; the next start tries again"
-            ),
+        for (root, run_of) in run::LEFT_BEHIND {
+            match run::sweep(&host, root, run_of, &started).await {
+                Ok(0) => {}
+                Ok(files) => tracing::warn!(
+                    root,
+                    files,
+                    "removed the files that site backups and restores cut short by the last stop had left"
+                ),
+                Err(error) => tracing::error!(
+                    root,
+                    error = %error,
+                    "the files left by site backups and restores cut short by the last stop were not all removed; the next start tries again"
+                ),
+            }
         }
     });
     Ok(())
