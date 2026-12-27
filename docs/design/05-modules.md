@@ -186,7 +186,11 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `keel_sdk::terminal::Decoder`: a frame is `0`, a length of two bytes and that many bytes of input,
   or `1`, the columns and the rows, two bytes each and from 1 to 500, the higher byte first. The
   decoder takes the bytes cut anywhere, holds one frame at most and does not go on after a frame it
-  does not know; the bytes to the screen have no frames.
+  does not know; the bytes to the screen have no frames. The exchange itself is
+  `keel_sdk::terminal::relay`, one for every product: it carries both directions, ends a terminal
+  after half an hour without input, asks the module every 10 seconds whether the access still
+  holds, and closes with a last line; the module brings the far side and the words, a
+  `TerminalSession`.
 - Raw routes under `/api/v1/x/<module>/…`, behind authentication and the guards of the pipeline
   and with an audit event. They exist for upload, download and streams of lines, not as a second
   way to expose functions, and are the kernel's own projection: a function of kind `download` or
