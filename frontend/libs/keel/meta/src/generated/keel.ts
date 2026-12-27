@@ -570,6 +570,7 @@ export interface ScreenPage {
   note_after?: PageNote[];
   hint?: string | null;
   hint_from?: string | null;
+  notes_from?: string | null;
 }
 export interface PageNote {
   text: string;

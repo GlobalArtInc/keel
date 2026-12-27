@@ -257,7 +257,7 @@ the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `proces
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
-| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox`, `--binary-mode` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed, as an account of that database (see "Loading a MariaDB dump"); the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
+| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox`, `--binary-mode`, `--skip-force` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed, as an account of that database (see "Loading a MariaDB dump"); the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
 | `host.postgres.dump`, `host.postgres.import` | `{ database, dest }` and `{ database, source, size, access }`: one database of the PostgreSQL cluster of the accounts, `17/clients`, into a sealed dump of the root `dumps`, and back out of one; the dump answers `{ bytes, size }`, the bytes of the file and of the database, and the import takes that `size` to ask for room; `access` lists `{ login, write }`, the logins that get their rights back | only where the policy allows the program `postgresql` of the software catalogue; a name of at most 57 bytes, a lowercase letter and then `[a-z0-9_-]`, not `pg_…` and not a reserved one, whose database belongs to `<name>_owner`, a role that neither logs in nor holds a privilege; no statement, role or file of the cluster comes from the request (see "PostgreSQL dumps") |
 
 ### The software catalogue
@@ -1042,7 +1042,7 @@ address the journal does not hold for the product. A name the journal does not h
 
 The check and the action are one compound statement, `BEGIN NOT ATOMIC ... END`, in one run of the
 client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`), `'KA002'`
-(`host.error.exists`), `'KA003'` (`host.error.not_found`) or `'KA004'` (`host.error.unsupported`),
+(`host.error.exists`), `'KA003'` (`host.error.not_found`) or `'KA004'` (`host.error.exec_failed`),
 which ends the statement before anything changes, even under `--force`, and the answer carries the
 reason without the script the client echoes on a failure. A statement over every address of a login
 reads the addresses first, and its block checks that the journal still holds exactly those before it
@@ -1064,7 +1064,8 @@ every script carries it as well.
 one database: `read` grants `SELECT` and `SHOW VIEW`; `write` grants `INSERT`, `UPDATE`, `DELETE`,
 `LOCK TABLES`, `CREATE TEMPORARY TABLES` and `EXECUTE`; `change` grants `CREATE`, `ALTER`, `DROP`,
 `INDEX`, `REFERENCES`, `CREATE VIEW`, `CREATE ROUTINE`, `ALTER ROUTINE`, `EVENT` and `TRIGGER`; each
-on `` `db`.* `` with underscores escaped, at every address in `hosts`. The block first takes every
+on `` `db`.* `` with underscores escaped, at every address in `hosts`. In a database an import has filled,
+`change` grants `SHOW CREATE ROUTINE` as well (see "Loading a MariaDB dump"). The block first takes every
 privilege on that database away, `GRANT OPTION` given by hand included, then grants the flags, so a
 cleared flag removes its privileges and no flag leaves none. `hosts` is the address set of the
 login, 1 to 32 addresses each named once: an address it did not have gets an account with the
@@ -1109,7 +1110,12 @@ that name.
 
 ### Loading a MariaDB dump
 
-`import` loads every dump as an account of the one database it goes into:
+`import` first checks the database in a run of the client of its own. It answers `host.error.exec_failed`
+with the reason when a table of the database has a foreign key to another database, or when the dump has
+functions or triggers while the server writes a binary log without `log_bin_trust_function_creators`. The
+refusal changes neither the database nor its loading account and ends no session.
+
+A dump that passes is loaded as an account of the one database it goes into:
 
 1. The agent makes the account `keel.definer.<database>`@`localhost` anew, with a random password and
    the privileges behind `read`, `write` and `change` of `privileges.set` on this database, and
@@ -1119,22 +1125,39 @@ that name.
    option file open to that user must not set a `password`, since the client prefers it.
 3. The first byte of the dump is passed on once the client has signed in and the agent has locked the
    account. The session that is open goes on, and no other can begin, so a stop at any later point
-   leaves a locked account. A client that has not signed in within 30 seconds fails the import.
+   leaves a locked account. A client that has not signed in within 30 seconds fails the import before
+   the database changes; the usual reasons are a `password` in an option file of the client and an
+   `init_connect` of the server that fails for this account.
 4. On the way the agent takes out `DEFINER=` with its account at the beginning of the lines
    `mariadb-dump` puts it on, so the views, triggers, routines and events of the dump belong to the
    account. It also takes out the first line, which only turns on the sandbox the client already has
    and which some releases of the client refuse under `--binary-mode`.
-5. When the import fails, the agent ends what the account still runs. The answer keeps the key of the
-   failure and says that the database holds at most a part of the dump.
+5. After a dump that loaded whole, when the database has procedures or functions, the agent gives
+   `SHOW CREATE ROUTINE` on it, a privilege MariaDB has since 11.3, to every account whose own row for
+   this database in `mysql.db` has `ALTER ROUTINE`. The routines belong to the loading account, and this
+   privilege lets those accounts read and copy their text. A `privileges.set` with `change` gives it to
+   its login too, as long as the database has a loading account. `privileges.set` without `change`,
+   `revoke`, `database.drop` and `user.drop` take it away with the others.
+6. When the import fails, the agent ends what the account still runs. The answer keeps the key of the
+   failure and says either that the database is unchanged or that it holds at most a part of the dump.
+   In the second case tables of the dump stand next to those the database had before.
 
 The account stays, since the objects of the database work through it, also while it is locked. It is
 in no list of logins, its name is not one a product can ask for, and `database.drop` removes it. An
 import into a database made again makes it again.
 
-A dump with a view or a foreign key that names another database ends with the error of the server. A
-server that writes a binary log takes functions and triggers from such an account only with
-`log_bin_trust_function_creators`. Without it `import` answers `host.error.unsupported` to a dump that
-has any, before it changes anything.
+A view in the dump that reads another database, or a foreign key to one that only the dump has, ends the
+import with the error of the server on the way.
+
+A procedure, function, trigger or event that uses another database loads, but it runs with the rights of
+the loading account and fails until somebody with rights on both databases creates it again. A procedure
+or function with `SQL SECURITY INVOKER` runs with the rights of whoever calls it and is not affected. The
+answer names up to 20 of the affected ones in `usesAnotherDatabase`, such as `["procedure p", "trigger t"]`,
+and leaves the field out when there are none. The agent looks in their text for the names of databases on
+which an account of this database also has rights in `mysql.db`, so it names no others, and it can name one
+that only has a table or an alias of the same name. The grant and the list after a loaded dump are two runs
+of the client, and neither fails the import: each writes its own warning to the log of the agent. On
+MariaDB before 11.3 an account does not see the text of the routines after an import.
 
 ### PostgreSQL dumps
 
@@ -1425,6 +1448,16 @@ The footer counts all sites the caller sees, whatever the filter: in order are `
 missing and a site without an exception is `off`, an administrator gets a warning that opens
 `hosting.backup.rule.edit`.
 
+An administrator also has a row for every database of another server that has a copy, or that the rule of
+its server lists by name. Its `kind` is `database`, its icon `database`, and it stands by the same states,
+with the rule of its server in place of the rule of all sites; a copy being made is `running`. The server
+is not asked, so a database the rule takes with all the others has a row from its first attempt on.
+`domain` holds its name, with the name of the server in brackets when another database of the list has the
+same name. A database of a server the panel no longer has is always named with that server and the word
+"removed", or with "server removed" when the name is not known. Such a row carries `server` and `database`,
+and `copyable` while the panel still has the server. With databases in the list the footer counts sites and databases apart. Nobody else gets these
+rows, and the answer and the queries of everybody else do not change.
+
 A copy that waits because its storage is down or full has no error of its own, so an administrator reads
 that the storage of that name is not available or is full. The state of the storage comes with its name
 from `choices`.
@@ -1466,15 +1499,17 @@ A row of it names the site, a link to `hosting.backup.site.list` with `scope.sit
 `reason`, `lastAt`, `places`, `copies` and `size`; the icon comes from `icon` of the row. The filter of
 the state is pinned and offers `attention` and `off`. The toolbar makes a backup and opens the list by
 date, and the menu of a row opens the list of the site and the form of a backup filled with it. A
-caller who sees no site at all gets a notice instead of the table, which opens `hosting.site.create`
-when the caller may. Both lists show `stage` as their only column of the state, with `places` and
-`reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
+caller whose list would be empty, with no site and no database, gets a notice instead of the table, which
+opens `hosting.site.create` when the caller may. Both lists show `stage` as their only column of the
+state, with `places` and `reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
 list by date names the site in every row; the list of a site has no column for it and begins with
 `createdAt`. They have the same actions. A row that is not `available` offers neither a download nor a
 restore, and "Send to the storage" stands for a row that is `sendable`, for an administrator alone.
 Before a restore or a deletion every chosen backup is named by its site and the time it was made. The
 overview and both lists are read again after `backup.copy.settled`, which says that the sending of a
-copy ended, well or not.
+copy ended, well or not. A row of a database links to `hosting.backup.database.list` with `scope.server`
+and `scope.database`, and its menu opens that list and starts a copy of the database through
+`hosting.backup.database.run`.
 
 **A site in the form of a backup.** A form asks `hosting.backup.sites` for the site it already holds
 by searching for its id. A search that is an id, and `values`, answer with those of the named sites
@@ -1529,6 +1564,13 @@ words (`Pace` of `cron`); how many copies stay where. The row of the rule cannot
 own action opens `hosting.backup.rule.edit`. Above the rows stands a line saying that a new site comes
 under the rule at once, or, while the rule is off, the warning that opens it.
 
+After the exceptions stands a row for every PostgreSQL server of the network, by name, with the `kind`
+`server` and the id of the server, also while its rule was never saved. `scope` says that it is turned
+off, that all databases are taken or how many are listed, or else why the last hourly pass got no list.
+The server is not asked. The row cannot be selected. Its link and its menu open
+`hosting.backup.database.rule.edit`, and its menu starts the rule through
+`hosting.backup.database.rule.run`; a rule of its own and the deletion do not apply to it.
+
 **The screens.** The forms of the rule and of a schedule take the time from lists (`Timing` of `cron`);
 a call that gives only `schedule` works too. An optional number of these forms has no switch for
 unlimited. The mode `off` hides when the site is backed up and where its copies stay; what is hidden is
@@ -1559,8 +1601,131 @@ field that is left out, for everybody. A client changes the time and `keep` of i
 leaves the other fields as they are. It can neither change a row in the mode `off` nor delete a row in
 which the administrator set something.
 
-The locks are taken in one order: the rows of `hosting_backup` by id, the storages by id, the rows of
-`backup_copy`, the rule, the exceptions by id.
+**Databases on other PostgreSQL servers.** A server connected over the network belongs to no site, so
+the panel copies its databases one by one, without the agent. `RemotePostgres` of `keel_hosting_db::api`
+gives the servers, their databases with those the panel does not know, and the means to connect; the
+server of this machine and the clusters reached through the agent are not among them. It also tells
+which of some databases the panel still has, from its own table alone, and the names of all databases on
+a server, also of those that take no connections. Every function is for administrators.
+
+| Function | What it does |
+|---|---|
+| `hosting.backup.database.list` | the copies by date, with the places, the state and the reason of the rows of sites. `scope.server` and `scope.database` narrow it, and with a database the answer has a `heading` with its name. Its button that makes a copy takes both from the scope, so it works only in the narrowed list |
+| `hosting.backup.database.run` | takes `server` and `databases`, or one `database`, starts one task for each database that is not being copied already and answers their number in `started` |
+| `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
+| `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
+| `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where. Neither asks the server which databases it has |
+| `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get` and `notes`, the warnings above its fields |
+| `hosting.backup.database.rule.options` | the databases of the form, with `scope.server`: the name, and as `hint` the size, the owner and whether the login of the panel cannot read it. A listed database the server no longer has says so |
+| `hosting.backup.database.rule.run` | starts the copies of the rule now, also while it is off, and answers their number in `started` |
+| `hosting.backup.database.check` | which databases of a `server` the login of the panel reads whole, what the others lack and the commands that give it |
+
+The internal task `hosting.backup.database.take` runs one at a time for a server. It first asks whether
+the login of the panel can read the database whole. If not, nothing is dumped, and the row says what is
+closed: a copy without a part of the data never counts as made. Large objects of other owners only add a
+line to the journal. The dump is written to `/var/lib/keel/backups/databases/<row id>.part`. When it is
+whole, counted and on the disk, it gets the name `<row id>.dump`, never over another file, and only then
+the row becomes `active`. The directory belongs to `keel` with mode `0700`; a directory of another user,
+or a link in its place, is refused. The other databases of the same call go on after a refusal.
+
+The row in `hosting_backup_database` keeps the names of the server and the database, the owner, the
+version of PostgreSQL, the size and the SHA-256 that `DbDumps` counted. The copy goes to the storage
+with the source `hosting.backup.database`, and its `details` say the same, so that it can be told
+without the panel. The password of the server is in none of them. Sending and counting are those of the
+sites, apart for every database of a server. A database is the row the panel has for it, not its name:
+one that was deleted and made again under the same name counts anew, and its copies do not push out the
+earlier ones. Copies of a database the panel does not know are counted by its name. While a server has no
+rule, or its rule is off, a copy stays on this server and at least 7 are kept.
+
+The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a
+server. Its fields are those of the rule of all sites and two more: `which` is `all`, every database and
+the later ones too, or `chosen`, and `databases` lists the chosen ones as `{ database, copy }`, of which
+those with `copy` are kept. A call without `databases` keeps the saved list, which is what the form sends
+while it takes all. Until the rule is saved, `.rule.get` shows a rule that is off: every day at 01:00,
+all databases, 3 copies on the server and 30 in a storage. A rule that is on, chooses and has no database
+is refused on `databases`. The names are not compared with the server, which may be away while the rule
+is saved.
+
+The form of the rule has the sections of the rule of all sites, after one that says which databases.
+`.rule.form` and `.rule.options` share one look at a server: it is kept for 10 seconds, a second caller
+waits for the first instead of asking again, and it ends after 8 seconds. When the login of the panel
+cannot read every database, `notes` holds the commands of `.check` that give reading only in one warning
+and those that give more than reading in another, which says so. A further warning names the databases
+with large objects for which there is no command. When the server does not answer in time, a warning says
+that the list cannot be shown; when it cannot be asked for another reason, the warning gives that reason,
+in the words `.check` has for a database. The options are then the saved names, and saving keeps them.
+
+The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
+that came due in a transaction of its own, before it asks any server, so a panel that stops in between
+leaves the turn out and does not take it twice. Then it asks the servers side by side, outside of a
+transaction and for 15 seconds at most, which databases they have. With `all` it starts a task for each
+of them but the reserved ones and those that take no connections, so a new database needs no change of
+the rule. For copies the database the panel connects to the server through is not reserved: only
+`postgres`, `template0`, `template1`, `keel` and the database of the panel itself are left out, and the
+products that create and delete databases go on treating it as before. A database that already waits or
+is being copied is left out. A name that the server does not
+have still gets its task, and the row of that copy says that there is no such database; the earlier
+copies stay, and the others go on.
+
+A server that does not answer is not a server without databases. Nothing is started, the rule keeps the
+reason and the time (`error` and `errorAt` of `.rule.get`), comes due again at the next full hour, and
+the problem `hosting.backup.database.problem.unreached` is raised. The first pass the server answers
+clears the reason and closes the problem; so does turning the rule off, at the next hourly pass. A rule
+that is saved while it has a reason keeps the attempt of the next hour. A list without a database to copy
+is an answer: the catalogue of PostgreSQL shows every database to every login, also one it may not
+connect to, so a lost right does not make the list shorter.
+
+`.rule.run` is a write and stands in the audit. It asks the server in a `before` hook, so no transaction is
+open meanwhile, and waits four seconds of the five a hook may take. A server that is silent for longer is
+refused with `hosting.backup.database.rule.error.slow`; other errors of the server go to the caller as
+they are. The call changes neither `next_at` nor the reason. A rule that was never saved acts as it is
+shown, with all databases.
+
+The tasks of a server are queued under the lock of the row of its rule, and a database that waits in the
+queue or has a row `running` is left out, so two calls at once, or a call and the hourly job, as a rule
+do not take a database twice. Two gaps are left: a server whose rule was never saved has no row to lock,
+and between the moment a task leaves the queue and the moment it writes its row, some milliseconds, it
+is seen in neither place. Then one copy more than needed is made.
+
+New numbers of a rule act from the next copy or the next hourly pass. The rule goes with its server, in
+the transaction that deletes or forgets it, and the hourly job removes a rule whose server is gone all
+the same; the copies stay, and those that had not been queued for the storage are not sent any more. When
+a storage is disconnected, the rule lets go of it as the rule of all sites does, and the question before
+that names the server.
+
+`.check` opens at most four connections at once and ends after 20 seconds. Every database has a `state`:
+
+| `state` | Meaning |
+|---|---|
+| `readable` | nothing a dump needs is closed to the login. Large objects of other owners can still be named in `lacks`: only `pg_dump` finds out whether it reads them |
+| `closed` | a copy would be refused; `lacks` names what is closed, with `count` and the first names |
+| `unchecked` | the database was not reached in time or answered with an error, which `reason` tells |
+
+`commands` holds the commands of `Readable::remedies`, one that several databases need only once, with
+the `databases` it helps. `beyondReading` marks those that give more than reading: `BYPASSRLS` and the
+membership in the owner of large objects. A lack with `byHand` has no command. Nothing is run on the
+server.
+
+At the start and every hour a row still `running` without a live task becomes an error, and a `.part`
+without a live task is removed. This pass never removes a `.dump`, whatever its row says and also
+without a row: after the panel came back from an older copy of itself, such files can be the only
+copies. The deletion of a copy by an administrator removes both names. At the start the journal names
+the number of dumps without a row and the directory, and the administrator deletes them by hand.
+
+A copy outlives its server, which it names by itself, and then stays without a term. It gets one only
+when its database is gone for certain: the panel still has the server, has no row of the database in any
+state, and the server, asked by the hourly pass, has no database of that name. Then what arrived in the
+storage stays there for 30 more days, what had not arrived is no longer sent, and the file on this
+server stays. While the name is on the server, because the database was released, could not be dropped
+or was made again, the copies stay without a term until an administrator deletes them. When a server
+does not answer, nothing changes for its copies, and the pass asks again an hour later. The pass reads
+the rows of the databases before those of the servers, so a server that is forgotten together with its
+databases in between gives no term, and it reads both again under the locks of the copies before it
+writes. The deletion of an account only takes the account out of the rows.
+
+The locks are taken in one order: the rows of `hosting_backup` by id, the rows of
+`hosting_backup_database` by id, the storages by id, the rows of `backup_copy`, the rule, the exceptions
+by id. The deletion of an account takes the first two before it changes anything.
 
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape

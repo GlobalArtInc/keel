@@ -1,16 +1,27 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { KeelFieldComponent } from './field.component';
 import type { FormField, FormPage } from './model';
+import { KeelNoteBodyComponent } from './note-body.component';
 import { KeelNoteComponent } from './note.component';
 
 @Component({
   selector: 'keel-page',
-  imports: [KeelFieldComponent, KeelNoteComponent],
+  imports: [KeelFieldComponent, KeelNoteBodyComponent, KeelNoteComponent],
   template: `
     @if (page().note; as first) {
       @if (first.visible()) {
         <keel-note [note]="first.note" />
       }
+    }
+    @for (notice of page().notices(); track $index) {
+      <keel-note-body
+        role="status"
+        [attr.data-tone]="notice.tone"
+        [tone]="notice.tone"
+        [heading]="notice.title"
+        [text]="notice.text ?? null"
+        [command]="notice.command ?? null"
+      />
     }
     @for (row of rows(); track row.field.name) {
       @if (shown(row)) {

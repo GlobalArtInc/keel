@@ -58,6 +58,8 @@ use crate::texts::Dictionaries;
 
 const PLATFORM: &str = "the platform";
 const READ_BY_ITS_VIEW: &str = "settings.set";
+const NOT_A_STRING: &str = "that member of the answer of ui.read is not a string";
+const NOT_NOTICES: &str = "that member of the answer of ui.read is not an array of Notice";
 
 enum LinkPlace {
     Install,
@@ -358,6 +360,15 @@ pub enum FreezeProblem {
         "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
     )]
     PageHintFrom {
+        function: String,
+        page: String,
+        member: String,
+        problem: &'static str,
+    },
+    #[error(
+        "function {function}: page {page} takes its notes from {member} in notes_from, but {problem}"
+    )]
+    PageNotesFrom {
         function: String,
         page: String,
         member: String,
@@ -896,6 +907,25 @@ fn is_string(schema: &Value, defs: Option<&Value>, depth: usize) -> bool {
                 live.peek().is_some() && live.all(|branch| is_string(branch, defs, depth + 1))
             })
     })
+}
+
+fn is_text(schema: &Value, defs: Option<&Value>) -> bool {
+    is_string(schema, defs, 0)
+}
+
+fn is_notices(schema: &Value, defs: Option<&Value>) -> bool {
+    is_array(schema, defs)
+        && dereferenced(schema, defs)
+            .and_then(|array| array.get("items"))
+            .and_then(|items| dereferenced(items, defs))
+            .and_then(|item| item.get("properties"))
+            .and_then(Value::as_object)
+            .is_some_and(|members| {
+                members.contains_key("tone")
+                    && members
+                        .get("title")
+                        .is_some_and(|title| is_text(title, defs))
+            })
 }
 
 fn admits_null(schema: &Value, defs: Option<&Value>, depth: usize) -> bool {
@@ -3257,7 +3287,7 @@ impl References<'_> {
             else {
                 continue;
             };
-            let problem = self.read_member(read, &member);
+            let problem = self.read_member(read, &member, is_text, NOT_A_STRING);
             if let Some(problem) = problem {
                 self.problems.push(FreezeProblem::HelpFrom {
                     function: self.function.to_owned(),
@@ -3269,7 +3299,13 @@ impl References<'_> {
         }
     }
 
-    fn read_member(&self, read: Option<&str>, member: &str) -> Option<&'static str> {
+    fn read_member(
+        &self,
+        read: Option<&str>,
+        member: &str,
+        fits: fn(&Value, Option<&Value>) -> bool,
+        unfit: &'static str,
+    ) -> Option<&'static str> {
         let Some(read) = read else {
             return Some("the form has no ui.read");
         };
@@ -3281,9 +3317,7 @@ impl References<'_> {
                 .and_then(|members| members.get(member))
             {
                 None => Some("the answer of ui.read has no member of that name"),
-                Some(found) if !is_string(found, result.get("$defs"), 0) => {
-                    Some("that member of the answer of ui.read is not a string")
-                }
+                Some(found) if !fits(found, result.get("$defs")) => Some(unfit),
                 Some(_) => None,
             }
         })
@@ -3294,8 +3328,26 @@ impl References<'_> {
             let Some(member) = &page.hint_from else {
                 continue;
             };
-            if let Some(problem) = self.read_member(ui.read.as_deref(), member) {
+            let read = ui.read.as_deref();
+            if let Some(problem) = self.read_member(read, member, is_text, NOT_A_STRING) {
                 self.problems.push(FreezeProblem::PageHintFrom {
+                    function: self.function.to_owned(),
+                    page: page.id.clone(),
+                    member: member.clone(),
+                    problem,
+                });
+            }
+        }
+    }
+
+    fn page_notes(&mut self, ui: &ScreenUi) {
+        for page in &ui.pages {
+            let Some(member) = &page.notes_from else {
+                continue;
+            };
+            let read = ui.read.as_deref();
+            if let Some(problem) = self.read_member(read, member, is_notices, NOT_NOTICES) {
+                self.problems.push(FreezeProblem::PageNotesFrom {
                     function: self.function.to_owned(),
                     page: page.id.clone(),
                     member: member.clone(),
@@ -3520,6 +3572,7 @@ impl References<'_> {
             self.function("ui.read", read, Some(Kind::Get));
         }
         self.page_hints(ui);
+        self.page_notes(ui);
         if let Some(icon) = &ui.submit_icon {
             self.icon("ui.submit_icon", icon);
         }
@@ -6942,6 +6995,8 @@ mod tests {
         hint: String,
         count: i64,
         maybe: Option<String>,
+        told: Vec<Notice>,
+        words: Vec<String>,
     }
 
     #[derive(Deserialize, Serialize, JsonSchema)]
@@ -6991,6 +7046,8 @@ mod tests {
                         hint: String::new(),
                         count: 0,
                         maybe: None,
+                        told: Vec::new(),
+                        words: Vec::new(),
                     })
                 }),
         )
@@ -7004,10 +7061,13 @@ mod tests {
                     .read("helping.item.get")
                     .page("main", ["fine", "optional"])
                     .hint_from("hint")
+                    .notes_from("told")
                     .page("gone", ["missing"])
                     .hint_from("gone")
+                    .notes_from("gone")
                     .page("count", ["numeric"])
                     .hint_from("count")
+                    .notes_from("words")
                     .page("static", ["notes"])
                     .hint("helping.static.hint")
                     .submit_icon("plug")
@@ -7022,6 +7082,7 @@ mod tests {
                 .ui(Form::new("helping.item.bare.title")
                     .page("only", ["orphan"])
                     .hint_from("hint")
+                    .notes_from("told")
                     .submit_icon("ghost-town"))
                 .handler(|_: Call<Unread>| async { Ok(Nothing {}) }),
         );
@@ -7079,12 +7140,48 @@ mod tests {
         );
     }
 
-    fn page_hint_problems(page: &str) -> Vec<String> {
+    fn page_problems(page: &str, declared: &str) -> Vec<String> {
         let marker = format!(": page {page} ");
         problems(&[&HELPING], &[])
             .into_iter()
-            .filter(|problem| problem.contains(&marker))
+            .filter(|problem| problem.contains(&marker) && problem.contains(declared))
             .collect()
+    }
+
+    fn page_hint_problems(page: &str) -> Vec<String> {
+        page_problems(page, "in hint_from")
+    }
+
+    #[test]
+    fn page_notes_come_from_an_array_of_notices_of_the_read_answer_and_nothing_else() {
+        assert_eq!(page_problems("main", "in notes_from"), Vec::<String>::new());
+        for (function, page, member, problem) in [
+            (
+                "helping.item.edit",
+                "gone",
+                "gone",
+                "the answer of ui.read has no member of that name",
+            ),
+            (
+                "helping.item.edit",
+                "count",
+                "words",
+                "that member of the answer of ui.read is not an array of Notice",
+            ),
+            (
+                "helping.item.bare",
+                "only",
+                "told",
+                "the form has no ui.read",
+            ),
+        ] {
+            assert_eq!(
+                page_problems(page, "in notes_from"),
+                [format!(
+                    "function {function}: page {page} takes its notes from {member} in notes_from, but {problem}"
+                )]
+            );
+        }
     }
 
     #[test]

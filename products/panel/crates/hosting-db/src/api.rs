@@ -1,5 +1,10 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel::sdk::sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
+use keel_dbclient::api::Server;
 use keel_host::api::Origin;
 
 use crate::server;
@@ -22,6 +27,23 @@ pub async fn local_postgres<C: ConnectionTrait>(db: &C) -> Result<Option<Id>> {
         })
     })
     .transpose()
+}
+
+pub async fn names_of_servers<C: ConnectionTrait>(
+    db: &C,
+    servers: &[String],
+) -> Result<Vec<String>> {
+    if servers.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(server::Entity::find()
+        .select_only()
+        .column(server::Column::Name)
+        .filter(server::Column::Id.is_in(servers))
+        .order_by_asc(server::Column::Name)
+        .into_tuple()
+        .all(db)
+        .await?)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,4 +84,35 @@ pub trait Databases: Send + Sync {
         user: &Id,
         restored: &PostgresDatabase,
     ) -> Result<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteServer {
+    pub id: String,
+    pub name: String,
+    pub login: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteDatabase {
+    pub name: String,
+    pub size_bytes: Option<u64>,
+    pub owner: Option<String>,
+    pub held: Option<HeldDatabase>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldDatabase {
+    pub id: String,
+    pub account: String,
+    pub user: String,
+}
+
+#[async_trait]
+pub trait RemotePostgres: Send + Sync {
+    async fn servers(&self, db: &Db) -> Result<Vec<RemoteServer>>;
+    async fn databases(&self, db: &Db, server: &str) -> Result<Vec<RemoteDatabase>>;
+    async fn names(&self, db: &Db, server: &str) -> Result<BTreeSet<String>>;
+    async fn known(&self, db: &Db, databases: &[String]) -> Result<BTreeSet<String>>;
+    async fn target(&self, db: &Db, server: &str) -> Result<Server>;
 }

@@ -414,7 +414,7 @@ live_dumps() {
   said=$(KEEL_TEST_MARIADB=/usr/bin bin/host-agent-tests \
     a_live_dump_ --ignored --test-threads=1 2>&1) || true
   printf '%s\n' "$said" >"$OUT/logs/live-dumps.log"
-  expect "the tests did not pass, see live-dumps.log" grep -qF 'test result: ok. 2 passed' <<<"$said"
+  expect "the tests did not pass, see live-dumps.log" grep -qF 'test result: ok. 5 passed' <<<"$said"
   report 17 "the tests a_live_dump_* against this server"
 }
 

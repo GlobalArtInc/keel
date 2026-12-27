@@ -1,7 +1,6 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::slice;
 
 use keel::prelude::*;
 use keel::sdk::TaskHandle;
@@ -29,11 +28,22 @@ pub(crate) enum Found {
 impl Found {
     pub(crate) async fn of<P>(call: &Call<P>, row: &backup::Model) -> Result<Self> {
         let path = PathBuf::from(call.config::<BackupConfig>()?.archive_path(&row.file));
-        if row.local && is_there(&path).await {
+        Self::among(call, SOURCE, &row.id, row.local.then_some(path)).await
+    }
+
+    pub(crate) async fn among<P>(
+        call: &Call<P>,
+        source: &str,
+        id: &str,
+        path: Option<PathBuf>,
+    ) -> Result<Self> {
+        if let Some(path) = path
+            && is_there(&path).await
+        {
             return Ok(Self::Here(path));
         }
         call.require::<dyn Copies>()?
-            .of(call.db(), SOURCE, slice::from_ref(&row.id))
+            .of(call.db(), source, &[id.to_owned()])
             .await?
             .into_iter()
             .find(|copy| copy.state == CopyState::Stored)
@@ -41,7 +51,7 @@ impl Found {
                 copy: copy.id,
                 bytes: copy.bytes,
             })
-            .ok_or_else(|| KeelError::conflict(NOT_HERE).param("id", row.id.as_str()))
+            .ok_or_else(|| KeelError::conflict(NOT_HERE).param("id", id))
     }
 
     pub(crate) fn coming(self, row: &backup::Model) -> Result<Option<Coming>> {

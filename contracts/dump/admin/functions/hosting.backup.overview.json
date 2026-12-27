@@ -125,6 +125,24 @@
           },
           "icon": {
             "type": "string"
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "database": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copyable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -140,7 +158,8 @@
       "HostingBackupSubject": {
         "type": "string",
         "enum": [
-          "site"
+          "site",
+          "database"
         ]
       },
       "HostingBackupStanding": {
@@ -291,6 +310,21 @@
         },
         "sortable": true,
         "primary": true,
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "kind",
+                "database"
+              ]
+            },
+            "screen": "hosting.backup.database.list",
+            "params": {
+              "server": "$server",
+              "database": "$database"
+            }
+          }
+        ],
         "icon_from": "icon"
       },
       {
@@ -367,6 +401,12 @@
         "params": {
           "site": "$id"
         },
+        "hidden_if": {
+          "eq": [
+            "kind",
+            "database"
+          ]
+        },
         "row_only": true
       },
       {
@@ -377,12 +417,53 @@
         "params": {
           "site": "$id"
         },
+        "hidden_if": {
+          "eq": [
+            "kind",
+            "database"
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "databaseCopies",
+        "role": "button",
+        "screen": "hosting.backup.database.list",
+        "icon": "archive",
+        "params": {
+          "server": "$server",
+          "database": "$database"
+        },
+        "hidden_if": {
+          "ne": [
+            "kind",
+            "database"
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "databaseCopy",
+        "role": "button",
+        "function": "hosting.backup.database.run",
+        "icon": "plus",
+        "params": {
+          "server": "$server",
+          "database": "$database"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "copyable"
+          }
+        },
         "row_only": true
       }
     ],
     "row_actions": [
       "copies",
-      "copy"
+      "copy",
+      "databaseCopies",
+      "databaseCopy"
     ],
     "invalidate_on": [
       "hosting.backup.*",

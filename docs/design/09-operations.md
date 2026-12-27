@@ -158,6 +158,7 @@ One installation per host; nothing is namespaced by product:
 | `/var/lib/keel/instance.id` | instance identity                                                 |
 | `/var/lib/keel/tls/`        | self-signed or operator-supplied certificate and key              |
 | `/var/lib/keel/backups/`    | backup archives and the pre-update and pre-restart dumps          |
+| `/var/lib/keel/backups/databases/` | copies of databases on other PostgreSQL servers, mode 0700 |
 | `/var/lib/keel/plugins/`    | installed plugins                                                 |
 | `/var/lib/keel/tasks/`      | task logs and output files, `<id>.log` and `<id>.out` per task    |
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
@@ -875,9 +876,10 @@ unit, that closes them to others. Other directories missing on the way to `--out
 mode. The per-site backups of `panel` are archives of their own in the agent's root `backups`, taken and
 restored by `hosting-backup` as tasks of that module ([06-host.md](06-host.md)), and copies of them can
 go to an S3 storage ([04-storage.md](04-storage.md#sending-of-the-copies)); the installation backup
-carries the module's three tables like every other table and none of the site archives, and its sources
-`hosting_database.dumps` and `hosting_mail.maildirs` read their configuration from `BackupDir` and reach
-the host agent through the attach hook, so `keel backup` carries them without starting any module.
+carries the module's four tables like every other table and none of the site archives or copies of
+databases, and its sources `hosting_database.dumps` and `hosting_mail.maildirs` read their
+configuration from `BackupDir` and reach the host agent through the attach hook, so `keel backup`
+carries them without starting any module.
 
 **A copy on a new server.** `keel backup fetch` brings a copy of the panel from its storage to a server
 where only the binary is installed. It opens neither the database nor the control socket, takes no lock,
@@ -953,12 +955,15 @@ The job `hosting.backup.scheduled`, at the start of every hour, first starts the
 for the rule of all sites and for the exceptions with a time of their own. It then runs
 `hosting.backup.tend`: backups that did not get into the queue of their storage are offered again, a
 backup whose storage was disconnected stops waiting for it, and what arrived in the storage and is extra
-is removed. Any other archive is removed only after a new backup of its site. A site whose backup could
-not be started is named in the log, and the others are started all the same. An earlier version
-started after a rollback knows neither the rule nor the storage: it backs up the sites with a schedule of
-their own, keeps `keep` archives of each and 7 of the others, and counts a backup that is only in the
-storage among them; the copies in the storage stay. A copy whose backup the earlier version deleted has
-no row in the list any more and is removed by hand in the bucket.
+is removed. The same holds for the copies of databases on other PostgreSQL servers. Copies of a database
+that neither the panel nor its server has any more get their term of 30 days in the storage here, and
+the unfinished dumps that a broken task left are removed; a finished one never is. Any other archive is
+removed only after a new backup of its site. A site whose backup could not be started is named in the
+log, and the others are started all the same. An earlier version started after a rollback knows neither
+the rule nor the storage: it backs up the sites with a schedule of their own, keeps `keep` archives of
+each and 7 of the others, and counts a backup that is only in the storage among them; the copies in the
+storage stay. A copy whose backup the earlier version deleted has no row in the list any more and is
+removed by hand in the bucket.
 
 While `mariadb` is `inactive` or still stopping (`deactivating`), and it does not start with the
 server or its component is turned off, `hosting_database.dumps` leaves the databases of this server

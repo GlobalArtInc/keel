@@ -6,7 +6,8 @@ use keel::sdk::chrono_tz::Tz;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_system::backup::api::Copies;
 
-use crate::seat::{Attempt, Kept, Voice, WHEN};
+use crate::away::SOURCE;
+use crate::seat::{Attempt, Kept, Seat, Voice, WHEN};
 use crate::{MANAGE, backup};
 
 pub(crate) const PREVIEW: &str = "hosting.backup.delete.preview";
@@ -78,13 +79,26 @@ impl<'a> Copied<'a> {
 }
 
 #[derive(Default)]
-struct Tally<'a> {
+pub(crate) struct Tally<'a> {
     here: usize,
     there: Copied<'a>,
     both: Copied<'a>,
 }
 
-fn previewed(voice: &Voice, tally: &Tally<'_>, items: Vec<String>) -> ConfirmPreview {
+impl<'a> Tally<'a> {
+    pub(crate) fn add(&mut self, voice: &'a Voice, seat: Seat<'a>) {
+        let names = seat
+            .stored()
+            .filter_map(move |copy| voice.name_of(&copy.storage_id));
+        match (seat.attempt.local, seat.is_stored()) {
+            (true, false) => self.here += 1,
+            (true, true) => self.both.add(names),
+            (false, _) => self.there.add(names),
+        }
+    }
+}
+
+pub(crate) fn previewed(voice: &Voice, tally: &Tally<'_>, items: Vec<String>) -> ConfirmPreview {
     let Tally { here, there, both } = tally;
     let stored = both.with(there);
     let is_only_there = here + both.count == 0;
@@ -118,9 +132,9 @@ fn previewed(voice: &Voice, tally: &Tally<'_>, items: Vec<String>) -> ConfirmPre
     }
 }
 
-pub(crate) fn dated(domain: &str, created_at: DateTime<Utc>, tz: Tz) -> String {
+pub(crate) fn dated(label: &str, created_at: DateTime<Utc>, tz: Tz) -> String {
     let at = created_at.with_timezone(&tz).format(WHEN);
-    format!("{domain}, {at}")
+    format!("{label}, {at}")
 }
 
 pub(crate) fn preview() -> FunctionDef {
@@ -139,20 +153,12 @@ pub(crate) fn preview() -> FunctionDef {
                 .all(db)
                 .await?;
             let copies = call.require::<dyn Copies>()?;
-            let kept = Kept::of(db, copies.as_ref(), &ids).await?;
+            let kept = Kept::of(db, copies.as_ref(), SOURCE, &ids).await?;
             let voice = Voice::of(&call).await?;
+            let attempts: Vec<Attempt> = rows.iter().map(Attempt::of).collect();
             let mut tally = Tally::default();
-            for row in &rows {
-                let attempt = Attempt::of(row);
-                let seat = kept.seat(&attempt);
-                let names = seat
-                    .stored()
-                    .filter_map(|copy| voice.name_of(&copy.storage_id));
-                match (row.local, seat.is_stored()) {
-                    (true, false) => tally.here += 1,
-                    (true, true) => tally.both.add(names),
-                    (false, _) => tally.there.add(names),
-                }
+            for attempt in &attempts {
+                tally.add(&voice, kept.seat(attempt));
             }
             let tz = call.tz();
             let items = rows

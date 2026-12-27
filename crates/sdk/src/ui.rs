@@ -633,6 +633,7 @@ impl Form {
             note_after: Vec::new(),
             hint: None,
             hint_from: None,
+            notes_from: None,
         });
         self.cursor = Cursor::Page(id.to_owned());
         self.note = None;
@@ -657,6 +658,17 @@ impl Form {
                 .def
                 .mistakes
                 .push(format!("hint_from({member:?}) follows no page")),
+        }
+        self
+    }
+
+    pub fn notes_from(mut self, member: &str) -> Self {
+        match self.page_mut() {
+            Some(page) => page.notes_from = Some(member.to_owned()),
+            None => self
+                .def
+                .mistakes
+                .push(format!("notes_from({member:?}) follows no page")),
         }
         self
     }
@@ -2450,6 +2462,23 @@ mod tests {
         assert!(matches!(
             from.compile(&known([])),
             Err(UiError::Misuse(message)) if message == "hint_from(\"limits\") follows no page"
+        ));
+    }
+
+    #[test]
+    fn a_page_takes_notes_from_the_answer_and_notes_without_a_page_are_a_mistake() {
+        let def: UiDef = Form::new("t")
+            .page("one", ["a"])
+            .notes_from("advice")
+            .page("two", ["b"])
+            .into();
+        let screen = def.compile(&known(["a", "b"])).unwrap();
+        assert_eq!(screen.pages[0].notes_from.as_deref(), Some("advice"));
+        assert_eq!(screen.pages[1].notes_from, None);
+        let stray: UiDef = Form::new("t").notes_from("advice").into();
+        assert!(matches!(
+            stray.compile(&known([])),
+            Err(UiError::Misuse(message)) if message == "notes_from(\"advice\") follows no page"
         ));
     }
 

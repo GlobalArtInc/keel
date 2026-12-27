@@ -42,6 +42,17 @@ pub(crate) fn download_of(domain: &str, at: DateTime<Utc>) -> String {
     format!("{domain}-{}{ARCHIVE_SUFFIX}", at.format("%Y%m%dT%H%M%SZ"))
 }
 
+pub(crate) fn dump_download_of(database: &str, at: DateTime<Utc>) -> String {
+    let database: String = database
+        .chars()
+        .map(|letter| match letter {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => letter,
+            _ => '_',
+        })
+        .collect();
+    format!("{database}-{}.dump", at.format("%Y%m%dT%H%M%SZ"))
+}
+
 pub(crate) fn next_run(text: &str, after: DateTime<Utc>) -> Result<(String, DateTime<Utc>)> {
     let refused = || {
         KeelError::validation(SCHEDULE)
@@ -122,6 +133,10 @@ mod tests {
         assert_eq!(
             download_of("a.org", at("2026-09-26T03:30:05Z")),
             "a.org-20260926T033005Z.tar.zst"
+        );
+        assert_eq!(
+            dump_download_of("../a \"b\"\n", at("2026-09-26T03:30:05Z")),
+            "___a__b__-20260926T033005Z.dump"
         );
     }
 }
