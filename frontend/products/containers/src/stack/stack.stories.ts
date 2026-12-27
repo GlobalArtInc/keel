@@ -123,7 +123,7 @@ export const StackRemovePublished: Story = {
   ...shown(SHOP_WITH_PORTS, CLEAN, [API_ADDRESS, WEB_ADDRESS], REMOVE_PUBLISHED),
   play: async ({ canvasElement }) => {
     (await found(canvasElement, '.buttons .remove')).click();
-    await found(canvasElement.ownerDocument.body, '[role="dialog"]');
+    await found(canvasElement.ownerDocument.body, '[role="alertdialog"]');
   },
 };
 
