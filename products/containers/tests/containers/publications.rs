@@ -25,11 +25,13 @@ const LEFT: &str = "SELECT state || ' ' || (gone_at IS NOT NULL)::text FROM cont
 const PUBLICATION: &str = "SELECT id FROM containers_publication";
 const SITES: &str =
     "SELECT domain || ' ' || target FROM hosting_site WHERE state <> 'removing' ORDER BY domain";
+const LEAVE: &str = "UPDATE containers_publication SET state = 'leaving'";
 const COMPONENT_OFF: &str = "keel.error.component_off";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
 const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
+const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
 const UNPUBLISH_FIRST: &str = "containers.publication.error.unpublish_first";
 const UNPUBLISH_FIRST_OFF: &str = "containers.publication.error.unpublish_first_off";
 
@@ -98,6 +100,25 @@ async fn finished(harness: &Harness) {
     let site = rows(harness, "SELECT id FROM hosting_site").await;
     run(harness.db(), "UPDATE hosting_site SET target = NULL").await;
     data(harness, "hosting.site.delete", json!({ "ids": site })).await;
+}
+
+async fn account_deleted(harness: &Harness) -> TaskState {
+    let account = json!({ "id": harness.fixtures().accounts.a1 });
+    let queued = data(harness, "keel.account.delete", account).await;
+    let task: Id = queued["task"]["id"]
+        .as_str()
+        .expect("the task")
+        .parse()
+        .expect("an id");
+    let drain = harness
+        .registry()
+        .services()
+        .get::<Drain>()
+        .expect("the tasks module provides the drain");
+    tokio::time::timeout(PATIENCE, drain.wait(task))
+        .await
+        .expect("the job ends in time")
+        .expect("the state is read")
 }
 
 async fn kept(harness: &Harness, name: &str) -> String {
@@ -279,6 +300,47 @@ async fn a_website_lost_without_a_word_is_unpublished_and_its_port_is_published_
 }
 
 #[tokio::test]
+async fn a_port_whose_website_went_unnoticed_is_published_again_or_rests_for_a_minute() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let (id, wanted) = published(&harness).await;
+    run(harness.db(), "DELETE FROM hosting_site").await;
+    run(harness.db(), LEAVE).await;
+    let again = data(&harness, CREATE, wanted).await;
+    assert_eq!(again["id"], json!(id));
+    assert_eq!(rows(&harness, LEFT).await, ["active false"]);
+
+    run(harness.db(), "DELETE FROM hosting_site").await;
+    run(harness.db(), LEAVE).await;
+    assert_eq!(kept(&harness, "api").await, STILL_LEAVING);
+    assert_eq!(rows(&harness, LEFT).await, ["leaving true"]);
+    harness.clock().advance(TimeDelta::seconds(60));
+    let api = json!({ "id": id_of(&harness, "container", "api").await });
+    data(&harness, REMOVE, api).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_deleted_container_whose_row_is_still_there_is_not_published() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let wanted = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
+    run(
+        harness.db(),
+        "INSERT INTO containers_operation (id, server_id, function, name, op, args, state, object, created_at, updated_at) SELECT 'removed', server_id, 'containers.container.remove', name, 'containers.remove', '{}', 'done', 'container:' || id, seen_at, seen_at + interval '1 second' FROM containers_container WHERE name = 'api'",
+    )
+    .await;
+    assert_eq!(
+        on_field(&harness, CREATE, wanted).await,
+        at("container", "containers.publication.error.leaving")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn whatever_has_the_name_of_a_published_container_waits_for_the_domain_to_be_taken_off() {
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = docker();
@@ -354,23 +416,8 @@ async fn a_deleted_account_leaves_its_ports_and_they_rest_for_a_minute() {
     for table in ["hosting_site", "hosting_user"] {
         run(harness.db(), &format!("DELETE FROM {table}")).await;
     }
-    let account = json!({ "id": harness.fixtures().accounts.a1 });
-    let queued = data(&harness, "keel.account.delete", account).await;
-    let task: Id = queued["task"]["id"]
-        .as_str()
-        .expect("the task")
-        .parse()
-        .expect("an id");
-    let drain = harness
-        .registry()
-        .services()
-        .get::<Drain>()
-        .expect("the tasks module provides the drain");
-    let state = tokio::time::timeout(PATIENCE, drain.wait(task))
-        .await
-        .expect("the job ends in time")
-        .expect("the state is read");
-    assert_eq!(state, TaskState::Done);
+    assert_eq!(rows(&harness, LEFT).await, ["active false"]);
+    assert_eq!(account_deleted(&harness).await, TaskState::Done);
     eventually("the port is known to be free", async || {
         rows(&harness, LEFT).await == ["leaving true"]
     })
@@ -610,9 +657,10 @@ async fn with_keelpanel_off_the_publications_are_shown_and_hold_their_container(
         );
     }
     assert_eq!(kept(&harness, "api").await, UNPUBLISH_FIRST_OFF);
-    let leaving = "UPDATE containers_publication SET state = 'leaving'";
-    run(harness.db(), leaving).await;
-    assert_eq!(kept(&harness, "api").await, UNPUBLISH_FIRST_OFF);
+    assert_eq!(account_deleted(&harness).await, TaskState::Failed);
+    assert_eq!(rows(&harness, LEFT).await, ["active false"]);
+    run(harness.db(), LEAVE).await;
+    assert_eq!(kept(&harness, "api").await, STILL_LEAVING_OFF);
     let gone = "UPDATE containers_publication SET gone_at = '2026-01-01T00:00:00Z'";
     run(harness.db(), gone).await;
     let api = json!({ "id": id_of(&harness, "container", "api").await });
