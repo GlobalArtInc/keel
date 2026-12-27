@@ -195,7 +195,7 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           shared-key: task
-          save-if: 'true'
+          save-if: 'false'
 
       - name: Format
         run: cargo fmt --all --check
@@ -283,8 +283,8 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
-          shared-key: task-contracts
-          save-if: 'true'
+          shared-key: task
+          save-if: 'false'
 
       - name: Set up the frontend toolchain
         uses: ./.github/actions/frontend-setup

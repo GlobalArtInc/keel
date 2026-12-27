@@ -214,7 +214,9 @@ them from a git revision instead of the workspace, and that a module crate reach
 workspace path is refused. On a push to `dev` or `main` the Build workflow
 builds the musl release of the binary with the frontend, measures it with `hack/check-size.sh` against the cap in
 `hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
-refreshed the dictionaries when the translation token is present; `release.yml` publishes an
+refreshed the dictionaries when the translation token is present. On a push to `main` it also compiles the
+workspace into the build cache `task`, the one the jobs of `Task check` restore and never write,
+since a branch reads only its own caches and those of `main`. `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
 `publish-npm.yml` publishes `@globalart/keel` to Astrum on a `keel-v*` tag or by hand, stamped with
 the binary's version. One job installs and builds as the reader; a second one installs nothing,
