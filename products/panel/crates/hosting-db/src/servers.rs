@@ -29,6 +29,7 @@ pub(crate) use cluster::{ERROR_ABSENT, Gate, Keeper, local};
 
 use crate::component::servers_off;
 use crate::databases::{Deleted, MANAGE, taken_or};
+use crate::place::refuse_resting;
 use crate::server::{
     self, KIND_MARIADB, KIND_POSTGRESQL, LOCAL, STATE_CONNECTED, STATE_ERROR, TLS_OFF, TLS_VERIFY,
     VIA_AGENT, VIA_NETWORK,
@@ -883,7 +884,15 @@ pub(crate) fn check() -> FunctionDef {
             let params = call.params();
             let probed = params.probed.clone().ok_or_else(unchecked)?;
             let now = call.require::<dyn Clock>()?.now();
-            Ok(view(settle(call.tx()?, now, &params.id, &probed).await?))
+            let tx = call.tx()?;
+            serialise(tx).await?;
+            let current = server::Entity::find_by_id(params.id.as_str())
+                .lock_exclusive()
+                .one(tx)
+                .await?
+                .ok_or_else(missing)?;
+            refuse_resting(&call, tx, &current).await?;
+            Ok(view(settle(tx, now, &params.id, &probed).await?))
         })
 }
 
@@ -1393,6 +1402,8 @@ pub(crate) async fn probe_check(call: Call<Value>) -> Result<Before> {
         .one(call.db())
         .await?
         .ok_or_else(missing)?;
+    fixed(&current)?;
+    refuse_resting(&call, call.db(), &current).await?;
     let origin = Origin::new(PRODUCT, call.principal(), call.request_id());
     let (_, probed) = Keeper::of(&call)?.probe(call.db(), origin, current).await?;
     Ok(Before::Enrich(json!({ "probed": probed })))

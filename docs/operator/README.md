@@ -394,7 +394,8 @@ server" leaves the list and the forms, and the panel neither checks it, sets a n
 reports that it is down. As with MariaDB, Turn off is refused while the panel has a database or a
 database user there, turning Databases on does not start it, and while it is off PostgreSQL is neither
 installed nor removed. A version of the panel before this one does not know that it is off: Turn on of
-Databases there starts it.
+Databases there starts it. After the update to a version that knows, its row says "Off, PostgreSQL 17
+is still running", and Turn off and Turn on do there what they do for MariaDB.
 
 Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
 servers retry theirs for some days. Mail that sites send through `sendmail` waits in the queue; a site

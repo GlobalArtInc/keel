@@ -302,6 +302,9 @@ impl Fake {
         let (db, role, port) = {
             let mut machine = self.machine();
             machine.calls.push("login".to_owned());
+            if !machine.running {
+                return Err("host.error.stopped");
+            }
             machine.passwords.push(password.clone());
             (machine.db.clone(), machine.role.clone(), machine.port)
         };
@@ -1073,14 +1076,22 @@ async fn a_cluster_turned_off_alone_is_not_checked_given_a_new_password_or_repor
     run_job(&harness, SIZES).await;
     assert_eq!(rows(&harness, STORED).await, ["connected -"]);
     let checked = harness.call(Who::Admin, CHECK, json!({ "id": id })).await;
-    assert_eq!(data(&checked)["state"], "error");
+    assert_eq!(refused(&checked).1, "hosting.database.error.engine_off");
+    assert_eq!(rows(&harness, STORED).await, ["connected -"]);
     assert_eq!(fake.calls("login"), logins);
+    let state = |state: &str| {
+        format!(
+            "UPDATE hosting_database_server SET state = '{state}' WHERE cluster IS NOT NULL RETURNING id"
+        )
+    };
+    rows(&harness, &state("error")).await;
     run_job(&harness, "notify.problems.poll").await;
     assert!(rows(&harness, DOWN).await.is_empty());
+    rows(&harness, &state("connected")).await;
 
     switch(&harness, "on", ENGINE).await;
     run_job(&harness, "notify.problems.poll").await;
-    assert_eq!(rows(&harness, DOWN).await, [id]);
+    assert!(rows(&harness, DOWN).await.is_empty());
     run_job(&harness, SIZES).await;
     assert_eq!(fake.calls("login"), logins + 1);
     assert_eq!(rows(&harness, STORED).await, ["connected -"]);

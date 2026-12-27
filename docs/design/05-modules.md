@@ -680,8 +680,9 @@ that:
   user has that server, and refuses a row that is leaving, with
   `hosting.database.postgresql.error.leaving`, and a missing one, with `.error.absent`. While it is off the
   row is passed over as that of MariaDB is, taking over its databases is refused with
-  `hosting.database.error.engine_off`, the hourly job asks it nothing, and no new password is set for the
-  login of the panel, neither by that job nor by a check.
+  `hosting.database.error.engine_off`, and the hourly job asks it nothing and sets no new password for the
+  login of the panel. A check asked for by its id is refused with `hosting.database.error.engine_off`,
+  before the server is asked and again under the lock of its row, so it writes no state there.
 - `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
   backup when the user of the site has databases on this server, since an archive without them would
   push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
