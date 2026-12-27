@@ -136,6 +136,16 @@ async fn a_passing_failure_is_repeated_five_times() {
 }
 
 #[tokio::test]
+async fn an_object_is_asked_for_once_when_nobody_waits_for_repeats() {
+    let fake = Fake::start(|_| refusal(503, "SlowDown"));
+    let slow = refused(503, Some("SlowDown"));
+    assert_eq!(fake.client().get_once("a").await.unwrap_err(), slow);
+    assert_eq!(fake.seen().len(), 1);
+    assert_eq!(fake.client().get("a").await.unwrap_err(), slow);
+    assert_eq!(fake.seen().len(), 7);
+}
+
+#[tokio::test]
 async fn a_foreign_clock_is_shown_with_the_refusal() {
     let (fault, _) = put_to(|| {
         let date = ("Date", "Sun, 27 Dec 2026 10:00:00 GMT".to_owned());

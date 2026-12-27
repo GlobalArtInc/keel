@@ -6,8 +6,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, HOST, HeaderMap};
 use reqwest::redirect::Policy;
-use reqwest::{Method, Response, StatusCode};
-use tokio::time::{sleep, timeout};
+use reqwest::{Method, Response};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::address::{self, CONNECT, LookUp, Network};
 use crate::answer;
@@ -196,28 +196,44 @@ impl Client {
     }
 
     pub async fn get(&self, key: &str) -> Result<Object, Fault> {
+        self.retried(|| self.get_once(key))
+            .await
+            .map_err(Fault::from)
+    }
+
+    pub async fn get_once(&self, key: &str) -> Result<Object, Fault> {
         let ask = Ask::new(Method::GET, Some(self.place.object(key)?), Vec::new());
-        let answer = self.retried(|| self.answered(&ask)).await?;
+        let answer = self.answered(&ask, self.limit).await?;
         let size = answer.content_length().ok_or(Fault::NotStorage)?;
         Ok(Object::whole(answer, size, self.patience(size)))
     }
 
-    pub async fn get_from(&self, key: &str, from: u64, mark: &Edition) -> Result<Object, Fault> {
+    pub async fn get_from(
+        &self,
+        key: &str,
+        from: u64,
+        mark: &Edition,
+        patience: Duration,
+    ) -> Result<Object, Fault> {
         let range = format!("bytes={from}-");
         let ask = Ask::new(Method::GET, Some(self.place.object(key)?), Vec::new())
             .rest(mark.tag(), &range);
-        let answer = self.answered(&ask).await.map_err(|fault| match fault {
-            Fault::Refused { status, .. } if status == StatusCode::PRECONDITION_FAILED.as_u16() => {
-                Fault::Replaced
-            }
-            fault => fault,
-        })?;
-        let left = mark.size().saturating_sub(from);
-        Object::rest(answer, from, mark, self.patience(left))
+        let asked = Instant::now();
+        let answer = self
+            .answered(&ask, self.limit.min(patience))
+            .await
+            .map_err(|fault| match fault {
+                Fault::Refused {
+                    status: 412 | 416, ..
+                } => Fault::Replaced,
+                fault => fault,
+            })?;
+        let patience = patience.saturating_sub(asked.elapsed());
+        Object::rest(answer, from, mark, patience)
     }
 
-    async fn answered(&self, ask: &Ask<'_>) -> Result<Response, Fault> {
-        timeout(self.limit, self.once(ask))
+    async fn answered(&self, ask: &Ask<'_>, limit: Duration) -> Result<Response, Fault> {
+        timeout(limit, self.once(ask))
             .await
             .unwrap_or(Err(Fault::Slow))
     }

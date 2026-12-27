@@ -26,7 +26,7 @@ impl fmt::Debug for Opened {
 
 impl Opened {
     pub(super) async fn of(held: Held) -> Result<Self> {
-        let begun = brief(held.begun()).await;
+        let begun = brief(held.begun_at_once()).await;
         let outlet = Outlet {
             reading: held.reading(begun)?,
             text: Vec::new(),
