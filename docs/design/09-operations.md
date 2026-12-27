@@ -531,11 +531,13 @@ being read and counted in the same way by the address of the client, which behin
 the one the proxy names: 1024 for calls, at most 16 of them for an address, and 16 for endpoints, at
 most 4 of them for an address ([10-contracts.md](10-contracts.md)).
 
-A connection nobody speaks on is closed: after 10 seconds without a finished TLS handshake, after 75
-seconds without the whole head of an HTTP/1.1 request, counted from the handshake or from the end of
-the answer before, which is also how long an idle connection is kept, and over HTTP/2, where a ping
-goes out every 30 seconds, when one is not answered within 20. A long answer, an event stream and a
-WebSocket are not cut by these limits.
+A connection is closed after 10 seconds without a finished TLS handshake. One over HTTP/1.1 is closed
+after 150 seconds without the whole head of a request, counted from the handshake or from the end of
+the answer before, which is also how long an idle one is kept: a proxy that keeps connections to the
+panel open over HTTP/1.1 has to let go of an idle one sooner than that, or it may send a request into
+one that is being closed. Over HTTP/2 a ping goes out every 60 seconds and the connection is closed
+when it is not answered within 120, so one that is idle and answers stays open. A long answer, an
+event stream and a WebSocket are not cut by these limits.
 
 The runtime binds the listener before the kernel boots and attaches the dispatcher after it, so
 `/healthz` answers `{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and

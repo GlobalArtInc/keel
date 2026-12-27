@@ -82,9 +82,9 @@ const GUEST_DELIVERIES: usize = 16;
 const GUEST_DELIVERIES_PER_ADDRESS: usize = 4;
 const CONNECTION_WINDOW: u32 = 4 * 1024 * 1024;
 const CONNECTION_STREAMS: u32 = 100;
-const CONNECTION_IDLE: Duration = Duration::from_secs(75);
-const CONNECTION_PING: Duration = Duration::from_secs(30);
-const CONNECTION_PONG: Duration = Duration::from_secs(20);
+const CONNECTION_IDLE: Duration = Duration::from_secs(150);
+const CONNECTION_PING: Duration = Duration::from_secs(60);
+const CONNECTION_PONG: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
