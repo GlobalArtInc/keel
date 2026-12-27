@@ -257,6 +257,8 @@ pub struct NetworkView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Addresses {
     pub addresses: Vec<IpAddr>,
+    pub site: IpAddr,
+    pub panel_known: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -534,6 +536,8 @@ impl Server {
             .collect();
         Ok(Addresses {
             addresses: found.into_iter().map(|(_, address)| address).collect(),
+            site,
+            panel_known: !self.policy.panel_addresses().is_empty(),
         })
     }
 
