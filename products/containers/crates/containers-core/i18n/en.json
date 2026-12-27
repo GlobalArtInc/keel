@@ -141,6 +141,7 @@
       "name": "Name",
       "network": "Network",
       "new": {
+        "add_file": "Add a file",
         "add_secret": "Add a secret",
         "add_variable": "Add a variable",
         "add_volume": "Add a volume",
@@ -160,7 +161,12 @@
           "volume_maybe": "the volume {name}, if there is none yet"
         },
         "label": {
+          "file_content": "File {number}: content",
+          "file_name": "File {number}: name",
+          "file_secret": "File {number}: secret",
+          "file_target": "File {number}: path in the container",
           "hide_secret": "Hide secret {number}",
+          "remove_file": "Remove file {number}",
           "remove_secret": "Remove secret {number}",
           "remove_variable": "Remove variable {number}",
           "remove_volume": "Remove volume {number}",

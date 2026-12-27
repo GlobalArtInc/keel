@@ -9,14 +9,21 @@ export const VOLUME_LIST = 'containers.volume.list';
 export const NETWORK_OPTIONS = 'containers.network.options';
 
 export const ROWS_MAX = 256;
+export const FILES_MAX = 64;
+export const FILE_BYTES_MAX = 256 << 10;
+export const TOTAL_BYTES_MAX = 768 << 10;
 export const VOLUMES_PAGE = 200;
 export const NETWORKS_PAGE = 100;
 
 export const TOO_MANY_ERROR = 'containers.container.error.too_many';
 export const TARGET_ERROR = 'containers.container.error.target';
 export const NAME_ERROR = 'containers.container.error.variable';
+export const FILE_NAME_ERROR = 'containers.container.file.error.name';
+export const FILE_LARGE_ERROR = 'containers.container.file.error.large';
+export const FILE_TOTAL_ERROR = 'containers.container.file.error.total';
 
 export const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
+export const FILE_NAME = /^[A-Za-z0-9._-]{1,63}$/;
 export const MEMORY_MIN = 6;
 export const MEMORY_MAX = 1 << 24;
 export const CPU_MIN = 0.01;
@@ -70,6 +77,15 @@ export const KEYS = {
   readOnly: `${FIELD}.column.readOnly`,
   addVolume: `${SCREEN}.add_volume`,
   volumesUnlisted: `${SCREEN}.volumes_unlisted`,
+  files: `${FIELD}.files`,
+  filesHint: `${FIELD}.file.hint.content`,
+  fileSecretChoice: `${FIELD}.file.secret`,
+  fileName: `${SCREEN}.label.file_name`,
+  fileTarget: `${SCREEN}.label.file_target`,
+  fileContent: `${SCREEN}.label.file_content`,
+  fileSecret: `${SCREEN}.label.file_secret`,
+  removeFile: `${SCREEN}.label.remove_file`,
+  addFile: `${SCREEN}.add_file`,
   memory: `${SCREEN}.memory`,
   mib: `${SCREEN}.mib`,
   memoryHint: `${FIELD}.hint.memory`,
@@ -99,7 +115,7 @@ export type Restart = 'always' | 'on-failure' | 'no';
 
 export type PairList = 'variables' | 'secrets';
 
-export type RowList = PairList | 'volumes';
+export type RowList = PairList | 'volumes' | 'files';
 
 export type Section = 'container' | 'access' | 'settings' | 'files' | 'limits';
 
@@ -114,6 +130,13 @@ export interface Mount {
   readOnly: boolean;
 }
 
+export interface NewFile {
+  name: string;
+  target: string;
+  secret: boolean;
+  content: string;
+}
+
 export interface NewContainer {
   image: string;
   name: string;
@@ -123,6 +146,7 @@ export interface NewContainer {
   variables: Pair[];
   secrets: Pair[];
   volumes: Mount[];
+  files: NewFile[];
   memory?: number;
   cpu?: number;
   restart: Restart;
@@ -137,7 +161,7 @@ export interface RowPath {
   part: string | null;
 }
 
-const ROW_PATH = /^(variables|secrets|volumes)(?:\[(\d+)\](?:\.(\w+))?)?$/;
+const ROW_PATH = /^(variables|secrets|volumes|files)(?:\[(\d+)\](?:\.(\w+))?)?$/;
 
 export function rowPathOf(path: string): RowPath | null {
   const found = ROW_PATH.exec(path);
@@ -215,6 +239,10 @@ export function pastedPairs(text: string): Pasted | null {
     pairs.push({ name, value });
   }
   return { pairs };
+}
+
+export function bytesOf(text: string): number {
+  return new Blob([text]).size;
 }
 
 export async function answerOf<T>(
