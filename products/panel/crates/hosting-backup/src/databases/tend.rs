@@ -14,7 +14,7 @@ use super::shelf::OfADatabase;
 use super::vault::Vault;
 use super::{PROBLEM, SOURCE};
 use crate::away::Sent;
-use crate::count::{Files, Moment, count};
+use crate::count::{Moment, count};
 use crate::plan::Plan;
 use crate::run::{INTERRUPTED, Taking};
 use crate::tend::{Tended, calm};
