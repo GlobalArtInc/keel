@@ -131,19 +131,11 @@ jobs:
           shared-key: task
           save-if: 'true'
 
-      - name: Set up the frontend toolchain
-        uses: ./.github/actions/frontend-setup
+      - name: Build the shell the binary embeds
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        working-directory: frontend
-        run: pnpm build
 
       - name: Compile what the lints of a task need
         run: cargo clippy --workspace --all-targets

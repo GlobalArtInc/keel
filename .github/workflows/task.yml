@@ -200,22 +200,12 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      - name: Set up the frontend toolchain
+      - name: Build the shell the binary embeds
         if: ${{ !cancelled() && needs.scope.outputs.shell == 'true' }}
-        uses: ./.github/actions/frontend-setup
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        if: ${{ !cancelled() && needs.scope.outputs.shell == 'true' }}
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        if: ${{ !cancelled() && needs.scope.outputs.shell == 'true' }}
-        working-directory: frontend
-        run: pnpm build
 
       - name: Wait for the test services
         if: ${{ !cancelled() && needs.scope.outputs.services == 'true' }}
@@ -286,19 +276,11 @@ jobs:
           shared-key: task
           save-if: 'false'
 
-      - name: Set up the frontend toolchain
-        uses: ./.github/actions/frontend-setup
+      - name: Build the shell the binary embeds
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        working-directory: frontend
-        run: pnpm build
 
       - name: Wait for the test services
         id: services

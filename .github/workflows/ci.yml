@@ -98,19 +98,11 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      - name: Set up the frontend toolchain
-        uses: ./.github/actions/frontend-setup
+      - name: Build the shell the binary embeds
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        working-directory: frontend
-        run: pnpm build
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -232,22 +224,12 @@ jobs:
           shared-key: test
           save-if: ${{ matrix.part == 'rest' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
-      - name: Set up the frontend toolchain
+      - name: Build the shell the binary embeds
         if: matrix.part == 'rest'
-        uses: ./.github/actions/frontend-setup
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        if: matrix.part == 'rest'
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        if: matrix.part == 'rest'
-        working-directory: frontend
-        run: pnpm build
 
       - name: Wait for the test services
         uses: ./.github/actions/wait-for-services
@@ -323,19 +305,11 @@ jobs:
         with:
           shared-key: test
 
-      - name: Set up the frontend toolchain
-        uses: ./.github/actions/frontend-setup
+      - name: Build the shell the binary embeds
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        working-directory: frontend
-        run: pnpm build
 
       - name: Build the binary with the demo bundle
         run: cargo build -p keel-bin
@@ -536,19 +510,11 @@ jobs:
         with:
           shared-key: test
 
-      - name: Set up the frontend toolchain
-        uses: ./.github/actions/frontend-setup
+      - name: Build the shell the binary embeds
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        working-directory: frontend
-        run: pnpm build
 
       - name: The binary without the demo bundle
         run: cargo test -p keel-bin --no-default-features
@@ -1005,19 +971,11 @@ jobs:
         with:
           postgres: ${{ job.services.postgres.id }}
 
-      - name: Set up the frontend toolchain
-        uses: ./.github/actions/frontend-setup
+      - name: Build the shell the binary embeds
+        uses: ./.github/actions/shell
         with:
           username: ${{ secrets.ASTRUM_NPM_USERNAME }}
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
-      - name: Install the frontend dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the shell the binary embeds
-        working-directory: frontend
-        run: pnpm build
 
       - name: The binary with the dns module crates from this revision on GitHub
         env:

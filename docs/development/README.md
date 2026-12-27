@@ -54,8 +54,12 @@ built shell, and a change of the documents alone does not run the operator block
 into `dev` leaves the Rust, frontend, storage and containers agent jobs of the workflow `Task check`
 to CI. `main` only takes a `dev` commit that passed, so CI does not run there again.
 
-Every job that compiles `bin/keel` builds the shell first, since
-`cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`; the tests,
+Every job that compiles `bin/keel` provides the shell first, since
+`cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`. The checks take it
+from the action `.github/actions/shell`, which keeps the built directory in the cache under a key of
+the sources in `frontend/`, the dictionaries, `contracts/` and the demo brand, and installs node and
+builds only when no shell of exactly these sources is there; the job `frontend`, the musl release of
+the Build workflow, `release.yml` and `publish-npm.yml` build from the sources every time. The tests,
 `hack/prove-binary.sh`, `hack/conformance.sh`, `hack/descriptors.sh`, `hack/e2e.sh` and
 `hack/peers-e2e.sh` use the Postgres superuser connection in `KEEL_TEST_DATABASE_URL`, from which
 every test creates and drops a database of its own; when the variable is unset, `keel-testkit`
