@@ -207,12 +207,17 @@ fn refused(error: AgentOpError) -> Failure {
 fn duty(duty: AgentDuty) -> Duty {
     let (product, class, name) = (duty.product(), duty.class(), duty.name());
     let work = duty.clone();
-    Duty::new(product, class, name, duty.period(), move |call| {
+    let called = Duty::new(product, class, name, duty.period(), move |call| {
         work.run(&Itself {
             call,
             scope: Scope(call.scope()),
         });
-    })
+    });
+    if duty.is_apart() {
+        called.apart()
+    } else {
+        called
+    }
 }
 
 fn hold(hold: AgentHold) -> Hold {
@@ -439,9 +444,11 @@ mod tests {
                     "refused": agent.call("probe.purge", json!({})).unwrap_err().key(),
                     "up": agent.uptime() > Duration::ZERO,
                     "stopping": agent.stopping(),
+                    "thread": std::thread::current().name(),
                 }));
             },
-        );
+        )
+        .apart();
         let kept = AgentHold::new("demo", |scope| Ok(vec![scope.policy()["root"].to_string()]));
         let broken = AgentHold::new("demo", |scope| {
             let root = &scope.policy()["root"];
@@ -492,6 +499,7 @@ mod tests {
                 "refused": "host.error.policy",
                 "up": true,
                 "stopping": false,
+                "thread": "keel-duty-demo.tend",
             })
         );
         stop.send(()).unwrap();

@@ -21,6 +21,8 @@ pub struct AgentJob {
     pub network: JobNetwork,
     pub credentials: Vec<JobCredential>,
     pub files: Vec<JobFile>,
+    pub folder: Option<PathBuf>,
+    pub hosts: Vec<(String, IpAddr)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +115,8 @@ impl AgentJob {
             network: JobNetwork::default(),
             credentials: Vec::new(),
             files: Vec::new(),
+            folder: None,
+            hosts: Vec::new(),
         }
     }
 
@@ -167,6 +171,16 @@ impl AgentJob {
 
     pub fn socket(self, name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
         self.file(name, path, JobFileMode::Socket)
+    }
+
+    pub fn folder(mut self, path: impl Into<PathBuf>) -> Self {
+        self.folder = Some(path.into());
+        self
+    }
+
+    pub fn hosts(mut self, hosts: Vec<(String, IpAddr)>) -> Self {
+        self.hosts = hosts;
+        self
     }
 }
 
@@ -239,7 +253,7 @@ mod tests {
         assert_eq!(job.network, JobNetwork::None);
         assert_eq!(job.args, ["a", "b"]);
         assert_eq!(job.env["STEP"], "2");
-        assert_eq!(job.tool, None);
+        assert_eq!((job.tool, job.folder, job.hosts), (None, None, Vec::new()));
     }
 
     #[test]

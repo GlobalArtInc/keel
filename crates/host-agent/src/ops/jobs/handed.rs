@@ -1,94 +1,169 @@
-use std::fs::{Metadata, symlink_metadata};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::path::Path;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
 
-use keel_types::{JobFile, JobFileMode};
-use rustix::fs::{self as at, FileType, OFlags};
+use keel_types::{AgentJob, JobFileMode};
+use rustix::fs::{self as at, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::protocol::Failure;
 
 const ROOT: u32 = 0;
-const WRITABLE_BY_OTHERS: u32 = 0o022;
-const STICKY: u32 = 0o1000;
+const NOT_NAMED: &str =
+    "its directory is not one of those the policy names for the sockets of jobs, tools.job_sockets";
 
-enum Given {
-    Descriptor(OwnedFd),
-    Path(String),
+pub(super) struct Handed {
+    files: Vec<OwnedFd>,
+    folder: Option<(PathBuf, u32)>,
 }
 
-pub(super) struct Handed(Vec<Given>);
-
 impl Handed {
-    pub(super) fn open(files: &[JobFile]) -> Result<Self, Failure> {
-        files
+    pub(super) fn open(
+        job: &AgentJob,
+        admitted: u32,
+        sockets: &[PathBuf],
+    ) -> Result<Self, Failure> {
+        let files = job
+            .files
             .iter()
             .map(|file| match file.mode {
-                JobFileMode::Socket => socket(&file.path, ROOT).map(Given::Path),
-                _ => opened(&file.path).map(Given::Descriptor),
+                JobFileMode::Socket => socket(&file.path, admitted, sockets),
+                _ => opened(&file.path),
             })
-            .collect::<Result<_, _>>()
-            .map(Self)
+            .collect::<Result<_, _>>()?;
+        let folder = match &job.folder {
+            Some(path) => Some((path.clone(), folder(path)?)),
+            None => None,
+        };
+        Ok(Self { files, folder })
     }
 
     pub(super) fn paths(&self) -> Vec<String> {
         let agent = std::process::id();
-        self.0
+        self.files
             .iter()
-            .map(|given| match given {
-                Given::Descriptor(descriptor) => {
-                    format!("/proc/{agent}/fd/{}", descriptor.as_raw_fd())
-                }
-                Given::Path(path) => path.clone(),
-            })
+            .map(|descriptor| format!("/proc/{agent}/fd/{}", descriptor.as_raw_fd()))
             .collect()
     }
+
+    pub(super) fn folder(&self) -> Option<(&Path, u32)> {
+        self.folder
+            .as_ref()
+            .map(|(path, group)| (path.as_path(), *group))
+    }
 }
 
-fn socket(path: &Path, owner: u32) -> Result<String, Failure> {
-    let refused = |detail: &str| {
+struct Entry {
+    kind: FileType,
+    mode: Mode,
+    uid: u32,
+    gid: u32,
+    one_name: bool,
+}
+
+impl Entry {
+    fn of(descriptor: &OwnedFd) -> Result<Self, Errno> {
+        let stat = at::fstat(descriptor)?;
+        Ok(Self {
+            kind: FileType::from_raw_mode(stat.st_mode),
+            mode: Mode::from_raw_mode(stat.st_mode),
+            uid: stat.st_uid,
+            gid: stat.st_gid,
+            one_name: stat.st_nlink == 1,
+        })
+    }
+}
+
+struct Asked<'a> {
+    what: &'static str,
+    path: &'a Path,
+}
+
+impl Asked<'_> {
+    fn refused(&self, detail: &str) -> Failure {
         Failure::args(format!(
-            "the socket {} of the job is refused: {detail}",
-            path.display()
+            "the {} {} of the job is refused: {detail}",
+            self.what,
+            self.path.display()
         ))
-    };
-    let mut steps: Vec<&Path> = path.ancestors().collect();
-    steps.reverse();
-    for step in steps {
-        let entry = match symlink_metadata(step) {
-            Ok(entry) => entry,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                return Err(refused("it is not there"));
+    }
+
+    fn failed(&self, errno: Errno) -> Failure {
+        match errno {
+            Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::OPNOTSUPP => {
+                self.refused("it is not there, or is reached through a link")
             }
-            Err(error) => return Err(Failure::io(step.display(), &error)),
-        };
-        if step != path {
-            let holds_it = path.parent() == Some(step);
-            if !entry.is_dir() || !kept_by(owner, &entry, holds_it) {
-                return Err(refused(&format!(
-                    "{} is a link, or is not a directory that root alone can change",
-                    step.display()
-                )));
-            }
-        } else if !entry.file_type().is_socket() || entry.uid() != owner {
-            return Err(refused("it is not a socket that belongs to root"));
+            errno => Failure::io(self.path.display(), &io::Error::from(errno)),
         }
     }
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| refused("its path is not a text"))
 }
 
-fn kept_by(owner: u32, dir: &Metadata, holds_the_socket: bool) -> bool {
-    let sticky = dir.mode() & STICKY != 0 && !holds_the_socket;
-    [ROOT, owner].contains(&dir.uid()) && (dir.mode() & WRITABLE_BY_OTHERS == 0 || sticky)
+fn socket(path: &Path, admitted: u32, dirs: &[PathBuf]) -> Result<OwnedFd, Failure> {
+    let asked = Asked {
+        what: "socket",
+        path,
+    };
+    let (Some(above), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(asked.refused(NOT_NAMED));
+    };
+    if !dirs.iter().any(|dir| dir == above) {
+        return Err(asked.refused(NOT_NAMED));
+    }
+    let failed = |errno| asked.failed(errno);
+    let dir = without_links(at::CWD, above).map_err(failed)?;
+    let socket = without_links(&dir, Path::new(name)).map_err(failed)?;
+    let (holder, found) = (
+        Entry::of(&dir).map_err(failed)?,
+        Entry::of(&socket).map_err(failed)?,
+    );
+    kept_by_one_account(&holder, &found, admitted).map_err(|detail| asked.refused(detail))?;
+    Ok(socket)
+}
+
+fn kept_by_one_account(dir: &Entry, socket: &Entry, admitted: u32) -> Result<(), &'static str> {
+    if dir.kind != FileType::Directory || socket.kind != FileType::Socket {
+        return Err("it is not a socket in a directory");
+    }
+    if dir.mode.intersects(Mode::WGRP | Mode::WOTH) {
+        return Err("its directory is writable by others than its owner");
+    }
+    if ![ROOT, admitted].contains(&dir.uid) {
+        return Err("its directory belongs neither to root nor to the account the agent admits");
+    }
+    if socket.uid != dir.uid {
+        return Err("it does not belong to the owner of its directory");
+    }
+    if !socket.one_name {
+        return Err("it has another name besides this one");
+    }
+    Ok(())
+}
+
+fn folder(path: &Path) -> Result<u32, Failure> {
+    let asked = Asked {
+        what: "folder",
+        path,
+    };
+    let found = without_links(at::CWD, path)
+        .and_then(|dir| Entry::of(&dir))
+        .map_err(|errno| asked.failed(errno))?;
+    shared_with_a_group(&found).map_err(|detail| asked.refused(detail))
+}
+
+fn shared_with_a_group(dir: &Entry) -> Result<u32, &'static str> {
+    if dir.kind != FileType::Directory {
+        return Err("it is not a directory");
+    }
+    if dir.mode.intersects(Mode::WOTH) {
+        return Err("everybody can write there");
+    }
+    if dir.uid != ROOT {
+        return Err("it does not belong to root");
+    }
+    if dir.gid == ROOT {
+        return Err("its group is root, and the job is given the group of its folder");
+    }
+    Ok(dir.gid)
 }
 
 fn opened(path: &Path) -> Result<OwnedFd, Failure> {
@@ -99,14 +174,14 @@ fn opened(path: &Path) -> Result<OwnedFd, Failure> {
             path.display()
         ))
     };
-    let descriptor = match without_links(path) {
+    let descriptor = match without_links(at::CWD, path) {
         Ok(descriptor) => descriptor,
         Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::OPNOTSUPP) => {
             return Err(refused());
         }
         Err(errno) => return Err(failed(errno)),
     };
-    let kind = FileType::from_raw_mode(at::fstat(&descriptor).map_err(failed)?.st_mode);
+    let kind = Entry::of(&descriptor).map_err(failed)?.kind;
     if matches!(kind, FileType::RegularFile | FileType::BlockDevice) {
         Ok(descriptor)
     } else {
@@ -115,72 +190,180 @@ fn opened(path: &Path) -> Result<OwnedFd, Failure> {
 }
 
 #[cfg(target_os = "linux")]
-fn without_links(path: &Path) -> Result<OwnedFd, Errno> {
+fn without_links(dir: impl AsFd, path: &Path) -> Result<OwnedFd, Errno> {
     use rustix::fs::ResolveFlags;
 
     at::openat2(
-        at::CWD,
+        dir,
         path,
         OFlags::PATH | OFlags::CLOEXEC,
-        at::Mode::empty(),
+        Mode::empty(),
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )
 }
 
 #[cfg(not(target_os = "linux"))]
-fn without_links(path: &Path) -> Result<OwnedFd, Errno> {
-    at::open(
+fn without_links(dir: impl AsFd, path: &Path) -> Result<OwnedFd, Errno> {
+    at::openat(
+        dir,
         path,
         OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        at::Mode::empty(),
+        Mode::empty(),
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, Permissions};
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::os::unix::net::UnixListener;
+    use rustix::fs::RawMode;
 
     use super::*;
     use crate::protocol::ERROR_ARGS;
 
+    const KEEL: u32 = 990;
+    const BACKUP: u32 = 34;
+
+    fn entry(kind: FileType, mode: RawMode, uid: u32, gid: u32) -> Entry {
+        Entry {
+            kind,
+            mode: Mode::from_bits_truncate(mode),
+            uid,
+            gid,
+            one_name: true,
+        }
+    }
+
     #[test]
-    fn a_socket_is_handed_by_its_path_where_nobody_but_its_owner_can_put_another_in_its_place() {
+    fn a_socket_and_its_directory_belong_to_root_or_both_to_the_admitted_account() {
+        let dir = |mode: RawMode, uid: u32| entry(FileType::Directory, mode, uid, uid);
+        let socket = |uid: u32| entry(FileType::Socket, 0o777, uid, uid);
+        let mut twice = socket(KEEL);
+        twice.one_name = false;
+        let file = entry(FileType::RegularFile, 0o600, KEEL, KEEL);
+        for (dir, socket, handed) in [
+            (dir(0o755, ROOT), socket(ROOT), true),
+            (dir(0o711, KEEL), socket(KEEL), true),
+            (dir(0o755, KEEL), socket(ROOT), false),
+            (dir(0o755, ROOT), socket(KEEL), false),
+            (dir(0o755, KEEL + 1), socket(KEEL + 1), false),
+            (dir(0o775, KEEL), socket(KEEL), false),
+            (dir(0o757, KEEL), socket(KEEL), false),
+            (dir(0o1777, ROOT), socket(ROOT), false),
+            (dir(0o755, KEEL), twice, false),
+            (dir(0o755, KEEL), file, false),
+            (socket(KEEL), socket(KEEL), false),
+        ] {
+            let kept = kept_by_one_account(&dir, &socket, KEEL);
+            assert_eq!(
+                kept.is_ok(),
+                handed,
+                "{:?} of {} in {:?} of {}: {kept:?}",
+                socket.kind,
+                socket.uid,
+                dir.mode,
+                dir.uid
+            );
+        }
+    }
+
+    #[test]
+    fn a_socket_is_looked_at_only_in_the_very_directories_the_policy_names() {
+        let link: &[&str] = &["/run/keel-link"];
+        for (named, path, looked_at) in [
+            (link, "/run/keel-link/peer.sock", true),
+            (
+                &["/run/other", "/run/keel-link/"],
+                "/run/keel-link/peer.sock",
+                true,
+            ),
+            (link, "/run/keel-link/deeper/peer.sock", false),
+            (link, "/run/keel-linked/peer.sock", false),
+            (link, "/run/keel-link", false),
+            (link, "/run/keel-link/../keel/agent.sock", false),
+            (link, "/run/keel/agent.sock", false),
+            (link, "/run/keel/core.sock", false),
+            (link, "/run/docker.sock", false),
+            (link, "/", false),
+            (&[], "/run/keel-link/peer.sock", false),
+        ] {
+            let dirs: Vec<PathBuf> = named.iter().map(PathBuf::from).collect();
+            let refused = socket(Path::new(path), KEEL, &dirs).is_err_and(|failure| {
+                failure.key == ERROR_ARGS && failure.detail.contains(NOT_NAMED)
+            });
+            assert_eq!(refused, !looked_at, "{path} with {named:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_a_directory_of_root_that_a_group_other_than_that_of_root_shares() {
+        let dir = |mode: RawMode, uid: u32, gid: u32| entry(FileType::Directory, mode, uid, gid);
+        for (dir, group) in [
+            (dir(0o2770, ROOT, BACKUP), Some(BACKUP)),
+            (dir(0o775, ROOT, BACKUP), Some(BACKUP)),
+            (dir(0o2770, KEEL, BACKUP), None),
+            (dir(0o2770, ROOT, ROOT), None),
+            (dir(0o777, ROOT, BACKUP), None),
+            (dir(0o1777, ROOT, BACKUP), None),
+            (entry(FileType::RegularFile, 0o660, ROOT, BACKUP), None),
+        ] {
+            let shared = shared_with_a_group(&dir);
+            assert_eq!(shared.ok(), group, "{:?} {:?}", dir.mode, shared);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_socket_and_a_folder_are_reached_through_no_link_and_a_socket_stays_itself_once_opened() {
+        use std::fs::{Permissions, create_dir, hard_link, metadata, remove_file, rename};
+        use std::fs::{set_permissions, write};
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        use std::os::unix::net::UnixListener;
+
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
-        let owner = symlink_metadata(&root).unwrap().uid();
+        let own = metadata(&root).unwrap().uid();
         let dir = root.join("run");
-        fs::create_dir(&dir).unwrap();
-        let [peer, link, file] = ["peer.sock", "link.sock", "file"].map(|name| dir.join(name));
+        create_dir(&dir).unwrap();
+        set_permissions(&dir, Permissions::from_mode(0o711)).unwrap();
+        let [peer, link, file, second] =
+            ["peer.sock", "link.sock", "file", "second.sock"].map(|name| dir.join(name));
         let _listener = UnixListener::bind(&peer).unwrap();
         symlink(&peer, &link).unwrap();
-        fs::write(&file, "").unwrap();
-        symlink(&dir, root.join("elsewhere")).unwrap();
-        let mode = |dir: &Path, bits: u32| {
-            fs::set_permissions(dir, Permissions::from_mode(bits)).unwrap();
+        write(&file, "").unwrap();
+        let through = root.join("elsewhere");
+        symlink(&dir, &through).unwrap();
+        let named = [&root, &dir, &file, &through].map(PathBuf::clone);
+        let refused = |path: &Path| {
+            let failure = socket(path, own, &named).unwrap_err();
+            assert_eq!(failure.key, ERROR_ARGS, "{path:?}: {}", failure.detail);
+            assert!(!failure.detail.contains(NOT_NAMED), "{}", failure.detail);
         };
-        mode(&dir, 0o711);
-        for bits in [0o700, 0o1777] {
-            mode(&root, bits);
-            assert_eq!(socket(&peer, owner).unwrap(), peer.to_str().unwrap());
-        }
-        for (path, owner) in [
-            (&peer, owner + 1),
-            (&link, owner),
-            (&file, owner),
-            (&dir, owner),
-            (&dir.join("absent"), owner),
-            (&file.join("peer.sock"), owner),
-            (&root.join("elsewhere/peer.sock"), owner),
+        for path in [
+            &link,
+            &file,
+            &dir,
+            &dir.join("absent"),
+            &file.join("peer.sock"),
+            &through.join("peer.sock"),
         ] {
-            assert_eq!(socket(path, owner).unwrap_err().key, ERROR_ARGS, "{path:?}");
+            refused(path);
         }
-        for (open, bits) in [(&root, 0o777), (&dir, 0o770), (&dir, 0o777), (&dir, 0o1777)] {
-            mode(&root, 0o700);
-            mode(open, bits);
-            let refused = socket(&peer, owner).unwrap_err();
-            assert_eq!(refused.key, ERROR_ARGS, "{open:?} {bits:o}");
+        hard_link(&peer, &second).unwrap();
+        refused(&peer);
+        remove_file(&second).unwrap();
+        for mode in [0o771, 0o1777] {
+            set_permissions(&dir, Permissions::from_mode(mode)).unwrap();
+            refused(&peer);
+        }
+        set_permissions(&dir, Permissions::from_mode(0o711)).unwrap();
+        let pinned = socket(&peer, own, &named).unwrap();
+        let first = metadata(&peer).unwrap().ino();
+        rename(&peer, &second).unwrap();
+        symlink(&file, &peer).unwrap();
+        assert_eq!(at::fstat(&pinned).unwrap().st_ino, first);
+        for path in [&through, &through.join("."), &root.join("absent"), &file] {
+            let failure = folder(path).unwrap_err();
+            assert_eq!(failure.key, ERROR_ARGS, "{path:?}: {}", failure.detail);
+            assert!(!failure.detail.contains("belong"), "{}", failure.detail);
         }
     }
 }

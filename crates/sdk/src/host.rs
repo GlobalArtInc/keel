@@ -551,6 +551,7 @@ pub struct AgentDuty {
     name: String,
     class: Option<String>,
     period: Duration,
+    apart: bool,
     run: Arc<Work>,
 }
 
@@ -566,6 +567,7 @@ impl AgentDuty {
             name: name.to_owned(),
             class: None,
             period,
+            apart: false,
             run: Arc::new(run),
         }
     }
@@ -591,6 +593,15 @@ impl AgentDuty {
         self.period
     }
 
+    pub fn apart(mut self) -> Self {
+        self.apart = true;
+        self
+    }
+
+    pub fn is_apart(&self) -> bool {
+        self.apart
+    }
+
     pub fn run(&self, agent: &dyn AgentSelf) {
         (self.run)(agent);
     }
@@ -602,6 +613,7 @@ impl fmt::Debug for AgentDuty {
             .field("product", &self.product)
             .field("name", &self.name)
             .field("period", &self.period)
+            .field("apart", &self.apart)
             .finish_non_exhaustive()
     }
 }
@@ -1097,7 +1109,9 @@ mod tests {
         duty.run(&Itself(Scope(json!({ "root": "a" }))));
         let failure = AgentOpError::new("vm.machine.start", "7");
         assert_eq!(heard.recv(), Ok((failure, json!({ "root": "a" }), true)));
-        assert_eq!(duty.policy("host").class(), "host");
+        assert!(!duty.is_apart());
+        let duty = duty.policy("host").apart();
+        assert_eq!((duty.class(), duty.is_apart()), ("host", true));
         let hold = AgentHold::new("vm", |scope| Ok(vec![scope.policy()["root"].to_string()]));
         assert_eq!((hold.product(), hold.class()), ("vm", "vm"));
         let held = hold.held(&Scope(json!({ "root": "a" })));

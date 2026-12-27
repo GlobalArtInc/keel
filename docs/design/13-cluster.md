@@ -573,12 +573,14 @@ fn tend(agent: &dyn AgentSelf) {
 }
 ```
 
-The agent has one thread for the duties of all products. A duty is called first when the agent
-starts, then every period counted from the beginning of its last call; it is never called beside
-itself or another duty, and a call that took longer than the period is followed by the next at once,
-not by the ones that were missed. The period is more than nothing and at most a year, and two duties
-of a product under one name stop the agent at its start. So a slow duty delays the rest: long work
-belongs in a job, which an operation starts and the duty calls.
+The agent has one thread for the duties of all products, but for those that ask for one of their own
+with `.apart()`. A duty is called first when the agent starts, then every period counted from the
+beginning of its last call; it is never called beside itself, nor beside another duty of the common
+thread, and a call that took longer than the period is followed by the next at once, not by the ones
+that were missed. The period is more than nothing and at most a year, and two duties of a product
+under one name stop the agent at its start. So a slow duty delays the rest of the common thread: long
+work belongs in a job, which an operation starts and the duty calls. When a duty is kept apart and
+when it is not is in "Duties" of [06-host.md](06-host.md#duties).
 
 | `AgentSelf` | What a duty gets |
 |-------------|------------------|
@@ -604,10 +606,10 @@ after its period.
 
 When the agent stops, `stopping()` turns true, a call that waits for its lock is given up with
 `host.error.unavailable`, and no other begins; one that has begun goes on to its end. The agent waits
-five seconds for the duty in progress and then ends without it, so a duty looks at `stopping()`
-between its steps and leaves nothing that a sudden end would break. The callers of the socket gain
-nothing from that wait: their calls that wait for a lock are given up as if the caller had left, and
-a connection ends when no operation is running for it.
+five seconds for the duties in progress, for all of them together, and then ends without those that
+did not return, so a duty looks at `stopping()` between its steps and leaves nothing that a sudden end
+would break. The callers of the socket gain nothing from that wait: their calls that wait for a lock
+are given up as if the caller had left, and a connection ends when no operation is running for it.
 
 ### AgentTool: a program of the product
 
@@ -621,7 +623,7 @@ agent.jobs().start(
     &AgentJob::tool("copy-17", "vm.carry", limits)
         .args(["send"])
         .file("disk", disk, JobFileMode::ReadOnly)
-        .socket("peer", "/run/vm-carry/peer.sock"),
+        .socket("peer", "/run/keel-link/peer.sock"),
 )?;
 ```
 
@@ -638,13 +640,23 @@ still the same job, because what is compared is the name of the program and not 
 `bin/current` the start answers `host.error.unavailable`.
 
 `.socket(name, path)` connects the job to a listening socket it could not open itself: systemd connects
-as root, and the listener sees uid 0. The agent hands over the path itself, not a descriptor of it, so
-it first makes sure that nobody else can change what the path means: every step from `/` down is a
-directory and no link, belongs to root and is writable by root alone, and the last one is a socket of
-root. A directory above the one of the socket may be open to others when it carries the sticky bit, as
-`/tmp` does; the one that holds the socket may not, since the name is free for anybody there while the
-listener starts again. Anything else is `host.error.args`, a socket in the `RuntimeDirectory=` of a
-service that runs under another account included.
+as root, and the listener sees uid 0. For many sockets of a host that is as good as being root: the
+agent would take the job for the console, and a container engine or systemd does what root asks. All of
+them belong to root in a directory of root, so the owner does not tell a harmless socket from one of
+these, and a list of the dangerous ones would miss the next. The policy therefore names the directories
+a socket may lie in, `tools.job_sockets` ([06-host.md](06-host.md#policy-agentyaml)), and by default it is
+`/run/keel-link` alone. The directory of the socket has to be one of them, compared by its whole path; a
+socket anywhere else, one of root's own included, is refused before the agent looks at it.
+
+The agent opens the directory of the socket and then the socket in it, following no link in any part of
+the path, looks at what it has opened and hands over the descriptor, as it does with a file. A name that
+leads elsewhere a moment later changes nothing: the job talks to the socket that was looked at. For the
+same reason the directories further up are not looked at. The directory and the socket belong to one
+account, which is root or the one the agent admits, so the `RuntimeDirectory=` of a service that runs as
+`keel` will do once the policy names it, and that of any other service will not; the directory is writable by
+that account alone, and the socket has no second name. Anything else is `host.error.args`. A listener
+that starts again makes another socket, and a job that is about to start may still hold the old one: its
+start then fails, and it is started again.
 
 ### AgentHold: why a node is busy
 
@@ -654,9 +666,11 @@ r.contribute(AgentHold::new("vm", |scope| machines_of(scope)));
 
 A hold answers with the reasons its product has for keeping the node as it is, one line each, or with
 nothing. The agent gathers them where a node is about to be enrolled, emptied or let go. A product that
-fails or panics counts as a reason, and so do a policy that cannot be read and a section in
-`agent.yaml` without the class of the hold: nobody knows then that the node is empty. A product without
-a section is not asked. A hold has no `jobs()` either, and `caller()` is `Agent`.
+fails or panics counts as a reason, and so do a policy that cannot be read, a section in `agent.yaml`
+without the class of the hold and a product without a section: nobody knows then that the node is
+empty. The binary carries every product, so a node whose `agent.yaml` leaves out one that keeps
+something on hosts is held by it until somebody adds the section. A hold has no `jobs()` either, and
+`caller()` is `Agent`.
 
 Whoever asks says how long it waits. The products are asked at once, each on a thread of its own, and
 one that has not answered by then counts as a reason too; its thread ends when the product returns. An
