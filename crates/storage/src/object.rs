@@ -23,10 +23,6 @@ impl Edition {
     pub(crate) fn tag(&self) -> &str {
         &self.tag
     }
-
-    pub(crate) fn size(&self) -> u64 {
-        self.size
-    }
 }
 
 pub struct Object {
@@ -100,6 +96,10 @@ impl Object {
 
     pub fn mark(&self) -> Option<&Edition> {
         self.mark.as_ref()
+    }
+
+    pub fn patience(&self) -> Duration {
+        self.patience
     }
 
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, Fault> {

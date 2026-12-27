@@ -71,6 +71,8 @@ enum Errand {
 enum Cut {
     Broken,
     Silent,
+    Replaced,
+    Removed,
 }
 
 #[derive(Default)]
@@ -112,16 +114,19 @@ impl Shelf {
             let value = headers.get(name).and_then(|value| value.to_str().ok());
             value.unwrap_or_default().to_owned()
         };
-        let Some(object) = lock(&self.objects).get(key).cloned() else {
-            return failed(StatusCode::NOT_FOUND, "NoSuchKey");
-        };
         let (range, wanted) = (told(RANGE), told(IF_MATCH));
         let from: Option<usize> = range
             .strip_prefix("bytes=")
             .and_then(|range| range.strip_suffix('-'))
             .and_then(|from| from.parse().ok());
-        let cut = if key.contains("/site/") {
+        let is_copy = key.contains("/site/");
+        if is_copy {
             lock(&self.asked).push(range);
+        }
+        let Some(object) = lock(&self.objects).get(key).cloned() else {
+            return failed(StatusCode::NOT_FOUND, "NoSuchKey");
+        };
+        let cut = if is_copy {
             lock(&self.cut).take()
         } else {
             None
@@ -131,6 +136,15 @@ impl Shelf {
             return failed(StatusCode::PRECONDITION_FAILED, "PreconditionFailed");
         }
         let size = object.len();
+        match cut {
+            Some((_, Cut::Replaced)) => {
+                lock(&self.objects).insert(key.to_owned(), vec![0; size]);
+            }
+            Some((_, Cut::Removed)) => {
+                lock(&self.objects).remove(key);
+            }
+            _ => {}
+        }
         let rest = object[from.unwrap_or_default()..].to_vec();
         let head = [(ETAG, tag), (CONTENT_LENGTH, rest.len().to_string())];
         let body = match cut {
@@ -512,6 +526,14 @@ impl Stand {
 
     fn copies(&self) -> Vec<String> {
         self.shelf.names(&self.within())
+    }
+
+    fn object(&self) -> (String, Vec<u8>) {
+        let mut names = self.copies().into_iter();
+        let name = names.find(|name| !name.ends_with(".json"));
+        let name = name.expect("the copy");
+        let object = lock(&self.shelf.objects)[&name].clone();
+        (name, object)
     }
 
     async fn left(&self, copies: usize, uploads: &[&str]) {
@@ -1177,12 +1199,9 @@ async fn a_copy_replaced_in_the_storage_is_neither_a_file_nor_a_whole_download()
         let stand = Stand::of(modules(), changes).await;
         let text = noise(300_000);
         let id = stand.stored(&text).await;
-        let names = stand.copies();
-        let name = names.iter().find(|name| !name.ends_with(".json"));
-        let name = name.expect("the copy").clone();
+        let (name, object) = stand.object();
         let damaged = "backup.copy.error.damaged";
 
-        let object = lock(&stand.shelf.objects)[&name].clone();
         let (last, start) = object.split_last().expect("bytes");
         let other = [start, &[last ^ 1]].concat();
         lock(&stand.shelf.objects).insert(name.clone(), other);
@@ -1204,6 +1223,41 @@ async fn a_copy_replaced_in_the_storage_is_neither_a_file_nor_a_whole_download()
         assert_eq!(stand.rows(STORAGE).await, ["works"]);
         stand.harness.finish().await;
     }
+}
+
+#[tokio::test]
+async fn a_small_copy_that_changes_in_the_storage_gives_not_a_byte() {
+    let stand = Stand::of(modules(), json!({})).await;
+    let text = noise(TAIL);
+    let id = stand.stored(&text).await;
+    let (name, object) = stand.object();
+    let (read, error) = downloaded(stand.open(id).await.expect("opens")).await;
+    assert_eq!((read == text, error), (true, None));
+    stand.shelf.asked();
+
+    for (cut, key) in [(Cut::Replaced, "damaged"), (Cut::Removed, "gone")] {
+        let refusal = format!("backup.copy.error.{key}");
+        lock(&stand.shelf.objects).insert(name.clone(), object.clone());
+        stand.shelf.cuts(10_000, cut);
+        assert_eq!(stand.refusal(stand.fetch(id).await), refusal);
+        assert_eq!(stand.shelf.asked(), ["", "bytes=10000-"]);
+        assert!(!stand.target().exists());
+    }
+    let (last, start) = object.split_last().expect("bytes");
+    let other = [start, &[last ^ 1]].concat();
+    lock(&stand.shelf.objects).insert(name, other);
+    let (read, error) = downloaded(stand.open(id).await.expect("begins")).await;
+    assert!(read.is_empty());
+    let error = error.expect("is cut off");
+    assert!(error.ends_with("backup.copy.error.damaged"), "{error}");
+    assert_eq!(stand.rows(STORAGE).await, ["works"]);
+
+    stand
+        .run("UPDATE backup_storage SET endpoint = 'http://127.0.0.1:1'")
+        .await;
+    let unreachable = "backup.storage.error.unreachable";
+    assert_eq!(stand.refusal(stand.open(id).await), unreachable);
+    stand.harness.finish().await;
 }
 
 #[tokio::test]

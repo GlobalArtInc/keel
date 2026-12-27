@@ -1601,8 +1601,8 @@ function attribute ([06-host.md](06-host.md)).
   service `Copies` in the `api`: `queue` hands an archive over (`Parcel`), `of` tells the states of
   the copies of some archives, `forget` has them removed and `release` keeps them until an instant,
   without their account. All four work on the connection or the transaction of the caller. `fetch`
-  puts a copy into a file on this server and `open` gives it as a stream for a download; both only
-  read the database, and the caller checks beforehand who may read the copy
+  puts a copy into a file on this server and `open` gives it as a stream of a known size for a
+  download; both only read the database, and the caller checks beforehand who may read the copy
   ([04-storage.md](04-storage.md#reading-a-copy-back)). The functions `backup.copy.send`,
   `backup.copy.clean` and `backup.copy.pass` are internal. The first two are tasks of the mode
   `read`, because no transaction may wait for the network. Before asking for one the module looks
