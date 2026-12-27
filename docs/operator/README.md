@@ -652,9 +652,9 @@ The restore stops before it touches the database when:
 - the restoring account cannot sign in. Check `password` in the option files of the client and
   `init_connect` on the server.
 
-A view that uses another database stops the restore on the way. Procedures, functions, triggers and events
-that use another database come back, but they do not run until somebody with rights on both databases
-creates them again. The log of the restore names those it finds. On MariaDB before 11.3 the customer does
+A view that uses another database stops the restore on the way, and so does a table whose foreign key to
+another database only the backup has. Procedures, functions, triggers and events that use another database
+come back, but they do not run until somebody with rights on both databases creates them again. The log of the restore names those it finds. On MariaDB before 11.3 the customer does
 not see the text of procedures and functions after a restore, and `mariadb-dump --routines` of the customer
 fails; the backups of the panel are not affected.
 
