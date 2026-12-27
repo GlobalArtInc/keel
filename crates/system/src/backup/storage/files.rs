@@ -2,6 +2,7 @@ use keel_sdk::chrono::{DateTime, Utc};
 use keel_storage::{Fault, Place, Step};
 use tokio::sync::{Mutex, MutexGuard};
 
+use super::check::state_after;
 use super::probe::Reach;
 use super::reason::Reason;
 
@@ -24,6 +25,10 @@ pub(super) struct Unlaid {
 impl Unlaid {
     pub(super) fn reason(&self, place: &Place, now: DateTime<Utc>) -> Reason {
         Reason::of(self.step, &self.fault, place, now)
+    }
+
+    pub(super) fn state(&self) -> &'static str {
+        state_after(Some(&(self.step, self.fault.clone())))
     }
 }
 

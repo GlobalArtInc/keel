@@ -20,7 +20,7 @@ pub(super) const PASSWORD_MAX: usize = 1 << 10;
 const ERROR_PASSWORD: &str = "backup.storage.error.password";
 const ERROR_EDGES: &str = "backup.storage.error.edges";
 const ERROR_UNSAVED: &str = "backup.storage.error.unsaved";
-const ERROR_KEY_SEALED: &str = "backup.storage.error.key_sealed";
+pub(super) const ERROR_KEY_SEALED: &str = "backup.storage.error.key_sealed";
 
 static SCRYPT: Mutex<()> = Mutex::const_new(());
 

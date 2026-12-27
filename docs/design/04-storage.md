@@ -241,11 +241,12 @@ module stores only their SHA-256 hashes, so a backup contains no usable token
 
 ## Encrypted copies
 
-A backup copy that leaves for somebody else's storage is to be sealed on the server first. The
-library `keel-age` does it in the [age v1 format](https://c2sp.org/age), so a copy opens without
+A backup copy that leaves for somebody else's storage is sealed on the server first. The library
+`keel-age` does it in the [age v1 format](https://c2sp.org/age), so a copy opens without
 Keel. It turns bytes into bytes in portions of any size, with thin wrappers over `Write` and `Read`,
 and knows neither files nor the network. The module `backup` makes the keys of the storages with it
-(see [Keys of the copies](#keys-of-the-copies)); no copy is sealed yet.
+(see [Keys of the copies](#keys-of-the-copies)) and seals the copies on their way
+([Sending of the copies](#sending-of-the-copies)).
 
 - **Recipients.** A copy is sealed to the public half of an identity (the stanza `X25519`), a small
   secret such as the key file to a passphrase (the stanza `scrypt`, always alone in its header). A
@@ -274,8 +275,8 @@ failed run leaves in `copy` is not a copy and is to be thrown away.
 
 `keel-storage` is a client of S3 and of the storages that speak the same protocol. It is a library
 without a screen, a table or a task. The module `backup` connects and checks storages with it
-([below](#storages-of-copies)); backups still go to local directories
-([09-operations.md](09-operations.md)). A ready SDK is too large for the size limit of
+([below](#storages-of-copies)) and sends copies to them
+([Sending of the copies](#sending-of-the-copies)). A ready SDK is too large for the size limit of
 the binary, and only a few calls are needed, so the client is our own.
 
 **What it does.** A `Client` works with one `Place`: an address, a bucket, a prefix, a region and
@@ -354,8 +355,9 @@ so that the longest keys fit.
 
 The module `backup` keeps the storages an administrator connected in its table `backup_storage`,
 made by its own migrations with the ledger `keel_migration_backup`. The table says where copies can
-go; no copy is sent yet. The keys that seal the copies are in a table of their own, see
-[Keys of the copies](#keys-of-the-copies).
+go. The keys that seal the copies are in a table of their own, see
+[Keys of the copies](#keys-of-the-copies), and so are the copies, see
+[Sending of the copies](#sending-of-the-copies).
 
 | Column | Content |
 |---|---|
@@ -387,6 +389,17 @@ no error and no journal entry.
 **A change in between wins.** The check ends long after the form was sent. The row is then locked and
 its `updated_at` compared with the one seen before the check. If it moved, the form is refused with a
 conflict, and the outcome of a check from the list is not written down.
+
+**A move takes the copies along.** Another address, bucket or folder is refused while a copy is on its
+way to the storage. When the storage has copies, the newest one that arrived is looked for at the new
+place under the same name. If it is there with the size it should have, the change is kept: the same
+bucket got another address, or somebody moved the files. If it is not, the change is refused with the
+advice to connect a new storage. Which copy was looked for is compared again under the lock of the row.
+An upload that was not finished stays at the old place, where a lifecycle rule of the bucket removes it.
+
+**A storage goes, its copies stay.** Copies do not hold a storage back: the question before the
+deletion tells how many stay in the bucket. Their rows and the keys go with the row of the storage,
+the files are not touched.
 
 ## Keys of the copies
 
@@ -447,6 +460,130 @@ panel. The keys are the same, and changing the password once more brings both to
 functions get the keys sealed, and both they and the key files are masked in the journal. The file of
 the current key can be downloaded with `backup.storage.key`, but not with a token that only reads: with
 the file a password can be guessed at leisure.
+
+## Sending of the copies
+
+The table `backup_copy` holds one row for every copy of an archive in a storage. A module that has an
+archive hands it over with the service `Copies` in its own transaction, so the row of the archive and
+the row of the copy are written together or not at all. No module does it yet.
+
+| Column | Content |
+|---|---|
+| `id`, `storage_id` | the copy and its storage; the row goes with the row of the storage |
+| `source`, `source_id` | the module that made the archive and the archive; unique together with `storage_id` |
+| `kind` | `site`, `database` or `panel` |
+| `account_id`, `label`, `details` | whose archive it is, its name for people, and what else the module says about it |
+| `path`, `size`, `digest` | the archive on this server, its length and its SHA-256 |
+| `object`, `bytes`, `key_id` | the name in the storage, the length there, and the key; `NULL` when the copy is not sealed |
+| `state`, `error` | the state, and the reason as the text of an error with its parameters |
+| `attempts`, `next_at` | how often the copy was taken up, and when it is due |
+| `upload` | the id of an unfinished upload, sealed with the data key |
+| `expires_at` | when the copy is to be removed; `NULL` for never |
+| `created_at`, `stored_at`, `updated_at` | the instants |
+
+**States.** `queued` waits for `next_at`. `sending` is on its way. `stored` has arrived, with its
+description. `error` will not be repeated by itself, because the archive is gone or is not the one
+that was handed over; the module can hand it over again. `deleting` is to be removed, and its row goes
+after the object has gone. A copy that was never taken up has left nothing in the storage, so its row is
+deleted at once when it is no longer wanted.
+
+**One storage, one line.** The task `backup.copy.send` works for one storage, in the class
+`backup.copy.<storage_id>`, and sends its copies that are due one after another, those with fewer
+attempts first. For each of them:
+
+1. In one transaction the row of the storage is locked, the room is counted and the copy becomes
+   `sending`. The room is the sum of `bytes` in `sending`, `stored` and `deleting`, so two sendings
+   never count on the same gigabyte. `bytes` is known before, since the length of a sealed copy
+   follows from the length of the archive. A copy that does not fit stays `queued`, the storage
+   becomes `full`, and a smaller copy may go before it. Copies that arrived are never removed to make
+   room.
+2. An upload left by an earlier attempt is cancelled.
+3. A sealed copy needs its key file in the bucket: a missing one is written again.
+4. The archive is opened. A link and anything that is not a plain file are refused, and the length is
+   compared.
+5. The archive is read once. The same reader counts the SHA-256 of the text and seals it, and nothing
+   is written to the disk. The object is finished only when the archive had the length and the
+   SHA-256 it was handed over with; otherwise there is no object and the copy becomes `error`.
+6. The description is written beside the object, and the copy becomes `stored`.
+
+No transaction is open while the network is in use. Locks are taken in one order: first the row of the
+storage, then the rows of its copies. Where many copies change at once, their rows are locked in the
+order of their ids, and one that somebody else holds is passed over until the next pass.
+
+**One task waits.** A storage has at most one task of a kind that has not started yet, however many
+copies are handed over. Two of them stand side by side only when the later one does more: it also tries
+a storage that does not work, or also looks for uploads nobody recorded. Whoever asks for a task holds
+the row of the storage with `FOR KEY SHARE`, writes the copy, and only then looks for a waiting task. A
+task takes the same row `FOR UPDATE` before it looks for copies. So a task that starts in between waits
+for the copy to be written and sees it. Transactions that hand copies over at the same moment do not see
+each other's task; the second task finds nothing to do.
+
+**Only a storage that works is used.** While it is `down` or `full`, a copy handed over waits without a
+task, and a task that was already asked for takes nothing: a storage without room is tried with one copy
+and not with all of them. Only the passes ask for a task that tries such a storage.
+
+**What a failure does.**
+
+| What happened | The copy | The storage |
+|---|---|---|
+| no archive, another length, another SHA-256, too many parts | `error` | as it was |
+| the archive cannot be read, a stop | `queued`, until the next pass | as it was |
+| the storage has no room | `queued`, until the next pass | `full` |
+| any other refusal, no answer, a key that cannot be read | `queued`, until the next pass | `down` |
+
+`next_at` is then 45 minutes ahead and not an hour. An hour after its end a sending that took a minute
+would not be due yet when the pass runs again, and would lose one more hour.
+
+A failure of the storage ends the task, so the other copies do not run into it one by one. The state of
+the storage is written only while its settings are those the sending started with. When an object may be
+there although the sending failed, it is deleted. When an upload could not be cancelled, its id stays in
+the row.
+
+The outcome is written only over a row that is still `sending` in the same attempt. Every two seconds
+the sending looks whether its row is still wanted. When it was marked `deleting`, or went with its
+storage, the sending stops and removes what it has written.
+
+**Clean-up.** The task `backup.copy.clean`, in a class of its own for each storage, removes the objects
+and the descriptions of the copies in `deleting` and cancels the uploads recorded for copies that are
+not being sent. When the storage refuses for good to cancel the upload of a copy in `deleting`, the
+object and the row go all the same, and the daily look for uploads finds what stayed; a failure that may
+pass keeps the row for the next pass. Once a day the task
+also asks the storage for unfinished uploads under `v1/<installation>/` and cancels those no sending of
+this process owns. A storage that has no such list, or does not let the key read it, is passed over with
+a line in the log of the panel. Files of other installations in the same folder are not touched.
+
+**The passes.** `backup.copy.pass` runs at the start of the panel, every hour, and once a day with the
+list of uploads. It gives back the copies that are `sending` although nobody sends them, due at once,
+takes back the expired ones, and asks for a task for every storage that has something to do. At the start
+the copies whose sending was stopped are due at once too. A copy handed over to a storage that works, or
+taken back, does not wait for a pass.
+
+**The way back.** A storage that is `down` or `full` gets a task from every hourly pass, even when no copy
+is due. When that task finds nothing to send, it checks the connection as the screen of the check does
+and writes the outcome through the same `backup.storage.checked`. It does not check a storage that is
+`full` only because of its own limit, as long as a copy waits for that room. When a check or a changed
+setting brings a storage back to `works`, all its waiting copies are due at once and a task is asked for,
+so nobody waits for the hour after the key was corrected or the limit was raised.
+
+**Names.** `v1/<installation>/<kind>/<copy>` with `.age` for a sealed copy, and `.tar.zst` or, for a
+database, `.dump` for an open one. The description has the same name with `.json`. The names say nothing
+about sites and accounts.
+
+**The description** is `{"format":1,"body":"<JSON as a text>","mac":"<hex>"}`. `mac` is the HMAC of the
+bytes of `body` with the key described in [Encrypted copies](#encrypted-copies), and `null` for an open
+copy. The body always tells `id`, `kind`, `at`, `bytes`, `keel` (the version), `keyId` and `instance`.
+The name of the server and the `label`, `digest`, `size` and `details` of the archive stand beside them
+for an open copy. For a sealed one they are in `sealed`: the same fields as JSON, sealed to the key of
+the copy, in base64.
+
+**A copy of the panel** holds the keys of the panel, so it goes only to a storage with encryption.
+
+**What is not told.** The id of an upload is written down sealed. Neither it nor the secret key, the
+password or the key of the copies is in an answer, an error, the parameters of a task or its log.
+
+**The problem.** The source `backup.storage.state` raises `backup.storage.problem.down` or
+`backup.storage.problem.full` with the number of copies that wait. The problem is over when the storage
+works again.
 
 ## Kernel tables
 

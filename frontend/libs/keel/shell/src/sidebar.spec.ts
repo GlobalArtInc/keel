@@ -17,6 +17,7 @@ import {
 } from '@globalart/keel/shell';
 import { KeelMockClient, okEnvelope, type CannedAnswer } from '@globalart/keel/testing';
 import { PhxSidebarComponent } from '@globalart/phoenix-ui';
+import { AREA_REST_MS } from './layout/layout.component';
 import { problemKeysOf, sectionOf } from './layout/sidebar';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -509,6 +510,59 @@ describe('the menu on the home page', () => {
     expect(menuFolded(fixture)).toBe(true);
     await enter('keel-areas a[data-area="dns"]');
     expect(menuFolded(fixture)).toBe(false);
+  });
+
+  const point = (
+    fixture: ComponentFixture<unknown>,
+    selector: string,
+    type = 'mouseenter',
+  ): void => {
+    one(fixture, selector)?.dispatchEvent(new MouseEvent(type));
+    fixture.detectChanges();
+  };
+
+  const shownArea = (fixture: ComponentFixture<unknown>): string | null | undefined =>
+    one(fixture, 'phx-sidebar')?.getAttribute('data-menu');
+
+  async function pointedHome(): Promise<ComponentFixture<KeelLayoutComponent>> {
+    const fixture = await render(twoProductsWithHome());
+    point(fixture, '.side');
+    point(fixture, 'keel-areas a[data-area="hosting"]');
+    return fixture;
+  }
+
+  it('shows the area under the pointer at once, with no move and no mark', async () => {
+    const fixture = await pointedHome();
+    expect(shownArea(fixture)).toBe('hosting');
+    await settle(fixture);
+    expect(menuFolded(fixture)).toBe(false);
+    expect(TestBed.inject(Router).url).toBe('/');
+    expect(one(fixture, 'keel-areas nav a[aria-current]')).toBeNull();
+  });
+
+  it('changes the area of an open menu only after the pointer has rested on another', async () => {
+    const fixture = await pointedHome();
+    point(fixture, 'keel-areas a[data-area="dns"]');
+    expect(shownArea(fixture)).toBe('hosting');
+    await settle(fixture);
+    expect(shownArea(fixture)).toBe('dns');
+  });
+
+  it('keeps the area when the pointer leaves the strip for the menu before the rest is over', async () => {
+    const fixture = await pointedHome();
+    point(fixture, 'keel-areas a[data-area="dns"]');
+    point(fixture, 'keel-areas nav', 'mouseleave');
+    await new Promise((done) => setTimeout(done, AREA_REST_MS));
+    await settle(fixture);
+    expect(shownArea(fixture)).toBe('hosting');
+  });
+
+  it('changes no area under the pointer away from the home page', async () => {
+    const fixture = await render(twoProductsWithHome());
+    await visit(fixture, '/f/dns.zone.list');
+    point(fixture, 'keel-areas a[data-area="hosting"]');
+    await settle(fixture);
+    expect(shownArea(fixture)).toBe('dns');
   });
 
   it('is left as it is with one area, which has no strip', async () => {

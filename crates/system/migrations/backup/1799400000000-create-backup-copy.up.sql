@@ -1,0 +1,31 @@
+CREATE TABLE backup_copy (
+    id         TEXT PRIMARY KEY,
+    storage_id TEXT NOT NULL REFERENCES backup_storage (id) ON DELETE CASCADE,
+    key_id     TEXT,
+    kind       TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    source_id  TEXT NOT NULL,
+    account_id TEXT,
+    label      TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    digest     TEXT NOT NULL,
+    size       BIGINT NOT NULL,
+    object     TEXT NOT NULL,
+    bytes      BIGINT NOT NULL,
+    details    JSONB NOT NULL,
+    state      TEXT NOT NULL,
+    error      TEXT,
+    attempts   INTEGER NOT NULL,
+    next_at    TIMESTAMPTZ NOT NULL,
+    upload     TEXT,
+    expires_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL,
+    stored_at  TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (source, source_id, storage_id),
+    CHECK (kind IN ('site', 'database', 'panel')),
+    CHECK (state IN ('queued', 'sending', 'stored', 'error', 'deleting')),
+    CHECK (size >= 0 AND bytes >= 0)
+);
+CREATE INDEX backup_copy_storage ON backup_copy (storage_id, state);
+CREATE INDEX backup_copy_expires ON backup_copy (expires_at) WHERE expires_at IS NOT NULL;

@@ -578,6 +578,13 @@ export class KeelProductMenu {
     this.turn += 1;
   }
 
+  showArea(id: string): void {
+    const area = this.areas().find((item) => item.id === id);
+    if (area !== undefined && this.shownId() !== id) {
+      this.area.set(area);
+    }
+  }
+
   openArea(id: string): Promise<boolean> {
     this.interrupt();
     const area = this.areas().find((item) => item.id === id);

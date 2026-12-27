@@ -1,5 +1,6 @@
 mod check;
 mod connect;
+pub mod copy;
 mod delete;
 mod entity;
 mod files;
@@ -97,6 +98,7 @@ pub(super) fn register(r: &mut Registrar) {
         .function(password::key())
         .function(delete::preview())
         .function(delete::delete());
+    copy::register(r);
 }
 
 fn writable(principal: &Principal, function: &str) -> Result<()> {

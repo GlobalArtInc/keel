@@ -360,7 +360,7 @@ async fn two_changes_at_once_leave_the_bucket_and_the_panel_with_one_file() {
 async fn a_storage_from_before_the_passwords_stays_without_one() {
     let harness = boot().await;
     let migrations = MODULE.migrations.expect("migrations");
-    migrations.revert(harness.db(), 1).await.expect("down");
+    migrations.revert(harness.db(), 2).await.expect("down");
     let row = "INSERT INTO backup_storage (id, name, endpoint, bucket, prefix, region, access_key, secret_sealed, state, checked_at, created_at, updated_at) VALUES ('early', 'Early', 'https://s3.example.com/', 'early-copies', '', 'eu-central-1', 'AKEXAMPLE0000000', 'sealed', 'works', now(), now(), now())";
     harness.db().execute_unprepared(row).await.expect("a row");
     migrations.apply(harness.db()).await.expect("up");
