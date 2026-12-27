@@ -305,7 +305,8 @@
             "unknown",
             "paused"
           ]
-        }
+        },
+        "beside": true
       },
       {
         "key": "message",

@@ -283,6 +283,7 @@
             "warning"
           ]
         },
+        "beside": true,
         "pinned": "kube.event.any_type"
       },
       {

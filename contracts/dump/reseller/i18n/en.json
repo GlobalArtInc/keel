@@ -2997,7 +2997,7 @@
             "too_many": "The file names too many contexts",
             "unreadable": "This is not a kubeconfig file"
           },
-          "forbidden": "The key has no right to ask the cluster",
+          "forbidden": "The account of Keel has no right to this in the cluster",
           "key": "The address changes only together with a new key",
           "metrics": "The cluster has no metrics.k8s.io",
           "missing": "This is needed",
@@ -3470,7 +3470,7 @@
         },
         "column": {
           "kind": "Kind",
-          "message": "Status",
+          "message": "Message",
           "namespace": "Namespace",
           "ready": "Ready",
           "url": "Address"
@@ -3488,7 +3488,7 @@
         },
         "ready": {
           "not_ready": "Not ready",
-          "paused": "Paused",
+          "paused": "Suspended",
           "progressing": "In progress",
           "ready": "Ready",
           "unknown": "Unknown"
@@ -3553,7 +3553,7 @@
           "open": "Open"
         },
         "column": {
-          "message": "Status",
+          "message": "Message",
           "namespace": "Namespace",
           "ready": "Ready"
         },
@@ -3563,7 +3563,7 @@
         },
         "ready": {
           "not_ready": "Not ready",
-          "paused": "Paused",
+          "paused": "Suspended",
           "progressing": "In progress",
           "ready": "Ready",
           "unknown": "Unknown"
@@ -3589,7 +3589,7 @@
         },
         "column": {
           "kind": "Kind",
-          "message": "Status",
+          "message": "Message",
           "namespace": "Namespace",
           "ready": "Ready"
         },
@@ -3604,7 +3604,7 @@
         },
         "ready": {
           "not_ready": "Not ready",
-          "paused": "Paused",
+          "paused": "Suspended",
           "progressing": "In progress",
           "ready": "Ready",
           "unknown": "Unknown"
@@ -3673,7 +3673,7 @@
           "open": "Open"
         },
         "column": {
-          "message": "Status",
+          "message": "Message",
           "namespace": "Namespace",
           "ready": "Ready"
         },
@@ -3683,7 +3683,7 @@
         },
         "ready": {
           "not_ready": "Not ready",
-          "paused": "Paused",
+          "paused": "Suspended",
           "progressing": "In progress",
           "ready": "Ready",
           "unknown": "Unknown"
@@ -3866,7 +3866,7 @@
         },
         "ready": {
           "not_ready": "Not ready",
-          "paused": "Paused",
+          "paused": "Suspended",
           "progressing": "In progress",
           "ready": "Ready",
           "unknown": "Unknown"
@@ -3876,7 +3876,7 @@
         "action": {
           "delete": "Delete",
           "foreign": "The account from the kubeconfig file has no right to this in the cluster",
-          "kind": "Keel does not do this with objects of this kind here",
+          "kind": "Keel does not do this with objects of this kind",
           "read_only": "This token may only read",
           "right": "Your account has no right to this",
           "source": "Keel cannot tell whether Flux or Argo CD manages this object",
@@ -4084,7 +4084,7 @@
             "title": "There is no such object"
           },
           "silent": {
-            "text": "{reason}. Open the page again to repeat",
+            "text": "{reason}",
             "title": "The object was not read"
           }
         },
@@ -4373,10 +4373,10 @@
         "recheck": "Check again",
         "refresh": "Refresh",
         "showing": {
-          "count": "{count} namespaces",
+          "count": "Showing {count} chosen namespaces",
           "elsewhere": "{count} more in other namespaces",
           "none": "No problems in the chosen namespaces",
-          "one": "1 namespace",
+          "one": "Showing 1 chosen namespace",
           "pods": "{running} in {count} namespaces",
           "podsInOne": "{running} in 1 namespace"
         },
@@ -5426,8 +5426,8 @@
           "deprecated": "Deprecated",
           "fluxNote": "Flux manages {releases}: change the version in Git.",
           "home": "Home page",
-          "install": "Install or update",
-          "installNote": "Keel does not install charts itself. Run the command where helm has access to the cluster, with your own release name and namespace.",
+          "install": "Install",
+          "installNote": "Keel does not install charts itself. Run the command where helm has access to the cluster, with your own release name and namespace. To update an installed release, put its name and namespace into the command.",
           "installed": "Installed in {cluster}",
           "installedAs": "Installed as",
           "kubeVersion": "Needs Kubernetes",
