@@ -9,18 +9,29 @@ use keel::types::{Filter, FilterOp, FilterValue};
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
+use crate::functions::{CREATE, LIST};
+use crate::listed::SCOPE_SITE;
 use crate::plan::Plan;
 use crate::rules::EDIT;
 use crate::seat::{Attempt, Kept, Passage, Seat, Voice};
-use crate::{READ, STATE_ERROR, STATE_PENDING, backup, rule, schedule};
+use crate::{
+    COPY_SENT, OWN_CHANGES, READ, SITE_ICON, STATE_ERROR, STATE_PENDING, backup, rule, schedule,
+};
 
-const OVERVIEW: &str = "hosting.backup.overview";
+pub(crate) const OVERVIEW: &str = "hosting.backup.overview";
 const TOTAL: &str = "hosting.backup.overview.total";
 const TOTAL_FIRST: &str = "hosting.backup.overview.total_first";
 const TOTAL_OFF: &str = "hosting.backup.overview.total_off";
 const NOTICE_TITLE: &str = "hosting.backup.overview.notice.title";
 const NOTICE_TEXT: &str = "hosting.backup.overview.notice.text";
 const NOTICE_OPEN: &str = "hosting.backup.overview.notice.open";
+const NO_SITES_TITLE: &str = "hosting.backup.overview.no_sites.title";
+const NO_SITES_TEXT: &str = "hosting.backup.overview.no_sites.text";
+const NO_SITES_OPEN: &str = "hosting.backup.overview.no_sites.open";
+const EVERY_STATE: &str = "hosting.backup.overview.every_state";
+const NEVER: &str = "hosting.backup.overview.never";
+const SITE_CREATE: &str = "hosting.site.create";
+const SITE_CHANGES: &str = "hosting.site.*";
 const DOMAIN: &str = "domain";
 const STATE: &str = "state";
 const LAST_AT: &str = "lastAt";
@@ -112,6 +123,7 @@ struct Row {
     places: Vec<String>,
     copies: usize,
     size: Option<i64>,
+    icon: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -254,6 +266,13 @@ fn warning(voice: &Voice) -> Notice {
         .open(voice.say(NOTICE_OPEN, Value::Null), EDIT, [])
 }
 
+fn invitation(voice: &Voice) -> Notice {
+    Notice::new(voice.say(NO_SITES_TITLE, Value::Null))
+        .tone(NoticeTone::Info)
+        .text(voice.say(NO_SITES_TEXT, Value::Null))
+        .open(voice.say(NO_SITES_OPEN, Value::Null), SITE_CREATE, [])
+}
+
 struct Overview;
 
 impl Overview {
@@ -298,6 +317,7 @@ impl ListSource for Overview {
             .into_iter()
             .map(|own| (own.site_id.clone(), own))
             .collect();
+        let has_no_sites = sites.is_empty();
         let attempts = Self::attempts(call).await?;
         let doubtful: Vec<String> = attempts
             .values()
@@ -322,6 +342,7 @@ impl ListSource for Overview {
                     places: newest.map(|seat| voice.places(seat)).unwrap_or_default(),
                     copies: judged.copies,
                     size: newest.and_then(|seat| seat.attempt.bytes),
+                    icon: SITE_ICON,
                 }
             })
             .collect();
@@ -349,7 +370,9 @@ impl ListSource for Overview {
         let before = size.saturating_mul(query.page.saturating_sub(1) as usize);
         let mut page = Page::new(rows.into_iter().skip(before).take(size).collect(), total);
         page.footer = footer;
-        Ok(if is_asleep {
+        Ok(if has_no_sites {
+            page.notice(invitation(&voice))
+        } else if is_asleep {
             page.notice(warning(&voice))
         } else {
             page
@@ -362,28 +385,74 @@ pub(crate) fn overview() -> FunctionDef {
         .kind(Kind::List)
         .access(Level::User, READ)
         .unowned()
-        .ui(List::new("hosting.backup.overview.title")
-            .search([DOMAIN])
-            .column(Column::new(DOMAIN, ColumnType::Text).sortable().primary())
-            .column(
-                Column::new(STATE, ColumnType::Status)
-                    .sortable()
-                    .map([
-                        (Standing::Failed.as_str(), Tone::Danger),
-                        (Standing::Unsent.as_str(), Tone::Warning),
-                        (Standing::Waiting.as_str(), Tone::Warning),
-                        (Standing::Running.as_str(), Tone::Info),
-                        (Standing::Sending.as_str(), Tone::Info),
-                        (Standing::First.as_str(), Tone::Neutral),
-                        (Standing::Ok.as_str(), Tone::Success),
-                        (Standing::Off.as_str(), Tone::Neutral),
-                    ])
-                    .filter_options([ATTENTION, Standing::Off.as_str()]),
-            )
-            .column(Column::new(LAST_AT, ColumnType::Datetime).sortable())
-            .column(Column::new(COPIES, ColumnType::Number).sortable()))
+        .ui(screen())
         .default_sort(STATE, SortDir::Asc)
         .source(Overview)
+}
+
+fn screen() -> List {
+    List::new("hosting.backup.overview.title")
+        .search([DOMAIN])
+        .column(
+            Column::new(DOMAIN, ColumnType::Link)
+                .to(LIST, [(SCOPE_SITE, "$id")])
+                .icon_from("icon")
+                .sortable()
+                .primary(),
+        )
+        .column(
+            Column::new(STATE, ColumnType::Status)
+                .sortable()
+                .map([
+                    (Standing::Failed.as_str(), Tone::Danger),
+                    (Standing::Unsent.as_str(), Tone::Warning),
+                    (Standing::Waiting.as_str(), Tone::Warning),
+                    (Standing::Running.as_str(), Tone::Info),
+                    (Standing::Sending.as_str(), Tone::Info),
+                    (Standing::First.as_str(), Tone::Neutral),
+                    (Standing::Ok.as_str(), Tone::Success),
+                    (Standing::Off.as_str(), Tone::Neutral),
+                ])
+                .filter_options([ATTENTION, Standing::Off.as_str()])
+                .pinned(EVERY_STATE),
+        )
+        .column(Column::new("reason", ColumnType::Text).message())
+        .column(
+            Column::new(LAST_AT, ColumnType::Datetime)
+                .sortable()
+                .relative()
+                .empty_text(NEVER),
+        )
+        .column(Column::new("places", ColumnType::Tags))
+        .column(Column::new(COPIES, ColumnType::Number).sortable())
+        .column(Column::new("size", ColumnType::Bytes))
+        .action(
+            Action::new("create", ActionRole::New)
+                .screen(CREATE)
+                .icon("plus"),
+        )
+        .action(
+            Action::new("dates", ActionRole::Button)
+                .screen(LIST)
+                .icon("calendar"),
+        )
+        .action(Action::new("refresh", ActionRole::Refresh))
+        .action(
+            Action::new("copies", ActionRole::Button)
+                .screen(LIST)
+                .params([(SCOPE_SITE, "$id")])
+                .icon("archive")
+                .row_only(),
+        )
+        .action(
+            Action::new("copy", ActionRole::Button)
+                .screen(CREATE)
+                .params([("site", "$id")])
+                .icon("plus")
+                .row_only(),
+        )
+        .row_actions(["copies", "copy"])
+        .invalidate_on([OWN_CHANGES, SITE_CHANGES, COPY_SENT])
 }
 
 #[cfg(test)]

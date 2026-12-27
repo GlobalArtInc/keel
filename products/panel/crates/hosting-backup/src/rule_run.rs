@@ -9,7 +9,7 @@ use keel_system::tasks::api::waiting;
 use crate::functions::{CREATE, RUN, Started, ready, run_of, under_the_rule};
 use crate::{CLASS, MANAGE, STATE_PENDING, backup, rule, schedule};
 
-const RUN_NOW: &str = "hosting.backup.rules.run";
+pub(crate) const RUN_NOW: &str = "hosting.backup.rules.run";
 const MISSING: &str = "hosting.backup.schedule.error.id";
 const ID_MAX: usize = 64;
 

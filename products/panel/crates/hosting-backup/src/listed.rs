@@ -7,7 +7,7 @@ use keel_system::backup::api::Copies;
 
 use crate::plan::storages_of;
 use crate::seat::{Attempt, Kept, Passage, Seat, Voice, WHEN};
-use crate::{STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup};
+use crate::{SITE_ICON, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup};
 
 pub(crate) const SCOPE_SITE: &str = "site";
 const HEADING: &str = "hosting.backup.list.heading";
@@ -31,7 +31,27 @@ enum Stage {
     Ready,
 }
 
+pub(crate) const STAGE_TONES: [(&str, Tone); 6] = [
+    (Stage::Pending.as_str(), Tone::Info),
+    (Stage::Failed.as_str(), Tone::Danger),
+    (Stage::Unsent.as_str(), Tone::Warning),
+    (Stage::Waiting.as_str(), Tone::Warning),
+    (Stage::Sending.as_str(), Tone::Info),
+    (Stage::Ready.as_str(), Tone::Success),
+];
+
 impl Stage {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Failed => "failed",
+            Self::Unsent => "unsent",
+            Self::Waiting => "waiting",
+            Self::Sending => "sending",
+            Self::Ready => "ready",
+        }
+    }
+
     fn of(seat: Seat<'_>) -> Self {
         match seat.attempt.state.as_str() {
             STATE_PENDING => Self::Pending,
@@ -60,6 +80,8 @@ pub(crate) struct Listed {
     places: Vec<String>,
     sending: Option<Passage>,
     reason: Option<String>,
+    sendable: bool,
+    icon: &'static str,
 }
 
 pub(crate) struct Listing;
@@ -187,6 +209,8 @@ impl ListSource for Listing {
                     places: voice.places(seat),
                     sending: seat.passage(),
                     reason: voice.reason(seat),
+                    sendable: seat.remedy().is_some(),
+                    icon: SITE_ICON,
                     row,
                 }
             })

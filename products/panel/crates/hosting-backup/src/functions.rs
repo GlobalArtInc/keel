@@ -12,8 +12,8 @@ use keel_system::backup::api::Copies;
 use crate::back::{self, Found};
 use crate::run::{self, APPLY, Restored};
 use crate::{
-    CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, listed, names, part,
-    parting, rule, schedule,
+    CLASS, COPY_SENT, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rule,
+    schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
@@ -27,6 +27,8 @@ const DELETE: &str = "hosting.backup.delete";
 const DOWNLOAD: &str = "hosting.backup.download";
 pub(crate) const RUN: &str = "hosting.backup.run";
 const SITE_LIST: &str = "hosting.site.list";
+const SEND: &str = "hosting.backup.send";
+const WITHOUT_ARCHIVE: &str = "stage == 'pending' || stage == 'failed'";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 const FROM_HERE: &str = "hosting.backup.confirm.from_here";
@@ -96,20 +98,18 @@ pub(crate) fn list() -> FunctionDef {
         .ui(List::new("hosting.backup.list.title")
             .search(["domain"])
             .scope([listed::SCOPE_SITE])
-            .column(Column::new("domain", ColumnType::Text).sortable().primary())
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
-            .column(Column::new("bytes", ColumnType::Number).sortable())
-            .column(Column::new("scheduled", ColumnType::Boolean))
             .column(
-                Column::new("state", ColumnType::Status)
-                    .map([
-                        (STATE_PENDING, Tone::Neutral),
-                        (STATE_ACTIVE, Tone::Success),
-                        (STATE_ERROR, Tone::Danger),
-                    ])
-                    .filter_options([STATE_PENDING, STATE_ACTIVE, STATE_ERROR]),
+                Column::new("domain", ColumnType::Text)
+                    .icon_from("icon")
+                    .sortable()
+                    .primary(),
             )
+            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
+            .column(Column::new("stage", ColumnType::Status).map(listed::STAGE_TONES))
+            .column(Column::new("bytes", ColumnType::Bytes).sortable())
+            .column(Column::new("places", ColumnType::Tags))
             .column(Column::new("reason", ColumnType::Text).message())
+            .column(Column::new("scheduled", ColumnType::Boolean))
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)
@@ -118,24 +118,33 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
+                    .params([("site", "$screen.params.site")])
                     .icon("plus"),
             )
             .action(
                 Action::new("download", ActionRole::Download)
                     .function(DOWNLOAD)
-                    .params([("id", "$id")]),
+                    .params([("id", "$id")])
+                    .hidden_if(WITHOUT_ARCHIVE),
             )
             .action(
                 Action::new("restore", ActionRole::Button)
                     .function(RESTORE)
                     .params([("id", "$id")])
                     .icon("history")
+                    .hidden_if(WITHOUT_ARCHIVE)
                     .confirm_with(ConfirmDetails {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: None,
                         from: Some(PREVIEW.to_owned()),
                     }),
+            )
+            .action(
+                Action::new("send", ActionRole::Group)
+                    .function(SEND)
+                    .icon("upload")
+                    .hidden_if("!sendable"),
             )
             .action(
                 Action::new("delete", ActionRole::Delete)
@@ -148,9 +157,9 @@ pub(crate) fn list() -> FunctionDef {
                     }),
             )
             .action(Action::new("refresh", ActionRole::Refresh))
-            .row_actions(["download", "restore", "delete"])
+            .row_actions(["download", "restore", "send", "delete"])
             .empty("hosting.backup.empty", Some("create"))
-            .invalidate_on(["hosting.backup.*"]))
+            .invalidate_on([OWN_CHANGES, COPY_SENT]))
         .default_sort("createdAt", SortDir::Desc)
         .source(listed::Listing)
 }
@@ -488,6 +497,7 @@ fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::STATE_ACTIVE;
 
     #[test]
     fn a_restore_is_asked_for_in_a_write_and_nothing_that_waits_for_the_host_holds_one() {

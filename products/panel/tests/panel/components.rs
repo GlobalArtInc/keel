@@ -435,7 +435,10 @@ async fn with_web_mail_and_files_off_an_administrator_keeps_databases_dns_users_
         .iter()
         .find(|group| group["id"] == "panel")
         .expect("the panel group");
-    assert_eq!(listed(&group["items"], "path"), ["panel/db", "panel/users"]);
+    assert_eq!(
+        listed(&group["items"], "path"),
+        ["panel/db", "panel/backup/storages", "panel/users"]
+    );
     let mut kept = others(&before);
     for group in &mut kept {
         let items = group["items"].as_array_mut().expect("items");

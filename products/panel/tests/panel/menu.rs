@@ -53,6 +53,15 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administra
         let answer = http.get(who, "/api/v1/boot").await;
         assert_eq!(answer.status, 200, "{}", answer.body);
         let boot = answer.json();
+        let copies = boot["menu"]
+            .as_array()
+            .expect("groups")
+            .iter()
+            .flat_map(|group| group["items"].as_array().into_iter().flatten())
+            .flat_map(|item| item["children"].as_array().into_iter().flatten())
+            .find(|entry| entry["path"] == "panel/backup/backups")
+            .expect("the copies are in the menu");
+        assert_eq!(copies["func"], "hosting.backup.overview", "{who:?}");
         seen.push(items_of(&boot, "panel"));
         server.push(items_of(&boot, "monitor"));
         settings.push(boot["menu"].to_string());

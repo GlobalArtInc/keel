@@ -6,6 +6,7 @@ use keel_system::cron::api::Pace;
 
 use crate::functions::under_the_rule;
 use crate::plan::Plan;
+use crate::rule_run::RUN_NOW;
 use crate::rules::{self, ALL_SITES, RuleView};
 use crate::seat::Voice;
 use crate::{READ, rule, schedule, schedules};
@@ -246,6 +247,7 @@ pub(crate) fn rules() -> FunctionDef {
 
 fn screen() -> List {
     List::new("hosting.backup.rules.title")
+        .search(["subject"])
         .column(
             Column::new("subject", ColumnType::Link)
                 .to(schedules::EDIT, [("id", "$id")])
@@ -279,6 +281,23 @@ fn screen() -> List {
                 .hidden_if(IS_NO_EXCEPTION),
         )
         .action(
+            Action::new("run", ActionRole::Group)
+                .function(RUN_NOW)
+                .icon("play")
+                .confirm_with(ConfirmDetails {
+                    items: Some("subject".to_owned()),
+                    ..ConfirmDetails::default()
+                }),
+        )
+        .action(
+            Action::new("run_all", ActionRole::Group)
+                .function(RUN_NOW)
+                .icon("play")
+                .row_only()
+                .hidden_if(IS_NOT_THE_RULE)
+                .confirm(),
+        )
+        .action(
             Action::new("delete", ActionRole::Delete)
                 .function(schedules::DELETE)
                 .hidden_if(IS_NO_EXCEPTION)
@@ -288,6 +307,6 @@ fn screen() -> List {
                     ..ConfirmDetails::default()
                 }),
         )
-        .row_actions(["rule", "edit", "delete"])
+        .row_actions(["rule", "edit", "run_all", "run", "delete"])
         .invalidate_on(["hosting.backup.*"])
 }

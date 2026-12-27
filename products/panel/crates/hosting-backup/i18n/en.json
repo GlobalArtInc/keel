@@ -2,29 +2,38 @@
   "hosting": {
     "backup": {
       "action": {
+        "copies": "Backups of the site",
+        "copy": "Back up",
         "create": "Back up a site",
+        "dates": "All backups by date",
         "delete": "Delete",
         "download": "Download",
         "edit": "Edit",
         "own": "A rule of its own for a site",
         "restore": "Restore",
-        "rule": "Edit"
+        "rule": "Edit",
+        "run": "Back up now",
+        "run_all": "Back up now",
+        "send": "Send to the storage"
       },
       "apply": {
         "title": "Restore a site"
       },
       "column": {
         "accountId": "Account",
-        "bytes": "Size, bytes",
+        "bytes": "Size",
         "copies": "Copies",
-        "createdAt": "Taken",
-        "domain": "Site",
+        "createdAt": "Created",
+        "domain": "Site or database",
         "keeps": "Copies kept",
         "lastAt": "Last backup",
         "nextAt": "Next",
+        "places": "Where",
         "reason": "Reason",
-        "scheduled": "Scheduled",
+        "scheduled": "How made",
         "scope": "How many",
+        "size": "Size",
+        "stage": "State",
         "state": "State",
         "subject": "For what",
         "when": "When"
@@ -50,7 +59,9 @@
         "from_storage_gib": "The backup is not on this server any more: it is fetched from the storage first, {size} GiB. This can take a while.",
         "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
         "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
-        "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
+        "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
+        "run": "Back up the chosen sites now?",
+        "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out."
       },
       "create": {
         "title": "Back up a site"
@@ -96,7 +107,7 @@
         "only_here": "The backup of {date} is only on the server",
         "only_here_many": "Backups that are only on the server: {count}",
         "send_by_hand": "{why}. Choose the backup and press “Send to the storage”.",
-        "title": "Site backups"
+        "title": "Backups by date"
       },
       "menu": {
         "backup": "Backups",
@@ -106,6 +117,13 @@
         "storages": "Storages"
       },
       "overview": {
+        "every_state": "all",
+        "never": "none yet",
+        "no_sites": {
+          "open": "Create a site",
+          "text": "Each site gets a line here with its backups.",
+          "title": "No sites yet"
+        },
         "notice": {
           "open": "Turn on the rule",
           "text": "Turn on the rule “All sites”: every site will be backed up on schedule, and new sites come under it by themselves.",
@@ -303,16 +321,25 @@
         "weekday.tuesday": "Tuesday",
         "weekday.wednesday": "Wednesday"
       },
+      "scheduled": {
+        "false": "By hand",
+        "true": "By a rule"
+      },
       "site": "Site",
+      "stage": {
+        "failed": "Failed",
+        "pending": "Being made",
+        "ready": "Ready",
+        "sending": "Being sent",
+        "unsent": "Not sent",
+        "waiting": "Waits to be sent"
+      },
       "state": {
-        "active": "Ready",
         "attention": "Need attention",
-        "error": "Error",
         "failed": "Failed",
         "first": "Not backed up yet",
         "off": "Not backed up",
         "ok": "In order",
-        "pending": "In progress",
         "running": "Being made",
         "sending": "Being sent",
         "unsent": "Not sent",

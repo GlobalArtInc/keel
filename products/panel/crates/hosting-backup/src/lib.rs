@@ -53,6 +53,9 @@ const KEEP_REMOTE_DEFAULT: i32 = 14;
 const SITE_DELETE: &str = "hosting.site.delete";
 const STORAGE_DELETE: &str = "backup.storage.delete";
 const STORAGE_LIST: &str = "backup.storage.list";
+const COPY_SENT: &str = "backup.copy.send";
+const OWN_CHANGES: &str = "hosting.backup.*";
+const SITE_ICON: &str = "globe";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 const SCHEDULED_EVERY: &str = "0 * * * *";
 
@@ -115,7 +118,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission(READ, &[Level::User, Level::Reseller])
         .permission(MANAGE, &[Level::User, Level::Reseller])
         .menu(
-            MenuNode::new("panel/backup/backups", functions::LIST)
+            MenuNode::new("panel/backup/backups", overview::OVERVIEW)
                 .icon("archive")
                 .order(10)
                 .label("hosting.backup.menu.copies"),

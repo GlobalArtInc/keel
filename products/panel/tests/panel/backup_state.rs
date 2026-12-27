@@ -1,5 +1,7 @@
 use keel::prelude::*;
+use keel::sdk::serde_json;
 use keel::types::ErrorCode;
+use keel_kernel::http::Projection;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
@@ -32,6 +34,13 @@ async fn second_storage(harness: &Harness) {
 async fn seen(harness: &Harness, who: Who, function: &str, query: Value) -> Value {
     let reply = harness.call(who, function, query).await;
     data(&reply).clone()
+}
+
+fn screen(harness: &Harness, who: Who, function: &str) -> Value {
+    let projection = Projection::new(harness.registry(), harness.principal(who));
+    let function = harness.registry().function(function).expect("registered");
+    let descriptor = projection.project(function);
+    serde_json::to_value(descriptor).expect("a descriptor")["ui"].clone()
 }
 
 fn filtered(value: &str) -> Value {
@@ -139,9 +148,13 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
         row["kind"],
         row["state"],
         row["places"],
-        row["copies"]
+        row["copies"],
+        row["icon"]
     ]);
-    assert_eq!(told, json!([site_id, "site", "unsent", ["Server"], 1]));
+    assert_eq!(
+        told,
+        json!([site_id, "site", "unsent", ["Server"], 1, "globe"])
+    );
     assert_eq!(row["reason"], "The archive is no longer on this server");
     assert!(row["size"].as_i64().is_some_and(|size| size > 0), "{row}");
     let row = &whole["data"][1];
@@ -284,6 +297,30 @@ async fn the_overview_is_searched_sorted_and_narrowed_to_what_needs_attention() 
 }
 
 #[tokio::test]
+async fn the_screens_of_the_copies_lead_on_and_offer_a_send_to_the_administrator_alone() {
+    let site = Site::new();
+    let harness = started(&site).await;
+
+    let bare = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
+    assert_eq!(bare["notice"]["open"]["screen"], "hosting.site.create");
+
+    for (who, is_offered) in [(Who::Admin, true), (Who::Reseller, false), (Who::A1, false)] {
+        let overview = screen(&harness, who, OVERVIEW);
+        let opened = &overview["columns"][0]["to"];
+        assert_eq!(
+            opened,
+            &json!({ "screen": LIST, "params": { "site": "$id" } }),
+            "{who:?}"
+        );
+        let list = screen(&harness, who, LIST);
+        let actions = list["actions"].as_array().expect("actions");
+        let has_send = actions.iter().any(|action| action["id"] == "send");
+        assert_eq!(has_send, is_offered, "{who:?}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_copy_that_did_not_arrive_is_sent_at_once_to_the_storage_of_its_rule() {
     let site = Site::new();
     let harness = started(&site).await;
@@ -295,7 +332,12 @@ async fn a_copy_that_did_not_arrive_is_sent_at_once_to_the_storage_of_its_rule()
     let queued = [format!("{id} queued")];
     let refusal = async |who: Who| refused(&harness, who, SEND, ids.clone()).await;
     let conflict = |name: &str| (ErrorCode::Conflict, format!("hosting.backup.error.{name}"));
+    let sendable = async || {
+        let page = seen(&harness, Who::Admin, LIST, json!({})).await;
+        page["data"][0]["sendable"].clone()
+    };
 
+    assert_eq!(sendable().await, true);
     assert_eq!(refusal(Who::A1).await.0, ErrorCode::Forbidden);
     assert_eq!(refusal(Who::Admin).await, conflict("plan_without_storage"));
 
@@ -324,6 +366,7 @@ async fn a_copy_that_did_not_arrive_is_sent_at_once_to_the_storage_of_its_rule()
     })
     .await;
     arrived(&harness, &id).await;
+    assert_eq!(sendable().await, false);
     assert_eq!(refusal(Who::Admin).await, conflict("nothing_to_send"));
     harness.finish().await;
 }
