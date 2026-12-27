@@ -6,6 +6,7 @@ use keel_kube_client::catalog::Entry;
 use crate::workload_page::label;
 
 const CONTAINERS: [&str; 3] = ["initContainers", "containers", "ephemeralContainers"];
+const FOLDERS: [&str; 2] = ["hostPath", "local"];
 const OF_RIGHTS: [&str; 4] = [
     "role",
     "cluster_role",
@@ -82,6 +83,45 @@ pub(crate) fn of(group: &str, kind: Option<&Entry>, object: &Value) -> BTreeSet<
         look(object, None, &mut found);
     }
     found
+}
+
+pub(crate) fn added(
+    group: &str,
+    kind: Option<&Entry>,
+    before: &Value,
+    after: &Value,
+) -> BTreeSet<Risk> {
+    let known = of(group, kind, before);
+    let is_elsewhere = !folders(after).is_subset(&folders(before));
+    of(group, kind, after)
+        .into_iter()
+        .filter(|risk| !known.contains(risk) || (is_elsewhere && risk.code == RiskCode::HostPath))
+        .collect()
+}
+
+fn folders(object: &Value) -> BTreeSet<Option<&str>> {
+    let mut found = BTreeSet::new();
+    gather(object, &mut found);
+    found
+}
+
+fn gather<'v>(value: &'v Value, found: &mut BTreeSet<Option<&'v str>>) {
+    match value {
+        Value::Array(list) => {
+            for value in list {
+                gather(value, found);
+            }
+        }
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                if FOLDERS.contains(&key.as_str()) && value.is_object() {
+                    found.insert(value["path"].as_str());
+                }
+                gather(value, found);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
 }
 
 fn look(value: &Value, container: Option<&str>, found: &mut BTreeSet<Risk>) {
@@ -220,6 +260,61 @@ mod tests {
         } });
         assert!(found("pod", &plain).is_empty());
         assert!(found("pod", &json!({ "spec": "privileged" })).is_empty());
+    }
+
+    #[test]
+    fn an_edit_answers_only_for_what_it_adds() {
+        let workload = |path: &str, containers: Value| {
+            let volumes = json!([{ "name": "node", "hostPath": { "path": path } }]);
+            let pod = json!({ "volumes": volumes, "containers": containers });
+            json!({ "spec": { "template": { "spec": pod } } })
+        };
+        let container = |name: &str, own: Value| json!([{ "name": name, "securityContext": own }]);
+        let privileged = json!({ "privileged": true });
+        let all = json!({ "privileged": true, "capabilities": { "add": ["ALL"] } });
+        let disk = |path: &str| json!({ "spec": { "local": { "path": path } } });
+        let app = || Some("app".to_owned());
+        let live = workload("/var/log", container("app", privileged.clone()));
+        for (kind, before, after, expected) in [
+            ("deployment", &live, live.clone(), vec![]),
+            (
+                "deployment",
+                &live,
+                workload("/var/log", container("app", json!({}))),
+                vec![],
+            ),
+            (
+                "deployment",
+                &live,
+                workload("/var/log", container("app", all)),
+                vec![(RiskCode::AllCapabilities, app())],
+            ),
+            (
+                "deployment",
+                &live,
+                workload("/var/log", container("other", privileged.clone())),
+                vec![(RiskCode::Privileged, Some("other".to_owned()))],
+            ),
+            (
+                "deployment",
+                &live,
+                workload("/", container("app", privileged.clone())),
+                vec![(RiskCode::HostPath, None)],
+            ),
+            (
+                "volume",
+                &disk("/mnt/one"),
+                disk("/mnt/two"),
+                vec![(RiskCode::HostPath, None)],
+            ),
+        ] {
+            let entry = by_id(kind).expect("a kind");
+            let found: Vec<_> = added(entry.group, Some(entry), before, &after)
+                .into_iter()
+                .map(|risk| (risk.code, risk.container))
+                .collect();
+            assert_eq!(found, expected, "{after}");
+        }
     }
 
     #[test]

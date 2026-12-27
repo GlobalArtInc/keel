@@ -197,3 +197,27 @@ impl Desk {
 pub(crate) fn register(r: &mut Registrar, lanes: &Arc<Lanes>) {
     r.function(get()).function(check()).function(apply(lanes));
 }
+
+#[cfg(test)]
+mod tests {
+    use keel_kube_client::catalog::by_id;
+
+    use super::*;
+    use crate::object_risks;
+
+    #[test]
+    fn no_kind_edited_here_gives_power_over_the_nodes() {
+        let texts = json!({ "privileged": "true", "hostNetwork": "true", "hostPath": "/" });
+        let objects = [
+            (CONFIG_MAP, json!({ "data": texts })),
+            (SERVICE, json!({ "spec": { "selector": texts } })),
+            (INGRESS, json!({ "metadata": { "annotations": texts } })),
+        ];
+        assert_eq!(objects.each_ref().map(|(kind, _)| *kind), EDITED);
+        for (kind, object) in &objects {
+            let entry = by_id(kind).expect(kind);
+            let found = object_risks::of(entry.group, Some(entry), object);
+            assert!(found.is_empty(), "{kind}: {found:?}");
+        }
+    }
+}

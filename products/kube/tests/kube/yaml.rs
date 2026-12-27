@@ -50,12 +50,16 @@ fn deployment(flux: bool) -> Value {
             "replicas": 3,
             "selector": { "matchLabels": { "app": "checkout" } },
             "strategy": { "type": "RollingUpdate", "rollingUpdate": { "maxSurge": 1, "maxUnavailable": 0 } },
-            "template": { "spec": { "containers": [{
-                "name": "app",
-                "image": "registry.example.com/shop/checkout:3.8.1",
-                "env": [{ "name": "PASSWORD", "value": PASSWORD }],
-                "resources": { "limits": { "memory": "256Mi" } },
-            }] } },
+            "template": { "spec": {
+                "containers": [{
+                    "name": "app",
+                    "image": "registry.example.com/shop/checkout:3.8.1",
+                    "env": [{ "name": "PASSWORD", "value": PASSWORD }],
+                    "resources": { "limits": { "memory": "256Mi" } },
+                    "securityContext": { "privileged": false },
+                }],
+                "volumes": [{ "name": "logs", "hostPath": { "path": "/var/log" } }],
+            } },
         },
         "status": { "observedGeneration": 4, "replicas": 3, "readyReplicas": 3, "updatedReplicas": 3 },
     })
@@ -285,6 +289,65 @@ async fn an_applied_text_is_written_once_and_audited_without_values() {
         (&checked["changes"], &checked["pods"]),
         (&json!([]), &Value::Null)
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_edit_that_gives_power_over_the_nodes_is_written_only_with_consent() {
+    let fake = cluster(true, |_, _| None);
+    let harness = working(&fake).await;
+    let (text, version) = opened(&harness).await;
+    let edited = text.replace("privileged: false", "privileged: true");
+    let reply = asked(&harness, CHECK, &version, &edited).await;
+    assert_eq!(
+        data(&reply)["risks"],
+        json!([{ "code": "privileged", "container": "app" }])
+    );
+    let checked = writes(&fake).len();
+    let params = |managed: bool, agreed: bool| {
+        json!({ "id": CHECKOUT, "version": version, "text": edited,
+                "managed": managed, "agreed": agreed })
+    };
+    for (managed, expected) in [
+        (false, "kube.workload.error.managed"),
+        (true, "kube.workload.error.yaml_unagreed"),
+    ] {
+        let reply = harness
+            .call(Who::Admin, APPLY, params(managed, false))
+            .await;
+        assert_eq!(key(&reply), expected);
+    }
+    assert_eq!(writes(&fake).len(), checked, "nothing is sent");
+
+    data(&harness.call(Who::Admin, APPLY, params(true, true)).await);
+    assert_eq!(writes(&fake).len(), checked + 1);
+    let told: Vec<(Value, bool)> = journal()
+        .into_iter()
+        .filter(|event| event.function == APPLY && event.params["risks"] == json!(["privileged"]))
+        .map(|event| (event.params["agreed"].clone(), event.outcome.is_committed()))
+        .collect();
+    assert_eq!(told, [(json!(false), false), (json!(true), true)]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_folder_of_the_node_is_asked_about_again_only_when_it_is_another_one() {
+    let fake = plain();
+    let harness = working(&fake).await;
+    let (text, version) = opened(&harness).await;
+    let other = text.replace("path: /var/log", "path: /");
+    let reply = asked(&harness, CHECK, &version, &other).await;
+    assert_eq!(
+        data(&reply)["risks"],
+        json!([{ "code": "host_path", "container": null }])
+    );
+    let reply = asked(&harness, APPLY, &version, &other).await;
+    assert_eq!(key(&reply), "kube.workload.error.yaml_unagreed");
+
+    let same = text.replace("memory: 256Mi", "memory: 512Mi");
+    let reply = asked(&harness, CHECK, &version, &same).await;
+    assert_eq!(data(&reply)["risks"], json!([]));
+    data(&asked(&harness, APPLY, &version, &same).await);
     harness.finish().await;
 }
 

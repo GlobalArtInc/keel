@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::serde_json::Map;
@@ -5,12 +7,13 @@ use keel::sdk::system::Texts;
 use keel::sdk::tokio::task;
 use keel::sdk::tokio::time::{Instant, timeout};
 use keel_kube_client::yaml::{self, BRACKETS_CAP, DEPTH_CAP, Defect, Flaw, VALUES_CAP};
-use keel_kube_client::{Client, Error, Kind as WorkloadKind, Object, owners};
+use keel_kube_client::{Client, Error, Kind as WorkloadKind, Object, catalog, owners};
 use sha2::{Digest as _, Sha256};
 
 use crate::access::{is_withheld, withheld};
 use crate::api::Clusters;
 use crate::assigned;
+use crate::object_risks::{self, Risk};
 use crate::workload_actions::{self, AGAIN, ANSWER, READ_ONLY, closed};
 use crate::workload_diff::{self, Change};
 use crate::workload_page::{ERROR_GONE, LIMIT, Place, fault, label, opened, within};
@@ -115,6 +118,7 @@ pub(crate) struct Checked {
     changes: Vec<Change>,
     changes_total: usize,
     pods: Option<Replaced>,
+    risks: Vec<Risk>,
     checked_at: DateTime<Utc>,
 }
 
@@ -431,6 +435,7 @@ pub(crate) async fn checked<P>(
     if !place.holds(call.db()).await? {
         return Err(KeelError::conflict(workload_actions::ERROR_CHANGED));
     }
+    let risks = risks(&live, &object).into_iter().collect();
     let pen = Pen {
         client: &client,
         db: call.db(),
@@ -451,6 +456,7 @@ pub(crate) async fn checked<P>(
         changes: compared.changes,
         changes_total: compared.total,
         pods: compared.pods,
+        risks,
         checked_at: call.require::<dyn Clock>()?.now(),
     };
     Ok((client, checked))
@@ -464,6 +470,12 @@ pub(crate) fn changed(live: &Object, sent: &Object) -> (Vec<String>, usize) {
         .map(|change| change.path)
         .collect();
     (paths, changes.total)
+}
+
+pub(crate) fn risks(live: &Object, sent: &Object) -> BTreeSet<Risk> {
+    let kind = live.kind();
+    let entry = catalog::by_kind(kind.group(), kind.kind());
+    object_risks::added(kind.group(), entry, live.value(), sent.value())
 }
 
 struct Compared {

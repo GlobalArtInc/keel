@@ -40,6 +40,8 @@ pub(crate) const ANSWER: Duration = Duration::from_secs(60);
 pub(crate) const AGAIN: Duration = Duration::from_secs(5);
 const PROGRESS: &str = "progress";
 const MANAGED: &str = "managed";
+pub(crate) const AGREED: &str = "agreed";
+pub(crate) const RISKS: &str = "risks";
 const POD: &str = "pod";
 const POD_KIND: &str = "pod";
 const NUMBER: &str = "number";
@@ -52,6 +54,7 @@ const ERROR_MANAGED: &str = "kube.workload.error.managed";
 const ERROR_SOURCE: &str = "kube.workload.error.source";
 const ERROR_POD: &str = "kube.workload.error.pod";
 const ERROR_POD_CHANGED: &str = "kube.workload.error.pod_changed";
+const ERROR_UNAGREED: &str = "kube.workload.error.yaml_unagreed";
 const ERROR_VERSION: &str = "kube.workload.error.version";
 const ERROR_VERSION_CURRENT: &str = "kube.workload.error.version_current";
 const ERROR_NOT_SENT: &str = "kube.workload.error.not_sent";
@@ -97,7 +100,7 @@ enum Act {
     Scale(u16),
     DeletePod { pod: Name, uid: String },
     Rollback(i64),
-    Yaml(Edit),
+    Yaml { edit: Edit, agreed: bool },
 }
 
 impl Act {
@@ -107,7 +110,7 @@ impl Act {
             Self::Scale(_) => Offer::Scale.fits(kind),
             Self::DeletePod { .. } => Offer::DeletePod.fits(kind),
             Self::Rollback(_) => Offer::Rollback.fits(kind),
-            Self::Yaml(_) => true,
+            Self::Yaml { .. } => true,
         }
     }
 
@@ -117,22 +120,23 @@ impl Act {
             Self::Scale(_) => SCALE,
             Self::DeletePod { .. } => DELETE_POD,
             Self::Rollback(_) => ROLLBACK,
-            Self::Yaml(_) => workload_yaml::APPLY,
+            Self::Yaml { .. } => workload_yaml::APPLY,
         }
     }
 
     fn told(&self) -> Map<String, Value> {
         let (key, value) = match self {
-            Self::Restart | Self::Yaml(_) => return Map::new(),
+            Self::Restart => return Map::new(),
             Self::Scale(replicas) => ("to", json!(replicas)),
             Self::DeletePod { pod, .. } => (POD, json!(pod.as_str())),
             Self::Rollback(number) => ("to", json!(number)),
+            Self::Yaml { agreed, .. } => (AGREED, json!(agreed)),
         };
         Map::from_iter([(key.to_owned(), value)])
     }
 
     fn rewrites_the_source(&self) -> bool {
-        matches!(self, Self::Scale(_) | Self::Rollback(_) | Self::Yaml(_))
+        matches!(self, Self::Scale(_) | Self::Rollback(_) | Self::Yaml { .. })
     }
 
     async fn send(&self, client: &Client, place: &Place) -> Result<(), Error> {
@@ -142,7 +146,7 @@ impl Act {
             Self::Scale(replicas) => client.scale(kind, namespace, name, *replicas).await,
             Self::DeletePod { pod, uid } => client.delete_pod(namespace, pod, uid).await,
             Self::Rollback(number) => client.rollback(kind, namespace, name, *number).await,
-            Self::Yaml(_) => Err(Error::Invalid {
+            Self::Yaml { .. } => Err(Error::Invalid {
                 status: None,
                 fields: Vec::new(),
                 text: "the object to write is missing".to_owned(),
@@ -202,6 +206,8 @@ struct WorkloadYamlApply {
     text: Secret,
     #[serde(default)]
     managed: bool,
+    #[serde(default)]
+    agreed: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -360,10 +366,13 @@ pub(crate) fn apply_yaml(lanes: &Arc<Lanes>) -> FunctionDef {
             let lanes = Arc::clone(&lanes);
             async move {
                 let params = call.params();
-                let act = Act::Yaml(Edit {
-                    version: params.version.clone(),
-                    text: params.text.clone(),
-                });
+                let act = Act::Yaml {
+                    edit: Edit {
+                        version: params.version.clone(),
+                        text: params.text.clone(),
+                    },
+                    agreed: params.agreed,
+                };
                 perform(&call, lanes, &params.id, params.managed, act).await
             }
         })
@@ -602,7 +611,7 @@ impl Desk {
         }
         let permitted = place.operable().map_err(|key| closed(place, key))?;
         let draft = match &self.act {
-            Act::Yaml(edit) => Some(edit.read().await?),
+            Act::Yaml { edit, .. } => Some(edit.read().await?),
             _ => None,
         };
         let until = Instant::now() + LIMIT;
@@ -627,8 +636,9 @@ impl Desk {
                     .param("name", label(&owner.name)));
             }
         }
-        if let (Act::Yaml(edit), Some(draft)) = (&self.act, &draft) {
-            self.write(&client, edit, draft, until, told).await?;
+        if let (Act::Yaml { edit, agreed }, Some(draft)) = (&self.act, &draft) {
+            self.write(&client, edit, *agreed, draft, until, told)
+                .await?;
             return Ok(client);
         }
         self.aim(&client, &live, until, told).await?;
@@ -648,6 +658,7 @@ impl Desk {
         &self,
         client: &Client,
         edit: &Edit,
+        agreed: bool,
         draft: &Draft,
         until: Instant,
         told: &mut Map<String, Value>,
@@ -660,6 +671,16 @@ impl Desk {
         let (paths, total) = workload_yaml::changed(&live, &sent);
         told.insert("fields".to_owned(), json!(paths));
         told.insert("fieldsTotal".to_owned(), json!(total));
+        let codes: BTreeSet<_> = workload_yaml::risks(&live, &sent)
+            .into_iter()
+            .map(|risk| risk.code)
+            .collect();
+        if !codes.is_empty() {
+            told.insert(RISKS.to_owned(), json!(codes));
+            if !agreed {
+                return Err(KeelError::conflict(ERROR_UNAGREED));
+            }
+        }
         if !place.stands(&self.actor.db).await? {
             return Err(KeelError::conflict(ERROR_CHANGED));
         }
@@ -698,7 +719,7 @@ impl Desk {
     ) -> Result<()> {
         let place = &self.place;
         match &self.act {
-            Act::Restart | Act::Yaml(_) => Ok(()),
+            Act::Restart | Act::Yaml { .. } => Ok(()),
             Act::Scale(_) => {
                 told.insert("from".to_owned(), json!(live.wanted));
                 Ok(())
@@ -753,7 +774,7 @@ impl Desk {
         }
         let gone = match self.act {
             Act::DeletePod { .. } => ERROR_POD,
-            Act::Restart | Act::Scale(_) | Act::Rollback(_) | Act::Yaml(_) => ERROR_GONE,
+            Act::Restart | Act::Scale(_) | Act::Rollback(_) | Act::Yaml { .. } => ERROR_GONE,
         };
         self.actor.failed(error, gone)
     }
@@ -820,7 +841,9 @@ impl Desk {
         let row = &self.place.row;
         let wanted = match &self.act {
             Act::Scale(replicas) => i32::from(*replicas),
-            Act::Restart | Act::DeletePod { .. } | Act::Rollback(_) | Act::Yaml(_) => row.wanted,
+            Act::Restart | Act::DeletePod { .. } | Act::Rollback(_) | Act::Yaml { .. } => {
+                row.wanted
+            }
         };
         let change = workload::ActiveModel {
             wanted: Set(wanted),

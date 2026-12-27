@@ -34,7 +34,7 @@ use crate::samples;
 use crate::secrets;
 use crate::showing::{self, Showing};
 use crate::workload_actions::{
-    AGAIN, ANSWER, Actor, ERROR_REFUSED, Lane, Lanes, REASON, STATUS, manager,
+    AGAIN, AGREED, ANSWER, Actor, ERROR_REFUSED, Lane, Lanes, REASON, RISKS, STATUS, manager,
 };
 use crate::workload_page::{LIMIT, fault, label, opened, within};
 use crate::workload_refusal::{self, REASONS, denied, hushed};
@@ -43,7 +43,6 @@ use crate::workload_yaml::{TEXT_MAX, Target, aside, without_keys};
 pub(crate) const CREATE: &str = "kube.object.create";
 const START: &str = "kube.object.create.start";
 const CHECK: &str = "kube.object.create.check";
-const AGREED: &str = "agreed";
 const NAMESPACE_PARAM: &str = "namespace";
 const NAMESPACE_MAX: usize = 63;
 const KIND_MAX: usize = 253;
@@ -859,7 +858,7 @@ impl Desk {
         let mut params = seated.seat.named();
         params.extend(consent(agreed));
         let codes: BTreeSet<_> = draft.risks.iter().map(|risk| risk.code).collect();
-        params.insert("risks".to_owned(), json!(codes));
+        params.insert(RISKS.to_owned(), json!(codes));
         if let Some(owner) = &seated.owner {
             params.insert(MANAGED.to_owned(), json!(manager(owner.tool)));
         }

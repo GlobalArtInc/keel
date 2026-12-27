@@ -2262,6 +2262,7 @@
         "yaml_syntax": "Line {line}: this is not valid YAML",
         "yaml_twice": "Line {line}: this field is already written above",
         "yaml_type": "{path} takes a value of the type {type}",
+        "yaml_unagreed": "The change gives dangerous rights. Read the warnings and confirm to go on",
         "yaml_unchecked": "The change is not checked: {reason}. Nothing is written",
         "yaml_unknown": "The cluster does not know these fields: {path}",
         "yaml_unread": "The YAML cannot be read: {reason}",
@@ -2472,6 +2473,7 @@
         "yaml": {
           "accepted": "The cluster accepts it, {time}",
           "after": "After",
+          "agree": "I trust this change and want to apply it as it is",
           "anyway": "Apply it anyway. I know that {manager} will undo it at its next check",
           "apply": "Apply",
           "cancel": "Cancel",

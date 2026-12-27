@@ -811,6 +811,11 @@ of the whole object would leave it with its other owner. The step with the diffe
 writes a field that changes, from `managedFields`: an autoscaler that sets the number of pods will
 set it again. The four fields the version leaves out are neither shown nor taken from the text.
 
+An edit that adds one of the dangers a new object is asked about (below) also needs `agreed`: the
+check of a workload names them in `risks`, and the write without the consent is refused with
+`kube.workload.error.yaml_unagreed`. What the workload had before the edit is not asked about again,
+but another folder of the node is. The audit holds the consent and the codes.
+
 `kube.object.yaml*` does the same by the address of an object, with the same answers: a ConfigMap, a
 Service and an Ingress are edited, other kinds are only read, and a Secret has no address. The type,
 the namespace, the name and the `uid` of the text have to be those of the address, so a `List` or
