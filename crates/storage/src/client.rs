@@ -6,7 +6,7 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, HOST, HeaderMap};
 use reqwest::redirect::Policy;
-use reqwest::{Method, Response};
+use reqwest::{Method, Response, StatusCode};
 use tokio::time::{sleep, timeout};
 
 use crate::address::{self, CONNECT, LookUp, Network};
@@ -14,7 +14,7 @@ use crate::answer;
 use crate::encode;
 use crate::fault::{Failed, Fault, Invalid};
 use crate::keys::Keys;
-use crate::object::Object;
+use crate::object::{Edition, Object};
 use crate::place::{Place, is_class};
 use crate::sign::{self, Request};
 use crate::{tls, xml};
@@ -26,7 +26,7 @@ const FINISH: Duration = Duration::from_secs(600);
 const GRACE: Duration = Duration::from_secs(10);
 const SLOWEST: u64 = 32 << 10;
 const PART: u64 = 16 << 20;
-const PAUSES: &[Duration] = &[
+pub const PAUSES: &[Duration] = &[
     Duration::from_secs(1),
     Duration::from_secs(4),
     Duration::from_secs(15),
@@ -36,6 +36,8 @@ const PAUSES: &[Duration] = &[
 const HASH: &str = "x-amz-content-sha256";
 const DATE: &str = "x-amz-date";
 const CLASS: &str = "x-amz-storage-class";
+const IF_MATCH: &str = "if-match";
+const RANGE: &str = "range";
 
 #[derive(Clone)]
 pub struct Client {
@@ -80,6 +82,7 @@ pub(crate) struct Ask<'a> {
     pub key: Option<String>,
     pub query: Vec<(&'static str, &'a str)>,
     pub class: Option<&'a str>,
+    pub rest: Option<[(&'static str, &'a str); 2]>,
     pub body: Payload,
 }
 
@@ -94,6 +97,7 @@ impl<'a> Ask<'a> {
             key,
             query,
             class: None,
+            rest: None,
             body: Payload::of(Bytes::new()),
         }
     }
@@ -104,6 +108,13 @@ impl<'a> Ask<'a> {
 
     pub(crate) fn classed(self, class: Option<&'a str>) -> Self {
         Self { class, ..self }
+    }
+
+    fn rest(self, tag: &'a str, range: &'a str) -> Self {
+        Self {
+            rest: Some([(IF_MATCH, tag), (RANGE, range)]),
+            ..self
+        }
     }
 }
 
@@ -186,16 +197,29 @@ impl Client {
 
     pub async fn get(&self, key: &str) -> Result<Object, Fault> {
         let ask = Ask::new(Method::GET, Some(self.place.object(key)?), Vec::new());
-        let ask = &ask;
-        let answer = self
-            .retried(|| async move {
-                timeout(self.limit, self.once(ask))
-                    .await
-                    .unwrap_or(Err(Fault::Slow))
-            })
-            .await?;
+        let answer = self.retried(|| self.answered(&ask)).await?;
         let size = answer.content_length().ok_or(Fault::NotStorage)?;
-        Ok(Object::new(answer, size, self.patience(size)))
+        Ok(Object::whole(answer, size, self.patience(size)))
+    }
+
+    pub async fn get_from(&self, key: &str, from: u64, mark: &Edition) -> Result<Object, Fault> {
+        let range = format!("bytes={from}-");
+        let ask = Ask::new(Method::GET, Some(self.place.object(key)?), Vec::new())
+            .rest(mark.tag(), &range);
+        let answer = self.answered(&ask).await.map_err(|fault| match fault {
+            Fault::Refused { status, .. } if status == StatusCode::PRECONDITION_FAILED.as_u16() => {
+                Fault::Replaced
+            }
+            fault => fault,
+        })?;
+        let left = mark.size().saturating_sub(from);
+        Object::rest(answer, from, mark, self.patience(left))
+    }
+
+    async fn answered(&self, ask: &Ask<'_>) -> Result<Response, Fault> {
+        timeout(self.limit, self.once(ask))
+            .await
+            .unwrap_or(Err(Fault::Slow))
     }
 
     pub async fn head(&self, key: &str) -> Result<Option<u64>, Fault> {
@@ -299,11 +323,9 @@ impl Client {
         let url = self.place.url(&path, &query).ok_or(Fault::Name)?;
         let time = (self.now)();
         let date = sign::moment(time);
-        let mut headers = vec![
-            ("host", host.as_str()),
-            (HASH, ask.body.hash.as_str()),
-            (DATE, date.as_str()),
-        ];
+        let mut headers = vec![("host", host.as_str())];
+        headers.extend(ask.rest.into_iter().flatten());
+        headers.extend([(HASH, ask.body.hash.as_str()), (DATE, date.as_str())]);
         headers.extend(ask.class.map(|class| (CLASS, class)));
         let pass = sign::authorization(
             &self.keys,
@@ -325,6 +347,9 @@ impl Client {
             .header(HASH, &ask.body.hash)
             .header(DATE, &date)
             .header(AUTHORIZATION, pass);
+        for (name, value) in ask.rest.into_iter().flatten() {
+            request = request.header(name, value);
+        }
         if let Some(class) = ask.class {
             request = request.header(CLASS, class);
         }

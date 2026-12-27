@@ -19,14 +19,21 @@
     "copy": {
       "error": {
         "changed": "The archive on this server is not the one this copy was made of, so it is not sent",
+        "damaged": "The copy in the storage is damaged or was replaced. Take another one",
         "exists": "The storage already has this copy, with the state {state}",
+        "gone": "The copy is no longer in the storage",
+        "halted": "The reading of the copy was stopped",
         "missing": "The archive is no longer on this server",
+        "no_key": "The key of this copy is not on this server or cannot be read. The copy opens with its key file from the storage and the password",
+        "not_stored": "The copy cannot be read, its state is {state}",
         "open": "A copy of the panel holds its keys, so it goes only to a storage with a password",
         "parcel": "The copy cannot be sent: its field {field} is not valid",
         "row": "What is kept about the copy {id} cannot be read: {field}",
+        "space": "There is too little room on the disk: {needed} GiB are needed, {free} GiB are free",
         "stopped": "The sending was stopped. The copy goes again later",
         "unread": "The archive could not be read: {reason}",
-        "unrecorded": "The start of the sending could not be written down. The copy goes again later"
+        "unrecorded": "The start of the sending could not be written down. The copy goes again later",
+        "unwritten": "The copy could not be written to the disk: {reason}"
       }
     },
     "create": {
@@ -143,6 +150,7 @@
         "no_bucket": "There is no bucket {bucket} in the storage. Check the name or create the bucket at your provider",
         "no_delete": "The key may not delete. Copies are sent, but old ones will not be deleted and the space will run out. Give the key the right {right}",
         "no_key": "This storage has no password yet. Turn on the encryption of the copies in its settings",
+        "no_range": "The connection broke off, and the storage does not give the rest of a file",
         "no_room": "The storage has no room left",
         "not_storage": "Something else than an S3 storage answers at this address",
         "other_class": "The storage does not know this class, or does not give a file of this class back at once",

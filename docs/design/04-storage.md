@@ -245,8 +245,9 @@ A backup copy that leaves for somebody else's storage is sealed on the server fi
 `keel-age` does it in the [age v1 format](https://c2sp.org/age), so a copy opens without
 Keel. It turns bytes into bytes in portions of any size, with thin wrappers over `Write` and `Read`,
 and knows neither files nor the network. The module `backup` makes the keys of the storages with it
-(see [Keys of the copies](#keys-of-the-copies)) and seals the copies on their way
-([Sending of the copies](#sending-of-the-copies)).
+(see [Keys of the copies](#keys-of-the-copies)), seals the copies on their way
+([Sending of the copies](#sending-of-the-copies)) and opens them when they come back
+([Reading a copy back](#reading-a-copy-back)).
 
 - **Recipients.** A copy is sealed to the public half of an identity (the stanza `X25519`), a small
   secret such as the key file to a passphrase (the stanza `scrypt`, always alone in its header). A
@@ -275,9 +276,10 @@ failed run leaves in `copy` is not a copy and is to be thrown away.
 
 `keel-storage` is a client of S3 and of the storages that speak the same protocol. It is a library
 without a screen, a table or a task. The module `backup` connects and checks storages with it
-([below](#storages-of-copies)) and sends copies to them
-([Sending of the copies](#sending-of-the-copies)). A ready SDK is too large for the size limit of
-the binary, and only a few calls are needed, so the client is our own.
+([below](#storages-of-copies)), sends copies to them
+([Sending of the copies](#sending-of-the-copies)) and reads them back
+([Reading a copy back](#reading-a-copy-back)). A ready SDK is too large for the size limit of the
+binary, and only a few calls are needed, so the client is our own.
 
 **What it does.** A `Client` works with one `Place`: an address, a bucket, a prefix, a region and
 the way the bucket is named, in the path or in the host name. It writes, reads, measures, lists and
@@ -290,6 +292,13 @@ that is an error of its own and never a shortened list. A 404 counts as "no such
 the storage says so in its own words, or in the answer to `HEAD`, which has no words. `get` tells
 the size the storage announces, and the time allowed for the reading grows with that size, so the
 caller compares `size()` with the size it expects before it reads.
+
+**The rest of an object.** An object that was read in part has a mark: its ETag together with its full
+size. A weak ETag does not name the very bytes, so it is no mark. `get_from` asks for the rest from a
+byte on, with `Range` and with the tag in `If-Match`; both headers are signed. Only a 206 is taken whose
+`Content-Range` goes from this byte to the end and names the same full size. A 200 is the whole object
+once more: the storage cannot go on in the middle, the error is `NoRange`, and nothing of the answer is
+read. A 412 or another ETag means that another object lies under the name; the error is `Replaced`.
 
 **Storage class.** A client can be given a storage class, for example a colder and cheaper one. The
 signed header `x-amz-storage-class` goes with the write of an object, also the one of the check,
@@ -322,7 +331,8 @@ it. It is false when the storage clearly refused or nothing was written.
 
 **Repeats.** A lost connection, a 5xx answer other than 501, 505 and 507, `SlowDown` and
 `RequestTimeout` are repeated up to five times after 1, 4, 15, 60 and 120 seconds. Any other
-refusal ends the call at once. Every request has a time limit that grows with its size.
+refusal ends the call at once. Every request has a time limit that grows with its size. `get_from` is
+asked once: whoever reads an object in several goes counts its breaks and makes the same pauses.
 
 **Addresses.** The address is `https` and holds no login, query or fragment. Link-local addresses,
 the metadata services of clouds, multicast, the zero network and broadcast are refused. A private
@@ -584,6 +594,55 @@ password or the key of the copies is in an answer, an error, the parameters of a
 **The problem.** The source `backup.storage.state` raises `backup.storage.problem.down` or
 `backup.storage.problem.full` with the number of copies that wait. The problem is over when the storage
 works again.
+
+## Reading a copy back
+
+The service `Copies` gives a copy back in two ways. `fetch` puts the archive into a file on this server,
+so that the agent can restore from it. `open` gives the archive as a stream, so that a person can
+download it. Both take the id of the copy. No module calls them yet.
+
+**Who may read a copy is decided by the caller.** The service does not look at the principal, the
+account or the module the copy belongs to, and trusts the id it gets. A function that calls it has to
+check first that the caller may read this archive.
+
+**Before the first byte.** Only a copy in the state `stored` is read. A sealed copy is opened with the
+key its row names, not with the current key of the storage, so a copy from before a change of the
+password opens too. The key is taken from the database. Without it, or when it cannot be read, the error
+says that the copy opens with its key file and the password. The object has to have the length in
+`bytes`.
+
+**A break.** When the connection breaks off, the reading goes on from the byte it has reached, with the
+mark of the object, after the same pauses as the parts of a sending. It ends at the fifth break in a row
+that brought not a single byte. A storage that cannot go on, or gave no mark, ends it at the first break.
+The start is never read again over what was already taken.
+
+**The end.** The text has to have the length and the SHA-256 in the row, and a sealed copy its last
+chunk. The hash is counted over the opened text, so it is the one the archive was handed over with.
+Anything else, like a mark that no longer fits or a chunk that does not open, is one error: the copy in
+the storage is damaged or was replaced.
+
+**A file.** `keel` makes the file itself, with the mode 0600. It has to be a new one: a file or a link
+that is already there is an error and stays as it is. A failure, a stop and a caller that has gone
+remove the file; `fetch` returns only after that, and a file it returned is whole. After a crash of
+the process a part of a file can stay, so the caller has to clean up its folder at the start. The agent
+makes a copy of its own from this file. The disk therefore needs room for two archives and 1 GiB more, and
+this is looked at before the storage is asked. Before every piece that is written the rest of the archive
+and 1 GiB have to fit still. The error names what is needed and what is free. The work with the disk runs
+outside the threads that serve requests.
+
+**A download.** The hash is known only at the end, when most of the archive has already left. So at
+least the last 64 KiB, or the whole of a smaller archive, are held back until everything fits. When it
+does not, the stream breaks off with an error, and the browser shows a download that failed and not a
+whole file. One connection is open at a time, and about two pieces of the archive are in memory. The
+first answer of the storage has 30 seconds, because a person waits for it.
+
+**Nothing is held.** No lock and no transaction is open while a copy is read, and neither a deletion nor
+the clean-up waits for it. A copy that disappears in the middle is an ordinary error: it is no longer in
+the storage. A failure does not change the state of the storage: it says nothing about whether copies
+can be sent. The error is told in the words of the check of a storage.
+
+**What is not told.** The key of the copy and the secret key of the storage are in no error and in no
+line of the log.
 
 ## Kernel tables
 
