@@ -10,8 +10,9 @@ use keel::sdk::serde_json;
 use keel::types::{ErrorCode, Scope, Via};
 use keel::{ExitCode, Runtime};
 use keel_host::api::{HostExecutor, Origin};
+use keel_kernel::dispatcher::{RAW_PREFIX, raw_route};
 use keel_system::cron::api::{Outcome, Scheduler};
-use keel_testkit::{Builder, Harness, Reply, Who, tokio};
+use keel_testkit::{Builder, Harness, PRINCIPAL_HEADER, Reply, Who, tokio};
 use tar::{Archive, EntryType};
 
 use crate::mail::{domain_of_a1, mail};
@@ -30,6 +31,7 @@ const PASSWORD: &str = "correct horse battery";
 const CREATE: &str = "hosting.backup.create";
 pub(crate) const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 pub(crate) const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting_backup/download";
+const PAGE_ROUTE: &str = "/api/v1/x/hosting/backup.download";
 
 pub(crate) async fn panel(site: &Site, at: Option<DateTime<Utc>>) -> Harness {
     panel_of(site, composed(site), at).await
@@ -302,19 +304,22 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
     );
 
     let http = harness.http().await;
-    let answer = http
-        .get(Who::A1, &format!("{DOWNLOAD_ROUTE}?id={id}"))
-        .await;
-    assert_eq!(answer.status, 200, "{}", answer.body);
-    let disposition = answer.header("content-disposition").unwrap_or_default();
-    assert!(
-        disposition.contains(&format!("{DOMAIN}-")) && disposition.contains(".tar.zst"),
-        "{disposition}"
-    );
-    let unrelated = http
-        .get(Who::Unrelated, &format!("{DOWNLOAD_ROUTE}?id={id}"))
-        .await;
-    assert_eq!(unrelated.status, 404, "{}", unrelated.body);
+    for route in [DOWNLOAD_ROUTE, PAGE_ROUTE] {
+        let route = format!("{route}?id={id}");
+        let answer = http.get(Who::A1, &route).await;
+        assert_eq!(answer.status, 200, "{route} {}", answer.body);
+        let disposition = answer.header("content-disposition").unwrap_or_default();
+        assert!(
+            disposition.contains(&format!("{DOMAIN}-")) && disposition.contains(".tar.zst"),
+            "{disposition}"
+        );
+        let unrelated = http.get(Who::Unrelated, &route).await;
+        assert_eq!(unrelated.status, 404, "{route} {}", unrelated.body);
+        assert_ne!(
+            unrelated.json()["error"]["key"],
+            "keel.error.route_not_found"
+        );
+    }
     let refused = harness
         .call(
             Who::Unrelated,
@@ -367,6 +372,51 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
         "{:?}",
         leftovers(&site, "dumps")
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn every_raw_function_answers_the_same_under_the_address_the_page_makes_from_its_name() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let http = harness.http().await;
+    let raw: Vec<_> = harness
+        .registry()
+        .functions()
+        .filter(|function| {
+            matches!(
+                function.def().kind(),
+                Kind::Download | Kind::Upload | Kind::Stream
+            )
+        })
+        .collect();
+    assert!(
+        raw.iter()
+            .any(|function| function.name() == "hosting.backup.download")
+    );
+    for function in raw {
+        let (word, rest) = function.name().split_once('.').expect("a dotted name");
+        let page = format!("{RAW_PREFIX}/{word}/{rest}");
+        let guest = http.get(Who::Guest, &page).await;
+        assert_eq!(guest.status, 401, "{page} {}", guest.body);
+        let mut answers = Vec::new();
+        for route in [raw_route(function), page] {
+            let headers = [
+                (PRINCIPAL_HEADER, Who::Admin.login()),
+                ("content-type", "application/json"),
+                ("x-keel-request-id", "req-address"),
+            ];
+            let answer = http.request("POST", &route, &headers, Some("{}")).await;
+            assert!(
+                !answer.body.contains("keel.error.route_not_found"),
+                "{route} {}",
+                answer.body
+            );
+            answers.push((answer.status, answer.body));
+        }
+        assert_eq!(answers[0], answers[1], "{}", function.name());
+    }
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }
 

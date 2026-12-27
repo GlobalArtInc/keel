@@ -705,9 +705,9 @@ runuser -u keel -- keel ctl hosting.backup.rule.edit enabled=true schedule="0 3 
 ```
 
 `keel ctl hosting.backup.rule.get` shows the rule. A site with a schedule of its own keeps its time and
-its number of copies on the server. With `keepLocal=0` a backup leaves this server as soon as it has
-arrived in the storage. While the storage does not answer, at most two extra backups of a site wait
-here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
+its number of copies on the server. With `keepLocal=0` a backup leaves this server within an hour after
+it has arrived in the storage. While the storage does not answer, at most two extra backups of a site
+wait here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
 `keepRemote=0` nothing more is sent, and the copies in the storage stay. Backups made before the rule
 named the storage are not sent there. Turning the rule off deletes nothing; old backups go only after a
 new one was made. A smaller `keepRemote` counts from the first new backup that has arrived in the
