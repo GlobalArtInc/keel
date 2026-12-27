@@ -16,8 +16,10 @@ shellcheck -s dash -e SC1090,SC1091,SC2034,SC2154 \
 shellcheck -s bash -e SC1090,SC1091,SC2154 \
   deploy/iso/build.sh \
   deploy/iso/target/usr/local/sbin/keel-setup \
-  deploy/iso/target/usr/local/lib/keel-setup/{common.sh,release,console} \
+  deploy/iso/target/usr/local/lib/keel-setup/{common.sh,fetch.sh,release,console} \
   hack/check-iso.sh hack/iso/inside.sh hack/iso/lvm-disk.sh
+
+python3 hack/iso/check-fetch.py
 
 python3 - <<'EOF'
 import pathlib
@@ -50,7 +52,7 @@ for name in ("keel-answers", "keel-password", "keel-setup", "keel-disks"):
         problems.append(f"{name}: {missing} is used and has no template")
 
 installer = pathlib.Path("deploy/install.sh").read_text()
-for needed in ("download() {", "verify_signed() {", "check_head_fresh() {", "json_string() {", "DEFAULT_CHANNEL_URL=https://", "RELEASE_KEY='ed25519 ", "ARCHIVE_TARGET="):
+for needed in ("verify_signed() {", "check_head_fresh() {", "json_string() {", "DEFAULT_CHANNEL_URL=https://", "RELEASE_KEY='ed25519 ", "ARCHIVE_TARGET="):
     if f"\n{needed}" not in installer:
         problems.append(f"deploy/install.sh has no {needed}, which the first start of the installed server uses")
 

@@ -3,6 +3,7 @@ wanted_channel=${1:?the channel}
 wanted_version=${2-}
 out=${3:?the directory}
 . "$(dirname "$0")/install.sh"
+. "$(dirname "$0")/fetch.sh"
 
 LATER=75
 
@@ -17,12 +18,11 @@ refuse() {
 }
 
 fetch() {
-  local url=$1 file=$2 status
-  if download "$url" "$file" 2>"$tmp/reason"; then
+  local how=$1 url=$2 file=$3
+  if "$how" "$url" "$file" "$tmp/reason"; then
     return 0
   fi
-  status=$(curl -sS -o /dev/null -w '%{http_code}' --proto '=https' --proto-redir '=https' -L "$url" 2>/dev/null) || true
-  if [ "$status" = 404 ] && [ -n "$wanted_version" ]; then
+  if [ "$FETCH_STATUS" = 404 ] && [ -n "$wanted_version" ]; then
     refuse "the release channel has no Keel $wanted_version"
   fi
   later "$url cannot be read: $(tail -n 1 "$tmp/reason")"
@@ -38,7 +38,7 @@ if [ -n "$wanted_version" ]; then
 else
   manifest=${DEFAULT_CHANNEL_URL}$wanted_channel/manifest.json
 fi
-fetch "$manifest" "$tmp/manifest.json"
+fetch fetch_once "$manifest" "$tmp/manifest.json"
 if ! reason=$(verify_signed "$tmp/manifest.json" "$RELEASE_KEY" "$tmp/payload.json" 2>&1); then
   refuse "the manifest $manifest is refused: $reason"
 fi
@@ -54,7 +54,7 @@ if [ -n "$wanted_version" ] && [ "$found" != "$wanted_version" ]; then
   refuse "the manifest of $wanted_version names the version $found"
 fi
 name=keel-$found-$ARCHIVE_TARGET.tar.zst
-fetch "${DEFAULT_CHANNEL_URL}versions/$found/$name" "$tmp/$name"
+fetch fetch_resumed "${DEFAULT_CHANNEL_URL}versions/$found/$name" "$tmp/$name"
 if ! (cd "$tmp" && printf '%s  %s\n' "$sha256" "$name" | sha256sum -c --strict --quiet >/dev/null 2>&1); then
   later "$name does not match the sha256 of its signed manifest"
 fi
