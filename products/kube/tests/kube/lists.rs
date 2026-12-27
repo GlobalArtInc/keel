@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
@@ -146,6 +148,83 @@ async fn every_list_is_read_by_scrolling() {
 }
 
 #[tokio::test]
+async fn a_list_of_what_a_person_writes_has_a_button_to_create_it_from_yaml() {
+    let harness = seeded().await;
+    let mut without = Vec::new();
+    let mut kinds = BTreeMap::new();
+    for function in harness.registry().functions() {
+        let name = function.name();
+        let descriptor = function.descriptor();
+        if !name.starts_with("kube.") || descriptor.kind != Kind::List {
+            continue;
+        }
+        let ui = json!(descriptor)["ui"].clone();
+        let mut actions = ui["actions"].as_array().into_iter().flatten();
+        let create = actions.find(|action| action["screen"] == json!("kube.object.create"));
+        let Some(create) = create else {
+            without.push(name.to_owned());
+            continue;
+        };
+        assert_eq!(create["role"], json!("new"), "{name}");
+        let mut params = create["params"].clone();
+        kinds.insert(name.to_owned(), params["kind"].take());
+        let expected = json!({
+            "cluster": "$screen.params.cluster",
+            "namespaces": "$screen.params.namespaces",
+            "kind": null,
+        });
+        assert_eq!(params, expected, "{name}");
+        let key = format!(
+            "{}.action.create",
+            name.strip_suffix(".list").expect("a list")
+        );
+        assert_eq!(words(&harness, &key, &json!({})), "Create from YAML");
+    }
+    without.sort();
+    assert_eq!(
+        without,
+        [
+            "kube.chart.list",
+            "kube.chart.repository.list",
+            "kube.cluster.list",
+            "kube.endpoint.list",
+            "kube.endpoints.list",
+            "kube.event.list",
+            "kube.flux_source.list",
+            "kube.helm_release.list",
+            "kube.image_automation.list",
+            "kube.kustomization.list",
+            "kube.lease.list",
+            "kube.mutating_webhook.list",
+            "kube.node.list",
+            "kube.notification.list",
+            "kube.pending_pod.list",
+            "kube.pod.list",
+            "kube.release.list",
+            "kube.replica_set.list",
+            "kube.resource_slice.list",
+            "kube.scaled_job.list",
+            "kube.scaled_object.list",
+            "kube.secret.list",
+            "kube.trigger_authentication.list",
+            "kube.validating_webhook.list",
+        ]
+    );
+    for (name, kind) in [
+        ("kube.cron_job.list", json!("cron_job")),
+        ("kube.config_map.list", json!("config_map")),
+        ("kube.namespace.list", json!("namespace")),
+        ("kube.definition.list", json!("definition")),
+        ("kube.custom.list", json!("$screen.params.kind")),
+        ("kube.admission_policy.list", Value::Null),
+        ("kube.workload.list", Value::Null),
+    ] {
+        assert_eq!(kinds.get(name), Some(&kind), "{name}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_list_of_one_kind_holds_its_workloads_in_one_cluster_and_the_actions_they_take() {
     let harness = seeded().await;
     execute(
@@ -187,7 +266,12 @@ async fn a_list_of_one_kind_holds_its_workloads_in_one_cluster_and_the_actions_t
         own["columns"][0]["to"]["screen"],
         json!("kube.workload.get")
     );
-    assert_eq!(own["actions"], all["actions"]);
+    let of_a_row = |ui: &Value| {
+        let mut actions = ui["actions"].as_array().expect("the actions").clone();
+        actions.retain(|action| action["id"] != json!("create"));
+        actions
+    };
+    assert_eq!(of_a_row(&own), of_a_row(&all));
     for (function, offered) in [
         (DEPLOYMENTS, json!(["restart", "scale"])),
         (STATEFUL_SETS, json!(["restart", "scale"])),

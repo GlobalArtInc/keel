@@ -8,6 +8,7 @@ use keel::sdk::system::Texts;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout};
 use keel_kube_client::account::CustomKind;
+use keel_kube_client::catalog::{self, Change};
 use keel_kube_client::ownership::Owner;
 use keel_kube_client::{
     Client, Discovery, Error, Kind as WorkloadKind, Namespace, NewObject, ObjectKind, ObjectName,
@@ -15,16 +16,18 @@ use keel_kube_client::{
 };
 
 use crate::access::is_withheld;
-use crate::api::{CLUSTER_PARAM, Clusters};
+use crate::api::{CLUSTER_PARAM, Clusters, NAMESPACES_PARAM};
 use crate::clusters;
 use crate::custom_kinds::{Declared, UNNAMED, Unfound};
 use crate::object_actions::{
     AT_ONCE, ERROR_BUSY, ERROR_TIMEOUT, MANAGED, Seat, WHOLE, announce, shown, why,
 };
 use crate::object_draft::{self, Draft, KindName, OBJECTS_MAX};
-use crate::object_facts::Opening;
+use crate::object_facts::{NODE, Opening};
 use crate::object_page::{ClusterView, RefusalView, stored};
-use crate::object_place::{AddressKind, ERROR_KIND, Gate, Making, ObjectAddress, Refusal, Spot};
+use crate::object_place::{
+    AddressKind, ERROR_KIND, Gate, KIND_PARAM, Making, ObjectAddress, Refusal, Spot,
+};
 use crate::object_risks::Risk;
 use crate::poll::Poller;
 use crate::samples;
@@ -954,7 +957,7 @@ async fn beginning(
 ) -> Result<Beginning> {
     let making = match kind {
         None => Making::Any,
-        Some(AddressKind::Known(entry)) => Making::Known(*entry),
+        Some(AddressKind::Known(entry)) => Making::Known(entry),
         Some(AddressKind::Custom(_)) => Making::Custom,
     };
     if let Err(refusal) = gate.creates(making, Spot::Open) {
@@ -995,6 +998,28 @@ async fn declared(
         Unfound::Closed => Refusal::CreateUnknown,
     });
     Ok(found.and_then(|own| own.served().first().cloned().ok_or(Refusal::Absent)))
+}
+
+pub(crate) fn button(kind: Option<&str>) -> Action {
+    let chosen = [
+        (CLUSTER_PARAM, "$screen.params.cluster"),
+        (NAMESPACES_PARAM, "$screen.params.namespaces"),
+    ];
+    let kind = kind.map(|kind| (KIND_PARAM, kind));
+    Action::new("create", ActionRole::New)
+        .screen(CREATE)
+        .params(chosen.into_iter().chain(kind))
+        .icon("plus")
+}
+
+pub(crate) fn button_of(kinds: &[&str]) -> Option<Action> {
+    let is_offered = kinds.iter().all(|kind| {
+        catalog::by_id(kind).is_some_and(|entry| entry.change != Change::Never && entry.id != NODE)
+    });
+    is_offered.then(|| match kinds {
+        [kind] => button(Some(*kind)),
+        _ => button(None),
+    })
 }
 
 fn start() -> FunctionDef {

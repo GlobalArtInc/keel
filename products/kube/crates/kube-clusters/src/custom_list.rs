@@ -10,6 +10,7 @@ use keel_kube_client::{Client, Error, Namespace, Scope, Shape, Table, TableQuery
 use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM};
 use crate::custom_kinds::{CustomKinds, Declared};
 use crate::namespaces;
+use crate::object_create::button;
 use crate::object_list::{
     ANYWHERE, Field, OPENED, Picked, READ, Rank, Reader, SYSTEM, Sieve, cut, fitting, ranked,
     shown, unopened,
@@ -419,6 +420,7 @@ fn list(source: Customs) -> FunctionDef {
                 .default()
                 .row_only(),
         )
+        .action(button(Some("$screen.params.kind")))
         .row_actions([OPEN])
         .aside(GET, OPENED)
         .empty("kube.custom.empty", None)

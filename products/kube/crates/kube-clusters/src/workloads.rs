@@ -6,8 +6,10 @@ use keel::sdk::sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use keel::sdk::system::Texts;
+use keel_kube_client::catalog;
 
 use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, scoped_cluster};
+use crate::object_create::button;
 use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
 use crate::search::{folded, searched};
@@ -361,6 +363,8 @@ fn listed(name: &'static str, entity: &'static str, kind: Option<&'static str>) 
                 .row_only(),
         );
     }
+    let own = catalog::KINDS.iter().find(|entry| Some(entry.kind) == kind);
+    screen = screen.action(button(own.map(|entry| entry.id)));
     function::<ListQuery, Page<Listed>>(name)
         .kind(Kind::List)
         .access(Level::Admin, READ)

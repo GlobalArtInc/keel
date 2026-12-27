@@ -2,6 +2,7 @@
   "kube": {
     "admission_policy": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -22,6 +23,7 @@
     },
     "autoscaler": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -85,6 +87,7 @@
     },
     "backend_tls_policy": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -453,6 +456,7 @@
     },
     "cluster_role": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "empty": "Nothing to show",
@@ -462,6 +466,7 @@
     },
     "cluster_role_binding": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -474,6 +479,7 @@
     },
     "config_map": {
       "action": {
+        "create": "Create from YAML",
         "delete": "Delete",
         "open": "Open"
       },
@@ -487,6 +493,9 @@
       }
     },
     "cron_job": {
+      "action": {
+        "create": "Create from YAML"
+      },
       "column": {
         "changedAt": "Changed",
         "image": "Image",
@@ -512,6 +521,7 @@
     },
     "custom": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -529,6 +539,7 @@
     },
     "daemon_set": {
       "action": {
+        "create": "Create from YAML",
         "restart": "Restart"
       },
       "column": {
@@ -558,6 +569,9 @@
       }
     },
     "definition": {
+      "action": {
+        "create": "Create from YAML"
+      },
       "column": {
         "group": "API group",
         "scope": "Scope",
@@ -574,6 +588,7 @@
     },
     "deployment": {
       "action": {
+        "create": "Create from YAML",
         "restart": "Restart",
         "scale": "Set the number of pods"
       },
@@ -605,6 +620,7 @@
     },
     "device_class": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "empty": "Nothing to show",
@@ -614,6 +630,7 @@
     },
     "disruption_budget": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -763,6 +780,7 @@
     },
     "gateway": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -788,6 +806,7 @@
         "unknown": "Unknown"
       },
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -801,6 +820,7 @@
     },
     "grpc_route": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -835,6 +855,7 @@
     },
     "http_route": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -875,6 +896,7 @@
     },
     "ingress": {
       "action": {
+        "create": "Create from YAML",
         "delete": "Delete",
         "open": "Open"
       },
@@ -892,6 +914,7 @@
     },
     "ingress_class": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -903,6 +926,9 @@
       }
     },
     "job": {
+      "action": {
+        "create": "Create from YAML"
+      },
       "column": {
         "changedAt": "Changed",
         "image": "Image",
@@ -962,6 +988,7 @@
     },
     "limit_range": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -974,6 +1001,7 @@
     },
     "listener_set": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1019,6 +1047,7 @@
     },
     "namespace": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1052,6 +1081,7 @@
     },
     "network_policy": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1643,6 +1673,7 @@
     },
     "priority_class": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1656,6 +1687,7 @@
     },
     "quota": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1670,6 +1702,7 @@
     },
     "reference_grant": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1696,6 +1729,7 @@
     },
     "replication_controller": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1710,6 +1744,7 @@
     },
     "resource_claim": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1723,6 +1758,7 @@
     },
     "resource_claim_template": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1749,6 +1785,7 @@
     },
     "role": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1761,6 +1798,7 @@
     },
     "role_binding": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1774,6 +1812,7 @@
     },
     "runtime_class": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1878,6 +1917,7 @@
     },
     "service": {
       "action": {
+        "create": "Create from YAML",
         "delete": "Delete",
         "open": "Open"
       },
@@ -1910,6 +1950,7 @@
     },
     "service_account": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1922,6 +1963,7 @@
     },
     "stateful_set": {
       "action": {
+        "create": "Create from YAML",
         "restart": "Restart",
         "scale": "Set the number of pods"
       },
@@ -1953,6 +1995,7 @@
     },
     "storage_class": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1968,6 +2011,7 @@
     },
     "tcp_route": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -1980,6 +2024,7 @@
     },
     "tls_route": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -2009,6 +2054,7 @@
     },
     "udp_route": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -2033,6 +2079,7 @@
     },
     "vertical_autoscaler": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -2049,6 +2096,7 @@
     },
     "volume": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -2066,6 +2114,7 @@
     },
     "volume_claim": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {
@@ -2083,6 +2132,7 @@
     },
     "workload": {
       "action": {
+        "create": "Create from YAML",
         "restart": "Restart",
         "scale": "Set the number of pods"
       },
