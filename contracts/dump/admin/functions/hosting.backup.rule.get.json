@@ -1,0 +1,54 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.rule.get",
+  "module": "hosting_backup",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.read"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "HostingBackupRule",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "schedule": {
+        "type": "string"
+      },
+      "keepLocal": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "keepRemote": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "nextAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "enabled",
+      "schedule",
+      "keepLocal",
+      "keepRemote"
+    ]
+  }
+}

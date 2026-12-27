@@ -56,11 +56,28 @@
         "type": "string",
         "format": "date-time"
       },
-      "createdAt": {
+      "mode": {
+        "type": "string"
+      },
+      "keepLocal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "keepRemote": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }
@@ -73,6 +90,7 @@
       "schedule",
       "keep",
       "nextAt",
+      "mode",
       "createdAt",
       "updatedAt"
     ]

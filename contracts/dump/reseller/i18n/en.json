@@ -7729,6 +7729,7 @@
           "gone": "The archive of backup {id} is missing from the host",
           "id": "There is no site backup {id}",
           "interrupted": "The panel stopped while this backup was being made; make it again",
+          "not_here": "Backup {id} is not on this server any more, only in the storage. It cannot be downloaded or restored from the panel yet",
           "not_ready": "Backup {id} has not completed",
           "site": "The site is not one of yours",
           "site_gone": "The site {site} of the backup is gone",
@@ -7743,8 +7744,20 @@
         "page": {
           "main": "Site backup"
         },
+        "problem": {
+          "unsent": "Backups of {domain} do not reach their storage. The oldest one that waited was deleted from this server, so that the disk does not fill up. Look at the state of the storage"
+        },
         "restore": {
           "title": "Restore a site"
+        },
+        "rule": {
+          "error": {
+            "no_number": "Say how many copies to keep in this storage, or 0 to send none",
+            "no_place": "With 0 copies on the server every copy has to go to a storage: choose one and keep at least 1 copy there",
+            "no_storage": "Choose the storage the copies go to, or keep 0 copies there",
+            "storage_gone": "This storage is not connected any more. Choose another one"
+          },
+          "sites": "All sites"
         },
         "run": {
           "title": "Site backup"
@@ -7772,7 +7785,9 @@
           "error": {
             "exists": "The site {site} already has a backup schedule",
             "expression": "{schedule} is not a schedule: five cron fields, minute hour day month weekday",
-            "id": "There is no backup schedule {id}"
+            "id": "There is no backup schedule {id}",
+            "ruled": "The administrator decides how the backups of {site} are kept, so only an administrator can delete this schedule",
+            "turned_off": "The administrator turned off the scheduled backups of {site}"
           },
           "keep": "Archives kept, the newest first",
           "list": {
@@ -7950,7 +7965,9 @@
         "confirm": {
           "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are.",
           "keyed": "The panel forgets the key of the copies too: after that only the password opens the encrypted copies. If you forgot it, change the password first.",
-          "left": "Copies that stay in the bucket of {name}: {copies}. The panel does not delete them and does not show them any more."
+          "left": "Copies that stay in the bucket of {name}: {copies}. The panel does not delete them and does not show them any more.",
+          "rules": "The rules listed here send copies to it. They stay and keep the copies only on this server.",
+          "title": "Disconnect {name}?"
         },
         "create": {
           "title": "Connect a storage"
@@ -7986,7 +8003,6 @@
           "forbidden": "This address is not allowed: it belongs to the insides of a server or a cloud, not to a storage",
           "full": "The limit of {limit} GiB leaves no room: {used} GiB are taken, and the copy needs {size} GiB",
           "handshake": "No secure connection to the storage comes about. Check the address and the port",
-          "held": "The storage {name} is used by rules: {rules}. Change the rules first",
           "key_sealed": "The kept key of the copies cannot be read. Choose that strangers learned the password: a new key is made, and the earlier copies open with the earlier password",
           "keyed": "This storage already has a password, and it is not changed here. Use the action Change the password",
           "mismatch": "The storage gave back something else than was written",
