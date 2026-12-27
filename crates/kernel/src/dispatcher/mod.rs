@@ -363,6 +363,12 @@ impl CallShared {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Entry {
+    Ordinary,
+    Internal,
+}
+
 struct LocalInvoker {
     inner: Arc<Inner>,
     after: Shared,
@@ -1020,9 +1026,19 @@ impl Inner {
         params: &Value,
         entered: bool,
     ) -> Result<(), KeelError> {
+        guards::internal(target.function.def(), handle.principal())?;
+        self.admit_inside(target, handle, params, entered).await
+    }
+
+    async fn admit_inside(
+        &self,
+        target: &Target<'_>,
+        handle: &CallHandle,
+        params: &Value,
+        entered: bool,
+    ) -> Result<(), KeelError> {
         let function = target.function;
         let access = &function.descriptor().access;
-        guards::internal(function.def(), handle.principal())?;
         guards::level(access, handle.principal())?;
         guards::permission(&self.registry, access, handle.principal())?;
         let outside = entered && handle.task().is_none();
@@ -1128,8 +1144,14 @@ impl Inner {
             let merged = self
                 .group_row(target, &rows, handle, after, id, &group.fields)
                 .await?;
-            self.invoke_nested(handle.clone(), after.clone(), def.name().to_owned(), merged)
-                .await?;
+            self.invoke_nested(
+                handle.clone(),
+                after.clone(),
+                Entry::Ordinary,
+                def.name(),
+                merged,
+            )
+            .await?;
             updated += 1;
         }
         Ok(Performed {
@@ -1177,7 +1199,8 @@ impl Inner {
             .invoke_nested(
                 handle.clone(),
                 after.clone(),
-                rows.read.clone(),
+                Entry::Ordinary,
+                &rows.read,
                 Value::Object(pick),
             )
             .await?;
@@ -1385,10 +1408,11 @@ impl Inner {
         self: &Arc<Self>,
         outer: CallHandle,
         after: Shared,
-        func: String,
+        entry: Entry,
+        func: &str,
         params: Value,
     ) -> Result<Value, KeelError> {
-        let Some(target) = self.resolve(&func) else {
+        let Some(target) = self.resolve(func) else {
             return Err(
                 KeelError::not_found("keel.error.function_not_found").param("function", func)
             );
@@ -1408,7 +1432,14 @@ impl Inner {
             Kind::Stream => return Err(stream_route_error(target.function)),
             _ => {}
         }
-        self.admit(&target, &outer, &params, false).await?;
+        match entry {
+            Entry::Ordinary => self.admit(&target, &outer, &params, false).await?,
+            Entry::Internal => {
+                guards::only_internal(target.function.def())?;
+                guards::scope(func, mode, outer.principal())?;
+                self.admit_inside(&target, &outer, &params, false).await?;
+            }
+        }
         let (params, extra) = split_extra(params, &target.prepared.patched);
         let pool = self.nested(&outer, &after).read(self.db.clone());
         let params = self.before(target.function, &pool, params).await?;
@@ -1517,7 +1548,26 @@ impl Invoker for LocalInvoker {
         let inner = self.inner.clone();
         let after = self.after.clone();
         let func = func.to_owned();
-        Box::pin(async move { inner.invoke_nested(call, after, func, params).await })
+        Box::pin(async move {
+            inner
+                .invoke_nested(call, after, Entry::Ordinary, &func, params)
+                .await
+        })
+    }
+
+    fn invoke_internal(
+        &self,
+        call: CallHandle,
+        func: &'static str,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value, KeelError>> {
+        let inner = self.inner.clone();
+        let after = self.after.clone();
+        Box::pin(async move {
+            inner
+                .invoke_nested(call, after, Entry::Internal, func, params)
+                .await
+        })
     }
 }
 

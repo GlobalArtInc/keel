@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::registry::Registry;
 
 pub(crate) const COMPONENT_OFF: &str = "keel.error.component_off";
+pub const NOT_INTERNAL: &str = "keel.error.invoke_not_internal";
 pub const TOKEN_LEVEL: &str = "keel.error.token_level";
 pub const TOKEN_ON_BEHALF: &str = "keel.error.token_on_behalf";
 
@@ -89,6 +90,13 @@ pub fn internal(def: &FunctionDef, principal: &Principal) -> Result<(), KeelErro
         return Err(internal_only(def.name()));
     }
     Ok(())
+}
+
+pub fn only_internal(def: &FunctionDef) -> Result<(), KeelError> {
+    if def.is_internal() {
+        return Ok(());
+    }
+    Err(KeelError::internal(NOT_INTERNAL).param("function", def.name()))
 }
 
 pub fn scope(function: &str, mode: Mode, principal: &Principal) -> Result<(), KeelError> {

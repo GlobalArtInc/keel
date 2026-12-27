@@ -665,6 +665,17 @@ the other module provides; direct SQL across module prefixes is forbidden (see
 [04-storage.md](04-storage.md)). The M0 acceptance list includes the test that a nested
 `invoke` reuses the caller's transaction.
 
+`call.invoke` refuses an `internal` function to a person like any call from outside, since the name
+it takes may come from outside: a plugin and an export pass one. A module that has to run an
+internal function of another module inside its own transaction uses `call.invoke_internal(name,
+params)`. The name is a `&'static str`, so it is written in the code and never read from a request.
+Only the check of `internal` is lifted. The level, the permission, the ownership, the schema of the
+parameters and the hooks work as in `call.invoke`, the principal keeps its `via`, and the scope of a
+token is checked too, which a nested `invoke` does not do: `keel.error.token_scope` names the
+internal function. A function that is not `internal` is refused with
+`keel.error.invoke_not_internal`, so this is not a second `invoke`. The method belongs to modules
+compiled into the binary; the bridge of the plugins and the export keep to `call.invoke`.
+
 ### Outbox
 
 `call.emit(type, &data)` appends an event to `keel_outbox` inside the call's transaction. If the
