@@ -59,6 +59,7 @@ const UNPUBLISH_FIRST: &str = "containers.publication.error.unpublish_first";
 const UNPUBLISH_FIRST_OFF: &str = "containers.publication.error.unpublish_first_off";
 const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_first_web_off";
 const IN_PROGRESS: &str = "containers.failed.in_progress";
+const NOT_OFFERED: &str = "containers.container.error.not_offered";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
 fn with_panel(transfer: &Path) -> Builder {
@@ -205,6 +206,14 @@ async fn published(harness: &Harness) -> (String, Value) {
     data(harness, CREATE, wanted.clone()).await;
     tried(harness).await;
     (rows(harness, PUBLICATION).await.remove(0), wanted)
+}
+
+async fn published_twice(harness: &Harness) {
+    let (_, mut second) = published(harness).await;
+    second["port"] = json!("81/tcp");
+    second["domain"] = json!("next.example");
+    data(harness, CREATE, second).await;
+    tried(harness).await;
 }
 
 async fn finished(harness: &Harness) {
@@ -468,11 +477,7 @@ async fn a_container_on_two_domains_is_deleted_with_both_a_minute_after_the_last
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = docker();
     let harness = booted(&agent, with_panel(transfer.path())).await;
-    let (_, mut second) = published(&harness).await;
-    second["port"] = json!("81/tcp");
-    second["domain"] = json!("next.example");
-    data(&harness, CREATE, second).await;
-    tried(&harness).await;
+    published_twice(&harness).await;
     let both = "next.example, shop.example";
 
     let kept = error(&harness, REMOVE, picked(&harness, "api").await).await;
@@ -502,6 +507,28 @@ async fn a_container_on_two_domains_is_deleted_with_both_a_minute_after_the_last
     harness.clock().advance(TimeDelta::seconds(1));
     removed(&harness, &agent).await;
     ended(&harness, REMOVE, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_removal_the_server_cannot_do_gives_back_every_website_already_withdrawn() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published_twice(&harness).await;
+    let published = rows(&harness, PUBLISHED).await;
+    let sites = rows(&harness, SITES).await;
+    assert_eq!((published.len(), sites.len()), (2, 2));
+    agent.answers("containers.engine.info", Answer::Silent);
+    polled(&harness).await;
+    polled(&harness).await;
+
+    assert_eq!(kept(&harness, "api").await, UNPUBLISH_FIRST);
+    let api = confirmed(&harness, "api").await;
+    assert_eq!(error(&harness, REMOVE, api).await.key, NOT_OFFERED);
+    assert_eq!(rows(&harness, PUBLISHED).await, published);
+    assert_eq!(rows(&harness, SITES).await, sites);
+    assert!(rows(&harness, OPERATIONS).await.is_empty());
     harness.finish().await;
 }
 
