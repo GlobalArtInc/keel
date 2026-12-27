@@ -25,8 +25,9 @@ const AT_ONCE: usize = 8;
 const PER_CLUSTER: usize = 2;
 
 pub(crate) type Loaded = Result<Arc<Sheet>, Refusal>;
-type Tell = Arc<watch::Sender<Option<Loaded>>>;
-type Told = watch::Receiver<Option<Loaded>>;
+type Gathered = Result<Arc<Sheet>, Unread>;
+type Tell = Arc<watch::Sender<Option<Gathered>>>;
+type Told = watch::Receiver<Option<Gathered>>;
 
 #[derive(Clone)]
 pub(crate) struct Line {
@@ -62,13 +63,50 @@ pub(crate) struct Missed {
     pub refusal: Refusal,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unread {
+    pub refusal: Refusal,
+    pub missed: Vec<Missed>,
+}
+
+impl Unread {
+    pub(crate) fn of(&self, kind: &Entry) -> Option<&Refusal> {
+        let own = self.missed.iter().find(|one| one.kind == kind.kind);
+        own.map(|one| &one.refusal)
+    }
+}
+
+impl From<Refusal> for Unread {
+    fn from(refusal: Refusal) -> Self {
+        Self {
+            refusal,
+            missed: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Gap {
+    pub cut: bool,
+    pub closed: BTreeSet<Namespace>,
+}
+
 pub(crate) struct Sheet {
     pub lines: Vec<Line>,
     pub drawn: Drawn,
     pub cut: bool,
     pub missed: Vec<Missed>,
     pub closed: BTreeSet<Namespace>,
+    gaps: BTreeMap<&'static str, Gap>,
     weight: usize,
+}
+
+fn counted(lines: &[Line]) -> BTreeMap<&'static str, usize> {
+    let mut counted = BTreeMap::new();
+    for line in lines {
+        *counted.entry(line.kind.kind).or_default() += 1;
+    }
+    counted
 }
 
 fn worded(cells: &[Option<Cell>]) -> usize {
@@ -137,8 +175,27 @@ impl Sheet {
             cut: cut || is_over,
             missed,
             closed: BTreeSet::new(),
+            gaps: BTreeMap::new(),
             weight,
         }
+    }
+
+    pub(crate) fn gathered(
+        lines: Vec<Line>,
+        mut gaps: BTreeMap<&'static str, Gap>,
+        missed: Vec<Missed>,
+    ) -> Self {
+        let cut = gaps.values().any(|gap| gap.cut);
+        let closed: Vec<_> = gaps.values().flat_map(|gap| gap.closed.clone()).collect();
+        let sent = counted(&lines);
+        let sheet = Self::new(lines, cut, missed).without(closed);
+        let kept = counted(&sheet.lines);
+        for (kind, count) in sent {
+            if kept.get(kind) != Some(&count) {
+                gaps.entry(kind).or_default().cut = true;
+            }
+        }
+        Self { gaps, ..sheet }
     }
 
     pub(crate) fn drawn(mut drawn: Drawn, cut: bool) -> Self {
@@ -174,6 +231,22 @@ impl Sheet {
             cut: self.cut,
             missed: self.missed.clone(),
             closed: self.closed.clone(),
+            gaps: self.gaps.clone(),
+            weight: self.weight,
+        }
+    }
+
+    pub(crate) fn only(&self, kind: &Entry) -> Self {
+        let lines = self.lines.iter().filter(|line| line.kind.id == kind.id);
+        let missed = self.missed.iter().filter(|one| one.kind == kind.kind);
+        let gap = self.gaps.get(kind.kind).cloned().unwrap_or_default();
+        Self {
+            lines: lines.cloned().collect(),
+            drawn: self.drawn.clone(),
+            cut: gap.cut,
+            missed: missed.cloned().collect(),
+            closed: gap.closed.clone(),
+            gaps: BTreeMap::from([(kind.kind, gap)]),
             weight: self.weight,
         }
     }
@@ -409,6 +482,22 @@ impl Sheets {
     where
         F: Future<Output = Result<Sheet, Refusal>> + Send + 'static,
     {
+        let load = move |until: Instant| {
+            let read = load(until);
+            async move { read.await.map_err(Unread::from) }
+        };
+        let gathered = self.gather(key, load).await;
+        gathered.map_err(|unread| unread.refusal)
+    }
+
+    pub(crate) async fn gather<F>(
+        &self,
+        key: Key,
+        load: impl FnOnce(Instant) -> F + Send + 'static,
+    ) -> Gathered
+    where
+        F: Future<Output = Result<Sheet, Unread>> + Send + 'static,
+    {
         let joined = locked(&self.shelf).join(&key, Instant::now());
         let mut told = match joined {
             Joined::Ready(sheet) => return Ok(sheet),
@@ -433,7 +522,7 @@ impl Sheets {
             .await
             .ok()
             .and_then(|told| told.clone());
-        loaded.unwrap_or_else(|| Err(unanswered()))
+        loaded.unwrap_or_else(|| Err(unanswered().into()))
     }
 
     fn start<F>(
@@ -443,7 +532,7 @@ impl Sheets {
         lane: Arc<Semaphore>,
         load: impl FnOnce(Instant) -> F + Send + 'static,
     ) where
-        F: Future<Output = Result<Sheet, Refusal>> + Send + 'static,
+        F: Future<Output = Result<Sheet, Unread>> + Send + 'static,
     {
         let mut tasks = locked(&self.tasks);
         let Some(tasks) = tasks.as_mut() else {
@@ -472,7 +561,9 @@ impl Sheets {
                     let started = Instant::now();
                     let until = started + limit;
                     let read = timeout_at(until, load(until - limit / MARGIN)).await;
-                    let loaded = read.unwrap_or_else(|_| Err(unanswered())).map(Arc::new);
+                    let loaded = read
+                        .unwrap_or_else(|_| Err(unanswered().into()))
+                        .map(Arc::new);
                     if let Ok(sheet) = &loaded {
                         let now = Instant::now();
                         locked(&turn.shelf).keep(&turn.key, turn.ticket, sheet, now - started, now);
@@ -480,7 +571,7 @@ impl Sheets {
                     loaded
                 }
                 Ok(None) => return,
-                Err(_) => Err(unanswered()),
+                Err(_) => Err(unanswered().into()),
             };
             drop(turn);
             tell.send_replace(Some(loaded));
@@ -651,6 +742,33 @@ mod tests {
         let heavy = Sheet::new(vec![line(&half), line(&half)], false, Vec::new());
         assert_eq!((heavy.lines.len(), heavy.cut), (1, true));
         assert_eq!(heavy.weight, light.weight);
+    }
+
+    #[test]
+    fn what_was_cut_or_did_not_open_is_told_of_its_own_kind_alone() {
+        let entry = |kind: &str| catalog::by_id(kind).expect("a kind");
+        let of = |kind: &str, name: &str| Line {
+            kind: entry(kind),
+            ..line(name)
+        };
+        let told = |sheet: &Sheet| (sheet.lines.len(), sheet.cut, sheet.closed.len());
+        let gap = Gap {
+            cut: true,
+            closed: Namespace::parse("shop").into_iter().collect(),
+        };
+        let both = vec![of("config_map", "one"), of("ingress", "two")];
+        let gaps = BTreeMap::from([("ConfigMap", gap), ("Ingress", Gap::default())]);
+        let sheet = Sheet::gathered(both, gaps, Vec::new());
+        assert_eq!(told(&sheet), (2, true, 1));
+        assert_eq!(told(&sheet.only(entry("config_map"))), (1, true, 1));
+        assert_eq!(told(&sheet.only(entry("ingress"))), (1, false, 0));
+
+        let half = "x".repeat(HEAVIEST / 2);
+        let both = vec![of("config_map", &half), of("ingress", &half)];
+        let heavy = Sheet::gathered(both, BTreeMap::new(), Vec::new());
+        assert_eq!(told(&heavy), (1, true, 0));
+        assert_eq!(told(&heavy.only(entry("config_map"))), (1, false, 0));
+        assert_eq!(told(&heavy.only(entry("ingress"))), (0, true, 0));
     }
 
     #[test]

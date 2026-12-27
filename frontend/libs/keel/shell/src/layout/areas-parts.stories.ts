@@ -51,6 +51,7 @@ const AREAS: AreaLink[] = [
 function users(part: string, func: string, icon: MenuHit['icon'], place: string): MenuHit {
   return {
     area: part,
+    key: func,
     func,
     url: `/f/${func}`,
     icon,

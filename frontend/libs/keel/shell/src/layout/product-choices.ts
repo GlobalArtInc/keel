@@ -8,6 +8,8 @@ import { firstValueFrom } from 'rxjs';
 import type { ChoiceList } from './product-menu';
 
 export const CHOICE_PAGES = 10;
+export const GROWN_LIMIT = 1000;
+export const GROWN_AGE = 60_000;
 
 export interface ChoiceQuery {
   search: string;
@@ -17,6 +19,12 @@ export interface ChoiceQuery {
 
 export interface ReadList extends ChoiceList {
   total: number | null;
+}
+
+interface ChoiceSource {
+  func: string;
+  scope: OptionsScope;
+  limit: number;
 }
 
 const EVERY_CHOICE: ChoiceQuery = { search: '', scope: {}, limit: OPTIONS_LIMIT };
@@ -51,6 +59,10 @@ export async function readChoices(
   return { choices, complete: false, failure: null, total };
 }
 
+function isScoped(source: ChoiceSource): boolean {
+  return Object.keys(source.scope).length > 0;
+}
+
 @Injectable()
 export class KeelProductChoices {
   private readonly client = inject(KeelClient);
@@ -59,21 +71,21 @@ export class KeelProductChoices {
   private readonly held = signal<ReadonlyMap<string, ChoiceList>>(new Map());
   private readonly pending = new Map<string, Promise<ChoiceList>>();
   private readonly turns = new Map<string, number>();
-  private readonly funcs = new Set<string>();
+  private readonly readAt = new Map<string, number>();
+  private readonly sources = new Map<string, ChoiceSource>();
 
   constructor() {
-    invalidations(this.events.dataInvalidate$, () => [...this.funcs].map(entityMask))
-      .pipe(takeUntilDestroyed())
-      .subscribe(() => this.funcs.forEach((func) => void this.read(func)));
+    this.follow((source) => !isScoped(source));
+    this.follow(isScoped);
   }
 
-  of(func: string): ChoiceList | null {
-    return this.held().get(this.keyOf(func)) ?? null;
+  of(func: string, scope: OptionsScope = {}): ChoiceList | null {
+    return this.held().get(this.keyOf(func, scope)) ?? null;
   }
 
   first(func: string): Promise<ChoiceList> {
     const held = untracked(() => this.of(func));
-    const pending = this.pending.get(untracked(() => this.keyOf(func)));
+    const pending = this.pending.get(untracked(() => this.keyOf(func, {})));
     if (pending !== undefined) {
       return pending;
     }
@@ -81,11 +93,37 @@ export class KeelProductChoices {
   }
 
   read(func: string): Promise<ChoiceList> {
-    const key = untracked(() => this.keyOf(func));
+    return this.load({ func, scope: {}, limit: OPTIONS_LIMIT });
+  }
+
+  renew(func: string, scope: OptionsScope): void {
+    const key = untracked(() => this.keyOf(func, scope));
+    if (this.pending.has(key)) {
+      return;
+    }
+    const held = untracked(this.held).get(key);
+    const age = Date.now() - (this.readAt.get(key) ?? 0);
+    if (held === undefined || held.failure !== null || age > GROWN_AGE) {
+      void this.load({ func, scope, limit: GROWN_LIMIT });
+    }
+  }
+
+  private follow(wanted: (source: ChoiceSource) => boolean): void {
+    const followed = (): ChoiceSource[] => [...this.sources.values()].filter(wanted);
+    invalidations(this.events.dataInvalidate$, () =>
+      followed().map((source) => entityMask(source.func)),
+    )
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => followed().forEach((source) => void this.load(source)));
+  }
+
+  private load(source: ChoiceSource): Promise<ChoiceList> {
+    const { func, scope, limit } = source;
+    const key = untracked(() => this.keyOf(func, scope));
     const turn = (this.turns.get(key) ?? 0) + 1;
     this.turns.set(key, turn);
-    this.funcs.add(func);
-    const reading = untracked(() => readChoices(this.client, func))
+    this.sources.set(`${func}|${JSON.stringify(scope)}`, source);
+    const reading = untracked(() => readChoices(this.client, func, { search: '', scope, limit }))
       .catch((error: unknown): ChoiceList => ({
         choices: untracked(this.held).get(key)?.choices ?? [],
         complete: false,
@@ -96,6 +134,7 @@ export class KeelProductChoices {
           return this.pending.get(key) ?? untracked(this.held).get(key) ?? list;
         }
         this.pending.delete(key);
+        this.readAt.set(key, Date.now());
         this.held.update((held) => new Map(held).set(key, list));
         return list;
       });
@@ -103,7 +142,7 @@ export class KeelProductChoices {
     return reading;
   }
 
-  private keyOf(func: string): string {
-    return `${this.boot.principal()?.id ?? ''}|${func}`;
+  private keyOf(func: string, scope: OptionsScope): string {
+    return `${this.boot.principal()?.id ?? ''}|${func}|${JSON.stringify(scope)}`;
   }
 }

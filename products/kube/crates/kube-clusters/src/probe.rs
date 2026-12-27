@@ -53,6 +53,8 @@ const LISTS: (&str, (&str, &str)) = ("list", ("apps", "deployments"));
 const RIGHT: &str = "kube.cluster.error.right";
 const METRICS: &str = "kube.cluster.error.metrics";
 const ANSWER: &str = "kube.cluster.error.answer";
+const UNREACHABLE: &str = "kube.cluster.error.unreachable";
+const TIMEOUT: &str = "kube.cluster.error.timeout";
 const UNAUTHORIZED: &str = "kube.cluster.error.unauthorized";
 const SLOW: &str = "kube.cluster.error.slow";
 
@@ -194,8 +196,8 @@ impl CheckRow {
 
 pub(crate) fn reason(error: &Error) -> String {
     match error.cause() {
-        Error::Unreachable { .. } => "kube.cluster.error.unreachable".to_owned(),
-        Error::Timeout { .. } => "kube.cluster.error.timeout".to_owned(),
+        Error::Unreachable { .. } => UNREACHABLE.to_owned(),
+        Error::Timeout { .. } => TIMEOUT.to_owned(),
         Error::Unauthorized { .. } | Error::Certificate(CertificateFault::ClientRefused) => {
             UNAUTHORIZED.to_owned()
         }
@@ -211,6 +213,10 @@ pub(crate) fn reason(error: &Error) -> String {
         | Error::NoWebSocket(_)
         | Error::Unsent(_) => ANSWER.to_owned(),
     }
+}
+
+pub(crate) fn is_out_of_reach(reason: &str) -> bool {
+    [UNREACHABLE, TIMEOUT, Fault::Unresolved.key()].contains(&reason)
 }
 
 fn is_about_the_key(error: &Error) -> bool {

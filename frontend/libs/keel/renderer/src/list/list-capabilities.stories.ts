@@ -107,7 +107,7 @@ function row(id: string, name: string, type: string, value: string, fixed = fals
 const RECORDS = [
   row('ns:0', 'webhooks.live', 'NS', 'ns1.globalart.dev', true),
   row('ns:1', 'webhooks.live', 'NS', 'ns2.globalart.dev', true),
-  row('r1', 'webhooks.live', 'A', '89.235.182.84'),
+  row('r1', 'webhooks.live', 'A', '203.0.113.84'),
   row('r2', 'webhooks.live', 'AAAA', '2001:db8::84'),
   row('r3', 'docs', 'CNAME', 'globalartinc.github.io'),
   row('r4', 'webhooks.live', 'MX', '10 mail.globalart.dev'),
@@ -242,7 +242,7 @@ const WORKLOAD_ROWS = [
     'w2',
     'checkout',
     '10.96.0.10',
-    '89.235.182.84',
+    '203.0.113.84',
     '…/shop/checkout-service-with-a-long-name:1.4.2',
   ),
   workload('w3', 'redis', '10.96.33.7', '', 'redis:7.4'),

@@ -310,18 +310,18 @@ async fn the_password_of_the_panel_login_reaches_nothing_but_its_server() {
         .call(
             Who::Admin,
             CREATE,
-            on_postgres("prod1-postgres", "127.0.0.1", &role),
+            on_postgres("main-postgres", "127.0.0.1", &role),
         )
         .await;
     let id = id_of(&created);
     assert_eq!(data(&created)["state"], "connected");
     assert_eq!(data(&created)["identified"], true);
     replies.push(created);
-    let mut renamed = on_postgres("prod1-pg", "127.0.0.1", &role);
+    let mut renamed = on_postgres("main-pg", "127.0.0.1", &role);
     renamed["id"] = json!(id);
     renamed["password"] = json!("");
     let edited = harness.call(Who::Admin, EDIT, renamed).await;
-    assert_eq!(data(&edited)["name"], "prod1-pg");
+    assert_eq!(data(&edited)["name"], "main-pg");
     replies.push(edited);
     let checked = harness.call(Who::Admin, CHECK, json!({ "id": id })).await;
     assert_eq!(data(&checked)["state"], "connected");
@@ -340,7 +340,7 @@ async fn the_password_of_the_panel_login_reaches_nothing_but_its_server() {
     let failed = harness.call(Who::Admin, CREATE, mistyped).await;
     assert_eq!(refused(&failed).2.as_deref(), Some("password"));
     replies.push(failed);
-    let mut moved = on_postgres("prod1-pg", "localhost", &role);
+    let mut moved = on_postgres("main-pg", "localhost", &role);
     moved["id"] = json!(id);
     moved["password"] = json!(null);
     let moving = harness.call(Who::Admin, EDIT, moved).await;
@@ -392,13 +392,13 @@ async fn a_changed_address_port_login_or_encryption_without_the_password_reaches
         .call(
             Who::Admin,
             CREATE,
-            on_postgres("prod1-postgres", "127.0.0.1", &role),
+            on_postgres("main-postgres", "127.0.0.1", &role),
         )
         .await;
     let id = id_of(&created);
     let listener = listener().await;
     let kept = |field: &str, value: Value| {
-        let mut params = on_postgres("prod1-postgres", "127.0.0.1", &role);
+        let mut params = on_postgres("main-postgres", "127.0.0.1", &role);
         params["id"] = json!(id);
         params.as_object_mut().expect("params").remove("password");
         params[field] = value;
@@ -512,7 +512,7 @@ async fn deleting_a_server_waits_for_a_database_being_created_there_and_counts_i
             .call(
                 Who::Admin,
                 CREATE,
-                on_postgres("prod1-postgres", "127.0.0.1", &role),
+                on_postgres("main-postgres", "127.0.0.1", &role),
             )
             .await,
     );
@@ -588,7 +588,7 @@ async fn a_server_that_stops_answering_gets_an_error_and_a_problem_that_clears_i
             .call(
                 Who::Admin,
                 CREATE,
-                on_postgres("prod1-postgres", "127.0.0.1", &role),
+                on_postgres("main-postgres", "127.0.0.1", &role),
             )
             .await,
     );
@@ -610,7 +610,7 @@ async fn a_server_that_stops_answering_gets_an_error_and_a_problem_that_clears_i
     run_job(&harness, POLL_JOB).await;
     assert_eq!(
         rows(&harness, OPEN_DOWN).await,
-        [format!("{server} critical prod1-postgres")]
+        [format!("{server} critical main-postgres")]
     );
     alter(&harness, &role, "LOGIN").await;
     let answered = harness

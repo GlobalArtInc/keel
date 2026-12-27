@@ -240,6 +240,27 @@ impl MenuSwitcher {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuGrowth {
+    func: String,
+    to: String,
+    param: String,
+}
+
+impl MenuGrowth {
+    pub fn func(&self) -> &str {
+        &self.func
+    }
+
+    pub fn to(&self) -> &str {
+        &self.to
+    }
+
+    pub fn param(&self) -> &str {
+        &self.param
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuSection {
     path: String,
     label: String,
@@ -247,6 +268,7 @@ pub struct MenuSection {
     order: i32,
     own_menu: bool,
     switcher: Option<MenuSwitcher>,
+    growth: Option<MenuGrowth>,
 }
 
 impl MenuSection {
@@ -258,6 +280,7 @@ impl MenuSection {
             order: 0,
             own_menu: false,
             switcher: None,
+            growth: None,
         }
     }
 
@@ -273,6 +296,15 @@ impl MenuSection {
 
     pub fn switcher(mut self, switcher: MenuSwitcher) -> Self {
         self.switcher = Some(switcher);
+        self
+    }
+
+    pub fn grows(mut self, func: &str, to: &str, param: &str) -> Self {
+        self.growth = Some(MenuGrowth {
+            func: func.to_owned(),
+            to: to.to_owned(),
+            param: param.to_owned(),
+        });
         self
     }
 
@@ -298,6 +330,10 @@ impl MenuSection {
 
     pub fn switcher_value(&self) -> Option<&MenuSwitcher> {
         self.switcher.as_ref()
+    }
+
+    pub fn growth_value(&self) -> Option<&MenuGrowth> {
+        self.growth.as_ref()
     }
 }
 
@@ -1613,6 +1649,15 @@ mod tests {
         assert_eq!(section.label_key(), "acme.menu.users");
         assert_eq!(section.icon_name(), "users");
         assert_eq!(section.order_value(), 4);
+        assert_eq!(section.growth_value(), None);
+        let branch = section
+            .clone()
+            .grows("acme.team.options", "acme.member.list", "team");
+        let growth = branch.growth_value().unwrap();
+        assert_eq!(
+            [growth.func(), growth.to(), growth.param()],
+            ["acme.team.options", "acme.member.list", "team"]
+        );
         assert_eq!(registrations.menu[0].min_level(), Some(Level::Reseller));
         assert_eq!(
             MenuNode::new("acme/zones", "acme.zone.list").min_level(),

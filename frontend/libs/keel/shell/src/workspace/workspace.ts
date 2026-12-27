@@ -36,7 +36,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { Subject, filter, fromEvent, type Observable } from 'rxjs';
 import { HOME_URL, hasDashboard } from '../guard';
-import { screenFunc, sectionOf, type MenuEntry } from '../layout/sidebar';
+import { growingItems, screenFunc, sectionOf, type MenuEntry } from '../layout/sidebar';
 import { blockOf, blocksOf, fromInBlock, nextInBlock, previousInBlock } from './blocks';
 import { KeelKeptScreens } from './reuse';
 import {
@@ -262,7 +262,10 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       return this.openFromMenu(entry.url);
     }
     const url =
-      funcOf(last) === entry.func && this.carries(held, entry.url) && !this.widens(held, entry)
+      funcOf(last) === entry.func &&
+      this.carries(held, entry.url) &&
+      !this.widens(held, entry) &&
+      !this.outgrows(held, entry)
         ? held
         : this.numbered(entry.url, this.tabNumberOf(held));
     if (url !== held) {
@@ -483,6 +486,15 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return lost.length === 0
       ? enter()
       : this.askRoute(lost.length).then((leave) => leave && enter());
+  }
+
+  listName(func: string, params: Record<string, unknown>): string {
+    const children = sectionOf(this.boot.menu(), func)?.children ?? [];
+    const [value] = growingItems(children).flatMap(({ growth }) => {
+      const held = params[growth.param];
+      return typeof held === 'string' && held !== '' ? [held] : [];
+    });
+    return value === undefined ? func : `${func}:${encodeURIComponent(value)}`;
   }
 
   listState(tab: string, func: string): WorkspaceListState | null {
@@ -920,6 +932,15 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       Object.hasOwn(wanted, switcher.param) &&
       !Object.hasOwn(wanted, narrow.param) &&
       Object.hasOwn(this.router.parseUrl(held).queryParams, narrow.param)
+    );
+  }
+
+  private outgrows(held: string, entry: MenuEntry): boolean {
+    const children = sectionOf(this.boot.menu(), entry.func)?.children ?? [];
+    const kept = this.router.parseUrl(held).queryParams;
+    const wanted = this.router.parseUrl(entry.url).queryParams;
+    return growingItems(children).some(
+      ({ growth }) => Object.hasOwn(kept, growth.param) && !Object.hasOwn(wanted, growth.param),
     );
   }
 

@@ -240,7 +240,7 @@ const SERVER_MESSAGES = {
       'tls.warning':
         'Without TLS the password of the login and the data cross the network in the clear.',
       setup: {
-        text: 'The panel connects from 10.152.10.161. Create its login on the server once, as a superuser:',
+        text: 'The panel connects from 10.20.0.4. Create its login on the server once, as a superuser:',
       },
     },
   },
@@ -275,8 +275,8 @@ function serverForm(tls: string): KeelForm {
   return buildForm(SERVER_ADD, {
     client: new KeelMockClient(),
     values: {
-      name: 'prod1-postgres',
-      address: '10.152.10.181',
+      name: 'main-postgres',
+      address: '10.20.0.5',
       port: 5432,
       login: 'keel_panel',
       password: 'secret-password',

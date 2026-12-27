@@ -116,7 +116,7 @@ async fn an_edit_that_finds_another_server_behind_the_address_is_refused_while_r
     let scene = Scene::new(&harness).await;
     let alice = create(&harness, Who::A1, "alice").await;
     state_becomes(&harness, &alice, "active").await;
-    let server = server_of(&harness, scene.server("prod1-postgres", postgres().port)).await;
+    let server = server_of(&harness, scene.server("main-postgres", postgres().port)).await;
     let real = rows(
         &harness,
         &format!("SELECT identity FROM hosting_database_server WHERE id = '{server}'"),
@@ -131,7 +131,7 @@ async fn an_edit_that_finds_another_server_behind_the_address_is_refused_while_r
         )
         .await;
     scene.run(&harness, &format!("INSERT INTO hosting_database (id, account_id, user_id, server_id, name, state, on_host, origin, created_at, updated_at) VALUES ('{}', '{}', '{alice}', '{server}', '{}', 'active', true, 'adopted', now(), now())", Id::generate(), harness.fixtures().accounts.a1, scene.name("kept"))).await;
-    let mut edit = scene.server("prod1-postgres", postgres().port);
+    let mut edit = scene.server("main-postgres", postgres().port);
     edit["id"] = json!(server);
     edit["password"] = json!("");
     let reply = harness.call(Who::Admin, EDIT, edit.clone()).await;
@@ -183,9 +183,9 @@ async fn the_role_of_the_panel_on_its_own_postgresql_is_never_its_login_there() 
             "hosting.database.server.error.own_login".to_owned()
         )
     );
-    let server = server_of(&harness, scene.server("prod1-postgres", panel_role.port)).await;
+    let server = server_of(&harness, scene.server("main-postgres", panel_role.port)).await;
     own["id"] = json!(server);
-    own["name"] = json!("prod1-postgres");
+    own["name"] = json!("main-postgres");
     let reply = harness.call(Who::Admin, EDIT, own).await;
     assert_eq!(
         refused(&reply),

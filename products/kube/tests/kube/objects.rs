@@ -11,6 +11,7 @@ use keel_testkit::{Harness, Reply, Who, tokio};
 use tokio::time::sleep;
 
 use crate::fake::{Answer, Fake, Seen};
+use crate::object_yaml::key;
 use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const CONFIG_MAPS: &str = "kube.config_map.list";
@@ -391,6 +392,81 @@ async fn ingresses_show_their_own_columns_and_a_hostile_row_leads_nowhere() {
     );
     let found = list(&harness, INGRESSES, json!({ "search": "shop.example" })).await;
     assert_eq!(names(rows(&found)), ["web"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_of_it() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        _ if !seen.query.contains("includeObject") => Answer::Json(200, json!({ "items": [] })),
+        "/apis/source.toolkit.fluxcd.io/v1/gitrepositories" => {
+            table(&["Name"], &[row("shop", "apps", json!(["apps"]))], "")
+        }
+        "/apis/source.toolkit.fluxcd.io/v1/helmcharts" => {
+            table(&["Name"], &[row("shop", "web", json!(["web"]))], "")
+        }
+        "/apis/source.toolkit.fluxcd.io/v1/buckets" => Answer::Json(403, json!({})),
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    let of = async |function: &str, kind: Value| {
+        let params = json!({ "scope": { "cluster": PRODUCTION, "kind": kind } });
+        harness.call(Who::Admin, function, params).await
+    };
+    let group = "source.toolkit.fluxcd.io";
+
+    let whole = list(&harness, SOURCES, json!({})).await;
+    assert_eq!(names(rows(&whole)), ["apps", "web"]);
+    assert_ne!(whole["notes"], Value::Null, "the buckets were refused");
+    assert_eq!(whole["heading"], Value::Null);
+    let read = paths(&fake);
+    for (plural, kind, expected, is_refused) in [
+        ("gitrepositories", "GitRepository", vec!["apps"], false),
+        ("buckets", "Bucket", vec![], true),
+    ] {
+        let reply = of(SOURCES, json!(format!("{plural}.{group}"))).await;
+        let page = data(&reply);
+        assert_eq!(names(rows(page)), expected, "{kind}");
+        assert_eq!(page["total"], json!(expected.len()), "{kind}");
+        assert_eq!(page["notes"], Value::Null, "{kind}");
+        assert_eq!(page["notice"] != Value::Null, is_refused, "{kind}");
+        let named = json!({ "kind": kind, "group": group });
+        let heading = words(&harness, "kube.custom.heading", &named);
+        assert_eq!(page["heading"], json!(heading));
+    }
+    for foreign in [
+        json!("helmreleases.helm.toolkit.fluxcd.io"),
+        json!("backups.example.com"),
+        json!("git_repository"),
+        json!(""),
+        json!(7),
+    ] {
+        let refused = of(SOURCES, foreign.clone()).await;
+        assert_eq!(key(&refused), "kube.custom.error.kind", "{foreign}");
+    }
+    assert_eq!(paths(&fake), read, "one snapshot serves every kind of it");
+    let other = of(CONFIG_MAPS, json!("backups.example.com")).await;
+    assert!(other.error().is_none(), "a built-in list takes no kind");
+
+    let shut = Fake::start(|seen| match seen.path.as_str() {
+        path if path.ends_with("/buckets") => Answer::Json(404, json!({ "message": "not found" })),
+        _ => Answer::Json(403, json!({ "message": "forbidden" })),
+    });
+    attach(&harness, &shut, "view", "null").await;
+    let absent = json!(words(
+        &harness,
+        "kube.object.refusal.absent.title",
+        &json!({})
+    ));
+    let whole = list(&harness, SOURCES, json!({})).await;
+    assert_ne!(whole["notice"]["title"], absent);
+    for (plural, is_absent) in [("buckets", true), ("gitrepositories", false)] {
+        let reply = of(SOURCES, json!(format!("{plural}.{group}"))).await;
+        let told = &data(&reply)["notice"]["title"];
+        assert!(told.is_string(), "{plural}");
+        assert_eq!(*told == absent, is_absent, "{plural}");
+    }
     harness.finish().await;
 }
 

@@ -233,6 +233,7 @@ pub(super) mod tests {
             scoped: false,
             narrowed: false,
             divided: false,
+            growth: None,
             children: Vec::new(),
         };
         let section = BootMenuItem {
@@ -274,6 +275,7 @@ pub(super) mod tests {
             scoped: false,
             narrowed: false,
             divided: false,
+            growth: None,
             children,
         };
         let entry = item("demo/notes/drafts/mine", "note.menu.mine", Vec::new());
