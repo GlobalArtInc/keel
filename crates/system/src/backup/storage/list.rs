@@ -10,14 +10,12 @@ use super::entity::{Column as Stored, Entity, Model};
 use super::given::{Addressing, address_of, gib_of};
 use super::reason::retold;
 use super::{
-    CHECK, CREATE, DELETE, EVENTS, GET, LIST, MANAGE, OPTIONS, PREVIEW, Pick, UPDATE, Words, found,
+    CHECK, CREATE, DELETE, DOWN, EVENTS, FULL, GET, LIST, MANAGE, OPTIONS, PREVIEW, Pick, UPDATE,
+    WORKS, Words, found,
 };
 
 const LOCAL: &str = "local";
 const S3: &str = "s3";
-const WORKS: &str = "works";
-const DOWN: &str = "down";
-const FULL: &str = "full";
 const IS_LOCAL: &str = "kind == 'local'";
 const MAX_OPTIONS: u32 = 100;
 

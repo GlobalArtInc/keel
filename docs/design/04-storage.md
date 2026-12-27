@@ -370,7 +370,11 @@ go; no copy is sent yet.
 writes the row after that. When a step up to the upload in parts fails, nothing is written and the
 error stands at the field it is about: the address, the access key, the secret key, the bucket, the
 region or the storage class. A missing right, a full storage and a wrong clock are told for the whole
-form. When only the deletion fails, the storage is kept with a warning in its row.
+form. When only the deletion fails, the storage is kept with a warning in its row. A change that
+leaves the connection as it is, such as a new name or limit, is saved without a check only while the
+storage works and has no warning; otherwise it is checked, and nothing is saved while it fails, the
+new name included. A check from the list notes `full` when the storage has no room left, and `down`
+for any other failure up to the upload in parts.
 
 **A secret does not travel.** The kept secret key is used again only while the address, the bucket and
 the access key stay the same. When one of them changes, the secret key has to be typed again. This is

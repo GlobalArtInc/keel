@@ -2,22 +2,21 @@ use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Set, SqlErr,
+    ActiveModelTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Set, SqlErr,
 };
 use keel_sdk::serde_json;
 use keel_sdk::system::SecretCipher;
 use keel_storage::Step;
 
-use super::entity::{ActiveModel, Column, Entity, Model};
+use super::entity::{ActiveModel, Entity, Model};
 use super::given::{Given, SECRET_MAX, Wanted, is_same_place, word_of};
 use super::probe::probe;
 use super::reason::Reason;
 use super::{
-    CHANGED, CONNECTED, CREATE, EVENT_SAVED, GET, ID_MAX, MANAGE, UPDATE, continuation, found,
-    missing, record, unsealed,
+    CHANGED, CONNECTED, CREATE, EVENT_SAVED, GET, ID_MAX, MANAGE, UPDATE, WORKS, continuation,
+    found, missing, record, unsealed,
 };
 
-const STATE_WORKS: &str = "works";
 const ERROR_RETYPE: &str = "backup.storage.error.retype";
 const ERROR_EXISTS: &str = "backup.storage.error.exists";
 const ERROR_CHANGED: &str = "backup.storage.error.changed";
@@ -153,7 +152,7 @@ pub(super) fn create() -> FunctionDef {
         .handler(|call: Call<Create>| async move {
             let principal = continuation(call.principal(), CREATE)?;
             let params = call.params();
-            let secret = params.secret_key.expose();
+            let secret = params.secret_key.expose().trim();
             let wanted = Wanted::read(&params.given)?;
             free(call.db(), &wanted.name, None).await?;
             let proof = proven(&call, &wanted, secret).await?;
@@ -178,7 +177,7 @@ pub(super) fn update() -> FunctionDef {
             let new = params
                 .secret_key
                 .as_ref()
-                .map(Secret::expose)
+                .map(|secret| secret.expose().trim())
                 .filter(|secret| !secret.is_empty());
             let wanted = Wanted::read(&params.given)?;
             let current = found(call.db(), &params.id).await?;
@@ -186,7 +185,8 @@ pub(super) fn update() -> FunctionDef {
                 return Err(retype());
             }
             free(call.db(), &wanted.name, Some(&current.id)).await?;
-            let proof = if new.is_none() && wanted.is_as_checked(&current) {
+            let is_well = current.state == WORKS && current.error.is_none();
+            let proof = if new.is_none() && is_well && wanted.is_as_checked(&current) {
                 None
             } else {
                 let secret = match new {
@@ -229,7 +229,7 @@ pub(super) fn connected() -> FunctionDef {
                 access_key: Set(kept.access_key.clone()),
                 secret_sealed: Set(sealed(&call, &params.secret_key)?),
                 limit_bytes: Set(kept.limit_bytes),
-                state: Set(STATE_WORKS.to_owned()),
+                state: Set(WORKS.to_owned()),
                 error: Set(proof.error.clone()),
                 checked_at: Set(now),
                 created_at: Set(now),
@@ -283,7 +283,7 @@ pub(super) fn changed() -> FunctionDef {
             if let Some(proof) = &params.proof {
                 row.region = Set(proof.region.clone());
                 row.style = Set(Some(proof.style.clone()));
-                row.state = Set(STATE_WORKS.to_owned());
+                row.state = Set(WORKS.to_owned());
                 row.error = Set(proof.error.clone());
                 row.checked_at = Set(now);
             }

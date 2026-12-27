@@ -1,0 +1,364 @@
+{
+  "keel": 1,
+  "name": "backup.storage.list",
+  "module": "backup",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "backup.storage.manage"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_BackupStorage",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/BackupStorage"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "BackupStorage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "used": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copies": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "sentAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "place": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "state",
+          "place"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "backup.storage.list.title",
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "backup.storage.update",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "kind",
+                "local"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "down": "danger",
+          "full": "warning",
+          "works": "success"
+        },
+        "beside": true
+      },
+      {
+        "key": "used",
+        "type": "text"
+      },
+      {
+        "key": "copies",
+        "type": "number"
+      },
+      {
+        "key": "sentAt",
+        "type": "datetime",
+        "relative": true
+      },
+      {
+        "key": "place",
+        "type": "text"
+      },
+      {
+        "key": "error",
+        "type": "text",
+        "message": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "backup.storage.create",
+        "icon": "plus"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "backup.storage.update",
+        "default": true,
+        "params": {
+          "id": "$id"
+        }
+      },
+      {
+        "id": "check",
+        "role": "button",
+        "screen": "backup.storage.check",
+        "icon": "plug",
+        "params": {
+          "storage": "$id"
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "backup.storage.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "from": "backup.storage.preview"
+        }
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "check",
+      "delete"
+    ],
+    "empty": {
+      "title": "backup.storage.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "backup.storage.*"
+    ],
+    "fixed_if": {
+      "eq": [
+        "kind",
+        "local"
+      ]
+    }
+  }
+}

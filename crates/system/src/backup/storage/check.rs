@@ -2,15 +2,15 @@ use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set};
 use keel_sdk::system::SecretCipher;
-use keel_storage::{Fault, Place, Step};
+use keel_storage::{Fault, Invalid, Place, Step};
 
 use super::entity::{ActiveModel, Entity, Model};
 use super::given::{address_of, place_of, reached, word_of};
 use super::probe::probe;
-use super::reason::Reason;
+use super::reason::{Reason, unfit};
 use super::{
-    CHECK, CHECKED, ERROR_SEALED, EVENT_TESTED, ID_MAX, MANAGE, Words, continuation, found,
-    missing, record, unsealed,
+    CHECK, CHECKED, DOWN, ERROR_SEALED, EVENT_TESTED, FULL, ID_MAX, MANAGE, WORKS, Words,
+    continuation, found, missing, record, unsealed,
 };
 
 const SCOPE: &str = "storage";
@@ -105,7 +105,7 @@ struct Outcome {
     #[schemars(length(min = 1, max = ID_MAX))]
     id: String,
     seen: DateTime<Utc>,
-    works: bool,
+    state: String,
     region: String,
     style: String,
     error: Option<String>,
@@ -144,14 +144,17 @@ impl ListSource for Checking {
             secret.expose(),
             row.storage_class.as_deref(),
         )
-        .map_err(|_| KeelError::unavailable(ERROR_SEALED))?;
+        .map_err(|invalid| match invalid {
+            Invalid::Trust => unfit(invalid),
+            _ => KeelError::unavailable(ERROR_SEALED),
+        })?;
         let checked = probe(call, &reached).await;
         let now = call.require::<dyn Clock>()?.now();
         let place = &reached.place;
         let reason = |(step, fault): &(Step, Fault)| Reason::of(*step, fault, place, now);
         let failed = checked.failed.as_ref();
         let outcome = Outcome {
-            works: failed.is_none_or(|(step, _)| *step == Step::Delete),
+            state: state_after(failed).to_owned(),
             region: checked.region.clone(),
             style: word_of(checked.style).to_owned(),
             error: failed.map(|failed| reason(failed).stored()),
@@ -184,6 +187,14 @@ impl ListSource for Checking {
         } else {
             page
         })
+    }
+}
+
+fn state_after(failed: Option<&(Step, Fault)>) -> &'static str {
+    match failed {
+        None | Some((Step::Delete, _)) => WORKS,
+        Some((_, Fault::NoRoom)) => FULL,
+        Some(_) => DOWN,
     }
 }
 
@@ -241,11 +252,10 @@ pub(super) fn checked() -> FunctionDef {
                 return Ok(Recorded { recorded: false });
             };
             let mut row: ActiveModel = current.into();
-            let state = if params.works { "works" } else { "down" };
-            row.state = Set(state.to_owned());
+            row.state = Set(params.state.clone());
             row.error = Set(params.error.clone());
             row.checked_at = Set(call.require::<dyn Clock>()?.now());
-            if params.works {
+            if params.state == WORKS {
                 row.region = Set(params.region.clone());
                 row.style = Set(Some(params.style.clone()));
             }

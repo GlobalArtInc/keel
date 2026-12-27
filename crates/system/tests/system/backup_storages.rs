@@ -155,6 +155,23 @@ fn at(field: &str, key: &str) -> (String, String) {
     (field.to_owned(), format!("backup.storage.error.{key}"))
 }
 
+async fn journaled(is_wanted: impl Fn(&AuditEvent) -> bool) -> AuditEvent {
+    for _ in 0..200 {
+        let found = WATCH
+            .events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|event| is_wanted(event))
+            .cloned();
+        if let Some(event) = found {
+            return event;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    panic!("the journal has no such event");
+}
+
 async fn sealed(harness: &Harness) -> Vec<String> {
     harness
         .database()
@@ -173,7 +190,8 @@ async fn stored(harness: &Harness) -> Vec<String> {
 async fn a_storage_is_checked_kept_sealed_and_told_without_its_secret() {
     let harness = boot().await;
     let bucket = "told-copies";
-    let wanted = with(given(bucket), json!({ "storageClass": "glacier_ir" }));
+    let typed = json!({ "storageClass": "glacier_ir", "secretKey": format!(" {SECRET}\n") });
+    let wanted = with(given(bucket), typed);
     let created = data(&harness, CREATE, wanted).await;
     let pick = json!({ "id": created["id"] });
     assert_eq!(
@@ -210,27 +228,13 @@ async fn a_storage_is_checked_kept_sealed_and_told_without_its_secret() {
     assert!(stored(&harness).await.is_empty());
     assert_eq!(refused(&harness, GET, pick).await.1, "keel.error.not_found");
 
-    let mut events = Vec::new();
-    for _ in 0..200 {
-        events = WATCH
-            .events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if events
-            .iter()
-            .any(|event| event.function == DELETE && event.params["ids"][0] == created["id"])
-        {
-            break;
-        }
-        tokio::time::sleep(PAUSE).await;
-    }
-    assert!(
-        events
-            .iter()
-            .any(|event| event.function == CONNECTED && event.params["name"] == json!(bucket))
-    );
-    assert!(events.iter().any(|event| event.function == DELETE));
+    let connected =
+        journaled(|event| event.function == CONNECTED && event.params["name"] == json!(bucket))
+            .await;
+    let deleted =
+        journaled(|event| event.function == DELETE && event.params["ids"][0] == created["id"])
+            .await;
+    let events = [connected, deleted];
     let outbox = harness
         .database()
         .rows("SELECT data_json::text FROM keel_outbox")
@@ -273,7 +277,7 @@ async fn a_secret_never_goes_to_another_address_bucket_or_access_key() {
         json!({ "bucket": "other-copies" }),
         json!({ "accessKey": "AKEXAMPLE0000001" }),
     ] {
-        for empty in [Value::Null, json!("")] {
+        for empty in [Value::Null, json!(""), json!(" \n")] {
             let params = with(
                 with(kept.clone(), moved.clone()),
                 json!({ "secretKey": empty }),
@@ -301,6 +305,11 @@ async fn a_secret_never_goes_to_another_address_bucket_or_access_key() {
     data(&harness, UPDATE, with(kept, typed)).await;
     assert_eq!(asked("other-copies").len(), 1);
     assert_ne!(sealed(&harness).await, before);
+    let event = journaled(|event| {
+        event.function == CHANGED && event.params["bucket"] == json!("other-copies")
+    })
+    .await;
+    assert!(!format!("{event:?}").contains(SECRET), "{event:?}");
     harness.finish().await;
 }
 
@@ -371,6 +380,43 @@ async fn a_storage_that_fails_is_not_kept_but_one_that_only_cannot_delete_is() {
     assert_eq!(stored(&harness).await, row);
     let again = with(given("again-copies"), json!({ "name": "FAULTY-copies" }));
     assert_eq!(refused(&harness, CREATE, again).await, at("name", "exists"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_that_did_not_work_is_checked_again_when_its_form_is_saved() {
+    let harness = boot().await;
+    let bucket = "mended-copies";
+    let created = data(&harness, CREATE, given(bucket)).await;
+    let kept = kept(&created["id"], bucket);
+    let scope = json!({ "scope": { "storage": created["id"] } });
+    let ends = async |end: &str| {
+        let row = stored(&harness).await;
+        assert!(
+            row[0].starts_with(bucket) && row[0].contains(end),
+            "{row:?}"
+        );
+    };
+    for (fault, state) in [
+        ((Step::Write, Fault::Denied), "|down|unavailable: "),
+        ((Step::Write, Fault::NoRoom), "|full|unavailable: "),
+    ] {
+        breaks(bucket, Some(fault));
+        data(&harness, CHECK, scope.clone()).await;
+        ends(state).await;
+        let renamed = with(kept.clone(), json!({ "name": "Renamed" }));
+        assert_eq!(refused(&harness, UPDATE, renamed).await.0, "");
+        ends(state).await;
+        breaks(bucket, None);
+        data(&harness, UPDATE, kept.clone()).await;
+        assert!(stored(&harness).await[0].ends_with("|works"));
+    }
+    breaks(bucket, Some((Step::Delete, Fault::Denied)));
+    data(&harness, CHECK, scope).await;
+    ends("|works|unavailable: ").await;
+    breaks(bucket, None);
+    data(&harness, UPDATE, kept).await;
+    assert!(stored(&harness).await[0].ends_with("|works"));
     harness.finish().await;
 }
 
@@ -511,13 +557,27 @@ async fn only_an_administrator_who_may_write_reaches_a_storage() {
             assert_eq!(error.code, ErrorCode::Forbidden, "{func}: {error:?}");
         }
     }
-    for func in [CONNECTED, CHANGED, CHECKED] {
-        let reply = harness.call(Who::Admin, func, json!({})).await;
-        assert!(reply.error().is_some(), "{func}");
+    let before = stored(&harness).await;
+    let kept_row = json!({
+        "name": "Forged", "endpoint": "https://s3.example.net/", "bucket": bucket, "prefix": "",
+        "accessKey": ACCESS, "secretKey": SECRET,
+        "proof": { "region": REGION, "style": "path" },
+    });
+    let seen = json!({ "id": created["id"], "seen": "2026-12-27T10:00:00Z" });
+    let outcome = json!({ "state": "down", "region": REGION, "style": "path" });
+    for (func, params) in [
+        (CONNECTED, kept_row.clone()),
+        (CHANGED, with(kept_row, seen.clone())),
+        (CHECKED, with(outcome, seen)),
+    ] {
+        assert_eq!(
+            refused(&harness, func, params).await.1,
+            "keel.error.internal_only",
+            "{func}"
+        );
     }
     let mut reader = harness.principal(Who::Admin).clone();
     reader.scope = Scope::ReadOnly;
-    let before = stored(&harness).await;
     for (func, params) in [
         (CREATE, given("unread-copies")),
         (
