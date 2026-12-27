@@ -7201,7 +7201,7 @@
           "foreign_zone": "{name} lies in a DNS zone of another account",
           "home": "The home directory {home} is not a plain absolute path",
           "name": "{name} is not a host name",
-          "no_zone": "No zone for this domain here",
+          "no_zone": "The account of the hosting user has no zone for this domain",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
           "php_busy": "The installer is busy with another job. Try again when it ends.",
