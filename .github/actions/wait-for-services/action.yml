@@ -39,6 +39,19 @@ runs:
         echo "postgres did not come up" >&2
         exit 1
 
+    - name: Turn off the durability of this throwaway Postgres
+      shell: bash -e {0}
+      run: |
+        psql -X -v ON_ERROR_STOP=1 -d "$KEEL_TEST_DATABASE_URL" <<'SQL'
+        ALTER SYSTEM SET fsync = off;
+        ALTER SYSTEM SET full_page_writes = off;
+        ALTER SYSTEM SET synchronous_commit = off;
+        ALTER SYSTEM SET autovacuum = off;
+        ALTER SYSTEM SET max_wal_size = '4GB';
+        ALTER SYSTEM SET checkpoint_timeout = '1h';
+        SELECT pg_reload_conf();
+        SQL
+
     - name: Find the IPv4 port of MariaDB
       if: inputs.mariadb != ''
       shell: bash -e {0}

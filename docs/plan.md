@@ -8093,24 +8093,28 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   keel-client --exclude keel-host --exclude keel-host-agent --features
   keel-dns-records/fuzz,keel-dns-zones/fuzz`. The last part also runs `env -u
   KEEL_TEST_DATABASE_URL cargo test -p keel-testkit` against the container the testkit starts, and
-  each part ends with `hack/check-test-databases.sh`. The job `bundles`: `cargo test -p keel-bin
-  --no-default-features`, `cargo build -p keel-bin --no-default-features --features demo`, `cargo
-  build -p keel-bin --no-default-features --features dns` and `cargo build -p keel-bin
-  --no-default-features --features panel`. The job `build` runs `cargo build -p keel-bin` and hands
-  the binary to the jobs `binary` and `browser`. The job `binary`: `hack/prove-binary.sh
-  target/debug/keel`, `hack/check-install.sh target/debug/keel`, `hack/check-release.sh
-  target/debug/keel`, `hack/conformance.sh target/debug/keel`, `hack/descriptors.sh
-  target/debug/keel`, `cargo run -p keel-dev -- i18n missing --dump contracts/dump` and
-  `hack/check-docs.sh target/debug/keel`. The job `browser`: `pnpm exec playwright install chromium`
-  once, `hack/e2e.sh target/debug/keel` and `hack/peers-e2e.sh target/debug/keel`; the scripts that
-  start the binary speak https to it with the certificate it generates under the site's data
+  each part ends with `hack/check-test-databases.sh`. The job `bundles`, three groups side by side:
+  `cargo test -p keel-bin --no-default-features`, `cargo build -p keel-bin --no-default-features
+  --features demo` and `cargo build -p keel-bin --no-default-features --features dns`; `cargo build
+  -p keel-bin --no-default-features --features kube` and `cargo build -p keel-bin
+  --no-default-features --features panel`; `cargo build -p keel-bin --no-default-features --features
+  containers` and `cargo check -p keel-bin --features plugins`. The job `build` runs `cargo build -p
+  keel-bin` and hands the binary to the jobs `binary`, `conformance` and `browser`. The job
+  `binary`: `hack/prove-binary.sh target/debug/keel`, `hack/check-install.sh target/debug/keel`,
+  `hack/check-release.sh target/debug/keel`, `hack/descriptors.sh target/debug/keel`, `cargo run -p
+  keel-dev -- i18n missing --dump contracts/dump` and `hack/check-docs.sh target/debug/keel`. The
+  job `conformance`: `hack/conformance.sh target/debug/keel`. The job `browser`:
+  `pnpm exec playwright install chromium` once, `hack/e2e.sh target/debug/keel` and
+  `hack/peers-e2e.sh target/debug/keel`; the scripts that start the binary speak https to it with
+  the certificate it generates under the site's data
   directory. The job `frontend-tests`, in `frontend/`, two halves of the Jest tests after `pnpm
   install --frozen-lockfile`: `pnpm test --shard=1/2` and `pnpm test --shard=2/2`. The job
   `frontend`, in `frontend/`: `pnpm install --frozen-lockfile`, `pnpm generate` followed by `git
-  diff --exit-code`, `pnpm lint`, `pnpm format`, `pnpm build`, `pnpm build-storybook`, `pnpm exec
-  http-server storybook-static --port 6006 --silent &`, `pnpm exec
-  wait-on http://127.0.0.1:6006/index.json` and `pnpm test-storybook`, `node tools/stamp.mjs` and,
-  in `frontend/dist/keel`, `pnpm publish --dry-run --no-git-checks`. The job `system` runs the
+  diff --exit-code`, `pnpm lint`, `pnpm format`, `pnpm build`, `node tools/stamp.mjs` and, in
+  `frontend/dist/keel`, `pnpm publish --dry-run --no-git-checks`. The job `storybook`, in
+  `frontend/`: `pnpm install --frozen-lockfile`, `pnpm build-storybook`, `pnpm exec http-server
+  storybook-static --port 6006 --silent &`, `pnpm exec wait-on http://127.0.0.1:6006/index.json`
+  and `pnpm test-storybook`. The job `system` runs the
   `keel-system` matrix, `cargo clippy` and `cargo test -p keel-system --no-default-features
   --features <set>` over twenty-two sets — each of the thirteen modules alone,
   `tasks,cron,notify,update` and `tasks,backup`, the seven modules of M3 without each of the M1

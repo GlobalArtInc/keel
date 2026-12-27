@@ -142,11 +142,15 @@ zstd = "0.14"
 [profile.dev]
 debug = "line-tables-only"
 
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
 [profile.test]
 debug = "line-tables-only"
 
 [profile.release]
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 strip = true
 
