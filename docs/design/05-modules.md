@@ -628,9 +628,10 @@ that:
   of the record first and the row second, so a transaction that holds the row takes no lock of the record.
   While MariaDB is off the row stays and is passed over: it is not in the list of servers, in their
   options, in their number, in the databases outside the panel nor in the problems, and the hourly job
-  does not ask the agent about it. A call that names `local`, or no server, gets
+  measures nothing there and only sends again the locks and unlocks that are still owed. A call that names `local`, or no server, gets
   `hosting.database.error.engine_off` at `server`, never another server. An earlier version ignores the
-  record and may start the service and put databases there. The version after it finds the record again
+  record and may start the service and put databases and their users there, which is how a lock can be
+  owed on a server that is off. The version after it finds the record again
   and shows "Off, mariadb is still running": it stops nothing by itself, since only the task of the
   program does that, and Turn off then goes by the same `check`.
 - `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no

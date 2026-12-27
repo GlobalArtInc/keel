@@ -85,13 +85,16 @@ impl Attached {
         let Some(row) = server::Entity::find_by_id(id).one(&db).await? else {
             return Ok(());
         };
-        if engine_off(self.parts.as_ref(), &db, &row).await?.is_some() {
-            return Ok(());
-        }
         let paused = self.effects.paused();
         let errand = Errand::installation(run.db(), &run.request_id());
         if paused && server::on_this_host(&row) {
             return self.effects.lock_owed(&errand, id).await;
+        }
+        if engine_off(self.parts.as_ref(), &db, &row).await?.is_some() {
+            if row.via == VIA_AGENT {
+                self.send_again(&errand, id).await;
+            }
+            return Ok(());
         }
         if paused && !login::owed(&db, id).await? {
             return Ok(());
