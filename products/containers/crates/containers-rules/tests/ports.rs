@@ -115,7 +115,11 @@ fn nothing_is_published_for_a_panel_nobody_named() {
 fn a_port_somebody_holds_is_refused() {
     let local = policy(json!({}));
     let ports = [8080, 3306, 5432].map(|number| on(None, number).published(&local));
-    let held = |port, protocol| Taken { port, protocol };
+    let held = |port, protocol| Taken {
+        address: "127.0.0.1".parse().unwrap(),
+        port,
+        protocol,
+    };
     let found = taken(&ports, &[3306], &[held(8080, Protocol::Udp)]);
     assert_eq!(
         keys(&found),
@@ -126,6 +130,36 @@ fn a_port_somebody_holds_is_refused() {
     );
     let found = taken(&ports[..1], &[], &[held(8080, Protocol::Tcp)]);
     assert_eq!(keys(&found), [("port_taken", "ports[0].server_port")]);
+}
+
+#[test]
+fn a_listener_is_in_the_way_only_on_an_address_the_two_share() {
+    let local = policy(json!({}));
+    let is_refused = |held: &str, wanted: &str| {
+        let held = Taken {
+            address: held.parse().unwrap(),
+            port: 8080,
+            protocol: Protocol::Tcp,
+        };
+        let wanted = on(Some(wanted), 8080).published(&local);
+        !taken(&[wanted], &[], &[held]).is_empty()
+    };
+    for (held, wanted, expected) in [
+        ("127.0.0.1", "127.0.0.1", true),
+        ("::ffff:127.0.0.1", "127.0.0.1", true),
+        ("192.0.2.10", "127.0.0.1", false),
+        ("::1", "127.0.0.1", false),
+        ("0.0.0.0", "127.0.0.1", true),
+        ("0.0.0.0", "2001:db8::7", false),
+        ("::", "127.0.0.1", true),
+        ("::", "2001:db8::7", true),
+        ("192.0.2.10", "0.0.0.0", true),
+        ("2001:db8::7", "0.0.0.0", false),
+        ("192.0.2.10", "::", true),
+        ("0.0.0.0", "::", true),
+    ] {
+        assert_eq!(is_refused(held, wanted), expected, "{held} {wanted}");
+    }
 }
 
 #[test]

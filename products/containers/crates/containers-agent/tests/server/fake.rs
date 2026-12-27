@@ -476,6 +476,7 @@ impl World {
                     inspect["Config"][field] = value.clone();
                 }
             }
+            inspect["NetworkSettings"]["Ports"] = body["HostConfig"]["PortBindings"].clone();
             let mut every = json!(labels);
             for (label, value) in body["Labels"].as_object().unwrap() {
                 every[label] = value.clone();

@@ -17,7 +17,7 @@ use keel_containers_agent::{BusyPorts, Create, NameServer, Paths, Refused, Serve
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
 use keel_containers_rules::policy::{Policy, Span};
-use keel_containers_rules::ports::{Published, Taken};
+use keel_containers_rules::ports::{Protocol, Published, Taken};
 use nix::unistd::geteuid;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -193,6 +193,14 @@ fn read_every_file(directory: &Path, kept: &mut String) {
         } else {
             kept.push_str(&String::from_utf8_lossy(&fs::read(path).unwrap()));
         }
+    }
+}
+
+fn listens(address: &str, port: u16) -> Taken {
+    Taken {
+        address: address.parse().unwrap(),
+        port,
+        protocol: Protocol::Tcp,
     }
 }
 

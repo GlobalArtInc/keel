@@ -52,10 +52,14 @@ impl Machine {
             };
             for line in BufReader::new(file).lines().skip(1) {
                 let line = line.map_err(broken)?;
-                let (port, found) = listener(&line)
+                let (address, port, found) = listener(&line)
                     .ok_or_else(|| format!("{}: a line of it is not understood", path.display()))?;
                 if found == state {
-                    every.push(Taken { port, protocol });
+                    every.push(Taken {
+                        address,
+                        port,
+                        protocol,
+                    });
                 }
             }
         }
@@ -147,11 +151,31 @@ pub fn unit_of(engine: Kind) -> &'static str {
     }
 }
 
-fn listener(line: &str) -> Option<(u16, &str)> {
+fn listener(line: &str) -> Option<(IpAddr, u16, &str)> {
     let mut parts = line.split_ascii_whitespace().skip(1);
-    let (_, port) = parts.next()?.rsplit_once(':')?;
+    let (address, port) = parts.next()?.rsplit_once(':')?;
     let state = parts.nth(1)?;
-    Some((u16::from_str_radix(port, 16).ok()?, state))
+    Some((
+        address_of(address)?,
+        u16::from_str_radix(port, 16).ok()?,
+        state,
+    ))
+}
+
+fn address_of(digits: &str) -> Option<IpAddr> {
+    let word = |place: usize| {
+        let digits = digits.get(place * 8..(place + 1) * 8)?;
+        u32::from_str_radix(digits, 16).ok().map(u32::to_ne_bytes)
+    };
+    match digits.len() {
+        8 => word(0).map(IpAddr::from),
+        32 => {
+            let words = [word(0)?, word(1)?, word(2)?, word(3)?];
+            let whole: [u8; 16] = words.concat().try_into().ok()?;
+            Some(IpAddr::from(whole).to_canonical())
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -159,14 +183,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_line_of_the_kernel_names_a_port_and_a_state() {
-        let line = "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000";
-        assert_eq!(listener(line), Some((8080, "0A")));
+    fn a_line_of_the_kernel_names_an_address_a_port_and_a_state() {
+        for (written, address) in [
+            ("0100007F", "127.0.0.1"),
+            ("00000000", "0.0.0.0"),
+            ("00000000000000000000000000000000", "::"),
+            ("B80D0120000000000000000007000000", "2001:db8::7"),
+            ("0000000000000000FFFF00000100007F", "127.0.0.1"),
+        ] {
+            let line = format!("   0: {written}:1F90 0:0 0A 00000000:00000000 00:00000000");
+            let address: IpAddr = address.parse().unwrap();
+            assert_eq!(listener(&line), Some((address, 8080, "0A")));
+        }
         for broken in [
             "",
             "   0:",
             "   0: 0100007F:1F90",
             "   0: 0100007F:XX 0:0 0A",
+            "   0: 0100007:1F90 0:0 0A",
+            "   0: 0100007X:1F90 0:0 0A",
         ] {
             assert_eq!(listener(broken), None, "{broken:?}");
         }

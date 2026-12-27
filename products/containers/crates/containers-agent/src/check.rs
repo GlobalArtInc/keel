@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 use keel_containers_engine::{ContainerState, Error as EngineError, Kind as EngineKind};
@@ -5,7 +6,7 @@ use keel_containers_rules::gate::{self, Operation};
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::{AdoptedName, Folder, Name};
 use keel_containers_rules::policy::{IDS_PER_CONTAINER, Policy, Span};
-use keel_containers_rules::ports::{self, Port, Published};
+use keel_containers_rules::ports::{self, Port, Protocol, Published, Taken};
 use serde_json::Value;
 
 use crate::containers::{ContainerRecord, Made};
@@ -17,6 +18,10 @@ use crate::server::Server;
 const PREPARED: &str = "initialized";
 const IN_USE: &str = "address already in use";
 const PORT_TAKEN: &str = "containers.refusal.port_taken";
+const EVERY_ADDRESS: [IpAddr; 2] = [
+    IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+];
 pub(crate) const LOCAL_TIME: [&str; 2] = ["/etc/localtime", "/etc/timezone"];
 
 impl Server {
@@ -48,11 +53,7 @@ impl Server {
                 })?;
                 self.still_fits(look, &entry.container, made, &container.seen.id)?;
                 let published = made.published.as_slice();
-                let own = match holds_its_ports(look, container) {
-                    true => published,
-                    false => &[],
-                };
-                self.ports_are_free(published, own)?;
+                self.ports_are_free(published, &held_ports(look, container))?;
                 self.engine_is_closed(look)?;
                 self.guard_ports(look, published)
             }
@@ -99,7 +100,7 @@ impl Server {
     pub(crate) fn ports_are_free(
         &self,
         published: &[Published],
-        own: &[Published],
+        own: &[Taken],
     ) -> Result<(), Refused> {
         if published.is_empty() {
             return Ok(());
@@ -107,15 +108,28 @@ impl Server {
         let mut busy = self.system.busy_ports().map_err(|message| {
             Refused::new("containers.failed.busy_ports").with("message", message)
         })?;
-        busy.listening.retain(|taken| {
-            !own.iter()
-                .any(|port| port.server_port.get() == taken.port && port.protocol == taken.protocol)
-        });
+        busy.listening.retain(|taken| !own.contains(taken));
         let refusals = ports::taken(published, &busy.service, &busy.listening);
         match refusals.is_empty() {
             true => Ok(()),
             false => Err(refusals.into()),
         }
+    }
+
+    pub(crate) fn ports_pass_on(
+        &self,
+        look: &Look,
+        old: &Watched,
+        former: &[Published],
+        new: &[Published],
+    ) -> Result<(), Refused> {
+        let own = held_ports(look, old);
+        self.ports_are_free(new, &own)?;
+        if !old.is_running() {
+            return Ok(());
+        }
+        self.ports_are_free(former, &own)
+            .map_err(|refused| taken_port(&refused).unwrap_or(refused))
     }
 
     pub(crate) fn not_prepared(&self, published: &[Published], error: EngineError) -> Refused {
@@ -128,14 +142,7 @@ impl Server {
         let Err(busy) = self.ports_are_free(published, &[]) else {
             return refused;
         };
-        let mut refusals = busy.refusals().iter();
-        match refusals.find(|refusal| refusal.key == PORT_TAKEN) {
-            Some(taken) => taken.params.iter().fold(
-                Refused::new("containers.failed.port_taken"),
-                |refused, (name, value)| refused.with(name, value),
-            ),
-            None => refused,
-        }
+        taken_port(&busy).unwrap_or(refused)
     }
 
     pub(crate) fn guard_ports(&self, look: &Look, published: &[Published]) -> Result<(), Refused> {
@@ -195,6 +202,45 @@ impl Server {
 
 pub(crate) fn holds_its_ports(look: &Look, container: &Watched) -> bool {
     container.is_running() || is_prepared(look, &container.inspect.typed.state)
+}
+
+fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {
+    let mut held = Vec::new();
+    if !holds_its_ports(look, container) {
+        return held;
+    }
+    let ports = container.inspect.raw.pointer("/NetworkSettings/Ports");
+    for (inside, places) in ports.and_then(Value::as_object).into_iter().flatten() {
+        let protocol = match inside.rsplit_once('/') {
+            Some((_, "tcp")) => Protocol::Tcp,
+            Some((_, "udp")) => Protocol::Udp,
+            _ => continue,
+        };
+        for place in places.as_array().into_iter().flatten() {
+            let field = |name: &str| place.get(name).and_then(Value::as_str);
+            let Some(port) = field("HostPort").and_then(|port| port.parse::<u16>().ok()) else {
+                continue;
+            };
+            let addresses = match field("HostIp").unwrap_or_default() {
+                "" => EVERY_ADDRESS.to_vec(),
+                address => Vec::from_iter(address.parse::<IpAddr>()),
+            };
+            held.extend(addresses.into_iter().map(|address| Taken {
+                address: address.to_canonical(),
+                port,
+                protocol,
+            }));
+        }
+    }
+    held
+}
+
+fn taken_port(busy: &Refused) -> Option<Refused> {
+    let mut refusals = busy.refusals().iter();
+    let taken = refusals.find(|refusal| refusal.key == PORT_TAKEN)?;
+    let named = Refused::new("containers.failed.port_taken");
+    let params = taken.params.iter();
+    Some(params.fold(named, |refused, (name, value)| refused.with(name, value)))
 }
 
 pub(crate) fn is_prepared(look: &Look, state: &ContainerState) -> bool {

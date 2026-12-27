@@ -4,12 +4,11 @@ use std::time::SystemTime;
 use keel_containers_agent::{Create, Store};
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::Digest;
-use keel_containers_rules::ports::{Protocol, Taken};
 use serde_json::{Value, json};
 
 use super::fake::Cut;
 use super::{
-    Room, SECRET, asked, create, hold_the_socket_and_the_volume, key, op, plain, shop,
+    Room, SECRET, asked, create, hold_the_socket_and_the_volume, key, listens, op, plain, shop,
     shop_on_podman, spec,
 };
 
@@ -258,10 +257,8 @@ fn what_is_taken_or_missing_refuses_a_creation_and_leaves_nothing() {
         let answer = server.create(&create(number)).unwrap_err();
         assert_eq!(answer.refusals()[0].key, refused);
     };
-    room.ports.busy.lock().unwrap().push(Taken {
-        port: 18080,
-        protocol: Protocol::Tcp,
-    });
+    let taken = listens("127.0.0.1", 18080);
+    room.ports.busy.lock().unwrap().push(taken);
     field(1, "containers.refusal.port_taken");
     room.ports.busy.lock().unwrap().clear();
     room.fake.world().networks.remove("shop");
@@ -318,10 +315,8 @@ fn podman_takes_the_ports_when_it_prepares_a_container() {
         let room = shop_on_podman();
         let busy = room.ports.busy.clone();
         let listen = move || {
-            busy.lock().unwrap().push(Taken {
-                port: 18080,
-                protocol: Protocol::Tcp,
-            });
+            let taken = listens("127.0.0.1", 18080);
+            busy.lock().unwrap().push(taken);
         };
         {
             let mut world = room.fake.world();
