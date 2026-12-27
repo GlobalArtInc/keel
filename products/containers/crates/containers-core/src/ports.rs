@@ -204,18 +204,24 @@ pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Re
     })
 }
 
-async fn addresses_of<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<IpAddr>> {
-    let found: Addresses = told(call, row, ops::ADDRESSES, json!({})).await?;
+pub async fn server_addresses<P>(call: &Call<P>, server: &Server) -> Result<Vec<IpAddr>> {
+    let op = ops::ADDRESSES;
+    let found: Result<Addresses> = answered(call, server, op, json!({})).await?;
+    let found = found.map_err(|error| untold(&error, &server.id, op))?;
     Ok(found.addresses)
 }
 
-pub(crate) async fn heard<P, R: DeserializeOwned>(
+async fn addresses_of<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<IpAddr>> {
+    server_addresses(call, &server_of(call, row).await?).await
+}
+
+async fn answered<P, R: DeserializeOwned>(
     call: &Call<P>,
-    row: &container::Model,
+    server: &Server,
     op: &str,
     args: Value,
 ) -> Result<Result<R>> {
-    if !server_of(call, row).await?.local {
+    if !server.local {
         return Err(KeelError::unavailable(NO_ANSWER));
     }
     let executor = call.require::<dyn HostExecutor>()?;
@@ -225,22 +231,29 @@ pub(crate) async fn heard<P, R: DeserializeOwned>(
         .map_err(|_| KeelError::unavailable(NO_ANSWER))
 }
 
+fn untold(error: &KeelError, subject: &str, op: &str) -> KeelError {
+    let Fault { key, params, .. } = read::fault(error);
+    tracing::warn!(subject, op, key, "the agent refused to answer");
+    with_params(KeelError::unavailable(key), params)
+}
+
+pub(crate) async fn heard<P, R: DeserializeOwned>(
+    call: &Call<P>,
+    row: &container::Model,
+    op: &str,
+    args: Value,
+) -> Result<Result<R>> {
+    answered(call, &server_of(call, row).await?, op, args).await
+}
+
 pub(crate) async fn told<P, R: DeserializeOwned>(
     call: &Call<P>,
     row: &container::Model,
     op: &str,
     args: Value,
 ) -> Result<R> {
-    heard(call, row, op, args).await?.map_err(|error| {
-        let Fault { key, params, .. } = read::fault(&error);
-        tracing::warn!(
-            container = row.name,
-            op,
-            key,
-            "the settings of a container were not read"
-        );
-        with_params(KeelError::unavailable(key), params)
-    })
+    let heard = heard(call, row, op, args).await?;
+    heard.map_err(|error| untold(&error, &row.name, op))
 }
 
 pub(crate) fn changed(row: &container::Model) -> KeelError {

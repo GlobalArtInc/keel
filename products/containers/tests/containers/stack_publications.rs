@@ -529,6 +529,28 @@ async fn a_file_that_drops_a_published_port_is_saved_and_not_applied_until_the_p
 }
 
 #[tokio::test]
+async fn a_website_stays_on_the_port_of_the_server_itself_when_another_one_opens_to_the_world() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let here = json!({ "addresses": ["203.0.113.10"] });
+    agent.answers("containers.addresses", Answer::Gives(here));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let mut stack = saves(&harness, &web("ports: ['8081:80']"), None).await;
+
+    let moved = web("ports: ['203.0.113.10:8081:80']");
+    let plan = looked_at(&harness, &mut stack, &moved).await;
+    assert_eq!(blocked(&plan), [PORT_PUBLISHED]);
+
+    let beside = web("ports: ['203.0.113.10:8082:80', '127.0.0.1:8081:80']");
+    let plan = looked_at(&harness, &mut stack, &beside).await;
+    assert!(blocked(&plan).is_empty());
+    assert_eq!(plan["checked"]["websites"], json!([]));
+    assert_eq!(plan["checked"]["opens"][0]["port"], json!(8082));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_domain_follows_a_service_that_an_apply_moves_to_another_port_of_the_server() {
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = web_on(8081);

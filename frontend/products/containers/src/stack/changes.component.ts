@@ -20,7 +20,7 @@ import { KEYS, changeItems, type Checked } from './stack';
           <ul>
             @for (item of items(); track $index) {
               <li>
-                <phx-icon [name]="item.icon" [size]="16" />
+                <phx-icon [name]="item.icon" [size]="16" [attr.data-tone]="item.tone" />
                 <div>
                   <span class="title">{{ item.title }}</span>
                   @if (item.text) {
@@ -65,6 +65,9 @@ import { KEYS, changeItems, type Checked } from './stack';
     }
     li span {
       display: block;
+    }
+    phx-icon[data-tone='warning'] {
+      color: var(--phx-warning);
     }
     .unknown,
     .fallback {

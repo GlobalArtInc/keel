@@ -116,6 +116,7 @@ pub(crate) mod tests {
             exit_code: code,
             cpu: None,
             memory_used: None,
+            ports: Vec::new(),
             is_busy: false,
         }
     }

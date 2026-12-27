@@ -388,6 +388,9 @@ new address.
   Only the ports of the new container are asked about, so closing or removing the very port that lost
   its address goes through. When the interfaces cannot be read, such a change is refused too
   (`containers.failed.addresses`).
+- `create` asks the same before anything is made. A single container is created with its ports
+  closed to the world, but a service of a stack may ask for an open one (section 17), and the address
+  may be gone between the look at the stack and its turn in the list of steps.
 - Service ports are closed on every address: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432 and
   everything below 1024. Any other port is refused only when a listener is in its way.
 - A listener is in the way when it has the same number, the same protocol and an address the two
@@ -1042,6 +1045,34 @@ the mark is another one or there is no plan any more, and the apply is refused. 
 the domain to whoever may read the stack. An error while the publications are read is an error of the
 call and never a permission.
 
+**Ports open to the world.** A port of a service may name one exact address of the server, and then it
+is open to the world. Without an address, or on a loopback one, it stays closed to others. `0.0.0.0`,
+`::`, link-local and multicast addresses and an IPv4 address written inside IPv6 are refused with the
+line, as section 9 does it for a single container.
+
+`opens` in the answers of `.check`, `.save` and `.plan` lists what an apply would open: `service`,
+`container`, `address`, `port` (on the server), `target` (inside) and `protocol`, in the order of the
+file. A port is in the list when its service would be made or made again, unless the running container
+of that service has the same port open now, by all four of its parts, as the last reading of the server
+found it. So another image does not ask again about a port that is open, while another number inside
+does. The container is looked at and not the applied text, because after an apply that failed half way
+the text still names a port the container no longer opens, and going back to that text would open it
+without a question. A stopped container opens nothing, so its ports are asked about again when it is
+made again. Starting it as it is asks nothing: its ports were agreed to when it was made.
+
+Applying with a list that is not empty needs `open: true`; without it the apply is refused with
+`containers.stack.error.opens`, which names the addresses, and nothing begins. The list is part of the
+mark, so the consent is to the plan that was shown and to no other. The answer of `.apply` repeats the
+list, and with it the audit log keeps the service, the address and the port in the one event of the
+apply.
+
+Checking, saving and planning ask the agent for the addresses of the server when a service that would
+be made has an open port, and not otherwise. An address the server does not have joins `blocked`
+(`containers.stack.error.address` with the ones it has, or `.no_address`), and so does the refusal of an
+agent that does not answer: the text is saved, but it has no plan. `.apply` holds locks and does not
+ask; the last word belongs to the agent, which refuses `create` and `recreate` on an address that has
+gone meanwhile.
+
 **What counts as applied.** With the applied text Keel keeps, sealed, a mark of every service, made
 of its whole description with its values and files, and the engine number of the container made from
 it. A service stays when both agree. It is recreated when the mark differs, when the container was
@@ -1063,10 +1094,10 @@ together with their websites. They are withdrawn at once, and the first step wai
 are gone and the ports have rested, as section 18 says.
 
 **Refused for now, in words and with the line:** a folder of the server by its absolute path, a port
-without a number on the server, a port below 1024 or another closed one, an address other than the
-server itself, a user that is not a number, and a secret in `command`, `entrypoint`, `labels` or
-`healthcheck`, which the agent keeps in the open. A stack whose name already runs on the server
-without Keel is not applied. Taking it under management comes later.
+without a number on the server, a port below 1024 or another closed one, a user that is not a number,
+and a secret in `command`, `entrypoint`, `labels` or `healthcheck`, which the agent keeps in the open.
+A stack whose name already runs on the server without Keel is not applied. Taking it under management
+comes later.
 The rules of a description that are the same on every server are checked with the text: the numbers
 of variables and files, the ranges of the limits, the capabilities, the labels of the engine. What
 only the policy of a server decides, its open labels, the extra capabilities and the ceiling of
@@ -1399,6 +1430,8 @@ The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check
 `.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart`,
 `.remove` and `.remove.preview`. `.check` changes nothing, but a new value for a secret of a saved
 stack goes to the audit log by its name: otherwise a secret could be guessed without a trace.
+`.check`, `.save` and `.plan` answer `opens`, the ports the apply would open to the world. `.apply`
+takes `open`, the consent to that list, and answers the operation together with `opens` (section 17).
 `.remove` takes `unpublish` as the deletion of a container does, and `.remove.preview` answers a
 warning with the domains of all services and that option, or nothing when none is published.
 

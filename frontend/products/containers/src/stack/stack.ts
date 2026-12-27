@@ -47,6 +47,7 @@ export const KEYS = {
   applyTitle: `${SCREEN}.apply.title`,
   applyText: `${SCREEN}.apply.text`,
   applyMoved: `${SCREEN}.apply.moved`,
+  applyOpens: `${SCREEN}.apply.opens`,
   applyNothing: `${SCREEN}.apply.nothing`,
   save: `${SCREEN}.save`,
   saved: `${SCREEN}.saved`,
@@ -238,6 +239,15 @@ export interface StackWebsite {
   to: number;
 }
 
+export interface StackOpen {
+  service: string;
+  container: string;
+  address: string;
+  port: number;
+  target: number;
+  protocol: string;
+}
+
 export interface Checked {
   applicable: boolean;
   refusals: Refusal[];
@@ -249,6 +259,7 @@ export interface Checked {
   folders: { name: string; uid: number; gid: number }[];
   changes: Change[] | null;
   websites: StackWebsite[];
+  opens: StackOpen[];
   changesUnknown: boolean;
   unrecorded: boolean;
 }
@@ -451,8 +462,11 @@ export function spotOf(path: string): Spot {
   return { list: list as 'variables' | 'files', index: Number(index), part: part ?? 'name' };
 }
 
+export type ChangeTone = 'warning';
+
 export interface ChangeItem {
   icon: PhxIconName;
+  tone?: ChangeTone;
   title: string;
   text: string | null;
 }
@@ -511,6 +525,20 @@ function websiteItemOf({ service, domain, to }: StackWebsite, t: Translate): Cha
   };
 }
 
+export function openAddress({ address, port, protocol }: StackOpen): string {
+  const host = address.includes(':') ? `[${address}]` : address;
+  return `${host}:${port}${protocol === 'udp' ? '/udp' : ''}`;
+}
+
+function openItemOf(open: StackOpen, t: Translate): ChangeItem {
+  return {
+    icon: 'triangle-alert',
+    tone: 'warning',
+    title: t(`${ITEM}.open.title`, { service: open.service, address: openAddress(open) }),
+    text: t(`${ITEM}.open.text`),
+  };
+}
+
 export function changeItems(checked: Checked, t: Translate, locale: string): ChangeItem[] {
   const changes = checked.changes ?? [];
   const items: ChangeItem[] = [];
@@ -524,6 +552,7 @@ export function changeItems(checked: Checked, t: Translate, locale: string): Cha
     ...acted
       .filter((change) => change.thing === 'container')
       .map((change) => itemOf(change, t, locale)),
+    ...checked.opens.map((open) => openItemOf(open, t)),
     ...checked.websites.map((website) => websiteItemOf(website, t)),
     ...acted
       .filter((change) => change.thing !== 'container')

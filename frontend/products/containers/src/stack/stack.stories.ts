@@ -21,11 +21,13 @@ import {
   FOREIGN,
   LONG_ADDRESS,
   MOVED,
+  OPENED,
   PLAN,
   REFUSED,
   REMOVE_PLAIN,
   REMOVE_PUBLISHED,
   SHOP,
+  SHOP_OPENING,
   SHOP_WITH_ENV,
   SHOP_WITH_PORTS,
   WEB_ADDRESS,
@@ -107,6 +109,8 @@ export const RunningUnchanged: Story = shown(
 export const TakenByAnotherStack: Story = shown(SHOP, FOREIGN);
 
 export const StackPublished: Story = shown(SHOP_WITH_PORTS, MOVED, [API_ADDRESS, WEB_ADDRESS]);
+
+export const StackOpensPort: Story = shown(SHOP_OPENING, OPENED);
 
 async function found(root: HTMLElement, selector: string): Promise<HTMLElement> {
   for (let round = 0; round < 100; round++) {

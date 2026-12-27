@@ -9,6 +9,7 @@ use keel_containers_rules::names::{ContainerId, OperationId};
 use keel_containers_rules::ports::{Protocol, Taken};
 use serde_json::{Value, json};
 
+use super::change::stands_at;
 use super::fake::{Cut, DIGESTS, bare_name, image_id, mounted, set_running};
 use super::{
     Room, STACKS, alone, asked, create, id, key, listens, op, own, plain, shop, shop_on_podman,
@@ -450,6 +451,7 @@ fn a_udp_port_and_an_ipv6_address_are_told_from_their_neighbours() {
 #[test]
 fn two_containers_have_the_same_number_on_different_addresses() {
     for room in [shop(), shop_on_podman()] {
+        stands_at(&room, &["192.0.2.10"]);
         let server = room.server();
         let made = |number, name: &str, address: &str| {
             let mut spec = plain(name);

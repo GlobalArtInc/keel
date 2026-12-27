@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::num::NonZeroU16;
 
 use keel::prelude::*;
@@ -11,7 +12,7 @@ use keel_containers_rules::names::{
     LabelName, Name, RunAs, Text, VariableName,
 };
 use keel_containers_rules::policy::{Policy, SITE_USERS};
-use keel_containers_rules::ports::{Port, Protocol, is_closed};
+use keel_containers_rules::ports::{Port, Protocol, is_address_of_a_server, is_closed};
 use keel_containers_rules::refusal::Refusal;
 use keel_containers_rules::spec::{
     FileMount, FolderMount, Health, Image, Label, Network, Restart, Spec, Tmpfs, Ulimit,
@@ -583,7 +584,8 @@ impl<'a> Translator<'a> {
                 ],
             );
         }
-        if let Some(address) = one.address.filter(|address| !address.is_loopback()) {
+        let is_nowhere = |address: &IpAddr| !is_address_of_a_server(*address);
+        if let Some(address) = one.address.filter(is_nowhere) {
             self.refuse(
                 one.line,
                 PORT_OUTSIDE,
@@ -1022,6 +1024,38 @@ configs:
                 let wanted = Refused::own(line, key, params);
                 assert_eq!(format!("{:?}", found.refusals), format!("[{wanted:?}]"));
                 assert!(!format!("{:?}", found.refusals).contains(SECRET));
+            });
+        }
+    }
+
+    #[test]
+    fn a_port_stands_on_one_exact_address_a_server_can_have() {
+        let at = |address: &str| {
+            let place = match address.contains(':') {
+                true => format!("[{address}]"),
+                false => address.to_owned(),
+            };
+            service(&format!("    ports: ['{place}:8080:80']\n"))
+        };
+        for address in [
+            "::",
+            "224.0.0.1",
+            "169.254.7.7",
+            "fe80::1",
+            "::ffff:203.0.113.10",
+        ] {
+            with(&at(address), |found| {
+                let params = [("address", address), ("port", "8080")];
+                let params = params.map(|(name, value)| (name, value.to_owned()));
+                let wanted = Refused::own(4, PORT_OUTSIDE, params);
+                assert_eq!(format!("{:?}", found.refusals), format!("[{wanted:?}]"));
+            });
+        }
+        for address in ["127.0.0.1", "203.0.113.10", "10.0.0.5", "2001:db8::10"] {
+            with(&at(address), |found| {
+                assert!(found.refusals.is_empty(), "{:?}", found.refusals);
+                let stands = found.services[0].spec.ports[0].address;
+                assert_eq!(stands.map(|one| one.to_string()).as_deref(), Some(address));
             });
         }
     }

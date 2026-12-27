@@ -13,6 +13,7 @@ use keel_containers_servers::api::{Server, Servers};
 use crate::check::{Checked, ERROR_READER, Looked, Text, env_files_in, look as looked};
 use crate::entity::stack;
 use crate::given::{Draft, Fate, Given};
+use crate::opens::nowhere;
 use crate::sight::{IN_PROGRESS, Sight, underway};
 use crate::state::DRAFT;
 use crate::stored::{Stored, write_files, write_variables};
@@ -275,7 +276,9 @@ async fn examine<P>(
         files: given.files.into_iter().map(|taken| taken.item).collect(),
     };
     let looked = looked(text, applied, expected, sight).await?;
-    websites::asked(call, call.db(), &server.id, looked).await
+    let nowhere = nowhere(call, server, &looked).await?;
+    let looked = websites::asked(call, call.db(), &server.id, looked).await?;
+    Ok(looked.blocked_by(nowhere))
 }
 
 async fn settle<P>(

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
@@ -9,6 +10,8 @@ use crate::spec::Whole;
 
 const NOT_CONNECTED: &str = "containers.server.error.not_connected";
 pub(crate) const IN_PROGRESS: &str = "containers.failed.in_progress";
+const ADDRESS: &str = "containers.stack.error.address";
+const NO_ADDRESS: &str = "containers.stack.error.no_address";
 const FOREIGN: &str = "containers.stack.error.foreign";
 const TAKEN: &str = "containers.container.error.taken";
 const PORT_MOVES: &str = "containers.stack.error.port_moves";
@@ -53,6 +56,21 @@ impl Message {
         Self {
             key: PORT_MOVES.to_owned(),
             params: params.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn no_address(address: IpAddr, there: &[IpAddr]) -> Self {
+        let mut params = Map::from_iter([("address".to_owned(), json!(address))]);
+        let there: Vec<String> = there.iter().map(IpAddr::to_string).collect();
+        let key = if there.is_empty() {
+            NO_ADDRESS
+        } else {
+            params.insert("addresses".to_owned(), json!(there.join(", ")));
+            ADDRESS
+        };
+        Self {
+            key: key.to_owned(),
+            params,
         }
     }
 

@@ -77,6 +77,7 @@ import {
   givenOf,
   hasCode,
   isDirty,
+  openAddress,
   spotOf,
   type Accepted,
   type Checked,
@@ -1203,7 +1204,13 @@ export class ContainersStackComponent {
     if (!silent && !(shown && (await this.confirmed(saved, checked, moved)))) {
       return;
     }
-    const applied = await this.call<Accepted>(STACK_APPLY, { id: saved.id, revision, plan });
+    const agreed = !silent && checked.opens.length > 0;
+    const applied = await this.call<Accepted>(STACK_APPLY, {
+      id: saved.id,
+      revision,
+      plan,
+      ...(agreed ? { open: true } : {}),
+    });
     if (this.gone) {
       return;
     }
@@ -1226,13 +1233,21 @@ export class ContainersStackComponent {
       (key, params) => this.t(key, params),
       this.dates.locale(),
     ).map((item) => (item.text === null ? item.title : `${item.title}. ${item.text}`));
+    const warnings = [
+      ...(moved ? [this.t(KEYS.applyMoved)] : []),
+      ...(checked.opens.length > 0
+        ? [this.t(KEYS.applyOpens, { address: checked.opens.map(openAddress).join(', ') })]
+        : []),
+    ];
     const answered = await this.confirms.open({
       title: this.t(KEYS.applyTitle, { name: saved.name }),
       text: this.t(KEYS.applyText, { server: saved.serverName }),
       items,
       itemsShown: items.length,
       itemsWrap: true,
-      ...(moved ? { banner: this.t(KEYS.applyMoved), bannerStatus: 'warning' as const } : {}),
+      ...(warnings.length > 0
+        ? { banner: warnings.join('. '), bannerStatus: 'warning' as const }
+        : {}),
       confirmLabel: this.labelOf(countOf(checked)),
       cancelLabel: this.t(KEYS.cancel),
     }).afterClosed;

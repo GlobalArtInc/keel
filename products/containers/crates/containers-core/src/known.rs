@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
-use crate::api::{Known, Present, Underway};
+use crate::api::{HostPort, Known, Present, Underway};
 use crate::busy::{self, Busy, of_stack};
 use crate::entity::{container, network, volume};
 use crate::offers::OWN;
+use crate::page::recorded_ports;
 
 pub async fn known<P>(call: &Call<P>, server: &str) -> Result<Known> {
     let db = call.db();
@@ -32,6 +33,14 @@ pub async fn known<P>(call: &Call<P>, server: &str) -> Result<Known> {
                 is_busy: busy.holds_container(&row),
                 is_own: row.kind == OWN,
                 is_running: row.running,
+                ports: recorded_ports(&row)
+                    .into_iter()
+                    .map(|port| HostPort {
+                        address: port.address,
+                        server_port: port.server_port,
+                        container_port: port.container_port,
+                    })
+                    .collect(),
                 id: row.id,
                 name: row.name,
                 project: row.project,

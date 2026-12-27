@@ -1,8 +1,10 @@
 use keel::prelude::*;
+use keel::sdk::serde_json;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, tokio};
 
 use crate::create::{SEALED, ended, new_digest, nowhere, reason};
+use crate::publications::error;
 use crate::support::{
     Agent, Answer, container, done, eventually, failed, hex, listed, listing, own, polled, record,
     refused, rows, running,
@@ -32,6 +34,7 @@ const OP_REMOVE: &str = "containers.remove";
 const OP_UNLINK: &str = "containers.network.remove";
 const OP_GET: &str = "containers.get";
 const OP_WAIT: &str = "containers.op.wait";
+const OP_ADDRESSES: &str = "containers.addresses";
 const OP_STATE: &str = "containers.update.state";
 const CONTAINERS: &str = "containers.list";
 const OPS: [&str; 13] = [
@@ -54,6 +57,8 @@ const TOKEN: &str = "token-battery-of-the-shop";
 const ARGS: &str = "SELECT args::text FROM containers_operation";
 const LEFT: &str = "SELECT coalesce(applying_sealed, '-') FROM containers_stack";
 const STATES: &str = "SELECT state FROM containers_operation";
+const NUMBERS: &str = "SELECT id || ' ' || engine_id FROM containers_container";
+const APPLIED: &str = "SELECT after::text FROM audit_call WHERE function = 'containers.stack.apply' AND status = 'committed'";
 const FILE: &str = "services:
   web:
     image: nginx:1.29
@@ -125,7 +130,7 @@ impl Shop {
         shop
     }
 
-    async fn save(&mut self, file: &str) {
+    async fn save(&mut self, file: &str) -> Value {
         let server = rows(&self.harness, PANEL_SERVER).await.remove(0);
         let is_new = self.revision == 0;
         let given = json!({
@@ -141,6 +146,7 @@ impl Shop {
             .expect("an id")
             .clone_into(&mut self.id);
         self.revision = saved["revision"].as_i64().expect("a revision");
+        saved
     }
 
     fn pick(&self) -> Value {
@@ -489,6 +495,133 @@ async fn one_port_on_two_addresses_belongs_to_one_service_only() {
         refusals[0]["params"],
         json!({ "port": "8081", "first": "4" })
     );
+    shop.harness.finish().await;
+}
+
+fn web_at(ports: &str) -> String {
+    format!("services:\n  web:\n    image: nginx:1.29\n    ports: [{ports}]\n")
+}
+
+#[tokio::test]
+async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_it() {
+    let opens = |address: &str, port: u16, target: u16, protocol: &str| {
+        json!({
+            "service": "web", "container": "shop-web", "address": address, "port": port,
+            "target": target, "protocol": protocol,
+        })
+    };
+    let mut shop = Shop::saved(&web_at("'8080:80'")).await;
+    assert_eq!(shop.plan().await["checked"]["opens"], json!([]));
+    assert!(shop.agent.asked(OP_ADDRESSES).is_empty());
+
+    let here = json!({ "addresses": ["203.0.113.10", "2001:db8::10"] });
+    shop.agent.answers(OP_ADDRESSES, Answer::Gives(here));
+    let open = web_at("'203.0.113.10:8080:80', '[2001:db8::10]:8081:80/udp'");
+    shop.save(&open).await;
+    let both = json!([
+        opens("203.0.113.10", 8080, 80, "tcp"),
+        opens("2001:db8::10", 8081, 80, "udp"),
+    ]);
+    assert_eq!(shop.plan().await["checked"]["opens"], both);
+    let mut asked = shop.asked().await;
+    let unsaid = error(&shop.harness, APPLY, asked.clone()).await;
+    assert_eq!(unsaid.key, "containers.stack.error.opens");
+    let places = json!("203.0.113.10:8080, [2001:db8::10]:8081/udp");
+    assert_eq!(unsaid.params["address"], places);
+    assert!(rows(&shop.harness, STATES).await.is_empty());
+
+    asked["open"] = json!(true);
+    let looks = shop.agent.asked(OP_ADDRESSES).len();
+    shop.agent.answers_next(OP_MAKE, made('1'));
+    assert_eq!(data(&shop.harness, APPLY, asked).await["opens"], both);
+    shop.ended(APPLY, "done").await;
+    assert_eq!(shop.agent.asked(OP_ADDRESSES).len(), looks);
+    nowhere(&shop.harness, &[PASSWORD, TOKEN]).await;
+    let written = rows(&shop.harness, APPLIED).await;
+    assert_eq!(written.len(), 1, "{written:?}");
+    let written: Value = serde_json::from_str(&written[0]).expect("an answer");
+    assert_eq!(written["opens"], both);
+
+    let up = |digit: char, is_running: bool, address: &str| {
+        let mut web = placed("web", digit, is_running);
+        web["ports"] = json!([
+            { "address": address, "server_port": 8080, "container_port": "80/tcp" },
+            { "address": "2001:db8::10", "server_port": 8081, "container_port": "80/udp" },
+        ]);
+        web
+    };
+    shop.sees(vec![up('1', true, "203.0.113.10")]).await;
+    shop.save(&open.replace(":8080:80", ":8080:81")).await;
+    assert_eq!(
+        shop.plan().await["checked"]["opens"],
+        json!([opens("203.0.113.10", 8080, 81, "tcp")])
+    );
+    shop.save(&open.replace("nginx:1.29", "nginx:1.30")).await;
+    let renewed = shop.plan().await;
+    let action = &renewed["checked"]["changes"][0]["action"];
+    assert_eq!(*action, json!("recreate"));
+    assert_eq!(renewed["checked"]["opens"], json!([]));
+
+    let mut stale = shop.asked().await;
+    stale["open"] = json!(true);
+    let numbers = rows(&shop.harness, NUMBERS).await;
+    let operations = rows(&shop.harness, STATES).await;
+    shop.sees(vec![up('1', false, "203.0.113.10")]).await;
+    let mut halted = shop.plan().await;
+    assert_eq!(halted["checked"]["opens"], both);
+    halted["checked"]["opens"] = json!([]);
+    assert_eq!(halted["checked"], renewed["checked"]);
+    assert_eq!(halted["revision"], renewed["revision"]);
+    assert_eq!(rows(&shop.harness, NUMBERS).await, numbers);
+    let key = shop.refused(APPLY, stale).await;
+    assert_eq!(key, "containers.stack.error.plan_changed");
+    assert_eq!(rows(&shop.harness, STATES).await, operations);
+
+    shop.save(&open).await;
+    assert_eq!(shop.shown().await["appliedFile"], json!(open));
+    let reopened = json!([opens("203.0.113.10", 8080, 80, "tcp")]);
+    for (is_running, address, wanted) in [
+        (true, "203.0.113.10", json!([])),
+        (true, "127.0.0.1", reopened),
+        (false, "203.0.113.10", both),
+    ] {
+        shop.sees(vec![up('2', is_running, address)]).await;
+        let plan = shop.plan().await;
+        assert_eq!(plan["checked"]["opens"], wanted, "{address} {is_running}");
+    }
+    shop.harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_address_the_server_does_not_have_leaves_the_text_saved_and_without_a_plan() {
+    let mut shop = Shop::saved(&web_at("'127.0.0.1:8080:80'")).await;
+    let unread = json!({ "message": "the interfaces are not read" });
+    for (answer, key, params) in [
+        (
+            Answer::Gives(json!({ "addresses": ["203.0.113.10", "10.0.0.5"] })),
+            "containers.stack.error.address",
+            json!({ "address": "203.0.113.11", "addresses": "203.0.113.10, 10.0.0.5" }),
+        ),
+        (
+            Answer::Gives(json!({ "addresses": [] })),
+            "containers.stack.error.no_address",
+            json!({ "address": "203.0.113.11" }),
+        ),
+        (
+            Answer::Refuses("containers.failed.addresses", unread.clone()),
+            "containers.failed.addresses",
+            unread,
+        ),
+    ] {
+        shop.agent.answers(OP_ADDRESSES, answer);
+        let saved = shop.save(&web_at("'203.0.113.11:8080:80'")).await;
+        let plan = shop.plan().await;
+        assert_eq!(plan["plan"], Value::Null);
+        assert_eq!(plan["revision"], saved["revision"]);
+        let blocked = json!([{ "key": key, "params": params }]);
+        assert_eq!(saved["checked"]["blocked"], blocked);
+        assert_eq!(plan["checked"]["blocked"], blocked);
+    }
     shop.harness.finish().await;
 }
 

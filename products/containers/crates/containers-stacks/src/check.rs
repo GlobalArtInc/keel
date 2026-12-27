@@ -16,6 +16,7 @@ use keel_containers_rules::spec::Restart;
 
 use crate::deeds::{Deed, deed_of};
 use crate::entity::stack;
+use crate::opens::{OpenRow, opens};
 use crate::ready::{Folder, Ready, Turn, ports_of, service_of, turn_of};
 use crate::refusal::{Refusals, Refused, told};
 use crate::sight::{Message, Sight};
@@ -52,6 +53,7 @@ pub(crate) struct Checked {
     changes: Option<Vec<ChangeRow>>,
     changes_unknown: bool,
     pub(crate) websites: Vec<WebsiteRow>,
+    pub(crate) opens: Vec<OpenRow>,
     pub(crate) unrecorded: bool,
 }
 
@@ -239,11 +241,20 @@ impl Looked {
                 "changes": self.checked.changes,
                 "folders": self.checked.folders,
                 "websites": self.checked.websites,
+                "opens": self.checked.opens,
                 "containers": members.map(|one| json!([one.id, one.engine_id])).collect::<Vec<_>>(),
             })
         });
         plan.map(|plan| Ok(Digest::of(&serde_json::to_vec(&plan)?).hex().to_owned()))
             .transpose()
+    }
+
+    pub(crate) fn blocked_by(mut self, told: Vec<Message>) -> Self {
+        if !told.is_empty() {
+            self.ready = None;
+        }
+        self.checked.blocked.extend(told);
+        self
     }
 }
 
@@ -364,6 +375,7 @@ fn answer(text: Text, applied: Option<Snapshot>, expected: i32, sight: Sight) ->
     };
     blocked.extend(ready.port_moves());
     let changes = rows(&ready, &stack);
+    let opens = opens(&ready);
     let folders = ready.folders.clone();
     let unrecorded = ready.is_unrecorded(applied.as_ref(), expected)?;
     let ready = blocked.is_empty().then_some(ready);
@@ -379,6 +391,7 @@ fn answer(text: Text, applied: Option<Snapshot>, expected: i32, sight: Sight) ->
             changes: Some(changes),
             changes_unknown,
             websites: Vec::new(),
+            opens,
             unrecorded,
             blocked,
         },
@@ -401,6 +414,7 @@ fn refused(refusals: Refusals, whole: &Whole<'_>, notes: &[Note], sight: &Sight)
             changes: None,
             changes_unknown: false,
             websites: Vec::new(),
+            opens: Vec::new(),
             unrecorded: false,
         },
         ready: None,
