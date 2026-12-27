@@ -12,8 +12,8 @@ use keel_testkit::{Builder, Harness, Who, tokio};
 
 use crate::create::{ended, reason};
 use crate::support::{
-    Agent, Answer, PATIENCE, container, done, eventually, failed, first_polled, id_of, listing,
-    own, polled, ran, rows, running,
+    Agent, Answer, PATIENCE, container, done, eventually, failed, first_polled, hex, id_of,
+    listing, own, polled, ran, rows, running,
 };
 use crate::{REMOTE, composed, data, run};
 
@@ -272,7 +272,13 @@ async fn removed(harness: &Harness, agent: &Agent) {
         !agent.asked(OP_REMOVE).is_empty()
     })
     .await;
-    assert_eq!(agent.asked(OP_REMOVE).len(), 1);
+    let mut asked = agent.asked(OP_REMOVE);
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0]["op"].take().is_string());
+    assert_eq!(
+        asked[0],
+        json!({ "op": null, "container": { "id": hex('a') } })
+    );
     assert!(rows(harness, PUBLICATION).await.is_empty());
 }
 
