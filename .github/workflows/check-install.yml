@@ -1,0 +1,82 @@
+name: Check install
+
+on:
+  push:
+    branches: [check/install-0.6.1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-install-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TARGET: '0.6.0'
+  FROM: '0.5.1'
+
+jobs:
+  check:
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [fresh-panel, update-panel, fresh-dns-ubuntu]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache the Debian 13 cloud image
+        if: matrix.job != 'fresh-dns-ubuntu'
+        uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        if: matrix.job != 'fresh-dns-ubuntu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Check on a clean Debian 13 machine
+        if: matrix.job != 'fresh-dns-ubuntu'
+        env:
+          CHECK_CACHE: ${{ github.workspace }}/.image-cache
+          CHECK_OUT: ${{ github.workspace }}/check-out
+        run: hack/check-install-vm.sh ${{ matrix.job == 'fresh-panel' && 'fresh' || 'update' }}
+
+      - name: Check KeelDNS on the Ubuntu runner itself
+        if: matrix.job == 'fresh-dns-ubuntu'
+        shell: bash
+        run: |
+          mkdir -p check-out
+          sudo systemctl start postgresql.service
+          timeout 60 sh -c 'until pg_isready -q; do sleep 1; done'
+          sudo bash hack/check-install-inside.sh dns "$TARGET" 2>&1 | tee check-out/transcript.log
+
+      - name: Collect the journals of the runner
+        if: failure() && matrix.job == 'fresh-dns-ubuntu'
+        shell: bash
+        run: |
+          mkdir -p check-out
+          sudo journalctl -u 'keel*' --no-pager \
+            | sed -E 's/(kok|kat)_[0-9a-zA-Z]+/\1_hidden/g' >check-out/journal.log
+
+      - name: Upload the output and the journals
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-${{ matrix.job }}
+          path: check-out
+          if-no-files-found: ignore
