@@ -82,7 +82,8 @@ keelTest.describe('components', { tag: TAG }, () => {
       );
       await expect(
         dialog.locator('.item', {
-          hasText: 'Sites, FTP accounts, Backups and Config files leave the menu for everyone',
+          hasText:
+            'Sites, FTP accounts, Copies, Rules, Schedules and Config files leave the menu for everyone',
         }),
       ).toHaveCount(1);
       await dialog.getByRole('button', { name: 'Turn off', exact: true }).click();

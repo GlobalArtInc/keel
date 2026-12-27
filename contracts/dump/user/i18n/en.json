@@ -7999,6 +7999,7 @@
             "here": "{local} on the server",
             "there": "{remote} in “{storage}”"
           },
+          "none_started": "No new copies started: there is nothing to copy, or the copies are already being made",
           "notice": "A new site is backed up by the rule “All sites” at once.",
           "scope": {
             "none": "not backed up",
@@ -8006,8 +8007,7 @@
             "own": "own settings",
             "sites": "Sites: {count}"
           },
-          "title": "Backup rules",
-          "none_started": "No new copies started: there is nothing to copy, or the copies are already being made"
+          "title": "Backup rules"
         },
         "run": {
           "title": "Site backup"
@@ -8082,9 +8082,11 @@
           "mode": "What to do",
           "mode.off": "Do not back up",
           "mode.own": "Back up its own way",
-          "page.keeping": "Where and how many",
-          "page.site": "Site",
-          "page.when": "When",
+          "page": {
+            "keeping": "Where and how many",
+            "site": "Site",
+            "when": "When"
+          },
           "schedule": "Expression",
           "site": "Site",
           "storage": "Send to a storage",

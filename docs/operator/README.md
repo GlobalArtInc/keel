@@ -689,9 +689,10 @@ encrypted copies there, so change it first if you forgot it.
 
 ### Which sites are copied
 
-One rule covers all sites. It has no screen yet, so set it with a command. This one makes a backup of
-every site at 3 at night, keeps the 3 newest on this server and the 14 newest in the storage; the `id`
-of the storage is in the answer of `keel ctl backup.storage.list`:
+One rule covers all sites. An administrator sets it in "Backups", "Rules"; a site can have a rule of its
+own there. The same can be done with a command. This one makes a backup of every site at 3 at night,
+keeps the 3 newest on this server and the 14 newest in the storage; the `id` of the storage is in the
+answer of `keel ctl backup.storage.list`:
 
 ```
 runuser -u keel -- keel ctl hosting.backup.rule.edit enabled=true schedule="0 3 * * *" keepLocal=3 keepRemote=14 storage=<id>
