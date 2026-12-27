@@ -373,8 +373,8 @@ new address.
   private ones only. When the interfaces cannot be read, the operation is refused; an empty list
   would say that the server has no address.
 - The same answer carries `site`, the `site_address` of this server, and `panel_known`, which says
-  that `panel_addresses` is not empty. A port on a `site_address` other than loopback is refused
-  without an address of the panel of the same family. The addresses of the panel are not told.
+  that `panel_addresses` holds an address of the same family as `site_address`. Without one a port on
+  a `site_address` other than loopback is refused. The addresses of the panel are not told.
 - Left out are the addresses no port is opened to the world on: loopback, link-local
   (`169.254.0.0/16`, `fe80::/10`), unspecified and multicast ones; `site_address`, where a port is
   seen by the panel alone; and the bridges of the engine: `docker0`, `docker_gwbridge`, the bridge a

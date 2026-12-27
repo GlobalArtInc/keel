@@ -9,7 +9,7 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, Digest, FileName, ImageRef, OperationId,
 };
 use keel_containers_rules::policy::is_private;
-use keel_containers_rules::ports::Published;
+use keel_containers_rules::ports::{Published, has_panel_for};
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -537,7 +537,7 @@ impl Server {
         Ok(Addresses {
             addresses: found.into_iter().map(|(_, address)| address).collect(),
             site,
-            panel_known: !self.policy.panel_addresses().is_empty(),
+            panel_known: has_panel_for(site, &self.policy),
         })
     }
 

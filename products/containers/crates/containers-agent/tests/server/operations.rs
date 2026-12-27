@@ -224,6 +224,11 @@ fn the_address_for_sites_is_told_and_only_whether_the_panel_is_known() {
             "10.20.0.5",
             true,
         ),
+        (
+            json!({ "site_address": "10.20.0.5", "panel_addresses": ["fd00::1"] }),
+            "10.20.0.5",
+            false,
+        ),
     ] {
         policy["engine"] = json!("docker");
         let told = room.server_with(policy).addresses().unwrap();

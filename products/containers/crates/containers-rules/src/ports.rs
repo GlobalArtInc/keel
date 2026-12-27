@@ -277,7 +277,7 @@ pub(crate) fn refusals(ports: &[Port], policy: &Policy) -> Vec<Refusal> {
                     .with("address", published.address),
             );
         }
-        if published.panel_only && panels_of(published.address, policy).next().is_none() {
+        if published.panel_only && !has_panel_for(published.address, policy) {
             refusals.push(
                 Refusal::new("containers.refusal.port_without_panel", address_field)
                     .with("address", published.address),
@@ -308,6 +308,10 @@ pub fn is_address_of_a_server(address: IpAddr) -> bool {
                 && address.to_ipv4_mapped().is_none()
         }
     }
+}
+
+pub fn has_panel_for(address: IpAddr, policy: &Policy) -> bool {
+    panels_of(address, policy).next().is_some()
 }
 
 fn panels_of(address: IpAddr, policy: &Policy) -> impl Iterator<Item = &IpAddr> {
