@@ -5,8 +5,9 @@ use keel_testkit::{Harness, tokio};
 use crate::create::{ended, new_digest, reason, stopped_halfway};
 use crate::data;
 use crate::publications::{
-    CREATE, DOMAIN, IN_PROGRESS, OPERATIONS, PORT_PUBLISHED, PORTS_CHANGED, SERVER_PORT_TAKEN,
-    asked, at, booted, error, hosted, leads_to, on_field, port, tried, with_panel,
+    CREATE, DOMAIN, IN_PROGRESS, OP_REVERT, OPERATIONS, PORT_PUBLISHED, PORTS_CHANGED, REVERT,
+    SERVER_PORT_TAKEN, asked, at, booted, error, hosted, leads_to, on_field, port, tried,
+    with_panel,
 };
 use crate::support::{
     Agent, Answer, container, done, eventually, hex, id_of, listing, own, refused, rows, running,
@@ -21,10 +22,12 @@ const CLOSE: &str = "containers.container.port.close";
 const REMOVE: &str = "containers.container.port.remove";
 const ADDRESSES: &str = "containers.container.port.addresses";
 const PAGE: &str = "containers.container.get";
+const REVERT_PREVIEW: &str = "containers.container.revert.preview";
 const OP_CHANGE: &str = "containers.change";
 const OP_GET: &str = "containers.get";
 const OP_WAIT: &str = "containers.op.wait";
 const STATE: &str = "containers.update.state";
+const EXTRA_FIELD: &str = "keel.schema.additionalProperties";
 const HERE: &str = "127.0.0.1";
 const PUBLIC: &str = "192.0.2.1";
 const PRIVATE: &str = "10.0.0.5";
@@ -35,7 +38,7 @@ type Place = (&'static str, u16, u16);
 fn docker() -> Agent {
     let agent = Agent::start();
     runs(&agent, 'a', &PORTS);
-    knows(&agent, 'a', &PORTS);
+    knows(&agent, 'a', &PORTS, None);
     agent.answers(
         "containers.addresses",
         Answer::Gives(json!({ "addresses": [PUBLIC, PRIVATE] })),
@@ -45,6 +48,7 @@ fn docker() -> Agent {
 
 fn runs(agent: &Agent, digit: char, ports: &[Place]) {
     let mut api = own("api", digit, true, 1);
+    api["record"]["has_previous"] = json!(true);
     let seen = ports.iter();
     let seen =
         seen.map(|(address, number, inside)| port(address, *number, &format!("{inside}/tcp")));
@@ -60,13 +64,17 @@ fn runs(agent: &Agent, digit: char, ports: &[Place]) {
     agent.answers("containers.list", Answer::Gives(all));
 }
 
-fn knows(agent: &Agent, digit: char, ports: &[Place]) {
+fn knows(agent: &Agent, digit: char, ports: &[Place], previous: Option<&[Place]>) {
     let mut api = own("api", digit, true, 1);
-    api["spec"] = json!({
-        "name": "api", "image": { "reference": api["image"] }, "restart": "always",
-        "ports": described(ports),
-    });
-    api["previous"] = Value::Null;
+    let image = api["image"].clone();
+    let spec = |ports: &[Place]| {
+        json!({
+            "name": "api", "image": { "reference": image }, "restart": "always",
+            "ports": described(ports),
+        })
+    };
+    api["spec"] = spec(ports);
+    api["previous"] = previous.map(spec).into();
     api["mounts"] = json!([]);
     agent.answers(OP_GET, Answer::Gives(api));
 }
@@ -74,7 +82,8 @@ fn knows(agent: &Agent, digit: char, ports: &[Place]) {
 fn makes(agent: &Agent, digit: char, ports: &[Place]) {
     let made = json!({ "container": 1, "id": hex(digit), "image": new_digest() });
     let state = json!({ "step": "commit", "outcome": { "done": made.clone() } });
-    agent.answers(OP_CHANGE, done(made));
+    agent.answers(OP_CHANGE, done(made.clone()));
+    agent.answers(OP_REVERT, done(made));
     agent.answers(STATE, Answer::Gives(state));
     runs(agent, digit, ports);
 }
@@ -119,7 +128,7 @@ async fn listed(harness: &Harness, name: &str) -> Vec<(String, [bool; 4])> {
 }
 
 async fn nothing_is_ordered(harness: &Harness, agent: &Agent) {
-    assert!(agent.asked(OP_CHANGE).is_empty());
+    assert!(agent.order(&[OP_CHANGE, OP_REVERT]).is_empty());
     assert!(rows(harness, OPERATIONS).await.is_empty());
 }
 
@@ -223,9 +232,13 @@ async fn a_port_is_opened_only_on_an_address_of_the_server_and_closed_again() {
             "{address}"
         );
     }
-    let forged = json!({ "id": line, "address": "0.0.0.0", "addresses": ["0.0.0.0"] });
-    let forged = error(&harness, OPEN, forged).await;
-    assert_eq!(forged.code, ErrorCode::Validation);
+    let recorded = json!({ "engine_id": hex('a'), "ports": [], "previous": null });
+    for (field, value) in [("addresses", json!([PUBLIC])), ("recorded", recorded)] {
+        let mut forged = json!({ "id": line, "address": PUBLIC });
+        forged[field] = value;
+        let (_, refused) = on_field(&harness, OPEN, forged).await;
+        assert_eq!(refused, EXTRA_FIELD, "{field}");
+    }
     nothing_is_ordered(&harness, &agent).await;
     let offered = data(&harness, ADDRESSES, json!({ "scope": { "id": line } })).await;
     let offered = offered["data"].as_array().expect("the choices").iter();
@@ -237,7 +250,7 @@ async fn a_port_is_opened_only_on_an_address_of_the_server_and_closed_again() {
     data(&harness, OPEN, json!({ "id": line, "address": PUBLIC })).await;
     ended(&harness, OPEN, "done").await;
 
-    knows(&agent, 'c', &opened);
+    knows(&agent, 'c', &opened, None);
     makes(&agent, 'd', &PORTS);
     let line = format!("{id}/192.0.2.1:8082/tcp");
     data(&harness, CLOSE, json!({ "id": line })).await;
@@ -318,6 +331,15 @@ async fn the_agent_tells_the_ports_of_an_own_container_and_nobody_changes_those_
             assert_eq!(refused(&harness, function, wanted).await, PORTS_CHANGED);
         }
     }
+    let line = format!("{id}/127.0.0.1:8082/tcp");
+    let same = json!({ "id": line, "port": 81, "serverPort": 8082 });
+    assert_eq!(
+        on_field(&harness, EDIT, same).await,
+        at("serverPort", "containers.container.port.error.same")
+    );
+    knows(&agent, 'c', &PORTS, None);
+    let made_again = refused(&harness, REMOVE, json!({ "id": line })).await;
+    assert_eq!(made_again, PORTS_CHANGED);
     nothing_is_ordered(&harness, &agent).await;
     assert_eq!(
         listed(&harness, "stranger").await,
@@ -332,5 +354,42 @@ async fn the_agent_tells_the_ports_of_an_own_container_and_nobody_changes_those_
     );
     let page = data(&harness, PAGE, json!({ "id": id })).await;
     assert_eq!(page["isStale"], json!(true));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_opens_a_port_to_the_internet_only_when_it_is_told_to() {
+    let agent = docker();
+    let harness = agent.boot().await;
+    let one = json!({ "id": api(&harness).await });
+    knows(&agent, 'a', &PORTS, Some(&PORTS[..2]));
+    let preview = data(&harness, REVERT_PREVIEW, one.clone()).await;
+    assert!(preview["text"].is_string());
+    assert_eq!(preview["banner"], Value::Null);
+    assert_eq!(preview["option"], Value::Null);
+
+    knows(&agent, 'a', &PORTS[..2], Some(&PORTS));
+    let preview = data(&harness, REVERT_PREVIEW, one.clone()).await;
+    let banner = preview["banner"].as_str().expect("a banner");
+    assert!(banner.contains("192.0.2.1:9000"), "{banner}");
+    assert!(!banner.contains(HERE), "{banner}");
+    assert_eq!(preview["option"]["param"], json!("open"));
+    assert_eq!(preview["option"]["always"], json!(true));
+    let refused = error(&harness, REVERT, one.clone()).await;
+    assert_eq!(refused.key, "containers.container.error.revert_opens");
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.params["address"], json!("192.0.2.1:9000"));
+    nothing_is_ordered(&harness, &agent).await;
+
+    makes(&agent, 'c', &PORTS);
+    let mut told = one.clone();
+    told["open"] = json!(true);
+    data(&harness, REVERT, told).await;
+    ended(&harness, REVERT, "done").await;
+    assert_eq!(agent.asked(OP_REVERT)[0]["id"], json!(hex('a')));
+
+    agent.answers(OP_GET, Answer::Silent);
+    let silent = error(&harness, REVERT_PREVIEW, one).await;
+    assert_eq!(silent.key, "containers.server.error.no_answer");
     harness.finish().await;
 }

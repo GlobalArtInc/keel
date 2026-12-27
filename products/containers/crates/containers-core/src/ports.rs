@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroU16;
 use std::time::Duration;
@@ -42,6 +43,7 @@ const ADDRESSES: &str = "containers.container.port.addresses";
 const ERROR_IN_STACK: &str = "containers.container.port.error.in_stack";
 const ERROR_ADDRESS: &str = "containers.container.port.error.address";
 const ERROR_REPEATED: &str = "containers.container.port.error.repeated";
+const ERROR_SAME: &str = "containers.container.port.error.same";
 const TITLE_ADD: &str = "containers.container.port.action.add";
 const TITLE_EDIT: &str = "containers.container.port.action.edit";
 const TITLE_OPEN: &str = "containers.container.port.action.open";
@@ -289,6 +291,17 @@ fn place_of(port: &Port) -> (IpAddr, NonZeroU16, Protocol) {
 
 fn is_open(port: &Port) -> bool {
     !stands_on(port).is_loopback()
+}
+
+pub(crate) fn opened_again(recorded: &Recorded) -> Option<String> {
+    let present: Vec<_> = recorded.ports.iter().map(place_of).collect();
+    let previous = recorded.previous.iter().flatten();
+    let places: BTreeSet<SocketAddr> = previous
+        .filter(|port| is_open(port) && !present.contains(&place_of(port)))
+        .map(|port| SocketAddr::new(stands_on(port), port.server_port.get()))
+        .collect();
+    let places: Vec<String> = places.iter().map(SocketAddr::to_string).collect();
+    (!places.is_empty()).then(|| places.join(", "))
 }
 
 fn is_tcp(port: &Port) -> bool {
@@ -625,10 +638,14 @@ fn edit() -> FunctionDef {
             let wanted = port_of_this_server(asked.port, Some(asked.server_port))?;
             let held = held(&call, container, asked.recorded.as_ref()).await?;
             let place = held.place(line, is_tcp)?;
+            let former = &held.ports[place];
             let port = Port {
-                address: Some(stands_on(&held.ports[place])),
+                address: Some(stands_on(former)),
                 ..wanted
             };
+            if place_of(&port) == place_of(former) && port.container_port == former.container_port {
+                return Err(KeelError::conflict(ERROR_SAME).field(SERVER_PORT));
+            }
             let ports = held.with(place, port.clone());
             altered(&call, EDIT, held, ports, Some(port), Some(SERVER_PORT)).await
         })
