@@ -37,7 +37,7 @@ use keel_types::Principal;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::json;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -67,6 +67,9 @@ pub(crate) use reply::acceptable_request_id;
 
 pub(crate) const API_PREFIX: &str = "/api/v1";
 pub const BODY_LIMIT: usize = 1024 * 1024;
+pub const GUEST_BODY_LIMIT: usize = 32 * 1024;
+pub const GUEST_BODY_PATIENCE: Duration = Duration::from_secs(10);
+pub const GUEST_BODIES: usize = 16;
 pub const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const PIPE_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
@@ -74,6 +77,7 @@ const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
     pub body_limit: usize,
+    pub guest_patience: Duration,
     pub frontend: Option<Frontend>,
     pub sse_replay_window: u64,
     pub sse_keep_alive: Duration,
@@ -86,6 +90,7 @@ impl Default for HttpOptions {
     fn default() -> Self {
         Self {
             body_limit: BODY_LIMIT,
+            guest_patience: GUEST_BODY_PATIENCE,
             frontend: None,
             sse_replay_window: SSE_REPLAY_WINDOW,
             sse_keep_alive: SSE_KEEP_ALIVE,
@@ -183,6 +188,7 @@ pub(crate) struct Shared {
     streams: Arc<Streams>,
     tails: Arc<Streams>,
     pipes: Arc<Pipes>,
+    guest_bodies: Semaphore,
 }
 
 pub struct Served {
@@ -212,6 +218,7 @@ impl Http {
                 streams,
                 tails,
                 pipes,
+                guest_bodies: Semaphore::new(GUEST_BODIES),
             }),
         }
     }

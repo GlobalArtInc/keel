@@ -335,6 +335,15 @@ The request side follows these rules:
   that is not JSON answers `keel.error.body_not_json`. The limit is a kernel constant, not a
   configuration key; its one exception is the multipart body of an `upload`, bounded by the sum
   of its file fields' `maxBytes` plus 64 KiB for the `params` part.
+- A guest, a caller that presents no credential, has less room and less time. The body of its call
+  is at most 32 KiB, a larger one being refused as above with this `limit`, and has 10 seconds to
+  arrive, after which the answer is `503 unavailable` with `keel.error.timeout`. An `Endpoint` keeps
+  1 MiB for a guest, since a delivery of a neighbour reaches the peers hook without a credential, but
+  at most 16 guest bodies are read at the same time, each for up to 10 seconds: with no place free
+  the answer is `503 unavailable` with `keel.error.unavailable`, and a late body is answered as that
+  of a call. The place is given back once the body is read, before the handler runs, and a caller with
+  a credential takes none. A byte stream, an `upload` and a `download` refuse a guest before the body
+  is read. These too are kernel constants.
 - A `GET` carries the parameters in the query string, either as one `q` member holding a JSON
   object (`?q={"search":"www","page":1}`) or as `key=value` pairs, where a value that parses as
   JSON is taken as that value and any other value as a string. A `q` that is not JSON or not an

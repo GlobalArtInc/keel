@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes};
 use axum::extract::multipart::{Field, Multipart, MultipartError};
 use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::header::{
@@ -15,12 +15,12 @@ use futures::StreamExt;
 use keel_sdk::multipart::{PARAMS_LIMIT, PARAMS_PART};
 use keel_sdk::system::{Endpoint, EndpointMethod, EndpointRequest};
 use keel_sdk::{Download, KeelError};
-use keel_types::{ErrorCode, FieldError, FileAttrs, Kind, Level};
+use keel_types::{ErrorCode, FieldError, FileAttrs, Kind, Level, Principal};
 use serde_json::{Map, Value};
 
 use super::Shared;
 use super::auth::{self, Caller};
-use super::call::{body, from_query, options, respond};
+use super::call::{body, from_query, in_time, options, read, respond};
 use super::events::KEEP_ALIVE_FLOOR;
 use super::lines::{self, Tail};
 use super::live::Live;
@@ -75,14 +75,9 @@ pub(super) async fn post(
         let pairs = Query::<Vec<(String, String)>>::try_from_uri(request.uri())
             .map(|Query(pairs)| pairs)
             .unwrap_or_default();
-        return match to_bytes(request.into_body(), state.options.body_limit).await {
+        return match received(&state, &caller.principal, request.into_body()).await {
             Ok(body) => answer(endpoint, caller, &headers, pairs, body.to_vec()).await,
-            Err(error) => reply::error(
-                KeelError::validation("keel.error.body_too_large")
-                    .param("limit", state.options.body_limit)
-                    .source(error),
-                &caller.request_id,
-            ),
+            Err(error) => reply::error(error, &caller.request_id),
         };
     }
     if let Some(allowed) = endpoint_elsewhere(&live, &module, &name, EndpointMethod::Post) {
@@ -103,6 +98,18 @@ pub(super) async fn post(
         _ => body(request, state.options.body_limit).await,
     };
     serve(&state, &live, function, caller, &headers, params).await
+}
+
+async fn received(state: &Shared, principal: &Principal, body: Body) -> Result<Bytes, KeelError> {
+    let reading = read(body, state.options.body_limit);
+    if principal.level != Level::Guest {
+        return reading.await;
+    }
+    let _place = state
+        .guest_bodies
+        .try_acquire()
+        .map_err(|full| KeelError::unavailable("keel.error.unavailable").source(full))?;
+    in_time(state.options.guest_patience, reading).await
 }
 
 fn endpoint<'a>(

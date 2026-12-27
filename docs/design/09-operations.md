@@ -505,8 +505,9 @@ warning, so that the section of a disabled product stays valid. A misspelt key i
 a message naming the file and the key. An empty file is the same as no file. The default listen
 port of the installation is open ([11-decisions.md](11-decisions.md)); the value above is only an
 example, and M0 keeps the provisional default `127.0.0.1:1500` while the port is undecided. The
-body limit of a request is a kernel constant, 1 MiB, not a key of this file; the multipart body
-of an `upload` is bounded by its file fields instead ([10-contracts.md](10-contracts.md)). Two more
+body limit of a request is a kernel constant, 1 MiB, and 32 KiB for a call without a credential, not
+a key of this file; the multipart body of an `upload` is bounded by its file fields instead
+([10-contracts.md](10-contracts.md)). Two more
 constants bound what an HTTP/2 connection takes in before anybody reads it: 1 MiB for a stream and
 16 MiB for the connection, so a request that is read slowly holds up no other that a proxy sends
 through the same connection. The runtime binds

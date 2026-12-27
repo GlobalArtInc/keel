@@ -1,8 +1,18 @@
+use std::io;
+use std::task::Poll;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::Request;
+use futures::stream;
 use keel_kernel::http::HttpOptions;
 use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Endpoint, EndpointRequest};
-use keel_testkit::{Harness, Who};
+use keel_testkit::{Harness, PRINCIPAL_HEADER, Who};
+use tokio::sync::mpsc;
+use tower::ServiceExt;
 
 const ECHO: &str = "/api/v1/x/relay/echo";
 const STATUS: &str = "/api/v1/x/relay/status";
@@ -161,5 +171,58 @@ async fn an_endpoint_sees_the_authenticated_caller_and_its_body_is_capped() {
         .await;
     assert_eq!(forged.status, 401, "{}", forged.body);
     http.stop().await.unwrap();
+    harness.finish().await;
+}
+
+async fn echoed(router: Router, who: Who, body: Body) -> (u16, Value) {
+    let request = Request::post(ECHO)
+        .header(PRINCIPAL_HEADER, who.login())
+        .body(body)
+        .expect("a request");
+    let response = router.oneshot(request).await.expect("an answer");
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await;
+    let body = serde_json::from_slice(&bytes.expect("a body")).expect("JSON");
+    (status, body)
+}
+
+#[tokio::test]
+async fn an_endpoint_reads_sixteen_guest_bodies_at_once_and_none_of_them_for_long() {
+    let harness = boot().await;
+    let router = harness.router_with(HttpOptions::default());
+    let (reading, mut begun) = mpsc::unbounded_channel();
+    let silent = || {
+        let reading = reading.clone();
+        Body::from_stream(stream::poll_fn(move |_| {
+            let _ = reading.send(());
+            Poll::<Option<io::Result<Vec<u8>>>>::Pending
+        }))
+    };
+    let held: Vec<_> = (0..16)
+        .map(|_| tokio::spawn(echoed(router.clone(), Who::Guest, silent())))
+        .collect();
+    for _ in &held {
+        begun.recv().await.expect("a body is being read");
+    }
+    let (status, refused) = echoed(router.clone(), Who::Guest, Body::from("{}")).await;
+    assert_eq!(status, 503, "{refused}");
+    assert_eq!(refused["error"]["key"], json!("keel.error.unavailable"));
+    let (status, taken) = echoed(router.clone(), Who::Admin, Body::from("{}")).await;
+    assert_eq!(status, 200, "{taken}");
+    for reader in held {
+        reader.abort();
+        let left = reader.await.expect_err("the reader is stopped");
+        assert!(left.is_cancelled(), "{left}");
+    }
+    let (status, taken) = echoed(router, Who::Guest, Body::from("{}")).await;
+    assert_eq!(status, 200, "{taken}");
+
+    let hurried = harness.router_with(HttpOptions {
+        guest_patience: Duration::from_millis(50),
+        ..HttpOptions::default()
+    });
+    let (status, late) = echoed(hurried, Who::Guest, silent()).await;
+    assert_eq!(status, 503, "{late}");
+    assert_eq!(late["error"]["key"], json!("keel.error.timeout"));
     harness.finish().await;
 }

@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
+use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -8,6 +10,7 @@ use axum::http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, HOST, IF_NONE_MATCH, ORIGIN,
 };
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use futures::stream;
 use keel_kernel::dispatcher::{CallOptions, Dispatcher};
 use keel_kernel::http::{
     IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION, ON_BEHALF_OF, ON_BEHALF_REFUSED, REQUEST_ID,
@@ -1252,6 +1255,36 @@ async fn the_body_limit_is_enforced_and_a_non_json_body_is_refused() {
         )
         .await;
     assert_eq!(empty.status, StatusCode::OK, "{}", empty.body);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_guest_has_less_room_and_less_time_for_a_body_than_a_signed_in_caller() {
+    let bench = bench_with(
+        Composition::new().module(&PROBE),
+        HttpOptions {
+            guest_patience: Duration::from_millis(50),
+            ..HttpOptions::default()
+        },
+    )
+    .await;
+    let guest = || Request::post("/api/v1/call/probe.ping");
+    let large = || Body::from(" ".repeat(33 * 1024));
+    let refused = bench.send(guest().body(large()).expect("a request")).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.key(), "keel.error.body_too_large");
+    assert_eq!(refused.body["error"]["params"]["limit"], json!(32 * 1024));
+
+    let signed_in = guest().header(AUTHORIZATION, format!("Bearer {}", user()));
+    let taken = bench
+        .send(signed_in.body(large()).expect("a request"))
+        .await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+
+    let silent = Body::from_stream(stream::pending::<io::Result<Vec<u8>>>());
+    let late = bench.send(guest().body(silent).expect("a request")).await;
+    assert_eq!(late.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(late.key(), "keel.error.timeout");
     bench.finish().await;
 }
 
