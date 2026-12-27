@@ -472,6 +472,12 @@ impl Yard<'_> {
         self.asked(object_create::CREATE, place, text, false).await
     }
 
+    async fn closed(&self, text: &str) -> Value {
+        let reply = self.check(YARD, text).await;
+        assert_eq!(parts(&reply, "outcome"), ["closed"]);
+        parts(&reply, "error")[0].clone()
+    }
+
     async fn sample(&self, kind: &str) -> Option<String> {
         let params = json!({ "cluster": self.cluster, "kind": kind });
         let page = call(self.harness, object_create::START, params).await;
@@ -511,6 +517,13 @@ fn settings(name: &str) -> Value {
     json!({
         "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": name },
         "data": { "password": VALUE },
+    })
+}
+
+fn keyed(name: &str) -> Value {
+    json!({
+        "apiVersion": "v1", "kind": "Secret", "metadata": { "name": name },
+        "data": { "password": packed(VALUE) },
     })
 }
 
@@ -564,6 +577,9 @@ async fn create() {
         }
     }
     assert_eq!(proven, 16, "a kind of the level work has no sample here");
+    let own = keyed("own").to_string();
+    let reason = yard.closed(&own).await;
+    assert_eq!(reason, json!("kube.object.refusal.create_full.text"));
 
     let image = json!({ "name": "web", "image": "registry.example.com/web:1" });
     let service = json!({
@@ -641,7 +657,7 @@ async fn create() {
     assert_eq!(parts(&reply, "outcome"), ["created", "refused", "unsent"]);
 
     let full = json!({ "id": cluster, "access": "full", "scope": "all", "secrets": false });
-    let changed = call(&harness, ACCESS, full).await;
+    let changed = call(&harness, ACCESS, full.clone()).await;
     let former = data(&changed)["cleanupCommand"][0].as_str();
     shell(&harness, former.expect("a command for the former rights"));
     applied(&harness, &with(wanted, json!({ "access": "full" }))).await;
@@ -672,6 +688,28 @@ async fn create() {
     let page = yard.opened(&parts(&reply, "open")[2]).await;
     assert_eq!(page["refusal"], Value::Null);
 
+    let reason = yard.closed(&own).await;
+    assert_eq!(reason, json!(format!("{SECRETS_OFF}.text")));
+    data(&call(&harness, ACCESS, with(full, json!({ "secrets": true }))).await);
+    let sample = yard.sample("secret").await.expect("a sample");
+    let text = [sample, own].join("\n---\n");
+    for outcome in ["created", "exists"] {
+        let reply = yard.create(YARD, &text).await;
+        assert_eq!(parts(&reply, "outcome"), [outcome; 2], "{}", data(&reply));
+        for open in parts(&reply, "open") {
+            let page = yard.opened(&open).await;
+            assert_eq!(page["refusal"], Value::Null, "{open}");
+            assert!(!repeats(&page.to_string()), "{open} shows a value");
+        }
+    }
+    for (name, field, value) in [
+        ("my-secret", "greeting", "hello"),
+        ("own", "password", VALUE),
+    ] {
+        let read = format!("kubectl -n {YARD} get secret {name} -o jsonpath='{{.data.{field}}}'");
+        assert_eq!(shell(&harness, &read), packed(value), "{name}");
+    }
+
     flushed(&harness).await;
     let trail = "SELECT concat_ws(' ', status, params_redacted->>'name') FROM audit_call
                  WHERE function = 'kube.object.create' AND params_redacted->>'namespace' = 'yard-counted'";
@@ -681,7 +719,9 @@ async fn create() {
     let log = captured.text();
     assert!(log.contains(WATCHED));
     assert!(!repeats(&log), "the log holds a value");
-    assert_eq!(tables_holding(&harness, VALUE).await, Vec::<String>::new());
+    for value in [VALUE.to_owned(), packed(VALUE)] {
+        assert_eq!(tables_holding(&harness, &value).await, Vec::<String>::new());
+    }
     let places = [YARD, GUARDED, COUNTED, FRESH].join(" ");
     shell(
         &harness,

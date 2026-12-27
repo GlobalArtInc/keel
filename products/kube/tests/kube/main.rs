@@ -24,6 +24,7 @@ mod pods;
 mod poll;
 mod reads;
 mod rights;
+mod secret_create;
 mod secrets;
 mod services;
 mod showing;
