@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
@@ -9,7 +11,7 @@ use keel::sdk::sea_orm::{
 
 use keel_host::api::{AccountState, HostExecutor, Origin, UserCheck};
 
-use crate::api::{HostNaming, Naming};
+use crate::api::{HostNaming, Naming, account_labels};
 use crate::asked::{self, Asked};
 use crate::close::CLOSE;
 use crate::form::{LINKED, PRINCIPAL_GET, onto, renamed, text};
@@ -320,15 +322,36 @@ pub(crate) fn options() -> FunctionDef {
                 .await?;
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
+            let accounts = account_hints(&call, &rows).await?;
             Ok(Choices {
                 data: rows
                     .into_iter()
-                    .map(|row| Choice::new(row.id, row.name))
+                    .map(|row| {
+                        let choice = Choice::new(row.id, row.name);
+                        match accounts.get(&row.account_id) {
+                            Some(label) => choice.hint(label.as_str()),
+                            None => choice,
+                        }
+                    })
                     .collect(),
                 more,
                 total: None,
             })
         })
+}
+
+async fn account_hints<P>(
+    call: &Call<P>,
+    rows: &[user::Model],
+) -> Result<BTreeMap<String, String>> {
+    let several = matches!(
+        call.account_scope(),
+        AccountScope::All | AccountScope::Subtree(_)
+    );
+    if !several || rows.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    account_labels(call, rows.iter().map(|row| row.account_id.as_str())).await
 }
 
 pub(crate) async fn drop_rows<C: ConnectionTrait>(

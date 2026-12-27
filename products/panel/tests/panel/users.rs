@@ -4,9 +4,9 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::{ErrorCode, TaskState};
+use keel::types::{ErrorCode, Scope, TaskState};
 use keel_system::tasks::api::Drain;
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::support::{
     FIRST_UID, LAST_UID, PATIENCE, Site, create, data, eventually, panel, rows, state_becomes,
@@ -24,6 +24,7 @@ BEGIN
 END $$;
 CREATE TRIGGER refuse_active BEFORE UPDATE ON hosting_user FOR EACH ROW EXECUTE FUNCTION refuse_active();
 ";
+const OPTIONS: &str = "hosting.user.options";
 const REMOVAL_ATTEMPTS: usize = 6;
 const SETTLE: Duration = Duration::from_millis(500);
 const REFUSALS: &str =
@@ -559,5 +560,46 @@ async fn a_person_retries_a_user_pending_for_over_a_minute_and_not_a_fresh_one()
         .await;
     assert_eq!(data(&old)["state"], json!("pending"));
     state_becomes(&harness, &id, "active").await;
+    harness.finish().await;
+}
+
+fn offered(reply: &Reply) -> Vec<(String, Option<String>)> {
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    data(reply)["data"]
+        .as_array()
+        .expect("the choices")
+        .iter()
+        .map(|choice| {
+            let id = text(&choice["value"]).expect("an id");
+            (id, choice.get("hint").and_then(text))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_choice_of_a_user_names_its_account_to_a_caller_of_several_accounts_alone() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    let bob = create(&harness, Who::A2, "bob").await;
+    for id in [&alice, &bob] {
+        state_becomes(&harness, id, "active").await;
+    }
+    let named = |id: &str, account: Option<&str>| (id.to_owned(), account.map(str::to_owned));
+    let mut both = [named(&alice, Some("a1")), named(&bob, Some("a2"))];
+    both.sort();
+    for who in [Who::Admin, Who::Reseller] {
+        let reply = harness.call(who, OPTIONS, json!({})).await;
+        assert_eq!(offered(&reply), both, "{who}");
+    }
+    let own = harness.call(Who::A1, OPTIONS, json!({})).await;
+    assert_eq!(offered(&own), [named(&alice, None)]);
+
+    let mut token = harness.principal(Who::Admin).clone();
+    token.scope = Scope::Functions(vec!["hosting.*".to_owned()]);
+    let reply = harness.call_as_principal(&token, OPTIONS, json!({})).await;
+    let mut unnamed = [named(&alice, None), named(&bob, None)];
+    unnamed.sort();
+    assert_eq!(offered(&reply), unnamed);
     harness.finish().await;
 }

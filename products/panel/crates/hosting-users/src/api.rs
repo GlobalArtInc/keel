@@ -1,6 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
+use keel::sdk::serde_json;
+use keel::types::ErrorCode;
 use keel_host::api::Origin;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +18,32 @@ pub trait HostingUsers: Send + Sync {
     async fn get(&self, db: &Db, id: &Id) -> Result<Option<HostingUser>>;
     async fn named(&self, db: &Db, name: &str) -> Result<Option<HostingUser>>;
     async fn sole(&self, db: &Db, scope: &AccountScope) -> Result<Option<HostingUser>>;
+}
+
+const ACCOUNT_OPTIONS: &str = "keel.account.options";
+
+pub async fn account_labels<P>(
+    call: &Call<P>,
+    accounts: impl IntoIterator<Item = &str>,
+) -> Result<BTreeMap<String, String>> {
+    if !call.principal().scope.admits(ACCOUNT_OPTIONS) {
+        return Ok(BTreeMap::new());
+    }
+    let accounts: BTreeSet<&str> = accounts.into_iter().collect();
+    let answer = match call
+        .invoke(ACCOUNT_OPTIONS, json!({ "values": accounts }))
+        .await
+    {
+        Ok(answer) => answer,
+        Err(error) if error.code() == ErrorCode::Forbidden => return Ok(BTreeMap::new()),
+        Err(error) => return Err(error),
+    };
+    let choices: Choices = serde_json::from_value(answer)?;
+    Ok(choices
+        .data
+        .into_iter()
+        .map(|choice| (choice.value, choice.label))
+        .collect())
 }
 
 pub const NOT_A_DIRECTORY: &str = "hosting.file.error.not_directory";

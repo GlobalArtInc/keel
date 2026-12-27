@@ -46,6 +46,7 @@ const LEAVE: &str = "UPDATE containers_publication SET state = 'leaving'";
 const COMPONENT_OFF: &str = "keel.error.component_off";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const NO_ZONE: &str = "hosting.site.error.no_zone";
+const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
 const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id";
 const HOSTING_OFF: &str = "containers.publication.error.hosting_off";
 const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
@@ -1387,6 +1388,26 @@ async fn a_publication_adds_the_record_when_it_is_asked_to_and_a_refusal_leaves_
     assert_eq!(
         on_field(&harness, CREATE, recorded(plain.clone(), "app.example")).await,
         at("domain", NO_ZONE)
+    );
+    data(
+        &harness,
+        "dns.zone.create",
+        json!({ "name": "main.example" }),
+    )
+    .await;
+    let root = json!({ "values": [harness.fixtures().accounts.root] });
+    let label = data(&harness, "keel.account.options", root).await["data"][0]["label"].clone();
+    let refused = error(
+        &harness,
+        CREATE,
+        recorded(plain.clone(), "app.main.example"),
+    )
+    .await;
+    assert_eq!(refused.fields[0].path, "domain");
+    assert_eq!(refused.fields[0].key.as_deref(), Some(ZONE_OF_ACCOUNT));
+    assert_eq!(
+        json!(refused.fields[0].params),
+        json!({ "name": "app.main.example", "zone": "main.example", "account": label })
     );
     assert!(rows(&harness, PUBLICATION).await.is_empty());
     assert!(rows(&harness, SITES).await.is_empty());

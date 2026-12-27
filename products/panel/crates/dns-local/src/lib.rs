@@ -2,9 +2,9 @@ use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
-use keel::types::{ErrorCode, FieldError};
+use keel::types::{ErrorCode, FieldError, Scope};
 use keel_hosting_web::api::{
-    AfterCommit, DnsProvider, HeldZone, Invoke, Placed, SiteZone, ZoneRecord,
+    AfterCommit, DnsProvider, HeldZone, Invoke, Placed, SiteZone, ZoneHolder, ZoneRecord,
 };
 
 const CREATE: &str = "dns.zone.create";
@@ -92,15 +92,23 @@ impl DnsProvider for Local {
         if self.foreign(invoke, site).await? {
             return Ok(None);
         }
-        let page = invoke(
-            LIST,
-            json!({
-                "pageSize": WHOLE_PAGE,
-                "filters": [{ "key": "name", "value": enclosing(&site.name) }],
-            }),
-        )
-        .await?;
-        Ok(longest(&page, site))
+        Ok(longest(&zones_around(invoke, &site.name).await?, site))
+    }
+
+    async fn holder(
+        &self,
+        invoke: &Invoke<'_>,
+        scope: &Scope,
+        site: &SiteZone,
+    ) -> Result<Option<ZoneHolder>> {
+        if !scope.admits(LIST) {
+            return Ok(None);
+        }
+        match zones_around(invoke, &site.name).await {
+            Ok(page) => Ok(stranger(&page, site)),
+            Err(error) if error.code() == ErrorCode::Forbidden => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     async fn add_addresses(
@@ -185,6 +193,34 @@ fn enclosing(name: &str) -> Vec<&str> {
     std::iter::once(name)
         .chain(name.match_indices('.').map(|(at, _)| &name[at + 1..]))
         .collect()
+}
+
+async fn zones_around(invoke: &Invoke<'_>, name: &str) -> Result<Value> {
+    invoke(
+        LIST,
+        json!({
+            "pageSize": WHOLE_PAGE,
+            "filters": [{ "key": "name", "value": enclosing(name) }],
+        }),
+    )
+    .await
+}
+
+fn stranger(page: &Value, site: &SiteZone) -> Option<ZoneHolder> {
+    let (zone, row) = page["data"]
+        .as_array()?
+        .iter()
+        .filter(|row| !belongs(row, site))
+        .filter_map(|row| Some((row["name"].as_str()?, row)))
+        .filter(|(zone, _)| owner_name(&site.name, zone).is_some())
+        .max_by_key(|(zone, _)| zone.len())?;
+    if longest(page, site).is_some_and(|own| own.name.len() > zone.len()) {
+        return None;
+    }
+    Some(ZoneHolder {
+        zone: zone.to_owned(),
+        account: row["accountId"].as_str()?.to_owned(),
+    })
 }
 
 fn longest(page: &Value, site: &SiteZone) -> Option<HeldZone> {
@@ -401,6 +437,55 @@ mod tests {
         assert_eq!(held("shop.example.org").as_deref(), Some("z2"));
         assert_eq!(held("workshop.example.org").as_deref(), Some("z1"));
         assert_eq!(held("example.com"), None);
+        let holder = |name: &str| {
+            let site = SiteZone {
+                name: name.to_owned(),
+                account: Id::generate(),
+                own_account: false,
+            };
+            stranger(&page, &site)
+        };
+        let shop = ZoneHolder {
+            zone: "shop.example.org".to_owned(),
+            account: account.to_string(),
+        };
+        assert_eq!(holder("www.shop.example.org"), Some(shop));
+        assert_eq!(holder("example.com"), None);
+        let unowned = json!({ "data": [{ "id": "z5", "name": "example.org" }], "total": 1 });
+        let site = SiteZone {
+            name: "example.org".to_owned(),
+            account,
+            own_account: false,
+        };
+        assert_eq!(stranger(&unowned, &site), None);
+    }
+
+    #[test]
+    fn a_zone_of_another_account_is_named_unless_a_longer_one_is_of_the_account() {
+        let account = Id::generate();
+        let other = Id::generate();
+        let site = SiteZone {
+            name: "www.shop.example.org".to_owned(),
+            account,
+            own_account: false,
+        };
+        let named = |short: Id, long: Id| {
+            let page = json!({ "data": [
+                { "id": "z1", "name": "example.org", "accountId": short.to_string() },
+                { "id": "z2", "name": "shop.example.org", "accountId": long.to_string() },
+            ], "total": 2 });
+            stranger(&page, &site)
+        };
+        let theirs = ZoneHolder {
+            zone: "shop.example.org".to_owned(),
+            account: other.to_string(),
+        };
+        assert_eq!(named(account, other), Some(theirs));
+        assert_eq!(named(other, account), None);
+    }
+
+    #[test]
+    fn the_zones_around_a_name_are_asked_for_by_whole_labels() {
         assert_eq!(
             enclosing("a.example.org"),
             ["a.example.org", "example.org", "org"]
