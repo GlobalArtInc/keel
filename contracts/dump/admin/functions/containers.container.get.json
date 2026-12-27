@@ -95,6 +95,9 @@
       "canRevert": {
         "type": "boolean"
       },
+      "canChangePorts": {
+        "type": "boolean"
+      },
       "image": {
         "$ref": "#/$defs/ContainersContainerImage"
       },
@@ -187,6 +190,7 @@
       "canRemove",
       "canUpdate",
       "canRevert",
+      "canChangePorts",
       "image",
       "ports",
       "volumes",
