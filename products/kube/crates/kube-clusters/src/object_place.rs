@@ -6,10 +6,10 @@ use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
 use keel_kube_client::account::{self, CustomKind};
-use keel_kube_client::catalog::{self, Entry};
+use keel_kube_client::catalog::{self, Change, Entry};
 use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 
-use crate::access::{Granted, Refused};
+use crate::access::{Granted, Refused, Rights};
 use crate::api::{CLUSTER_PARAM, CONNECTED, scoped_cluster};
 use crate::cluster_page::{OVERVIEW, key_alone};
 use crate::custom_kinds::Declared;
@@ -50,6 +50,21 @@ pub enum Sought<'k> {
     Custom(&'k Declared),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Making {
+    Any,
+    Known(&'static Entry),
+    Custom,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Spot<'s> {
+    Open,
+    Whole(&'s str),
+    In(&'s Namespace),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectAddress {
     pub cluster: Id,
@@ -65,7 +80,7 @@ pub struct ObjectRow {
 }
 
 impl AddressKind {
-    fn read(text: &str) -> Option<Self> {
+    pub(crate) fn read(text: &str) -> Option<Self> {
         if text.contains('.') {
             custom_kind(text).map(Self::Custom)
         } else {
@@ -279,6 +294,11 @@ pub enum Refusal {
     SecretsOff,
     TerminalOff,
     TerminalOwn,
+    CreateViewOnly,
+    CreateFull,
+    CreateUnknown,
+    CreateOwn,
+    CreateSecret,
     Kind,
     Closed,
     Absent,
@@ -296,6 +316,11 @@ impl Refusal {
             Self::SecretsOff => "secrets_off",
             Self::TerminalOff => "terminal_off",
             Self::TerminalOwn => "terminal_own",
+            Self::CreateViewOnly => "create_view_only",
+            Self::CreateFull => "create_full",
+            Self::CreateUnknown => "create_unknown",
+            Self::CreateOwn => "create_own",
+            Self::CreateSecret => "create_secret",
             Self::Kind => "kind",
             Self::Closed => "closed",
             Self::Absent => "absent",
@@ -357,9 +382,14 @@ impl Refusal {
             | Self::LeftOut
             | Self::NothingRead
             | Self::SecretsOff
-            | Self::TerminalOff => (EDIT_CLUSTER, EDIT, "id"),
+            | Self::TerminalOff
+            | Self::CreateViewOnly
+            | Self::CreateFull => (EDIT_CLUSTER, EDIT, "id"),
             Self::Foreign { .. }
             | Self::TerminalOwn
+            | Self::CreateUnknown
+            | Self::CreateOwn
+            | Self::CreateSecret
             | Self::Kind
             | Self::Closed
             | Self::Absent
@@ -398,6 +428,11 @@ impl From<Refusal> for KeelError {
             | Refusal::NothingRead
             | Refusal::TerminalOff
             | Refusal::TerminalOwn
+            | Refusal::CreateViewOnly
+            | Refusal::CreateFull
+            | Refusal::CreateUnknown
+            | Refusal::CreateOwn
+            | Refusal::CreateSecret
             | Refusal::Closed => KeelError::forbidden(key),
             Refusal::Kind => KeelError::validation(key),
             _ => KeelError::unavailable(key),
@@ -645,6 +680,50 @@ impl Gate {
         let namespace = pod.namespace.as_ref().ok_or(Refusal::Outside)?;
         placed(&granted.scope, &granted.reads, namespace)?;
         Ok(given)
+    }
+
+    pub(crate) fn creates(&self, kind: Making, spot: Spot<'_>) -> Result<(), Refusal> {
+        let entry = match kind {
+            Making::Unknown => return Err(Refusal::CreateUnknown),
+            Making::Known(entry) => Some(entry),
+            Making::Any | Making::Custom => None,
+        };
+        let is = |id: &str| entry.is_some_and(|entry| entry.id == id);
+        if is(SECRET) {
+            return Err(Refusal::CreateSecret);
+        }
+        let is_of_keel = match spot {
+            Spot::Open => false,
+            Spot::Whole(name) => is(NAMESPACE) && name == account::NAMESPACE,
+            Spot::In(namespace) => namespace.as_str() == account::NAMESPACE,
+        };
+        if is_of_keel {
+            return Err(Refusal::CreateOwn);
+        }
+        let granted = self.granted()?;
+        let is_given = match (granted.rights, kind) {
+            (Rights::View, _) => return Err(Refusal::CreateViewOnly),
+            (Rights::Work, Making::Known(entry)) => entry.change == Change::Work,
+            (Rights::Work, Making::Custom | Making::Unknown) => false,
+            (Rights::Work, Making::Any) | (Rights::Full, _) => true,
+        };
+        if !is_given {
+            return Err(Refusal::CreateFull);
+        }
+        let is_whole =
+            matches!(spot, Spot::Whole(_)) || entry.is_some_and(|entry| !entry.namespaced);
+        if is_whole && granted.scope != Scope::All {
+            return Err(Refusal::Outside);
+        }
+        match spot {
+            Spot::In(namespace) => placed(&granted.scope, &granted.reads, namespace),
+            Spot::Whole(name) if is(NAMESPACE) => {
+                let own = Namespace::parse(name).ok();
+                let is_read = granted.reads.keeps(own.as_ref());
+                is_read.then_some(()).ok_or(Refusal::LeftOut)
+            }
+            Spot::Whole(_) | Spot::Open => Ok(()),
+        }
     }
 
     fn granted(&self) -> Result<&Granted, Refusal> {
@@ -1034,6 +1113,72 @@ mod tests {
     }
 
     #[test]
+    fn an_object_is_created_only_where_the_level_and_the_namespaces_allow_it() {
+        let creates = |gate: &Gate, text: &str| {
+            let (kind, place) = text.split_once(' ').expect("a kind and a place");
+            let kind = match kind {
+                "any" => Making::Any,
+                "custom" => Making::Custom,
+                "unknown" => Making::Unknown,
+                id => Making::Known(catalog::by_id(id).expect("a kind")),
+            };
+            let namespace = Namespace::parse(place);
+            match (place.strip_prefix('/'), &namespace) {
+                (Some(name), _) => gate.creates(kind, Spot::Whole(name)),
+                (None, Ok(namespace)) => gate.creates(kind, Spot::In(namespace)),
+                (None, Err(_)) => gate.creates(kind, Spot::Open),
+            }
+        };
+        let view = gate("view", &[]);
+        let work = gate("work", &["shop"]);
+        let narrow = gate("full", &["shop"]);
+        let whole = gate("full", &[]);
+        let hiding = choosing("full", &[], "except", &["bank"]);
+        for (gate, text, expected) in [
+            (&view, "any *", Err(Refusal::CreateViewOnly)),
+            (&view, "config_map shop", Err(Refusal::CreateViewOnly)),
+            (&work, "any *", Ok(())),
+            (&work, "deployment shop", Ok(())),
+            (&work, "deployment bank", Err(Refusal::Outside)),
+            (&work, "role shop", Err(Refusal::CreateFull)),
+            (&work, "pod shop", Err(Refusal::CreateFull)),
+            (&work, "custom *", Err(Refusal::CreateFull)),
+            (&work, "namespace /new", Err(Refusal::CreateFull)),
+            (&narrow, "role shop", Ok(())),
+            (&narrow, "pod shop", Ok(())),
+            (&narrow, "custom shop", Ok(())),
+            (&narrow, "custom bank", Err(Refusal::Outside)),
+            (&narrow, "custom /plans", Err(Refusal::Outside)),
+            (&narrow, "cluster_role *", Err(Refusal::Outside)),
+            (&narrow, "cluster_role /admin", Err(Refusal::Outside)),
+            (&whole, "cluster_role /admin", Ok(())),
+            (&whole, "custom /plans", Ok(())),
+            (&whole, "namespace /keel-access", Err(Refusal::CreateOwn)),
+            (&whole, "cluster_role /keel-access", Ok(())),
+            (&hiding, "namespace /new", Ok(())),
+            (&hiding, "namespace /bank", Err(Refusal::LeftOut)),
+            (&hiding, "config_map bank", Err(Refusal::LeftOut)),
+        ] {
+            assert_eq!(creates(gate, text), expected, "{text}");
+        }
+        for gate in [&view, &work, &narrow, &whole] {
+            for (text, expected) in [
+                ("secret shop", Refusal::CreateSecret),
+                ("unknown *", Refusal::CreateUnknown),
+                ("config_map keel-access", Refusal::CreateOwn),
+                ("custom keel-access", Refusal::CreateOwn),
+            ] {
+                assert_eq!(creates(gate, text), Err(expected), "{text}");
+            }
+        }
+        let unread = Gate::of(cluster::sample("root"));
+        assert!(matches!(
+            creates(&unread, "config_map shop"),
+            Err(Refusal::Silent(_))
+        ));
+    }
+
+    #[test]
     fn an_object_outside_the_given_namespaces_is_not_seen() {
         let sees = |gate: &Gate, text: &str| {
             gate.sees(&ObjectAddress::parse(&format!("{HOME}/{text}")).expect("an address"))
@@ -1174,6 +1319,11 @@ mod tests {
             (Refusal::SecretsOff, "secrets_off", json!({})),
             (Refusal::TerminalOff, "terminal_off", json!({})),
             (Refusal::TerminalOwn, "terminal_own", json!({})),
+            (Refusal::CreateViewOnly, "create_view_only", json!({})),
+            (Refusal::CreateFull, "create_full", json!({})),
+            (Refusal::CreateUnknown, "create_unknown", json!({})),
+            (Refusal::CreateOwn, "create_own", json!({})),
+            (Refusal::CreateSecret, "create_secret", json!({})),
             (own.refusal(&missing), "absent", json!({})),
             (
                 own.refusal(&Error::Timeout { sent: true }),
@@ -1232,6 +1382,7 @@ mod tests {
             Refusal::NothingRead,
             Refusal::TerminalOff,
             Refusal::TerminalOwn,
+            Refusal::CreateFull,
         ] {
             assert_eq!(KeelError::from(refusal).code(), ErrorCode::Forbidden);
         }

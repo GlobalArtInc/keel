@@ -279,7 +279,7 @@ impl Opening {
         }
     }
 
-    fn object(address: &ObjectAddress) -> Self {
+    pub(crate) fn object(address: &ObjectAddress) -> Self {
         Self {
             screen: crate::object_page::GET,
             params: BTreeMap::from([

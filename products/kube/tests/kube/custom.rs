@@ -18,7 +18,7 @@ const PLANS: &str = "/apis/example.com/v1/plans";
 const NIGHTLY: &str = "/apis/example.com/v1/namespaces/shop/backups/nightly";
 const DEFINED: &str = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions";
 
-fn discovery() -> Answer {
+pub(crate) fn discovery() -> Answer {
     let resource = |(plural, kind, scope): (&str, &str, &str)| {
         json!({
             "resource": plural, "responseKind": { "kind": kind }, "scope": scope,

@@ -1,0 +1,13 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: my-app
+spec:
+  parentRefs:
+    - name: my-gateway
+  hostnames:
+    - my-app.example.com
+  rules:
+    - backendRefs:
+        - name: my-app
+          port: 80

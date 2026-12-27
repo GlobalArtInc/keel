@@ -28,10 +28,10 @@ pub(crate) const MANAGED: &str = "managed";
 pub(crate) const ERROR_BUSY: &str = "kube.object.error.busy";
 const CHANGED: &str = "kube.object.changed";
 const IDS_MAX: usize = 50;
-const AT_ONCE: usize = 5;
-const WHOLE: Duration = Duration::from_secs(60);
+pub(crate) const AT_ONCE: usize = 5;
+pub(crate) const WHOLE: Duration = Duration::from_secs(60);
 pub(crate) const DELETED: [&str; 4] = [POD, CONFIG_MAP, SERVICE, INGRESS];
-const ERROR_TIMEOUT: &str = "kube.cluster.error.timeout";
+pub(crate) const ERROR_TIMEOUT: &str = "kube.cluster.error.timeout";
 const ERROR_GONE: &str = "kube.object.error.gone";
 const ERROR_MANAGED: &str = "kube.object.error.managed";
 const ERROR_REPLACED: &str = "kube.object.error.replaced";
@@ -70,11 +70,15 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
+    pub(crate) fn new(address: ObjectAddress, gate: Gate) -> Self {
+        Self { address, gate }
+    }
+
     pub(crate) async fn read(db: &Db, address: ObjectAddress, cluster: Option<Id>) -> Result<Self> {
         let gate = Gate::object(db, &address, cluster)
             .await?
             .map_err(KeelError::from)?;
-        Ok(Self { address, gate })
+        Ok(Self::new(address, gate))
     }
 
     pub(crate) fn operable(&self, kinds: &[&str]) -> Result<Scope> {
@@ -93,7 +97,7 @@ impl Seat {
         kinds.contains(&known(&self.address))
     }
 
-    fn refusal(&self) -> KeelError {
+    pub(crate) fn refusal(&self) -> KeelError {
         let row = self.gate.row();
         let namespace = self.address.namespace.as_ref();
         let namespace = namespace.map_or("", Namespace::as_str);
@@ -375,10 +379,7 @@ async fn asked(db: &Db, ids: &[String]) -> Result<Vec<Asked>> {
             }
         };
         asked.push(Asked {
-            seat: Seat {
-                address: row.address.clone(),
-                gate,
-            },
+            seat: Seat::new(row.address.clone(), gate),
             row,
         });
     }
@@ -606,11 +607,11 @@ impl Sweep {
     }
 }
 
-fn why(actor: &Actor, error: &KeelError) -> String {
+pub(crate) fn why(actor: &Actor, error: &KeelError) -> String {
     actor.said(error.key(), &Value::Object(error.params().clone()))
 }
 
-fn shown(address: &ObjectAddress) -> String {
+pub(crate) fn shown(address: &ObjectAddress) -> String {
     let name = label(address.name.as_str());
     match &address.namespace {
         Some(namespace) => format!("{} {namespace}/{name}", kind_of(address)),
