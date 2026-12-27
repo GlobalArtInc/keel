@@ -108,6 +108,19 @@
           "level": "admin"
         }
       },
+      "leftOut": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "leftOutFirst": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"

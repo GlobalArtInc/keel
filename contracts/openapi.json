@@ -22048,6 +22048,19 @@
                             "level": "admin"
                           }
                         },
+                        "leftOut": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "leftOutFirst": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time"
@@ -69608,6 +69621,19 @@
               "level": "admin"
             }
           },
+          "leftOut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "leftOutFirst": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -69881,6 +69907,7 @@
           "unsent",
           "waiting",
           "sending",
+          "incomplete",
           "ready"
         ]
       },
@@ -69892,6 +69919,7 @@
           "waiting",
           "running",
           "sending",
+          "incomplete",
           "first",
           "ok",
           "off"
