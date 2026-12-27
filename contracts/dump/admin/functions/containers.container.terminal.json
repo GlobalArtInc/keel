@@ -1,0 +1,74 @@
+{
+  "keel": 1,
+  "name": "containers.container.terminal",
+  "module": "containers",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.container.terminal"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersContainerTerminal",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "shell": {
+        "$ref": "#/$defs/ContainersTerminalShell"
+      },
+      "columns": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 500
+      },
+      "rows": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 500
+      }
+    },
+    "required": [
+      "id",
+      "shell",
+      "columns",
+      "rows"
+    ],
+    "$defs": {
+      "ContainersTerminalShell": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "sh",
+          "bash",
+          "ash"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "PipeTicket",
+    "type": "object",
+    "properties": {
+      "ticket": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "ticket",
+      "path",
+      "expiresAt"
+    ]
+  }
+}
