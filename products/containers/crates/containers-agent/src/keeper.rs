@@ -9,10 +9,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_engine::{ContainerAction, EngineEvent, Timeouts};
-use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::Restart;
 use serde::{Deserialize, Serialize};
 
+use crate::closed::Turn;
 use crate::containers::{ContainerRecord, Number, Numbered, Want};
 use crate::driver::{Driver, Told};
 use crate::error::Error;
@@ -117,7 +117,7 @@ impl Life {
 impl Keeper {
     pub fn begin(server: Arc<Server>, clock: Clock) -> Result<Self, Refused> {
         let now = clock();
-        let rules_failure = told(server.set_rules()?);
+        let rules_failure = told(server.set_rules(now.wall)?);
         let boot = server.boot();
         let mut watch = server.watch().unwrap_or_else(|refused| {
             tracing::error!(%refused, "what the service knew is lost");
@@ -242,13 +242,13 @@ impl Keeper {
     }
 
     fn put_rules_back(&mut self) -> Duration {
-        let now = self.passed();
-        let age = now.saturating_sub(self.rules_set);
+        let now = (self.clock)();
+        let age = now.passed.saturating_sub(self.rules_set);
         if age < PASS {
             return PASS - age;
         }
-        self.rules_set = now;
-        self.rules_failure = told(self.server.set_rules().unwrap_or_else(Some));
+        self.rules_set = now.passed;
+        self.rules_failure = told(self.server.set_rules(now.wall).unwrap_or_else(Some));
         PASS
     }
 
@@ -427,28 +427,12 @@ impl Server {
         Ok(self.watch()?.problems)
     }
 
-    fn set_rules(&self) -> Result<Option<Refused>, Refused> {
-        let _guard = self.lock()?;
-        let (mut every, mut unread): (Vec<Published>, _) = (Vec::new(), None);
-        for entry in self.store.containers().list()? {
-            match entry {
-                Entry::Whole(numbered) => {
-                    for made in numbered.container.all_made() {
-                        every.extend(&made.published);
-                    }
-                }
-                Entry::Broken(broken) => unread = Some(Refused::from(Error::from(broken))),
-            }
+    fn set_rules(&self, now: SystemTime) -> Result<Option<Refused>, Refused> {
+        let guard = self.lock()?;
+        if let Err(error) = self.store.vacated().prune(&guard, now) {
+            tracing::error!(%error, "the ports left lately are not given back");
         }
-        every.sort();
-        every.dedup();
-        let failed =
-            |message: String| Refused::new("containers.failed.port_rules").with("message", message);
-        if unread.is_some() && self.system.has_guards().map_err(failed)? {
-            return Ok(unread);
-        }
-        self.system.guard_ports(&every).map_err(failed)?;
-        Ok(unread)
+        self.lay_rules(None, &[], Turn::Nobody, now)
     }
 
     fn wanted_running(&self) -> Result<BTreeSet<Number>, Refused> {
@@ -490,6 +474,7 @@ impl Server {
             entry.container.want = Want::Stopped;
             let containers = self.store.containers();
             containers.save(&guard, number, &entry.container)?;
+            self.lay_or_tell(Some(&look.client), Turn::Nobody);
         }
         *kept = Some(look);
         Ok(())

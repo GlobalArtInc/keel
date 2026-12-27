@@ -34,7 +34,7 @@ pub(super) fn finish(
     panic!("the change never ends: {progress:?}");
 }
 
-fn update(server: &Server, number: usize, id: &ContainerId) -> Result<Outcome, Refused> {
+pub(super) fn update(server: &Server, number: usize, id: &ContainerId) -> Result<Outcome, Refused> {
     let request: UpdateStart = asked(json!({ "op": op(number), "id": id, "digest": DIGESTS[1] }));
     finish(server, &op(number), server.update_start(&request))
 }

@@ -59,15 +59,15 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     let machine = |place: &str| Machine::new(policy.clone(), base.join(place));
 
     let read = |name: &str| fs::read_to_string(base.join("whole/usr/sbin").join(name)).unwrap();
-    machine("whole").guard_ports(&ports).unwrap();
-    assert_eq!(read("given"), table(&ports, &policy));
+    machine("whole").guard_ports(&ports, &[]).unwrap();
+    assert_eq!(read("given"), table(&ports, &[], &policy));
     assert!(machine("whole").has_guards().unwrap());
     assert_eq!(read("asked"), "-f -\nlist table inet keel_containers\n");
-    let refused = machine("failing").guard_ports(&ports).unwrap_err();
+    let refused = machine("failing").guard_ports(&ports, &[]).unwrap_err();
     assert!(refused.contains("syntax error"), "{refused}");
     assert!(machine("failing").has_guards().is_err());
     assert!(!machine("absent").has_guards().unwrap());
-    assert!(machine("nowhere").guard_ports(&ports).is_err());
+    assert!(machine("nowhere").guard_ports(&ports, &[]).is_err());
     assert!(machine("").is_going_down(Kind::Docker).unwrap());
     assert!(!machine("").is_engine_on(Kind::Docker).unwrap());
     assert!(machine("whole").is_engine_on(Kind::Docker).unwrap());

@@ -312,7 +312,7 @@ impl World {
                 let listed = self.containers.iter().map(|(id, inspect)| {
                     json!({
                         "Id": id, "Names": [format!("/{}", bare_name(inspect))], "Created": 1,
-                        "State": inspect["State"]["Status"],
+                        "State": inspect["State"]["Status"], "Ports": listed_ports(inspect),
                     })
                 });
                 (200, listed.collect())
@@ -537,6 +537,22 @@ pub fn set_running(inspect: &mut Value, running: bool, code: i64) {
     inspect["State"]["Paused"] = json!(false);
     inspect["State"]["Status"] = json!(if running { "running" } else { "exited" });
     inspect["State"]["ExitCode"] = json!(code);
+}
+
+fn listed_ports(inspect: &Value) -> Value {
+    let ports = inspect["NetworkSettings"]["Ports"].as_object();
+    let listed = ports.into_iter().flatten().flat_map(|(inside, places)| {
+        let (port, protocol) = inside.split_once('/').unwrap();
+        let port: u16 = port.parse().unwrap();
+        let places = places.as_array().into_iter().flatten();
+        places.map(move |place| {
+            let public: u16 = place["HostPort"].as_str().unwrap().parse().unwrap();
+            json!({
+                "IP": place["HostIp"], "PrivatePort": port, "PublicPort": public, "Type": protocol,
+            })
+        })
+    });
+    listed.collect()
 }
 
 fn held_ports(inspect: &Value) -> Vec<(&str, &Value)> {

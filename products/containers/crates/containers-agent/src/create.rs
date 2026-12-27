@@ -10,7 +10,7 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, ContainerPath, Digest, FileName, Name, NetworkId, OperationId,
 };
 use keel_containers_rules::policy::ContainerIds;
-use keel_containers_rules::ports::Published;
+use keel_containers_rules::ports::{Published, Taken};
 use keel_containers_rules::refusal::Refusal;
 use keel_containers_rules::spec::{RecordedSpec, Spec, VolumeMount};
 use keel_containers_rules::taint::{HostPath, Seen, Uses};
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::changes::{clear, done, exists, kind as kind_of};
+use crate::check::held_ports;
 use crate::containers::{Bound, ContainerRecord, Made, Number, Numbered, Pending, Want};
 use crate::describe::Asked;
 use crate::files::{Content, FileText, HeldFile, Owner};
@@ -174,9 +175,15 @@ impl Server {
             name_is_free_in_networks(look, &request.spec)?;
         }
         let published = self.published(&request.spec.ports);
-        if request.start {
-            self.ports_are_free(&published, &[])?;
-        }
+        let by_containers: Vec<Taken> = match request.start {
+            true => Vec::new(),
+            false => look
+                .containers
+                .iter()
+                .flat_map(|one| held_ports(look, one))
+                .collect(),
+        };
+        self.ports_are_free(&published, &by_containers)?;
         let image = self.image(look, &request.spec.image)?;
         let ids = self.new_ids(held)?;
         let mut record = ContainerRecord {

@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
+use std::time::SystemTime;
 
 use keel_containers_engine::{ContainerState, Error as EngineError, Kind as EngineKind};
 use keel_containers_rules::gate::{self, Operation};
@@ -9,6 +10,7 @@ use keel_containers_rules::policy::{IDS_PER_CONTAINER, Policy, Span};
 use keel_containers_rules::ports::{self, Port, Protocol, Published, Taken};
 use serde_json::Value;
 
+use crate::closed::Turn;
 use crate::containers::{ContainerRecord, Made};
 use crate::look::{Look, Watched, ids_of, record_of};
 use crate::ranges::Ranges;
@@ -20,7 +22,7 @@ const PREPARED: &str = "initialized";
 const IN_USE: &str = "address already in use";
 const PORT_TAKEN: &str = "containers.refusal.port_taken";
 const TAKEN_BY_ANOTHER: &str = "containers.failed.port_taken";
-const EVERY_ADDRESS: [IpAddr; 2] = [
+pub(crate) const EVERY_ADDRESS: [IpAddr; 2] = [
     IpAddr::V4(Ipv4Addr::UNSPECIFIED),
     IpAddr::V6(Ipv6Addr::UNSPECIFIED),
 ];
@@ -163,15 +165,11 @@ impl Server {
     }
 
     pub(crate) fn guard_ports(&self, look: &Look, published: &[Published]) -> Result<(), Refused> {
-        let mut every = published.to_vec();
-        for made in look.records.iter().flat_map(|one| one.container.all_made()) {
-            every.extend(&made.published);
+        let (client, now) = (Some(&look.client), SystemTime::now());
+        match self.lay_rules(client, published, Turn::Nobody, now)? {
+            Some(unread) => Err(unread),
+            None => Ok(()),
         }
-        every.sort();
-        every.dedup();
-        self.system.guard_ports(&every).map_err(|message| {
-            Refused::new("containers.failed.port_rules").with("message", message)
-        })
     }
 
     pub(crate) fn ranges(&self) -> Result<Ranges, Refused> {
@@ -221,7 +219,7 @@ pub(crate) fn holds_its_ports(look: &Look, container: &Watched) -> bool {
     container.is_running() || is_prepared(look, &container.inspect.typed.state)
 }
 
-fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {
+pub(crate) fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {
     let mut held = Vec::new();
     if !holds_its_ports(look, container) {
         return held;

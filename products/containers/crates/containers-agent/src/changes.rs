@@ -9,11 +9,13 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, FileName, Name, NetworkId, OperationId,
 };
 use keel_containers_rules::policy::RESERVED_NETWORKS;
+use keel_containers_rules::ports::Taken;
 use keel_containers_rules::taint::{Seen, Uses};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::check::is_prepared;
+use crate::closed::Turn;
 use crate::containers::{Bound, ContainerRecord, Made, Number, Numbered, Pending, Want};
 use crate::error::Error;
 use crate::files::{Content, FileText, Owner};
@@ -32,7 +34,8 @@ const MOST_GRACE: u32 = 600;
 const SPARE: Duration = Duration::from_secs(60);
 const AGAIN_WITHIN: Duration = Duration::from_secs(10 * 60);
 const AGAIN_AFTER: Duration = Duration::from_secs(1);
-const RESTART: &str = "restart";
+pub(crate) const RESTART: &str = "restart";
+pub(crate) const STOP: &str = "stop";
 const MADE_BY: &str = "keel.operation";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,6 +166,9 @@ impl Server {
                 let restarted = restart_whole(&held.look, container, grace);
                 return self.finish_restart(&held.guard, op, restarted);
             }
+            if let Some((entry, _)) = held.look.recorded(id.as_str()) {
+                self.lay_or_tell(Some(&held.look.client), Turn::Stops(entry.number));
+            }
             let Held { guard, look } = held;
             drop(guard);
             let stopped = stop(&look, id.as_str(), grace);
@@ -265,7 +271,12 @@ impl Server {
                 containers.save(guard, number, &record)?;
             }
         }
-        self.finish(guard, op, restarted)
+        let has_failed = restarted.is_err();
+        let finished = self.finish(guard, op, restarted);
+        if has_failed {
+            self.lay_or_tell(None, Turn::Nobody);
+        }
+        finished
     }
 
     pub(crate) fn close_left(&self, look: &Look, now: SystemTime) -> Result<Vec<Number>, Refused> {
@@ -307,7 +318,7 @@ impl Server {
     pub fn stop(&self, request: &Stop) -> Result<Done, Refused> {
         let grace = grace(request.grace)?;
         let op = &request.op;
-        let (kind, args) = (kind("stop")?, self.args(request)?);
+        let (kind, args) = (kind(STOP)?, self.args(request)?);
         self.led(op, &kind, &args, || {
             let guard = self.lock()?;
             let look = self.look()?;
@@ -328,7 +339,14 @@ impl Server {
             }
             self.is_current(&look, container)?;
             operations.begin(&guard, op, &kind, &args, SystemTime::now())?;
+            let recorded = look.recorded(&container.seen.id);
+            if let Some((entry, _)) = recorded {
+                operations.concerns(&guard, op, entry.number)?;
+            }
             self.want(&guard, &look, container, Want::Stopped)?;
+            if let Some((entry, _)) = recorded {
+                self.lay_or_tell(Some(&look.client), Turn::Stops(entry.number));
+            }
             drop(guard);
             let stopped =
                 stop(&look, &container.seen.id, grace).and_then(|()| done(&look, container));
@@ -395,6 +413,9 @@ impl Server {
             };
             containers.save(&held.guard, number, &stopped)?;
         }
+        if previous.is_none() {
+            self.lay_or_tell(Some(&look.client), Turn::Stops(number));
+        }
         for one in bound {
             stop(look, one.id.as_str(), Duration::from_secs(GRACE.into()))?;
             remove(look, one.id.as_str())?;
@@ -409,6 +430,9 @@ impl Server {
                 containers.save(&held.guard, number, &record)?;
             }
             None => {
+                let left: Vec<Taken> = record.current.published.iter().map(Taken::from).collect();
+                let vacated = self.store.vacated();
+                vacated.add(&held.guard, &left, SystemTime::now())?;
                 containers.remove(&held.guard, number)?;
             }
         }
@@ -675,15 +699,15 @@ impl Server {
         held: &Held<'_>,
         container: &Watched,
     ) -> Result<(), Refused> {
-        if container.is_running() {
-            return Ok(());
+        let (look, id) = (&held.look, &container.seen.id);
+        if !container.is_running() {
+            self.before_start(look, container, Operation::Start)?;
+            self.touch(held, container)?;
+            let started = look.client.containers(CHANGING).start(id);
+            settled(look, id, started, |state| state.running)?;
         }
-        let look = &held.look;
-        self.before_start(look, container, Operation::Start)?;
-        self.touch(held, container)?;
-        let id = &container.seen.id;
-        let started = look.client.containers(CHANGING).start(id);
-        settled(look, id, started, |state| state.running)
+        self.lay_or_tell(Some(&look.client), Turn::Started(id));
+        Ok(())
     }
 
     fn touch(&self, held: &Held<'_>, container: &Watched) -> Result<(), Refused> {

@@ -81,8 +81,8 @@ impl System for Machine {
         })
     }
 
-    fn guard_ports(&self, published: &[Published]) -> Result<(), String> {
-        let table = table(published, &self.policy);
+    fn guard_ports(&self, published: &[Published], closed: &[Taken]) -> Result<(), String> {
+        let table = table(published, closed, &self.policy);
         self.programs
             .run(Program::Nft, &["-f", "-"], Some(&table))?
             .whole()?;

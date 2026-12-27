@@ -8,7 +8,7 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, ContainerPath, Digest, FileName, ImageRef, Name, OperationId, Text,
 };
 use keel_containers_rules::policy::ContainerIds;
-use keel_containers_rules::ports::{Port, Published};
+use keel_containers_rules::ports::{Port, Published, Taken};
 use keel_containers_rules::spec::{FileMount, Image, RecordedSpec, Restart, Spec, Variable};
 use keel_containers_rules::taint::Seen;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,7 @@ use crate::changes::{
     clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
 };
 use crate::check::{holds_its_ports, is_prepared, networks_are_there, taken_port};
+use crate::closed::Turn;
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
@@ -311,6 +312,14 @@ pub(crate) fn goes_on(operation: &Operation) -> bool {
 
 pub(crate) fn has_no_step(operation: &Operation) -> bool {
     Change::of(operation).is_some() && operation.step.is_none()
+}
+
+pub(crate) fn is_stopping(operation: &Operation) -> bool {
+    matches!(Step::of(operation), Ok(Step::Stop | Step::UndoStop))
+}
+
+pub(crate) fn is_a_return(operation: &Operation) -> bool {
+    matches!(Change::of(operation), Some(Change::Revert))
 }
 
 fn broken() -> Refused {
@@ -1050,6 +1059,9 @@ impl Server {
         {
             self.drop_leftovers(guard, number);
         }
+        if has_failed {
+            self.lay_or_tell(None, Turn::Nobody);
+        }
         Ok(Progress::Finished(outcome))
     }
 
@@ -1069,6 +1081,7 @@ impl Server {
             let new = &underway.successor()?.published;
             self.ports_pass_on(&look, container, next, former, new)
                 .map_err(|refused| taken_port(&refused).unwrap_or(refused))?;
+            self.close_before_the_stop(&look, underway.number)?;
             let grace = match container.is_running() {
                 true => grace_of(&container.inspect.raw),
                 false => Duration::ZERO,
@@ -1076,6 +1089,12 @@ impl Server {
             stop_and_free(&look, &replaced.id, grace)?;
         }
         self.move_on(operation, Step::Rename, now)
+    }
+
+    fn close_before_the_stop(&self, look: &Look, number: Number) -> Result<(), Refused> {
+        let _guard = self.lock()?;
+        self.lay_or_tell(Some(&look.client), Turn::Stops(number));
+        Ok(())
     }
 
     fn move_on(
@@ -1255,6 +1274,11 @@ impl Server {
             }
         };
         let outcome = Outcome::Done(done_with(number, &new));
+        let places =
+            |made: &Made| -> Vec<Taken> { made.published.iter().map(Taken::from).collect() };
+        let (mut left, kept) = (places(&underway.record.current), places(&new));
+        left.retain(|port| !kept.contains(port));
+        self.store.vacated().add(&held.guard, &left, now)?;
         let record = ContainerRecord {
             want: Want::Running,
             current: new,
@@ -1274,6 +1298,7 @@ impl Server {
             let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
             let is_kept = underway.change == Change::Revert;
             if container.is_alive() {
+                self.close_before_the_stop(&look, underway.number)?;
                 if container.is_paused() {
                     unpause(&look, id)?;
                 }

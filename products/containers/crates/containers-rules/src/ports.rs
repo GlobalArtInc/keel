@@ -1,5 +1,5 @@
-use std::collections::BTreeSet;
-use std::net::IpAddr;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU16;
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,10 @@ pub const TABLE: &str = "keel_containers";
 const PORT_CLOSED: &str = "containers.refusal.port_closed";
 const LOWEST_PORT: u16 = 1024;
 const SERVICE_PORTS: [u16; 6] = [1500, 1501, 1502, 2375, 2376, 5432];
+const LOCAL: [IpAddr; 2] = [
+    IpAddr::V4(Ipv4Addr::LOCALHOST),
+    IpAddr::V6(Ipv6Addr::LOCALHOST),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -62,6 +66,10 @@ impl Taken {
         self.port == wanted.port
             && self.protocol == wanted.protocol
             && meet(self.address.to_canonical(), wanted.address.to_canonical())
+    }
+
+    pub fn can_be_refused(&self) -> bool {
+        LOCAL.contains(&self.address) && !is_closed(self.port)
     }
 }
 
@@ -124,8 +132,9 @@ fn covers(every: IpAddr, one: IpAddr) -> bool {
     }
 }
 
-pub fn table(published: &[Published], policy: &Policy) -> String {
+pub fn table(published: &[Published], closed: &[Taken], policy: &Policy) -> String {
     let guards = guards(published, policy);
+    let refusing = refusing(closed);
     format!(
         r#"add table inet {TABLE}
 flush table inet {TABLE}
@@ -136,7 +145,7 @@ table inet {TABLE} {{
 {guards}    }}
     chain output {{
         type filter hook output priority -310; policy accept;
-{guards}    }}
+{guards}{refusing}    }}
 }}
 "#
     )
@@ -152,7 +161,7 @@ fn guards(published: &[Published], policy: &Policy) -> String {
     guarded
         .into_iter()
         .map(|(address, protocol, port)| {
-            let family = if address.is_ipv4() { "ip" } else { "ip6" };
+            let family = family_of(address);
             let protocol = protocol.as_str();
             let panels = panels_of(address, policy)
                 .map(IpAddr::to_string)
@@ -166,6 +175,34 @@ fn guards(published: &[Published], policy: &Policy) -> String {
             format!("        {family} daddr {address} {protocol} dport {port}{others} drop\n")
         })
         .collect()
+}
+
+fn refusing(closed: &[Taken]) -> String {
+    let mut ports: BTreeMap<_, BTreeSet<u16>> = BTreeMap::new();
+    for one in closed {
+        if one.can_be_refused() {
+            let place = (one.address, one.protocol);
+            ports.entry(place).or_default().insert(one.port);
+        }
+    }
+    ports
+        .into_iter()
+        .map(|((address, protocol), ports)| {
+            let family = family_of(address);
+            let ports: Vec<_> = ports.iter().map(u16::to_string).collect();
+            let ports = ports.join(", ");
+            let answer = match protocol {
+                Protocol::Tcp => "tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset",
+                Protocol::Udp => "reject",
+            };
+            let protocol = protocol.as_str();
+            format!("        {family} daddr {address} {protocol} dport {{ {ports} }} {answer}\n")
+        })
+        .collect()
+}
+
+fn family_of(address: IpAddr) -> &'static str {
+    if address.is_ipv4() { "ip" } else { "ip6" }
 }
 
 pub(crate) fn refusals(ports: &[Port], policy: &Policy) -> Vec<Refusal> {

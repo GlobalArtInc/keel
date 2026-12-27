@@ -1,4 +1,5 @@
 mod change;
+mod closed;
 mod creation;
 mod fake;
 mod keeper;
@@ -30,6 +31,7 @@ const STACKS: &str = "/srv/containers";
 struct Ports {
     busy: Arc<Mutex<Vec<Taken>>>,
     guarded: Arc<Mutex<Vec<Published>>>,
+    closed: Arc<Mutex<Vec<Taken>>>,
     is_broken: Arc<AtomicBool>,
     is_ending: Arc<AtomicBool>,
     is_off: Arc<AtomicBool>,
@@ -50,11 +52,12 @@ impl System for Ports {
         })
     }
 
-    fn guard_ports(&self, published: &[Published]) -> Result<(), String> {
+    fn guard_ports(&self, published: &[Published], closed: &[Taken]) -> Result<(), String> {
         if self.is_broken.load(Ordering::SeqCst) {
             return Err("nft is not run".to_owned());
         }
         *self.guarded.lock().unwrap() = published.to_vec();
+        *self.closed.lock().unwrap() = closed.to_vec();
         Ok(())
     }
 

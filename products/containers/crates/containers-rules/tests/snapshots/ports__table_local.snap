@@ -1,6 +1,6 @@
 ---
 source: products/containers/crates/containers-rules/tests/ports.rs
-expression: "table(&published, &local)"
+expression: "table(&published, &[], &local)"
 ---
 add table inet keel_containers
 flush table inet keel_containers

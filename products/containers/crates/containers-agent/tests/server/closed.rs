@@ -1,0 +1,192 @@
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use keel_containers_agent::UpdateRevert;
+use keel_containers_rules::names::ContainerId;
+use serde_json::{Value, json};
+
+use super::change::{change, port, standing};
+use super::fake::{Fake, set_running};
+use super::keeper::{HALF_A_MINUTE, Time, begin, boot, fall};
+use super::steps::{NEW, OLD, failed, finish, new_id, update};
+use super::{Ports, Room, alone, asked, create, key, op, own, plain, shop};
+
+const NOTHING: [u16; 0] = [];
+
+fn closed(ports: &Ports) -> Vec<u16> {
+    let closed = ports.closed.lock().unwrap();
+    let mut closed: Vec<u16> = closed.iter().map(|one| one.port).collect();
+    closed.sort_unstable();
+    closed.dedup();
+    closed
+}
+
+fn seen_at(room: &Room, calls: &'static [&'static str]) -> Receiver<Vec<u16>> {
+    let (say, heard) = channel();
+    tell_at(&room.fake, room.ports.clone(), calls, say);
+    heard
+}
+
+fn tell_at(fake: &Fake, ports: Ports, calls: &'static [&'static str], say: Sender<Vec<u16>>) {
+    let Some((call, rest)) = calls.split_first() else {
+        return;
+    };
+    let next = fake.clone();
+    let act = move || {
+        say.send(closed(&ports)).unwrap();
+        tell_at(&next, ports, rest, say);
+    };
+    fake.world().on_call = Some((*call, Box::new(act)));
+}
+
+fn about(number: usize, id: &ContainerId) -> Value {
+    json!({ "op": op(number), "id": id })
+}
+
+#[test]
+fn a_port_is_closed_before_the_container_stops_and_opened_once_it_runs() {
+    let room = shop();
+    let id = own(&room);
+    let server = room.server();
+    assert_eq!(closed(&room.ports), NOTHING);
+    let seen = seen_at(&room, &["/stop", "/start"]);
+    assert_eq!(key(server.stop(&asked(about(2, &id)))), "yes");
+    assert_eq!(closed(&room.ports), [18080]);
+    assert_eq!(key(server.start(&asked(about(3, &id)))), "yes");
+    assert_eq!(closed(&room.ports), NOTHING);
+    assert_eq!(seen.iter().collect::<Vec<_>>(), [[18080], [18080]]);
+
+    room.ports.is_broken.store(true, Ordering::SeqCst);
+    assert_eq!(key(server.stop(&asked(about(4, &id)))), "yes");
+    assert!(room.fake.world().running().is_empty());
+}
+
+#[test]
+fn a_restart_an_update_and_a_return_close_the_port_only_while_nobody_answers() {
+    let room = shop();
+    let server = room.server();
+    let old = own(&room);
+    let restart = |number| key(server.restart(&asked(about(number, &old))));
+    let seen = seen_at(&room, &["/stop", "/start"]);
+    assert_eq!(restart(2), "yes");
+    assert_eq!(seen.iter().collect::<Vec<_>>(), [[18080], [18080]]);
+    assert_eq!(closed(&room.ports), NOTHING);
+
+    room.fake.world().refusing = Some(("stop", OLD.to_owned()));
+    let seen = seen_at(&room, &["/stop"]);
+    assert_eq!(restart(3), "failed.engine_refused");
+    assert_eq!(seen.recv().unwrap(), [18080]);
+    assert_eq!(closed(&room.ports), NOTHING);
+    room.fake.world().refusing = None;
+
+    let seen = seen_at(&room, &["/stop", "/start"]);
+    let new = new_id(update(&server, 4, &old).unwrap());
+    assert_eq!(seen.iter().collect::<Vec<_>>(), [[18080], [18080]]);
+    assert_eq!(closed(&room.ports), NOTHING);
+
+    let seen = seen_at(&room, &["/stop", "/start"]);
+    let revert: UpdateRevert = asked(about(5, &new));
+    new_id(finish(&server, &op(5), server.update_revert(&revert)).unwrap());
+    assert_eq!(seen.iter().collect::<Vec<_>>(), [[18080], [18080]]);
+    assert_eq!(closed(&room.ports), NOTHING);
+}
+
+#[test]
+fn a_pass_leaves_the_port_closed_during_a_stop_and_opens_it_after_a_start_by_hand() {
+    let room = shop();
+    let id = own(&room);
+    boot(&room, "one");
+    let time = Time::default();
+    let mut keeper = begin(&room, &time).unwrap();
+    let (say, heard) = channel();
+    let (ports, later) = (room.ports.clone(), time.clone());
+    let act = move || {
+        later.pass(HALF_A_MINUTE);
+        keeper.pass();
+        say.send(closed(&ports)).unwrap();
+    };
+    room.fake.world().on_call = Some(("/stop", Box::new(act)));
+    assert_eq!(key(room.server().stop(&asked(about(2, &id)))), "yes");
+    assert_eq!(heard.recv().unwrap(), [18080]);
+
+    let mut keeper = begin(&room, &time).unwrap();
+    for (runs, expected) in [(true, vec![]), (false, vec![18080])] {
+        {
+            let mut world = room.fake.world();
+            set_running(world.containers.get_mut(id.as_str()).unwrap(), runs, 0);
+        }
+        time.pass(HALF_A_MINUTE);
+        keeper.pass();
+        assert_eq!(closed(&room.ports), expected);
+    }
+
+    room.fake.world().put("other", |inspect| {
+        alone(inspect);
+        let places = json!([{ "HostIp": "", "HostPort": "18080" }]);
+        inspect["NetworkSettings"]["Ports"] = json!({ "80/tcp": places });
+        set_running(inspect, true, 0);
+    });
+    time.pass(HALF_A_MINUTE);
+    keeper.pass();
+    assert_eq!(closed(&room.ports), NOTHING);
+}
+
+#[test]
+fn the_port_of_a_removed_container_is_closed_for_ten_minutes_or_until_another_has_it() {
+    let room = shop();
+    boot(&room, "one");
+    let time = Time::default();
+    let mut keeper = begin(&room, &time).unwrap();
+    let server = room.server();
+    let remove = |number, id: &ContainerId| {
+        let remove = json!({ "op": op(number), "container": { "id": id } });
+        assert_eq!(key(server.remove(&asked(remove))), "yes");
+        assert_eq!(closed(&room.ports), [18080]);
+    };
+    remove(2, &own(&room));
+    let seen = seen_at(&room, &["/start"]);
+    let again = server.create(&create(3)).unwrap().id.unwrap();
+    assert_eq!(seen.recv().unwrap(), [18080]);
+    assert_eq!(closed(&room.ports), NOTHING);
+    remove(4, &again);
+    for (minutes, expected) in [(9, vec![18080]), (2, vec![])] {
+        time.pass(Duration::from_secs(minutes * 60));
+        keeper.pass();
+        assert_eq!(closed(&room.ports), expected);
+    }
+}
+
+#[test]
+fn a_former_port_is_closed_after_a_change_and_a_failed_change_closes_nothing_more() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let what = |number| json!({ "ports": [port(number)] });
+    let new = new_id(change(&server, 2, &old, what(18081)).unwrap());
+    assert_eq!(closed(&room.ports), [18080]);
+    let third = NEW.replace("xy002", "xy003");
+    room.fake.world().refusing = Some(("start", third));
+    let refused = failed(change(&server, 3, &new, what(18082)).unwrap());
+    assert_eq!(refused, "containers.failed.engine_refused");
+    assert_eq!(room.fake.world().running(), [NEW]);
+    assert_eq!(closed(&room.ports), [18080]);
+}
+
+#[test]
+fn before_the_engine_is_up_the_records_alone_tell_which_ports_are_closed() {
+    let room = shop();
+    own(&room);
+    let mut spec = plain("idle");
+    spec["ports"] = json!([{ "server_port": 18081, "container_port": 80, "protocol": "tcp" }]);
+    let request = json!({ "op": op(2), "stack": "shop", "spec": spec, "start": true });
+    let server = room.server();
+    let idle = server.create(&asked(request)).unwrap().id.unwrap();
+    assert_eq!(key(server.stop(&asked(about(3, &idle)))), "yes");
+    fall(&room, OLD, 137);
+    room.ports.closed.lock().unwrap().clear();
+    room.ports.is_off.store(true, Ordering::SeqCst);
+    boot(&room, "one");
+    begin(&room, &Time::default()).unwrap();
+    assert_eq!(closed(&room.ports), [18081]);
+}
