@@ -5,19 +5,20 @@
       "delete": "Delete",
       "download": "Download",
       "refresh": "Refresh",
-      "restore": "Restore"
+      "restore": "Restore",
+      "schedule": "Schedule"
     },
     "archive": "Archive",
     "column": {
       "at": "Taken",
       "bytes": "Size",
+      "customerData": "What is in it",
       "file": "Archive",
       "keel": "Keel version",
       "places": "Where",
-      "products": "Products",
-      "secretKey": "Secret key",
-      "sources": "Sources",
-      "tables": "Tables"
+      "reason": "Reason",
+      "secretKey": "Panel key",
+      "state": "State"
     },
     "confirm": {
       "restore": "At the next start of the service the settings, the users and the databases of the panel return to the time of this copy. What changed since then is lost. A copy that is only in a storage is fetched from there first."
@@ -50,6 +51,10 @@
     },
     "create": {
       "title": "Take a backup"
+    },
+    "customerData": {
+      "false": "Settings of the panel",
+      "true": "Settings and data of customers"
     },
     "delete": {
       "confirm": {
@@ -98,6 +103,40 @@
       "title": "Restore a backup"
     },
     "schedule": {
+      "at": "Time",
+      "at.00:00": "00:00",
+      "at.01:00": "01:00",
+      "at.02:00": "02:00",
+      "at.03:00": "03:00",
+      "at.04:00": "04:00",
+      "at.05:00": "05:00",
+      "at.06:00": "06:00",
+      "at.07:00": "07:00",
+      "at.08:00": "08:00",
+      "at.09:00": "09:00",
+      "at.10:00": "10:00",
+      "at.11:00": "11:00",
+      "at.12:00": "12:00",
+      "at.13:00": "13:00",
+      "at.14:00": "14:00",
+      "at.15:00": "15:00",
+      "at.16:00": "16:00",
+      "at.17:00": "17:00",
+      "at.18:00": "18:00",
+      "at.19:00": "19:00",
+      "at.20:00": "20:00",
+      "at.21:00": "21:00",
+      "at.22:00": "22:00",
+      "at.23:00": "23:00",
+      "caption": {
+        "customerData": "Add the MariaDB databases and the mail of this server"
+      },
+      "customerData": "Data of customers",
+      "day": "Day of the month",
+      "edit": {
+        "title": "Schedule of the panel copies"
+      },
+      "enabled": "Copy on a schedule",
       "error": {
         "denied": "The panel has too few rights: it could not read its own settings or could not write into its backup directory. The journal of the panel names the file",
         "exists": "There is already an archive with this name, and it is not overwritten. Take the copy again",
@@ -112,7 +151,43 @@
         "unanswered": "The storage does not answer",
         "untended": "The copy is made, but the older ones could not be gone through. The journal of the panel names the reason"
       },
+      "every": "How often",
+      "every.day": "Every day",
+      "every.hour": "Every hour",
+      "every.month": "Every month",
+      "every.own": "Own expression",
+      "every.sixHours": "Every 6 hours",
+      "every.twelveHours": "Every 12 hours",
+      "every.week": "Every week",
+      "help": {
+        "customerData": "The backups of the sites already hold them. With them a copy of the panel grows many times.",
+        "storage": "Only a storage with a password: the copy holds the keys and the settings of the whole panel."
+      },
+      "hint": {
+        "no_storage": "Only a storage with a password: the copy holds the keys and the settings of the whole panel. There is none yet: connect one on the screen “Storages of copies” and give it a password."
+      },
+      "keepLocal": "Copies kept on the server",
+      "keepRemote": "Copies kept in the storage",
+      "notice": {
+        "both": "{when}. Copies kept on this server: {local}, in the storage “{storage}”: {remote}.",
+        "failed": "The last scheduled copy of the panel did not end well",
+        "here": "{when}. Copies kept on this server: {local}.",
+        "next": "Next: {next}.",
+        "off": {
+          "open": "Set the schedule",
+          "text": "If the server breaks, the settings are lost with it.",
+          "title": "Copies of the panel are not taken by themselves"
+        }
+      },
+      "page": {
+        "keeping": "Where and how many",
+        "what": "What to copy",
+        "when": "When"
+      },
       "panel": "Scheduled copies of the panel",
+      "placeholder": {
+        "storage": "Only on this server"
+      },
       "problem": {
         "failed": "The last scheduled copy of the panel did not end well. {error}",
         "unsent": "The last copy of the panel is not in the storage {storage} yet. {error}. Copies that wait: {waiting}. No more than two of them are kept on this server beyond the chosen number"
@@ -121,12 +196,31 @@
         "keep": "Going through the older copies",
         "place": "Writing the archive down"
       },
+      "schedule": "Expression",
+      "storage": "Send to a storage",
       "take": {
         "title": "Copy of the panel on the schedule"
-      }
+      },
+      "weekday": "Day of the week",
+      "weekday.friday": "Friday",
+      "weekday.monday": "Monday",
+      "weekday.saturday": "Saturday",
+      "weekday.sunday": "Sunday",
+      "weekday.thursday": "Thursday",
+      "weekday.tuesday": "Tuesday",
+      "weekday.wednesday": "Wednesday"
+    },
+    "secretKey": {
+      "false": "No",
+      "true": "Yes"
     },
     "shortcut": {
       "create": "Back up the panel"
+    },
+    "state": {
+      "ready": "Ready",
+      "sending": "Being sent",
+      "unsent": "Not sent"
     },
     "storage": {
       "accessKey": "Access key (Key ID)",

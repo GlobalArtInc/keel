@@ -1641,15 +1641,16 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   All three are admin only; the tile opens `update.check`, the screen that offers the update when
   the channel allows one.
 - The module carries `backup.create` (a task whose archive `task.download` serves),
-  `backup.list` (the screen "Backups", the archives with their manifests) and `backup.restore`
+  `backup.list` (the screen "Backups", the archives with their manifests, the schedule said above
+  them and the button to its form) and `backup.restore`
   (it finds the archive and starts the internal task `backup.restore.apply`, which fetches the archive
   when it is only in a storage, checks it and writes the restore request the next start consumes).
   `backup.download` streams an archive from the disk or from a storage and refuses a token that may
   only read. `backup.delete` removes archives with their copies in the storages and emits
   `backup.deleted`; `backup.delete.preview` words the question before it. All are for the level `admin`.
 - The schedule of the panel copies is in the tables `backup_schedule` and `backup_archive`
-  ([04-storage.md](04-storage.md#scheduled-copies-of-the-panel)). `backup.schedule.get`, `.edit`,
-  `.run` and `.storages` are for the level `admin`; `.due`, `.take` and `.tend` are internal and belong
+  ([04-storage.md](04-storage.md#scheduled-copies-of-the-panel)). `backup.schedule.get`, `.edit`
+  (the screen of the schedule), `.run` and `.storages` are for the level `admin`; `.due`, `.take` and `.tend` are internal and belong
   to the job `backup.schedule.hourly`. The decision what to remove is `surplus` in the `api`, without
   a table or a disk behind it, so another module can use it for its own copies. `Backups::pending_restore`
   names the archive a restore waits for, and the schedule does not remove it.

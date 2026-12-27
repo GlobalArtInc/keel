@@ -4,10 +4,11 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use keel_sdk::chrono_tz::Tz;
 use keel_sdk::prelude::*;
 use keel_sdk::system::Backups;
 
-use super::list::{ArchiveRow, HERE, length_of, rows};
+use super::list::{ArchiveRow, dated, length_of, rows};
 use super::restore::{NAME_MAX, NAME_PATTERN, restoring};
 use super::schedule::archive::{deleted, ids_of, leaving};
 use super::schedule::{SOURCE, Working, blocking};
@@ -134,17 +135,21 @@ pub(super) fn preview() -> FunctionDef {
             let files = call.params().files();
             let working = call.require::<Working>()?;
             free(call.db(), &working, backups.as_ref(), &files).await?;
-            let server = words.say(HERE, Value::Null);
             let (chosen, left): (Vec<ArchiveRow>, Vec<ArchiveRow>) =
-                rows(backups.as_ref(), call.db(), &server)
+                rows(backups.as_ref(), call.db(), &words)
                     .await?
                     .into_iter()
                     .partition(|row| files.contains(&row.file));
-            Ok(previewed(&words, chosen, &left))
+            Ok(previewed(&words, chosen, &left, call.tz()))
         })
 }
 
-fn previewed(words: &Words, chosen: Vec<ArchiveRow>, left: &[ArchiveRow]) -> ConfirmPreview {
+fn previewed(
+    words: &Words,
+    chosen: Vec<ArchiveRow>,
+    left: &[ArchiveRow],
+    tz: Tz,
+) -> ConfirmPreview {
     let here = chosen.iter().filter(|row| row.here).count();
     let stored: Vec<&[String]> = chosen
         .iter()
@@ -170,7 +175,7 @@ fn previewed(words: &Words, chosen: Vec<ArchiveRow>, left: &[ArchiveRow]) -> Con
         banner: is_last.then(|| words.say(NONE_LEFT, Value::Null)),
         banner_status: is_last.then_some(NoteTone::Warning),
         text: (!lines.is_empty()).then(|| lines.join(" ")),
-        items: chosen.into_iter().map(|row| row.file).collect(),
+        items: chosen.into_iter().map(|row| dated(row.at, tz)).collect(),
         ..ConfirmPreview::default()
     }
 }

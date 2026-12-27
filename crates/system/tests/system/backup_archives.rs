@@ -61,6 +61,10 @@ async fn away(stand: &Stand, path: &Path) -> Vec<u8> {
     text
 }
 
+async fn first(stand: &Stand) -> Value {
+    data(&stand.harness, LIST, json!({})).await["data"][0].clone()
+}
+
 async fn by_hand(stand: &Stand) -> PathBuf {
     let backups = stand.service::<dyn Backups>();
     let path = backups.directory().join(BY_HAND);
@@ -278,6 +282,36 @@ fn a_damaged_copy_leaves_neither_an_archive_nor_a_request() {
 }
 
 #[test]
+fn a_copy_that_did_not_arrive_says_why() {
+    limited(async || {
+        let stand = standing().await;
+        sent(&stand).await;
+        let row = first(&stand).await;
+        let wanted = json!(["ready", null, "2026-09-21 12:10"]);
+        assert_eq!(json!([row["state"], row["reason"], row["taken"]]), wanted);
+
+        stand
+            .run("UPDATE backup_copy SET state = 'error', error = 'unavailable: backup.storage.error.unreachable'")
+            .await;
+        let row = first(&stand).await;
+        let wanted = json!(["unsent", "The storage does not answer"]);
+        assert_eq!(json!([row["state"], row["reason"]]), wanted);
+
+        stand.run("DELETE FROM backup_copy").await;
+        stand
+            .run(r#"UPDATE backup_archive SET unsent = 'unavailable: backup.copy.error.space {"needed":3,"free":1}'"#)
+            .await;
+        let row = first(&stand).await;
+        let wanted = json!([
+            "unsent",
+            "There is too little room on the disk: 3 GiB are needed, 1 GiB are free"
+        ]);
+        assert_eq!(json!([row["state"], row["reason"]]), wanted);
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
 fn a_deletion_takes_the_file_the_object_and_the_row() {
     limited(async || {
         let stand = standing().await;
@@ -305,7 +339,7 @@ fn a_deletion_takes_the_file_the_object_and_the_row() {
                 "Copies deleted from this server: 1. Copies deleted from the storages (copies): 1."
             )
         );
-        assert_eq!(preview["items"], json!([name(&path)]));
+        assert_eq!(preview["items"], json!(["2026-09-21 12:10"]));
         assert_eq!(preview["banner_status"], json!("warning"));
         assert_eq!(
             preview["banner"],

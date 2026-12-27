@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use keel_sdk::chrono::{DateTime, Utc};
+use keel_sdk::chrono_tz::Tz;
 use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
 use keel_sdk::system::{BackupManifest, Backups};
@@ -10,10 +11,10 @@ use keel_sdk::types::{Filter, FilterOp, FilterValue};
 
 use super::keep::Away;
 use super::schedule::archive::{self, Details, ids_of};
-use super::schedule::{SOURCE, Working};
-use super::storage::Words;
+use super::schedule::{EDIT as SCHEDULE_EDIT, SOURCE, Working, notice};
 use super::storage::copy::{CopyState, CopyView, copies_of};
 use super::storage::uses::choices;
+use super::storage::{Words, parted};
 use super::{CREATE, DELETE, DOWNLOAD, LIST, MENU_ICON, PREVIEW, RESTORE};
 
 pub const ARCHIVE_SUFFIX: &str = ".tar.zst";
@@ -23,6 +24,8 @@ const SORT_FILE: &str = "file";
 const SORT_BYTES: &str = "bytes";
 pub(super) const HERE: &str = "backup.place.here";
 const UNREACHED: &str = "!here && state != 'ready'";
+const TAKEN: &str = "taken";
+const MOMENT: &str = "%Y-%m-%d %H:%M";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
@@ -80,6 +83,8 @@ pub struct ArchiveRow {
     pub scheduled: bool,
     pub customer_data: bool,
     pub state: ArchiveState,
+    pub reason: Option<String>,
+    pub taken: String,
     #[serde(skip)]
     pub(super) is_whole: bool,
 }
@@ -106,6 +111,8 @@ impl ArchiveRow {
             scheduled: false,
             customer_data: manifest.omitted.is_empty(),
             state: ArchiveState::Ready,
+            reason: None,
+            taken: String::new(),
             is_whole: true,
         }
     }
@@ -131,6 +138,8 @@ impl ArchiveRow {
             scheduled: true,
             customer_data: details.customer_data,
             state: ArchiveState::Ready,
+            reason: None,
+            taken: String::new(),
             is_whole: true,
         }
     }
@@ -140,6 +149,7 @@ impl ArchiveRow {
         row: &archive::Model,
         copies: &[CopyView],
         names: &BTreeMap<String, String>,
+        words: &Words,
     ) -> Self {
         let stored = row
             .own(copies)
@@ -161,6 +171,10 @@ impl ArchiveRow {
         };
         self.scheduled = true;
         self.customer_data = row.customer_data;
+        self.reason = match away {
+            Away::Queued | Away::Failed => why(row, copies, words),
+            Away::Nowhere | Away::Sending | Away::Stored => None,
+        };
         self
     }
 
@@ -180,6 +194,7 @@ impl ArchiveRow {
             "scheduled" => self.scheduled.to_string(),
             "customerData" => self.customer_data.to_string(),
             "state" => self.state.as_str().to_owned(),
+            "reason" => self.reason.clone().unwrap_or_default(),
             _ => String::new(),
         }
     }
@@ -216,6 +231,24 @@ impl ArchiveRow {
             }
         }
     }
+}
+
+fn why(row: &archive::Model, copies: &[CopyView], words: &Words) -> Option<String> {
+    let of_copy = row
+        .own(copies)
+        .filter(|copy| copy.state != CopyState::Deleting)
+        .find_map(|copy| copy.error.as_ref());
+    match of_copy {
+        Some(fault) => Some(words.say(&fault.key, fault.params.clone())),
+        None => row.unsent.as_deref().map(|unsent| {
+            let (key, params) = parted(unsent);
+            words.say(key, params)
+        }),
+    }
+}
+
+pub(super) fn dated(at: DateTime<Utc>, tz: Tz) -> String {
+    at.with_timezone(&tz).format(MOMENT).to_string()
 }
 
 pub fn is_archive_name(name: &str) -> bool {
@@ -277,7 +310,8 @@ async fn here(backups: &dyn Backups, server: &str) -> Result<Vec<ArchiveRow>> {
     Ok(rows)
 }
 
-pub(super) async fn rows(backups: &dyn Backups, db: &Db, server: &str) -> Result<Vec<ArchiveRow>> {
+pub(super) async fn rows(backups: &dyn Backups, db: &Db, words: &Words) -> Result<Vec<ArchiveRow>> {
+    let server = words.say(HERE, json!({}));
     let scheduled = archive::all(db).await?;
     let copies = copies_of(db, SOURCE, &ids_of(&scheduled)).await?;
     let names: BTreeMap<String, String> = choices(db)
@@ -287,14 +321,14 @@ pub(super) async fn rows(backups: &dyn Backups, db: &Db, server: &str) -> Result
         .collect();
     let mut found = BTreeSet::new();
     let mut rows = Vec::new();
-    for row in here(backups, server).await? {
+    for row in here(backups, &server).await? {
         let own = scheduled
             .iter()
             .find(|own| own.file == row.file && own.is_of(row.bytes));
         rows.push(match own {
             Some(own) => {
                 found.insert(own.id.as_str());
-                row.on_schedule(own, &copies, &names)
+                row.on_schedule(own, &copies, &names, words)
             }
             None => row,
         });
@@ -305,7 +339,7 @@ pub(super) async fn rows(backups: &dyn Backups, db: &Db, server: &str) -> Result
     for own in elsewhere {
         match serde_json::from_value(own.details.clone()) {
             Ok(details) => {
-                rows.push(ArchiveRow::away(own, details).on_schedule(own, &copies, &names));
+                rows.push(ArchiveRow::away(own, details).on_schedule(own, &copies, &names, words));
             }
             Err(error) => {
                 tracing::warn!(file = %own.file, error = %error, "what is kept about a copy of the panel is not readable, so it is not listed");
@@ -325,9 +359,10 @@ impl ListSource for ArchiveSource {
         let backups = call.require::<dyn Backups>()?;
         let query = call.params();
         let search = query.search.trim().to_lowercase();
-        let server = Words::of(call)?.say(HERE, json!({}));
+        let words = Words::of(call)?;
+        let tz = call.tz();
         drop(call.require::<Working>()?.files().await);
-        let mut rows: Vec<ArchiveRow> = rows(backups.as_ref(), call.db(), &server)
+        let mut rows: Vec<ArchiveRow> = rows(backups.as_ref(), call.db(), &words)
             .await?
             .into_iter()
             .filter(|row| search.is_empty() || row.file.to_lowercase().contains(&search))
@@ -354,8 +389,16 @@ impl ListSource for ArchiveSource {
         let total = rows.len() as u64;
         let size = query.page_size as usize;
         let start = (query.page as usize - 1).saturating_mul(size);
-        let data = rows.into_iter().skip(start).take(size).collect();
-        Ok(Page::new(data, total))
+        let data = rows
+            .into_iter()
+            .skip(start)
+            .take(size)
+            .map(|mut row| {
+                row.taken = dated(row.at, tz);
+                row
+            })
+            .collect();
+        Ok(Page::new(data, total).notice(notice(call).await?))
     }
 }
 
@@ -368,18 +411,22 @@ pub(super) fn list() -> FunctionDef {
         .ui(List::new("backup.list.title")
             .search([SORT_FILE])
             .column(
-                Column::new(SORT_FILE, ColumnType::Text)
+                Column::new(SORT_AT, ColumnType::Datetime)
                     .sortable()
                     .primary(),
             )
-            .column(Column::new(SORT_AT, ColumnType::Datetime).sortable())
-            .column(Column::new(SORT_BYTES, ColumnType::Number).sortable())
-            .column(Column::new("places", ColumnType::Tags))
-            .column(Column::new("keel", ColumnType::Text))
-            .column(Column::new("products", ColumnType::Text))
-            .column(Column::new("tables", ColumnType::Number))
-            .column(Column::new("sources", ColumnType::Number))
+            .column(Column::new("state", ColumnType::Status).map([
+                (ArchiveState::Ready.as_str(), Tone::Success),
+                (ArchiveState::Sending.as_str(), Tone::Info),
+                (ArchiveState::Unsent.as_str(), Tone::Warning),
+            ]))
+            .column(Column::new("customerData", ColumnType::Boolean))
             .column(Column::new("secretKey", ColumnType::Boolean))
+            .column(Column::new(SORT_BYTES, ColumnType::Bytes).sortable())
+            .column(Column::new("places", ColumnType::Tags))
+            .column(Column::new("reason", ColumnType::Text).message())
+            .column(Column::new(SORT_FILE, ColumnType::Text).sortable())
+            .column(Column::new("keel", ColumnType::Text))
             .action(
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
@@ -399,7 +446,7 @@ pub(super) fn list() -> FunctionDef {
                     .icon("history")
                     .confirm_with(ConfirmDetails {
                         destructive: true,
-                        items: Some(SORT_FILE.to_owned()),
+                        items: Some(TAKEN.to_owned()),
                         input: None,
                         from: None,
                     }),
@@ -409,10 +456,15 @@ pub(super) fn list() -> FunctionDef {
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
                         destructive: true,
-                        items: Some(SORT_FILE.to_owned()),
+                        items: Some(TAKEN.to_owned()),
                         input: Some(ConfirmInput::Count),
                         from: Some(PREVIEW.to_owned()),
                     }),
+            )
+            .action(
+                Action::new("schedule", ActionRole::Button)
+                    .screen(SCHEDULE_EDIT)
+                    .icon("calendar"),
             )
             .action(Action::new("refresh", ActionRole::Refresh))
             .row_actions(["download", "restore", "delete"])
@@ -551,7 +603,33 @@ mod tests {
             .collect();
         assert_eq!(
             actions,
-            ["create", "download", "restore", "delete", "refresh"]
+            [
+                "create", "download", "restore", "delete", "schedule", "refresh"
+            ]
+        );
+        assert_eq!(
+            descriptor["ui"]["actions"][4]["screen"],
+            json!(SCHEDULE_EDIT)
+        );
+        let columns: Vec<&str> = descriptor["ui"]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| column["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                "at",
+                "state",
+                "customerData",
+                "secretKey",
+                "bytes",
+                "places",
+                "reason",
+                "file",
+                "keel"
+            ]
         );
         assert_eq!(
             descriptor["ui"]["row_actions"],
@@ -571,7 +649,7 @@ mod tests {
         );
         assert_eq!(descriptor["ui"]["empty"]["title"], json!("backup.empty"));
         let spec = def.list_spec().expect("a list spec");
-        assert_eq!(spec.sortable, ["file", "at", "bytes"]);
+        assert_eq!(spec.sortable, ["at", "bytes", "file"]);
         assert_eq!(
             spec.default_sort.as_ref().map(|sort| sort.key.as_str()),
             Some("at")

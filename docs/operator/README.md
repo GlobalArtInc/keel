@@ -765,8 +765,10 @@ age -d -i keel-copies-<id>.age copy.age > copy
 
 ## Copies of the panel on a schedule
 
-The panel can take a copy of itself at a set time and send it to a storage with a password. It has no
-screen yet and is set from the command line, as root:
+The panel can take a copy of itself at a set time and send it to a storage with a password. It is set
+on the screen Settings, Panel backups, behind the button Schedule. The list there says above the copies
+what the schedule does, warns when it is off or its last copy failed, and names why a copy did not reach
+the storage. The same from the command line, as root:
 
 ```
 runuser -u keel -- keel ctl backup.schedule.edit enabled=true schedule='0 2 * * *' keepLocal=3 storage=<id> keepRemote=30
@@ -774,7 +776,8 @@ runuser -u keel -- keel ctl backup.schedule.run
 runuser -u keel -- keel ctl backup.list
 ```
 
-- `schedule` is minute, hour, day, month and weekday in UTC. The panel looks once an hour, so the copy
+- `schedule` is minute, hour, day, month and weekday in UTC. The screen asks how often and at what hour
+  instead, and the command takes that too: `every=day at=02:00`. The panel looks once an hour, so the copy
   starts within an hour after that time. When the server was off, one copy is made for all it missed.
 - `keepLocal` is how many copies stay on this server and `keepRemote` how many in the storage. Without
   `storage` the copies stay here only. `backup.schedule.storages` lists the storages that fit: the copy
@@ -797,7 +800,7 @@ runuser -u keel -- keel ctl backup.list
 - **When a copy fails or does not arrive**, it stands among the problems of the panel until the next one
   is good. While the storage does not answer, no more than two copies stay here beyond `keepLocal`.
   A copy you stop yourself is no problem.
-- **A copy back.** The screen Backups downloads, restores and deletes the copies, also those that are only
+- **A copy back.** The screen Panel backups downloads, restores and deletes the copies, also those that are only
   in a storage. A restore fetches such a copy to this server first and needs twice its size and 1 GiB more
   free on the disk. It takes effect at the next start of the service. A deletion takes the copy from
   this server and from the storage.

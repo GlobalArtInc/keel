@@ -641,6 +641,14 @@ disconnected, both tables lose it. In the same transaction `keep_remote` of the 
 `keep_local` at least 1, so the schedule goes on with copies on this server. A schedule with a storage
 always keeps at least one copy there: `backup.schedule.edit` refuses 0 on the field `keepRemote`.
 
+**The screens.** `backup.schedule.edit` is a form. It takes the time either as the fields `every`, `at`,
+`weekday` and `day` or as the five fields in `schedule`, and reads `backup.schedule.get`, which gives
+both. While no storage is chosen, `get` suggests 30 copies for one; while there is no storage with a
+password, it gives in `storageHint` where to connect one. Above the copies `backup.list` has one notice:
+a warning when the schedule is off, a warning with the reason when its last copy failed, and otherwise
+the time, the numbers and the next run in the time zone of the reader. A copy that did not reach its
+storage has the words of that reason in `reason`, from the error of the copy or else from `unsent`.
+
 **The file decides.** No column says whether an archive is on this server. After a restore on another
 machine the table would name files that are not there, so the panel looks for a plain file of the right
 length each time. When a file of another length has the name of a scheduled copy that is in a storage, the

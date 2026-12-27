@@ -4,18 +4,20 @@ use keel_sdk::sea_orm::sea_query::OnConflict;
 use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 
 use super::entity::{ActiveModel, Column, Entity, Model, found, locked};
-use super::problem::STOPPED;
+use super::summary::failure;
 use super::{EDIT, GET, STORAGES, Working};
 use crate::backup::create::Nothing;
 use crate::backup::storage::Words;
 use crate::backup::storage::copy::ERROR_OPEN;
 use crate::backup::storage::uses::{StorageUse, StorageUser, choices, health, held};
-use crate::cron::api::next_run;
+use crate::cron::api::{Pace, Timing, next_run};
 
-const SCHEDULE_MAX: usize = 100;
 const KEEP_LOCAL_MAX: u32 = 30;
 const KEEP_REMOTE_MAX: u32 = 365;
 const STORAGE_MAX: usize = 64;
+const KEEP_REMOTE_SUGGESTED: i32 = 30;
+const SHOWN_WITH_A_STORAGE: &str = "storage";
+const NO_SEALED_STORAGE: &str = "backup.schedule.hint.no_storage";
 const PANEL_COPIES: &str = "backup.schedule.panel";
 pub(super) const EXPRESSION: &str = "backup.schedule.error.expression";
 const NO_PLACE: &str = "backup.schedule.error.no_place";
@@ -32,14 +34,26 @@ const STORAGE_GONE: &str = "backup.schedule.error.storage_gone";
 )]
 struct Edited {
     enabled: bool,
-    #[schemars(length(min = 1, max = SCHEDULE_MAX))]
-    schedule: String,
+    #[serde(flatten)]
+    timing: Timing,
     #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "backup.schedule.caption.customerData", "help": "backup.schedule.help.customerData" })))]
     customer_data: bool,
     #[schemars(range(min = 0, max = KEEP_LOCAL_MAX))]
     keep_local: u32,
     #[serde(default)]
-    #[schemars(length(min = 1, max = STORAGE_MAX), extend("x-keel" = json!({ "options": STORAGES })))]
+    #[schemars(
+        length(min = 1, max = STORAGE_MAX),
+        extend(
+            "x-keel" = json!({ "options": STORAGES }),
+            "x-ui" = json!({
+                "help": "backup.schedule.help.storage",
+                "helpFrom": "storageHint",
+                "placeholder": "backup.schedule.placeholder.storage",
+                "clearable": true
+            })
+        )
+    )]
     storage: Option<String>,
     #[serde(default)]
     #[schemars(range(min = 0, max = KEEP_REMOTE_MAX))]
@@ -56,10 +70,13 @@ struct Edited {
 struct View {
     enabled: bool,
     schedule: String,
+    #[serde(flatten)]
+    pace: Pace,
     customer_data: bool,
     keep_local: i32,
     storage: Option<String>,
     storage_name: Option<String>,
+    storage_hint: Option<String>,
     keep_remote: i32,
     next_at: Option<DateTime<Utc>>,
     last_at: Option<DateTime<Utc>>,
@@ -73,20 +90,21 @@ async fn viewed<P>(call: &Call<P>, db: &Db, row: Model) -> Result<View> {
         Some(storage) => health(db, storage).await?.map(|storage| storage.name),
         None => None,
     };
+    let has_sealed = choices(db).await?.iter().any(|storage| storage.sealed);
+    let error = failure(&words, &row, is_taking);
     Ok(View {
         enabled: row.enabled,
+        pace: Pace::of(&row.schedule),
         schedule: row.schedule,
         customer_data: row.customer_data,
         keep_local: row.keep_local,
         storage: row.storage_id,
         storage_name,
+        storage_hint: (!has_sealed).then(|| words.say(NO_SEALED_STORAGE, json!({}))),
         keep_remote: row.keep_remote,
         next_at: row.next_at,
         last_at: row.last_at,
-        error: row
-            .error
-            .filter(|error| error != STOPPED || !is_taking)
-            .map(|error| words.say(&error, row.error_params.unwrap_or_default())),
+        error,
     })
 }
 
@@ -99,7 +117,11 @@ pub(super) fn get() -> FunctionDef {
             let now = call.require::<dyn Clock>()?.now();
             let row = found(call.db()).await?;
             let row = row.unwrap_or_else(|| Model::unset(now));
-            viewed(&call, call.db(), row).await
+            let mut view = viewed(&call, call.db(), row).await?;
+            if view.storage.is_none() {
+                view.keep_remote = KEEP_REMOTE_SUGGESTED;
+            }
+            Ok(view)
         })
 }
 
@@ -108,13 +130,15 @@ pub(super) fn edit() -> FunctionDef {
         .kind(Kind::Form)
         .level(Level::Admin)
         .unowned()
+        .ui(screen())
         .handler(|call: Call<Edited>| async move {
             let params = call.params();
             let now = call.require::<dyn Clock>()?.now();
-            let (schedule, next_at) = next_run(&params.schedule, now).ok_or_else(|| {
+            let expression = params.timing.expression()?;
+            let (schedule, next_at) = next_run(&expression, now).ok_or_else(|| {
                 KeelError::validation(EXPRESSION)
                     .field("schedule")
-                    .param("schedule", params.schedule.as_str())
+                    .param("schedule", expression.as_str())
             })?;
             sound(params)?;
             let tx = call.tx()?;
@@ -134,6 +158,19 @@ pub(super) fn edit() -> FunctionDef {
             let row = row.update(tx).await?;
             viewed(&call, tx, row).await
         })
+}
+
+fn screen() -> Form {
+    let when = std::iter::once("enabled").chain(Timing::FIELDS);
+    Timing::shown(
+        Form::new("backup.schedule.edit.title")
+            .read(GET)
+            .page("when", when)
+            .page("what", ["customerData"])
+            .page("keeping", ["keepLocal", "storage", "keepRemote"]),
+    )
+    .field("keepRemote")
+    .show_if(SHOWN_WITH_A_STORAGE)
 }
 
 pub(super) fn storages() -> FunctionDef {
@@ -223,7 +260,7 @@ mod tests {
     fn a_schedule_names_a_place_for_its_copies() {
         let asked = |keep_local, storage: Option<&str>, keep_remote| Edited {
             enabled: true,
-            schedule: "0 2 * * *".to_owned(),
+            timing: Timing::default(),
             customer_data: false,
             keep_local,
             storage: storage.map(str::to_owned),
