@@ -35,8 +35,11 @@ class Channel(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{len(CONTENT) - 1}/{len(CONTENT)}")
         self.end_headers()
         piece = 0 if self.path == "/silent" else PIECE
-        self.wfile.write(CONTENT[start:start + piece])
         self.close_connection = True
+        try:
+            self.wfile.write(CONTENT[start:start + piece])
+        except (BrokenPipeError, ConnectionResetError):
+            self.log_message("the client went away")
 
     def log_message(self, *arguments):
         pass

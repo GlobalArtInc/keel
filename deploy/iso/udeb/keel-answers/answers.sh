@@ -1,6 +1,7 @@
 # shellcheck shell=dash
 ANSWERS_MEDIUM=/dev/disk/by-label/KEELANSWERS
 ANSWERS_STATE=/var/lib/keel-answers
+# shellcheck disable=SC2034
 HELD=$ANSWERS_STATE/held
 SHIPPED=/preseed.cfg
 MEBIBYTE_SECTORS=2048

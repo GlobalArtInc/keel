@@ -19,6 +19,8 @@ shellcheck -s bash -e SC1090,SC1091,SC2154 \
   deploy/iso/target/usr/local/lib/keel-setup/{common.sh,fetch.sh,release,console} \
   hack/check-iso.sh hack/iso/inside.sh hack/iso/lvm-disk.sh
 
+find deploy/iso hack/iso -name '*.sh' -print0 | xargs -0 shellcheck -x -s bash -S warning
+
 python3 hack/iso/check-fetch.py
 
 python3 - <<'EOF'
