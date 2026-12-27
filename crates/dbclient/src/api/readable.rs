@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn nothing_is_asked_for_a_database_the_login_reads_whole() {
         assert!(whole().is_complete());
-        assert_eq!(whole().remedies(), []);
+        assert!(whole().remedies().is_empty());
     }
 
     #[test]

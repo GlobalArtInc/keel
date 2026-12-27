@@ -58,19 +58,19 @@ impl Shop {
         remedies
     }
 
-    fn into(&self) -> PathBuf {
+    fn file(&self) -> PathBuf {
         self.dir.path().join("shop.dump")
     }
 
     async fn dump(&self, watch: Watch) -> Result<Dumped> {
         self.dumps
-            .dump(&self.cluster.server, &self.database, &self.into(), watch)
+            .dump(&self.cluster.server, &self.database, &self.file(), watch)
             .await
     }
 
     async fn refused(&self) -> KeelError {
         let refused = self.dump(unwatched()).await.unwrap_err();
-        assert!(!self.into().exists());
+        assert!(!self.file().exists());
         refused
     }
 }
@@ -173,7 +173,7 @@ async fn the_commands_of_the_answer_open_the_database_and_the_dump_restores_the_
             "{whole:?}"
         );
         let dumped = shop.dump(unwatched()).await.unwrap();
-        let held = std::fs::read(shop.into()).unwrap();
+        let held = std::fs::read(shop.file()).unwrap();
         assert_eq!(dumped.bytes, held.len() as u64);
         let digest: String = Sha256::digest(&held)
             .iter()
@@ -181,7 +181,7 @@ async fn the_commands_of_the_answer_open_the_database_and_the_dump_restores_the_
             .collect();
         assert_eq!(dumped.sha256, digest);
 
-        let into = shop.into().display().to_string();
+        let into = shop.file().display().to_string();
         let listed = restore(&shop.cluster, &["--list", &into]);
         for table in ["public orders", "hidden notes", "public settings"] {
             assert!(listed.contains(&format!("TABLE DATA {table} ")), "{listed}");
@@ -324,7 +324,7 @@ async fn a_stop_and_a_lost_caller_leave_neither_a_file_nor_a_process() {
             .execute("BEGIN; LOCK TABLE orders IN ACCESS EXCLUSIVE MODE")
             .await
             .unwrap();
-        let into = shop.into();
+        let into = shop.file();
         let is_stopped = Arc::new(AtomicBool::new(false));
         let sign = Arc::clone(&is_stopped);
         let watch = Watch::new(move || sign.load(Ordering::SeqCst), |_| ());

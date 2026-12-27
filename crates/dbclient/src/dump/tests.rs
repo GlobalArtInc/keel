@@ -52,12 +52,7 @@ impl Bench {
             pipe.write_all(script.as_bytes()).unwrap();
             drop(pipe);
             assert!(tee.wait().unwrap().success());
-            for part in [
-                &path,
-                &bin,
-                &bench.root.path().join(major.to_string()),
-                bench.root.path(),
-            ] {
+            for part in path.ancestors().take(4) {
                 fs::set_permissions(part, Permissions::from_mode(0o755)).unwrap();
             }
         }
@@ -68,7 +63,7 @@ impl Bench {
         self.root.path().join(major.to_string()).join("bin")
     }
 
-    fn into(&self) -> PathBuf {
+    fn file(&self) -> PathBuf {
         self.root.path().join("shop.dump")
     }
 
@@ -91,8 +86,8 @@ impl Bench {
                 .output()
                 .unwrap();
             let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
-            if state.is_empty() || state.starts_with('Z') {
-                return !self.into().exists();
+            if (state.is_empty() || state.starts_with('Z')) && !self.file().exists() {
+                return true;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -119,7 +114,7 @@ fn unwatched() -> Watch {
 
 async fn dump(dumps: &Dumps, bench: &Bench) -> Result<Dumped> {
     dumps
-        .dump(&server(5432), "shop", &bench.into(), unwatched())
+        .dump(&server(5432), "shop", &bench.file(), unwatched())
         .await
 }
 
@@ -159,7 +154,7 @@ async fn a_newer_server_is_refused_before_the_program_runs() {
     assert_eq!(refused.key(), DUMP_VERSION);
     let told = refused.to_string();
     assert!(told.contains("18") && told.contains("17"), "{told}");
-    assert!(!bench.bin(17).join("ran").exists() && !bench.into().exists());
+    assert!(!bench.bin(17).join("ran").exists() && !bench.file().exists());
 }
 
 #[tokio::test]
@@ -178,7 +173,7 @@ async fn the_password_and_the_name_of_the_database_reach_the_program_by_its_envi
     let database = "postgres://elsewhere.example/x";
     let dumped = bench
         .dumps(17)
-        .dump(&secured, database, &bench.into(), unwatched())
+        .dump(&secured, database, &bench.file(), unwatched())
         .await
         .unwrap();
     assert_eq!(dumped.bytes, 5);
@@ -186,11 +181,11 @@ async fn the_password_and_the_name_of_the_database_reach_the_program_by_its_envi
         dumped.sha256,
         "b5a26a21290c39819235a235b8ed66b3bd98ed90c8316c8949bfbb7419cac878"
     );
-    let mode = fs::metadata(bench.into()).unwrap().mode();
+    let mode = fs::metadata(bench.file()).unwrap().mode();
     assert_eq!(mode & 0o777, 0o600);
     let read = |file: &str| fs::read_to_string(bench.bin(17).join(file)).unwrap();
     let args = read("args");
-    let into = format!("--file={}", bench.into().display());
+    let into = format!("--file={}", bench.file().display());
     let mut expected = FLAGS.to_vec();
     expected.extend([ZSTD, into.as_str()]);
     assert_eq!(args.lines().collect::<Vec<_>>(), expected);
@@ -241,10 +236,10 @@ async fn a_failed_dump_leaves_no_file_and_a_file_already_there_is_not_touched() 
     let failed = dump(&dumps, &bench).await.unwrap_err();
     assert_eq!(failed.key(), DUMP_FAILED);
     assert!(failed.to_string().contains("something broke"), "{failed}");
-    assert!(!bench.into().exists());
-    fs::write(bench.into(), "earlier").unwrap();
+    assert!(!bench.file().exists());
+    fs::write(bench.file(), "earlier").unwrap();
     assert_eq!(dump(&dumps, &bench).await.unwrap_err().key(), INTERNAL);
-    assert_eq!(fs::read_to_string(bench.into()).unwrap(), "earlier");
+    assert_eq!(fs::read_to_string(bench.file()).unwrap(), "earlier");
 }
 
 #[tokio::test]
@@ -258,7 +253,7 @@ async fn a_stop_the_time_the_space_and_a_lost_caller_end_the_whole_group_and_rem
         move |written| sign.store(written == 5, Ordering::SeqCst),
     );
     let stopped = dumps
-        .dump(&server(5432), "shop", &bench.into(), watch)
+        .dump(&server(5432), "shop", &bench.file(), watch)
         .await;
     assert_eq!(stopped.unwrap_err().key(), DUMP_STOPPED);
     assert!(bench.is_empty_and_quiet(17).await);

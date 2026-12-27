@@ -1914,12 +1914,13 @@ Each count comes with the first twenty names. MariaDB answers `dbclient.error.un
 quoted as an identifier: `GRANT CONNECT ON DATABASE`, `GRANT pg_read_all_data` for tables, sequences
 and schemas, `ALTER ROLE ... BYPASSRLS` only when a table is guarded, and for large objects, which
 `pg_read_all_data` does not read, `GRANT <owner> TO <login>`, which also lets the login write as that
-owner. A remedy is `ByHand`, names without a command, in two cases: the server is older than
-PostgreSQL 14 and has no `pg_read_all_data`; or the owner of large objects is privileged, that is, it
-is or can become a superuser or a role with `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or is a member
-of a `pg_` role other than `pg_database_owner`, because membership in it would give the panel's login
-those rights. `SUPERUSER` is never proposed. The commands help a login that inherits the rights of its
-roles, as logins do by default.
+owner. A remedy is `ByHand`, names without a command, when the owner of large objects is privileged,
+that is, it is or can become a superuser or a role with `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or
+is a member of a `pg_` role other than `pg_database_owner`, because membership in it would give the
+panel's login those rights. The same is told for a server older than PostgreSQL 14, which has no
+`pg_read_all_data`, though `readable` itself refuses such a server as every other call does. `SUPERUSER` is
+never proposed. The commands help a login that inherits the rights of its roles, as logins do by
+default.
 
 `DbDumps::dump(server, database, into, watch)` writes the copy into a file and answers its size and
 SHA-256.
