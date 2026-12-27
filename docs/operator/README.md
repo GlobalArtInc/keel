@@ -27,7 +27,8 @@ installations, are a beta: pair only installations you run yourself.
   container. A host that already has `/opt/keel` or `/var/lib/keel` is refused.
 - Root, and network access to `https://dl.globalart.hu/keel/` and to the distribution's package
   mirror.
-- For KeelPanel, a host name that points at the machine if you want a Let's Encrypt certificate.
+- For KeelPanel, Debian 13: its mail needs dovecot 2.4, which Debian 12 and Ubuntu 24.04 do not have.
+  And a host name that points at the machine if you want a Let's Encrypt certificate.
 
 ## Install KeelDNS
 
@@ -114,6 +115,10 @@ curl -fsSL https://dl.globalart.hu/keel/install.sh | bash -s -- --product panel 
 The installer installs the distribution's packages of the panel, nginx, php-fpm, MariaDB,
 Postfix, Dovecot and vsftpd, and prepares their directories and configuration; the full list and
 what each module touches are in "Running KeelPanel" of the manual.
+
+It also installs PostgreSQL when there is none. That one, on `127.0.0.1:5432`, holds the data of the
+panel itself, and Components do not list it. The row PostgreSQL there is the server for clients, which
+is separate and not installed until somebody asks for it: [below](#postgresql-for-clients).
 
 On a host that already runs KeelDNS, enabling the product switches the modules on and restarts
 the service once, and one login then sees both products, but it installs none of the panel's

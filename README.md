@@ -6,12 +6,12 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a69e4" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/Debian-12%2B-3a69e4" alt="Debian 12 or newer">
-  <img src="https://img.shields.io/badge/Ubuntu-24.04%2B-3a69e4" alt="Ubuntu 24.04 or newer">
+  <img src="https://img.shields.io/badge/Debian-13-3a69e4" alt="Debian 13">
+  <img src="https://img.shields.io/badge/x86__64-3a69e4" alt="x86_64">
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> &nbsp;|&nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp;|&nbsp;
   <a href="docs/operator/README.md">Operator's guide</a> &nbsp;|&nbsp;
   <a href="docs/design/01-overview.md">Design</a> &nbsp;|&nbsp;
   <a href="docs/development/README.md">Development</a>
@@ -34,6 +34,57 @@ and no license keys.
 - **Sign in your way.** Password with a second factor, passkeys, Google, GitHub, Microsoft and
   others, or your own OpenID Connect provider.
 - **English and Russian.** Light and dark.
+
+## Quick start
+
+You need a clean Debian 13 server on `x86_64` and root.
+
+**1. Install.** One command:
+
+```sh
+curl -fsSL https://dl.globalart.hu/keel/install.sh \
+  | bash -s -- --channel beta --product panel,dns --yes
+```
+
+The installer checks the signature of the release, brings everything the products need and starts
+the panel on port 1500. The panel keeps its own data in PostgreSQL, which the installer adds when
+there is none; it answers only the server itself, on port 5432. PostgreSQL for the databases of your
+sites is a separate server you can install in the panel.
+
+**2. Open the setup link** the installer prints at the end, and choose the login and the password of
+the first administrator. The link works once. The browser warns about the self-signed certificate:
+compare its fingerprint with the one the installer printed.
+
+**3. Turn on the rest** in the panel, under Settings, Installation, Products. KeelKube is ready at
+once: connect a cluster. KeelContainers needs one more command on the server:
+
+```sh
+keel containers setup
+```
+
+### Install it your way
+
+| You want                                                        | Change in the command                                                                        |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| The stable version: earlier, with KeelPanel and KeelDNS alone   | leave out `--channel beta`                                                                   |
+| Name servers alone, also on Debian 12 or Ubuntu 24.04 and newer | `--product dns`                                                                              |
+| A panel closed to the network                                   | add `--listen 127.0.0.1:1500` and come in through `ssh -L 1500:127.0.0.1:1500 root@<server>` |
+
+### After the installation
+
+Run these on the server as root:
+
+| Task                                                            | Command                                                                              |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Check that everything works                                     | `runuser -u keel -- keel doctor`                                                     |
+| Print the setup link again                                      | `journalctl -u keel -o cat \| grep '/setup?key=' \| tail -1`                         |
+| Update, or use the button under Settings, Installation, Updates | `runuser -u keel -- keel update apply --wait`                                        |
+| Go back to the previous version                                 | `runuser -u keel -- keel update rollback`                                            |
+| Back up the panel                                               | `runuser -u keel -- keel backup`                                                     |
+| Remove Keel with its settings, users and database               | `bash "$(dirname "$(readlink -f /usr/local/bin/keel)")/deploy/uninstall.sh" --purge` |
+
+The [operator's guide](docs/operator/README.md) goes on from here: the first zone and site, a second
+name server, moving from another panel, backups and what to do when something is wrong.
 
 ## Products
 
@@ -67,31 +118,6 @@ Connect clusters you already have. See their load and problems, read logs and ev
 a terminal in a pod, follow Helm and Flux. Keel gets only the rights you choose for it.
 
 <p align="center"><img src="docs/images/kubernetes.webp" alt="The overview of a Kubernetes cluster in KeelKube"></p>
-
-## Install
-
-You need a clean Debian 12 or newer, or Ubuntu 24.04 or newer, on `x86_64`, and root:
-
-```sh
-curl -fsSL https://dl.globalart.hu/keel/install.sh \
-  | bash -s -- --channel beta --product panel,dns --yes
-```
-
-The beta channel has everything shown on this page. The stable channel is an earlier version with
-KeelPanel and KeelDNS alone; leave out `--channel beta` to get it.
-
-The installer checks the signature of the release, sets everything up and prints a one-time link.
-Open it to create the first administrator: the panel answers on port 1500 of the server, with a
-self-signed certificate whose fingerprint the installer prints.
-
-If you closed the panel to the network with `--listen 127.0.0.1:1500`, reach it through
-`ssh -L 1500:127.0.0.1:1500 root@<server>`.
-
-Turn on KeelContainers and KeelKube under Settings, Installation, Products. KeelContainers works on
-Debian 13 and needs one more command as root, `keel containers setup`.
-
-The [operator's guide](docs/operator/README.md) goes on from here: the first zone and site, updates,
-backups and what to do when something is wrong.
 
 ## Everything is a function
 

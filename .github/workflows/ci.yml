@@ -20,8 +20,66 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  scope:
+    name: scope and quick checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      lint: ${{ steps.scope.outputs.lint }}
+      tests: ${{ steps.scope.outputs.tests }}
+      build: ${{ steps.scope.outputs.build }}
+      binary: ${{ steps.scope.outputs.binary }}
+      browser: ${{ steps.scope.outputs.browser }}
+      bundles: ${{ steps.scope.outputs.bundles }}
+      system: ${{ steps.scope.outputs.system }}
+      import_reader: ${{ steps.scope.outputs.import_reader }}
+      age: ${{ steps.scope.outputs.age }}
+      kube_client: ${{ steps.scope.outputs.kube_client }}
+      containers_engine: ${{ steps.scope.outputs.containers_engine }}
+      storage: ${{ steps.scope.outputs.storage }}
+      containers_agent: ${{ steps.scope.outputs.containers_agent }}
+      frontend: ${{ steps.scope.outputs.frontend }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide which jobs the change needs
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            decision=$(hack/ci-scope.py "$BASE_SHA")
+          else
+            decision=$(hack/ci-scope.py --all)
+          fi
+          echo "$decision" | tee -a "$GITHUB_OUTPUT"
+
+      - name: The choice of jobs proves itself
+        if: ${{ !cancelled() }}
+        run: hack/ci-scope.py --self-test
+
+      - name: Vocabulary check proves itself
+        if: ${{ !cancelled() }}
+        run: hack/check-vocabulary.sh --self-test
+
+      - name: Vocabulary
+        if: ${{ !cancelled() }}
+        run: hack/check-vocabulary.sh
+
+      - name: Documents against the code
+        if: ${{ !cancelled() }}
+        run: hack/check-docs.sh
+
   lint:
     name: fmt, clippy, boundaries
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.lint == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -77,14 +135,8 @@ jobs:
       - name: The bind templates against the real named-checkconf of the runner
         run: hack/check-bind.sh
 
-      - name: Vocabulary check proves itself
-        run: hack/check-vocabulary.sh --self-test
-
       - name: Import comparison proves itself
         run: hack/import-compare.sh --self-test
-
-      - name: Vocabulary
-        run: hack/check-vocabulary.sh
 
       - name: Find the baseline of the facade
         id: baseline
@@ -115,27 +167,18 @@ jobs:
 
   test:
     name: tests, ${{ matrix.part }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tests != '' && needs.scope.outputs.tests != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     strategy:
       fail-fast: false
       matrix:
-        part: [panel, system-auth, system-rest, dns, import, products, kernel, rest]
-        split: [auth_]
-        include:
-          - part: panel
-            mariadb: mirror.gcr.io/library/mariadb:11
-            pebble: ghcr.io/letsencrypt/pebble:2.10.1
-          - part: system-auth
-            mailpit: ghcr.io/axllent/mailpit:v1.31.1
-          - part: system-rest
-            mailpit: ghcr.io/axllent/mailpit:v1.31.1
-          - part: rest
-            mariadb: mirror.gcr.io/library/mariadb:11
+        part: ${{ fromJSON(needs.scope.outputs.tests) }}
 
     env:
-      SYSTEM_SPLIT: ${{ matrix.split }}
+      SYSTEM_SPLIT: auth_
 
     services:
       postgres:
@@ -152,7 +195,7 @@ jobs:
           --health-retries 10
           --health-start-period 120s
       mariadb:
-        image: ${{ matrix.mariadb }}
+        image: ${{ (matrix.part == 'panel' || matrix.part == 'rest') && 'mirror.gcr.io/library/mariadb:11' || '' }}
         env:
           MARIADB_ROOT_PASSWORD: keel
         ports: ['3306']
@@ -163,7 +206,7 @@ jobs:
           --health-retries 10
           --health-start-period 120s
       mailpit:
-        image: ${{ matrix.mailpit }}
+        image: ${{ startsWith(matrix.part, 'system-') && 'ghcr.io/axllent/mailpit:v1.31.1' || '' }}
         ports: ['1025', '8025']
         options: >-
           --health-cmd "/mailpit readyz"
@@ -172,7 +215,7 @@ jobs:
           --health-retries 10
           --health-start-period 120s
       pebble:
-        image: ${{ matrix.pebble }}
+        image: ${{ matrix.part == 'panel' && 'ghcr.io/letsencrypt/pebble:2.10.1' || '' }}
         ports: ['14000', '15000']
         env:
           PEBBLE_VA_ALWAYS_VALID: '1'
@@ -274,6 +317,8 @@ jobs:
 
   build:
     name: keel with the demo bundle
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.build == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -318,7 +363,8 @@ jobs:
 
   binary:
     name: proofs of the binary
-    needs: build
+    needs: [scope, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.scope.outputs.binary == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -390,7 +436,8 @@ jobs:
 
   browser:
     name: browser suites against the binary
-    needs: build
+    needs: [scope, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.scope.outputs.browser == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -483,6 +530,8 @@ jobs:
 
   bundles:
     name: feature sets of the binary
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.bundles == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -535,16 +584,17 @@ jobs:
         run: df -h /
 
   system:
-    name: keel-system with ${{ matrix.features }}
+    name: keel-system with ${{ matrix.sets }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.system == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     strategy:
       fail-fast: false
-      max-parallel: 7
       matrix:
-        features: >-
-          ${{ fromJSON(github.event_name == 'pull_request' && '["peers", "auth", "webhooks", "notify", "update", "plugins", "stats", "cron", "backup", "svc", "tasks", "audit", "settings"]' || '["auth,settings,tasks,cron,notify,webhooks", "auth,audit,tasks,cron,notify,webhooks", "auth,settings,audit,tasks,cron", "auth,settings,audit,tasks,cron,notify", "auth,settings,audit,cron,notify,webhooks", "peers", "auth", "auth,settings,audit,tasks", "settings,audit,tasks,cron,notify,webhooks", "tasks,cron,notify,update", "webhooks", "notify", "update", "plugins", "tasks,backup", "stats", "cron", "backup", "svc", "tasks", "audit", "settings"]') }}
+        sets: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings"]' || '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings", "auth,settings,audit,cron,notify,webhooks", "auth,settings,audit,tasks,cron,notify tasks,backup", "auth,audit,tasks,cron,notify,webhooks settings,audit,tasks,cron,notify,webhooks", "auth,settings,audit,tasks,cron auth,settings,tasks,cron,notify,webhooks", "auth,settings,audit,tasks tasks,cron,notify,update"]') }}
 
     services:
       postgres:
@@ -578,7 +628,7 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           shared-key: system
-          save-if: ${{ matrix.features == 'auth,settings,tasks,cron,notify,webhooks' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+          save-if: ${{ matrix.sets == 'auth,settings,audit,tasks,cron auth,settings,tasks,cron,notify,webhooks' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Wait for the test services
         uses: ./.github/actions/wait-for-services
@@ -586,11 +636,24 @@ jobs:
           postgres: ${{ job.services.postgres.id }}
           mailpit: ${{ job.services.mailpit.id }}
 
-      - name: Clippy
-        run: cargo clippy -p keel-system --all-targets --no-default-features --features ${{ matrix.features }} -- -D warnings
-
-      - name: Test
-        run: cargo test -p keel-system --no-default-features --features ${{ matrix.features }}
+      - name: Clippy and test every set of the group
+        env:
+          SETS: ${{ matrix.sets }}
+        run: |
+          read -ra sets <<<"$SETS"
+          failed=()
+          for features in "${sets[@]}"; do
+            echo "::group::$features"
+            if ! { cargo clippy -p keel-system --all-targets --no-default-features --features "$features" -- -D warnings &&
+              cargo test -p keel-system --no-default-features --features "$features"; }; then
+              failed+=("$features")
+            fi
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::keel-system failed with: ${failed[*]}"
+            exit 1
+          fi
 
       - name: No test database remains
         run: hack/check-test-databases.sh
@@ -601,6 +664,8 @@ jobs:
 
   import-reader:
     name: import reader
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.import_reader == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -621,6 +686,8 @@ jobs:
 
   age:
     name: copies against the age utility
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.age == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -641,6 +708,8 @@ jobs:
 
   containers-engine:
     name: containers engine
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.containers_engine == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -688,6 +757,8 @@ jobs:
 
   storage:
     name: storage
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.storage == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -705,6 +776,8 @@ jobs:
 
   containers-agent:
     name: containers agent on ${{ matrix.engine }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.containers_agent == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -726,6 +799,8 @@ jobs:
 
   kube-client:
     name: kubernetes client, ${{ matrix.version }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.kube_client == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -791,6 +866,8 @@ jobs:
 
   frontend-tests:
     name: frontend tests, ${{ matrix.shard }} of 2
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -826,6 +903,8 @@ jobs:
 
   frontend:
     name: frontend lint, format, build, storybook
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -962,19 +1041,38 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, test, build, binary, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, frontend-tests, frontend, rehearsal]
+    needs: [scope, lint, test, build, binary, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, frontend-tests, frontend, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
     steps:
-      - name: Every job passed, or was skipped by design
+      - name: Every job passed, or was skipped because the change does not need it
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           failed=$(jq -r --arg event "$GITHUB_EVENT_NAME" '
-            to_entries[]
+            .scope.outputs as $scope
+            | {
+                "lint": $scope.lint,
+                "build": $scope.build,
+                "binary": $scope.binary,
+                "browser": $scope.browser,
+                "bundles": $scope.bundles,
+                "system": $scope.system,
+                "import-reader": $scope.import_reader,
+                "age": $scope.age,
+                "kube-client": $scope.kube_client,
+                "containers-engine": $scope.containers_engine,
+                "storage": $scope.storage,
+                "containers-agent": $scope.containers_agent,
+                "frontend-tests": $scope.frontend,
+                "frontend": $scope.frontend,
+                "test": (if $scope.tests == "[]" then "false" else "true" end),
+                "rehearsal": (if $event == "pull_request" then "false" else "true" end)
+              } as $needed
+            | to_entries[]
             | select(.value.result != "success")
-            | select((.key == "rehearsal" and $event == "pull_request" and .value.result == "skipped") | not)
+            | select((.value.result == "skipped" and $needed[.key] == "false") | not)
             | "\(.key): \(.value.result)"' <<<"$RESULTS")
           if [ -n "$failed" ]; then
             echo "$failed" >&2
