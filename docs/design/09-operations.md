@@ -507,14 +507,35 @@ port of the installation is open ([11-decisions.md](11-decisions.md)); the value
 example, and M0 keeps the provisional default `127.0.0.1:1500` while the port is undecided. The
 body limit of a request is a kernel constant, 1 MiB, and 32 KiB for a call without a credential, not
 a key of this file; the multipart body of an `upload` is bounded by its file fields instead
-([10-contracts.md](10-contracts.md)). Two more
-constants bound what an HTTP/2 connection takes in before anybody reads it: 1 MiB for a stream and
-16 MiB for the connection, so a request that is read slowly holds up no other that a proxy sends
-through the same connection. The runtime binds
-the listener before the kernel boots and attaches the dispatcher after it, so `/healthz` answers
-`{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and later `draining`,
-or `database` when `SELECT 1` fails) with `503` until it reports `ready`, and `/api/v1/*`
-answers `503 unavailable` in between ([10-contracts.md](10-contracts.md)); the readiness flags
+([10-contracts.md](10-contracts.md)). Two more constants bound what an HTTP/2 connection takes in
+before anybody reads it: 1 MiB for a stream and 4 MiB for the connection, so a request that is read
+slowly holds up no other that a proxy sends through the same connection until four of them wait. A
+connection carries at most 100 streams at once.
+
+The HTTPS listener bounds the connections themselves, before the TLS handshake and by constants too.
+It holds 512, and an address may open another while it has fewer than `min(64, max(1, free / 8))`,
+`free` being the places nobody holds: an address alone reaches 57, its share shrinks as the places
+fill, and a newcomer enters while one is left. An IPv4 address counts as itself, also when it comes
+mapped into IPv6, and an IPv6 address as its `/64`. The loopback addresses count together, have 64
+places of their own and take none of the 512, so `ssh -L 1500:127.0.0.1:1500 root@host` stays a way
+in while the rest is taken, provided the installation listens on the loopback address or on every
+address. A connection over the limit is closed at once, with no answer and a line in the log at
+debug level; none waits for a place and none is put out for another. One that turned into a
+WebSocket keeps its place until it ends. A connection from `trusted_proxies` is not counted, since a
+proxy brings everybody through a few addresses. A reverse proxy therefore has to be listed there, or
+all its visitors share the places of one address, and what its clients may open is for the proxy to
+bound.
+
+A connection nobody speaks on is closed: after 10 seconds without a finished TLS handshake, after 75
+seconds without the whole head of an HTTP/1.1 request, counted from the handshake or from the end of
+the answer before, which is also how long an idle connection is kept, and over HTTP/2, where a ping
+goes out every 30 seconds, when one is not answered within 20. A long answer, an event stream and a
+WebSocket are not cut by these limits.
+
+The runtime binds the listener before the kernel boots and attaches the dispatcher after it, so
+`/healthz` answers `{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and
+later `draining`, or `database` when `SELECT 1` fails) with `503` until it reports `ready`, and
+`/api/v1/*` answers `503 unavailable` in between ([10-contracts.md](10-contracts.md)); the readiness flags
 belong to the runtime, not to a module.
 
 ## Updates
