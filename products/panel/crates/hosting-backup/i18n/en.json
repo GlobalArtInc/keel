@@ -154,7 +154,7 @@
       },
       "reason": {
         "failed": "The backup could not be made",
-        "incomplete": "Files of another user of the system are not in the backup: {count}, for example {first}. Make the user of the site their owner and back the site up again",
+        "incomplete": "Files of another user of the system are not in the backup: {count}, for example {first}. Give them back to their owner and back the site up again",
         "missing": "The file of this backup is no longer on the server, and it never reached the storage",
         "storage_down": "The storage “{storage}” is not available",
         "storage_full": "The storage “{storage}” is full",
