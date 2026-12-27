@@ -326,9 +326,9 @@ what went the other way has arrived. Hence three rules:
 The last row keeps the session alive: a reader that hangs stops its own tunnel at 256 KiB and leaves
 room for every other and for the beat. Both ends copy what arrives into one buffer of the tunnel at
 once and open its window only as the reader takes the bytes. So a stream that comes in pieces of a
-byte costs what it weighs, and a hostile node cannot make the panel keep more than it may leave
-unread. Neither end counts small frames: the windows bound the memory, and such a count would end the
-session over tunnels that were given up while pieces for them were on their way.
+byte costs what it weighs once it is copied. Neither end counts small frames: such a count would end
+the session over tunnels that were given up while pieces for them were on their way. The windows bound
+what a hostile node can make the panel keep; the frames not yet copied cost their headers on top.
 
 The panel and the node both count operations and streams, and the node waits a second for a place,
 because the panel may have closed a tunnel that the node has not let go of yet. A tunnel that was
