@@ -307,7 +307,7 @@ async fn unassigned_databases_of_one_server_are_selected_by_name_and_taken_over(
         .await;
     let alice = create(&harness, Who::A1, "alice").await;
     state_becomes(&harness, &alice, "active").await;
-    let server = server_of(&harness, scene.server("prod1-postgres", postgres().port)).await;
+    let server = server_of(&harness, scene.server("main-postgres", postgres().port)).await;
 
     let listed = harness
         .call(Who::Admin, UNASSIGNED, by_server(&server, &scene.prefix))
@@ -326,7 +326,7 @@ async fn unassigned_databases_of_one_server_are_selected_by_name_and_taken_over(
             json!(format!("{server}/{closed}"))
         ]
     );
-    assert_eq!(page["heading"], "Unassigned databases on prod1-postgres");
+    assert_eq!(page["heading"], "Unassigned databases on main-postgres");
     let about = page["notes"][0].as_str().expect("the note");
     assert!(about.starts_with("Databases on the server"), "{about}");
 
@@ -429,9 +429,9 @@ async fn the_databases_to_take_over_are_offered_to_an_administrator_only() {
     scene
         .database(&harness, "closed", "ALLOW_CONNECTIONS false")
         .await;
-    let server = server_of(&harness, scene.server("prod1-postgres", postgres().port)).await;
+    let server = server_of(&harness, scene.server("main-postgres", postgres().port)).await;
     let key = format!("{server}/{a}");
-    let choice = json!([{ "value": key, "label": format!("{a} · prod1-postgres") }]);
+    let choice = json!([{ "value": key, "label": format!("{a} · main-postgres") }]);
     for query in [
         json!({ "search": scene.prefix }),
         json!({ "search": key }),

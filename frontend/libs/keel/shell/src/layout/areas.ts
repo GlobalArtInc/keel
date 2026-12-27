@@ -1,7 +1,14 @@
 import { isIconName } from '@globalart/keel/forms';
 import type { Boot, BootMenuGroup, BootMenuItem } from '@globalart/keel/meta';
 import type { PhxIconName } from '@globalart/phoenix-ui';
-import { ACCESS_GROUP, MONITOR_GROUP, SYSTEM_GROUP, itemLeaves, platformGroups } from './sidebar';
+import {
+  ACCESS_GROUP,
+  MONITOR_GROUP,
+  SYSTEM_GROUP,
+  growingItems,
+  itemLeaves,
+  platformGroups,
+} from './sidebar';
 
 export const SERVER_AREA = MONITOR_GROUP;
 export const SETTINGS_AREA = SYSTEM_GROUP;
@@ -137,8 +144,16 @@ function allFunc(area: MenuArea): string | undefined {
   return area.section?.switcher?.all?.func;
 }
 
+function growsInto(area: MenuArea, func: string): boolean {
+  return growingItems(areaItems(area)).some((branch) => branch.growth.to === func);
+}
+
 export function areaOfFunc(areas: readonly MenuArea[], func: string): MenuArea | null {
-  return areas.find((area) => funcsOf(area).has(func) || allFunc(area) === func) ?? null;
+  return (
+    areas.find(
+      (area) => funcsOf(area).has(func) || allFunc(area) === func || growsInto(area, func),
+    ) ?? null
+  );
 }
 
 function sharedParts(left: string, right: string): number {

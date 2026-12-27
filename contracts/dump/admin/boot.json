@@ -1108,6 +1108,12 @@
               "kind": "list",
               "icon": "puzzle",
               "order": 120,
+              "growth": {
+                "func": "kube.custom.options",
+                "to": "kube.custom.list",
+                "param": "kind",
+                "narrowed": true
+              },
               "children": [
                 {
                   "path": "kube/resources/custom/definitions",

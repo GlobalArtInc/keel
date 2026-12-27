@@ -10,7 +10,7 @@ use crate::custom_kinds::is_secret;
 use crate::custom_list;
 use crate::kinds::{OwnColumn, SECTIONS, Section, told};
 use crate::object_create::button_of;
-use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
+use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader, Reads};
 use crate::object_place::KIND_PARAM;
 use crate::snapshots::Line;
 
@@ -24,7 +24,6 @@ const CREATED_AT: &str = "createdAt";
 const NAMESPACED: &str = "namespaced";
 const WHOLE: &str = "cluster";
 const CHOSEN: (&str, &str) = (CLUSTER_PARAM, "$screen.params.cluster");
-const OWN_LISTS: [&str; 2] = ["autoscaling.k8s.io", "gateway.networking.k8s.io"];
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(GROUP, Shape::Text),
@@ -32,8 +31,21 @@ pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(SCOPE, Shape::Text),
     told(PLURAL, Shape::Text),
 ];
+pub(crate) const KINDS: &[&str] = &["definition"];
+pub(crate) const READS: Reads = Reads {
+    section: LIST,
+    kinds: KINDS,
+    columns: COLUMNS,
+    own: Some(&Definitions),
+};
 
 pub(crate) struct Definitions;
+
+pub(crate) struct Named {
+    pub name: String,
+    pub group: String,
+    pub list: Option<&'static str>,
+}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -91,7 +103,7 @@ impl Own for Definitions {
 
     fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
         let mut name = Column::new(NAME, ColumnType::Link);
-        for list in SECTIONS.iter().filter(|list| is_defined(list)) {
+        for list in SECTIONS.iter().filter(|list| list.is_defined()) {
             let condition = format!("section == '{}'", list.function);
             name = name.to_if(&condition, list.function, [CHOSEN]);
         }
@@ -156,7 +168,9 @@ impl DefinitionRow {
         let (group, plural) = (text(GROUP), text(PLURAL));
         let named = group.as_deref().zip(plural.as_deref());
         Self {
-            custom: named.and_then(|(group, plural)| custom(group, plural, &row.name)),
+            custom: named
+                .and_then(|(group, plural)| custom(group, plural, &row.name))
+                .map(|own| own.to_string()),
             section: named.and_then(|(group, plural)| listed(group, plural, &row.name)),
             version: text(VERSION),
             scope: text(SCOPE),
@@ -168,27 +182,38 @@ impl DefinitionRow {
     }
 }
 
-fn custom(group: &str, plural: &str, kind: &str) -> Option<String> {
+fn custom(group: &str, plural: &str, kind: &str) -> Option<CustomKind> {
     let own = CustomKind::new(group, plural).ok()?;
-    (!is_secret(kind)).then(|| own.to_string())
+    (!is_secret(kind)).then_some(own)
+}
+
+pub(crate) fn named(line: &Line) -> Option<Named> {
+    let text = |key: &str| {
+        let place = COLUMNS.iter().position(|own| own.key == key)?;
+        match line.cell(place)? {
+            Cell::Text(text) => Some(text.as_str()),
+            Cell::Number(_) | Cell::Flag(_) => None,
+        }
+    };
+    let (group, plural) = (text(GROUP)?, text(PLURAL)?);
+    let list = listed(group, plural, &line.name);
+    let name = match list {
+        Some(_) => format!("{plural}.{group}"),
+        None => custom(group, plural, &line.name)?.to_string(),
+    };
+    Some(Named {
+        name,
+        group: group.to_owned(),
+        list,
+    })
 }
 
 fn listed(group: &str, plural: &str, kind: &str) -> Option<&'static str> {
     let entry = catalog::by_kind(group, kind).filter(|entry| entry.plural == plural)?;
     SECTIONS
         .iter()
-        .find(|list| is_defined(list) && list.kinds.contains(&entry.id))
+        .find(|list| list.is_defined() && list.kinds.contains(&entry.id))
         .map(|list| list.function)
-}
-
-fn is_defined(list: &Section) -> bool {
-    list.kinds
-        .iter()
-        .filter_map(|kind| catalog::by_id(kind))
-        .any(|entry| {
-            let is_built_in = !entry.group.contains('.') || entry.group.ends_with(".k8s.io");
-            !is_built_in || OWN_LISTS.contains(&entry.group)
-        })
 }
 
 fn line(asked: Asked<'_>, definition: Definition) -> Line {

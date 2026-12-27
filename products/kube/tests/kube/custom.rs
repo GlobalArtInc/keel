@@ -10,33 +10,38 @@ use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const DEFINITIONS: &str = "kube.definition.list";
 const CUSTOM: &str = "kube.custom.list";
+const OPTIONS: &str = "kube.custom.options";
 const OBJECT: &str = "kube.object.get";
 const YAML: &str = "kube.object.yaml";
 const GROUPS: &str = "/apis";
+const SCALERS: &str = "verticalpodautoscalers.autoscaling.k8s.io";
+const CHECKPOINTS: &str = "verticalpodautoscalercheckpoints.autoscaling.k8s.io";
 const BACKUPS: &str = "/apis/example.com/v1/backups";
 const PLANS: &str = "/apis/example.com/v1/plans";
 const NIGHTLY: &str = "/apis/example.com/v1/namespaces/shop/backups/nightly";
 const DEFINED: &str = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions";
 
+fn resource((plural, kind, scope): (&str, &str, &str)) -> Value {
+    json!({
+        "resource": plural, "responseKind": { "kind": kind }, "scope": scope,
+        "verbs": ["get", "list"],
+    })
+}
+
+fn group(name: &str, freshness: &str, resources: Vec<Value>) -> Value {
+    json!({
+        "metadata": { "name": name },
+        "versions": [{ "version": "v1", "freshness": freshness, "resources": resources }],
+    })
+}
+
 pub(crate) fn discovery() -> Answer {
-    let resource = |(plural, kind, scope): (&str, &str, &str)| {
-        json!({
-            "resource": plural, "responseKind": { "kind": kind }, "scope": scope,
-            "verbs": ["get", "list"],
-        })
-    };
     let own = [
         ("backups", "Backup", "Namespaced"),
         ("gone", "Gone", "Namespaced"),
         ("plans", "Plan", "Cluster"),
         ("vaults", "Secret", "Namespaced"),
     ];
-    let group = |name: &str, freshness: &str, resources: Vec<Value>| {
-        json!({
-            "metadata": { "name": name },
-            "versions": [{ "version": "v1", "freshness": freshness, "resources": resources }],
-        })
-    };
     let items = [
         group("example.com", "Current", own.map(resource).to_vec()),
         group("late.example.com", "Stale", Vec::new()),
@@ -45,6 +50,16 @@ pub(crate) fn discovery() -> Answer {
         200,
         json!({ "kind": "APIGroupDiscoveryList", "items": items }),
     )
+}
+
+fn definition(plural: &str, group: &str, kind: &str, scope: &str) -> Value {
+    json!({
+        "metadata": { "name": format!("{plural}.{group}"), "uid": plural },
+        "spec": {
+            "group": group, "names": { "plural": plural, "kind": kind }, "scope": scope,
+            "versions": [{ "name": "v1", "storage": true }, { "name": "v1beta1" }],
+        },
+    })
 }
 
 fn drawn(columns: Value, rows: &[Value]) -> Answer {
@@ -364,15 +379,6 @@ async fn a_definition_leads_to_its_objects_or_to_the_section_that_shows_them() {
         if seen.path != DEFINED {
             return office(seen);
         }
-        let definition = |plural: &str, group: &str, kind: &str, scope: &str| {
-            json!({
-                "metadata": { "name": format!("{plural}.{group}"), "uid": plural },
-                "spec": {
-                    "group": group, "names": { "plural": plural, "kind": kind }, "scope": scope,
-                    "versions": [{ "name": "v1", "storage": true }, { "name": "v1beta1" }],
-                },
-            })
-        };
         let items = [
             definition("backups", "example.com", "Backup", "Namespaced"),
             definition(
@@ -415,5 +421,150 @@ async fn a_definition_leads_to_its_objects_or_to_the_section_that_shows_them() {
     let found = list(&harness, DEFINITIONS, json!({ "search": "httproutes" })).await;
     assert_eq!(names(rows(&found)), ["HTTPRoute"]);
     assert_eq!(paths(&fake), [DEFINED]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_kinds_of_a_cluster_are_offered_by_group_from_the_snapshot_of_the_definitions() {
+    let fake = Fake::start(|_| {
+        let items = [
+            definition("bgppeers", "net.example.org", "BGPPeer", "Cluster"),
+            definition("backups", "example.com", "Backup", "Namespaced"),
+            definition("pools", "example.com", "AddressPool", "Cluster"),
+            definition("secrets", "example.com", "Hidden", "Namespaced"),
+            definition("vaults", "example.com", "Secret", "Namespaced"),
+            definition(
+                "backups",
+                "notification.toolkit.fluxcd.io",
+                "Backup",
+                "Namespaced",
+            ),
+            definition(
+                "verticalpodautoscalercheckpoints",
+                "autoscaling.k8s.io",
+                "VerticalPodAutoscalerCheckpoint",
+                "Namespaced",
+            ),
+            definition(
+                "verticalpodautoscalers",
+                "autoscaling.k8s.io",
+                "VerticalPodAutoscaler",
+                "Namespaced",
+            ),
+        ];
+        Answer::Json(200, json!({ "items": items }))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", r#"["shop"]"#).await;
+    let (pools, backups) = ("pools.example.com", "backups.example.com");
+    let (peers, scalers) = ("bgppeers.net.example.org", SCALERS);
+
+    list(&harness, DEFINITIONS, json!({})).await;
+    let whole = list(&harness, OPTIONS, json!({})).await;
+    assert_eq!(
+        whole["data"],
+        json!([
+            {
+                "value": scalers, "label": "Vertical Pod Autoscaler",
+                "group": "autoscaling.k8s.io", "to": "kube.vertical_autoscaler.list",
+            },
+            {
+                "value": CHECKPOINTS, "label": "Vertical Pod Autoscaler Checkpoint",
+                "group": "autoscaling.k8s.io",
+            },
+            { "value": pools, "label": "Address Pool", "group": "example.com" },
+            { "value": backups, "label": "Backup", "group": "example.com" },
+            { "value": peers, "label": "BGP Peer", "group": "net.example.org" },
+        ])
+    );
+    assert_eq!(whole["total"], json!(5));
+    for (params, expected, more) in [
+        (json!({ "limit": 2 }), vec![scalers, CHECKPOINTS], true),
+        (
+            json!({ "limit": 2, "cursor": CHECKPOINTS }),
+            vec![pools, backups],
+            true,
+        ),
+        (json!({ "limit": 2, "cursor": backups }), vec![peers], false),
+        (json!({ "search": "ADDRESSPOOL" }), vec![pools], false),
+        (json!({ "search": "bgp peer" }), vec![peers], false),
+        (json!({ "search": "pools" }), vec![pools], false),
+        (json!({ "search": "net.example" }), vec![peers], false),
+        (
+            json!({ "values": [backups, "vaults.example.com", "?"] }),
+            vec![backups],
+            false,
+        ),
+    ] {
+        let page = list(&harness, OPTIONS, params.clone()).await;
+        let found: Vec<&Value> = rows(&page).iter().map(|choice| &choice["value"]).collect();
+        assert_eq!(json!(found), json!(expected), "{params}");
+        assert_eq!(page["more"] == json!(true), more, "{params}");
+    }
+    assert_eq!(paths(&fake), [DEFINED], "one snapshot serves both");
+
+    let bare = harness.call(Who::Admin, OPTIONS, json!({})).await;
+    assert_eq!(data(&bare)["data"], json!([]));
+    let chosen = json!({ "scope": { "cluster": PRODUCTION }, "cursor": "pools" });
+    let crooked = harness.call(Who::Admin, OPTIONS, chosen).await;
+    assert_eq!(key(&crooked), "keel.error.validation");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_that_refuses_or_is_silent_offers_no_kinds_and_says_why() {
+    let harness = seeded().await;
+    let denied = Fake::start(|_| Answer::Json(403, json!({ "message": "forbidden" })));
+    let torn = Fake::start(|_| Answer::Torn);
+    for (fake, expected) in [
+        (&denied, "kube.object.refusal.foreign.text"),
+        (&torn, "kube.cluster.error.unreachable"),
+    ] {
+        attach(&harness, fake, "view", "null").await;
+        let chosen = json!({ "scope": { "cluster": PRODUCTION } });
+        let reply = harness.call(Who::Admin, OPTIONS, chosen).await;
+        assert_eq!(key(&reply), expected);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_kind_beside_those_of_a_section_is_read_as_a_custom_one_and_theirs_are_not() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        GROUPS => {
+            let own = [
+                (
+                    "verticalpodautoscalercheckpoints",
+                    "VerticalPodAutoscalerCheckpoint",
+                    "Namespaced",
+                ),
+                (
+                    "verticalpodautoscalers",
+                    "VerticalPodAutoscaler",
+                    "Namespaced",
+                ),
+            ];
+            let items = [group(
+                "autoscaling.k8s.io",
+                "Current",
+                own.map(resource).to_vec(),
+            )];
+            Answer::Json(
+                200,
+                json!({ "kind": "APIGroupDiscoveryList", "items": items }),
+            )
+        }
+        "/apis/autoscaling.k8s.io/v1/verticalpodautoscalercheckpoints" => {
+            table(&["Name"], &[row("shop", "web", json!(["web"]))], "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let found = page(&harness, CHECKPOINTS, json!({})).await;
+    assert_eq!(names(rows(&found)), ["web"]);
+    let refused = asked(&harness, json!(SCALERS), json!({})).await;
+    assert_eq!(key(&refused), "kube.custom.error.kind");
     harness.finish().await;
 }

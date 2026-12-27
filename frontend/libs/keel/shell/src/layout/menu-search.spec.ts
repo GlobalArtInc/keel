@@ -7,7 +7,7 @@ function node(path: string, func: string, extra: Partial<BootMenuItem> = {}): Bo
 }
 
 function source(func: string, label: string, place: string): HitSource {
-  return { area: 'hosting', func, url: `/s/${func}`, icon: null, label, place };
+  return { area: 'hosting', key: func, func, url: `/s/${func}`, icon: null, label, place };
 }
 
 const SOURCES: HitSource[] = [
@@ -52,6 +52,41 @@ describe('what a search looks through', () => {
     expect(hitSources('db', 'Databases', entries).map((found) => found.place)).toEqual([
       'Databases',
       'Databases',
+    ]);
+  });
+});
+
+describe('what a branch grows', () => {
+  const entries = productEntries(
+    [
+      node('kube/resources/custom', 'kube.definition.list', {
+        label: 'Custom',
+        icon: 'puzzle',
+        growth: { func: 'kube.custom.options', to: 'kube.custom.list', param: 'kind' },
+        children: [node('kube/resources/custom/definitions', 'kube.definition.list')],
+      }),
+    ],
+    (key) => key,
+    [],
+    { param: 'cluster', value: 'c1' },
+    {
+      list: () => ({
+        choices: [
+          { value: 'certificates.cert-manager.io', label: 'Certificate', group: 'cert-manager.io' },
+          { value: 'issuers.cert-manager.io', label: 'Issuer', group: 'cert-manager.io' },
+        ],
+        complete: true,
+        failure: null,
+      }),
+      rows: [],
+    },
+  );
+
+  it('is found by the kind or the group, with the area and the group as the place', () => {
+    const sources = hitSources('kube', 'Kubernetes', entries);
+    expect(searchHits('cert-manager', sources).map((hit) => [hit.key, hit.place])).toEqual([
+      ['kube.custom.list|certificates.cert-manager.io', 'Kubernetes, cert-manager.io'],
+      ['kube.custom.list|issuers.cert-manager.io', 'Kubernetes, cert-manager.io'],
     ]);
   });
 });

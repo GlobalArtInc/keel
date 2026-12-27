@@ -19,10 +19,10 @@ pub mod task;
 pub mod ui;
 
 pub use boot::{
-    Badge, Boot, BootBrand, BootMenuGroup, BootMenuItem, BootPrincipal, BootProblems, BootProduct,
-    BootShortcut, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow, BootWidget,
-    DASHBOARD_REFRESH_DEFAULT, DASHBOARD_REFRESH_MAX, DASHBOARD_REFRESH_MIN, DashboardLayout,
-    Platform, StatValue, WidgetKind, WidgetQuery, WidgetSeries,
+    Badge, Boot, BootBrand, BootMenuGroup, BootMenuGrowth, BootMenuItem, BootPrincipal,
+    BootProblems, BootProduct, BootShortcut, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow,
+    BootWidget, DASHBOARD_REFRESH_DEFAULT, DASHBOARD_REFRESH_MAX, DASHBOARD_REFRESH_MIN,
+    DashboardLayout, Platform, StatValue, WidgetKind, WidgetQuery, WidgetSeries,
 };
 pub use check::{Check, quote_text};
 pub use decode::without_value;

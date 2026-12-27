@@ -1049,7 +1049,8 @@ export class KeelListComponent {
   protected readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly root = this.depth === 0;
   private listTab: string | null = null;
-  private listFunc: string | null = null;
+  private listSavedAs: string | null = null;
+  private shownList: string | null = null;
   private pendingPage: number | null = null;
   private readonly client = inject(KeelClient);
   private readonly boot = inject(KeelBoot);
@@ -1128,6 +1129,10 @@ export class KeelListComponent {
   readonly emptyText = computed(() => (this.emptyNotes() ? this.noteLines().join('\n') : null));
   readonly footerLine = computed(() => (this.fetch().total() === 0 ? null : this.fetch().footer()));
   readonly scope = computed(() => scopeOf(this.params()));
+  private readonly listName = computed(() => {
+    const func = this.descriptor().name;
+    return this.workspace?.listName?.(func, this.params()) ?? func;
+  });
   readonly search = computed(() => searchOf(this.params()));
   readonly tableSearch = linkedSignal(() => this.search());
   readonly tableSort = signal<PhxSort | null>(null);
@@ -1753,14 +1758,23 @@ export class KeelListComponent {
     });
     effect(() => {
       const name = this.descriptor().name;
+      const savedAs = this.listName();
       untracked(() => {
+        const left = this.shownList !== null && this.shownList !== savedAs;
+        this.shownList = savedAs;
+        if (left) {
+          this.leaveList();
+        }
         this.tableSort.set(null);
         this.tableFilters.set([]);
         this.order.set(null);
         this.hiddenColumns.set(null);
         this.judgedRows.set([]);
         this.askedFor.set(new Set());
-        this.restoreState(name);
+        this.restoreState(savedAs);
+        if (left) {
+          this.searchbar()?.writeValue(this.tableSearch());
+        }
         if (this.selfServed()) {
           void this.loadPref(name);
         }
@@ -2061,17 +2075,23 @@ export class KeelListComponent {
     }
   }
 
-  private restoreState(name: string): void {
+  private leaveList(): void {
+    this.tableSearch.set(this.search());
+    this.pendingPage = null;
+    this.table()?.page.set(1);
+  }
+
+  private restoreState(savedAs: string): void {
     const tab = this.workspace?.activeId() ?? null;
     if (!this.root || tab === null || this.workspace === null) {
       return;
     }
     this.listTab = tab;
-    this.listFunc = name;
+    this.listSavedAs = savedAs;
     if (Object.hasOwn(this.params(), 'search')) {
       return;
     }
-    const saved = this.workspace.listState(tab, name);
+    const saved = this.workspace.listState(tab, savedAs);
     if (saved === null) {
       return;
     }
@@ -2082,8 +2102,8 @@ export class KeelListComponent {
   }
 
   private keepState(state: WorkspaceListState): void {
-    if (this.listTab !== null && this.listFunc !== null && this.workspace !== null) {
-      this.workspace.saveListState(this.listTab, this.listFunc, state);
+    if (this.listTab !== null && this.listSavedAs !== null && this.workspace !== null) {
+      this.workspace.saveListState(this.listTab, this.listSavedAs, state);
     }
   }
 

@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel_kube_client::account;
-use keel_kube_client::catalog::{Entry, KINDS};
+use keel_kube_client::catalog::{self, Entry, KINDS};
 use keel_kube_client::{Kind as WorkloadKind, Scope, Shape};
 
 use crate::definition_list::{self, Definitions};
@@ -8,12 +8,14 @@ use crate::event_list::{self, Events};
 use crate::namespace_list::{self, Namespaces};
 use crate::node_list::{self, Nodes};
 use crate::object_list::{self, Own, Reader, Reads};
+use crate::object_place::KIND_PARAM;
 use crate::pending_pods::{self, PendingPods};
 use crate::pod_list::{self, Pods};
 use crate::service_list::{self, Services};
 use crate::standing::Standing;
-use crate::{namespaces, workloads};
+use crate::{custom_list, custom_options, namespaces, workloads};
 
+const CUSTOM: &str = "kube/resources/custom";
 const BRANCHES: [(&str, &str, &str, i32); 11] = [
     (
         "kube/resources/workloads",
@@ -45,7 +47,7 @@ const BRANCHES: [(&str, &str, &str, i32); 11] = [
     ("kube/resources/helm", "kube.menu.helm", "package", 90),
     ("kube/resources/flux", "kube.menu.flux", "git-branch", 100),
     ("kube/resources/access", "kube.menu.access", "shield", 110),
-    ("kube/resources/custom", "kube.menu.custom", "puzzle", 120),
+    (CUSTOM, "kube.menu.custom", "puzzle", 120),
 ];
 
 const ICONS: [(&str, &str); 3] = [
@@ -621,7 +623,7 @@ pub static SECTIONS: &[Section] = &[
         function: definition_list::LIST,
         path: "kube/resources/custom/definitions",
         order: 10,
-        kinds: &["definition"],
+        kinds: definition_list::KINDS,
         columns: definition_list::COLUMNS,
         own: Some(&Definitions),
     },
@@ -680,6 +682,11 @@ impl Section {
         self.kinds.len() > 1
     }
 
+    pub(crate) fn is_defined(&self) -> bool {
+        let mut entries = self.kinds.iter().filter_map(|kind| catalog::by_id(kind));
+        entries.any(|entry| catalog::is_defined(entry.group))
+    }
+
     fn icon(&self) -> Option<&'static str> {
         let own = ICONS.iter().find(|(path, _)| *path == self.path);
         own.map(|(_, icon)| *icon)
@@ -725,7 +732,12 @@ pub(crate) fn resources(permitted: &Scope) -> Resources {
 
 pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
     for (path, label, icon, order) in BRANCHES {
-        r.section(MenuSection::new(path, label, icon).order(order));
+        let branch = MenuSection::new(path, label, icon).order(order);
+        r.section(if path == CUSTOM {
+            branch.grows(custom_options::OPTIONS, custom_list::LIST, KIND_PARAM)
+        } else {
+            branch
+        });
     }
     for section in SECTIONS {
         let list = match section.own {
@@ -748,6 +760,7 @@ pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
             .menu(MenuNode::new(stored.path, stored.function).order(stored.order));
     }
     r.function(namespaces::options(reader.clone()))
+        .function(custom_options::options(reader.clone()))
         .permission("kube.object.read", &[])
         .permission("kube.object.edit", &[])
         .permission("kube.object.delete", &[]);
@@ -756,8 +769,6 @@ pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-
-    use keel_kube_client::catalog;
 
     use super::*;
     use crate::workloads::STORED;
@@ -826,11 +837,6 @@ mod tests {
 
     #[test]
     fn the_columns_of_the_built_in_kinds_are_the_ones_proven_against_a_cluster() {
-        let is_built_in = |group: &str| {
-            !group.contains('.')
-                || (group.ends_with(".k8s.io")
-                    && !["autoscaling.k8s.io", "gateway.networking.k8s.io"].contains(&group))
-        };
         let mut drawn = BTreeSet::new();
         for section in SECTIONS.iter().filter(|section| section.own.is_none()) {
             for own in section.columns {
@@ -838,7 +844,7 @@ mod tests {
                     .kinds
                     .iter()
                     .filter_map(|kind| catalog::by_id(kind))
-                    .filter(|entry| is_built_in(entry.group))
+                    .filter(|entry| !catalog::is_defined(entry.group))
                     .collect();
                 if !entries.is_empty() {
                     drawn.insert((section.function, own.from));
