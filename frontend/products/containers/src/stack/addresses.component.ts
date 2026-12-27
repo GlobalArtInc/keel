@@ -177,7 +177,7 @@ export class StackAddressesComponent {
       const address = row.address ?? EMPTY_VALUE;
       return {
         key: row.id,
-        service: member?.service ?? member?.name ?? EMPTY_VALUE,
+        service: member?.service ?? member?.name ?? row.containerName,
         inside: row.port,
         reach: address.startsWith(LOOPBACK) ? this.t(KEYS.serverOnly) : address,
         ...this.publications.shownOf(row),

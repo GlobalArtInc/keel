@@ -166,6 +166,7 @@ export const SHOP_WITH_PORTS: StackDetail = {
 export const WEB_ADDRESS: PublicationRow = {
   id: 'C2:80/tcp',
   container: 'C2',
+  containerName: 'shop-web',
   port: '80/tcp',
   address: '127.0.0.1:8080',
   publication: 'pub_1',
@@ -183,6 +184,7 @@ export const WEB_ADDRESS: PublicationRow = {
 export const API_ADDRESS: PublicationRow = {
   id: 'C1:8080/tcp',
   container: 'C1',
+  containerName: 'shop-api',
   port: '8080/tcp',
   address: '127.0.0.1:8000',
   publication: null,

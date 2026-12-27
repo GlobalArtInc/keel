@@ -37,6 +37,7 @@ const NOTE_PORT_APART: &str = "containers.publication.note.port_apart";
 struct Listed {
     id: String,
     container: String,
+    container_name: String,
     port: String,
     address: Option<String>,
     publication: Option<String>,
@@ -199,6 +200,7 @@ fn bare(found: &Subject, port: u16) -> Listed {
     Listed {
         id: format!("{}:{shown}", found.id),
         container: found.id.clone(),
+        container_name: found.name.clone(),
         port: shown,
         address: port::address(found, port),
         publication: None,

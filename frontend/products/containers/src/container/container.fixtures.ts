@@ -137,6 +137,7 @@ export const SHOP: ContainerPage = {
 export const UNPUBLISHED_ROW: PublicationRow = {
   id: 'ct_1:9090/tcp',
   container: 'ct_1',
+  containerName: 'shop-api',
   port: '9090/tcp',
   address: '127.0.0.1:9090',
   publication: null,
@@ -154,6 +155,7 @@ export const UNPUBLISHED_ROW: PublicationRow = {
 export const PUBLISHED_ROW: PublicationRow = {
   id: 'ct_1:8080/tcp',
   container: 'ct_1',
+  containerName: 'shop-api',
   port: '8080/tcp',
   address: '127.0.0.1:8080',
   publication: 'pub_1',

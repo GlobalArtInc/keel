@@ -488,6 +488,17 @@ describe('the screen of a stack', () => {
     });
   });
 
+  it('names the container of a row that is no longer among the services', async () => {
+    const changed: PublicationRow = {
+      ...WEB_ADDRESS,
+      id: 'C9:80/tcp',
+      container: 'C9',
+      containerName: 'shop-old',
+    };
+    const { find } = await render({ rows: [changed] });
+    expect(find('.addresses tr[data-row="C9:80/tcp"] td')?.textContent).toContain('shop-old');
+  });
+
   it('shows another address as it is and no card without rows', async () => {
     const outside = { ...API_ADDRESS, address: '203.0.113.10:8000', canPublish: false };
     const shown = await render({ rows: [outside] });

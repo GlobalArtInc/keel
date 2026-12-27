@@ -116,6 +116,7 @@ export interface PortView {
 export interface PublicationRow {
   id: string;
   container: string;
+  containerName: string;
   port: string;
   address: string | null;
   publication: string | null;
