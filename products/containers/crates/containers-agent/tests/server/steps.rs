@@ -13,10 +13,10 @@ use super::{
     Room, STACKS, alone, asked, create, id, key, op, own, plain, shop, shop_on_podman, spec,
 };
 
-const OLD: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
-const NEW: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
+pub(super) const OLD: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
+pub(super) const NEW: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
 
-fn finish(
+pub(super) fn finish(
     server: &Server,
     op: &OperationId,
     begun: Result<Progress, Refused>,
@@ -37,21 +37,21 @@ fn update(server: &Server, number: usize, id: &ContainerId) -> Result<Outcome, R
     finish(server, &op(number), server.update_start(&request))
 }
 
-fn new_id(outcome: Outcome) -> ContainerId {
+pub(super) fn new_id(outcome: Outcome) -> ContainerId {
     match outcome {
         Outcome::Done(done) => done.id.unwrap(),
         Outcome::Failed(failure) => panic!("{failure:?}"),
     }
 }
 
-fn failed(outcome: Outcome) -> String {
+pub(super) fn failed(outcome: Outcome) -> String {
     match outcome {
         Outcome::Done(done) => panic!("{done:?}"),
         Outcome::Failed(failure) => failure.key().to_owned(),
     }
 }
 
-fn only_running(room: &Room) -> String {
+pub(super) fn only_running(room: &Room) -> String {
     let running = room.fake.world().running();
     assert_eq!(running.len(), 1, "{running:?}");
     let listed = room.server().list().unwrap();
@@ -63,7 +63,7 @@ fn only_running(room: &Room) -> String {
     running[0].clone()
 }
 
-fn cut(room: &Room, after: usize, performed: bool) {
+pub(super) fn cut(room: &Room, after: usize, performed: bool) {
     room.fake.world().cut = Some(Cut {
         after,
         performed,
@@ -71,7 +71,7 @@ fn cut(room: &Room, after: usize, performed: bool) {
     });
 }
 
-fn cut_has_come(room: &Room) -> bool {
+pub(super) fn cut_has_come(room: &Room) -> bool {
     room.fake.world().cut.take().unwrap().has_come
 }
 

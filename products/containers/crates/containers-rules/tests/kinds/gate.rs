@@ -78,6 +78,7 @@ fn every_cell_of_the_table() {
         (Op::Adopt { target }, [N, Y, N], [N, N, N]),
         (Op::UpdateStart { target }, [Y, N, N], [N, N, N]),
         (Op::Recreate { target }, [Y, N, N], [N, N, N]),
+        (Op::Change { target }, [Y, N, N], [N, N, N]),
         (
             Op::UpdateRevert {
                 target,
@@ -164,6 +165,7 @@ fn what_starts_is_checked_first() {
         (Op::Create, Kind::Own),
         (Op::UpdateStart { target }, Kind::Own),
         (Op::Recreate { target }, Kind::Own),
+        (Op::Change { target }, Kind::Own),
         (revert, Kind::Own),
         (Op::Start, Kind::Foreign),
         (Op::Restart, Kind::Foreign),
@@ -243,6 +245,7 @@ fn what_a_container_becomes_is_checked_too() {
             (Op::Adopt { target }, &adopted),
             (Op::UpdateStart { target }, &now),
             (Op::Recreate { target }, &now),
+            (Op::Change { target }, &now),
         ] {
             let found = allowed(operation, container, &taint, &bounds)
                 .map_or_else(|denied| denied.key, |()| "yes");

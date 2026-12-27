@@ -5,10 +5,11 @@ use keel_containers_rules::body;
 use keel_containers_rules::gate::{self, Operation as Wanted};
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::{
-    AdoptedName, ContainerId, Digest, ImageRef, Name, OperationId, Text,
+    AdoptedName, ContainerId, ContainerPath, Digest, FileName, ImageRef, Name, OperationId, Text,
 };
 use keel_containers_rules::policy::ContainerIds;
-use keel_containers_rules::spec::{Image, RecordedSpec, Restart, Spec, Variable};
+use keel_containers_rules::ports::Port;
+use keel_containers_rules::spec::{FileMount, Image, RecordedSpec, Restart, Spec, Variable};
 use keel_containers_rules::taint::Seen;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +21,7 @@ use crate::check::{holds_its_ports, is_prepared, networks_are_there};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
-use crate::files::{HeldFile, Owner};
+use crate::files::{Content, FileText, HeldFile, Owner};
 use crate::keys::Mark;
 use crate::lock::Guard;
 use crate::look::{Look, Watched, ids_of};
@@ -56,6 +57,25 @@ pub struct Recreate {
     pub spec: Spec,
     #[serde(default)]
     pub files: Vec<NewFile>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    pub op: OperationId,
+    pub id: ContainerId,
+    pub ports: Option<Vec<Port>>,
+    pub files: Option<Vec<EditedFile>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditedFile {
+    pub name: FileName,
+    pub target: ContainerPath,
+    pub content: FileText,
+    #[serde(default)]
+    pub secret: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -153,17 +173,25 @@ impl Step {
 enum Change {
     Update,
     Recreate,
+    Edit,
     Adopt,
     Revert,
 }
 
 impl Change {
-    const EVERY: [Self; 4] = [Self::Update, Self::Recreate, Self::Adopt, Self::Revert];
+    const EVERY: [Self; 5] = [
+        Self::Update,
+        Self::Recreate,
+        Self::Edit,
+        Self::Adopt,
+        Self::Revert,
+    ];
 
     fn text(self) -> &'static str {
         match self {
             Self::Update => "update.start",
             Self::Recreate => "recreate",
+            Self::Edit => "change",
             Self::Adopt => "adopt",
             Self::Revert => "update.revert",
         }
@@ -179,6 +207,7 @@ impl Change {
         match self {
             Self::Adopt => Wanted::Adopt { target },
             Self::Recreate => Wanted::Recreate { target },
+            Self::Edit => Wanted::Change { target },
             Self::Revert => Wanted::UpdateRevert {
                 target,
                 recorded: None,
@@ -237,7 +266,7 @@ impl Underway {
 
     fn successor(&self) -> Result<&Made, Refused> {
         match self.change {
-            Change::Update | Change::Recreate => self.pending.next.as_ref(),
+            Change::Update | Change::Recreate | Change::Edit => self.pending.next.as_ref(),
             Change::Adopt => Some(&self.record.current),
             Change::Revert => self.record.previous.as_ref(),
         }
@@ -259,7 +288,7 @@ impl Underway {
 
     fn bind(&mut self, made: Made) {
         match self.change {
-            Change::Update | Change::Recreate => self.pending.next = Some(made),
+            Change::Update | Change::Recreate | Change::Edit => self.pending.next = Some(made),
             Change::Adopt => self.record.current = made,
             Change::Revert => self.record.previous = Some(made),
         }
@@ -278,7 +307,7 @@ fn broken() -> Refused {
 impl Server {
     pub fn update_start(&self, request: &UpdateStart) -> Result<Progress, Refused> {
         let (op, given) = (&request.op, Given::default());
-        self.change(Change::Update, op, request, &given, |held| {
+        self.carry_out(Change::Update, op, request, &given, |held| {
             let old = self.own(&held.look, &request.id, Change::Update)?;
             let mut spec = known_spec(&old.made.spec, &old.container.inspect.raw)?;
             spec.image = Image {
@@ -297,7 +326,7 @@ impl Server {
             spec: Some(spec),
             secrets: secrets_of(spec, &request.files),
         };
-        self.change(Change::Recreate, op, request, &given, |held| {
+        self.carry_out(Change::Recreate, op, request, &given, |held| {
             let look = &held.look;
             let old = self.own(look, &request.id, Change::Recreate)?;
             let (number, record) = (old.entry.number, &old.entry.container);
@@ -309,19 +338,42 @@ impl Server {
         })
     }
 
+    pub fn change(&self, request: &Edit) -> Result<Progress, Refused> {
+        if request.ports.is_none() && request.files.is_none() {
+            return Err(Refused::new("containers.denied.no_target"));
+        }
+        let secret = request.files.iter().flatten().filter(|file| file.secret);
+        let given = Given {
+            spec: None,
+            secrets: secret.fold(Secrets::default(), |secrets, file| {
+                secrets.and(file.content.as_str())
+            }),
+        };
+        self.carry_out(Change::Edit, &request.op, request, &given, |held| {
+            let old = self.own(&held.look, &request.id, Change::Edit)?;
+            if let Some(stack) = &old.entry.container.stack {
+                return Err(Refused::new("containers.denied.in_stack").with("stack", stack));
+            }
+            let spec = known_spec(&old.made.spec, &old.container.inspect.raw)?;
+            let secrets = Secrets::of(&spec);
+            self.edit(held, &old, spec, request)
+                .map_err(|refused| refused.hiding(&secrets))
+        })
+    }
+
     pub fn adopt(&self, request: &Adopt) -> Result<Progress, Refused> {
         let given = Given {
             spec: Some(&request.spec),
             secrets: secrets_of(&request.spec, &request.files),
         };
-        self.change(Change::Adopt, &request.op, request, &given, |held| {
+        self.carry_out(Change::Adopt, &request.op, request, &given, |held| {
             self.take(held, request)
         })
     }
 
     pub fn update_revert(&self, request: &UpdateRevert) -> Result<Progress, Refused> {
         let (op, given) = (&request.op, Given::default());
-        self.change(Change::Revert, op, request, &given, |held| {
+        self.carry_out(Change::Revert, op, request, &given, |held| {
             let look = &held.look;
             let Old {
                 container, entry, ..
@@ -436,7 +488,7 @@ impl Server {
         Ok(())
     }
 
-    fn change<R: Serialize>(
+    fn carry_out<R: Serialize>(
         &self,
         change: Change,
         op: &OperationId,
@@ -550,6 +602,50 @@ impl Server {
             entry,
             made,
         })
+    }
+
+    fn edit(
+        &self,
+        held: &Held<'_>,
+        old: &Old<'_>,
+        mut spec: Spec,
+        request: &Edit,
+    ) -> Result<Number, Refused> {
+        let look = &held.look;
+        let owner = Owner::Container(old.entry.number);
+        if request.files.is_some() {
+            self.may_change(look, &owner, Wanted::FilePut)?;
+        }
+        spec.image.digest = Some(old.made.image.clone());
+        if let Some(ports) = &request.ports {
+            spec.ports.clone_from(ports);
+        }
+        if let Some(files) = &request.files {
+            spec.files = mounts_of(files, false);
+            spec.secrets = mounts_of(files, true);
+        }
+        let refusals = spec.check_before_resolving(&self.policy);
+        if !refusals.is_empty() {
+            return Err(refusals.into());
+        }
+        let own = match holds_its_ports(look, old.container) {
+            true => old.made.published.as_slice(),
+            false => &[],
+        };
+        self.ports_are_free(&self.published(&spec.ports), own)?;
+        let files = match &request.files {
+            Some(files) => {
+                let new = files.iter().map(|file| {
+                    let content = Content::new(file.content.as_str())?;
+                    Ok((&file.name, content, file.secret))
+                });
+                let new = new.collect::<Result<Vec<_>, Error>>()?;
+                let files = self.store.files();
+                files.put_aside(&held.guard, &owner, &new)?
+            }
+            None => old.made.files.clone(),
+        };
+        self.replace(held, old, &spec, &files, &request.op, Change::Edit)
     }
 
     fn replace(
@@ -932,7 +1028,7 @@ impl Server {
         let replaced = underway.replaced()?;
         let next = match underway.change {
             Change::Revert => Step::Start,
-            Change::Update | Change::Recreate | Change::Adopt => {
+            Change::Update | Change::Recreate | Change::Edit | Change::Adopt => {
                 rename(&held.look, &replaced.id, &underway.parked())?;
                 Step::Create
             }
@@ -966,7 +1062,7 @@ impl Server {
             Some(spec) => spec.clone(),
             None => {
                 let values = match underway.change {
-                    Change::Update => &old.inspect.raw,
+                    Change::Update | Change::Edit => &old.inspect.raw,
                     Change::Recreate | Change::Adopt | Change::Revert => &Value::Null,
                 };
                 let until = operation.changed + DESCRIBED_WITHIN.as_secs();
@@ -1074,10 +1170,15 @@ impl Server {
                 None
             }
             Change::Revert => Some(underway.record.current.clone()),
-            Change::Update | Change::Recreate => {
+            Change::Update | Change::Recreate | Change::Edit => {
                 let oldest = underway.record.previous.as_ref();
                 if let Some(bound) = oldest.and_then(|made| made.bound.as_ref()) {
                     discard(look, bound.id.as_str())?;
+                }
+                if underway.change == Change::Edit && new.files != old.files {
+                    let owner = Owner::Container(number);
+                    let files = self.store.files();
+                    files.name_only(&held.guard, &owner, &new.files)?;
                 }
                 Some(old)
             }
@@ -1269,6 +1370,16 @@ fn rename(look: &Look, id: &str, name: &str) -> Result<(), Refused> {
         }
         other => Ok(other?),
     }
+}
+
+fn mounts_of(files: &[EditedFile], secret: bool) -> Vec<FileMount> {
+    let wanted = files.iter().filter(|file| file.secret == secret);
+    wanted
+        .map(|file| FileMount {
+            name: file.name.clone(),
+            target: file.target.clone(),
+        })
+        .collect()
 }
 
 fn value_in<'a>(inspect: &'a Value, name: &str) -> Option<&'a str> {

@@ -1,0 +1,310 @@
+use std::fs;
+use std::sync::mpsc::channel;
+use std::time::SystemTime;
+
+use keel_containers_agent::{Edit, FILE_LIMIT, Outcome, Refused, Server};
+use keel_containers_rules::names::ContainerId;
+use keel_containers_rules::ports::{Protocol, Taken};
+use serde_json::{Value, json};
+
+use super::steps::{NEW, OLD, cut, cut_has_come, failed, finish, new_id, only_running};
+use super::{Room, SECRET, asked, key, op, shop, shop_on_podman, spec};
+
+const KEY: &str = "a key nobody sees";
+const TOKEN: &str = "a token nobody sees";
+
+#[derive(Debug, PartialEq)]
+struct Shape {
+    ports: Vec<String>,
+    files: Vec<String>,
+}
+
+fn standing(server: &Server) -> ContainerId {
+    let mut spec = spec();
+    spec["files"] = json!([{ "name": "app.conf", "target": "/etc/app.conf" }]);
+    spec["secrets"] = json!([{ "name": "key.pem", "target": "/etc/key.pem" }]);
+    let files = json!([
+        { "name": "app.conf", "content": "first of them" },
+        { "name": "key.pem", "content": KEY, "secret": true },
+    ]);
+    let request = json!({ "op": op(1), "spec": spec, "files": files, "start": true });
+    server.create(&asked(request)).unwrap().id.unwrap()
+}
+
+fn shape(room: &Room, id: &str) -> Shape {
+    let world = room.fake.world();
+    let inspect = &world.containers[id];
+    let password = json!(format!("PASSWORD={SECRET}"));
+    let variables = inspect["Config"]["Env"].as_array().unwrap();
+    assert!(variables.contains(&password), "{variables:?}");
+    let bindings = inspect["HostConfig"]["PortBindings"].as_object().unwrap();
+    let places = bindings
+        .values()
+        .flat_map(|places| places.as_array().unwrap());
+    let mounts = inspect["Mounts"].as_array().unwrap().iter();
+    let files = mounts.filter(|mount| mount["Type"] == "bind").map(|mount| {
+        let path = mount["Source"].as_str().unwrap().trim_start_matches('/');
+        let content = fs::read_to_string(room.base().join(path)).unwrap();
+        format!("{} {content}", mount["Destination"].as_str().unwrap())
+    });
+    Shape {
+        ports: places
+            .map(|place| place["HostPort"].as_str().unwrap().to_owned())
+            .collect(),
+        files: files.collect(),
+    }
+}
+
+fn port(number: u16) -> Value {
+    json!({ "server_port": number, "container_port": number - 18_000, "protocol": "tcp" })
+}
+
+fn file(content: &str) -> Value {
+    json!({ "name": "app.conf", "target": "/etc/app.conf", "content": content })
+}
+
+fn change(
+    server: &Server,
+    number: usize,
+    id: &ContainerId,
+    mut what: Value,
+) -> Result<Outcome, Refused> {
+    what["op"] = json!(op(number));
+    what["id"] = json!(id);
+    let request: Edit = asked(what);
+    finish(server, &op(number), server.change(&request))
+}
+
+#[test]
+fn new_ports_leave_the_files_and_the_secrets_as_they_were() {
+    for room in [shop(), shop_on_podman()] {
+        let server = room.server();
+        let old = standing(&server);
+        let before = shape(&room, old.as_str());
+        let what = json!({ "ports": [port(18081)] });
+        let new = new_id(change(&server, 2, &old, what).unwrap());
+        assert_eq!(only_running(&room), NEW);
+        let after = shape(&room, new.as_str());
+        assert_eq!(after.ports, ["18081"]);
+        assert_eq!(after.files, before.files);
+        let revert = json!({ "op": op(3), "id": new });
+        let begun = server.update_revert(&asked(revert));
+        assert_eq!(new_id(finish(&server, &op(3), begun).unwrap()), old);
+        assert_eq!(shape(&room, old.as_str()), before);
+    }
+}
+
+#[test]
+fn new_files_take_the_place_of_the_whole_list_and_are_told_to_nobody() {
+    let room = shop();
+    let server = room.server();
+    let first = standing(&server);
+    let token = json!({
+        "name": "token", "target": "/run/token", "content": TOKEN, "secret": true,
+    });
+    let what = json!({ "files": [file("second of them"), token] });
+    let done = change(&server, 2, &first, what.clone()).unwrap();
+    let second = new_id(done.clone());
+    let after = shape(&room, second.as_str());
+    assert_eq!(after.ports, ["18080"]);
+    let token = format!("/run/token {TOKEN}");
+    assert_eq!(
+        after.files,
+        ["/etc/app.conf second of them", token.as_str()]
+    );
+    let record = room.state().join(format!("ops/{}.json", op(2)));
+    let record = fs::read_to_string(record).unwrap();
+    for text in ["second of them", TOKEN, SECRET] {
+        assert!(!record.contains(text), "{record}");
+    }
+
+    room.fake.calls();
+    assert_eq!(change(&server, 2, &first, what).unwrap(), done);
+    let other = change(&server, 2, &first, json!({ "files": [] }));
+    assert_eq!(key(other), "failed.other_arguments");
+    assert!(room.fake.calls().is_empty());
+
+    let nothing = json!({ "files": [] });
+    let third = new_id(change(&server, 3, &second, nothing).unwrap());
+    assert!(shape(&room, third.as_str()).files.is_empty());
+    server.recover(SystemTime::now()).unwrap();
+    let kept = room.kept();
+    assert!(!kept.contains("first of them") && !kept.contains(KEY));
+    assert!(kept.contains("second of them") && kept.contains(TOKEN));
+}
+
+#[test]
+fn a_change_that_does_not_come_up_gives_the_old_ports_and_files_back() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let before = shape(&room, old.as_str());
+    room.fake.world().refusing = Some(("start", NEW.to_owned()));
+    let what = json!({ "ports": [port(18081)], "files": [file("second of them")] });
+    let refused = failed(change(&server, 2, &old, what).unwrap());
+    assert_eq!(refused, "containers.failed.engine_refused");
+    assert_eq!(only_running(&room), OLD);
+    assert_eq!(room.fake.world().names(), [OLD]);
+    assert_eq!(shape(&room, old.as_str()), before);
+
+    let what = json!({ "ports": [port(18082)] });
+    let new = new_id(change(&server, 3, &old, what).unwrap());
+    let after = shape(&room, new.as_str());
+    assert_eq!(after.ports, ["18082"]);
+    assert_eq!(after.files, before.files);
+    let what = json!({ "files": [file("third of them")] });
+    new_id(change(&server, 4, &new, what).unwrap());
+    assert!(!room.kept().contains("second of them"));
+}
+
+#[test]
+fn a_wrong_change_is_refused_before_anything_stops_and_its_own_port_is_free() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let taken = |port| Taken {
+        port,
+        protocol: Protocol::Tcp,
+    };
+    *room.ports.busy.lock().unwrap() = vec![taken(18080), taken(18090)];
+    room.fake.calls();
+    let at = |address: &str| {
+        let mut port = port(18081);
+        port["address"] = json!(address);
+        json!({ "ports": [port] })
+    };
+    let closed = json!({ "server_port": 1500, "container_port": 80, "protocol": "tcp" });
+    let many = (0..65).map(|place| {
+        let (name, target) = (format!("file-{place}"), format!("/etc/file-{place}"));
+        json!({ "name": name, "target": target, "content": "unwanted" })
+    });
+    let many: Vec<Value> = many.collect();
+    let over = json!({ "name": "a", "target": "/var/lib/content", "content": "unwanted" });
+    let cases = [
+        (json!({ "ports": [port(18081), port(18081)] }), "port_twice"),
+        (json!({ "ports": [closed] }), "port_closed"),
+        (at("0.0.0.0"), "port_address"),
+        (at("::"), "port_address"),
+        (json!({ "ports": [port(18090)] }), "port_taken"),
+        (json!({ "files": many }), "too_many"),
+        (json!({ "files": [over] }), "target_twice"),
+    ];
+    for (place, (what, refused)) in cases.into_iter().enumerate() {
+        let answer = change(&server, place + 2, &old, what).unwrap_err();
+        let refused = format!("containers.refusal.{refused}");
+        assert_eq!(answer.refusals()[0].key, refused);
+    }
+    let nothing = change(&server, 20, &old, json!({}));
+    assert_eq!(key(nothing), "denied.no_target");
+    let long = "a".repeat(usize::try_from(FILE_LIMIT).unwrap() + 1);
+    for (field, value) in [
+        ("target", json!("/proc/version")),
+        ("target", json!("etc/app.conf")),
+        ("name", json!("../app.conf")),
+        ("content", json!(long)),
+        ("extra", json!(1)),
+    ] {
+        let mut file = file("unwanted");
+        file[field] = value;
+        let request = json!({ "op": op(21), "id": old, "files": [file] });
+        assert!(serde_json::from_value::<Edit>(request).is_err(), "{field}");
+    }
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
+    assert!(!room.kept().contains("unwanted"));
+
+    let busy = room.ports.busy.clone();
+    let let_go = move || busy.lock().unwrap().retain(|taken| taken.port != 18080);
+    room.fake.world().on_call = Some(("/stop", Box::new(let_go)));
+    let what = json!({ "ports": [port(18080), port(18081)] });
+    let new = new_id(change(&server, 22, &old, what).unwrap());
+    assert_eq!(shape(&room, new.as_str()).ports, ["18080", "18081"]);
+}
+
+#[test]
+fn a_container_somebody_changed_by_hand_is_refused_and_no_file_is_written() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    {
+        let mut world = room.fake.world();
+        let inspect = world.containers.get_mut(old.as_str()).unwrap();
+        inspect["HostConfig"]["Privileged"] = json!(true);
+        world.calls.clear();
+    }
+    for (number, what) in [
+        (2, json!({ "ports": [port(18081)] })),
+        (3, json!({ "files": [file("unwanted")] })),
+    ] {
+        let refused = key(change(&server, number, &old, what));
+        assert_eq!(refused, "denied.violator");
+    }
+    assert!(room.fake.calls().is_empty());
+    assert!(!room.kept().contains("unwanted"));
+}
+
+#[test]
+fn a_new_port_is_guarded_beside_the_old_one_before_the_new_container_is_made() {
+    let room = shop();
+    let server = room.server_with(json!({
+        "engine": "docker", "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"],
+    }));
+    let old = standing(&server);
+    let (say, heard) = channel();
+    let guarded = room.ports.guarded.clone();
+    let act = move || {
+        let guarded = guarded.lock().unwrap();
+        let ports = guarded.iter();
+        let ports = ports.map(|port| (port.server_port.get(), port.panel_only));
+        say.send(ports.collect::<Vec<_>>()).unwrap();
+    };
+    room.fake.world().on_call = Some(("containers/create", Box::new(act)));
+    let what = json!({ "ports": [port(18081)] });
+    new_id(change(&server, 2, &old, what).unwrap());
+    assert_eq!(heard.recv().unwrap(), [(18080, true), (18081, true)]);
+}
+
+#[test]
+fn a_change_cut_at_any_call_of_the_engine_is_ended_by_the_service() {
+    let wanted = Shape {
+        ports: vec!["18081".to_owned()],
+        files: vec!["/etc/app.conf second of them".to_owned()],
+    };
+    for performed in [false, true] {
+        let mut ends = [0, 0];
+        for after in 0.. {
+            assert!(after < 400, "the change never ends");
+            let room = shop();
+            let old = standing(&room.server());
+            let before = shape(&room, old.as_str());
+            cut(&room, after, performed);
+            let what = json!({ "ports": [port(18081)], "files": [file("second of them")] });
+            let answer = change(&room.server(), 2, &old, what);
+            if !cut_has_come(&room) {
+                new_id(answer.unwrap());
+                break;
+            }
+            let server = room.server();
+            server.recover(SystemTime::now()).unwrap();
+            server.settle().unwrap();
+            for op in server.unfinished_changes().unwrap() {
+                let begun = server.advance(&op, SystemTime::now());
+                new_id(finish(&server, &op, begun).unwrap());
+            }
+            let place = format!("cut after {after}, performed: {performed}");
+            let running = only_running(&room);
+            let id = room.fake.world().id_of(&running);
+            if running == OLD {
+                assert_eq!(room.fake.world().names(), [OLD], "{place}");
+                assert_eq!(shape(&room, &id), before, "{place}");
+                assert!(!room.kept().contains("second of them"), "{place}");
+                ends[0] += 1;
+            } else {
+                assert_eq!(room.fake.world().containers.len(), 2, "{place}");
+                assert_eq!(shape(&room, &id), wanted, "{place}");
+                ends[1] += 1;
+            }
+        }
+        assert!(ends.iter().all(|count| *count > 0), "{ends:?}");
+    }
+}
