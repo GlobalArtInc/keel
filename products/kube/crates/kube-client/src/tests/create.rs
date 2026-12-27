@@ -25,8 +25,8 @@ fn answered(warnings: &[String], body: &str) -> Reply {
         .iter()
         .map(|warning| format!("Warning: {warning}\r\n"))
         .collect();
-    let length = body.len();
-    let head = format!("HTTP/1.1 201 Created\r\n{warnings}Content-Length: {length}\r\n\r\n");
+    let length = format!("Content-Length: {}\r\nConnection: close\r\n", body.len());
+    let head = format!("HTTP/1.1 201 Created\r\n{warnings}{length}\r\n");
     Reply::Raw(format!("{head}{body}").into_bytes())
 }
 
