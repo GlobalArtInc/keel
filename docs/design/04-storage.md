@@ -329,7 +329,9 @@ instance-level value consulted once at boot, like the instance id.
 
 `components` holds the components a person turned off, `{ "<id>": { "at": "<RFC 3339>", "by":
 "<login>", "mode": "stopped" | "hidden", "stopped": ["<service>"] } }`, and nothing about the ones
-that are off only because they need one of those ([05-modules.md](05-modules.md)). `stopped` names
+that are off only because they need one of those ([05-modules.md](05-modules.md)). A program that is
+turned off alone has a record of its own under `<component id>:<program id>`, always `stopped`; an
+earlier version ignores and keeps it. `stopped` names
 the services that were told to stop with it, its own and those of the components that need it, and
 is left out when there are none. A record without `mode`, as 0.8.0-rc.2 wrote it, is `hidden`, and
 that version reads a newer record and ignores both fields. Turning on or off is one

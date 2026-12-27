@@ -1385,8 +1385,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   "Not installed", or nothing when it is not known), under "On this server" the version and the words
   of its link, such as "8.4.29, 6 modules", and under "Covers" what it does for the component. The
   kernel adds to that column one `links` alternative for each screen the programs of the loaded
-  components may open. Turn on and Turn off are not for a program row. While no
-  program offers Install or Remove such a row is fixed (`fixed_if`) and cannot be selected, so
+  components may open. Turn on and Turn off are only for the row of a program that can be turned off
+  alone ([05-modules.md](05-modules.md)), while its component is on: Turn off when it is installed and
+  not turned off, Turn on when it is stopped by hand or turned off, neither while its services are on
+  their way. One that is turned off is `off`, with "Off, {services} is still running" and Turn off
+  again when they did not stop, and offers no link and no removal. While no
+  program offers Install, Remove or Turn off such a row is fixed (`fixed_if`) and cannot be selected, so
   selecting every row takes the components alone. Otherwise it can be selected, and with one
   such row selected Install opens the installation of a program that is not installed (`openScreen`)
   and Remove calls the function that removes an installed one with the `removeId` of the row, after a

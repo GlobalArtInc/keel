@@ -401,6 +401,15 @@ r.contribute(
   to be stopped: off in the mode `stopped`, by itself or through a need. A hidden component stops
   nothing. It also answers what has to be turned on for the component to run: itself
   and every component it needs, at any depth, that is not on, hidden ones included, the needed first.
+  The service of a program that is turned off alone (below) is stopped as well: the id of the program
+  comes last in that list, and while the component itself is not stopped the title is the name of the
+  program.
+- `recorded_off(db, id)` asks the record itself, in the transaction of the caller, whether a
+  component or a program was turned off in the mode `stopped` by a person. The others answer from
+  memory, which changes only after the commit, so a module that must not let a row in after such a
+  press asks this one, after it has taken the lock that the `check` of the press takes. It says
+  nothing about a need or, for a program, about its component. A record that cannot be read and an id
+  nobody declares are errors, not "no".
 - `paused(key)` of the same service is true while the component of the key is off and false while it
   is only hidden. The scheduler runs the job either way and the job asks, by its own name. The renewal
   of certificates orders nothing while it is paused, and an order that was already queued fails with
@@ -413,7 +422,9 @@ r.contribute(
   of its own and still has work to pause, such as the backups of sites. A component with neither only
   hides its sections. `services` is a `ComponentServices`: `names` lists the declared services in the
   order they stop, `look` and `bring` answer the ones found on the server at that moment, `label` is
-  the name people read and `covers` says whether a name is one of them. The kernel knows nothing about
+  the name people read, `declared` answers under which of the declared names a found one belongs and
+  `covers` says whether there is one. `bring` gets the declared names it may touch and leaves every
+  other service alone, whatever state it is in. The kernel knows nothing about
   a host. The implementation for units of the operating system is
   `keel_host::api::component_services`:
 
@@ -431,7 +442,7 @@ r.contribute(
   ```
 
   A `*` stands for a version of digits and dots, as in the policy of the agent, and takes every
-  installed unit that matches, by the same rule in `look` and in `covers`, so `php8.4-fpm` belongs to
+  installed unit that matches, by the same rule in `look`, `bring` and `declared`, so `php8.4-fpm` belongs to
   the component and `php8.4-fpm-exporter` does not. People read `php8.4-fpm` as "PHP 8.4" in the
   dialog, in the list and in an error; the record, the audit trail and the log of the task keep its own
   name. The implementation goes through `host.service.stop` and `host.service.start` with `boot`
@@ -444,8 +455,8 @@ r.contribute(
   `Unknown`), a version, an optional `note` shown beside the version, an optional `ProgramOpen` (the
   state it is for, the label and the screen of the link of its row), an optional `count` for that
   label and an optional `ProgramTarget`, the function that removes the program and the `id` it is
-  called with. `opens` and `removals` answer every link and every removal it may give, so that
-  the kernel knows them when the registry is frozen. The implementation for the software
+  called with. `ids`, `opens` and `removals` answer every program, link and removal it may give, so
+  that the kernel knows them when the registry is frozen. The implementation for the software
   catalogue of the host agent is `keel_host::api::component_programs`. Databases, the one part of the
   bundles with an installation and a removal, says:
 
@@ -500,6 +511,40 @@ r.contribute(
   alone. An agent that does not answer or does not know the operation leaves `Unknown`: the row stays,
   without a state. A link to a screen, or a removal by a function, that no loaded module registers is
   left out, with a warning at start. The words under "Covers" are the module's, under `<component id>.component.program.<program id>`.
+- `program_switch(switch)` lets a person turn off one program of a component and leave the rest of it
+  on. No bundle declares one yet. A `ProgramSwitch` holds the id of the program, its name as people
+  read it, the declared services that stop with it, the `keeps` key of its dialog and `check`, which
+  gets the database and either refuses with an error or answers `ComponentFacts`, whose `<key>_lost`
+  texts the dialog lists:
+
+  ```rust
+  .program_switch(ProgramSwitch::new(
+      "mariadb",
+      "MariaDB",
+      ["mariadb"],
+      "hosting.database.engine.mariadb.keeps",
+      |db| async move { nothing_lives_there(&db).await },
+  ))
+  ```
+
+  Its id is the id of its row, `<component id>:<program id>`, and it goes through the same record,
+  the same functions and the same task as a component:
+
+  - `check` runs for the dialog and again in the transaction of the press, after the `keelinst` lock
+    and before the record is written, so a refusal writes nothing. It takes a lock on a row only when
+    `db.is_transaction()`. A program that is not installed, or only partly, is refused with
+    `keel.component.error.program_absent` and one whose state is not known with
+    `keel.error.unavailable`, both before the transaction, since that needs the agent.
+  - A program has no hidden mode: `hide: true` is `keel.component.error.program_hide`. Turned off
+    together with its component, it is left out, and only the component gets a record. Turned on
+    together with it, both records go and one task brings the services. A program does not turn on
+    while its component is off or hidden.
+  - Turning the component on touches every service except those of programs that are turned off alone,
+    turning it off touches all of them, and a program touches its own. So Turn on of the component does
+    not raise such a program, and Turn off of one program does not start a neighbour that root has
+    stopped. The row of the component does not count these services as a difference either.
+  - The sections stay in the menu, `shown` and `paused` do not change, and the dialog has no
+    checkbox and no line about sections.
 - Off has two modes. `stopped` hides the sections, stops the services and keeps them from starting
   with the server; `hidden` only hides the sections. `keel.component.off` stops a component that has a
   `switch` or a `pause` and hides one that has neither or that is called with `hide: true`, which the
@@ -589,7 +634,10 @@ that:
 The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
 covers no registered function or view, a prefix of a module outside the product bundles, so the
 platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
-and a title key, a `keeps` key or the label key of a program link without `en`. A prefix of a module
+and a title key, a `keeps` key or the label key of a program link without `en`. It also refuses a
+program switch in a component without services or with `may_carry_panel`, one for a program that is not
+in `ids` of the `programs` of the component or that has a switch already, and one that names no
+service, a service the component does not declare or a service of another switch. A prefix of a module
 that is not loaded is allowed, because of the two sides of a bridge only one exists.
 
 ## Isolation rules

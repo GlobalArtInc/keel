@@ -81,6 +81,10 @@ impl<P: ComponentPrograms> LocalPrograms<P> {
 
 #[async_trait]
 impl<P: ComponentPrograms> ComponentPrograms for LocalPrograms<P> {
+    fn ids(&self) -> Vec<String> {
+        self.0.ids()
+    }
+
     fn opens(&self) -> Vec<ProgramOpen> {
         self.0.opens()
     }
@@ -126,23 +130,28 @@ impl<S: ComponentServices> ComponentServices for LocalServers<S> {
         self.0.label(name)
     }
 
-    fn covers(&self, name: &str) -> bool {
-        self.0.covers(name)
+    fn declared(&self, name: &str) -> Option<String> {
+        self.0.declared(name)
     }
 
     async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>> {
         self.0.look(call).await
     }
 
-    async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+    async fn bring(
+        &self,
+        call: Call<()>,
+        target: ServiceTarget,
+        only: &[String],
+    ) -> Result<Vec<ServiceOutcome>> {
         let errand = Errand::installation(call.db().clone(), call.request_id());
         let effects = Effects::of(&call);
-        let brought = self.0.bring(call, target).await;
+        let brought = self.0.bring(call, target, only).await;
         let may_answer = |mariadb: bool| match &brought {
             Ok(outcomes) => outcomes
                 .iter()
                 .any(|outcome| (outcome.now.name == MARIADB) == mariadb && outcome.now.running),
-            Err(_) => true,
+            Err(_) => only.iter().any(|name| (name == MARIADB) == mariadb),
         };
         let running = target == ServiceTarget::Running;
         let (mariadb, postgresql) = (running && may_answer(true), running && may_answer(false));
