@@ -67,6 +67,10 @@ private registry `@globalart/phoenix-ui` comes from in the user's `~/.npmrc`, th
 from the secrets `ASTRUM_NPM_USERNAME` and `ASTRUM_NPM_PASSWORD`; `pnpm exec playwright install chromium`
 is needed once for the browser suite.
 
+The `dev` profile, which the tests inherit, compiles the dependencies with `opt-level = 1` and
+without debug information, so that the tests spend less time in them; the first build takes longer
+for it.
+
 The job `lint` needs no database:
 
 ```

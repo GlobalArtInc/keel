@@ -1796,7 +1796,10 @@ async fn the_tick_adopts_a_link_paired_by_an_invite_with_the_resolved_addresses_
     let id = rows(&primary.harness, "SELECT id FROM dns_secondary")
         .await
         .remove(0);
-    assert!(!primary.key_line(&key_of(&id)).is_empty());
+    eventually("the key file of the adopted server", async || {
+        !primary.key_line(&key_of(&id)).is_empty()
+    })
+    .await;
     assert_eq!(
         primary.nameservers("adopted.example"),
         [format!("@ IN NS {NAMESERVER}.")]
