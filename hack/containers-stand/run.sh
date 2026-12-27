@@ -13,6 +13,7 @@ DISK=${STAND_DISK:-24G}
 MEM=${STAND_MEM:-4096}
 CPUS=${STAND_CPUS:-2}
 BOOT_WAIT=${STAND_BOOT_WAIT:-300}
+KEEL_FILES=(keel reboot agent.yaml uninstall.sh keel-privileged.service)
 
 usage() {
   cat <<EOF
@@ -31,12 +32,13 @@ copies this directory in, installs the named engine, runs every file under
 checks/ as root, and collects their logs and inspect snapshots.
 
 setup-podman, setup-podman-bind (the same beside BIND of Debian) and setup-docker
-run no check of checks/. They need \$STAND_KEEL, a
-directory with the binaries keel and reboot, agent.yaml and uninstall.sh, prepare
-the machine with keel containers setup, make containers, reboot the machine and look
-at what came up: see reboot.sh. 127.0.0.1:$OUTER_PORT is forwarded to the port of a
-container, and QEMU makes it come from 10.0.2.2: the address of the panel at first,
-a stranger after the panel has moved to another address.
+run only the check of checks/ that opens terminals, 80. They need \$STAND_KEEL, a
+directory with the binaries keel and reboot, agent.yaml, uninstall.sh and
+keel-privileged.service, prepare the machine with keel containers setup, make
+containers, open terminals in them, reboot the machine and look at what came up: see
+reboot.sh. 127.0.0.1:$OUTER_PORT is forwarded to the port of a container, and QEMU makes
+it come from 10.0.2.2: the address of the panel at first, a stranger after the panel has
+moved to another address.
 
 Each check prints result lines
 
@@ -61,7 +63,7 @@ case "$engine" in
   --fetch) ;;
   podman|docker-deb|docker-29|both) ;;
   setup-podman|setup-podman-bind|setup-docker)
-    for file in keel reboot agent.yaml uninstall.sh; do
+    for file in "${KEEL_FILES[@]}"; do
       [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
     done
     ;;
@@ -174,6 +176,12 @@ phase_inside() {
     | tee -a "$OUT/transcript.log"
 }
 
+terminal_inside() {
+  inside "set -o pipefail; cd /root/stand && STAND_LOG=\$PWD/out/logs/terminal.log \
+    bash checks/80-terminal.sh ${engine#setup-} | tee -a out/results.txt" </dev/null 2>&1 \
+    | tee -a "$OUT/transcript.log"
+}
+
 outside_answers() {
   local said
   said=$(timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$OUTER_PORT && head -n 1 <&3") || true
@@ -204,8 +212,8 @@ run_setup() {
   local failed=0
   tar -C "$PWD" -cf - . | inside \
     'rm -rf /root/stand && mkdir -p /root/stand/bin && tar -C /root/stand -xf -'
-  tar -C "$STAND_KEEL" -cf - keel reboot agent.yaml uninstall.sh | inside 'tar -C /root/stand/bin -xf -'
-  phase_inside before || failed=1
+  tar -C "$STAND_KEEL" -cf - "${KEEL_FILES[@]}" | inside 'tar -C /root/stand/bin -xf -'
+  { phase_inside before && terminal_inside; } || failed=1
   if [ "$failed" -eq 0 ]; then
     reboot_inside
     after_reboot || failed=1

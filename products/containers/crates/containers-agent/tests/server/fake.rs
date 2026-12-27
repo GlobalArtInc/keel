@@ -48,6 +48,7 @@ pub struct World {
     pub image_volumes: Vec<&'static str>,
     pub image_labels: BTreeMap<&'static str, &'static str>,
     pub on_call: Option<OnCall>,
+    pub shell: Option<Value>,
     made: u64,
 }
 
@@ -138,10 +139,13 @@ impl Fake {
                 .as_str()
                 .map_or_else(|| answer.to_string(), str::to_owned),
         };
-        let head = format!(
-            "HTTP/1.1 {status} Said\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            text.len()
-        );
+        let head = match status {
+            101 => "HTTP/1.1 101 UPGRADED\r\n\r\n".to_owned(),
+            _ => format!(
+                "HTTP/1.1 {status} Said\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                text.len()
+            ),
+        };
         stream.write_all((head + &text).as_bytes()).ok();
     }
 }
@@ -323,6 +327,11 @@ impl World {
                 (200, listed.collect())
             }
             ("POST", ["containers", "create"]) => self.create(&query["name"], body),
+            ("POST", ["containers", _, "exec"]) if self.shell.is_some() => {
+                (201, json!({ "Id": "e".repeat(64) }))
+            }
+            ("POST", ["exec", _, "start"]) => (101, json!("$ ")),
+            ("GET", ["exec", _, "json"]) => (200, json!(self.shell)),
             (_, ["containers", id, rest @ ..]) => self.container(method, id, rest, query),
             ("GET", ["volumes"]) => {
                 let volumes: Vec<&Value> = self.volumes.values().collect();

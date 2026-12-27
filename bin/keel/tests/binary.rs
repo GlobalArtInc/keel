@@ -270,7 +270,7 @@ mod privileged {
             + if cfg!(feature = "panel") { 6 } else { 0 };
         let operations = 1
             + if cfg!(feature = "panel") { 3 } else { 0 }
-            + if cfg!(feature = "containers") { 37 } else { 0 };
+            + if cfg!(feature = "containers") { 38 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),
             "{text}"

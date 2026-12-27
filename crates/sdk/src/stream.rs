@@ -5,6 +5,7 @@ use std::task::{Context, Poll};
 
 use futures::stream::{BoxStream, Stream, StreamExt};
 use keel_types::LogLine;
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 pub struct Lines(BoxStream<'static, LogLine>);
@@ -34,6 +35,18 @@ trait Duplex: AsyncRead + AsyncWrite + Send {}
 impl<T: AsyncRead + AsyncWrite + Send> Duplex for T {}
 
 pub struct ByteStream(Pin<Box<dyn Duplex>>);
+
+#[derive(Debug)]
+pub struct Piped {
+    pub stream: ByteStream,
+    pub told: Option<Value>,
+}
+
+impl From<ByteStream> for Piped {
+    fn from(stream: ByteStream) -> Self {
+        Self { stream, told: None }
+    }
+}
 
 impl ByteStream {
     pub fn new(stream: impl AsyncRead + AsyncWrite + Send + 'static) -> Self {

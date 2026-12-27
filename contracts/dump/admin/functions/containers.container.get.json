@@ -101,6 +101,16 @@
       "canChangeFiles": {
         "type": "boolean"
       },
+      "terminal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ContainersTerminalOffer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "image": {
         "$ref": "#/$defs/ContainersContainerImage"
       },
@@ -202,6 +212,23 @@
       "secrets"
     ],
     "$defs": {
+      "ContainersTerminalOffer": {
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allowed"
+        ]
+      },
       "ContainersContainerImage": {
         "type": "object",
         "properties": {

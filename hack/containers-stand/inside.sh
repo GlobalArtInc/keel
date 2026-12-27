@@ -13,8 +13,9 @@ out/logs and inspect snapshots into out/inspect. run.sh copies this tree in
 and pulls out/ back.
 
 engine is one of podman, docker-deb, docker-29 (the single-engine matrix,
-which runs every check but 60), or both (Podman and Docker on one machine,
-which runs only check 60). A promise the run could not prove turns red: a
+which runs every check but 60 and 80), or both (Podman and Docker on one machine,
+which runs only check 60). Check 80 needs the keel binary, so run.sh runs it with the
+setup. A promise the run could not prove turns red: a
 check that exits non-zero, and any number a check declared with "owns" but
 produced no line for, become FAIL. Not meant to run on a workstation.
 EOF
@@ -72,7 +73,9 @@ else
   fi
   checks=()
   for c in checks/*.sh; do
-    [ "$(basename "$c")" = 60-network-coexist.sh ] && continue
+    case "$(basename "$c")" in
+      60-network-coexist.sh|80-terminal.sh) continue ;;
+    esac
     checks+=("$c")
   done
 fi

@@ -8417,6 +8417,16 @@
                         "canChangeFiles": {
                           "type": "boolean"
                         },
+                        "terminal": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ContainersTerminalOffer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "image": {
                           "$ref": "#/components/schemas/ContainersContainerImage"
                         },
@@ -10239,6 +10249,108 @@
                         "operation",
                         "name",
                         "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.terminal": {
+      "post": {
+        "operationId": "containers.container.terminal",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.terminal"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersContainerTerminal",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "shell": {
+                    "$ref": "#/components/schemas/ContainersTerminalShell"
+                  },
+                  "columns": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "rows": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 500
+                  }
+                },
+                "required": [
+                  "id",
+                  "shell",
+                  "columns",
+                  "rows"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "PipeTicket",
+                      "type": "object",
+                      "properties": {
+                        "ticket": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "ticket",
+                        "path",
+                        "expiresAt"
                       ]
                     },
                     "meta": {
@@ -68725,6 +68837,32 @@
           "domain",
           "from",
           "to"
+        ]
+      },
+      "ContainersTerminalOffer": {
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allowed"
+        ]
+      },
+      "ContainersTerminalShell": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "sh",
+          "bash",
+          "ash"
         ]
       },
       "ContainersVolumeRow": {

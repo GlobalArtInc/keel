@@ -69,16 +69,6 @@ case "$engine" in
   docker) unit=docker.service ;;
 esac
 
-eventually() {
-  local seconds=$1
-  shift
-  local deadline=$((SECONDS + seconds))
-  until "$@"; do
-    [ "$SECONDS" -lt "$deadline" ] || return 1
-    sleep 1
-  done
-}
-
 runs() { grep -q "^$1-" <<<"$("$engine" ps --format '{{.Names}}')"; }
 once() { "$engine" ps --all --format '{{.Names}}' | grep '^once-'; }
 started_at() { "$engine" inspect --format '{{.State.StartedAt}}' "$(once)"; }

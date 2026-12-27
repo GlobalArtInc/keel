@@ -43,7 +43,7 @@ const STORED: &str = "SELECT line FROM (
 
 static JOURNAL: LazyLock<Arc<Journal>> = LazyLock::new(Arc::default);
 
-static JOURNALIST: ModuleDef = ModuleDef {
+pub(super) static JOURNALIST: ModuleDef = ModuleDef {
     id: "journalist",
     version: "0.1.0",
     sdk: VERSION,
@@ -67,10 +67,14 @@ impl AuditSink for Journal {
     }
 }
 
-fn journal(name: &str) -> Vec<AuditEvent> {
+pub(super) fn recorded(is_wanted: impl Fn(&AuditEvent) -> bool) -> Vec<AuditEvent> {
     let events = JOURNAL.0.lock().unwrap_or_else(PoisonError::into_inner);
-    let named = events.iter().filter(|event| event.params["name"] == name);
-    named.cloned().collect()
+    let wanted = events.iter().filter(|event| is_wanted(event));
+    wanted.cloned().collect()
+}
+
+fn journal(name: &str) -> Vec<AuditEvent> {
+    recorded(|event| event.params["name"] == name)
 }
 
 fn changed_names(events: &[AuditEvent]) -> Vec<Value> {

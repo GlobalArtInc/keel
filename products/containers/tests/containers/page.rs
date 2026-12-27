@@ -9,7 +9,7 @@ use crate::support::{Agent, Answer, container, hex, id_of, listing, own, polled}
 
 const GET: &str = "containers.container.get";
 const LOGS: &str = "containers.container.logs";
-const AGENT_GET: &str = "containers.get";
+pub(super) const AGENT_GET: &str = "containers.get";
 const AGENT_LOGS: &str = "containers.logs";
 
 async fn shown(harness: &Harness, name: &str) -> Value {
@@ -17,7 +17,7 @@ async fn shown(harness: &Harness, name: &str) -> Value {
     crate::data(harness, GET, json!({ "id": id })).await
 }
 
-fn description(variables: Value) -> Value {
+pub(super) fn description(variables: Value) -> Value {
     json!({
         "name": "web",
         "image": { "reference": "docker.io/library/nginx:1.29" },
@@ -38,7 +38,7 @@ fn published(address: &str, server_port: u16, container_port: u16, reach: &str) 
     })
 }
 
-fn detail(view: Value, spec: Value) -> Answer {
+pub(super) fn detail(view: Value, spec: Value) -> Answer {
     Answer::Gives(details(view, spec))
 }
 

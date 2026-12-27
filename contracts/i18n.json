@@ -58,6 +58,7 @@
           "containers.refusal",
           "containers.registry",
           "containers.task",
+          "containers.terminal",
           "containers.violation",
           "containers.volume"
         ],

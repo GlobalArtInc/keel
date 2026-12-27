@@ -90,7 +90,7 @@ pub use registrar::{
 pub use secret::Secret;
 pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
-pub use stream::{ByteStream, Lines};
+pub use stream::{ByteStream, Lines, Piped};
 pub use svc::{ServiceKind, ServiceKindDef};
 pub use system::{Components, ServiceOwner};
 pub use task::{TaskHandle, TaskOutput, TaskStop};

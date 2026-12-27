@@ -126,6 +126,19 @@ describe('KeelPipeDuplex', () => {
     expect(duplex.ended()).toBe(false);
   });
 
+  it.each([
+    [4001, 'expired', 'expired'],
+    [1006, '', 'lost'],
+    [1000, 'done', null],
+  ])('names the end of a stream closed with %i', (code, reason, ending) => {
+    const { dialled, duplex } = start();
+    dialled[0].accept();
+
+    dialled[0].drop(code, reason);
+
+    expect(duplex.ending()).toBe(ending);
+  });
+
   it('follows the pipe from connecting to closed and opens a new one with the last size', () => {
     const { client, dialled, duplex, heard } = start();
     expect(duplex.state()).toBe('connecting');

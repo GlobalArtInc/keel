@@ -19,7 +19,7 @@ use crate::host::{AgentOp, ConfigTemplate};
 use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 use crate::limit::{LimitDef, LimitUsage};
 use crate::services::{ServiceKey, Services};
-use crate::stream::{ByteStream, Lines};
+use crate::stream::{Lines, Piped};
 use crate::system::Endpoint;
 use crate::ui::ViewSpec;
 
@@ -727,11 +727,16 @@ impl Registrar {
         self.function(builder.lines(handler))
     }
 
-    pub fn pipe<P, F, Fut>(&mut self, builder: FunctionBuilder<P, PipeTicket>, open: F) -> &mut Self
+    pub fn pipe<P, F, Fut, O>(
+        &mut self,
+        builder: FunctionBuilder<P, PipeTicket>,
+        open: F,
+    ) -> &mut Self
     where
         P: DeserializeOwned + JsonSchema + Send + 'static,
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<ByteStream>> + Send + 'static,
+        Fut: Future<Output = Result<O>> + Send + 'static,
+        O: Into<Piped> + Send + 'static,
     {
         self.function(builder.pipe(open))
     }

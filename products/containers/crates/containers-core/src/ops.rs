@@ -10,13 +10,14 @@ use keel::sdk::serde_json::{self, Map};
 use keel_containers_agent::{
     Adopt, Create, Edit, EngineRestart, FilePut, FileRead, FileRemove, FolderCreate, ImagePull,
     ImageRemove, LogsRequest, Machine, NetworkCreate, NetworkRemove, One, OperationView, Outcome,
-    Paths, Recreate, Refused, Remove, Samples, Server, Start, Stop, UpdateRevert, UpdateStart,
-    VolumeCreate, VolumeRemove,
+    Paths, Recreate, Refused, Remove, Samples, Server, Start, Stop, TerminalOpen, UpdateRevert,
+    UpdateStart, VolumeCreate, VolumeRemove,
 };
 use keel_containers_rules::names::{Digest, OperationId};
 use keel_containers_rules::policy::{Policy, PolicyError, SITE_USERS};
 
 use crate::jobs::{End, Failed, Hand, Jobs, Layers, View};
+use crate::terminal_relay::Relay;
 
 pub(crate) const ENGINE_INFO: &str = "containers.engine.info";
 pub(crate) const USAGE: &str = "containers.usage";
@@ -50,6 +51,7 @@ pub(crate) const CREATE: &str = "containers.create";
 const ADOPT: &str = "containers.adopt";
 pub(crate) const RECREATE: &str = "containers.recreate";
 pub(crate) const CHANGE: &str = "containers.change";
+pub(crate) const TERMINAL: &str = "containers.terminal";
 const IN_THE_BACKGROUND: [&str; 12] = [
     ADOPT,
     CHANGE,
@@ -215,6 +217,7 @@ pub(crate) fn all() -> Vec<AgentOp> {
         job(ENGINE_RESTART, |server, asked: &EngineRestart, _| {
             server.engine_restart(asked)
         }),
+        AgentOp::stream::<Given<TerminalOpen>, Value>(TERMINAL, terminal).policy(CLASS),
     ]
 }
 
@@ -308,6 +311,21 @@ fn cancel() -> AgentOp {
         told_of(OP_CANCEL, |op| JOBS.stop(op)),
     )
     .policy(CLASS)
+}
+
+fn terminal(
+    scope: &dyn AgentScope,
+    Given(asked): Given<TerminalOpen>,
+) -> Result<(Value, AgentStream), AgentOpError> {
+    let relay = Relay::prepare().map_err(|failure| refused(&failure))?;
+    let server = open(scope)?;
+    let opened = server
+        .terminal(&asked)
+        .map_err(|refusal| told(TERMINAL, &refusal))?;
+    let stream = relay
+        .begin(server, opened)
+        .map_err(|failure| refused(&failure))?;
+    Ok((json!({}), stream))
 }
 
 fn told_of(
@@ -463,7 +481,7 @@ mod tests {
         "open",
         "recover",
         "settle",
-        "terminal",
+        "terminal_end",
         "terminal_resize",
         "unfinished_changes",
     ];
@@ -537,6 +555,7 @@ mod tests {
             OP_WAIT,
             PROBLEMS,
             SAMPLES,
+            TERMINAL,
             UPDATE_STATE,
             USAGE,
             VOLUME_LIST,

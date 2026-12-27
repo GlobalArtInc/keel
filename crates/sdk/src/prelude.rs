@@ -44,7 +44,7 @@ pub use crate::registrar::{
 };
 pub use crate::secret::Secret;
 pub use crate::settings::{SettingDef, SettingsSource};
-pub use crate::stream::{ByteStream, Lines};
+pub use crate::stream::{ByteStream, Lines, Piped};
 pub use crate::system::Components;
 pub use crate::ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 pub use crate::{VERSION, chrono, migrator};

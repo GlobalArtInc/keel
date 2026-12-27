@@ -79,5 +79,5 @@ pub use server::{Paths, Server};
 pub use steps::{Adopt, Edit, EditedFile, Progress, Recreate, Step, UpdateRevert, UpdateStart};
 pub use store::{Broken, Cleaned, Entry, ROOT, Store};
 pub use system::{BusyPorts, Interface, System};
-pub use terminal::{OpenTerminal, Session, Size, TerminalOpen};
+pub use terminal::{OpenTerminal, Session, Size, TerminalEnd, TerminalOpen};
 pub use touched::TouchedList;

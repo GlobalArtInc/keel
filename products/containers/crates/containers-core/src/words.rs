@@ -98,7 +98,9 @@ fn code(key: &str) -> ErrorCode {
         | "containers.failed.engine_off"
         | "containers.failed.engine_silent"
         | "containers.failed.engine_stopped"
-        | "containers.failed.no_engine" => ErrorCode::Unavailable,
+        | "containers.failed.no_engine"
+        | "containers.failed.shell_late"
+        | "containers.terminal.off.server" => ErrorCode::Unavailable,
         "containers.failed.no_container"
         | "containers.failed.no_image"
         | "containers.failed.no_volume"

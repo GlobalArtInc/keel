@@ -19,6 +19,7 @@ use crate::ops;
 use crate::poll::PRODUCT;
 use crate::ports::is_changeable;
 use crate::read;
+use crate::terminal::{self, OFF_SERVER, Offer};
 use crate::text::say;
 use crate::wire::{ContainerDetail, Mount, Port};
 
@@ -71,6 +72,7 @@ struct Shown {
     can_revert: bool,
     can_change_ports: bool,
     can_change_files: bool,
+    terminal: Option<Offer>,
     image: ImageView,
     cpu: Option<f64>,
     cpu_limit: Option<f64>,
@@ -190,6 +192,7 @@ pub(crate) fn get() -> FunctionDef {
                 offers::container(&row)
             };
             let mut shown = Shown::stored(&row, &server, may, texts.as_ref(), lang);
+            shown.terminal = terminal::offer(&call, &row, &server)?;
             let Some(engine_id) = row.engine_id.as_deref() else {
                 return Ok(shown);
             };
@@ -257,6 +260,7 @@ impl Shown {
             can_revert: may.revert,
             can_change_ports: may_change,
             can_change_files: may_change,
+            terminal: None,
             image: ImageView {
                 name,
                 tag,
@@ -299,6 +303,9 @@ impl Shown {
     fn silent(&mut self, reason: String) {
         self.is_stale = true;
         self.reason = Some(reason);
+        if let Some(terminal) = &mut self.terminal {
+            terminal.close(OFF_SERVER);
+        }
     }
 
     fn told(&mut self, row: &container::Model, detail: ContainerDetail) {

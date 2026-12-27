@@ -4,6 +4,10 @@ use std::ops::RangeInclusive;
 
 use bytes::Bytes;
 
+mod relay;
+
+pub use relay::{End, TerminalSession, relay};
+
 pub const SIDE_MAX: u16 = 500;
 
 const SIDE: RangeInclusive<u16> = 1..=SIDE_MAX;

@@ -1908,7 +1908,22 @@
           "staleUnknown": "{reason}. Shown is what was last known.",
           "tab": {
             "logs": "Logs",
-            "overview": "Overview"
+            "overview": "Overview",
+            "terminal": "Terminal"
+          },
+          "terminal": {
+            "audit": "The audit log records who opened the terminal, when and for how long. It does not record what you type.",
+            "auto": "Auto",
+            "end": {
+              "draining": "Keel is restarting, the terminal is closed. What was started here may still be running",
+              "expired": "You no longer have access to this terminal, it is closed. What was started here may still be running",
+              "limit": "A terminal stays open for 8 hours at most, it is closed. What was started here may still be running",
+              "lost": "The connection was lost, the terminal is closed. What was started here may still be running"
+            },
+            "idle": "Closes after 30 minutes without typing.",
+            "open": "Open a terminal",
+            "openedBy": "Opened by {name} at {time}.",
+            "shell": "Shell"
           },
           "title": "Container",
           "unreloaded": "{reason}. Shown is what was read before.",
@@ -1993,7 +2008,7 @@
         "no_previous": "There is no previous version to return to",
         "no_room": "There is too little free space on the disk of the server",
         "no_secret": "The value of the variable {variable} is not given",
-        "no_shell": "There is no shell in the container",
+        "no_shell": "There is no such shell in the container. Choose another one; some images have none at all",
         "no_site_users": "The settings of containers do not say which user numbers the sites have. Run on the server as root: {command}",
         "no_volume": "The volume {volume} does not exist",
         "not_a_change": "This action is not an update",
@@ -2020,10 +2035,12 @@
         "registry_address": "The address of the registry {registry} was not found",
         "server_state": "It could not be found out whether the server is shutting down, so nothing was started. Try again in a minute.",
         "settings_file": "A settings file of the container is missing or was changed outside Keel",
+        "shell_late": "The shell did not start in time. Try again.",
         "site_users": "The user numbers of the sites have changed, and the settings of containers still have {from} to {to}. Run on the server as root: {command}",
         "started_elsewhere": "Something outside Keel started the container",
         "state": "The host agent could not read or write its records of containers",
         "terminal_size": "The size of the terminal is from 1 to {most} columns and rows",
+        "terminals": "The server already has {most} open terminals, and there can be no more. Close one and try again.",
         "two_engines": "The server runs both Docker and Podman. Name one of them in the policy.",
         "unhealthy": "The container reports that it is unhealthy",
         "user_numbers": "There are no free user numbers for the container",
@@ -2236,6 +2253,27 @@
         "volume": {
           "create": "Create the volume {name}",
           "remove": "Remove the volume {name}"
+        }
+      },
+      "terminal": {
+        "end": {
+          "broken": "The server and the panel did not understand each other, the terminal is closed",
+          "changed": "The container was replaced, or a terminal is no longer allowed in it. The terminal is closed",
+          "exited": "The shell has finished",
+          "failed": "The shell has finished with the code {code}",
+          "gone": "The connection to the server was lost. What was started here may still be running",
+          "lost": "The connection to the container engine was lost. What was started here may still be running",
+          "misused": "The page sent something that is not a terminal, the terminal is closed",
+          "quiet": "Nothing was typed for 30 minutes, the terminal is closed",
+          "stopped": "The container has stopped, the terminal is closed",
+          "unchecked": "The container could not be checked again, the terminal is closed"
+        },
+        "error": {
+          "unopened": "The terminal did not open: {reason}"
+        },
+        "off": {
+          "server": "There is no fresh data from the server, so a terminal cannot be opened",
+          "violator": "The container breaks the policy of the server, so a terminal is not opened in it"
         }
       },
       "violation": {

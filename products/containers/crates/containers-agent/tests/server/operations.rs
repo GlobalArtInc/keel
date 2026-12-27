@@ -843,3 +843,23 @@ fn a_new_process_closes_what_was_cut_off_and_forgets_the_folders_that_are_gone()
     server.recover(now).unwrap();
     assert!(store.touched().get().unwrap().folders.is_empty());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shell_the_image_does_not_have_is_told_from_one_that_did_not_start_in_time() {
+    let room = shop();
+    let own = own(&room);
+    let size = json!({ "columns": 80, "rows": 24 });
+    let request = json!({ "id": own, "shell": "bash", "size": size });
+    for (is_running, code, pid, refused) in [
+        (false, json!(127), 0, "failed.no_shell"),
+        (true, Value::Null, std::process::id(), "failed.shell_late"),
+        (true, Value::Null, 0, "failed.shell_late"),
+    ] {
+        room.fake.world().shell = Some(json!({
+            "Running": is_running, "ExitCode": code, "ContainerID": own, "Pid": pid,
+        }));
+        let said = key(room.server().terminal(&asked(request.clone())));
+        assert_eq!(said, refused, "{pid}");
+    }
+}
