@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="crates/kernel/assets/keel.svg" alt="Keel" height="56">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="Keel" height="60">
+  </picture>
 </p>
 
 <h3 align="center">One panel for your servers: hosting, DNS, containers and Kubernetes</h3>
