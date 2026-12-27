@@ -156,6 +156,7 @@ stricter of the kind column and the last column applies.
 | `list`, `get`, `samples` | yes | yes | yes | yes |
 | `logs` | yes | yes | yes | yes |
 | `env.read` (values) | yes | yes | no | yes |
+| `file.read` (the content of a settings file, never of a secret one) | yes | no | no | yes |
 | `stop` | yes | yes | yes | yes |
 | `start`, `restart` | yes, after section 7 | yes, after section 7 | only if not tainted, section 6 | own: no; for the others the kind column decides |
 | `terminal` | yes | yes, after section 7 | **no** | **no**: from a terminal one can change the uid and walk the chain of section 3 |
@@ -299,6 +300,21 @@ everything inside them (`/etc/x` too); and any folder that has a forbidden one i
   former ones before the container stops, and the list of the owner is replaced only when the new
   container has passed its check. After a refusal or a failure the former files are all there and
   still belong to the container.
+- `content: null` in a `change` leaves a file as the container has it. The service takes the content
+  from its own store under the lock, compares it with the mark and writes it beside the others, so
+  whoever asks for the change does not need to know it. Before anything stops, the change is refused
+  when the container has no file with that name (`containers.refusal.file_missing`), when the stored
+  file is gone or differs from its mark (`containers.failed.settings_file`), and when a secret file is
+  sent as an open one, with new content or without (`containers.denied.file_secret`): the next read
+  would give it out.
+- `file.read {id, name}` gives out the content of one file of one container. It gives out no secret
+  file: one that was written as secret, or that the description mounts among the secrets, is refused
+  with `containers.denied.file_secret`.
+- The panel does not keep the content of the files of a single container. The container runs on what
+  the service has, a return to the previous version brings other files, and a copy in the panel would
+  sooner or later differ from both. The panel reads an open file when its form is opened, and sends
+  `null` for every file that is not being changed. The files of a stack are kept with the stack
+  (section 17).
 - The files a `recreate` brings are written beside the former ones too. When the new container has
   passed its check they join the list of the owner, each in the place of the one with its name. A
   file the description does not mount is not kept.
@@ -433,6 +449,32 @@ are in the file of the stack, and those of a container somebody else made are no
 - A change that was cut short is finished under its number: the panel asks the server what became of the
   order and does not give it a second time.
 - A UDP port can only be removed.
+
+### Changing the settings files of a container
+
+The settings files of a single container of Keel on the server of the panel are added, changed and
+removed in the panel (`containers.container.file.*`, section 19). The files of a service of a stack are
+in the file of the stack, and a container somebody else made has none.
+
+- One change is one file: the panel sends the whole list with the content of that file and `null` for
+  the others (section 8). It is the same `containers.change` as for the ports, with the same few seconds
+  without an answer. The container is started even if it was stopped, and the former one returns with its
+  files when the new one does not come up.
+- One former version is kept for a return, and after a change of a file it is the container as it was
+  just before. The version kept until then goes away together with its files; the forms say so.
+- A return brings the files back as they were in the previous version, an old secret included. A key
+  that was replaced because it had leaked is in use again after a return; the confirmation says that
+  the files return.
+- The content of a secret file is not shown. An empty field in its form keeps it, and the panel asks the
+  agent for nothing. An empty field of an open file makes an empty file. A secret file does not become
+  an open one: remove it and add another.
+- The key of a file has the version of the container it was read from. A form that was open while the
+  container was made again is refused with `containers.container.error.ports_changed` and does not write
+  over the change of somebody else.
+- The new content, of an open file too, waits sealed beside the operation (section 19) and is in no
+  answer, audit record or error. When it is gone before it was sent, the operation fails with
+  `containers.container.error.no_content` and the agent is not asked: `null` in its place would end as a
+  success that changed nothing.
 
 ### The port of a container that is down
 
@@ -1163,6 +1205,8 @@ with its field renamed to the one of the form (`target` is `port`).
   opened to the internet, nor given another port inside (`port_published`); unpublish it first. It may
   get another port of the server, and the website follows it after the operation. When the new container
   does not come up, the website stays where it was.
+- The functions `containers.container.file.*` ask nothing: the ports stay as they are, and the website
+  is not moved. It does not answer while the container is made again.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
 - Deleting a container, whoever made or changed it, while its name on that server is published is
@@ -1272,9 +1316,11 @@ are the sides of the bridge to KeelPanel (section 18) and are not in the list of
 product; `containers_account` comes with the second release.
 
 `containers.container.create` is one task: it downloads the image, makes the missing volumes, the
-network if there is none yet, then the container. The values of variables and secrets wait for it in
-`containers_operation.values_sealed`, sealed, and are erased when the operation ends, however it
-ends, or an hour after it last moved. The login of a registry is put into `image.pull` only when
+network if there is none yet, then the container. The values of variables and secrets and the content of
+the settings files wait for it in `containers_operation.values_sealed`, sealed, and are erased when the
+operation ends, however it ends, or an hour after it last moved. Together they are at most 768 KiB of
+JSON (`containers.container.file.error.total` on `files`), because the line of a request to the agent is
+at most 1 MiB; more files are added after the container is made. The login of a registry is put into `image.pull` only when
 it is sent to the agent, after the same check as `containers.registry.check`. If the panel cannot
 reach the registry, the image is asked for without the login. The right
 `containers.container.manage` is enough for all of it, the kept login, the new volumes and the new
@@ -1316,6 +1362,34 @@ refused with `containers.container.port.error.in_stack` for a service of a stack
 changes nothing, and
 `containers.failed.in_progress` while another operation on the container is under way.
 `containers.container.get` answers `canChangePorts`: whether the container has these functions at all.
+
+The settings files of a container are `containers.container.file.list`, `.get` (what the form opens
+with), `.add`, `.edit` and `.remove`. Reading the list needs `containers.container.read`: it tells the
+path, the name, the size and whether the file is secret, and never the content. Everything else, `.get`
+included, needs `containers.container.manage`. The list takes the container in `scope.container`. The
+key of a row is `<container>/<first 12 digits of its engine id>/<name>`; a key of another version, or of
+a file the container does not have, is answered with `ports_changed`.
+
+| Function | Parameters |
+|----------|------------|
+| `.add` | `id` (of the container), `name`, `target`, `secret`, `content` |
+| `.edit` | `id` (of the row), `target`, `content`; the name and `secret` stay |
+| `.get`, `.remove` | `id` (of the row) |
+
+| Member of a row | Meaning |
+|-----------------|---------|
+| `id`, `container` | the key above and the container |
+| `name`, `target` | the name that tells the files apart, and the path in the container |
+| `size`, `secret` | the size in bytes, and whether the content is never shown |
+| `canChange` | whether the file may be changed and removed now |
+
+`.get` answers `id`, `name`, `target`, `secret`, `content` (empty for a secret file) and `contentHelp`,
+the words below the field. A change is refused with `containers.container.file.error.in_stack` for a
+service of a stack, `.name` and `.repeated` on `name`, `.many` on `name` for the 65th file, `.large` on
+`content` above 256 KiB, `.same` on `content` when an edit changes nothing, and
+`containers.refusal.target_twice` on `target` when a volume, a folder or another file has the path.
+`containers.container.get` answers `canChangeFiles` under the conditions of `canChangePorts`.
+`containers.container.create` takes `files`, a list of `name`, `target`, `secret` and `content`.
 
 The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
 `.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart`,
@@ -1399,6 +1473,7 @@ Note and Problem are shown only when at least one row has them.
 | turning `userns-remap` on by itself | it hides all earlier containers and images |
 | queueing commands for a server that does not answer | containers go on running, and the outcome is asked for by operation number |
 | backups of container data | **Keel backups do not take the data of containers**; volume copies come with the second release. Removing a volume cannot be undone and asks for its name to be typed |
+| the settings files of a single container in the backup of the panel | the panel does not have their content (section 8), so a restored panel shows only what the server still has. The files of a stack are in the backup with the stack |
 | containers of customers, Ubuntu 24.04 | second release. Each account gets a login-less service user `kc_…` with a rootless Podman, not the user of a site; root limits CPU, memory and processes, and disk is limited by a folder quota on a separate XFS partition, to be proven on the stand |
 | image building, stacks from git, Swarm | later |
 | an application store, a proxy of its own | not planned; sites and certificates are those of KeelPanel |
