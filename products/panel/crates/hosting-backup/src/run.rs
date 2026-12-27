@@ -54,7 +54,7 @@ const SITE_GONE: &str = "hosting.backup.error.site_gone";
 const DATABASES: &str = "hosting.database";
 const DATABASES_TITLE: &str = "hosting.database.component.title";
 const DATABASES_OFF: &str = "hosting.backup.error.databases_off";
-pub(crate) const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
 const NAME_BARRED: &str = "the host copies only a name of at most 57 characters, a lowercase letter and then lowercase letters, digits, _ or -, that the server does not use itself";
 const OWNER_BARRED: &str =
     "it does not belong to an owner role of its own, so a restore could not put it back";

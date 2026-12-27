@@ -183,33 +183,35 @@ fn checked(
     looked: Option<Result<Readable>>,
     commands: &mut Vec<Command>,
 ) -> Checked {
-    let unchecked = |reason: String| Checked {
-        name: database.name.clone(),
-        size_bytes: database.size_bytes,
-        owner: database.owner.clone(),
-        state: State::Unchecked,
-        lacks: Vec::new(),
-        reason: Some(reason),
-    };
-    let readable = match looked {
-        Some(Ok(readable)) => readable,
+    let state = state_of(looked.as_ref());
+    let (readable, reason) = match looked {
+        Some(Ok(readable)) => (Some(readable), None),
         Some(Err(error)) => {
             let params = Value::Object(error.params().clone());
-            return unchecked(voice.say(error.key(), params));
+            (None, Some(voice.say(error.key(), params)))
         }
-        None => return unchecked(voice.say(OUT_OF_TIME, Value::Null)),
+        None => (None, Some(voice.say(OUT_OF_TIME, Value::Null))),
     };
+    let size = readable.as_ref().and_then(|readable| readable.size_bytes);
+    let lacks = readable
+        .as_ref()
+        .map(|readable| lacks(readable, commands))
+        .unwrap_or_default();
     Checked {
-        size_bytes: readable.size_bytes.or(database.size_bytes),
-        state: if readable.is_complete() {
-            State::Readable
-        } else {
-            State::Closed
-        },
-        lacks: lacks(&readable, commands),
         name: database.name,
+        size_bytes: size.or(database.size_bytes),
         owner: database.owner,
-        reason: None,
+        state,
+        lacks,
+        reason,
+    }
+}
+
+fn state_of(looked: Option<&Result<Readable>>) -> State {
+    match looked {
+        Some(Ok(readable)) if readable.is_complete() => State::Readable,
+        Some(Ok(_)) => State::Closed,
+        Some(Err(_)) | None => State::Unchecked,
     }
 }
 
@@ -349,6 +351,20 @@ mod tests {
                 ("GRANT \"shop\" TO \"panel\";", true, 1),
             ]
         );
+    }
+
+    #[test]
+    fn only_a_database_that_answered_and_lacks_nothing_is_readable() {
+        let whole = Readable {
+            tables: Closed::default(),
+            sequences: Closed::default(),
+            ..lacking("shop")
+        };
+        let failed = Err(KeelError::unavailable("dbclient.error.connect"));
+        assert_eq!(state_of(None), State::Unchecked);
+        assert_eq!(state_of(Some(&failed)), State::Unchecked);
+        assert_eq!(state_of(Some(&Ok(lacking("shop")))), State::Closed);
+        assert_eq!(state_of(Some(&Ok(whole))), State::Readable);
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

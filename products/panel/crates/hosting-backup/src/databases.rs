@@ -4,6 +4,7 @@ mod due;
 mod functions;
 mod listed;
 mod making;
+mod now;
 mod row;
 mod rules;
 mod send;
@@ -14,8 +15,9 @@ mod vault;
 
 pub(crate) use apart::forget_account;
 pub(crate) use check::check;
-pub(crate) use due::{DUE, due, run as run_rule};
+pub(crate) use due::{DUE, due};
 pub(crate) use functions::{delete, download, list, preview, run, take};
+pub(crate) use now::{Asked, RUN as RUN_RULE, ask, run as run_rule};
 pub(crate) use rules::{edit, forget_servers, get, uses};
 pub(crate) use tend::{come_home, interrupted, storages, tended, total, unknown};
 pub(crate) use vault::Vault;

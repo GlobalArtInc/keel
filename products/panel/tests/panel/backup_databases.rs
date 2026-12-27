@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::system::SecretCipher;
-use keel::types::{ErrorCode, TaskState};
+use keel::types::{ErrorCode, Scope, TaskState};
 use keel_testkit::{Harness, Who, tokio};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -236,6 +236,12 @@ async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     run_job(&harness, SCHEDULED_JOB).await;
     let named = "SELECT id FROM hosting_backup_database WHERE storage_id IS NOT NULL";
     assert!(rows(&harness, named).await.is_empty());
+    let of = json!({ "id": SERVER });
+    let forgotten = harness
+        .call(Who::Admin, "hosting.database.server.forget", of)
+        .await;
+    assert_eq!(data(&forgotten)["deleted"], 1);
+    assert!(rows(&harness, RULED).await.is_empty());
     assert_eq!(files(&harness), files_of(&[&blog, &before, &three]));
     harness.finish().await;
 }
@@ -487,6 +493,13 @@ async fn a_rule_takes_what_the_server_has_and_asks_a_silent_one_again_in_an_hour
 
     harness.clock().set(instant("2026-09-26T03:00:00Z"));
     run_job(&harness, SCHEDULED_JOB).await;
+    let by_the_rule = format!(
+        "SELECT scheduled::text FROM hosting_backup_database WHERE database = '{fresh}' AND id <> '{copy}'"
+    );
+    eventually("the copy the rule asked for begins", async || {
+        rows(&harness, &by_the_rule).await == ["true"]
+    })
+    .await;
     reach_at(&harness, server, "1").await;
     assert_eq!((times(&fresh).await, times("postgres").await), (1, 0));
     assert_eq!(rows(&harness, PLANNED).await, ["2026-09-27 03 false"]);
@@ -515,8 +528,22 @@ async fn a_rule_takes_what_the_server_has_and_asks_a_silent_one_again_in_an_hour
     reach_at(&harness, server, &port).await;
     let off = json!({ "server": server, "enabled": false, "schedule": "0 3 * * *", "all": false, "names": [absent, fresh], "keepLocal": 3 });
     data(&harness.call(Who::Admin, RULE_EDIT, off).await);
+    let mut reader = harness.principal(Who::Admin).clone();
+    reader.scope = Scope::ReadOnly;
+    let reply = harness
+        .call_as_principal(&reader, RULE_RUN, of.clone())
+        .await;
+    let error = reply.error().expect("a refusal");
+    assert_eq!(error.key, "keel.error.token_read_only");
     let begun = harness.call(Who::Admin, RULE_RUN, of).await;
     assert_eq!(data(&begun)["started"], 2);
+    let audited = format!(
+        "SELECT count(*)::text FROM audit_call WHERE function = '{RULE_RUN}' AND status = 'committed'"
+    );
+    eventually("the run of the rule is audited", async || {
+        rows(&harness, &audited).await == ["1"]
+    })
+    .await;
     ended(&harness).await;
     assert_eq!(times(&fresh).await, 3);
     let missing = format!(

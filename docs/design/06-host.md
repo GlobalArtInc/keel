@@ -1565,12 +1565,21 @@ A server that does not answer is not a server without databases. Nothing is star
 reason and the time (`error` and `errorAt` of `.rule.get`), comes due again at the next full hour, and
 the problem `hosting.backup.database.problem.unreached` is raised. The first pass the server answers
 clears the reason and closes the problem; so does turning the rule off, at the next hourly pass. A rule
-that is saved while it has a reason keeps the attempt of the next hour.
+that is saved while it has a reason keeps the attempt of the next hour. A list without a database to copy
+is an answer: the catalogue of PostgreSQL shows every database to every login, also one it may not
+connect to, so a lost right does not make the list shorter.
 
-`.rule.run` changes neither `next_at` nor the reason, and an error of the server goes to the caller. A
-rule that was never saved acts as it is shown, with all databases. The tasks of a server are queued under the
-lock of the row of its rule, so two calls at once, or a call and the hourly job, do not take a database
-twice; while there is no row, they can, as with sites.
+`.rule.run` is a write and stands in the audit. It asks the server in a `before` hook, so no transaction is
+open meanwhile, and waits four seconds of the five a hook may take. A server that is silent for longer is
+refused with `hosting.backup.database.rule.error.slow`; other errors of the server go to the caller as
+they are. The call changes neither `next_at` nor the reason. A rule that was never saved acts as it is
+shown, with all databases.
+
+The tasks of a server are queued under the lock of the row of its rule, and a database that waits in the
+queue or has a row `running` is left out, so two calls at once, or a call and the hourly job, as a rule
+do not take a database twice. Two gaps are left: a server whose rule was never saved has no row to lock,
+and between the moment a task leaves the queue and the moment it writes its row, some milliseconds, it
+is seen in neither place. Then one copy more than needed is made.
 
 New numbers of a rule act from the next copy or the next hourly pass. The rule goes with its server, in
 the transaction that deletes or forgets it, and the hourly job removes a rule whose server is gone all

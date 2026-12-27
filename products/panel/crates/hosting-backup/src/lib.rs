@@ -102,6 +102,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Copies>()
         .provide::<run::Taking>(Arc::new(run::Taking::default()))
         .provide::<databases::Vault>(Arc::new(databases::Vault::default()))
+        .provide::<databases::Asked>(Arc::new(databases::Asked::default()))
         .function(functions::list())
         .function(functions::site_list())
         .function(functions::create())
@@ -173,6 +174,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .until(Level::Reseller),
         )
         .before(functions::CREATE, run::refuse_early)
+        .before(databases::RUN_RULE, databases::ask)
         .within(SITE_DELETE, lifecycle::forget_sites)
         .within(SERVER_DELETE, databases::forget_servers)
         .within(SERVER_FORGET, databases::forget_servers)

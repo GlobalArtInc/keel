@@ -9,18 +9,15 @@ use keel_hosting_db::api::{RemoteDatabase, RemotePostgres};
 use keel_system::notify::api::{Problems, Raise, Severity};
 
 use super::UNREACHED;
-use super::making::known;
-use super::rules::{OfServer, forget, next_hour};
-use super::start::{Begun, enqueued, wake};
+use super::rules::{forget, next_hour};
+use super::start::{enqueued, wake};
 use super::tend::interrupt;
 use crate::away::{begin, commit};
-use crate::rule_run::NONE_STARTED;
-use crate::run::{TOKEN_READ_ONLY, Taking};
+use crate::run::Taking;
 use crate::tend::calm;
-use crate::{MANAGE, names, rule};
+use crate::{names, rule};
 
 pub(crate) const DUE: &str = "hosting.backup.database.due";
-const RUN: &str = "hosting.backup.database.rule.run";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -32,36 +29,6 @@ struct Nothing {}
 #[schemars(crate = "keel::sdk::schemars")]
 struct Started {
     started: usize,
-}
-
-pub(crate) fn run() -> FunctionDef {
-    function::<OfServer, Begun>(RUN)
-        .kind(Kind::Action)
-        .mode(Mode::Read)
-        .access(Level::Admin, MANAGE)
-        .unowned()
-        .handler(|call: Call<OfServer>| async move {
-            if !call.principal().scope.admits_write() {
-                return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", RUN));
-            }
-            let db = call.db();
-            let server = known(&call, &call.params().server.to_string()).await?;
-            let found = call
-                .require::<dyn RemotePostgres>()?
-                .databases(db, &server.id)
-                .await?;
-            let tx = begin(db).await?;
-            let saved = rule::of_server(&server.id)
-                .lock_exclusive()
-                .one(&tx)
-                .await?;
-            let databases = chosen(saved.as_ref(), found);
-            let tasks = enqueued(&call, &tx, &server.id, databases, true).await?;
-            commit(tx).await?;
-            let begun = Begun::of(&call, &tasks, NONE_STARTED)?;
-            wake(call.require::<dyn TaskRunner>()?.as_ref(), tasks).await;
-            Ok(begun)
-        })
 }
 
 pub(crate) fn due() -> FunctionDef {
@@ -110,11 +77,15 @@ pub(crate) fn due() -> FunctionDef {
         })
 }
 
-fn chosen(rule: Option<&rule::Model>, found: Vec<RemoteDatabase>) -> BTreeSet<String> {
+pub(super) fn chosen(rule: Option<&rule::Model>, found: BTreeSet<String>) -> BTreeSet<String> {
     match rule.filter(|rule| !rule.takes_all()) {
         Some(rule) => rule.chosen().into_iter().collect(),
-        None => found.into_iter().map(|database| database.name).collect(),
+        None => found,
     }
+}
+
+pub(super) fn names_of(found: Vec<RemoteDatabase>) -> BTreeSet<String> {
+    found.into_iter().map(|database| database.name).collect()
 }
 
 async fn with_a_server<P>(call: &Call<P>) -> Result<BTreeMap<String, String>> {
@@ -180,7 +151,7 @@ async fn pass<P>(
     };
     let remote = call.require::<dyn RemotePostgres>()?;
     match remote.databases(call.db(), server).await {
-        Ok(found) => began(call, &rule.id, server, found).await,
+        Ok(found) => began(call, &rule.id, server, names_of(found)).await,
         Err(error) => {
             let name = servers.get(server).map_or(server, String::as_str);
             put_off(call, &rule.id, server, name, &error).await?;
@@ -193,7 +164,7 @@ async fn began<P>(
     call: &Call<P>,
     id: &str,
     server: &str,
-    found: Vec<RemoteDatabase>,
+    found: BTreeSet<String>,
 ) -> Result<usize> {
     let tx = begin(call.db()).await?;
     let Some(rule) = in_force(&tx, id).await? else {

@@ -76,6 +76,15 @@ pub(super) async fn wake(runner: &dyn TaskRunner, tasks: Vec<Id>) {
     }
 }
 
+pub(super) fn wake_after_commit<P>(call: &Call<P>, tasks: Vec<Id>) -> Result<()> {
+    let runner = call.require::<dyn TaskRunner>()?;
+    call.after_commit(move |_| async move {
+        wake(runner.as_ref(), tasks).await;
+        Ok(())
+    });
+    Ok(())
+}
+
 async fn underway(tx: &Db, server: &str) -> Result<BTreeSet<String>> {
     let mut databases: BTreeSet<String> = waiting(tx, &class_of(server), TAKE)
         .await?

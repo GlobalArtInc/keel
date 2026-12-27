@@ -754,11 +754,14 @@ runuser -u keel -- keel ctl hosting.backup.database.check server=<id>
 ```
 
 A database with the state `closed` cannot be copied whole, so the panel does not copy it. `unchecked`
-means that the check did not get to it: check again. The answer holds the `commands` that open the closed
+means that the check did not get to it in time or that it answered with an error; `reason` says which.
+Check again, or put right what the error names. The answer holds the `commands` that open the closed
 databases. Run them on the other server as its administrator. Look at `beyondReading` first: where it is
 `true`, the command gives the login of the panel more than reading. `BYPASSRLS` takes it past the row-level
-security of every database there, and the membership in an owner lets it change and delete what that owner
-has. The panel never asks for a superuser.
+security of every database there. `GRANT <owner>` is about large objects and can stand there for a database
+that is `readable` already. It lets the login write, change and delete all that owner has, so it is not
+required: try a copy first, and run the command only when the copy fails on a large object. The panel
+never asks for a superuser.
 
 Then turn the rule on. This one copies every database of the server at 1 at night and keeps the 3 newest
 copies of each on this server and the 30 newest in the storage:

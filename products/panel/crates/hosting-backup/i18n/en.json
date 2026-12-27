@@ -107,7 +107,9 @@
         },
         "rule": {
           "error": {
-            "names": "Choose at least one database, or take all databases of the server"
+            "names": "Choose at least one database, or take all databases of the server",
+            "slow": "The server {server} did not say within {seconds} seconds which databases it has, so no copies were started. Try again",
+            "unasked": "The list of databases of the server {server} was not read before the copies. Try again"
           }
         },
         "scheduled": {

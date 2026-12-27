@@ -2,13 +2,12 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-use keel::sdk::system::TaskRunner;
 use keel_system::backup::api::Copies;
 
 use super::listed::{Listed, Listing, attempt_of};
 use super::row::{Column as Field, Entity, Model};
 use super::shelf::label_of;
-use super::start::{Begun, enqueued, wake};
+use super::start::{Begun, enqueued, wake_after_commit};
 use super::vault::Vault;
 use super::{MISSING, NAME_MAX, NAMES_MAX, NOT_THERE, SOURCE, TAKE, apart, making};
 use crate::back::Found;
@@ -153,11 +152,7 @@ async fn started(call: &Call<Chosen>) -> Result<Begun> {
     let databases: BTreeSet<String> = chosen.databases.iter().cloned().collect();
     let tasks = enqueued(call, tx, &server.id, databases, false).await?;
     let begun = Begun::of(call, &tasks, NONE_STARTED)?;
-    let runner = call.require::<dyn TaskRunner>()?;
-    call.after_commit(move |_| async move {
-        wake(runner.as_ref(), tasks).await;
-        Ok(())
-    });
+    wake_after_commit(call, tasks)?;
     Ok(begun)
 }
 
