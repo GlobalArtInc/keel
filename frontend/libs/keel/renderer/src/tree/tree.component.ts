@@ -23,6 +23,7 @@ import {
   Subject,
   catchError,
   combineLatest,
+  filter,
   firstValueFrom,
   map,
   merge,
@@ -31,6 +32,7 @@ import {
   switchMap,
   type Observable,
 } from 'rxjs';
+import { KeelFollowedActions } from '../action/arrival';
 import { KeelActionRunner, labelKeyOf, lacksScreenParams, type Row } from '../action/runner';
 import {
   actionOf,
@@ -42,7 +44,7 @@ import {
   toolbarActionsOf,
   type RowScope,
 } from '../list/actions';
-import { invalidations } from '../list/invalidate';
+import { concerns, invalidations } from '../list/invalidate';
 import { KeelListNoticeComponent } from '../list/notice.component';
 import { describeError } from '../messages';
 import { KeelNavigation } from '../navigation';
@@ -151,6 +153,7 @@ export class KeelTreeComponent {
   private readonly boot = inject(KeelBoot);
   private readonly i18n = inject(KeelI18n);
   private readonly events = inject(KeelEvents);
+  private readonly followed = inject(KeelFollowedActions);
   private readonly runner = inject(KeelActionRunner);
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
@@ -164,6 +167,7 @@ export class KeelTreeComponent {
       merge(
         this.refreshes,
         invalidations(this.events.dataInvalidate$, () => this.descriptor().ui?.invalidate_on ?? []),
+        this.followed.ended$.pipe(filter((func) => concerns(this.descriptor(), func))),
       ).pipe(startWith(null)),
     ]).pipe(
       switchMap(([descriptor, params]) =>

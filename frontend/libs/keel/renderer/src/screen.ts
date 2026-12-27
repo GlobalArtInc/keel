@@ -22,6 +22,7 @@ import {
   KeelClient,
   KeelDescriptors,
   KeelI18n,
+  isTaskRef,
 } from '@globalart/keel/client';
 import {
   defsOf,
@@ -314,6 +315,7 @@ function nestedDepth(): number {
               [params]="typedParams()"
               [arrival]="arrival"
               (done)="succeed($event)"
+              (started)="begun($event)"
               (skipped)="goAfter()"
               (closed)="closed.emit()"
             />
@@ -407,8 +409,11 @@ export class KeelScreenComponent {
   private readonly formScreen = viewChild(KeelFormScreenComponent);
   private readonly wizard = viewChild(KeelWizardComponent);
   private readonly outlet = viewChild(NgComponentOutlet);
-  private readonly detail = viewChild<KeelScreenComponent>(KeelScreenComponent);
+  private readonly shownDetail = viewChild<KeelScreenComponent>(KeelScreenComponent);
   private readonly aside = viewChild(KeelAsideComponent);
+  private readonly detail = computed((): KeelScreenComponent | undefined =>
+    this.aside()?.leaving() === true ? undefined : this.shownDetail(),
+  );
   private readonly content = inject(KEEL_ASIDE_CONTENT, { optional: true });
   private readonly inside = computed(() => this.beside() && this.content !== null);
   private readonly tabNumber = this.route
@@ -544,7 +549,12 @@ export class KeelScreenComponent {
 
   constructor() {
     const cover = inject(KeelAsideCover);
-    inject(DestroyRef).onDestroy(cover.report(computed(() => !this.parked() && this.holdsPanel())));
+    inject(DestroyRef).onDestroy(
+      cover.report(
+        computed(() => !this.parked() && this.holdsPanel()),
+        computed(() => !this.parked() && (this.holdsPanel() || this.aside()?.leaving() === true)),
+      ),
+    );
     effect(() => {
       if (this.parked()) {
         return;
@@ -604,6 +614,10 @@ export class KeelScreenComponent {
     if (!this.routed() && !this.inside()) {
       return;
     }
+    if (isTaskRef(envelope.data)) {
+      this.viewNavigation.leave();
+      return;
+    }
     const descriptor = this.descriptor();
     if (noticeOf(descriptor, envelope.data).length === 0) {
       const action = this.i18n.t(descriptor.ui?.title ?? descriptor.name);
@@ -632,6 +646,15 @@ export class KeelScreenComponent {
     }
     if (onceOf(descriptor, envelope.data).length === 0) {
       this.goAfter();
+    }
+  }
+
+  protected begun(envelope: Saved): void {
+    this.done.emit(envelope);
+    if (this.afterScreen() !== null) {
+      this.goAfter();
+    } else if (this.routed() || this.inside()) {
+      this.viewNavigation.leave();
     }
   }
 

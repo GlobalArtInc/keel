@@ -3,7 +3,6 @@ import { Injectable, InjectionToken, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import {
   AUTH_SU,
-  KeelCallError,
   KeelClient,
   KeelDescriptors,
   KeelI18n,
@@ -15,10 +14,8 @@ import {
 import {
   defsOf,
   newIdempotencyKey,
-  noticeOf,
   propertiesOf,
   resolveSchema,
-  tellNotice,
   unreachable,
 } from '@globalart/keel/forms';
 import {
@@ -41,15 +38,14 @@ import {
   CONFIRM_MANY_KEY,
   CONFIRM_NAME_KEY,
   CONFIRM_ONE_KEY,
-  NOTE_LOST_KEY,
   TARGET_KEY,
   TOO_MANY_KEY,
   describeError,
 } from '../messages';
 import { KeelDownloads } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
+import { KeelNotices } from '../tasks/notices';
 import { KEEL_WORKSPACE } from '../workspace';
-import { KeelFollowedActions } from './arrival';
 import { confirmKeyOf, filledText, type Facts } from './facts';
 
 export const ROW_PLACEHOLDER = '$id';
@@ -65,7 +61,6 @@ export interface ActionRequest {
   rows?: readonly Row[];
   screen?: Record<string, unknown>;
   facts?: Facts;
-  patient?: boolean;
 }
 
 export type ActionOutcome<T = unknown> = Envelope<T> | null;
@@ -254,13 +249,6 @@ function checkboxOf(option: ConfirmOption): PhxConfirmCheckbox {
   };
 }
 
-function holdsList(data: unknown): boolean {
-  if (Array.isArray(data)) {
-    return data.length > 0;
-  }
-  return typeof data === 'object' && data !== null && Object.values(data).some(holdsList);
-}
-
 @Injectable({ providedIn: 'root' })
 export class KeelActionRunner {
   private readonly client = inject(KeelClient);
@@ -269,7 +257,7 @@ export class KeelActionRunner {
   private readonly confirms = inject(PhxConfirmService);
   private readonly toasts = inject(PhxToastService);
   private readonly tasks = inject(KeelTasks);
-  private readonly followed = inject(KeelFollowedActions);
+  private readonly notices = inject(KeelNotices);
   private readonly downloads = inject(KeelDownloads);
   private readonly router = inject(Router);
   private readonly restart = inject(KeelRestart);
@@ -332,18 +320,11 @@ export class KeelActionRunner {
       return envelope;
     }
     if (isTaskRef(envelope.data)) {
-      const finished = await this.followed.during(
-        func,
-        this.tasks.follow<T>(envelope.data, { title: label, patient: request.patient }),
-      );
-      this.expectRestart(finished);
-      if (finished?.ok) {
-        await this.tell(request.descriptor, func, finished.data, label);
-      }
-      return finished;
+      void this.tasks.follow(envelope.data, { title: this.taskTitle(request, label), func });
+      return envelope;
     }
     this.expectRestart(envelope);
-    await this.tell(request.descriptor, func, envelope.data, label);
+    await this.notices.tell(func, envelope.data, label, request.descriptor);
     if (func === AUTH_SU && this.switchSession !== null) {
       await this.switchSession();
     }
@@ -386,31 +367,18 @@ export class KeelActionRunner {
     return this.descriptors.get(func).catch(() => null);
   }
 
-  private async tell(
-    screen: Descriptor,
-    func: string,
-    data: unknown,
-    label: string,
-  ): Promise<void> {
-    if (!holdsList(data)) {
-      return;
+  private taskTitle(request: ActionRequest, label: string): string {
+    const rows = request.rows ?? [];
+    if (rows.length > 1) {
+      return `${label}: ${rows.length}`;
     }
-    let descriptor = screen;
-    if (func !== screen.name) {
-      try {
-        descriptor = await this.descriptors.get(func);
-      } catch (error) {
-        const failure = error instanceof KeelCallError ? error.error : unreachable(error);
-        const reason = describeError(this.i18n, failure);
-        this.toasts.warning(this.i18n.t(NOTE_LOST_KEY, { reason }), {
-          title: label,
-          timeout: 0,
-          closable: true,
-        });
-        return;
-      }
+    const column = request.descriptor.ui?.columns?.find((candidate) => candidate.primary === true);
+    if (rows.length === 0 || column === undefined) {
+      return label;
     }
-    tellNotice(this.toasts, this.i18n, noticeOf(descriptor, data));
+    const value = rows[0][column.key];
+    const name = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+    return name === '' ? label : `${label}: ${name}`;
   }
 
   private expectRestart(outcome: ActionOutcome): void {

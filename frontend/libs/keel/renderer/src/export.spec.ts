@@ -11,7 +11,7 @@ import {
   type DownloadResult,
 } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
-import { EXPORT_FUNCTION, KeelListComponent, type Row } from '@globalart/keel/renderer';
+import { EXPORT_FUNCTION, KeelListComponent, KeelTasks, type Row } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { PhxModalService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 
@@ -233,11 +233,14 @@ describe('the export button', () => {
     }
   });
 
-  it('a TaskRef answer opens the progress modal and a file answer is handed to the browser', async () => {
+  it('a TaskRef answer is followed in the background and a file answer is handed to the browser', async () => {
     const task: DownloadResult = { ok: true, task: { task: { id: TASK } } };
     const mock = client().file(EXPORT_FUNCTION, task);
     const fixture = await render(mock);
-    const pending = fixture.componentInstance.export(
+    const follow = jest
+      .spyOn(TestBed.inject(KeelTasks), 'follow')
+      .mockReturnValue(new Promise<never>(() => undefined));
+    await fixture.componentInstance.export(
       must(
         LIST.ui?.actions?.find((action) => action.role === 'export'),
         'export action',
@@ -245,11 +248,11 @@ describe('the export button', () => {
       'csv',
     );
     await settle(fixture);
-    expect(overlay('keel-progress')).toHaveLength(1);
-    expect(overlay('keel-progress')[0].getAttribute('data-task')).toBe(TASK);
-    TestBed.inject(PhxModalService).closeAll();
-    await settle(fixture);
-    await pending;
+    expect(document.querySelector('[aria-modal]')).toBeNull();
+    expect(follow).toHaveBeenCalledWith(
+      { task: { id: TASK } },
+      { title: 'Export: Zones', func: EXPORT_FUNCTION },
+    );
     expect(fixture.componentInstance.exporting()).toBe(false);
     TestBed.resetTestingModule();
 
@@ -277,7 +280,6 @@ describe('the export button', () => {
     await settle(second);
     expect(again.downloads.map((download) => download.func)).toEqual([EXPORT_FUNCTION]);
     expect(clicks).toEqual(['blob:zones as zones.csv']);
-    expect(overlay('keel-progress')).toHaveLength(0);
     click.mockRestore();
   });
 });

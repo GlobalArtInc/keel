@@ -104,9 +104,10 @@ The HTTP and SSE client.
   columns, format }` to its raw route through `download(func, params)`, with the table's current
   search, sort, filters and scope as the query and the visible columns in their order. A file is
   handed to the browser; a `TaskRef` envelope on the raw route, the server's answer above the row
-  threshold, opens the progress modal, whose result carries the `download` the client then
-  fetches; an error envelope becomes a toast. A composition without `keel.export` hides the
-  button, since the function is absent from the descriptor index. `upload(func, params, files)`
+  threshold, is followed in the background like any task, and its result carries the `download`
+  the client then fetches; an error envelope becomes a toast. A composition without `keel.export`
+  hides the button, since the function is absent from the descriptor index.
+  `upload(func, params, files)`
   posts the multipart body of an `upload` function to its raw route, a `params` part and one part
   per file field, with the `Idempotency-Key` in the header ([10-contracts.md](10-contracts.md)).
 - SSE. `KeelEvents` opens `GET /api/v1/events` with credentials once `/boot` answers a principal,
@@ -338,8 +339,8 @@ components, with the schema deciding what the descriptor leaves open:
   selection bar when the list's edit action names a form with a non-empty `ui.multi`: one row
   per field with a toggle that is the mask and the field's own control, built from the descriptor
   with its pages and field conditions stripped; a `422` at `mask[i]` lands on the i-th masked
-  field, at `fields.<name>` on its field, a `TaskRef` opens the progress modal and a
-  `GroupResult` closes the modal, toasts the count and reloads the table.
+  field, at `fields.<name>` on its field, a `TaskRef` closes the modal and leaves the task to the
+  background, and a `GroupResult` closes the modal, toasts the count and reloads the table.
 - File control. `control: file` renders `phx-file-field` with `accept` from `x-keel.file.types`
   and `maxSize` from `maxBytes`; a form whose descriptor is of kind `upload` submits through the
   client's `upload`, the envelope handled as a submit's.
@@ -756,15 +757,35 @@ screen is routed. The stream renderer opens the raw route through `KeelClient.st
 the `end` event or an error instead of letting the browser reconnect and replay the backlog,
 offering a reconnect button. The wire shapes are in [10-contracts.md](10-contracts.md).
 
-Function results are handled uniformly: a `TaskRef` answered by an action, a form or a wizard
-opens the progress modal, `keel-progress` over `phx-progress-modal`, driven by the `task.progress`
-frames of the job through `KeelTasks.follow`, with `done/total` as its value and the frame's
-message translated as its status; cancel posts `task.cancel`, done fetches the job through
-`task.get` and hands the result back to the opener, a result carrying `download` fetches the raw
-route and hands the file to the browser, failed shows the error with the request id on a toast, a
-modal that misses frames for five seconds polls `task.get`, and a details button hands the job to
-the task drawer without giving up the follow; `redirect` navigates, `download` hands the file to
-the browser.
+Function results are handled uniformly: a `TaskRef` answered by an action, a form or a wizard is
+followed in the background by the root service `KeelTasks`, through
+`follow(ref, { title, func })`, and the screen is free from the moment the task is accepted:
+nothing covers the page. A task still going after a second is announced by a toast,
+`keel.shell.tasks.background`, that closes itself after five seconds. A task has one toast, so its
+outcome takes that place:
+
+- done says the text of `<prefix>.done.<id>` of the called function when the result fills it, and
+  `task.state.done` otherwise. A notice in the result takes the place of that message. A result
+  carrying `download` first fetches the raw route and hands the file to the browser, and no success
+  is told when that fails;
+- failed shows the error with the request id and stays until closed;
+- cancelled says `task.state.cancelled`;
+- interrupted without resumption says `task.state.interrupted` and stays until closed.
+
+While the page is hidden the toast of an outcome stays until closed. The announcement and the toasts
+of a failed or an interrupted task offer the details, which open the task drawer; progress, the log
+and cancellation live there. The follow hears of its task from the `task.progress` frames and asks
+`task.get` when a frame ends the task or when five seconds pass without one. A tab keeps the tasks
+it follows in `sessionStorage`, per user, and takes them up again after a reload; a change of user
+stops the follow without a word, and the return of that user takes it up again. A restart announced
+by the result covers the page only when this page saw the task going and the server never fell
+silent meanwhile, so an old outcome covers nothing. `redirect` navigates, `download` hands the file
+to the browser.
+
+Whoever started a task goes on from the moment it is accepted and says nothing of its success. A
+list, a tree and a card are read again when a task of a function ends, however it ends, if they name
+that function in `invalidate_on` or in their actions. Nobody waits at the screen for the outcome, so
+a function that answers with a task shows no `x-keel.once` value, which a contract test holds.
 
 The outcome of a form, an upload or a wizard on the screen a route opened (depth 0, no `params`
 given by a host) is handled by `keel-screen`: a saved envelope shows the success toast
@@ -776,12 +797,17 @@ while the Cancel button of the form leaves without asking. Leaving is `KeelNavig
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
-it goes back in the history. A host that passes `params` receives the outputs only.
+it goes back in the history. A host that passes `params` receives the outputs only. A submit that
+answers a `TaskRef` leaves in the same way as soon as it is accepted, without a toast of its own,
+and what was typed is not kept: after a failed task it is entered again.
 
 An action whose descriptor has `ui.after` names in `after.function` the screen the shell goes to once
-the action has succeeded, the task it started included; that screen takes the place of the address of
-the action, so a reload of the page does not ask to run the action again. The success is told by the
-toast described below, unless the result carries a notice. Such an
+the action has succeeded, or as soon as the task it starts is accepted; that screen takes the place of
+the address of the action, so a reload of the page does not ask to run the action again. The success
+of an action without a task is told by the toast described below, unless the result carries a notice;
+that of a task is told by `KeelTasks`. Without `after`, the screen of an action that started a task
+leaves for the screen that opened it; where it cannot leave, it says `keel.shell.tasks.background`
+with "Details", and shows the button of the action again when the task ends. Such an
 action runs only when it was opened from inside the panel, by a navigation of the router from the
 home screen or from another screen: on a first load, a reload, a move through the history or the
 return from signing in it neither asks nor runs, and the address is replaced with that of
@@ -809,11 +835,13 @@ text is filled it is asked, otherwise the usual one. They word the
 question and nothing else, and they are drawn as text. `update.confirm.apply_known` and
 `update.confirm.rollback_known` name the two versions this way.
 
-Once an action screen has its task, a poll of `task.get` that gets no answer, or a 502, 503 or 504
-that is not a call envelope, is not a failure: the progress stays and the poll is repeated at its
-usual step, and the error is shown after 60 seconds without an answer. Cancel ends that wait. An
-error the server answers is shown at once, and so is a connection lost while the action is being
-started.
+A follow does not take silence for failure: a `task.get` that gets no answer, or a 502, 503 or 504
+that is not a call envelope, is repeated every five seconds without a limit, and it is
+`KeelRestart` that tells the person the server is gone. An interrupted task that is `resumable` is
+not over, since the server goes on with it after the restart. An error the server answers ends the
+follow with that error on a toast; a follow taken up after a reload drops the task without one, and
+an ended session ends the follow without a word and keeps the record. A connection lost while the
+action is being started is shown at once.
 
 The role `external`, named in the vocabulary since M2, is an action whose function answers `{ url
 }`, as `hosting.site.open_zone` answers the address the zone of a site opens at
@@ -889,8 +917,8 @@ as is the rest of the window. Another row, a step, a step back, the cross, Escap
 on the veil, "open in a tab", the browser's Back and any other way to the list itself or to other
 namespaces ask the question of unsaved input, once. Another tab of the workspace asks nothing and
 keeps the screen with the panel. Another row makes the content anew, 250 ms after the last turn, and
-closing destroys it. Other namespaces close the panel as another cluster does; after "Stay" the old
-choice is kept.
+closing destroys it once the panel has left. Other namespaces close the panel as another cluster
+does; after "Stay" the old choice is kept.
 
 The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
 drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
@@ -909,8 +937,11 @@ deleted or filtered out, gives the focus to the table of the list instead. Escap
 field, a menu or a dialog inside, and closes the panel only when none of them has taken it. The panel
 is a modal dialog named by the label of the step and the title of the screen, or by the title alone,
 and says once that it has opened when the screen is named. Its header shows the same title, with the
-icon of the menu entry of the list, until there are steps. It appears with a short movement, which
-`prefers-reduced-motion` turns off.
+icon of the menu entry of the list, until there are steps. It appears with a short movement and
+leaves by the same movement back, which `prefers-reduced-motion` turns off. The list and the menu
+work at once on closing; what the panel showed stays inert and unchanged until the movement ends, its
+unsaved input is not asked about again, and it is then destroyed. A row opened in that time cuts the
+movement short.
 
 ### `/log`, `/diff` and `/terminal`
 
@@ -1148,7 +1179,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   in the header when there is no strip, is a link to `/`. On the home screen the sign has
   `aria-current="page"`. The menu shows the area opened last, while the strip marks an area, by its
   background and `aria-current`, only when the open screen belongs to it, so on the home screen none
-  is marked.
+  is marked, and with a strip the menu is folded there.
 - A section without `own_menu` of which the caller sees two or more entries is a branch of the menu of
   its area, and so is a section of a section with `own_menu`; `/boot` serves a section without
   `own_menu` that has one visible entry as that entry. A branch header opens and closes the branch and
@@ -1256,6 +1287,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   strip stands alone at 100 px and the menu takes no width: it slides over the page while the
   pointer is on the strip or on the menu, or the focus comes into it with Tab, and a press outside
   closes it, a tablet having no hover. Without a strip the collapsed sidebar is the rail of 56 px.
+  On `/` with a strip the menu is folded in that way whatever the pin says. Arriving there closes a
+  menu that had slid out and drops a focus the mouse left in it, one from the keyboard stays, and a
+  pointer reaching an area of the strip slides the menu out again. The header has no pin there and the
+  remembered choice is not written, so a screen of an area shows the menu as it was left. Without a
+  strip and on a phone the home screen folds nothing.
   On a phone both columns are in the sliding menu, 100 and 222 px: a tap on an area keeps it open,
   a tap on an entry, a result, the sign or the name closes it, a branch and the switcher leave it
   open. While a card covers the page the wrapper of the two columns is `inert`. At this width the
@@ -1292,7 +1328,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   who may list problems, a selected message marked read and a message naming a problem key
   opening `notify.problem.list` searching it; help opens the about drawer over `/boot.keel` and
   `/boot.products`, the smallest target before the support screen of `panel` in M5. An item
-  whose function the descriptor index lacks is disabled.
+  whose function the descriptor index lacks is disabled. The task drawer is the one place where the
+  progress of a task is read and the task is cancelled: "Details" on the toast of a task opens it on
+  that job, and the rail listens for this only while `task.list` is in the descriptor index, so
+  without it the toast has no such button. A done job whose result holds a `download` has a button
+  that saves the file, which is how the file is taken after the tab that started the task was
+  closed.
 - The home screen at `/` renders the tiles `/boot.shortcuts` and the widgets `/boot.dashboard`
   names, a `stat` as a tile and a `props`, `list` or `chart` as a `phx-widget-card`; without a
   widget and a tile `/` redirects to the first menu item.
@@ -1440,7 +1481,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   is made of `<key>_hidden`, such as "FTP accounts keep signing in", or of the `_kept` clause when a
   module has none, for everything that would stop or pause. When no service would stop, there is no
   checkbox and the banner has no tone.
-- The shell consumes the event stream: the progress modal, the task drawer and the notification
+- The shell consumes the event stream: the follow of tasks, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
   principal of `/boot`.

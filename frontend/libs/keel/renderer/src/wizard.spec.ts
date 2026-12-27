@@ -11,6 +11,7 @@ import { buildForm, type Saved } from '@globalart/keel/forms';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   KeelScreenComponent,
+  KeelTasks,
   KeelWizardComponent,
   fieldsUpTo,
   firstInvalidPage,
@@ -255,6 +256,30 @@ describe('the wizard renderer', () => {
     expect(done).toHaveLength(1);
     expect(done[0].data).toEqual({ imported: 2, ids: ['n1', 'n2'] });
     expect(back).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('the last step that starts a task hands it to the host as soon as it is accepted', async () => {
+    const accepted = ok({ task: { id: 'task-1' } }, 'req-accepted');
+    const client = mock({ 'note.import.check': ok({ lines: 2 }), 'note.import': accepted });
+    const fixture = await render(client);
+    const element: HTMLElement = fixture.nativeElement;
+    const done: Saved[] = [];
+    fixture.componentInstance.done.subscribe((saved) => done.push(saved));
+    const follow = jest
+      .spyOn(TestBed.inject(KeelTasks), 'follow')
+      .mockReturnValue(new Promise<never>(() => undefined));
+
+    await type(fixture, TEXT);
+    must(element.querySelector<HTMLButtonElement>('button.next'), 'next').click();
+    await settle(fixture);
+    must(element.querySelector<HTMLButtonElement>('button.next'), 'finish').click();
+    await settle(fixture);
+    expect(follow).toHaveBeenCalledWith(
+      { task: { id: 'task-1' } },
+      { title: 'Import notes', func: 'note.import' },
+    );
+    expect(done).toEqual([accepted]);
     fixture.destroy();
   });
 

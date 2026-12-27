@@ -263,14 +263,14 @@ export class KeelWizardComponent {
       }
       return;
     }
-    const envelope = isTaskRef(submitted.data)
-      ? await this.tasks.follow(submitted.data, { title: this.i18n.t(form.title) })
-      : submitted;
-    if (envelope === null || !envelope.ok) {
-      return;
+    if (isTaskRef(submitted.data)) {
+      void this.tasks.follow(submitted.data, {
+        title: this.i18n.t(form.title),
+        func: form.descriptor.name,
+      });
     }
     form.group.markAsPristine();
-    this.done.emit(envelope);
+    this.done.emit(submitted);
   }
 
   protected onStep(step: PhxWizardStep): void {

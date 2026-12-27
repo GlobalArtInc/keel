@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ApplicationRef } from '@angular/core';
@@ -9,52 +9,71 @@ import {
   KeelClient,
   KeelEvents,
   KeelI18n,
-  TASK_CANCEL,
+  KeelRestart,
   TASK_GET,
   type DownloadResult,
   type TaskDetail,
 } from '@globalart/keel/client';
+import { isObject } from '@globalart/keel/forms';
 import type { Boot, Descriptor, Envelope, TaskProgress, TaskRef } from '@globalart/keel/meta';
-import {
-  KeelActionRunner,
-  KeelTasks,
-  TASK_POLL_MS,
-  TASK_SILENCE_MS,
-  type ActionRequest,
-} from '@globalart/keel/renderer';
+import { KeelTasks, TASK_POLL_MS, TASK_QUIET_MS, type TaskOpener } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
-import { PhxModalService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { PhxToastService, providePhoenixIcons, type PhxToastItem } from '@globalart/phoenix-ui';
 import { throwError } from 'rxjs';
+import { KeelFollowedActions } from './action/arrival';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
+const FUNCTIONS = resolve(__dirname, '../../../../../contracts/dump/admin/functions');
 const TASK = '01J9Q3W6B1R8N5X2K4T7M0V9T1';
 const DOWNLOAD = 'task.download';
+const TOAST = `keel-task-${TASK}`;
+const OPENER: TaskOpener = { title: 'Export zones', func: 'dns.zone.export' };
 
 function load<T>(name: string): T {
   return JSON.parse(readFileSync(join(FIXTURES, name), 'utf8')) as T;
 }
 
 const BOOT = load<Boot>('boot.json');
-const LIST = load<Descriptor>('descriptor-dns-zone-list.json');
+const KEPT = `keel.tasks.${BOOT.principal?.id}`;
+const RECORD = JSON.stringify([{ id: TASK, func: OPENER.func, title: OPENER.title }]);
+
+const NOTED: Descriptor = {
+  keel: 1,
+  name: 'dns.zone.export',
+  module: 'dns',
+  kind: 'action',
+  mode: 'write',
+  access: { level: 'user' },
+  params: { type: 'object', properties: {} },
+  result: {
+    type: 'object',
+    properties: { left: { type: 'array', items: { type: 'string' }, 'x-ui': { notice: true } } },
+  },
+  ui: null,
+};
 
 const MESSAGES = {
   keel: {
-    error: { request: '{message} (request {id})', unavailable: 'Temporarily unavailable' },
-    shell: { tasks: { details: 'Details', failed: 'The task {function} failed' } },
+    error: {
+      request: '{message} (request {id})',
+      unauthenticated: 'Sign in again',
+      not_found: 'Not found',
+    },
+    shell: {
+      tasks: {
+        background: 'Running in the background',
+        details: 'Details',
+        failed: 'The task {function} failed',
+      },
+    },
   },
+  task: { state: { cancelled: 'Cancelled', done: 'Done', interrupted: 'Interrupted' } },
   dns: {
     zone: {
-      action: { export: 'Export zones' },
-      export: { step: 'Zone {name}' },
+      done: { export: 'Exported {zones} zones' },
       error: { export_failed: 'The zone {name} could not be exported' },
     },
   },
-  phx: { cancel: 'Cancel' },
-};
-
-const EXPORT: ActionRequest = {
-  descriptor: LIST,
-  action: { id: 'export', role: 'button', function: 'dns.zone.export' },
 };
 
 function ok<T>(data: T, requestId = 'req-task'): Envelope<T> {
@@ -91,9 +110,8 @@ function detail(patch: Partial<TaskDetail>): TaskDetail {
 function client(): KeelMockClient {
   return new KeelMockClient({
     boot: BOOT,
-    descriptors: [LIST],
+    descriptors: [NOTED],
     catalogue: { lang: 'en', messages: MESSAGES },
-    answers: { 'dns.zone.export': ok(ref()) },
   });
 }
 
@@ -123,61 +141,148 @@ function tick(): void {
   TestBed.inject(ApplicationRef).tick();
 }
 
-async function settle(): Promise<void> {
-  for (let round = 0; round < 5; round += 1) {
-    await Promise.resolve();
-  }
+async function advance(ms = 0): Promise<void> {
+  await jest.advanceTimersByTimeAsync(ms);
+  await jest.advanceTimersByTimeAsync(0);
   tick();
 }
 
-function modal(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('.cdk-overlay-container keel-progress');
+function toasts(): PhxToastItem[] {
+  return TestBed.inject(PhxToastService).toasts();
 }
 
-function text(selector: string): string {
-  return modal()?.querySelector(selector)?.textContent?.trim() ?? '';
+function expecting(): jest.SpyInstance {
+  return jest.spyOn(TestBed.inject(KeelRestart), 'expect').mockImplementation(() => undefined);
 }
+
+function answersWithTask({ ui, result }: Descriptor): boolean {
+  const defs = isObject(result) ? result['$defs'] : null;
+  return ui?.result === 'task' || (isObject(defs) && 'TaskLink' in defs);
+}
+
+function showsOnce(node: unknown): boolean {
+  if (typeof node !== 'object' || node === null) {
+    return false;
+  }
+  const marks = isObject(node) ? node['x-keel'] : null;
+  return (isObject(marks) && marks['once'] === true) || Object.values(node).some(showsOnce);
+}
+
+describe('the contract of the functions that answer with a task', () => {
+  it('no function that answers with a task shows a value once', () => {
+    const tasked = readdirSync(FUNCTIONS)
+      .map((file) => JSON.parse(readFileSync(join(FUNCTIONS, file), 'utf8')) as Descriptor)
+      .filter(answersWithTask);
+    expect(tasked.length).toBeGreaterThan(0);
+    expect(
+      tasked.filter(({ result }) => showsOnce(result)).map((descriptor) => descriptor.name),
+    ).toEqual([]);
+  });
+});
 
 describe('KeelTasks', () => {
-  beforeEach(() => QuietEventSource.reset());
+  beforeEach(() => {
+    QuietEventSource.reset();
+    jest.useFakeTimers();
+  });
 
   afterEach(() => {
-    TestBed.inject(PhxModalService).closeAll();
     TestBed.inject(PhxToastService).closeAll();
+    sessionStorage.clear();
     jest.useRealTimers();
   });
 
-  it('a TaskRef answer opens the progress modal, frames drive value and status, cancel posts task.cancel and done hands back to the opener', async () => {
+  it('a task longer than a second is told once in the background, and its end replaces that toast', async () => {
     const mock = client();
-    mock.answer(TASK_CANCEL, ok({ id: TASK, state: 'cancelled' }));
-    mock.answer(TASK_GET, ok(detail({ state: 'done', done: 3, total: 3, result: { zones: 3 } })));
+    mock.answer(TASK_GET, ok(detail({ state: 'done' })));
     const stream = await boot(mock);
-    const runner = TestBed.inject(KeelActionRunner);
+    const tasks = TestBed.inject(KeelTasks);
+    tasks.details$.subscribe();
 
-    const cancelled = runner.run(EXPORT);
-    await settle();
-    expect(modal()).not.toBeNull();
-    expect(text('.title')).toBe('Export zones');
+    const outcome = tasks.follow(ref(), OPENER);
+    await advance(TASK_QUIET_MS);
+    expect(document.querySelector('[aria-modal]')).toBeNull();
+    expect(toasts()).toEqual([
+      expect.objectContaining({
+        id: TOAST,
+        status: 'info',
+        title: 'Export zones',
+        text: 'Running in the background',
+        action: expect.objectContaining({ label: 'Details' }),
+      }),
+    ]);
 
-    stream.emit('task.progress', frame({ done: 1, total: 4, message: 'dns.zone.export.step' }));
-    tick();
-    expect(text('.percent')).toBe('25%');
-    expect(text('.status')).toBe('Zone {name}');
+    stream.emit('task.progress', frame({ state: 'done' }));
+    await advance();
+    expect(await outcome).toEqual(ok(null, 'req-job'));
+    expect(toasts()).toEqual([
+      expect.objectContaining({ id: TOAST, status: 'success', text: 'Done', action: null }),
+    ]);
+  });
 
-    const cancel = modal()?.querySelector<HTMLButtonElement>('.actions button');
-    cancel?.click();
-    await settle();
-    expect(await cancelled).toBeNull();
-    expect(mock.callsOf(TASK_CANCEL).map((call) => call.params)).toEqual([{ id: TASK }]);
-    expect(modal()).toBeNull();
+  it('a task shorter than a second is told by its end alone, and a restart it announces covers the page', async () => {
+    const mock = client();
+    mock.answer(TASK_GET, ok(detail({ state: 'done', result: { zones: 3, restart: true } })));
+    const stream = await boot(mock);
+    const expected = expecting();
 
-    const done = runner.run(EXPORT);
-    await settle();
-    stream.emit('task.progress', frame({ state: 'done', done: 3, total: 3 }));
-    await settle();
-    expect(await done).toEqual(ok({ zones: 3 }, 'req-job'));
-    expect(mock.callsOf(TASK_GET).map((call) => call.params)).toEqual([{ id: TASK }]);
-    expect(modal()).toBeNull();
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), OPENER);
+    expect(sessionStorage.getItem(KEPT)).toBe(RECORD);
+    stream.emit('task.progress', frame({ state: 'done' }));
+    await advance();
+    expect((await outcome)?.ok).toBe(true);
+    await advance(TASK_QUIET_MS);
+
+    expect(toasts()).toEqual([
+      expect.objectContaining({ status: 'success', text: 'Exported 3 zones' }),
+    ]);
+    expect(expected).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(KEPT)).toBeNull();
+  });
+
+  it('a failure stays until closed, names the request and leads to the task', async () => {
+    const mock = client();
+    const error = {
+      code: 'internal' as const,
+      key: 'dns.zone.error.export_failed',
+      params: { name: 'a.example.test' },
+      requestId: 'req-9',
+    };
+    mock.answer(TASK_GET, ok(detail({ state: 'failed', error })));
+    const stream = await boot(mock);
+    const tasks = TestBed.inject(KeelTasks);
+    const opened: string[] = [];
+    tasks.details$.subscribe((id) => opened.push(id));
+
+    const outcome = tasks.follow(ref(), OPENER);
+    stream.emit('task.progress', frame({ state: 'failed' }));
+    await advance();
+
+    expect(await outcome).toEqual({ ok: false, error });
+    const [toast] = toasts();
+    expect(toast.status).toBe('danger');
+    expect(toast.timeout).toBe(0);
+    expect(toast.text).toBe('The zone a.example.test could not be exported (request req-9)');
+    const shown = TestBed.inject(PhxToastService).ref(toast.id);
+    if (shown !== null) {
+      toast.action?.handler?.(shown);
+    }
+    expect(opened).toEqual([TASK]);
+  });
+
+  it('a cancelled task says so and answers nothing', async () => {
+    const mock = client();
+    mock.answer(TASK_GET, ok(detail({ state: 'cancelled' })));
+    const stream = await boot(mock);
+
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), OPENER);
+    stream.emit('task.progress', frame({ state: 'cancelled' }));
+    await advance();
+
+    expect(await outcome).toBeNull();
+    expect(toasts()).toEqual([
+      expect.objectContaining({ status: 'info', text: 'Cancelled', action: null }),
+    ]);
   });
 
   it('a result with a download member fetches the download route and hands the blob to the browser', async () => {
@@ -204,10 +309,9 @@ describe('KeelTasks', () => {
     });
     const stream = await boot(mock);
 
-    const outcome = TestBed.inject(KeelTasks).follow(ref(), { title: 'Export zones' });
-    await settle();
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), OPENER);
     stream.emit('task.progress', frame({ state: 'done', done: 2, total: 2 }));
-    await settle();
+    await advance();
 
     expect(await outcome).toEqual(ok({ exported: 2, download: link }, 'req-job'));
     expect(mock.downloads).toEqual([{ func: DOWNLOAD, params: { id: TASK } }]);
@@ -216,43 +320,9 @@ describe('KeelTasks', () => {
     click.mockRestore();
   });
 
-  it('a failed frame shows the error and the request id', async () => {
+  it('a silent server does not end the follow, and its restart is not waited for again', async () => {
     const mock = client();
-    mock.answer(
-      TASK_GET,
-      ok(
-        detail({
-          state: 'failed',
-          error: {
-            code: 'internal',
-            key: 'dns.zone.error.export_failed',
-            params: { name: 'a.org' },
-            requestId: 'req-9',
-          },
-        }),
-      ),
-    );
-    const stream = await boot(mock);
-
-    const outcome = TestBed.inject(KeelActionRunner).run(EXPORT);
-    await settle();
-    stream.emit('task.progress', frame({ state: 'failed', done: 1, total: 4 }));
-    await settle();
-
-    const envelope = await outcome;
-    expect(envelope?.ok).toBe(false);
-    const toasts = TestBed.inject(PhxToastService).toasts();
-    expect(toasts).toHaveLength(1);
-    expect(toasts[0].status).toBe('danger');
-    expect(toasts[0].title).toBe('Export zones');
-    expect(toasts[0].text).toBe('The zone a.org could not be exported (request req-9)');
-    expect(modal()).toBeNull();
-  });
-
-  it('a patient follow waits out a silent server for a minute and no longer', async () => {
-    jest.useFakeTimers();
-    const mock = client();
-    mock.answer(TASK_GET, ok(detail({ state: 'done', result: { zones: 2 } })));
+    mock.answer(TASK_GET, ok(detail({ state: 'done', result: { restart: true } })));
     const answer = mock.call.bind(mock);
     let silent = 3;
     jest.spyOn(mock, 'call').mockImplementation((func, params, options) => {
@@ -263,69 +333,129 @@ describe('KeelTasks', () => {
       return answer(func, params, options);
     });
     await boot(mock);
-    const tasks = TestBed.inject(KeelTasks);
+    const expected = expecting();
 
-    const back = tasks.follow(ref(), { title: 'Export zones', patient: true });
-    await jest.advanceTimersByTimeAsync(TASK_POLL_MS * 4);
-    expect(await back).toEqual(ok({ zones: 2 }, 'req-job'));
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), OPENER);
+    await advance(TASK_POLL_MS * 3);
+    expect(silent).toBe(0);
+    expect(toasts()).toEqual([]);
 
-    silent = Number.POSITIVE_INFINITY;
-    const gone = tasks.follow(ref(), { title: 'Export zones', patient: true });
-    await jest.advanceTimersByTimeAsync(TASK_SILENCE_MS);
-    expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(0);
-    await jest.advanceTimersByTimeAsync(TASK_POLL_MS);
-    expect((await gone)?.ok).toBe(false);
-    expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(1);
+    await advance(TASK_POLL_MS);
+    expect((await outcome)?.ok).toBe(true);
+    expect(toasts()).toEqual([expect.objectContaining({ status: 'success' })]);
+    expect(expected).not.toHaveBeenCalled();
   });
 
-  it('cancel ends the wait for a silent server, and the calls with it', async () => {
-    jest.useFakeTimers();
-    const mock = client();
-    const answer = mock.call.bind(mock);
-    const asked = jest
-      .spyOn(mock, 'call')
-      .mockImplementation((func, params, options) =>
-        func === TASK_GET
-          ? throwError(() => new HttpErrorResponse({ status: 0 }))
-          : answer(func, params, options),
-      );
-    const stream = await boot(mock);
-
-    const outcome = TestBed.inject(KeelTasks).follow(ref(), {
-      title: 'Export zones',
-      patient: true,
-    });
-    await settle();
-    stream.emit('task.progress', frame({ state: 'done', done: 2, total: 2 }));
-    await settle();
-    modal()?.querySelector<HTMLButtonElement>('.actions button')?.click();
-    expect(await outcome).toBeNull();
-    await jest.advanceTimersByTimeAsync(TASK_POLL_MS * 3);
-    expect(asked.mock.calls.filter(([func]) => func === TASK_GET)).toHaveLength(1);
-  });
-
-  it('a modal without frames polls task.get', async () => {
-    jest.useFakeTimers();
+  it('an interrupted task is waited for while the server will resume it, and ends otherwise', async () => {
     const mock = client();
     mock.answer(TASK_GET, [
-      ok(detail({ state: 'running', done: 1, total: 2, message: 'dns.zone.export.step' })),
-      ok(detail({ state: 'done', done: 2, total: 2, result: { zones: 2 } })),
+      ok(detail({ state: 'interrupted', resumable: true })),
+      ok(detail({ state: 'interrupted' })),
     ]);
+    const stream = await boot(mock);
+
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), OPENER);
+    stream.emit('task.progress', frame({ state: 'interrupted' }));
+    await advance();
+    expect(toasts()).toEqual([]);
+
+    await advance(TASK_POLL_MS);
+    expect(await outcome).toBeNull();
+    expect(toasts()).toEqual([
+      expect.objectContaining({ status: 'warning', text: 'Interrupted', timeout: 0 }),
+    ]);
+  });
+
+  it('a reload takes up the kept task at once and does not cover the page for an old restart', async () => {
+    sessionStorage.setItem(KEPT, RECORD);
+    const mock = client();
+    mock.answer(TASK_GET, ok(detail({ state: 'done', result: { restart: true } })));
     await boot(mock);
+    const expected = expecting();
 
-    const outcome = TestBed.inject(KeelActionRunner).run(EXPORT);
-    await settle();
-    expect(mock.callsOf(TASK_GET)).toHaveLength(0);
+    TestBed.inject(KeelTasks);
+    tick();
+    await advance();
 
-    jest.advanceTimersByTime(TASK_POLL_MS);
-    await settle();
     expect(mock.callsOf(TASK_GET)).toHaveLength(1);
-    expect(text('.percent')).toBe('50%');
-    expect(text('.status')).toBe('Zone {name}');
+    expect(toasts()).toEqual([expect.objectContaining({ id: TOAST, status: 'success' })]);
+    expect(sessionStorage.getItem(KEPT)).toBeNull();
+    expect(expected).not.toHaveBeenCalled();
+  });
 
-    jest.advanceTimersByTime(TASK_POLL_MS);
-    await settle();
-    expect(mock.callsOf(TASK_GET)).toHaveLength(3);
-    expect(await outcome).toEqual(ok({ zones: 2 }, 'req-job'));
+  it('a change of user stops the follow without a word, the return takes it up, and only an end reaches the screens', async () => {
+    const mock = client();
+    mock.answer(TASK_GET, ok(detail({ state: 'done' })));
+    await boot(mock);
+    const ended: string[] = [];
+    TestBed.inject(KeelFollowedActions).ended$.subscribe((func) => ended.push(func));
+
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), OPENER);
+    await advance(TASK_QUIET_MS);
+    TestBed.inject(KeelBoot).drop();
+    tick();
+    await advance(TASK_POLL_MS);
+
+    expect(await outcome).toBeNull();
+    expect(toasts()).toEqual([]);
+    expect(ended).toEqual([]);
+    expect(mock.callsOf(TASK_GET)).toHaveLength(0);
+    expect(sessionStorage.getItem(KEPT)).toBe(RECORD);
+
+    await TestBed.inject(KeelBoot).load();
+    tick();
+    await advance();
+
+    expect(toasts()).toEqual([expect.objectContaining({ status: 'success' })]);
+    expect(ended).toEqual(['dns.zone.export']);
+    expect(sessionStorage.getItem(KEPT)).toBeNull();
+  });
+
+  it('a notice in the result takes the place of the success', async () => {
+    const mock = client();
+    mock.answer(TASK_GET, ok(detail({ state: 'done', result: { left: ['one is left'] } })));
+    const stream = await boot(mock);
+
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), OPENER);
+    await advance(TASK_QUIET_MS);
+    stream.emit('task.progress', frame({ state: 'done' }));
+    await advance();
+
+    expect((await outcome)?.ok).toBe(true);
+    expect(toasts()).toEqual([expect.objectContaining({ status: 'warning', text: 'one is left' })]);
+  });
+
+  it('a refused task.get keeps the record only when the session is over', async () => {
+    const mock = client();
+    const gone: Envelope = {
+      ok: false,
+      error: { code: 'not_found', key: 'keel.error.not_found' },
+    };
+    mock.answer(TASK_GET, [
+      { ok: false, error: { code: 'unauthenticated', key: 'keel.error.unauthenticated' } },
+      gone,
+    ]);
+    const stream = await boot(mock);
+    const tasks = TestBed.inject(KeelTasks);
+    const ended: string[] = [];
+    TestBed.inject(KeelFollowedActions).ended$.subscribe((func) => ended.push(func));
+    tick();
+    await advance();
+
+    const first = tasks.follow(ref(), OPENER);
+    stream.emit('task.progress', frame({ state: 'done' }));
+    await advance();
+    expect(await first).toBeNull();
+    expect(toasts()).toEqual([]);
+    expect(ended).toEqual([]);
+    expect(sessionStorage.getItem(KEPT)).toBe(RECORD);
+
+    const second = tasks.follow(ref(), OPENER);
+    stream.emit('task.progress', frame({ state: 'done' }));
+    await advance();
+    expect(await second).toEqual(gone);
+    expect(toasts()).toEqual([expect.objectContaining({ status: 'danger', text: 'Not found' })]);
+    expect(ended).toEqual(['dns.zone.export']);
+    expect(sessionStorage.getItem(KEPT)).toBeNull();
   });
 });

@@ -841,6 +841,15 @@ export const Home: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
+    const side = found(canvasElement, '.side');
+    const menu = found(canvasElement, 'phx-sidebar');
+    await waitFor(() => expect(menu).toHaveClass('compact'));
+    await expect(areasShown(canvasElement)).toEqual(['demo', 'monitor', 'system']);
+    await expect(canvasElement.querySelector('phx-sidebar button.pin')).toBeNull();
+    await userEvent.hover(side);
+    await waitFor(() => expect(menu).toHaveClass('floating'));
+    await userEvent.unhover(side);
+    await waitFor(() => expect(menu).toHaveClass('compact'));
     const card = canvasElement.querySelector(
       'phx-widget-card[data-widget-func="notify.problem.list"]',
     );

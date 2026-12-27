@@ -615,7 +615,7 @@ old-panel › Plan     [ Import ]  [ Check again ]  [ Download new passwords (on
  zone     shop.example      —                 blocked    ■ zone exists in another account
  login    alice             alice-1           create     ▲ renamed · new password
                                                     row: Skip · Include · Rename
- Import → progress modal: "Zone example.org (12 of 40)"
+ Import → task drawer: "Zone example.org (12 of 40)"
 
 old-panel › Runs     What (Import · Undo) · Started · State · Counts
 old-panel › Runs › 23.12 11:02 (Report)
@@ -623,8 +623,8 @@ old-panel › Runs › 23.12 11:02 (Report)
 ```
 
 Renderers: list with child navigation and scope (as records under a zone), wizard with a validate
-step (as `note.import`), form for `choose`, action with `ScreenResult::Task` (progress modal),
-`download` actions, list export. No custom view.
+step (as `note.import`), form for `choose`, action with `ScreenResult::Task` (a background job in
+the task drawer), `download` actions, list export. No custom view.
 
 ## 9. Stages and briefs
 

@@ -91,6 +91,7 @@ import {
   Subject,
   catchError,
   combineLatest,
+  filter,
   firstValueFrom,
   from,
   fromEvent,
@@ -103,6 +104,7 @@ import {
   tap,
   type Observable,
 } from 'rxjs';
+import { KeelFollowedActions } from '../action/arrival';
 import { withFacts } from '../action/facts';
 import {
   KeelActionRunner,
@@ -169,7 +171,7 @@ import { compactColumnsOf, type CompactColumn, type CompactData } from './compac
 import { KeelCompactTableComponent, type CompactAct } from './compact.component';
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
-import { invalidations } from './invalidate';
+import { concerns, invalidations } from './invalidate';
 import {
   hasAlternatives,
   linkOf,
@@ -1200,6 +1202,7 @@ export class KeelListComponent {
   private readonly dates = inject(KeelDates);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly events = inject(KeelEvents);
+  private readonly followed = inject(KeelFollowedActions);
   private readonly runner = inject(KeelActionRunner);
   private readonly navigation = inject(KeelNavigation);
   private readonly locations = inject(Location);
@@ -1252,6 +1255,7 @@ export class KeelListComponent {
   readonly reload = merge(
     this.reloadsByPerson,
     invalidations(this.events.dataInvalidate$, () => this.descriptor().ui?.invalidate_on ?? []),
+    this.followed.ended$.pipe(filter((func) => concerns(this.descriptor(), func))),
   );
 
   readonly key = computed(() => keyOf(this.descriptor()));
@@ -2161,7 +2165,7 @@ export class KeelListComponent {
           columns: this.visibleColumns(),
           format,
         },
-        this.labelOf(action),
+        `${this.labelOf(action)}: ${this.title()}`,
       );
     } finally {
       this.exporting.set(false);

@@ -46,6 +46,7 @@ import {
   type PhxColumn,
 } from '@globalart/phoenix-ui';
 import { EMPTY, Subject, of } from 'rxjs';
+import { KeelFollowedActions } from './action/arrival';
 import { PREF_GET, PREF_SET, columnsKeyOf } from './list/order';
 import { RELATIVE_TICK_MS } from './list/relative';
 
@@ -1087,6 +1088,22 @@ describe('the list renderer', () => {
     });
     await settle(fixture);
     expect(element.querySelectorAll('tbody tr')).toHaveLength(1);
+  });
+
+  it('the end of a task refetches the list whose actions name its function, and no other', async () => {
+    const descriptor: Descriptor = { ...LIST, ui: { ...LIST.ui!, invalidate_on: [] } };
+    const mock = client({ descriptors: [descriptor] });
+    const fixture = await render(mock, descriptor);
+    const followed = TestBed.inject(KeelFollowedActions);
+    const listed = mock.callsOf('dns.zone.list').length;
+
+    followed.finished('dns.zone.purge');
+    await settle(fixture);
+    expect(mock.callsOf('dns.zone.list')).toHaveLength(listed);
+
+    followed.finished('dns.zone.delete');
+    await settle(fixture);
+    expect(mock.callsOf('dns.zone.list')).toHaveLength(listed + 1);
   });
 
   it('a frame outside the masks refetches nothing', async () => {
