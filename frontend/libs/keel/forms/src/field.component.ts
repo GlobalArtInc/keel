@@ -118,6 +118,8 @@ let helpSeq = 0;
 
 const EMPTY_SUFFIX = '.empty';
 const UNLIMITED_KEY = 'phx.unlimited';
+const ACCOUNT_OPTIONS = 'keel.account.options';
+const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
 
 @Component({
   selector: 'keel-field',
@@ -548,6 +550,10 @@ const UNLIMITED_KEY = 'phx.unlimited';
       column-gap: 24px;
       padding-block: calc((var(--phx-control-height) - 20px) / 2);
     }
+    :host ::ng-deep phx-transfer-list .side__hint,
+    ::ng-deep div.option span.option__hint {
+      font: var(--phx-text-14);
+    }
     :host ::ng-deep .field.field_disabled {
       background-color: var(--phx-tonal);
     }
@@ -712,17 +718,25 @@ export class KeelFieldComponent {
     () => member(this.mapping(), 'phx-password')?.generate ?? false,
   );
   protected readonly remote = computed(() => member(this.mapping(), 'phx-select')?.remote ?? null);
+  private readonly optionsSource = computed(
+    () =>
+      this.field().options?.func ??
+      member(this.mapping(), 'phx-select')?.remote ??
+      member(this.mapping(), 'phx-transfer-list')?.remote ??
+      member(this.mapping(), 'keel-matrix')?.remote ??
+      null,
+  );
   protected readonly choices = computed<PhxSelectOption<string>[]>(() =>
     this.multiple() ? withSelected(this.listed(), this.state().value) : this.listed(),
   );
   private readonly listed = computed<PhxSelectOption<string>[]>(() => {
     const served = this.field().choices();
     if (served !== null) {
-      return served.map(toSelectOption);
+      return served.map((choice) => toSelectOption(this.worded(choice)));
     }
     const options = this.field().options;
     if (options !== null) {
-      return options.options();
+      return options.options().map((option) => this.worded(option));
     }
     return (member(this.mapping(), 'phx-select')?.choices ?? []).map((value) => this.choice(value));
   });
@@ -781,7 +795,7 @@ export class KeelFieldComponent {
   protected readonly transferItems = computed<PhxTransferItem[]>(() => {
     const served = this.field().choices() ?? this.field().options?.choices() ?? null;
     if (served !== null) {
-      return served.map(toTransferItem);
+      return served.map((choice) => toTransferItem(this.worded(choice)));
     }
     return (member(this.mapping(), 'phx-transfer-list')?.choices ?? []).map((value) => ({
       id: value,
@@ -792,8 +806,10 @@ export class KeelFieldComponent {
   protected readonly matrixShape = computed(
     () => member(this.mapping(), 'keel-matrix')?.shape ?? { key: '', columns: [] },
   );
-  protected readonly matrixChoices = computed<readonly Choice[]>(
-    () => this.field().choices() ?? this.field().options?.choices() ?? [],
+  protected readonly matrixChoices = computed<readonly Choice[]>(() =>
+    (this.field().choices() ?? this.field().options?.choices() ?? []).map((choice) =>
+      this.worded(choice),
+    ),
   );
   protected readonly matrixColumns = computed<MatrixColumnLabel[]>(() =>
     this.matrixShape().columns.map((column) => {
@@ -969,6 +985,14 @@ export class KeelFieldComponent {
 
   private choice(value: string): { value: string; label: string } {
     return { value, label: this.i18n.t(`${this.field().labelKey}.${value}`) };
+  }
+
+  private worded<T extends { hint?: string | null }>(choice: T): T {
+    if (this.optionsSource() !== ACCOUNT_OPTIONS || !choice.hint) {
+      return choice;
+    }
+    const key = `${ACCOUNT_KIND_PREFIX}${choice.hint}`;
+    return this.i18n.has(key) ? { ...choice, hint: this.i18n.t(key) } : choice;
   }
 
   private listColumn({ name, choices, numeric, min, max }: ListColumn): PhxColumn<ListRow> {

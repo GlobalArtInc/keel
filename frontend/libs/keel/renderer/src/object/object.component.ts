@@ -68,7 +68,7 @@ const NO_ROW: Row = {};
           <phx-error [text]="message()" [retryLabel]="retryLabel()" (retry)="retry()" />
         }
         @case ('loaded') {
-          <keel-props [descriptor]="descriptor()" [data]="data()" />
+          <keel-props listed [descriptor]="descriptor()" [data]="data()" />
         }
       }
     </phx-panel>

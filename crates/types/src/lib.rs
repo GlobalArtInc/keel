@@ -15,6 +15,7 @@ pub mod options;
 pub mod pipe;
 pub mod principal;
 pub mod task;
+pub mod texts;
 pub mod ui;
 
 pub use boot::{
@@ -60,6 +61,7 @@ pub use task::{
     DOWNLOAD_FUNCTION, DownloadFile, DownloadLink, DownloadRef, GroupResult, TaskLink,
     TaskProgress, TaskRef, TaskState, UnknownTaskState,
 };
+pub use texts::{SHARED_PREFIX, shared_keys};
 pub use ui::{
     Action, ActionRole, AfterAction, ChartType, Column, ColumnFilter, ColumnType, Confirm,
     ConfirmContent, ConfirmDetails, ConfirmInput, ConfirmOption, ConfirmPreview, Empty,

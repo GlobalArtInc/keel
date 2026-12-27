@@ -2373,13 +2373,13 @@ impl Freezer {
     }
 
     fn translations(&mut self, products: &[&'static ProductManifest]) {
-        let mut required: Vec<(String, String, Option<String>)> = Vec::new();
+        let mut required: Vec<(String, String, Vec<String>)> = Vec::new();
         for function in self.functions.values() {
             let owner = format!("function {}", function.name());
             if let Some(ui) = &function.descriptor.ui {
-                required.push((owner.clone(), ui.title.clone(), None));
+                required.push((owner.clone(), ui.title.clone(), Vec::new()));
                 if let Some(empty) = &ui.empty {
-                    required.push((owner.clone(), empty.title.clone(), None));
+                    required.push((owner.clone(), empty.title.clone(), Vec::new()));
                 }
             }
             let patched: BTreeMap<String, String> = function
@@ -2403,7 +2403,7 @@ impl Freezer {
                 None => None,
             };
             match label {
-                Some(Some(label)) => required.push((owner, label.to_owned(), None)),
+                Some(Some(label)) => required.push((owner, label.to_owned(), Vec::new())),
                 Some(None) => self.problems.push(FreezeProblem::MenuLabel {
                     module: self
                         .menu_owners
@@ -2420,21 +2420,21 @@ impl Freezer {
             required.push((
                 format!("menu section {}", section.path()),
                 section.label_key().to_owned(),
-                None,
+                Vec::new(),
             ));
             let Some(switcher) = section.switcher_value() else {
                 continue;
             };
             let owner = format!("menu switcher {}", section.path());
-            required.push((owner.clone(), switcher.label_key().to_owned(), None));
+            required.push((owner.clone(), switcher.label_key().to_owned(), Vec::new()));
             for (link, _, label) in switcher.links() {
-                required.push((format!("{owner} {link}"), label.to_owned(), None));
+                required.push((format!("{owner} {link}"), label.to_owned(), Vec::new()));
             }
             if let Some(narrow) = switcher.narrow_value() {
                 required.push((
                     format!("{owner} narrow"),
                     narrow.label_key().to_owned(),
-                    None,
+                    Vec::new(),
                 ));
             }
         }
@@ -2443,19 +2443,19 @@ impl Freezer {
                 Some(product) => format!("product {product} group {}", group.id),
                 None => format!("{PLATFORM} group {}", group.id),
             };
-            required.push((owner, group.label.clone(), None));
+            required.push((owner, group.label.clone(), Vec::new()));
         }
         for def in self.contributions.of::<ComponentDef>() {
             required.push((
                 format!("component {}", def.id()),
                 def.title_key().to_owned(),
-                None,
+                Vec::new(),
             ));
             if let Some(keeps) = def.keeps_key() {
                 required.push((
                     format!("component {} when it stops", def.id()),
                     keeps.to_owned(),
-                    None,
+                    Vec::new(),
                 ));
             }
             for open in def
@@ -2466,7 +2466,7 @@ impl Freezer {
                 required.push((
                     format!("component {} program link", def.id()),
                     open.label_key,
-                    None,
+                    Vec::new(),
                 ));
             }
             for removal in def
@@ -2477,7 +2477,7 @@ impl Freezer {
                 required.push((
                     format!("component {} program removal", def.id()),
                     removal.confirm_key,
-                    None,
+                    Vec::new(),
                 ));
             }
         }
@@ -2485,22 +2485,24 @@ impl Freezer {
             required.push((
                 format!("product {}", bundle.id),
                 bundle.name.to_owned(),
-                None,
+                Vec::new(),
             ));
             for (level, key) in bundle.levels.labels {
                 required.push((
                     format!("product {} level {level}", bundle.id),
                     (*key).to_owned(),
-                    None,
+                    Vec::new(),
                 ));
             }
         }
         for (owner, key, shared) in required {
-            if self.catalogue.has(REQUIRED_LANGUAGE, &key) {
+            let translated = std::iter::once(&key)
+                .chain(&shared)
+                .any(|key| self.catalogue.has(REQUIRED_LANGUAGE, key));
+            if translated {
                 continue;
             }
-            match shared {
-                Some(shared) if self.catalogue.has(REQUIRED_LANGUAGE, &shared) => {}
+            match shared.into_iter().next() {
                 Some(shared) => {
                     self.problems
                         .push(FreezeProblem::TranslationInherited { owner, key, shared })

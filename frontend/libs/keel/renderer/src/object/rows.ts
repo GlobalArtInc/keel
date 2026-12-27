@@ -59,13 +59,14 @@ function collect(
       }
       continue;
     }
+    const shown = valueOf(resolved.schema, value, `${prefix}.${nested}`);
     rows.push({
       path: nested,
       labelKey: `${prefix}.${nested}`,
       columnKey: `${prefix}.column.${nested}`,
-      value: valueOf(resolved.schema, value, `${prefix}.${nested}`),
+      value: shown,
       meter: meterOf(property, resolved.schema, source),
-      tone: toneOf(property, resolved.schema, source),
+      tone: shown.kind === 'empty' ? null : toneOf(property, resolved.schema, source),
     });
   }
 }

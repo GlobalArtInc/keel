@@ -79,12 +79,7 @@ pub fn missing(
             if !seen.insert(required.key.as_str()) {
                 continue;
             }
-            let satisfied = catalogue.get(&required.key).is_some()
-                || required
-                    .shared
-                    .as_deref()
-                    .is_some_and(|shared| catalogue.get(shared).is_some());
-            if !satisfied {
+            if !satisfied(&catalogue, required) {
                 of_lang.push(Gap {
                     key: required.key.clone(),
                     owner: required.owner.clone(),
@@ -97,6 +92,10 @@ pub fn missing(
         gaps,
         checked: seen.len(),
     })
+}
+
+fn satisfied(catalogue: &Catalogue, required: &Required) -> bool {
+    catalogue.answers(&required.key, required.shared.is_some())
 }
 
 #[cfg(test)]
@@ -300,6 +299,30 @@ pub(super) mod tests {
 
     fn langs() -> Vec<String> {
         vec!["en".to_owned(), "ru".to_owned()]
+    }
+
+    #[test]
+    fn a_shared_label_counts_only_where_the_shell_would_find_it() {
+        let catalogue = Catalogue {
+            messages: nest(&BTreeMap::from(
+                [("keel.name", "Name"), ("keel.title", "Title")]
+                    .map(|(key, text)| (key.to_owned(), text.to_owned())),
+            )),
+        };
+        let asked = |key: &str, shared: Option<&str>| {
+            satisfied(
+                &catalogue,
+                &Required {
+                    owner: String::new(),
+                    key: key.to_owned(),
+                    shared: shared.map(str::to_owned),
+                },
+            )
+        };
+        assert!(asked("shop.order.line.name", Some("keel.name")));
+        assert!(!asked("shop.order.line.name", None));
+        assert!(!asked("shop.order.line.title", Some("keel.title")));
+        assert!(!asked("a.b.c.d.name", Some("keel.name")));
     }
 
     #[test]

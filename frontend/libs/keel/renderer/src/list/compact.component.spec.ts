@@ -153,14 +153,28 @@ describe('a compact list drawn as a table', () => {
     expect(statuses(fixture)).toBe(2);
   });
 
-  it('draws nothing for a status without a value, as a word and as a dot', async () => {
+  it('draws a dash and no mark for a status without a value, as a word and as a dot', async () => {
     const blank = TASKS.map((row, index) => (index === 0 ? { ...row, state: null } : row));
     const wide = await show({ ...tasks(), rows: blank }, await natural());
     expect(statuses(wide)).toBe(1);
     expect((wide.nativeElement as HTMLElement).querySelectorAll('tbody .mark')).toHaveLength(1);
-    expect(cells(wide, 0)[3]).toBe('');
+    expect(cells(wide, 0)[3]).toBe('—');
     const narrow = await show({ ...tasks(), rows: blank }, (await natural()) - 1);
     expect((narrow.nativeElement as HTMLElement).querySelectorAll('tbody .mark')).toHaveLength(1);
+  });
+
+  it('draws a dash for an empty cell whose attached tags are empty too', async () => {
+    const inputs = {
+      ...tasks(),
+      columns: [column('task', 'text', [column('env', 'tag')])],
+      rows: [
+        { id: 't1', task: '', env: '' },
+        { id: 't2', task: '', env: 'prod' },
+      ],
+    };
+    const fixture = await show(inputs, 10_000);
+    expect(cells(fixture, 0)[0]).toBe('—');
+    expect(cells(fixture, 1)[0]).toBe('prod');
   });
 
   it('gives a status its dot alone before it lets a column go, and the dot still names itself', async () => {

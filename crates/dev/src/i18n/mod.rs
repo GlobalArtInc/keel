@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use keel_types::Level;
+use keel_types::{Level, SHARED_PREFIX, shared_keys};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -19,7 +19,6 @@ pub use missing::missing;
 pub use pull::{Pull, pull};
 
 pub const PROJECTS_FILE: &str = "contracts/i18n.json";
-const SHARED_PREFIX: &str = "keel";
 pub const REQUIRED_LANGUAGE: &str = "en";
 pub const DUMP_LEVEL: Level = Level::Admin;
 
@@ -207,6 +206,14 @@ impl Catalogue {
 
     pub fn get(&self, key: &str) -> Option<&str> {
         find(&self.messages, key).and_then(Value::as_str)
+    }
+
+    fn answers(&self, key: &str, inherits: bool) -> bool {
+        self.get(key).is_some()
+            || inherits
+                && shared_keys(key)
+                    .iter()
+                    .any(|shared| self.get(shared).is_some())
     }
 
     pub fn leaves(&self) -> BTreeMap<String, String> {
