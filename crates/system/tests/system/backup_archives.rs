@@ -214,10 +214,14 @@ fn an_archive_whose_restore_waits_for_its_turn_is_neither_deleted_nor_tidied_awa
         let drain = stand.service::<Drain>();
         drain.quiesce(Id::generate()).await.expect("pauses");
         let task = restoring(&stand, &path).await;
-        kept(&stand, &[&path], USED).await;
         keeps(&stand, 0, 5).await;
-        tended(&stand).await;
-        assert_eq!(left(&stand), [name(&path)]);
+        for state in ["running", "queued"] {
+            let turn = format!("UPDATE task_job SET state = '{state}' WHERE function = '{APPLY}'");
+            stand.run(&turn).await;
+            kept(&stand, &[&path], USED).await;
+            tended(&stand).await;
+            assert_eq!(left(&stand), [name(&path)], "{state}");
+        }
 
         drain.resume().expect("goes on");
         assert_eq!(ended(&stand, task).await, TaskState::Done);

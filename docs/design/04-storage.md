@@ -685,10 +685,11 @@ stops the removal.
 **An archive in use.** `Copies` holds nothing while a copy is read, so the module keeps a list of its
 own, in memory: the names of the archives that are being restored or are streamed out of a storage. A
 name is put on it in the turn of the archives and before the archive is looked for, and leaves it when
-the task or the stream ends. An archive named by a `backup.restore.apply` that still waits in the queue of
-the tasks counts as in use too. The schedule passes over such an archive, and a deletion is refused. An
-archive on this server is opened before the answer to a download begins, while its name is on the list,
-and the open file is given, so its removal does not cut the download off.
+the task or the stream ends. An archive named by a `backup.restore.apply` that waits in the queue of the
+tasks or runs counts as in use too, so it is held from the moment the restore is asked for. The
+schedule passes over such an archive, and a deletion is refused. An archive on this server is opened
+before the answer to a download begins, while its name is on the list, and the open file is given, so
+its removal does not cut the download off.
 
 **A copy that comes back.** `backup.restore.apply` looks for the archive on this server and then in the
 storage. A copy from the storage is fetched under a hidden name `.staging-*` with the mode 0600; the

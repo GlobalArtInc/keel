@@ -8,7 +8,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::Backups;
 
 use super::list::{ArchiveRow, HERE, length_of, rows};
-use super::restore::{NAME_MAX, NAME_PATTERN, queued};
+use super::restore::{NAME_MAX, NAME_PATTERN, restoring};
 use super::schedule::archive::{deleted, ids_of, leaving};
 use super::schedule::{SOURCE, Working, blocking};
 use super::storage::Words;
@@ -94,8 +94,8 @@ pub(super) fn delete() -> FunctionDef {
 }
 
 async fn free(db: &Db, working: &Working, backups: &dyn Backups, files: &[String]) -> Result<()> {
-    let queued = queued(db).await?;
-    let is_used = |file: &&String| working.is_used(file) || queued.contains(*file);
+    let restoring = restoring(db).await?;
+    let is_used = |file: &&String| working.is_used(file) || restoring.contains(*file);
     if let Some(file) = files.iter().find(is_used) {
         return Err(KeelError::conflict(ERROR_USED).param("archive", file.as_str()));
     }

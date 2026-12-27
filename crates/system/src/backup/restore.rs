@@ -8,7 +8,7 @@ use super::back::{Found, brought, missing};
 use super::create::{CLASS, ERROR_INLINE};
 use super::schedule::{Working, unstopped};
 use super::{APPLY, RESTORE};
-use crate::tasks::api::waiting;
+use crate::tasks::api::unfinished;
 
 pub const PROGRESS_CHECK: &str = "backup.progress.check";
 pub const PROGRESS_REQUEST: &str = "backup.progress.request";
@@ -69,8 +69,8 @@ pub(super) fn restore() -> FunctionDef {
         })
 }
 
-pub(super) async fn queued(db: &Db) -> Result<BTreeSet<String>> {
-    let restores = waiting(db, CLASS, APPLY).await?;
+pub(super) async fn restoring(db: &Db) -> Result<BTreeSet<String>> {
+    let restores = unfinished(db, CLASS, APPLY).await?;
     Ok(restores
         .iter()
         .filter_map(|params| params["archive"].as_str())
