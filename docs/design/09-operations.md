@@ -155,6 +155,7 @@ One installation per host; nothing is namespaced by product:
 | `/run/keel/agent.sock`      | host agent socket                                                 |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
 | `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
+| `/var/lib/keel-agent/`      | the key the host agent signs its archives with; owned by root     |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
 | cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
