@@ -999,7 +999,7 @@ async fn a_website_leads_to_the_server_of_the_panel_itself_and_to_the_address_it
             json!(["127.0.0.1:8084", true, true]),
         ]
     );
-    assert_eq!(page().await, [false, true, false, true]);
+    assert_eq!(page().await, [false, false, true, true]);
     assert_eq!(
         on_field(&harness, CREATE, wanted("80/tcp", DOMAIN).await).await,
         at("container", PANEL_UNKNOWN)
