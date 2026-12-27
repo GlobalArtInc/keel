@@ -79,7 +79,7 @@ impl<R> Archive<R> {
         })
     }
 
-    pub(super) fn is_whole(self, size: u64, digest: &str) -> bool {
+    pub(super) fn confirms(self, size: u64, digest: &str) -> bool {
         self.is_over && self.read == size && hex(self.hash.finish().as_ref()) == digest
     }
 
@@ -156,7 +156,7 @@ mod tests {
                 let mut archive = Archive::new(&text[..], recipient).expect("a reader");
                 let mut read = Vec::new();
                 archive.read_to_end(&mut read).await.expect("reads");
-                assert!(archive.is_whole(size, &digest_of(&text)));
+                assert!(archive.confirms(size, &digest_of(&text)));
                 if is_sealed {
                     assert_eq!(read.len() as u64, sealed_size(size));
                     let (mut opener, mut plain) = (Opener::with(&identity), Vec::new());
@@ -179,15 +179,15 @@ mod tests {
             archive.read_exact(&mut read).await.expect("reads");
             archive
         };
-        assert!(!read(text.len()).await.is_whole(size, &digest_of(text)));
+        assert!(!read(text.len()).await.confirms(size, &digest_of(text)));
         let ended = async || {
             let mut archive = read(text.len()).await;
             assert_eq!(archive.read(&mut [0; 1]).await.expect("reads"), 0);
             archive
         };
-        assert!(ended().await.is_whole(size, &digest_of(text)));
-        assert!(!ended().await.is_whole(size, &digest_of(b"another one")));
-        assert!(!ended().await.is_whole(size + 1, &digest_of(text)));
+        assert!(ended().await.confirms(size, &digest_of(text)));
+        assert!(!ended().await.confirms(size, &digest_of(b"another one")));
+        assert!(!ended().await.confirms(size + 1, &digest_of(text)));
     }
 
     #[tokio::test]
