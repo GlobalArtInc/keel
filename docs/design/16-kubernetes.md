@@ -681,9 +681,11 @@ and the Gateway API, otherwise to `kube.custom.list`, and nowhere when that list
 A section whose kinds come from definitions takes `scope.kind` too, `<plural>.<group>` of one of its
 own kinds; anything else is the refusal `kube.custom.list` gives, before the cluster is asked. The
 list then holds that kind alone: its rows, their number, the search, the export and what is said of
-kinds that were not read. It is chosen from the snapshot of the whole section, so the cluster is not
-asked again, and a list of several kinds is headed by the chosen one, as `kube.custom.list` is.
-The other sections do not read `scope.kind`.
+what was cut, of namespaces that did not open and of kinds that were not read. When nothing of the
+section was read, the refusal is that of the chosen kind, never of another one beside it. It is
+chosen from the snapshot of the whole section, so the cluster is not asked again, and a list of
+several kinds is headed by the chosen one, as `kube.custom.list` is. The other sections do not read
+`scope.kind`.
 
 `kube.custom.list` shows the objects of one kind, `scope.kind`, written `<plural>.<group>`, of the
 cluster in `scope.cluster`. It is one function for every such kind, so what it may read is decided
@@ -1263,8 +1265,9 @@ common list. They are taken from the snapshot of `kube.definition.list`, so the 
 cost the cluster one reading, and are ordered by group and then by label. Only what one of these
 lists shows is offered: a Secret, a name that is not valid and the kinds of the groups of Kubernetes
 are left out. Without a cluster there are none. A refusal is the error of `kube.namespace.options`;
-when the cluster is silent, the last answer it gave to the same connection and rights is offered,
-for a day at most and not after a restart.
+when the cluster cannot be reached or does not answer in time, the last answer it gave to the same
+connection and rights is offered, for a day at most and not after a restart. A cluster that answers
+and does not accept the key, or answers with an error, is told as `kube.definition.list` tells it.
 
 What a cluster does not serve is not in its menu either: an entry is left out when the cluster has
 none of its kinds, and a branch when all its entries are. The poll asks which kinds of the catalog

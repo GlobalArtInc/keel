@@ -448,6 +448,27 @@ async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_
     assert_eq!(paths(&fake), read, "one snapshot serves every kind of it");
     let other = of(CONFIG_MAPS, json!("backups.example.com")).await;
     assert!(other.error().is_none(), "a built-in list takes no kind");
+
+    let shut = Fake::start(|seen| match seen.path.as_str() {
+        "/apis/source.toolkit.fluxcd.io/v1/buckets" => {
+            Answer::Json(404, json!({ "message": "not found" }))
+        }
+        _ => Answer::Json(403, json!({ "message": "forbidden" })),
+    });
+    attach(&harness, &shut, "view", "null").await;
+    let absent = json!(words(
+        &harness,
+        "kube.object.refusal.absent.title",
+        &json!({})
+    ));
+    let whole = list(&harness, SOURCES, json!({})).await;
+    assert_ne!(whole["notice"]["title"], absent);
+    for (plural, is_absent) in [("buckets", true), ("gitrepositories", false)] {
+        let reply = of(SOURCES, json!(format!("{plural}.{group}"))).await;
+        let told = &data(&reply)["notice"]["title"];
+        assert!(told.is_string(), "{plural}");
+        assert_eq!(*told == absent, is_absent, "{plural}");
+    }
     harness.finish().await;
 }
 

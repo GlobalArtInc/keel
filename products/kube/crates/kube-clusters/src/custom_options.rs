@@ -11,7 +11,7 @@ use crate::object_list::{Picked, READ, Reader};
 use crate::object_place::{Gate, Refusal};
 use crate::search::folded;
 use crate::snapshots::Sheet;
-use crate::{cluster, snapshot};
+use crate::{cluster, probe, snapshot};
 
 pub(crate) const OPTIONS: &str = "kube.custom.options";
 const MAX_OPTIONS: u32 = 1000;
@@ -100,6 +100,18 @@ impl Last {
         (is_same && own.is_young(now)).then(|| Arc::clone(&own.kinds))
     }
 
+    fn instead_of(
+        &self,
+        refusal: &Refusal,
+        row: &cluster::Model,
+        now: Instant,
+    ) -> Option<Arc<[Offered]>> {
+        match refusal {
+            Refusal::Silent(reason) if probe::is_out_of_reach(reason) => self.find(row, now),
+            _ => None,
+        }
+    }
+
     fn locked(&self) -> MutexGuard<'_, BTreeMap<String, Held>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -167,10 +179,7 @@ async fn read(db: &Db, gate: &Gate, reader: &Reader, last: &Last) -> Result<Arc<
             Ok(kinds)
         }
         Err(refusal) => {
-            let kept = match refusal {
-                Refusal::Silent(_) => last.find(gate.row(), Instant::now()),
-                _ => None,
-            };
+            let kept = last.instead_of(&refusal, gate.row(), Instant::now());
             kept.ok_or_else(|| refusal.into())
         }
     }
@@ -210,6 +219,8 @@ fn worded(kind: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use keel_kube_client::{CertificateFault, Error};
+
     use super::*;
 
     fn kinds(names: &[(&str, &str)]) -> Arc<[Offered]> {
@@ -263,6 +274,45 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(after(&kinds, cursor).ok(), place, "{cursor}");
+        }
+    }
+
+    #[test]
+    fn the_last_answer_stands_in_for_a_cluster_out_of_reach_and_not_for_one_that_refuses() {
+        let (last, now) = (Last::default(), Instant::now());
+        let gate = Gate::of(cluster::sample("view"));
+        last.keep(gate.row(), &kinds(&[("example.com", "backups")]), now);
+        let text = String::new;
+        for (error, is_kept) in [
+            (Error::Timeout { sent: true }, true),
+            (
+                Error::Unreachable {
+                    sent: false,
+                    text: text(),
+                },
+                true,
+            ),
+            (Error::Unauthorized { text: text() }, false),
+            (Error::Certificate(CertificateFault::ClientRefused), false),
+            (
+                Error::Forbidden {
+                    verb: "list",
+                    resource: "customresourcedefinitions".to_owned(),
+                    namespace: None,
+                    text: text(),
+                },
+                false,
+            ),
+            (
+                Error::Broken {
+                    status: Some(500),
+                    text: text(),
+                },
+                false,
+            ),
+        ] {
+            let kept = last.instead_of(&gate.refusal(&error), gate.row(), now);
+            assert_eq!(kept.is_some(), is_kept, "{error:?}");
         }
     }
 
