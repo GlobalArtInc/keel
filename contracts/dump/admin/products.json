@@ -71,6 +71,7 @@
       "host",
       "containers_server",
       "containers",
+      "containers_publication",
       "containers_stack"
     ]
   }

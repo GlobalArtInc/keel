@@ -1,0 +1,143 @@
+{
+  "keel": 1,
+  "name": "containers.publication.create",
+  "module": "containers_publication",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.publication.manage"
+  },
+  "params": {
+    "title": "ContainersPublicationCreate",
+    "type": "object",
+    "properties": {
+      "container": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "x-keel": {
+          "options": "containers.publication.containers"
+        }
+      },
+      "domain": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 253,
+        "x-keel": {
+          "check": "domain"
+        },
+        "x-ui": {
+          "help": "containers.publication.hint.domain"
+        }
+      },
+      "aliases": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 50,
+        "default": [],
+        "x-keel": {
+          "check": "domain"
+        },
+        "x-ui": {
+          "control": "tags",
+          "help": "containers.publication.hint.aliases"
+        }
+      },
+      "port": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 16,
+        "x-keel": {
+          "options": "containers.publication.ports"
+        }
+      },
+      "user": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "containers.publication.users"
+        },
+        "x-ui": {
+          "help": "containers.publication.hint.user"
+        }
+      },
+      "letsEncrypt": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "containers.publication.caption.lets_encrypt",
+          "help": "containers.publication.hint.lets_encrypt"
+        }
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "container",
+      "domain",
+      "port",
+      "user"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ContainersPublication",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "port": {
+        "type": "string"
+      },
+      "domain": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "port",
+      "domain"
+    ]
+  },
+  "ui": {
+    "title": "containers.publication.create.title",
+    "read": "containers.publication.defaults",
+    "pages": [
+      {
+        "id": "website",
+        "fields": [
+          "container",
+          "domain",
+          "aliases",
+          "port"
+        ]
+      },
+      {
+        "id": "hosting",
+        "fields": [
+          "user",
+          "letsEncrypt"
+        ],
+        "hint_from": "noUser"
+      }
+    ],
+    "fields": {
+      "container": {
+        "readonly_if": {
+          "truthy": "$screen.params.container"
+        }
+      }
+    },
+    "submit": "containers.publication.create.submit"
+  }
+}
