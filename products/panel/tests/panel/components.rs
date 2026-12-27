@@ -1034,7 +1034,7 @@ async fn mariadb_turns_off_alone_without_databases_of_the_panel_and_leaves_the_o
         assert_eq!(
             refused(&reply),
             (
-                ErrorCode::Conflict,
+                ErrorCode::Validation,
                 "hosting.database.error.engine_off".to_owned(),
                 Some("server".to_owned())
             )
