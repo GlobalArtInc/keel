@@ -60538,6 +60538,18 @@
               "boolean",
               "null"
             ]
+          },
+          "everything": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "elsewhere": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
