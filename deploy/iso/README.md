@@ -35,6 +35,9 @@ dd if=keel-installer-amd64.iso of=/dev/<the stick> bs=4M conv=fsync
 In a virtual machine put the disk before the CD in the boot order, or detach the ISO after the
 installation.
 
+The boot menu starts the graphical installer after 30 seconds. The same questions can be answered in
+text mode, or over the first serial port at 115200.
+
 ## What it asks
 
 1. The network, only when DHCP fails or there are several network cards.

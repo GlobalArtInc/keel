@@ -9,7 +9,7 @@ Description: Looking for the newest releases of Keel...
 Template: keel-setup/products
 Type: multiselect
 Choices-C: ${IDS}
-Choices: KeelPanel: sites and mail and databases, KeelDNS: name server, KeelContainers: Docker and Podman containers, KeelKube: Kubernetes clusters
+Choices: KeelPanel: sites with mail and databases, KeelDNS: name server, KeelContainers: Docker and Podman containers, KeelKube: Kubernetes clusters
 Default: panel
 Description: Products to install:
  Choose at least one. More products can be turned on later in the panel, under

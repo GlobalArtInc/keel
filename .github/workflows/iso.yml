@@ -69,7 +69,7 @@ jobs:
           - name: install-uefi-beta
             arguments: install --firmware uefi --version beta --products panel,dns,containers,kube
           - name: install-bios-beta
-            arguments: install --firmware bios --version beta --products panel --memory 2048
+            arguments: install --firmware bios --version beta --products panel --memory 2048 --again
           - name: install-stable
             arguments: install --firmware bios --version stable --products dns,containers --refused --ssh-password
           - name: screens-uefi

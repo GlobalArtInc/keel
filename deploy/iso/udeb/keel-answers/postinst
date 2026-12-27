@@ -61,3 +61,11 @@ if ! debconf-set-selections "$COPY"; then
 fi
 rm -f "$COPY"
 log "the answers of the medium are loaded"
+
+drive=$(basename "$(readlink -f "$MEDIUM")")
+case $drive in
+  sr*)
+    log "taking $drive away, so that the package manager does not look for packages on it"
+    echo 1 >"/sys/class/block/$drive/device/delete"
+    ;;
+esac

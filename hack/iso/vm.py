@@ -37,22 +37,24 @@ def say(text):
 
 
 class Machine:
-    def __init__(self, iso, firmware, out, memory, answers=None):
+    def __init__(self, iso, firmware, out, memory, answers=None, installed=None):
         self.out = out
         self.shots = 0
         self.work = pathlib.Path(tempfile.mkdtemp(prefix="keel-iso."))
-        self.disk = self.work / "disk.qcow2"
-        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", self.disk, "24G"], check=True)
-        self.serial = out / "serial.log"
+        self.disk = installed or self.work / "disk.qcow2"
+        if not installed:
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", self.disk, "24G"], check=True)
+        disk_place, cd_place = (2, 1) if installed else (1, 2)
+        self.serial = out / ("serial-again.log" if installed else "serial.log")
         monitor = self.work / "qmp.sock"
         command = [
             "qemu-system-x86_64", "-machine", "q35,accel=kvm,smm=on", "-cpu", "host", "-smp", "2",
             "-m", str(memory), "-display", "none", "-vga", "std", "-serial", f"file:{self.serial}",
             "-qmp", f"unix:{monitor},server=on,wait=off",
             "-drive", f"if=none,id=disk,file={self.disk},format=qcow2,cache=unsafe",
-            "-device", "virtio-blk-pci,drive=disk,bootindex=1",
+            "-device", f"virtio-blk-pci,drive=disk,bootindex={disk_place}",
             "-drive", f"if=none,id=cd,file={iso},format=raw,media=cdrom,readonly=on",
-            "-device", "ide-cd,drive=cd,bus=ide.0,bootindex=2",
+            "-device", f"ide-cd,drive=cd,bus=ide.0,bootindex={cd_place}",
             "-netdev", f"user,id=net,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:{PANEL_PORT}-:1500",
             "-device", "virtio-net-pci,netdev=net",
         ]
@@ -116,8 +118,9 @@ class Machine:
     def shot(self, name):
         self.shots += 1
         path = self.out / f"{self.shots:02d}-{name}.png"
-        self.picture(path)
+        digest = self.picture(path)
         say(f"screenshot {path.name}")
+        return digest
 
     def settle(self, earlier, quiet=8, limit=240):
         probe = self.work / "probe.png"
@@ -267,10 +270,14 @@ def words(screen):
 def wait_for_debian(machine, guest):
     started = time.monotonic()
     next_shot = started
+    same = []
     while time.monotonic() - started < INSTALL_WAIT:
         if time.monotonic() >= next_shot:
-            machine.shot("installing")
+            same = [*same, machine.shot("installing")][-4:]
             next_shot += 90
+            if len(same) == 4 and len(set(same)) == 1:
+                say("the screen has not changed for four and a half minutes")
+                break
         if guest.answers():
             say(f"the installed system answers after {int(time.monotonic() - started)} s")
             return
@@ -313,6 +320,27 @@ def refused_then_retried(machine, guest, checks):
     machine.shot("channel-unreachable")
     checks.check("the console says that the channel cannot be reached", "cannot be read" in words(guest.inside("screen")))
     guest.run("sed -i /dl.globalart.hu/d /etc/hosts")
+
+
+def start_again(options, out, machine, guest, medium, checks):
+    guest.run("systemctl poweroff", check=False)
+    machine.process.wait(120)
+    before = hashlib.sha256(machine.disk.read_bytes()).hexdigest()
+    again = Machine(options.iso, options.firmware, out, options.memory, medium, machine.disk)
+    try:
+        again.shots = machine.shots
+        time.sleep(150)
+        again.shot("answers-not-used")
+    finally:
+        again.stop()
+    checks.check("a second start of the ISO with the answers leaves the installed disk alone",
+                 before == hashlib.sha256(machine.disk.read_bytes()).hexdigest())
+
+
+def keep_logs(guest, out):
+    if guest.answers():
+        (out / "keel-setup.log").write_text(guest.run("journalctl -u keel-setup -u keel-console --no-pager", check=False))
+        (out / "installer.log").write_text(guest.run("cat /var/log/installer/syslog", check=False, timeout=60))
 
 
 def install(options, out):
@@ -366,17 +394,19 @@ def install(options, out):
         screen = words(guest.inside("screen"))
         checks.check("after a restart the console shows the panel and no link", "Panel: https://10.0.2.15:1500/" in screen and not key_on(screen))
         machine.shot("after-restart")
+        keep_logs(guest, out)
+        if options.again:
+            start_again(options, out, machine, guest, medium, checks)
     except Exception:
         try:
-            machine.shot("last")
+            if machine.process.poll() is None:
+                machine.shot("last")
         except (Failed, OSError) as error:
             say(f"no last screenshot: {error}")
         raise
     finally:
         try:
-            if guest.answers():
-                (out / "keel-setup.log").write_text(guest.run("journalctl -u keel-setup -u keel-console --no-pager", check=False))
-                (out / "installer.log").write_text(guest.run("cat /var/log/installer/syslog", check=False, timeout=60))
+            keep_logs(guest, out)
         finally:
             machine.stop()
             shutil.rmtree(work, ignore_errors=True)
@@ -387,7 +417,7 @@ def install(options, out):
 SCREENS = [
     ("hostname", ["ret"]),
     ("root-password", ["@password"]),
-    ("products", ["ret"]),
+    ("products", ["shift-tab", "ret"]),
     ("version", ["ret"]),
     ("ssh-key", ["ret"]),
     ("ssh-password", ["ret"]),
@@ -448,6 +478,7 @@ def main():
     parser.add_argument("--version", default="beta")
     parser.add_argument("--ssh-password", action="store_true")
     parser.add_argument("--refused", action="store_true")
+    parser.add_argument("--again", action="store_true")
     options = parser.parse_args()
     options.out.mkdir(parents=True, exist_ok=True)
     try:
