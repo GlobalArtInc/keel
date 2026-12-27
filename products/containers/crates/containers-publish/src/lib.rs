@@ -37,6 +37,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let keeper = Arc::new(Keeper::default());
     let opening = Arc::clone(&keeper);
+    let (following, behind) = (Arc::clone(&keeper), Arc::clone(&keeper));
     let job = follow::job(Arc::clone(&keeper));
     r.require::<dyn api::Websites>()
         .require::<dyn Caller>()
@@ -55,8 +56,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(choices::containers())
         .function(choices::ports())
         .function(choices::users())
-        .function(follow::follow(Arc::clone(&keeper)))
-        .function(follow::behind(Arc::clone(&keeper)))
+        .function(follow::follow(following))
+        .function(follow::behind(behind))
         .permission(READ, &[])
         .permission(MANAGE, &[])
         .within(ACCOUNT_DELETE, keeper::forget_account)

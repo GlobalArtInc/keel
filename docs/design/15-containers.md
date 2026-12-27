@@ -936,7 +936,7 @@ with its field renamed to the one of the form (`target` is `port`).
   The advice to unpublish is given only when the domain cannot lead to the new address.
 - The check runs after a poll that found a change in containers, after the end of an operation, and
   every 5 minutes as the job `containers.publication.catch_up` for whatever was missed. It first asks
-  `containers.publication.behind`, a read, which publications are to move, and calls `.follow` for these
+  `containers.publication.behind`, which writes at most a missing `gone_at`, what is to move, and calls `.follow` for these
   only, each in a transaction of its own: one that fails is told in the log and does not hinder the
   others. While KeelPanel or the component Web server is off the answer is empty, and the job catches up
   once they are on. If KeelPanel has no such website any more, the publication becomes `leaving` with
@@ -944,8 +944,8 @@ with its field renamed to the one of the form (`target` is `port`).
 - The former port of the server is held in `containers_publication_port`, since nginx finishes requests
   with the former settings: after following, after `containers.publication.edit`, when a live publication
   is published again after its container got another port, and when a `leaving` one that has not rested
-  yet is published anew on another port. It is held for 10 minutes from the moment the website works on
-  the new address: the job gives another 10 minutes while the website is not `active` or still has the
+  yet is published anew on another port. It is held for 10 minutes, and no less than about 5 after the
+  website works on the new address: every run of the job gives another 10 minutes while the website is not `active` or still has the
   former address, and while KeelPanel is off. If the website is gone, the time runs as usual. The job
   deletes what expired.
 - The creation of a container locks the server first and asks the trait `Publications` about the port.
