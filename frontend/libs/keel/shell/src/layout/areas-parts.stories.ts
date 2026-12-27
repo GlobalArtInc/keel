@@ -32,7 +32,6 @@ function area(id: string, label: string, over: Partial<AreaLink> = {}): AreaLink
     icon: null,
     url: `/f/${id}`,
     badge: null,
-    shown: false,
     current: false,
     divided: false,
     ...over,
@@ -40,7 +39,7 @@ function area(id: string, label: string, over: Partial<AreaLink> = {}): AreaLink
 }
 
 const AREAS: AreaLink[] = [
-  area('hosting', 'Hosting', { icon: 'globe', shown: true, current: true }),
+  area('hosting', 'Hosting', { icon: 'globe', current: true }),
   area('dns', 'DNS', { icon: 'network' }),
   area('containers', 'Containers', { icon: 'boxes' }),
   area('kube', 'Kubernetes'),
@@ -125,6 +124,13 @@ export const AdminStripWithProblems: Story = {
       'aria-current',
       'true',
     );
+  },
+};
+
+export const Home: Story = {
+  args: {
+    home: true,
+    areas: AREAS.map((link) => ({ ...link, current: false })),
   },
 };
 
