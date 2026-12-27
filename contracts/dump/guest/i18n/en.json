@@ -7946,6 +7946,7 @@
           "dropped": "Backup {id} was deleted before it was complete",
           "id": "There is no site backup {id}",
           "interrupted": "The panel stopped while this backup was being made; make it again",
+          "no_root": "The directory of the site is not on the server, so no backup was made. Restore the site from an earlier backup or create the directory",
           "not_here": "Backup {id} is neither on this server nor in a storage any more, so it can be neither downloaded nor restored. Choose another backup",
           "not_ready": "Backup {id} has not completed",
           "nothing_to_send": "There is nothing to send: these copies are in the storage already or not on this server",

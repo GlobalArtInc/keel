@@ -22,7 +22,9 @@ use crate::back::{Coming, Found, Landed};
 use crate::backup::{self, Names};
 use crate::count::{Moment, count};
 use crate::functions::CREATE;
-use crate::ops::{Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNPACK};
+use crate::ops::{
+    Contents, DatabaseDump, MailboxDir, NO_ROOT, PACK, PostgresDump, SiteArchive, UNPACK,
+};
 use crate::plan::Plan;
 use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names};
 
@@ -651,7 +653,14 @@ impl<P> Work<'_, P> {
             }
         }
         self.wanted(id).await?;
-        self.host.long_op(PACK, &archive).await
+        let packed: Result<Contents> = self.host.long_op(PACK, &archive).await;
+        packed.map_err(|error| {
+            if error.key() == NO_ROOT {
+                KeelError::conflict(NO_ROOT)
+            } else {
+                error
+            }
+        })
     }
 
     async fn stands(&self, site: &Id) -> Result<()> {
