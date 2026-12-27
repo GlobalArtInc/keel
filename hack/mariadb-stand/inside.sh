@@ -16,7 +16,9 @@ goes to out/results.txt:
   ok|FAIL <number> <what>[: <fact or faults>]
 
 The step 7, the taken port, runs second: only a machine that never had MariaDB
-can show that a refusal installs no package. Not meant to run on a workstation.
+can show that a refusal installs no package. The steps 9 to 13 each begin with
+MariaDB purged and installed anew, the step 14 with it purged. Not meant to run
+on a workstation.
 EOF
 }
 
@@ -40,6 +42,10 @@ SETTINGS=/etc/mysql/mariadb.conf.d/70-keel-panel.cnf
 ADMIN_SETTINGS=/etc/mysql/mariadb.conf.d/99-admin.cnf
 DATA=/var/lib/mysql
 LOOPBACK=127.0.0.1:3306
+ANY=0.0.0.0:3306
+SOCKET_LINK=/etc/systemd/system/sockets.target.wants/mariadb.socket
+POSTRM=/var/lib/dpkg/info/mariadb-server.postrm
+SAVED_POSTRM=/root/stand/mariadb-server.postrm
 JOB_WAIT=600
 APT=(apt-get -o DPkg::Lock::Timeout=300)
 mkdir -p "$OUT/logs"
@@ -212,11 +218,56 @@ port_is_free() {
 port_is_local() { [ "$(port_listeners)" = "$LOOPBACK" ]; }
 
 watch_port() {
+  local settings found
   while [ ! -e "$STOP" ]; do
-    port_listeners || printf 'ss-failed\n'
-    printf 'sample\n'
+    settings=absent
+    [ ! -e "$SETTINGS" ] || settings=present
+    found=$(port_listeners) || found=ss-failed
+    printf 'sample %s %s\n' "$settings" "${found//$'\n'/ }"
     sleep 0.2
   done
+}
+
+start_watch() {
+  rm -f "$STOP"
+  : >"$SAMPLES"
+  watch_port >>"$SAMPLES" &
+  WATCHER=$!
+  expect "the watch of the port did not start" eventually 10 grep -q '^sample ' "$SAMPLES"
+}
+
+stop_watch() {
+  touch "$STOP"
+  expect "the watch of the port broke" wait "$WATCHER"
+  cp "$SAMPLES" "$OUT/logs/port-samples-$1.log"
+}
+
+read_samples() {
+  local read_of
+  read_of=$(awk -v skip="$1" -v own="$LOOPBACK" '
+    BEGIN { first = "none" }
+    $1 != "sample" || ++line <= skip { next }
+    {
+      total++
+      if (total == 1) first = $2
+      if (NF > 2) {
+        seen++
+        if ($2 == "absent") uncovered++
+        for (field = 3; field <= NF; field++) if ($field != own) others[$field] = 1
+      } else if (!seen && $2 == "present") ahead++
+    }
+    END {
+      list = ""
+      for (other in others) list = list other " "
+      printf "%d %d %d %d %s %s\n", total, seen, ahead, uncovered, first, list
+    }
+  ' "$SAMPLES")
+  read -r TOTAL SEEN AHEAD UNCOVERED FIRST OTHERS <<<"$read_of"
+}
+
+loopback_alone() {
+  expect "during the job 3306 was seen as: $OTHERS" test -z "$OTHERS"
+  expect "the watch never saw 3306 listen" test "$SEEN" -gt 0
 }
 
 clean_system() {
@@ -252,21 +303,12 @@ taken_port() {
 }
 
 installation() {
-  local watcher samples seen others
-  rm -f "$STOP"
-  : >"$SAMPLES"
-  watch_port >>"$SAMPLES" &
-  watcher=$!
-  expect "the watch of the port did not start" eventually 10 grep -qx sample "$SAMPLES"
+  start_watch
   run_job host.software.install
-  touch "$STOP"
-  expect "the watch of the port broke" wait "$watcher"
+  stop_watch installation
   job_done
-  samples=$(grep -cx sample "$SAMPLES") || true
-  seen=$(grep -cxF "$LOOPBACK" "$SAMPLES") || true
-  others=$(grep -vxF -e sample -e "$LOOPBACK" "$SAMPLES" | sort -u | tr '\n' ' ') || true
-  expect "during the job 3306 was seen as: $others" test -z "$others"
-  expect "the watch never saw 3306 listen" test "$seen" -gt 0
+  read_samples 0
+  loopback_alone
   expect "3306 does not listen on 127.0.0.1 alone now" port_is_local
   state_is installed
   service_is active enabled
@@ -275,7 +317,7 @@ installation() {
   expect "$SETTINGS does not bind to 127.0.0.1" grep -qx 'bind-address = 127.0.0.1' "$SETTINGS"
   no_marks
   report 2 "installation, with 3306 on 127.0.0.1 alone while it runs" \
-    "$samples samples of ss, $seen of them with $LOOPBACK"
+    "$TOTAL samples of ss, $SEEN of them with $LOOPBACK"
 }
 
 empty_removal() {
@@ -366,6 +408,210 @@ live_questions() {
   report 8 "the test a_live_server_answers_both_questions against this server"
 }
 
+mariadb_packages() {
+  dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'mariadb-*' 'libmariadb*' mysql-common 2>/dev/null \
+    | awk '$1 != "un" && $1 != "pn" { print $2 }'
+}
+
+scrub() {
+  local packages
+  mapfile -t packages < <(mariadb_packages)
+  if [ "${#packages[@]}" -gt 0 ]; then
+    expect "apt could not purge the packages of MariaDB" "${APT[@]}" purge -y -q "${packages[@]}"
+  fi
+  mapfile -t packages < <(mariadb_packages)
+  if [ "${#packages[@]}" -gt 0 ]; then
+    expect "dpkg could not purge ${packages[*]}" dpkg --purge "${packages[@]}"
+  fi
+  mapfile -t packages < <(mariadb_packages)
+  expect "these packages outlived the purge: ${packages[*]}" test "${#packages[@]}" -eq 0
+  expect "the data and the settings could not be deleted" rm -rf "$DATA" /etc/mysql
+  rm -f "$MARKS/mariadb.installing" "$MARKS/mariadb.removing" "$SOCKET_LINK"
+  systemctl daemon-reload
+  systemctl reset-failed mariadb.service mariadb.socket >>"$LOG" 2>&1 || true
+}
+
+fresh_server() {
+  scrub
+  run_job host.software.install
+  job_done
+  state_is installed
+}
+
+inode() { stat -c %i "$1" 2>/dev/null || printf 'none'; }
+
+cut_removal() {
+  expect "the postrm of mariadb-server could not be saved" cp -p "$POSTRM" "$SAVED_POSTRM"
+  printf '#!/bin/sh\nexit 1\n' >"$POSTRM"
+  run_job host.software.remove
+  expect "the postrm of mariadb-server could not be put back" cp -p "$SAVED_POSTRM" "$POSTRM"
+  job_failed host.error.exec_failed
+  DPKG_STATUS=$(dpkg-query -W -f='${db:Status-Abbrev}' mariadb-server 2>&1)
+  DPKG_STATUS=${DPKG_STATUS% }
+  expect "dpkg-query says '$DPKG_STATUS', not a removal begun" \
+    grep -qE '^[rp][HUFWt]' <<<"$DPKG_STATUS"
+  expect "the mark mariadb.removing is not there" test -e "$MARKS/mariadb.removing"
+  state_is partial
+}
+
+cut_removal_then_install() {
+  local data_file data_directory down started=dpkg
+  fresh_server
+  data_file=$(inode "$DATA/ibdata1")
+  data_directory=$(inode "$DATA")
+  expect "there is no $DATA/ibdata1 to compare with" test "$data_file" != none
+  cut_removal
+  down=$(systemctl is-active mariadb.service)
+  run_job host.software.install
+  job_done
+  ! grep -qx 'start mariadb' "$OUT/logs/job-$JOBS-install.log" || started="the agent"
+  state_is installed
+  package_installed mariadb-server
+  service_is active enabled
+  expect "3306 does not listen on 127.0.0.1 alone" port_is_local
+  expect "$DATA/ibdata1 is another file" test "$(inode "$DATA/ibdata1")" = "$data_file"
+  expect "$DATA is another directory" test "$(inode "$DATA")" = "$data_directory"
+  no_marks
+  report 9 "an installation over a removal that was cut brings the server back" \
+    "dpkg-query said '$DPKG_STATUS', the service was $down, started by $started"
+}
+
+cut_removal_then_removal() {
+  local data_file down
+  fresh_server
+  data_file=$(inode "$DATA/ibdata1")
+  cut_removal
+  down=$(systemctl is-active mariadb.service)
+  expect "the server still runs, so the removal may have asked it" test "$down" != active
+  run_job host.software.remove
+  job_done
+  state_is absent
+  package_not_installed mariadb-server
+  expect "$DATA/ibdata1 is gone or new" test "$(inode "$DATA/ibdata1")" = "$data_file"
+  no_marks
+  report 10 "a removal that was cut is finished without asking the server" \
+    "dpkg-query said '$DPKG_STATUS', the service was $down"
+}
+
+all_packages() {
+  dpkg-query -W -f='${Package} ${db:Status-Abbrev} ${Version}\n' | sort
+}
+
+newer_data() {
+  local candidate version newer flag data_file data_directory beside packages refusal
+  fresh_server
+  run_job host.software.remove
+  job_done
+  candidate=$(apt-cache policy mariadb-server | awk '$1 == "Candidate:" { print $2 }')
+  version=${candidate#*:}
+  expect "apt offers no version of mariadb-server: '$candidate'" \
+    grep -qE '^[0-9]+\.[0-9]+\.' <<<"$version"
+  newer=$((${version%%.*} + 1)).0
+  version=$(cut -d . -f 1,2 <<<"$version")
+  flag=$DATA/debian-$newer.flag
+  expect "the flag $flag could not be written" touch "$flag"
+  data_file=$(inode "$DATA/ibdata1")
+  data_directory=$(inode "$DATA")
+  beside=$(ls -di /var/lib/mysql*)
+  packages=$(all_packages)
+  run_job host.software.install
+  job_failed host.error.foreign
+  detail_names "version $newer"
+  detail_names "offers $version"
+  refusal=$JOB_DETAIL
+  expect "$DATA is another directory" test "$(inode "$DATA")" = "$data_directory"
+  expect "$DATA/ibdata1 is gone or new" test "$(inode "$DATA/ibdata1")" = "$data_file"
+  expect "something appeared or left beside $DATA: $(ls -d /var/lib/mysql* | tr '\n' ' ')" \
+    test "$(ls -di /var/lib/mysql*)" = "$beside"
+  expect "the packages of the machine changed" test "$(all_packages)" = "$packages"
+  state_is absent
+  no_marks
+  rm -f "$flag"
+  run_job host.software.install
+  job_done
+  state_is installed
+  service_is active enabled
+  expect "$DATA/ibdata1 is another file" test "$(inode "$DATA/ibdata1")" = "$data_file"
+  no_marks
+  report 11 "data of a newer version refuses the installation and stays where it is" "$refusal"
+}
+
+socket_enabled() {
+  local refusal enabled active listening
+  fresh_server
+  expect "the administrator could not enable mariadb.socket" systemctl enable mariadb.socket
+  run_job host.software.remove
+  job_done
+  expect "the removal took the enablement of mariadb.socket" test -L "$SOCKET_LINK"
+  run_job host.software.install
+  job_failed host.error.foreign
+  detail_names "mariadb.socket"
+  refusal=$JOB_DETAIL
+  enabled=$(systemctl is-enabled mariadb.socket 2>&1)
+  active=$(systemctl is-active mariadb.socket 2>&1)
+  listening=$(port_listeners | tr '\n' ' ')
+  expect "mariadb.socket is $enabled, so it was touched" test "$enabled" = enabled
+  service_is inactive disabled
+  state_is partial
+  expect "mariadb.socket could not be turned off" systemctl disable --now mariadb.socket
+  run_job host.software.install
+  job_done
+  state_is installed
+  service_is active enabled
+  expect "3306 does not listen on 127.0.0.1 alone" port_is_local
+  no_marks
+  report 12 "an enabled mariadb.socket fails the installation until it is turned off" \
+    "$refusal; after the refusal the socket was $enabled and $active, 3306 listened on '${listening% }'"
+}
+
+lost_and_found() {
+  local directory=$DATA/lost+found shown=no databases
+  fresh_server
+  expect "$directory could not be made" install -d -m 0700 -o root -g root "$directory"
+  databases=$(mariadb --batch --skip-column-names -e 'SHOW DATABASES')
+  [[ $databases != *lost+found* ]] || shown=yes
+  run_job host.software.remove
+  job_done
+  state_is absent
+  package_not_installed mariadb-server
+  expect "$directory is not as it was" \
+    test "$(stat -c '%F %U:%G %a' "$directory" 2>&1)" = "directory root:root 700"
+  no_marks
+  report 13 "a lost+found in the data does not hold the removal of an empty server" \
+    "the server listed it among its databases: $shown"
+}
+
+window_of_apt() {
+  local before_job
+  scrub
+  package_not_installed mariadb-server
+  expect "$DATA exists" test ! -e "$DATA"
+  expect "$SETTINGS exists" test ! -e "$SETTINGS"
+  start_watch
+  expect "the foreign listener did not start" systemd-run --quiet --collect --unit=keel-stand-foreign \
+    python3 -c \
+    'import socket, time; s = socket.socket(); s.bind(("0.0.0.0", 3306)); s.listen(); time.sleep(3600)'
+  expect "the watch did not see the foreign address $ANY" \
+    eventually 30 grep -qE "^sample .* $ANY( |$)" "$SAMPLES"
+  sleep 1
+  expect "the foreign listener could not be stopped" systemctl stop keel-stand-foreign.service
+  expect "3306 is still taken after the foreign listener stopped" eventually 30 port_is_free
+  sleep 0.5
+  before_job=$(grep -c '^sample ' "$SAMPLES")
+  run_job host.software.install
+  stop_watch window
+  job_done
+  read_samples "$before_job"
+  loopback_alone
+  expect "the watch began the job with $SETTINGS $FIRST" test "$FIRST" = absent
+  expect "3306 listened in $UNCOVERED samples without $SETTINGS" test "$UNCOVERED" -eq 0
+  expect "no sample shows $SETTINGS before the first listener" test "$AHEAD" -gt 0
+  state_is installed
+  no_marks
+  report 14 "on clean data the settings of the panel are there before 3306 first listens" \
+    "the watch saw $ANY of the control; $TOTAL samples of the job, $AHEAD with the file and no listener, then $SEEN with $LOOPBACK"
+}
+
 prepare
 JOBS=0
 set +e
@@ -377,3 +623,9 @@ installation_again
 held_removal
 foreign_settings
 live_questions
+cut_removal_then_install
+cut_removal_then_removal
+newer_data
+socket_enabled
+lost_and_found
+window_of_apt
