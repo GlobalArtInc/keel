@@ -1474,12 +1474,13 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   is a `cron_run` row (`job`, `scheduled_at`, `started_at`, `finished_at`, `outcome` among
   `running`, `ok`, `failed`, `skipped`, `interrupted`, `error`). The setting `cron.overrides`, an
   object from job id to schedule at admin level, changes a job's schedule without a build.
-  `cron::api` also says a schedule in words and takes it from lists. `Pace` knows the expressions
-  for every hour, every 6 and 12 hours, a day, a week and a month at a whole hour (the day of the
-  month 1 to 28); any other one is `own`. `Pace::said` gives the words of an expression, or the
-  expression itself when it is `own`. A form takes the fields `every`, `at`, `weekday`, `day` and
-  `schedule` by flattening `Timing`: with `every` given and not `own` the expression is built from
-  the fields, otherwise `schedule` is taken as it is.
+  `cron::api` also says a schedule in words and takes it from lists. `Pace` knows the
+  expressions for every hour, every 6 and 12 hours, a day, a week and a month at a whole hour
+  (the day of the month 1 to 28); any other one is `own`. `Pace::said` gives the words of an
+  expression, or the expression itself when it is `own`; words that name an hour say that it is
+  UTC. A form takes the fields `every`, `at`, `weekday`, `day` and `schedule` by flattening
+  `Timing`: with `every` given and not `own` the expression is built from the fields, otherwise
+  `schedule` is taken as it is.
   Functions, all admin-level and unowned: `cron.job.list` over the contributions joined with
   their last run, `cron.job.run { id }` starting a job now, `cron.run.list`; the menu node
   `monitor/schedule`. `cron.job.list` leaves out a job whose id belongs to a component that is

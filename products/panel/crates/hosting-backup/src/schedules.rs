@@ -32,6 +32,7 @@ const LAST_YEAR: i32 = 9999;
 const FOR_ADMINISTRATORS: &str = "$principal.level in ['admin', 'owner']";
 const FOR_EVERYBODY_ELSE: &str = "!($principal.level in ['admin', 'owner'])";
 const COPIED: &str = "mode != 'off'";
+const NOT_COPIED: &str = "hosting.backup.rules.scope.none";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -84,7 +85,7 @@ struct ScheduleCreate {
         range(min = 0, max = KEEP_MAX),
         extend(
             "x-keel" = json!({ "level": "admin" }),
-            "x-ui" = json!({ "help": "hosting.backup.help.keepLocal" })
+            "x-ui" = json!({ "help": "hosting.backup.help.keepLocal", "unlimited": false })
         )
     )]
     keep_local: Option<u32>,
@@ -93,7 +94,7 @@ struct ScheduleCreate {
         range(min = 0, max = KEEP_REMOTE_MAX),
         extend(
             "x-keel" = json!({ "level": "admin" }),
-            "x-ui" = json!({ "help": "hosting.backup.help.keepRemote" })
+            "x-ui" = json!({ "help": "hosting.backup.help.keepRemote", "unlimited": false })
         )
     )]
     keep_remote: Option<u32>,
@@ -103,7 +104,7 @@ struct ScheduleCreate {
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "level": "admin", "options": STORAGES }),
-            "x-ui" = json!({ "help": "hosting.backup.help.storage" })
+            "x-ui" = json!({ "help": "hosting.backup.help.storage", "clearable": true })
         )
     )]
     storage: Option<Option<String>>,
@@ -131,7 +132,7 @@ struct ScheduleEdit {
         range(min = 0, max = KEEP_MAX),
         extend(
             "x-keel" = json!({ "level": "admin" }),
-            "x-ui" = json!({ "help": "hosting.backup.help.keepLocal" })
+            "x-ui" = json!({ "help": "hosting.backup.help.keepLocal", "unlimited": false })
         )
     )]
     keep_local: Option<Option<u32>>,
@@ -141,7 +142,7 @@ struct ScheduleEdit {
         range(min = 0, max = KEEP_REMOTE_MAX),
         extend(
             "x-keel" = json!({ "level": "admin" }),
-            "x-ui" = json!({ "help": "hosting.backup.help.keepRemote" })
+            "x-ui" = json!({ "help": "hosting.backup.help.keepRemote", "unlimited": false })
         )
     )]
     keep_remote: Option<Option<u32>>,
@@ -151,7 +152,7 @@ struct ScheduleEdit {
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "level": "admin", "options": STORAGES }),
-            "x-ui" = json!({ "help": "hosting.backup.help.storage" })
+            "x-ui" = json!({ "help": "hosting.backup.help.storage", "clearable": true })
         )
     )]
     storage: Option<Option<String>>,
@@ -220,12 +221,57 @@ fn next_of(mode: &str, next: DateTime<Utc>) -> Result<DateTime<Utc>> {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "HostingBackupScheduleRow")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupScheduleRow",
+    rename_all = "camelCase"
+)]
 struct Listed {
-    #[serde(flatten)]
-    row: schedule::Model,
+    id: String,
+    account_id: String,
+    site_id: String,
+    domain: String,
+    schedule: String,
+    keep: i32,
+    next_at: Option<DateTime<Utc>>,
+    mode: String,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    keep_local: Option<i32>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    keep_remote: Option<i32>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    storage: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
     when: String,
+}
+
+impl Listed {
+    fn of(row: schedule::Model, texts: &dyn Texts, lang: &str) -> Self {
+        let (when, next_at) = if row.is_off() {
+            let said = texts.text(lang, NOT_COPIED, &Value::Null);
+            (said.unwrap_or_else(|| NOT_COPIED.to_owned()), None)
+        } else {
+            (Pace::said(texts, lang, &row.schedule), Some(row.next_at))
+        };
+        Self {
+            id: row.id,
+            account_id: row.account_id,
+            site_id: row.site_id,
+            domain: row.domain,
+            schedule: row.schedule,
+            keep: row.keep,
+            next_at,
+            mode: row.mode,
+            keep_local: row.keep_local,
+            keep_remote: row.keep_remote,
+            storage: row.storage_id,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            when,
+        }
+    }
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -283,10 +329,7 @@ impl ListSource for Listing {
         let data = page
             .data
             .into_iter()
-            .map(|row| Listed {
-                when: Pace::said(texts.as_ref(), lang, &row.schedule),
-                row,
-            })
+            .map(|row| Listed::of(row, texts.as_ref(), lang))
             .collect();
         Ok(Page {
             data,
@@ -365,7 +408,7 @@ fn show_acting(row: &mut schedule::Model, rule: Option<&rule::Model>) {
     let mut copied = row.clone();
     copied.mode = schedule::OWN.to_owned();
     let plan = Plan::of(rule, Some(&copied));
-    row.keep_local = i32::try_from(plan.local).ok();
+    row.keep_local = row.keep_local.or(Some(row.keep));
     row.keep_remote = Some(
         plan.remote
             .as_ref()
@@ -624,7 +667,8 @@ fn sections(form: Form) -> Form {
     Timing::shown(
         form.page("when", Timing::FIELDS)
             .show_if(COPIED)
-            .page("keeping", ["keepLocal", "storage", "keepRemote", "keep"]),
+            .page("keeping", ["keepLocal", "storage", "keepRemote", "keep"])
+            .show_if(COPIED),
     )
     .field("keepRemote")
     .show_if("storage")

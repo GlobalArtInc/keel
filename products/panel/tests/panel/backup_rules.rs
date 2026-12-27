@@ -19,6 +19,8 @@ const RULE_EDIT: &str = "hosting.backup.rule.edit";
 pub(crate) const SCHEDULE_CREATE: &str = "hosting.backup.schedule.create";
 const SCHEDULE_EDIT: &str = "hosting.backup.schedule.edit";
 const SCHEDULE_DELETE: &str = "hosting.backup.schedule.delete";
+const SCHEDULE_GET: &str = "hosting.backup.schedule.get";
+const SCHEDULE_LIST: &str = "hosting.backup.schedule.list";
 pub(crate) const DELETE: &str = "hosting.backup.delete";
 
 pub(crate) fn instant(at: &str) -> DateTime<Utc> {
@@ -462,20 +464,42 @@ async fn a_client_moves_its_schedule_and_neither_what_the_administrator_set_nor_
     assert_eq!(code, ErrorCode::Forbidden);
 
     let nightly = json!({ "site": site_id, "schedule": "0 3 * * *" });
-    let id = created(&harness, SCHEDULE_CREATE, nightly).await;
+    let begun = harness.call(Who::A1, SCHEDULE_CREATE, nightly).await;
+    let id = data(&begun)["id"].as_str().expect("an id").to_owned();
     let state = "SELECT mode || ' ' || schedule || ' ' || keep::text || ' ' || keep_local::text || ' ' || keep_remote::text || ' ' || to_char(next_at AT TIME ZONE 'UTC', 'YYYY') FROM hosting_backup_schedule";
     let limits = json!({ "id": id, "schedule": "0 3 * * *", "keepLocal": 2, "keepRemote": 1, "storage": STORAGE });
     data(&harness.call(Who::Admin, SCHEDULE_EDIT, limits).await);
     let moved = json!({ "id": id, "schedule": "0 4 * * *", "keep": 5 });
     let moved = harness.call(Who::A1, SCHEDULE_EDIT, moved).await;
-    assert_eq!(data(&moved).get("storage"), None);
     assert_eq!(rows(&harness, state).await, ["own 0 4 * * * 5 2 1 2026"]);
+    let opened = harness
+        .call(Who::A1, SCHEDULE_GET, json!({ "id": id }))
+        .await;
+    let listed = harness.call(Who::A1, SCHEDULE_LIST, json!({})).await;
+    let shown = [
+        data(&begun),
+        data(&moved),
+        data(&opened),
+        &data(&listed)["data"][0],
+    ];
+    for row in shown {
+        assert_eq!(row["mode"], "own", "{row}");
+        for hidden in ["keepLocal", "keepRemote", "storage"] {
+            assert_eq!(row.get(hidden), None, "{hidden} in {row}");
+        }
+    }
     let reset = json!({ "id": id, "schedule": "0 4 * * *", "keepLocal": null });
     let (code, _) = refused(&harness, Who::A1, SCHEDULE_EDIT, reset).await;
     assert_eq!(code, forbidden);
 
     let off = json!({ "id": id, "schedule": "0 4 * * *", "keep": 5, "mode": "off" });
     data(&harness.call(Who::Admin, SCHEDULE_EDIT, off).await);
+    let listed = harness.call(Who::A1, SCHEDULE_LIST, json!({})).await;
+    let row = &data(&listed)["data"][0];
+    assert_eq!(
+        json!([row["mode"], row["when"], row["nextAt"]]),
+        json!(["off", "not backed up", null])
+    );
     let back = json!({ "id": id, "schedule": "0 1 * * *" });
     let ids = json!({ "ids": [id] });
     for (function, params, key) in [
@@ -651,5 +675,25 @@ async fn an_exception_made_as_offered_keeps_the_number_of_the_rule_and_follows_i
         data(&listed)["data"][1]["keeps"],
         "3 on the server, 14 in “Attic”"
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_exception_with_nothing_on_the_server_opens_with_nothing_while_the_rule_is_off() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 3, 14).await;
+
+    let own = json!({ "site": site_id, "schedule": "0 4 * * *", "keepLocal": 0, "keepRemote": 14, "storage": STORAGE });
+    let id = data(&harness.call(Who::Admin, SCHEDULE_CREATE, own).await)["id"].clone();
+    let paused =
+        json!({ "enabled": false, "schedule": "0 3 * * *", "keepLocal": 3, "keepRemote": 0 });
+    data(&harness.call(Who::Admin, RULE_EDIT, paused).await);
+    let opened = harness
+        .call(Who::Admin, SCHEDULE_GET, json!({ "id": id }))
+        .await;
+    assert_eq!(data(&opened)["keepLocal"], 0);
     harness.finish().await;
 }

@@ -243,7 +243,10 @@ pub struct Timing {
     #[schemars(extend("default" = "monday"))]
     pub weekday: Option<Weekday>,
     #[serde(default)]
-    #[schemars(range(min = 1, max = DAY_MAX), extend("default" = 1))]
+    #[schemars(
+        range(min = 1, max = DAY_MAX),
+        extend("default" = 1, "x-ui" = json!({ "unlimited": false }))
+    )]
     pub day: Option<u8>,
     #[serde(default)]
     #[schemars(

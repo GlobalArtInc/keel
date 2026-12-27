@@ -47,7 +47,7 @@ struct RuleEdit {
     #[serde(default)]
     #[schemars(
         range(min = 0, max = KEEP_REMOTE_MAX),
-        extend("x-ui" = json!({ "help": "hosting.backup.help.keepRemote" }))
+        extend("x-ui" = json!({ "help": "hosting.backup.help.keepRemote", "unlimited": false }))
     )]
     keep_remote: Option<u32>,
     #[serde(default)]
@@ -55,7 +55,7 @@ struct RuleEdit {
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "options": STORAGES }),
-            "x-ui" = json!({ "help": "hosting.backup.help.storage" })
+            "x-ui" = json!({ "help": "hosting.backup.help.storage", "clearable": true })
         )
     )]
     storage: Option<String>,

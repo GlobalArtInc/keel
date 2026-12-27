@@ -26,7 +26,9 @@ pub struct Model {
     pub keep: i32,
     pub next_at: DateTimeUtc,
     pub mode: String,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     pub keep_local: Option<i32>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     pub keep_remote: Option<i32>,
     #[serde(rename = "storage")]
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
