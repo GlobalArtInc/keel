@@ -80,12 +80,12 @@ curl -fsSL https://dl.globalart.hu/keel/install.sh \
 The beta channel has everything shown on this page. The stable channel is an earlier version with
 KeelPanel and KeelDNS alone; leave out `--channel beta` to get it.
 
-The installer checks the signature of the release, sets everything up and prints a one-time link
-that creates the first administrator. The panel listens on `127.0.0.1:1500`, so from your computer:
+The installer checks the signature of the release, sets everything up and prints a one-time link.
+Open it to create the first administrator: the panel answers on port 1500 of the server, with a
+self-signed certificate whose fingerprint the installer prints.
 
-```sh
-ssh -L 1500:127.0.0.1:1500 root@<server>
-```
+If you closed the panel to the network with `--listen 127.0.0.1:1500`, reach it through
+`ssh -L 1500:127.0.0.1:1500 root@<server>`.
 
 Turn on KeelContainers and KeelKube under Settings, Installation, Products. KeelContainers works on
 Debian 13 and needs one more command as root, `keel containers setup`.

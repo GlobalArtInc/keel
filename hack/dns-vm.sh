@@ -33,9 +33,10 @@ usage: hack/dns-vm.sh install <keel binary or tar.zst>
 Proves the dns bundle on a virtual machine with bind, run as root from a
 checkout of the repository.
 
-"install" runs deploy/install.sh --product dns --binary <archive> --yes, which
-installs bind9 from the distribution, prepares $ZONES_DIR, $INCLUDE_DIR, an
-empty $INDEX and the line $INCLUDE_LINE in $NAMED_LOCAL, and prints the setup
+"install" runs deploy/install.sh --product dns --listen 127.0.0.1:1500
+--binary <archive> --yes, which installs bind9 from the distribution,
+prepares $ZONES_DIR, $INCLUDE_DIR, an empty $INDEX and the line
+$INCLUDE_LINE in $NAMED_LOCAL, and prints the setup
 link. Then it checks what the installer did. Open the link, create the
 administrator and, to prove the browser too, a zone on the Zones screen.
 
@@ -95,7 +96,7 @@ install_keel() {
   [ -f deploy/install.sh ] || fail "deploy/install.sh is missing; run from a checkout of the repository"
   local log
   log=$(mktemp)
-  if ! bash deploy/install.sh --product dns --binary "$archive" --yes 2>&1 | tee "$log"; then
+  if ! bash deploy/install.sh --product dns --listen 127.0.0.1:1500 --binary "$archive" --yes 2>&1 | tee "$log"; then
     fail "deploy/install.sh failed; its output is in $log"
   fi
   check "$UNIT is active" systemctl is-active --quiet "$UNIT"
