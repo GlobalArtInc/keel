@@ -443,4 +443,19 @@ describe('the screen of a new container', () => {
     await filled.click('.cancel');
     expect(filled.leave).toHaveBeenCalledTimes(1);
   });
+
+  it('holds unsaved input until the server accepts the container', async () => {
+    const { screen, click, named, leave } = await render();
+    expect(screen.unsaved()).toBe(false);
+
+    await named();
+    expect(screen.unsaved()).toBe(true);
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+
+    await click('.create');
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(screen.unsaved()).toBe(false);
+  });
 });
