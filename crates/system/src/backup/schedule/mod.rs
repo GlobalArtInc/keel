@@ -2,6 +2,7 @@ pub(super) mod archive;
 mod entity;
 mod form;
 mod problem;
+mod summary;
 mod take;
 mod tend;
 
@@ -14,6 +15,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use crate::cron::api::CronJob;
 
 pub(super) use entity::without;
+pub(super) use summary::notice;
 pub(super) use take::{Draft, LEFTOVER, blocking, swept, unstopped};
 
 pub const GET: &str = "backup.schedule.get";

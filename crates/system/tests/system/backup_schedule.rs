@@ -339,7 +339,7 @@ fn an_archive_that_waits_for_its_restore_stays_and_a_disconnected_storage_leaves
         data(&stand.harness, DELETE, batch).await;
         let left = data(&stand.harness, GET, json!({})).await;
         let fields = ["storage", "storageName", "keepLocal", "keepRemote"];
-        let wanted = json!([null, null, 1, 0]);
+        let wanted = json!([null, null, 1, 30]);
         assert_eq!(json!(fields.map(|field| &left[field])), wanted);
         stand.harness.finish().await;
     });
@@ -398,6 +398,70 @@ fn a_schedule_without_a_place_a_password_or_an_administrator_is_refused() {
                 .rows("SELECT id FROM backup_schedule")
                 .await
                 .is_empty()
+        );
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn the_form_reads_the_pace_and_suggests_numbers_and_a_storage() {
+    limited(async || {
+        let stand = standing(json!({})).await;
+        let harness = &stand.harness;
+        let unset = data(harness, GET, json!({})).await;
+        let fields = [
+            "enabled",
+            "every",
+            "at",
+            "customerData",
+            "keepLocal",
+            "keepRemote",
+        ];
+        let wanted = json!([false, "day", "02:00", false, 3, 30]);
+        assert_eq!(json!(fields.map(|field| &unset[field])), wanted);
+        assert!(unset["storageHint"].is_string(), "{unset}");
+
+        let weekly = json!({
+            "enabled": true, "every": "week", "at": "23:00", "weekday": "sunday", "keepLocal": 1,
+        });
+        let edited = data(harness, EDIT, weekly).await;
+        let fields = ["schedule", "every", "at", "weekday"];
+        let wanted = json!(["0 23 * * 0", "week", "23:00", "sunday"]);
+        assert_eq!(json!(fields.map(|field| &edited[field])), wanted);
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn the_notice_of_the_list_tells_what_the_schedule_does() {
+    limited(async || {
+        let stand = standing(sealing()).await;
+        let harness = &stand.harness;
+        let off = data(harness, LIST, json!({})).await;
+        assert_eq!(off["notice"]["tone"], json!("warning"));
+        assert_eq!(off["notice"]["open"]["screen"], json!(EDIT));
+        let read = data(harness, GET, json!({})).await;
+        assert_eq!(read["storageHint"], Value::Null);
+
+        let changes = json!({ "keepLocal": 3, "keepRemote": 30 });
+        data(harness, EDIT, with(form(&stand.id), changes)).await;
+        let on = data(harness, LIST, json!({})).await;
+        assert_eq!(on["notice"]["tone"], json!("info"));
+        assert_eq!(
+            on["notice"]["title"],
+            json!(
+                "Every day at 02:00 UTC. Copies kept on this server: 3, in the storage “copies”: 30. Next: 2026-09-22 02:00."
+            )
+        );
+
+        stand
+            .run("UPDATE backup_schedule SET error = 'backup.schedule.error.no_room'")
+            .await;
+        let failed = data(harness, LIST, json!({})).await;
+        assert_eq!(failed["notice"]["tone"], json!("warning"));
+        assert_eq!(
+            failed["notice"]["text"],
+            json!("There is no room left on the disk for the archive")
         );
         stand.harness.finish().await;
     });

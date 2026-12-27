@@ -882,7 +882,9 @@ the host agent through the attach hook, so `keel backup` carries them without st
 **The schedule of the panel.** `backup.schedule.get`, `backup.schedule.edit` and `backup.schedule.run`
 are for the level `admin`, and `backup.schedule.storages` offers the storages with a password. The
 schedule is off until somebody turns it on. No copy on this server is allowed only with a storage, and
-a storage needs a number of copies of at least one. `backup.schedule.get` also gives `storageName`. The
+a storage needs a number of copies of at least one. `backup.schedule.get` also gives `storageName`, and
+the time both as five fields and as `every`, `at`, `weekday` and `day`; `backup.schedule.edit` takes
+either and is the screen behind the button of the list. The
 job `backup.schedule.hourly`, on the hour, looks whether the time has come, so the schedule is exact to
 an hour. A time that was missed while the panel stood still gives one copy, no matter how many were
 missed. The copy is made by `backup.schedule.take`, an internal task of the mode `read` in the class
@@ -904,7 +906,10 @@ without paths; the whole error is in the log of the panel.
 `here` says whether the archive is on this server; `places` names where a copy lies in words that are
 ready to be shown, "Server" in the language of the person and then the names of the storages, and is a
 column of the screen; `sending` is `waiting`, `sending`, `failed` or `null`; `state` is `ready`,
-`sending` or `unsent`; `scheduled` and `customerData` say who made it and what is in it. A row can be
+`sending` or `unsent`, and `reason` says why a copy did not arrive; `scheduled` and `customerData` say
+who made it and what is in it; `taken` is the time in the time zone of the reader, which the questions
+before a restore and a deletion show. The notice above the list says what the schedule does, warns when
+it is off and warns with the reason when its last copy failed. A row can be
 downloaded, restored and deleted, and a copy that is only in a storage too: `backup.download` streams it
 from there without a file on this server, and a restore fetches it first. `backup.delete` removes the
 archive from this server and from the storages. It refuses the whole choice when one of the archives
