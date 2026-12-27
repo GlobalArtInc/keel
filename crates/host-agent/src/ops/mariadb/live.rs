@@ -31,6 +31,7 @@ SELECT HEX(EVENT_DEFINITION), STATUS FROM information_schema.EVENTS WHERE EVENT_
 const LOADER: &str = "SELECT JSON_VALUE(Priv, '$.account_locked') IN ('1', 'true'), JSON_VALUE(Priv, '$.access') FROM mysql.global_priv WHERE User = 'keel.definer.hp_kept'";
 const LOCKED: &str = "1\t0";
 const OPENED: &str = "SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE = 'SHOW CREATE ROUTINE' AND GRANTEE = \"'hp_kept_own'@'localhost'\"";
+const OWNERS: &str = "SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA = 'hp_kept' UNION ALL SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = 'hp_kept' UNION ALL SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA = 'hp_kept' UNION ALL SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = 'hp_kept'";
 
 struct Live {
     bin: PathBuf,
@@ -578,10 +579,14 @@ fn a_live_dump_shows_its_routines_to_the_login_that_may_change_them() {
         );
     };
     rights(true);
-    live.root("CREATE TABLE hp_kept.t (a INT); CREATE PROCEDURE hp_kept.p() SELECT 'seen';");
+    live.root("CREATE TABLE hp_kept.t (a INT); CREATE VIEW hp_kept.v AS SELECT a FROM hp_kept.t; CREATE TRIGGER hp_kept.r BEFORE INSERT ON hp_kept.t FOR EACH ROW SET NEW.a = 7; CREATE EVENT hp_kept.e ON SCHEDULE EVERY 1 YEAR STARTS '2030-01-01' DO DELETE FROM hp_kept.t; CREATE PROCEDURE hp_kept.p() SELECT 'seen';");
     let dump = json!({ "root": "dumps", "name": "keel-panel-3.sql" });
     run(json!({ "statement": "dump", "database": "hp_kept", "dest": dump }));
     run(json!({ "statement": "import", "database": "hp_kept", "source": dump }));
+    assert_eq!(
+        live.root(OWNERS),
+        ["keel.definer.hp_kept@localhost"; 4].join("\n")
+    );
     let version = live.root("SELECT VERSION()");
     let mut numbers = version
         .split('.')

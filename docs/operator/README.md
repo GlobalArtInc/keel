@@ -658,6 +658,17 @@ creates them again. The log of the restore names those it finds. On MariaDB befo
 not see the text of procedures and functions after a restore, and `mariadb-dump --routines` of the customer
 fails; the backups of the panel are not affected.
 
+An update does not change the owners of what was restored before it. This lists the views, routines,
+triggers and events of the databases with their owners:
+
+```
+mariadb -e "SELECT 'view' AS kind, TABLE_SCHEMA AS db, TABLE_NAME AS name, DEFINER AS owner FROM information_schema.VIEWS UNION ALL SELECT 'routine', ROUTINE_SCHEMA, ROUTINE_NAME, DEFINER FROM information_schema.ROUTINES UNION ALL SELECT 'trigger', TRIGGER_SCHEMA, TRIGGER_NAME, DEFINER FROM information_schema.TRIGGERS UNION ALL SELECT 'event', EVENT_SCHEMA, EVENT_NAME, DEFINER FROM information_schema.EVENTS"
+```
+
+Leave out what the databases `mysql` and `sys` hold. In a database of a site the owner is a login of that
+site or `keel.definer.<database>`. When it is anybody else, take a new backup of the site and restore it
+at once: what the database holds then belongs to its own account.
+
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the
 restored one is complete, so an error leaves that database as it was. An object only a superuser of
