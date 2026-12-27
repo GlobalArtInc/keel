@@ -37,7 +37,7 @@ export function eventKind(warning: boolean, t: Translate): EventKind {
           <tr>
             <td class="when">{{ row.when }}</td>
             @if (typed()) {
-              <td>
+              <td class="when">
                 <span class="state" [attr.data-tone]="row.tone">{{ row.type }}</span>
               </td>
             }

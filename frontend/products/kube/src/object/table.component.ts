@@ -100,6 +100,9 @@ import type { Opening } from './object';
       overflow-wrap: normal;
     }
     @media (max-width: 640px) {
+      th.number {
+        white-space: normal;
+      }
       table.stacks,
       .stacks tbody,
       .stacks tr,
