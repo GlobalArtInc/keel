@@ -18,7 +18,7 @@ pub use crate::call::{AfterContext, Call};
 pub use crate::clock::Clock;
 pub use crate::component::{
     ComponentDef, ComponentFacts, ComponentPrograms, ProgramNow, ProgramOpen, ProgramRemoval,
-    ProgramState, ProgramTarget,
+    ProgramState, ProgramSwitch, ProgramTarget,
 };
 pub use crate::config::ConfigSection;
 pub use crate::context::Context;

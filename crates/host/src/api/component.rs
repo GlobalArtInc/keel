@@ -100,13 +100,16 @@ impl Units {
         Origin::new(&self.product, call.principal(), call.request_id())
     }
 
-    fn installed(&self, statuses: Vec<ServiceStatus>) -> Result<Vec<ServiceNow>> {
+    fn installed<'a>(
+        units: impl Iterator<Item = &'a ServiceUnit>,
+        statuses: Vec<ServiceStatus>,
+    ) -> Result<Vec<ServiceNow>> {
         let mut known: BTreeMap<String, ServiceStatus> = statuses
             .into_iter()
             .map(|status| (status.name.clone(), status))
             .collect();
-        let mut found = Vec::with_capacity(self.units.len());
-        for unit in &self.units {
+        let mut found = Vec::new();
+        for unit in units {
             let ServiceUnit { name, .. } = unit;
             if name.contains('*') {
                 found.extend(known.extract_if(.., |name, _| unit.version(name).is_some()));
@@ -144,21 +147,32 @@ impl ComponentServices for Units {
             .unwrap_or_else(|| name.to_owned())
     }
 
-    fn covers(&self, name: &str) -> bool {
-        self.units.iter().any(|unit| unit.covers(name))
+    fn declared(&self, name: &str) -> Option<String> {
+        let unit = self.units.iter().find(|unit| unit.covers(name))?;
+        Some(unit.name.clone())
     }
 
     async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>> {
         let executor = call.require::<dyn HostExecutor>()?;
         let host = executor.on(self.origin(&call));
-        self.installed(host.services().status().await?)
+        Self::installed(self.units.iter(), host.services().status().await?)
     }
 
-    async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+    async fn bring(
+        &self,
+        call: Call<()>,
+        target: ServiceTarget,
+        only: &[String],
+    ) -> Result<Vec<ServiceOutcome>> {
         let executor = call.require::<dyn HostExecutor>()?;
         let host = executor.on(self.origin(&call));
         let services = host.services();
-        let found = self.installed(services.status().await?)?;
+        let chosen: Vec<&ServiceUnit> = self
+            .units
+            .iter()
+            .filter(|unit| only.contains(&unit.name))
+            .collect();
+        let found = Self::installed(chosen.iter().copied(), services.status().await?)?;
         let mut due: Vec<&ServiceNow> = found
             .iter()
             .filter(|now| now.enabled.is_none() || !now.is(target))
@@ -182,7 +196,7 @@ impl ComponentServices for Units {
         if target == ServiceTarget::Running {
             sleep(FIRST_BREATH).await;
         }
-        let after = self.installed(services.status().await?)?;
+        let after = Self::installed(chosen.iter().copied(), services.status().await?)?;
         Ok(after
             .into_iter()
             .map(|now| ServiceOutcome {
@@ -481,6 +495,10 @@ impl HostPrograms {
 
 #[async_trait]
 impl ComponentPrograms for HostPrograms {
+    fn ids(&self) -> Vec<String> {
+        self.programs.iter().map(|id| (*id).to_owned()).collect()
+    }
+
     fn opens(&self) -> Vec<ProgramOpen> {
         self.opens.iter().map(|(_, open)| open.clone()).collect()
     }
@@ -593,7 +611,10 @@ mod tests {
             ServiceTarget::Stopped,
             ServiceTarget::Running,
         ] {
-            let outcomes = units.bring(asking(&recorder), target).await.unwrap();
+            let outcomes = units
+                .bring(asking(&recorder), target, &units.names())
+                .await
+                .unwrap();
             let names: Vec<&str> = outcomes.iter().map(|one| one.now.name.as_str()).collect();
             assert_eq!(names, ["php", "nginx"]);
             assert!(outcomes.iter().all(|one| one.now.is(target)));
@@ -611,6 +632,34 @@ mod tests {
                 sent("start", "php"),
                 asked(),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_named_services_are_brought_and_a_pattern_is_named_as_it_was_declared() {
+        let all = |clients: &str, enabled: bool| {
+            json!({ "services": [
+                unit("mariadb", "inactive", json!(false)),
+                unit("postgresql@17-clients", clients, json!(enabled)),
+            ] })
+        };
+        let recorder = Arc::new(Recorder::answering(vec![
+            all("active", true),
+            json!({}),
+            all("inactive", false),
+        ]));
+        let units = component_services("demo", ["mariadb", "postgresql@*-clients"]);
+        let only = [units.declared("postgresql@17-clients").unwrap()];
+        assert_eq!(only, ["postgresql@*-clients"]);
+        let outcomes = units
+            .bring(asking(&recorder), ServiceTarget::Stopped, &only)
+            .await
+            .unwrap();
+        let names: Vec<&str> = outcomes.iter().map(|one| one.now.name.as_str()).collect();
+        assert_eq!(names, ["postgresql@17-clients"]);
+        assert_eq!(
+            recorder.calls(),
+            [asked(), sent("stop", "postgresql@17-clients"), asked()]
         );
     }
 

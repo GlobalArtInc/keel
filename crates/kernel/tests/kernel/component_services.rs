@@ -78,7 +78,12 @@ impl ComponentServices for Vsftpd {
         Ok(vec![self.0.now()])
     }
 
-    async fn bring(&self, _: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+    async fn bring(
+        &self,
+        _: Call<()>,
+        target: ServiceTarget,
+        _: &[String],
+    ) -> Result<Vec<ServiceOutcome>> {
         self.0.unit().asked.push(target);
         let _open = self.0.gate.lock().await;
         let error = {

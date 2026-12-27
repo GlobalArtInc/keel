@@ -140,6 +140,8 @@
         "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
         "not_started": "{services} did not start. The log of the task says why",
         "not_stopped": "{services} did not stop. The log of the task says why",
+        "program_absent": "{name} is not installed on this server, so there is nothing to turn off",
+        "program_hide": "{name} can be turned off but not hidden",
         "stored": "The state of the components cannot be written: {reason}",
         "unknown": "No component {id} in this installation",
         "unreadable": "The state of the components cannot be read: {reason}"
