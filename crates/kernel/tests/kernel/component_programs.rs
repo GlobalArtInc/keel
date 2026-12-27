@@ -11,7 +11,8 @@ const EN: &str = r#"{ "depot": {
     "menu": { "store": "Stores" },
     "component": {
         "store": "Stores", "keeps": "All data is kept.", "left": "The data of Alpha is kept.",
-        "create_lost": "New stores cannot be created"
+        "create_lost": "New stores cannot be created", "install": "Install",
+        "drop_alpha": "Alpha is removed.", "drop_beta": "Beta is removed."
     },
     "error": { "held": "Alpha holds {count} stores" }
 } }"#;
@@ -40,6 +41,8 @@ struct State {
     asked: Vec<(ServiceTarget, Vec<String>)>,
     held: u64,
     absent: bool,
+    beta_absent: bool,
+    partial: bool,
 }
 
 impl Engines {
@@ -95,26 +98,57 @@ impl ComponentPrograms for Programs {
         vec!["alpha".to_owned(), "beta".to_owned()]
     }
 
+    fn opens(&self) -> Vec<ProgramOpen> {
+        vec![installation("alpha"), installation("beta")]
+    }
+
+    fn removals(&self) -> Vec<ProgramRemoval> {
+        let removal = |program: &str, preview: Option<&str>| ProgramRemoval {
+            function: format!("depot.{program}.drop"),
+            confirm_key: format!("depot.component.drop_{program}"),
+            preview: preview.map(str::to_owned),
+        };
+        vec![
+            removal("alpha", None),
+            removal("beta", Some("depot.beta.removal")),
+        ]
+    }
+
     async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
+        let (absent, beta_absent, partial) = {
+            let state = self.0.state();
+            (state.absent, state.beta_absent, state.partial)
+        };
         let program = |id: &str, title: &str, service: &str, absent: bool| ProgramNow {
             id: id.to_owned(),
             title: title.to_owned(),
-            state: match (absent, self.0.now(service).running) {
-                (true, _) => ProgramState::Absent,
-                (false, true) => ProgramState::Running,
-                (false, false) => ProgramState::Stopped,
+            state: match (partial, absent, self.0.now(service).running) {
+                (true, ..) => ProgramState::Partial,
+                (false, true, _) => ProgramState::Absent,
+                (false, false, true) => ProgramState::Running,
+                (false, false, false) => ProgramState::Stopped,
             },
             version: None,
             note: None,
-            open: None,
+            open: (absent || partial).then(|| installation(id)),
             count: None,
-            removal: None,
+            removal: (!absent).then(|| ProgramTarget {
+                function: format!("depot.{id}.drop"),
+                id: id.to_owned(),
+            }),
         };
-        let absent = self.0.state().absent;
         Ok(vec![
             program("alpha", "Alpha", "alphad", absent),
-            program("beta", "Beta", "betad", false),
+            program("beta", "Beta", "betad", beta_absent),
         ])
+    }
+}
+
+fn installation(program: &str) -> ProgramOpen {
+    ProgramOpen {
+        when: ProgramState::Absent,
+        label_key: "depot.component.install".to_owned(),
+        screen: format!("depot.{program}.install"),
     }
 }
 
@@ -146,7 +180,32 @@ fn init(r: &mut Registrar) -> Result<()> {
             .unowned()
             .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
     )
-    .menu(MenuNode::new("monitor/depot", "depot.store.list").label("depot.menu.store"))
+    .menu(MenuNode::new("monitor/depot", "depot.store.list").label("depot.menu.store"));
+    for name in ["depot.alpha.install", "depot.beta.install"] {
+        r.function(
+            function::<Nothing, Nothing>(name)
+                .kind(Kind::Get)
+                .level(Level::Admin)
+                .unowned()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        );
+    }
+    for name in ["depot.alpha.drop", "depot.beta.drop"] {
+        r.function(
+            function::<Nothing, Nothing>(name)
+                .kind(Kind::Action)
+                .level(Level::Admin)
+                .unowned()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        );
+    }
+    r.function(
+        function::<Nothing, ConfirmPreview>("depot.beta.removal")
+            .kind(Kind::Get)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Nothing>| async { Ok(ConfirmPreview::default()) }),
+    )
     .provide(engines.clone())
     .contribute(
         ComponentDef::new(PART, "depot.component.store")
@@ -358,5 +417,92 @@ async fn the_last_press_on_a_program_wins() {
         assert!(depot.engines.now("betad").running);
         depot.asked();
     }
+    depot.harness.finish().await;
+}
+
+#[tokio::test]
+async fn each_program_is_offered_its_own_installation_and_removal() {
+    let depot = Depot::boot().await;
+    let list = depot.harness.registry().function(LIST).expect("the list");
+    let ui = list.descriptor().ui.as_ref().expect("the screen");
+    assert_eq!(
+        ui.row_actions,
+        ["on", "off", "install", "install_2", "remove", "remove_2"]
+    );
+    let labels: Vec<Option<&str>> = ui
+        .actions
+        .iter()
+        .map(|action| action.label.as_deref())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            None,
+            None,
+            None,
+            Some("keel.component.action.install"),
+            None,
+            Some("keel.component.action.remove"),
+        ]
+    );
+    for (absent, beta_absent, partial, alpha, beta) in [
+        (
+            true,
+            false,
+            false,
+            ["install"].as_slice(),
+            ["remove_2"].as_slice(),
+        ),
+        (false, true, false, &["off", "remove"], &["install_2"]),
+        (
+            false,
+            false,
+            true,
+            &["install", "remove"],
+            &["install_2", "remove_2"],
+        ),
+    ] {
+        {
+            let mut state = depot.engines.state();
+            (state.absent, state.beta_absent, state.partial) = (absent, beta_absent, partial);
+        }
+        let reply = depot.harness.call(Who::Admin, LIST, json!({})).await;
+        let rows = reply.data().expect("the list")["data"].clone();
+        for (row, offered) in [(1, alpha), (2, beta)] {
+            let row: keel_types::expr::Context =
+                serde_json::from_value(json!({ "fields": rows[row] })).expect("a row");
+            let shown: Vec<&str> = ui
+                .actions
+                .iter()
+                .filter(|action| {
+                    let hidden = action.hidden_if.as_ref();
+                    !hidden.is_some_and(|hidden| hidden.eval(&row).expect("a condition"))
+                })
+                .map(|action| action.id.as_str())
+                .collect();
+            assert_eq!(shown, offered);
+        }
+    }
+    let asked: Vec<Value> = ui
+        .actions
+        .iter()
+        .filter(|action| action.id.starts_with("remove"))
+        .map(|action| {
+            serde_json::to_value(&action.confirm).expect("a confirmation")["from"].clone()
+        })
+        .collect();
+    assert_eq!(asked, ["keel.component.removal", "depot.beta.removal"]);
+    let reply = depot
+        .harness
+        .call(
+            Who::Admin,
+            "keel.component.removal",
+            json!({ "id": "alpha" }),
+        )
+        .await;
+    assert_eq!(
+        reply.data().expect("the window")["text"],
+        "Alpha is removed."
+    );
     depot.harness.finish().await;
 }

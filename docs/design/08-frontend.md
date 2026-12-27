@@ -382,6 +382,8 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `{ order, hidden }`, the older `{ order }` form being read as before, a composition without
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
+whose caption is the key `<entity>.action.<id>` or, when the action has a `label`, the key it names,
+so that several actions of one list can read the same,
 `confirm` (plain or `{ destructive, items, input, from }`, `input` being `count` for the number of rows or
 `name` for the value of the primary column of the one row: the dialog names what to type, the button
 stays off until the typed text equals it, Enter before that sends nothing; an action with the role
@@ -412,7 +414,9 @@ remaining actions (`upload`, `external`, `refresh`) with a label, with a divider
 groups. A single-row action is enabled when exactly one row is selected and its `hidden_if` does
 not hide it for that row; a bulk action is enabled when at least one row is selected, and one of
 the role `group` only while its `hidden_if` hides it for none of them, staying in the bar disabled
-otherwise. The `export`
+otherwise. Actions over a selection whose captions are the same key stand as one button: the first
+of them that is enabled, or the first of them, disabled, when none is, and a press runs the one
+shown, while the menu of a row keeps each of them under its own `hidden_if`. The `export`
 formats, "Refresh" and "Copy link" live in the header's "⋮" menu; each export format is a menu
 item, so the menu carries no `data-format` attributes. The selection bar stays in `tree` only. The
 `data-action` attribute moves onto the pill segment, so the end-to-end specs find an action by it.

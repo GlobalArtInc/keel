@@ -216,6 +216,11 @@ type RowKey = string | number;
 
 type Depth = 'parent' | 'nested';
 
+interface SelectionButton {
+  key: string;
+  action: Action;
+}
+
 interface MeasuredTexts {
   held: string;
   seen: CellTexts;
@@ -438,7 +443,8 @@ export interface BesideTag {
               @if (newActions().length > 0 && selectionActions().length > 0) {
                 <phx-toolbar-divider />
               }
-              @for (action of selectionActions(); track action.id) {
+              @for (button of selectionButtons(); track button.key) {
+                @let action = button.action;
                 @if (iconOf(action) === null) {
                   <button
                     phxToolbarButton
@@ -1657,6 +1663,18 @@ export class KeelListComponent {
   readonly selectionActions = computed(() =>
     selectionActionsOf(this.descriptor(), this.multiEdit()),
   );
+  protected readonly selectionButtons = computed<SelectionButton[]>(() => {
+    this.shownRows();
+    const alike = new Map<string, Action[]>();
+    for (const action of this.selectionActions()) {
+      const key = labelKeyOf(this.descriptor(), action);
+      alike.set(key, [...(alike.get(key) ?? []), action]);
+    }
+    return [...alike].map(([key, actions]) => ({
+      key,
+      action: actions.find((action) => this.selectionEnabled(action)) ?? actions[0],
+    }));
+  });
   readonly otherActions = computed(() => {
     const selection = this.selectionActions();
     return this.toolbar().filter(
@@ -2944,7 +2962,6 @@ export class KeelListComponent {
     this.wantLabels(page.data);
     const current = this.table()?.page() ?? 1;
     this.shownPage.set(current);
-    this.shownRows.set(page.data);
     if (this.notice() !== null && page.data.length === 0) {
       this.clearSelection();
     }
@@ -2953,6 +2970,7 @@ export class KeelListComponent {
       const value = row[key];
       this.known.set(typeof value === 'number' ? value : String(value), row);
     }
+    this.shownRows.set(page.data);
     this.arrivals.next(current);
     this.restorePage();
   }

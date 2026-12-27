@@ -161,6 +161,7 @@ pub struct ProgramOpen {
 pub struct ProgramRemoval {
     pub function: String,
     pub confirm_key: String,
+    pub preview: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

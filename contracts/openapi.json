@@ -61990,6 +61990,12 @@
               "string",
               "null"
             ]
+          },
+          "removeWith": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
