@@ -154,7 +154,11 @@ admits_rehearsal_http() {
 check "install.sh refuses a plain http channel without --insecure-rehearsal-channel" refuses_plain_http
 check "install.sh admits a plain http channel with --insecure-rehearsal-channel and warns" admits_rehearsal_http
 rendered_config() {
-  bash -c 'set -Eeuo pipefail; source deploy/install.sh; channel_url=$1; insecure_rehearsal_channel=$2; render_config' bash "$@"
+  bash -c 'set -Eeuo pipefail; source deploy/install.sh; listen=$KERNEL_LISTEN; channel_url=$1; insecure_rehearsal_channel=$2; render_config' bash "$@"
+}
+
+rendered_listen() {
+  bash -c 'set -Eeuo pipefail; source deploy/install.sh; parse_args --product demo "$@"; render_config' bash "$@"
 }
 
 refuses_odd_rehearsal_url() {
@@ -173,6 +177,8 @@ check "install.sh refuses a rehearsal channel address with a backslash" refuses_
 check "install.sh refuses a rehearsal channel address with a single quote" refuses_odd_rehearsal_url "http://a'b/"
 check "install.sh refuses a rehearsal channel address with a space" refuses_odd_rehearsal_url 'http://a b/'
 check "install.sh refuses a rehearsal channel address with a dollar sign" refuses_odd_rehearsal_url 'http://a$b/'
+check "install.sh listens on every address without --listen" test "$(rendered_listen)" = 'listen: "0.0.0.0:1500"'
+check "install.sh writes no listen for the kernel's default" test -z "$(rendered_listen --listen 127.0.0.1:1500)"
 check "the deploy README names the rehearsal flag and the setting" test "$(grep -cF -e '--insecure-rehearsal-channel' -e 'insecure_rehearsal_channel' deploy/README.md)" -ge 2
 check "install-vm.sh names its plain http channel as a rehearsal" grep -qF -- '--channel-url "http://127.0.0.1:$CHANNEL_PORT/" --insecure-rehearsal-channel' hack/install-vm.sh
 check "update-vm.sh names its plain http channel as a rehearsal for the kernel and the root side" test "$(grep -cF -e 'insecure_rehearsal_channel: true' -e '--insecure-rehearsal-channel --release-key' hack/update-vm.sh)" = "2"
@@ -516,7 +522,75 @@ else
   echo "no OpenSSL 1.1.1 or newer on this host; the signature check of install.sh is not exercised here"
 fi
 
-panel_packages=(nginx php-fpm mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
+dovecot_offered() {
+  local candidate=$1 product=$2 calls=$3
+  bash -c '
+set -Eeuo pipefail
+source deploy/install.sh
+offered=$1
+calls=$3
+os_name() { printf "Debian GNU/Linux 12 (bookworm)\n"; }
+apt-get() { printf "apt-get %s\n" "$*" >>"$calls"; }
+apt-cache() { printf "dovecot-core:\n  Installed: (none)\n  Candidate: %s\n" "$offered"; }
+product_ids=("$2")
+check_panel_packages
+' bash "$candidate" "$product" "$calls" 2>&1
+}
+
+refuses_dovecot_23() {
+  local out
+  if out=$(dovecot_offered 1:2.3.19.1+dfsg1-2 panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'Debian GNU/Linux 12 (bookworm) offers dovecot-core 1:2.3.19.1+dfsg1-2, and KeelPanel needs dovecot 2.4' <<<"$out" && grep -qF 'nothing is installed. KeelDNS alone installs on this system too: --product dns' <<<"$out"
+}
+
+takes_dovecot() {
+  local calls
+  calls=$(mktemp)
+  dovecot_offered "$1" panel "$calls" >/dev/null && grep -qxF 'apt-get update -q' "$calls"
+  local code=$?
+  rm -f "$calls"
+  return "$code"
+}
+
+refuses_no_candidate() {
+  local out
+  if out=$(dovecot_offered '(none)' panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'the package dovecot-core is not in the package sources of this host' <<<"$out"
+}
+
+refuses_newer_epoch_of_23() {
+  local out
+  if out=$(dovecot_offered 2:2.3.21 panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'offers dovecot-core 2:2.3.21, and KeelPanel needs dovecot 2.4' <<<"$out"
+}
+
+dovecot_unasked() {
+  local calls out
+  calls=$(mktemp)
+  out=$(dovecot_offered 1:2.3.19.1+dfsg1-2 dns "$calls") && [ -z "$out" ] && [ ! -s "$calls" ]
+  local code=$?
+  rm -f "$calls"
+  return "$code"
+}
+
+if command -v dpkg >/dev/null 2>&1; then
+  check "install.sh --product panel refuses a system that offers dovecot 2.3" refuses_dovecot_23
+  check "install.sh --product panel updates the package lists and takes a system that offers dovecot 2.4" takes_dovecot 1:2.4.1+dfsg1-6
+  check "install.sh --product panel refuses sources without a candidate of dovecot-core" refuses_no_candidate
+  check "install.sh --product panel refuses dovecot 2.3 under another epoch" refuses_newer_epoch_of_23
+  check "install.sh --product panel takes dovecot 2.4 under another epoch" takes_dovecot 2:2.4.0
+  check "install.sh without panel asks nothing about dovecot" dovecot_unasked
+else
+  echo "no dpkg on this host; the dovecot check of install.sh is not exercised here"
+fi
+
+panel_packages=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
 panel_units=(nginx.service mariadb.service postfix.service dovecot.service vsftpd.service php8.4-fpm.service)
 
 packages_of() {
@@ -721,6 +795,8 @@ rm -rf "$dns_prepared" "$dns_bare" "$dns_refused" "$dns_absent" "$dns_created" "
 main_line() {
   grep -nE "^  $1\$" deploy/install.sh | cut -d: -f1
 }
+check "install.sh asks for dovecot 2.4 after the confirmation" test "$(main_line confirm)" -lt "$(main_line check_panel_packages)"
+check "install.sh asks for dovecot 2.4 before it installs anything" test "$(main_line check_panel_packages)" -lt "$(main_line ensure_tools)"
 check "install.sh writes the drop-in of keel.service before it installs the units and reloads systemd" test "$(main_line prepare_products)" -lt "$(main_line install_units)"
 check "install.sh starts keel.service after the units are installed and systemd is reloaded" test "$(main_line install_units)" -lt "$(main_line start_service)"
 check "install.sh reloads systemd in the step that installs the units" test -n "$(sed -n '/^install_units() {/,/^}/p' deploy/install.sh | grep -x '  systemctl daemon-reload')"
