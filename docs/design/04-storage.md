@@ -643,7 +643,9 @@ always keeps at least one copy there: `backup.schedule.edit` refuses 0 on the fi
 
 **The file decides.** No column says whether an archive is on this server. After a restore on another
 machine the table would name files that are not there, so the panel looks for a plain file of the right
-length each time.
+length each time. When a file of another length has the name of a scheduled copy that is in a storage, the
+list shows both of them; a download takes the copy from the storage, and a restore, which would take it
+from there too, is refused until the file is moved away.
 
 **`details`** are enough to know a copy without the panel that made it: `keel`, `products`, `takenAt`,
 `secretKey`, `customerData`, the numbers of `tables` and `sources`, and `keyId`, the key of the storage
@@ -682,7 +684,10 @@ stops the removal.
 **An archive in use.** `Copies` holds nothing while a copy is read, so the module keeps a list of its
 own, in memory: the names of the archives that are being restored or are streamed out of a storage. A
 name is put on it in the turn of the archives and before the archive is looked for, and leaves it when
-the task or the stream ends. The schedule passes over such an archive, and a deletion is refused.
+the task or the stream ends. An archive named by a `backup.restore.apply` that still waits in the queue of
+the tasks counts as in use too. The schedule passes over such an archive, and a deletion is refused. An
+archive on this server is opened before the answer to a download begins, while its name is on the list,
+and the open file is given, so its removal does not cut the download off.
 
 **A copy that comes back.** `backup.restore.apply` looks for the archive on this server and then in the
 storage. A copy from the storage is fetched under a hidden name `.staging-*` with the mode 0600; the
@@ -702,8 +707,14 @@ panel dies between the commit and the removal, or the removal fails, the file st
 archive made by hand and can be deleted again.
 
 Locks are taken in the order of the module: storages, then `backup_schedule`, then `backup_archive`,
-then the turn of the archives, and `backup_copy` last, when copies are forgotten. Whoever holds the turn
-without a transaction does not ask the database.
+then the turn of the archives, and `backup_copy` last, when copies are forgotten. Handing an archive over
+locks `backup_copy` earlier. The transaction that writes a new archive down does so right after the
+schedule, before it adds its row to `backup_archive`, and never takes the turn. `backup.schedule.tend`,
+and a new copy when it goes through the older ones, offer again what a storage refused after
+`backup_archive` and before they take the turn. This cannot end in a deadlock, because all of these and a
+deletion hold the row of the schedule by then and so go one after another. The turn is taken before it is
+looked which archives are on this server and what goes. Whoever holds the turn without a transaction does
+not ask the database.
 
 ## Reading a copy back
 

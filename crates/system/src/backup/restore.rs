@@ -1,11 +1,14 @@
+use std::collections::BTreeSet;
+
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Backups, TaskRunner, TaskSpec};
 use keel_sdk::types::Scope;
 
 use super::back::{Found, brought, missing};
 use super::create::{CLASS, ERROR_INLINE};
-use super::schedule::Working;
+use super::schedule::{Working, unstopped};
 use super::{APPLY, RESTORE};
+use crate::tasks::api::waiting;
 
 pub const PROGRESS_CHECK: &str = "backup.progress.check";
 pub const PROGRESS_REQUEST: &str = "backup.progress.request";
@@ -55,6 +58,7 @@ pub(super) fn restore() -> FunctionDef {
                         params: json!({ "archive": name }),
                         principal,
                         class: CLASS.to_owned(),
+                        sequence: Vec::new(),
                         resumable: false,
                         request_id: Some(call.request_id().to_owned()),
                     },
@@ -63,6 +67,15 @@ pub(super) fn restore() -> FunctionDef {
             call.after_commit(move |_| async move { runner.wake(task).await });
             Ok(TaskRef::new(task))
         })
+}
+
+pub(super) async fn queued(db: &Db) -> Result<BTreeSet<String>> {
+    let restores = waiting(db, CLASS, APPLY).await?;
+    Ok(restores
+        .iter()
+        .filter_map(|params| params["archive"].as_str())
+        .map(str::to_owned)
+        .collect())
 }
 
 pub(super) fn apply() -> FunctionDef {
@@ -82,7 +95,7 @@ pub(super) fn apply() -> FunctionDef {
             let name = call.params().archive.as_str();
             let _used = working.using(name).await;
             let (path, fetched) = match Found::to_restore(&call, name).await? {
-                Found::Here { path, .. } => (path, 0),
+                Found::Here { path } => (path, 0),
                 Found::There { copy, .. } => {
                     task.progress(0, Some(STEPS + 1), Some(PROGRESS_FETCH))
                         .await?;
@@ -112,9 +125,7 @@ pub(super) fn apply() -> FunctionDef {
             let requested_by = call.principal().login.clone();
             let request = {
                 let _files = working.files().await;
-                if task.is_cancelled() {
-                    return Err(task.cancelled());
-                }
+                unstopped(task)?;
                 if !path.is_file() {
                     return Err(missing(name));
                 }
