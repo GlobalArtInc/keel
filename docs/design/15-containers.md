@@ -979,7 +979,7 @@ bridge sets that address; a customer cannot, or a site would reach internal serv
 and the certificate are optional, as for any site.
 
 - `hosting_site` gains `target` (`http://<address>:<port>`) and `origin`
-  (`containers:<container id>`). A site with a `target` forwards and has no PHP version.
+  (`containers:<publication id>`). A site with a `target` forwards and has no PHP version.
 - The address is an IP only: 127.0.0.1 or `10/8`, `172.16/12`, `192.168/16`, `100.64/10`,
   `fc00::/7`; the port is 1024–65535 except 1500–1502, 2375, 2376, 3306, 5432 and the port of the
   panel. Host names and `https` are not accepted. The module checks it when it writes and the agent
@@ -1013,17 +1013,49 @@ with its field renamed to the one of the form (`target` is `port`).
 - The key is the server, the name of the container and the port inside, so an update, which makes the
   container again under the same name, keeps the publication. If the container was changed outside
   Keel, or the name now belongs to a container Keel did not make or to a service of a stack, or the
-  port is gone or moved, the row is `waiting`. The website is not redirected by itself: the domain goes
-  on leading to the same port of the server, whoever listens there once the 10 minutes of section 9
-  are over, and the note says so. A container
-  of another kind is offered nothing but Unpublish.
+  port is gone or its address cannot be published, the row is `waiting`: the domain goes on leading to
+  the same port of the server, whoever listens there once the 10 minutes of section 9 are over, and the
+  note says so. A container of another kind is offered nothing but Unpublish.
+- If the port inside only got another port of the server, the website follows it. The internal
+  function `containers.publication.follow` locks the server, the publication and the website, compares
+  the port in the last reading of the server with `target` and calls `Websites::retarget` only when
+  they differ, so a repeat does nothing and of two checks at once one moves the website. The row and the
+  website change in one transaction. It moves only to what may be published anew: a running, unchanged
+  container of Keel outside a stack, a port at `127.0.0.1` which `hosting.site.admitted` allows. A
+  stopped container does not hold its port, so another may listen there. While an operation on the
+  container is under way, or one that failed is newer than the last reading, nothing moves. While
+  `target` is still one of the addresses of the port inside, nothing moves either. The new port must be
+  free by the same question a new container asks (below), so a website never goes to a port that a
+  website of another container leads to or has just left.
+- The note of such a row depends on the state of things and not on the rights of the reader: the domain
+  follows by itself while the container runs, or once KeelPanel and its component Web server are on.
+  The advice to unpublish is given only when the domain cannot lead to the new address.
+- The check runs after a poll that found a change in containers, after the end of an operation, and
+  every 5 minutes as the job `containers.publication.catch_up` for whatever was missed. It first asks
+  `containers.publication.behind`, which writes at most a missing `gone_at`, what is to move, and calls
+  `.follow` for these only, each in a transaction of its own: one that fails is told in the log and does
+  not hinder the others. While KeelPanel or the component Web server is off the answer is empty, and the job catches up
+  once they are on. If KeelPanel has no such website any more, the publication becomes `leaving` with
+  `gone_at`, as after Unpublish.
+- The former port of the server is held in `containers_publication_port`, since nginx finishes requests
+  with the former settings: after following, after `containers.publication.edit`, when a live publication
+  is published again after its container got another port, and when a `leaving` one that has not rested
+  yet is published anew on another port. It is held for 10 minutes, and no less than about 5 after the
+  website works on the new address: every run of the job gives another 10 minutes while the website is
+  not `active` or still has the former address, and while KeelPanel is off. If the website is gone, the
+  time runs as usual. The job deletes what expired.
+- The creation of a container locks the server first and asks the trait `Publications` about the port.
+  It is refused on `serverPort`, with the domain, while a live publication of another container leads to
+  that port, a `leaving` one has not rested its 60 seconds, or the port is held for another container.
+  With KeelPanel off a website that is not known to be gone keeps the port, and the answer says to turn
+  KeelPanel on. The container itself gets its own port back at once. Stacks do not ask yet.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
 - Deleting a container, whoever made or changed it, is refused while its name on that server is
   published. The module of containers asks through the trait `Publications` and knows nothing of
   websites. Creating a publication and deleting a container both lock the row of the server first, so
-  neither passes the other. The order of locks is server, publication, website. The deletion of a
-  website in KeelPanel keeps to it: a `within` hook runs before the handler, so it takes the
+  neither passes the other. The order of locks is server, publication, website, zone. The deletion of
+  a website in KeelPanel keeps to it: a `within` hook runs before the handler, so it takes the
   publication before the handler takes the website.
 - Unpublishing does not delete the row. It becomes `leaving`, and `gone_at` is written when KeelPanel
   deletes the row of the website, which it does after nginx has let the port go. A website that is
@@ -1037,6 +1069,15 @@ with its field renamed to the one of the form (`target` is `port`).
 - A `leaving` row is not a publication: the list shows its port as an ordinary one, and the port can be
   published again, on the same row, once the website is gone. Until then `create` and `edit` answer
   `containers.publication.error.port_leaving` on `port`.
+- The section DNS of the form adds the record of the domain to a zone KeelDNS has on this server.
+  The administrator types the IPv4 or the IPv6 address, at least one of them; Keel does not guess
+  it, since the server may stand behind NAT. The rules are those of `hosting.site.publish`
+  ([07-ecosystem.md](07-ecosystem.md)): the longest zone of the account of the hosting user, no
+  overwriting, no record under a name delegated by an NS record, one refusal for no zone and for a
+  zone of another account, and nothing published when the record is refused. The aliases get no
+  record, and unpublishing leaves the record. The section is shown when `dnsOffered` of `.defaults`
+  says so: KeelDNS is enabled on this server and its component is on, and the caller may add
+  records. With DNS on another server there is no section.
 - A website deleted by a person goes the same way. The removal of the account touches its rows only
   after the account itself is deleted, when no module holds a website of it: they become `leaving` with
   `gone_at`. A removal that fails leaves them as they were.
@@ -1053,11 +1094,13 @@ a token is looked at for ordinary functions, so the local side does it itself be
 written:
 
 - A token needs a mask for the function of KeelPanel too: `hosting.site.publish`, `.retarget` or
-  `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`.
+  `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`. The record needs a
+  mask for `dns.record.create` besides.
 - While the component Web server is off, publishing and moving are refused with
-  `keel.error.component_off`. Unpublishing is allowed: the website goes to `removing`, and KeelPanel
-  repeats the deletion of its files until it succeeds. A server where nginx is not installed is not
-  told apart: the website is made and its row says that it does not work.
+  `keel.error.component_off`, and so is publishing with a record while the component of KeelDNS is
+  off. Unpublishing is allowed: the website goes to `removing`, and KeelPanel repeats the deletion of
+  its files until it succeeds. A server where nginx is not installed is not told apart: the website is
+  made and its row says that it does not work.
 
 ## 19. Modules, tables, functions, permissions
 
@@ -1066,7 +1109,7 @@ written:
 | `containers-servers` | `containers_server` | `containers.server.*` | — |
 | `containers-core` | `containers` | `containers.container.*`, `containers.image.*`, `containers.volume.*`, `containers.network.*`, `containers.registry.*` | `containers_server` |
 | `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers` |
-| `containers-publish` | `containers_publication` | `containers.publication.*` | `containers_server`, `containers` |
+| `containers-publish` | `containers_publication` | `containers.publication.*` | `containers_server`, `containers`, `cron` |
 | `containers-publish-local` | `containers_publication_local` | none: the websites through KeelPanel of this installation | `containers_publication`, `hosting`, `hosting_certificate`, `hosting_site` |
 | `containers-publish-off` | `containers_publication_off` | none: the same trait while KeelPanel is off | `containers_publication` |
 
@@ -1092,7 +1135,7 @@ log by its name: otherwise a secret could be guessed without a trace.
 
 The functions of `containers_publication` are `containers.publication.list`, `.create`, `.edit` (the
 port inside), `.get`, `.delete` (Unpublish), `.defaults` (what the form opens with) and the choices
-`.containers`, `.ports` and `.users`. The list takes the container in `scope.container` and answers a
+`.containers`, `.ports` and `.users`; `.behind` and `.follow` are internal (section 18). The list takes the container in `scope.container` and answers a
 row for each of its TCP ports, published or not, then the publications whose port is gone:
 
 | Member | Meaning |
@@ -1119,6 +1162,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 | `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (for services of stacks, not used yet), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
+| `containers_publication_port` | `server_id`, `port` (of the server) and `site_id` (the three are the key), `container` (the name it is held for), `domain` it led from, `until` (when the port is free for others, unless the website still has to leave it) |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,
 `containers.container.read`, `.operate`, `.manage`, `.terminal` and `.secrets`,

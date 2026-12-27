@@ -3,12 +3,15 @@ mod neighbour;
 mod problems;
 mod zone;
 
+use std::net::IpAddr;
 use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::system::{Installation, PeerLinks, TaskRunner};
 use keel_hosting_users::api::HostingUsers;
-use keel_hosting_web::api::{AfterCommit, DnsProvider, Invoke, SiteZone, Sites, ZoneRecord};
+use keel_hosting_web::api::{
+    AfterCommit, DnsProvider, HeldZone, Invoke, Placed, SiteZone, Sites, ZoneRecord,
+};
 
 use neighbour::{Customer, Neighbour};
 
@@ -22,8 +25,10 @@ pub use zone::{CLASS, CREATE};
 pub const PRODUCT: &str = "dns";
 pub const UNPAIRED: &str = "dns_peer.error.unpaired";
 pub const UNPAIRED_OPEN: &str = "dns_peer.error.unpaired_open";
+pub const ELSEWHERE: &str = "dns_peer.error.elsewhere";
 pub const ZONE_LIST: &str = "/f/dns.zone.list";
 pub const INSTANCE: &str = "dns_peer.error.instance";
+const SITE_DOMAIN: &str = "domain";
 const SITE_CREATE: &str = "hosting.site.create";
 const NOT_STARTED: &str = "dns_peer.error.not_started";
 
@@ -120,6 +125,10 @@ fn unopened(zone: &str) -> KeelError {
     KeelError::unavailable(UNPAIRED_OPEN).param("zone", zone)
 }
 
+fn elsewhere() -> KeelError {
+    KeelError::conflict(ELSEWHERE).field(SITE_DOMAIN)
+}
+
 #[async_trait]
 impl DnsProvider for Peer {
     async fn add_zone(
@@ -143,6 +152,20 @@ impl DnsProvider for Peer {
 
     async fn add_records(&self, _: &Invoke<'_>, _: &SiteZone, _: &[ZoneRecord]) -> Result<bool> {
         Ok(false)
+    }
+
+    async fn holding(&self, _: &Invoke<'_>, _: &SiteZone) -> Result<Option<HeldZone>> {
+        Err(elsewhere())
+    }
+
+    async fn add_addresses(
+        &self,
+        _: &Invoke<'_>,
+        _: &SiteZone,
+        _: &HeldZone,
+        _: &[IpAddr],
+    ) -> Result<Placed> {
+        Err(elsewhere())
     }
 
     async fn open(&self, db: &Db, zone: &SiteZone) -> Result<String> {

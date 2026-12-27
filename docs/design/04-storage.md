@@ -241,6 +241,36 @@ function schema are the same fields that audit, logs and the support bundle mask
 module stores only their SHA-256 hashes, so a backup contains no usable token
 ([05-modules.md](05-modules.md)).
 
+## Encrypted copies
+
+A backup copy that leaves for somebody else's storage is to be sealed on the server first. The
+library `keel-age` does it in the [age v1 format](https://c2sp.org/age), so a copy opens without
+Keel. It turns bytes into bytes in portions of any size, with thin wrappers over `Write` and `Read`,
+and knows neither files nor the network. No backup uses it yet.
+
+- **Recipients.** A copy is sealed to the public half of an identity (the stanza `X25519`), a small
+  secret such as the key file to a passphrase (the stanza `scrypt`, always alone in its header). A
+  file that names other recipients too opens when one of its stanzas is ours. ASCII armor, SSH keys,
+  plugins and the hybrid recipient are not read.
+- **Chunks.** Text is sealed and opened in chunks of 64 KiB. A chunk is handed out only after its tag
+  has been verified, and a file that ends before its last chunk is an error. A sealed copy is 184
+  bytes and 16 for every chunk longer than the text, so its size is known before the first byte.
+- **The price of a passphrase.** One try takes 64 MiB (`log2(N)` is 16). A file that asks for more
+  than 256 MiB (18) is refused before anything is computed. The library runs a try where it is
+  called, so the caller sees to it that tries do not run side by side.
+- **The author.** The format does not say who wrote a file: whoever knows the public half can make
+  one. The description that lies beside a copy is therefore signed with HMAC-SHA-256 under a key
+  derived from the secret half with HKDF-SHA-256 and the label `keel backup description v1`.
+
+The `age` utility opens a copy with the key file and asks for its passphrase:
+
+```
+age -d -i key.age copy.age > copy
+```
+
+On a copy that is cut or damaged it writes the chunks it could verify and exits with an error. What a
+failed run leaves in `copy` is not a copy and is to be thrown away.
+
 ## Kernel tables
 
 The kernel owns exactly eight tables. Everything else belongs to a module and carries the module's
@@ -329,7 +359,9 @@ instance-level value consulted once at boot, like the instance id.
 
 `components` holds the components a person turned off, `{ "<id>": { "at": "<RFC 3339>", "by":
 "<login>", "mode": "stopped" | "hidden", "stopped": ["<service>"] } }`, and nothing about the ones
-that are off only because they need one of those ([05-modules.md](05-modules.md)). `stopped` names
+that are off only because they need one of those ([05-modules.md](05-modules.md)). A program that is
+turned off alone has a record of its own under `<component id>:<program id>`, always `stopped`; an
+earlier version ignores and keeps it. `stopped` names
 the services that were told to stop with it, its own and those of the components that need it, and
 is left out when there are none. A record without `mode`, as 0.8.0-rc.2 wrote it, is `hidden`, and
 that version reads a newer record and ignores both fields. Turning on or off is one

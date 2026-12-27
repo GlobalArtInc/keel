@@ -31,6 +31,13 @@ pub enum Deed {
     Publish,
     Retarget,
     Unpublish,
+    Record,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Addresses {
+    pub ip: Option<String>,
+    pub ip6: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +47,7 @@ pub struct Wanted {
     pub aliases: Vec<String>,
     pub target: String,
     pub origin: String,
+    pub record: Option<Addresses>,
     pub lets_encrypt: bool,
 }
 
@@ -94,13 +102,22 @@ pub enum Withdrawn {
     Gone,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Serving(Option<String>),
+    Unsettled,
+    Gone,
+}
+
 #[async_trait]
 pub trait Websites: Send + Sync {
     fn is_here(&self) -> bool;
 
+    fn is_on(&self, asking: &dyn Asking) -> bool;
+
     fn may(&self, asking: &dyn Asking, deed: Deed) -> bool;
 
-    async fn admitted(&self, asking: &dyn Asking, targets: Vec<String>)
+    async fn admitted(&self, caller: &dyn Caller, targets: Vec<String>)
     -> Result<BTreeSet<String>>;
 
     async fn users(&self, asking: &dyn Asking, query: &OptionsQuery) -> Result<Choices>;
@@ -120,6 +137,8 @@ pub trait Websites: Send + Sync {
     async fn gone(&self, asking: &dyn Asking, sites: &[String]) -> Result<BTreeSet<String>>;
 
     async fn missing(&self, caller: &dyn Caller, sites: &[String]) -> Result<BTreeSet<String>>;
+
+    async fn standing(&self, caller: &dyn Caller, site: &str) -> Result<Standing>;
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>>;
 }

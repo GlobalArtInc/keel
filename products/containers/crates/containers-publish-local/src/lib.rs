@@ -1,19 +1,25 @@
 use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, CallerOptions};
+use keel::sdk::system::{Caller, CallerOptions, Installation};
 use keel::types::{ErrorCode, FieldError};
 use keel_containers_publish::api::{
-    Asking, Certificate, Condition, DELETED, Deed, Forgetting, Look, Place, USER_GONE, Wanted,
-    Website, Websites, Withdrawn,
+    Asking, Certificate, Condition, DELETED, Deed, Forgetting, Look, Place, Standing, USER_GONE,
+    Wanted, Website, Websites, Withdrawn,
 };
 use keel_system::cron::api::owner;
 
 const COMPONENT: &str = "hosting.site";
 const COMPONENT_TITLE: &str = "hosting.site.component.title";
+const DNS: &str = "dns";
+const DNS_TITLE: &str = "dns.component.title";
+const ZONE_READ: &str = "dns.zone.read";
+const ZONE_MANAGE: &str = "dns.zone.manage";
+const RECORD_CREATE: &str = "dns.record.create";
 const SITE_READ: &str = "hosting.site.read";
 const CERTIFICATE_READ: &str = "hosting.certificate.read";
 const SITE_MANAGE: &str = "hosting.site.manage";
@@ -31,6 +37,8 @@ const COMPONENT_OFF: &str = "keel.error.component_off";
 const NOT_FOUND: &str = "keel.error.not_found";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const SERVING: &str = "active";
+const NOT_STARTED: &str = "containers.publication.error.not_started";
 const ANSWER: &str = "containers.publication.error.answer";
 const PLACES_AT_ONCE: usize = 100;
 const PAGE: u32 = 200;
@@ -50,8 +58,11 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let local = Arc::new(Local::default());
+    let opening = Arc::clone(&local);
     r.require::<dyn Forgetting>()
-        .provide::<dyn Websites>(Arc::new(Local))
+        .provide::<dyn Websites>(local)
+        .attach(move |ctx| async move { opening.attach(&ctx) })
         .within(SITE_DELETE, forget_sites);
     Ok(())
 }
@@ -87,7 +98,20 @@ async fn goes_now(call: &Call<Value>, site: &str) -> Result<bool> {
     }
 }
 
-struct Local;
+#[derive(Default)]
+struct Local {
+    has_dns: OnceLock<bool>,
+}
+
+impl Local {
+    fn attach(&self, ctx: &Context) -> Result<()> {
+        let installation = ctx.require::<Installation>()?;
+        let has_dns = installation.products.iter().any(|one| one.id == DNS);
+        self.has_dns
+            .set(has_dns)
+            .map_err(|_| KeelError::internal(NOT_STARTED))
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -104,6 +128,7 @@ struct Site {
     domain: String,
     suspended: bool,
     state: String,
+    target: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -133,23 +158,40 @@ impl Websites for Local {
         true
     }
 
+    fn is_on(&self, asking: &dyn Asking) -> bool {
+        serves(asking)
+    }
+
     fn may(&self, asking: &dyn Asking, deed: Deed) -> bool {
         match deed {
             Deed::Publish => {
-                writes(asking, PUBLISH) && reads(asking, ADMITTED, SITE_READ) && serves(asking)
+                writes(asking, PUBLISH, SITE_MANAGE)
+                    && reads(asking, ADMITTED, SITE_READ)
+                    && serves(asking)
             }
-            Deed::Retarget => writes(asking, RETARGET) && serves(asking),
-            Deed::Unpublish => writes(asking, UNPUBLISH),
+            Deed::Retarget => writes(asking, RETARGET, SITE_MANAGE) && serves(asking),
+            Deed::Unpublish => writes(asking, UNPUBLISH, SITE_MANAGE),
+            Deed::Record => {
+                self.has_dns.get().is_some_and(|has_dns| *has_dns)
+                    && writes(asking, RECORD_CREATE, ZONE_MANAGE)
+                    && asking.holds(ZONE_READ)
+                    && asking.components().shown(DNS)
+            }
         }
     }
 
     async fn admitted(
         &self,
-        asking: &dyn Asking,
+        caller: &dyn Caller,
         targets: Vec<String>,
     ) -> Result<BTreeSet<String>> {
-        let answer = asking
-            .invoke_internal(ADMITTED, json!({ "targets": targets }))
+        let answer = caller
+            .call(
+                owner(),
+                ADMITTED,
+                json!({ "targets": targets }),
+                CallerOptions::default(),
+            )
             .await?;
         Ok(read::<Targets>(answer)?.targets)
     }
@@ -164,6 +206,13 @@ impl Websites for Local {
 
     async fn publish(&self, asking: &dyn Asking, wanted: Wanted) -> Result<Website> {
         ready(asking, PUBLISH)?;
+        if wanted.record.is_some() {
+            turned_on(asking, DNS, DNS_TITLE)?;
+            admit_write(asking, RECORD_CREATE)?;
+        }
+        let (ip, ip6) = wanted
+            .record
+            .map_or((None, None), |record| (record.ip, record.ip6));
         let found = asking
             .invoke(USER_GET, json!({ "id": wanted.user }))
             .await
@@ -182,6 +231,8 @@ impl Websites for Local {
                     "aliases": wanted.aliases,
                     "target": wanted.target,
                     "origin": wanted.origin,
+                    "ip": ip,
+                    "ip6": ip6,
                     "letsEncrypt": wanted.lets_encrypt,
                 }),
             )
@@ -246,23 +297,34 @@ impl Websites for Local {
     async fn missing(&self, caller: &dyn Caller, sites: &[String]) -> Result<BTreeSet<String>> {
         let mut missing = BTreeSet::new();
         for site in sites {
-            let answer = caller
-                .call(
-                    owner(),
-                    SITE_GET,
-                    json!({ "id": site }),
-                    CallerOptions::default(),
-                )
-                .await;
-            match answer {
-                Ok(_) => {}
-                Err(error) if error.key() == NOT_FOUND => {
-                    missing.insert(site.clone());
-                }
-                Err(error) => return Err(error),
+            if self.standing(caller, site).await? == Standing::Gone {
+                missing.insert(site.clone());
             }
         }
         Ok(missing)
+    }
+
+    async fn standing(&self, caller: &dyn Caller, site: &str) -> Result<Standing> {
+        let answer = caller
+            .call(
+                owner(),
+                SITE_GET,
+                json!({ "id": site }),
+                CallerOptions::default(),
+            )
+            .await;
+        match answer {
+            Ok(answer) => {
+                let site: Site = read(answer)?;
+                Ok(if site.state == SERVING {
+                    Standing::Serving(site.target)
+                } else {
+                    Standing::Unsettled
+                })
+            }
+            Err(error) if error.key() == NOT_FOUND => Ok(Standing::Gone),
+            Err(error) => Err(error),
+        }
     }
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>> {
@@ -306,8 +368,8 @@ fn reads(asking: &dyn Asking, func: &str, permission: &str) -> bool {
     asking.principal().scope.admits(func) && asking.holds(permission)
 }
 
-fn writes(asking: &dyn Asking, func: &str) -> bool {
-    admit_write(asking, func).is_ok() && asking.holds(SITE_MANAGE)
+fn writes(asking: &dyn Asking, func: &str, permission: &str) -> bool {
+    admit_write(asking, func).is_ok() && asking.holds(permission)
 }
 
 fn admit(asking: &dyn Asking, func: &str) -> Result<()> {
@@ -328,23 +390,28 @@ fn admit_write(asking: &dyn Asking, func: &str) -> Result<()> {
 }
 
 fn ready(asking: &dyn Asking, func: &str) -> Result<()> {
-    if !serves(asking) {
-        let name = asking
-            .texts()
-            .text(&asking.principal().lang, COMPONENT_TITLE, &json!({}))
-            .unwrap_or_else(|| COMPONENT.to_owned());
-        return Err(KeelError::forbidden(COMPONENT_OFF)
-            .param("component", COMPONENT)
-            .param("name", name));
-    }
+    turned_on(asking, COMPONENT, COMPONENT_TITLE)?;
     admit_write(asking, func)
+}
+
+fn turned_on(asking: &dyn Asking, component: &str, title: &str) -> Result<()> {
+    if asking.components().shown(component) {
+        return Ok(());
+    }
+    let name = asking
+        .texts()
+        .text(&asking.principal().lang, title, &json!({}))
+        .unwrap_or_else(|| component.to_owned());
+    Err(KeelError::forbidden(COMPONENT_OFF)
+        .param("component", component)
+        .param("name", name))
 }
 
 fn seen(asking: &dyn Asking, site: &Site, certificates: &[Issued]) -> Look {
     let condition = match site.state.as_str() {
         "error" => Condition::Failed,
         _ if site.suspended => Condition::Suspended,
-        "active" => Condition::Serving,
+        SERVING => Condition::Serving,
         _ => Condition::Pending,
     };
     let own: Vec<&Issued> = certificates

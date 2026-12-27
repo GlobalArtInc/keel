@@ -18,7 +18,7 @@ pub use crate::call::{AfterContext, Call};
 pub use crate::clock::Clock;
 pub use crate::component::{
     ComponentDef, ComponentFacts, ComponentPrograms, ProgramNow, ProgramOpen, ProgramRemoval,
-    ProgramState, ProgramTarget,
+    ProgramState, ProgramSwitch, ProgramTarget,
 };
 pub use crate::config::ConfigSection;
 pub use crate::context::Context;
@@ -28,7 +28,7 @@ pub use crate::download::{Download, DownloadOutcome};
 pub use crate::error::{KeelError, Result};
 pub use crate::function::{FunctionDef, function};
 pub use crate::guard::Guard;
-pub use crate::host::{AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+pub use crate::host::{AgentAccess, AgentHome, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
 pub use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 pub use crate::limit::{LimitDef, LimitUsage, UsageSource};
 pub use crate::list::{ListSource, ListSpec, count_rows, entity_source, fetch_page};

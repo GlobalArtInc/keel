@@ -2286,7 +2286,10 @@ impl Freezer {
                 ));
             }
         }
-        let mut links = ProgramLinks::default();
+        let mut links = ProgramLinks {
+            switches: defs.iter().any(|def| !def.program_switches().is_empty()),
+            ..ProgramLinks::default()
+        };
         for def in &defs {
             let Some(programs) = def.program_source() else {
                 continue;
@@ -2455,6 +2458,13 @@ impl Freezer {
                 required.push((
                     format!("component {} when it stops", def.id()),
                     keeps.to_owned(),
+                    Vec::new(),
+                ));
+            }
+            for switch in def.program_switches() {
+                required.push((
+                    format!("component {} when {} stops", def.id(), switch.program()),
+                    switch.keeps_key().to_owned(),
                     Vec::new(),
                 ));
             }
@@ -5723,7 +5733,12 @@ mod tests {
             Ok(Vec::new())
         }
 
-        async fn bring(&self, _: Call<()>, _: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+        async fn bring(
+            &self,
+            _: Call<()>,
+            _: ServiceTarget,
+            _: &[String],
+        ) -> Result<Vec<ServiceOutcome>> {
             Ok(Vec::new())
         }
     }
@@ -5823,6 +5838,52 @@ mod tests {
                 "the component torn.log names the icon no-such-icon, which is outside the phoenix icon set",
                 "component torn.ring: the en dictionary has no entry for torn.component.title",
                 "component torn.ring when it stops: the en dictionary has no entry for torn.component.keeps",
+            ]
+        );
+    }
+
+    fn loose_init(r: &mut Registrar) -> Result<()> {
+        let alone = |program, service: &str| {
+            ProgramSwitch::new(program, program, [service], "loose.keeps", |_| async {
+                Ok(ComponentFacts::new())
+            })
+        };
+        r.function(get("loose.one.get"))
+            .function(get("loose.two.get"))
+            .contribute(
+                ComponentDef::new("loose.one", "yard.component.title")
+                    .program_switch(alone("a", "a")),
+            )
+            .contribute(
+                ComponentDef::new("loose.two", "yard.component.title")
+                    .switch("yard.component.title", Idle)
+                    .may_carry_panel()
+                    .program_switch(alone("a", "s"))
+                    .program_switch(alone("b", "s")),
+            );
+        Ok(())
+    }
+
+    module!(LOOSE, "loose", [], loose_init);
+
+    static LOOSE_YARD: &[&keel_sdk::ModuleDef] = &[&YARD, &LOOSE];
+
+    #[test]
+    fn a_program_turned_off_alone_belongs_to_its_part_with_services_of_its_own() {
+        assert_eq!(
+            problems(&[&HALL_WAY], &[yard_bundle(LOOSE_YARD)]),
+            [
+                "the component loose.one lets a be turned off alone, but has no services to stop itself",
+                "the component loose.two lets a be turned off alone, but the panel may be reached through it",
+                "the component loose.two lets a be turned off alone, which is not one of its programs",
+                "the component loose.two stops s with a, which is not one of its services",
+                "the component loose.two lets b be turned off alone, but the panel may be reached through it",
+                "the component loose.two lets b be turned off alone, which is not one of its programs",
+                "the component loose.two stops s with b, which is not one of its services",
+                "the component loose.two stops s with b and with a",
+                "component loose.one when a stops: the en dictionary has no entry for loose.keeps",
+                "component loose.two when a stops: the en dictionary has no entry for loose.keeps",
+                "component loose.two when b stops: the en dictionary has no entry for loose.keeps",
             ]
         );
     }

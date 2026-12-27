@@ -142,6 +142,8 @@
           "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
           "not_started": "{services} did not start. The log of the task says why",
           "not_stopped": "{services} did not stop. The log of the task says why",
+          "program_absent": "{name} is not installed on this server, so there is nothing to turn off",
+          "program_hide": "{name} can be turned off but not hidden",
           "stored": "The state of the components cannot be written: {reason}",
           "unknown": "No component {id} in this installation",
           "unreadable": "The state of the components cannot be read: {reason}"
@@ -2198,6 +2200,7 @@
         },
         "aliases": "Aliases",
         "caption": {
+          "dns_record": "Add the DNS record",
           "lets_encrypt": "Request a Let's Encrypt certificate"
         },
         "certificate": {
@@ -2222,12 +2225,14 @@
           "submit": "Publish",
           "title": "Publish"
         },
+        "dnsRecord": "DNS record",
         "domain": "Domain",
         "edit": {
           "title": "Published port"
         },
         "empty": "The container opens no TCP ports",
         "error": {
+          "address": "Enter an IPv4 or an IPv6 address",
           "answer": "KeelPanel answered in a way this version does not understand",
           "changed": "{name} was changed outside Keel, so it cannot be published here",
           "foreign": "{name} was not created by Keel, so it cannot be published here",
@@ -2242,19 +2247,30 @@
           "port_tcp": "{port} is not a TCP port such as 8080/tcp",
           "published": "Port {port} is already published on {domain}. Unpublish it first",
           "remote": "{name} runs on another server. Only containers of this server can be published",
+          "server_port_rests": "{domain} led to port {port} of the server until recently, and its last requests may still come there. Choose another port or try again in 10 minutes. If that does not help, look at the website in KeelPanel",
+          "server_port_rests_off": "{domain} led to port {port} of the server, and while KeelPanel is off it is not known whether the website let the port go. Choose another port, or turn KeelPanel on and try again in 10 minutes",
+          "server_port_taken": "{domain} leads to port {port} of the server. Choose another port",
           "still_leaving": "{domain} is still being unpublished from {name}. Try again in a minute. If that does not help, look at the website in KeelPanel",
           "still_leaving_off": "{domain} is still being unpublished from {name}, and KeelPanel is off. Turn KeelPanel on and try again in a minute",
           "unpublish_first": "{name} is published on {domain}. Unpublish first",
           "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",
           "user": "There is no such hosting user"
         },
+        "follow": {
+          "title": "Website following its container"
+        },
         "hint": {
           "aliases": "Names that open the same app",
+          "dns_record": "It goes to the zone of this domain in KeelDNS. The zone has to belong to the account of the hosting user. Aliases get no record. The record stays when the port is unpublished",
           "domain": "Its DNS record has to lead to this server",
+          "ip": "The public address visitors reach this server at",
+          "ip6": "Leave it empty if the server has no public IPv6 address",
           "lets_encrypt": "It is issued after the DNS record leads to this server. Until then the site opens without HTTPS",
           "no_user": "There is no hosting user yet. Create one in KeelPanel first",
           "user": "The website belongs to this user and counts in the limit of its account"
         },
+        "ip": "IPv4",
+        "ip6": "IPv6",
         "letsEncrypt": "Certificate",
         "list": {
           "title": "Published ports"
@@ -2265,12 +2281,15 @@
           "edit": "The domain stays the same. To change it, unpublish the port and publish it again",
           "name_taken": "Another container now has the name {name}. The domain still leads to port {port} of the server. If you do not need that, unpublish it",
           "pending": "The website is being set up",
+          "port_apart": "Port {port} moved to an address a domain cannot lead to, so the domain still leads to port {former} of the server. If you do not need that, unpublish it",
           "port_gone": "Waits for port {port}",
-          "port_moved": "Port {port} moved to another port of the server. Choose it again",
+          "port_moved": "Port {port} moved to another port of the server. The domain follows it by itself while the container is running",
+          "port_moved_off": "Port {port} moved to another port of the server. The domain follows it by itself once KeelPanel and its component Web server are on",
           "site": "The website does not work. KeelPanel shows why on its page",
           "suspended": "The website is suspended together with its account"
         },
         "page": {
+          "dns": "DNS",
           "hosting": "Hosting",
           "port": "Port",
           "website": "Website"
@@ -7188,11 +7207,13 @@
         "empty": "No sites yet",
         "error": {
           "alias_twice": "The alias {name} repeats the domain or another alias",
+          "delegated": "{name} is delegated to other DNS servers, so the record has to be added there",
           "detached": "The site renderer has not started yet",
           "exists": "The name {name} is already served by a site",
           "foreign_zone": "{name} lies in a DNS zone of another account",
           "home": "The home directory {home} is not a plain absolute path",
           "name": "{name} is not a host name",
+          "no_zone": "The account of the hosting user has no zone for this domain",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
           "php_busy": "The installer is busy with another job. Try again when it ends.",
@@ -7203,6 +7224,7 @@
           "php_nothing": "Nothing to change",
           "php_task": "This step runs only as a task",
           "publisher": "The account has no hosting user or has several of them; name the one the site belongs to",
+          "record_taken": "{name} already has another {type} record. Change or delete it in KeelDNS first",
           "removing": "The site {name} is being deleted; wait until it is gone",
           "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
           "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
@@ -7215,7 +7237,8 @@
           "user": "No such hosting user",
           "user_busy": "The user still serves {sites} site(s); delete them first{note}",
           "user_gone": "The hosting user {user} of the site does not exist on the host",
-          "user_pending": "The hosting user {user} is not ready yet"
+          "user_pending": "The hosting user {user} is not ready yet",
+          "zone_and_address": "Ask for a new DNS zone or for a record in a zone that is there, not for both"
         },
         "hint": {
           "root": "Inside the user's home directory"

@@ -8254,6 +8254,47 @@
                       "caption": "containers.publication.caption.lets_encrypt",
                       "help": "containers.publication.hint.lets_encrypt"
                     }
+                  },
+                  "dnsRecord": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "containers.publication.caption.dns_record",
+                      "help": "containers.publication.hint.dns_record"
+                    }
+                  },
+                  "ip": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "check": "ipv4"
+                    },
+                    "x-ui": {
+                      "help": "containers.publication.hint.ip"
+                    }
+                  },
+                  "ip6": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "check": "ipv6"
+                    },
+                    "x-ui": {
+                      "help": "containers.publication.hint.ip6"
+                    }
+                  },
+                  "dnsOffered": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   }
                 },
                 "additionalProperties": false,
@@ -8366,6 +8407,9 @@
                         "letsEncrypt": {
                           "type": "boolean"
                         },
+                        "dnsOffered": {
+                          "type": "boolean"
+                        },
                         "noUser": {
                           "type": [
                             "string",
@@ -8374,7 +8418,8 @@
                         }
                       },
                       "required": [
-                        "letsEncrypt"
+                        "letsEncrypt",
+                        "dnsOffered"
                       ]
                     },
                     "meta": {

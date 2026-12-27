@@ -7,9 +7,11 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 
 use crate::call::Call;
+use crate::db::Db;
 use crate::error::{KeelError, Result};
 
 type Gather = Arc<dyn Fn(Call<()>) -> BoxFuture<'static, Result<ComponentFacts>> + Send + Sync>;
+type Check = Arc<dyn Fn(Db) -> BoxFuture<'static, Result<ComponentFacts>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ComponentDef {
@@ -23,12 +25,60 @@ pub struct ComponentDef {
     switch: Option<Switch>,
     carries_panel: bool,
     programs: Option<Arc<dyn ComponentPrograms>>,
+    program_switches: Vec<ProgramSwitch>,
 }
 
 #[derive(Clone)]
 struct Switch {
     keeps: String,
     services: Option<Arc<dyn ComponentServices>>,
+}
+
+#[derive(Clone)]
+pub struct ProgramSwitch {
+    program: String,
+    title: String,
+    services: Vec<String>,
+    keeps: String,
+    check: Check,
+}
+
+impl ProgramSwitch {
+    pub fn new<I, S, F, Fut>(program: &str, title: &str, services: I, keeps: &str, check: F) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+        F: Fn(Db) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<ComponentFacts>> + Send + 'static,
+    {
+        Self {
+            program: program.to_owned(),
+            title: title.to_owned(),
+            services: services.into_iter().map(Into::into).collect(),
+            keeps: keeps.to_owned(),
+            check: Arc::new(move |db| Box::pin(check(db))),
+        }
+    }
+
+    pub fn program(&self) -> &str {
+        &self.program
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn services(&self) -> &[String] {
+        &self.services
+    }
+
+    pub fn keeps_key(&self) -> &str {
+        &self.keeps
+    }
+
+    pub async fn check(&self, db: Db) -> Result<ComponentFacts> {
+        (self.check)(db).await
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,11 +125,19 @@ pub trait ComponentServices: Send + Sync {
     fn label(&self, name: &str) -> String {
         name.to_owned()
     }
+    fn declared(&self, name: &str) -> Option<String> {
+        self.names().into_iter().find(|declared| declared == name)
+    }
     fn covers(&self, name: &str) -> bool {
-        self.names().iter().any(|declared| declared == name)
+        self.declared(name).is_some()
     }
     async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>>;
-    async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>>;
+    async fn bring(
+        &self,
+        call: Call<()>,
+        target: ServiceTarget,
+        only: &[String],
+    ) -> Result<Vec<ServiceOutcome>>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +183,10 @@ pub struct ProgramNow {
 
 #[async_trait]
 pub trait ComponentPrograms: Send + Sync {
+    fn ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn opens(&self) -> Vec<ProgramOpen> {
         Vec::new()
     }
@@ -149,6 +211,7 @@ impl ComponentDef {
             switch: None,
             carries_panel: false,
             programs: None,
+            program_switches: Vec::new(),
         }
     }
 
@@ -215,6 +278,11 @@ impl ComponentDef {
         self
     }
 
+    pub fn program_switch(mut self, switch: ProgramSwitch) -> Self {
+        self.program_switches.push(switch);
+        self
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -255,6 +323,10 @@ impl ComponentDef {
         self.programs.as_ref()
     }
 
+    pub fn program_switches(&self) -> &[ProgramSwitch] {
+        &self.program_switches
+    }
+
     pub fn keeps_key(&self) -> Option<&str> {
         self.switch.as_ref().map(|switch| switch.keeps.as_str())
     }
@@ -280,6 +352,14 @@ impl fmt::Debug for ComponentDef {
                 &self.services().map(|services| services.names()),
             )
             .field("programs", &self.programs.is_some())
+            .field(
+                "program_switches",
+                &self
+                    .program_switches
+                    .iter()
+                    .map(ProgramSwitch::program)
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
