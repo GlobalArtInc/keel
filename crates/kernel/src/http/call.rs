@@ -1,21 +1,25 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::body::to_bytes;
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::header::ALLOW;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::Response;
 use keel_sdk::KeelError;
 use keel_sdk::system::Client;
-use keel_types::{Kind, Principal};
+use keel_types::{Kind, Level, Principal};
 use serde_json::{Map, Value};
+use tokio::time::timeout;
 
-use super::Shared;
 use super::auth::{Caller, Zone};
 use super::cookie;
 use super::live::Live;
 use super::pipe;
 use super::reply::{self, IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION};
+use super::seats::Seats;
+use super::{GUEST_BODY_LIMIT, Shared};
 use crate::dispatcher::{
     CallOptions, Reply, download_route_error, stream_route_error, upload_route_error,
 };
@@ -43,8 +47,9 @@ pub(super) async fn post(
     if let Some(error) = raw_only(&live, &func) {
         return reply::error(error, &request_id);
     }
+    let address = client.ip;
     let options = options(request.headers(), &request_id, client, zone);
-    let params = match body(request, state.options.body_limit).await {
+    let params = match params(&state, &principal, address, request).await {
         Ok(params) => params,
         Err(error) => return reply::error(error, &request_id),
     };
@@ -127,14 +132,45 @@ pub(super) fn options(
     }
 }
 
-pub(super) async fn body(request: Request, limit: usize) -> Result<Value, KeelError> {
-    let bytes = to_bytes(request.into_body(), limit)
+async fn params(
+    state: &Shared,
+    principal: &Principal,
+    address: Option<IpAddr>,
+    request: Request,
+) -> Result<Value, KeelError> {
+    let limit = state.options.body_limit;
+    if principal.level != Level::Guest {
+        return body(request, limit).await;
+    }
+    let reading = body(request, limit.min(GUEST_BODY_LIMIT));
+    let patience = state.options.guest_patience;
+    as_guest(&state.guest_calls, address, patience, reading).await
+}
+
+pub(super) async fn as_guest<T>(
+    seats: &Seats,
+    address: Option<IpAddr>,
+    patience: Duration,
+    reading: impl Future<Output = Result<T, KeelError>>,
+) -> Result<T, KeelError> {
+    let _seat = seats
+        .seat(address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)))
+        .ok_or_else(|| KeelError::unavailable("keel.error.unavailable"))?;
+    timeout(patience, reading)
         .await
-        .map_err(|error| {
-            KeelError::validation("keel.error.body_too_large")
-                .param("limit", limit)
-                .source(error)
-        })?;
+        .unwrap_or_else(|late| Err(KeelError::unavailable("keel.error.timeout").source(late)))
+}
+
+pub(super) async fn read(body: Body, limit: usize) -> Result<Bytes, KeelError> {
+    to_bytes(body, limit).await.map_err(|error| {
+        KeelError::validation("keel.error.body_too_large")
+            .param("limit", limit)
+            .source(error)
+    })
+}
+
+pub(super) async fn body(request: Request, limit: usize) -> Result<Value, KeelError> {
+    let bytes = read(request.into_body(), limit).await?;
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Value::Object(Map::new()));
     }
