@@ -139,6 +139,7 @@ impl ComponentPrograms for Programs {
         vec![ProgramRemoval {
             function: DROP.to_owned(),
             confirm_key: "yard.component.drop".to_owned(),
+            preview: None,
         }]
     }
 
@@ -609,7 +610,7 @@ async fn the_programs_of_a_part_stand_under_it_and_link_only_to_screens_that_exi
                 json!({
                     "state": "running", "sections": "Serves the accounts",
                     "facts": "3.0.5, 6 modules", "openScreen": "yard.site.list",
-                    "removeId": "server-1",
+                    "removeId": "server-1", "removeWith": DROP,
                 })
             ),
             program(

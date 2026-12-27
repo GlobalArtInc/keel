@@ -238,6 +238,7 @@ export interface Action {
   disabled?: string | null;
   count_from?: string | null;
   row_only?: boolean;
+  label?: string | null;
 }
 export interface ConfirmDetails {
   destructive?: boolean;

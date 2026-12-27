@@ -1472,6 +1472,7 @@ impl Action {
                 disabled: None,
                 count_from: None,
                 row_only: false,
+                label: None,
             },
             hidden_if: None,
         }

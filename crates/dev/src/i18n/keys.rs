@@ -75,10 +75,11 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
         }
     }
     for action in &ui.actions {
-        keys.push(
-            &format!("action {}", action.id),
-            &format!("action.{}", action.id),
-        );
+        let member = format!("action {}", action.id);
+        match &action.label {
+            Some(label) => keys.explicit(&member, label),
+            None => keys.push(&member, &format!("action.{}", action.id)),
+        }
     }
     let band_columns = ui.bands.iter().flat_map(|band| &band.columns);
     for column in ui.columns.iter().chain(band_columns) {

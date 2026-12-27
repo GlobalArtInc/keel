@@ -486,15 +486,30 @@ r.contribute(
 
   The last argument of `remove` answers the `id` for the call, or `None` when there is nothing to
   remove; it is asked only for a program that is `Running`, `Stopped` or `Installed`, and a failure
-  is logged and leaves the row without a removal. The confirm key is the text of the dialog.
+  is logged and leaves the row without a removal. The confirm key is the text of the dialog that
+  `keel.component.removal` answers.
   `count_modules("php")` hands the number of installed modules of the program to the label of its
   link: the key itself with `{count}`, `<key>_one` for one and `<key>_zero` for none.
 
   At the freeze the kernel adds to the list the actions Install (the screen of a link for `Absent`),
-  Modules (the screen of any other link) and Remove (the function). There is one of each, so a second
-  screen or function for the same action fails the freeze. A screen that opens for `Absent` is Install
-  for `Partial` as well when a link names it for that state, so an installation that broke off is
-  carried on where it was begun. A row gives its link and its removal only while its component is on.
+  Modules (the screen of any other link) and Remove (the function). A screen that opens for `Absent`
+  is Install for `Partial` as well when a link names it for that state, so an installation that broke
+  off is carried on where it was begun. A row gives its link and its removal only while its component
+  is on.
+
+  Several programs may offer Install and Remove. Every screen and every removal function gets an
+  action of its own, taken in the order of their names: `install`, `install_2` and so on, `remove`,
+  `remove_2` and so on. The numbered ones carry the label `keel.component.action.install` or
+  `keel.component.action.remove` ([08-frontend.md](08-frontend.md)). A row shows the Install whose
+  screen is its `openScreen` and the Remove whose function is its `removeWith`. Modules stays one, so
+  a second screen for it fails the freeze.
+
+  `ProgramRemoval.preview` names a `get` function that answers the `ConfirmPreview` of the removal,
+  set by `remove_previewed` of `component_programs`; it is called with the `id` of the removal.
+  Without it the dialog is `keel.component.removal` with the text of the confirm key. That function
+  is told the `id` alone and cannot tell two programs apart, so a second removal without a preview of
+  its own fails the freeze, as does one function declared with two previews or a preview that is not
+  a `get` function. A removal whose function or preview is not registered is left out.
 
   Databases wraps that source for PostgreSQL. A server the panel has no row of, or whose row is
   leaving, is shown as `Partial` whatever the agent says, and every `Partial` one gets both Install and

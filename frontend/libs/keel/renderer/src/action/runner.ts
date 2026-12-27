@@ -114,7 +114,7 @@ export function keyOf(descriptor: Descriptor): string {
 }
 
 export function labelKeyOf(descriptor: Descriptor, action: Action): string {
-  return `${entityPrefix(descriptor.name)}.action.${action.id}`;
+  return action.label ?? `${entityPrefix(descriptor.name)}.action.${action.id}`;
 }
 
 export function nameOf(request: ActionRequest): string {

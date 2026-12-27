@@ -211,6 +211,8 @@ pub struct Action {
     pub count_from: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub row_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

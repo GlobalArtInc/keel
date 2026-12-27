@@ -13,6 +13,7 @@ import {
 } from '@globalart/keel/client';
 import { OPTIONS_LIMIT } from '@globalart/keel/forms';
 import type {
+  Action,
   Boot,
   Choices,
   Descriptor,
@@ -92,6 +93,7 @@ const MESSAGES = {
         records: 'Records',
         suspend: 'Suspend',
         delete: 'Delete',
+        remove: 'Remove',
         export: 'Export',
         run: 'Run',
         check: 'Check',
@@ -347,6 +349,34 @@ function recordsHiddenWhenSuspended(descriptor: Descriptor): Descriptor {
       actions: (ui.actions ?? []).map((action) =>
         action.id === 'records' ? { ...action, hidden_if: suspend.hidden_if } : action,
       ),
+    },
+  };
+}
+
+function removal(id: string, func: string, name: string): Action {
+  return {
+    id,
+    role: 'button',
+    function: func,
+    params: { id: '$id' },
+    hidden_if: { ne: ['name', name] },
+  };
+}
+
+function withTwoRemovals(descriptor: Descriptor): Descriptor {
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  return {
+    ...descriptor,
+    ui: {
+      ...ui,
+      actions: [
+        removal('remove', 'dns.alpha.remove', 'a.org'),
+        { ...removal('remove_2', 'dns.beta.remove', 'b.org'), label: 'dns.zone.action.remove' },
+      ],
+      row_actions: ['remove', 'remove_2'],
     },
   };
 }
@@ -823,6 +853,30 @@ describe('the list renderer', () => {
     ).click();
     fixture.detectChanges();
     expect(availability(element)).toContain('suspend:off');
+  });
+
+  it('selection actions of one label are one button that runs the one the selected row offers', async () => {
+    const descriptor = withTwoRemovals(LIST);
+    const mock = client({ descriptors: [descriptor] })
+      .answer('dns.alpha.remove', ok({}))
+      .answer('dns.beta.remove', ok({}));
+    const fixture = await render(mock, descriptor);
+    const element: HTMLElement = fixture.nativeElement;
+
+    expect(availability(element)).toEqual(['remove:off']);
+
+    must(
+      rows(element)[1].querySelector<HTMLInputElement>('.cell_check input'),
+      'second row',
+    ).click();
+    fixture.detectChanges();
+    expect(availability(element)).toEqual(['remove_2:on']);
+    expect(texts(pill(element))).toEqual(['Remove']);
+
+    pill(element)[0].click();
+    await settle(fixture);
+    expect(mock.callsOf('dns.beta.remove').map((call) => call.params)).toEqual([{ id: 'z2' }]);
+    expect(mock.callsOf('dns.alpha.remove')).toEqual([]);
   });
 
   it('a sort chosen in the header sorts the fetch', async () => {
