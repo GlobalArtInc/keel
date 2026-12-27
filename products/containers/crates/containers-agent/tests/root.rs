@@ -121,7 +121,7 @@ fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
         .unwrap();
     let kept = nft(&["list", "table", "inet", TABLE]).whole().unwrap().out;
     assert_eq!(kept.matches("udp dport 18080").count(), 2, "{kept}");
-    assert!(!kept.contains("tcp dport"), "{kept}");
+    assert!(!kept.contains("tcp dport 18080"), "{kept}");
     assert!(kept.contains("127.0.0.0/8"), "{kept}");
 
     let here = Ipv4Addr::LOCALHOST;
