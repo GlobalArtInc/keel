@@ -2696,6 +2696,7 @@ version = "0.8.0-rc.53"
 dependencies = [
  "croner",
  "keel",
+ "keel-dbclient",
  "keel-host",
  "keel-hosting-db",
  "keel-hosting-mail",

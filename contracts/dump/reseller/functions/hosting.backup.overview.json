@@ -125,6 +125,24 @@
           },
           "icon": {
             "type": "string"
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "database": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copyable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -140,7 +158,8 @@
       "HostingBackupSubject": {
         "type": "string",
         "enum": [
-          "site"
+          "site",
+          "database"
         ]
       },
       "HostingBackupStanding": {
@@ -291,6 +310,16 @@
         },
         "sortable": true,
         "primary": true,
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "kind",
+                "database"
+              ]
+            }
+          }
+        ],
         "icon_from": "icon"
       },
       {
@@ -367,6 +396,12 @@
         "params": {
           "site": "$id"
         },
+        "hidden_if": {
+          "eq": [
+            "kind",
+            "database"
+          ]
+        },
         "row_only": true
       },
       {
@@ -376,6 +411,12 @@
         "icon": "plus",
         "params": {
           "site": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "kind",
+            "database"
+          ]
         },
         "row_only": true
       }

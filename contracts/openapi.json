@@ -23018,6 +23018,1502 @@
         }
       }
     },
+    "/api/v1/call/hosting.backup.database.check": {
+      "post": {
+        "operationId": "hosting.backup.database.check",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OfServer",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "server"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupDatabaseCheck",
+                      "type": "object",
+                      "properties": {
+                        "server": {
+                          "type": "string"
+                        },
+                        "serverName": {
+                          "type": "string"
+                        },
+                        "login": {
+                          "type": "string"
+                        },
+                        "databases": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupDatabaseChecked"
+                          }
+                        },
+                        "commands": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupDatabaseCommand"
+                          }
+                        }
+                      },
+                      "required": [
+                        "server",
+                        "serverName",
+                        "login",
+                        "databases",
+                        "commands"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.delete": {
+      "post": {
+        "operationId": "hosting.backup.database.delete",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Unwanted",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "minItems": 1
+                  },
+                  "everywhere": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Deleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.delete.preview": {
+      "post": {
+        "operationId": "hosting.backup.database.delete.preview",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Batch",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/x/hosting_backup/database.download": {
+      "get": {
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "hosting.backup.database.download.get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "The parameters as one JSON object; bare pairs of the query are accepted instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Pick",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "hosting.backup.database.download",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.list": {
+      "post": {
+        "operationId": "hosting.backup.database.list",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_HostingBackupDatabaseRow",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupDatabaseRow"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "columns": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/PageColumns"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.rule.edit": {
+      "post": {
+        "operationId": "hosting.backup.database.rule.edit",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Edit",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day"
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronHour"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "03:00",
+                    "x-ui": {
+                      "help": "cron.pace.help.at"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
+                  "schedule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "default": null,
+                    "x-ui": {
+                      "help": "cron.pace.help.schedule"
+                    }
+                  },
+                  "which": {
+                    "$ref": "#/components/schemas/HostingBackupDatabaseWhich",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "databases": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/HostingBackupDatabaseTick"
+                    },
+                    "maxItems": 1000,
+                    "default": null,
+                    "x-keel": {
+                      "options": "hosting.backup.database.rule.options"
+                    },
+                    "x-ui": {
+                      "control": "matrix"
+                    }
+                  },
+                  "keepLocal": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 30,
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepLocal"
+                    }
+                  },
+                  "keepRemote": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 365,
+                    "default": null,
+                    "x-ui": {
+                      "help": "hosting.backup.help.keepRemote",
+                      "unlimited": false
+                    }
+                  },
+                  "storage": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "default": null,
+                    "x-keel": {
+                      "options": "backup.storage.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.backup.help.storage",
+                      "clearable": true
+                    }
+                  }
+                },
+                "required": [
+                  "server",
+                  "enabled",
+                  "which",
+                  "keepLocal"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupDatabaseRule",
+                      "type": "object",
+                      "properties": {
+                        "server": {
+                          "type": "string"
+                        },
+                        "serverName": {
+                          "type": "string"
+                        },
+                        "which": {
+                          "$ref": "#/components/schemas/HostingBackupDatabaseWhich"
+                        },
+                        "databases": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupDatabaseTick"
+                          }
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "keepLocal": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "keepRemote": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "nextAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "errorAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "server",
+                        "serverName",
+                        "which",
+                        "databases",
+                        "enabled",
+                        "schedule",
+                        "every",
+                        "keepLocal",
+                        "keepRemote"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.rule.form": {
+      "post": {
+        "operationId": "hosting.backup.database.rule.form",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OfServer",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "server"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupDatabaseRuleForm",
+                      "type": "object",
+                      "properties": {
+                        "server": {
+                          "type": "string"
+                        },
+                        "serverName": {
+                          "type": "string"
+                        },
+                        "which": {
+                          "$ref": "#/components/schemas/HostingBackupDatabaseWhich"
+                        },
+                        "databases": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupDatabaseTick"
+                          }
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "keepLocal": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "keepRemote": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "nextAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "errorAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notice"
+                          }
+                        }
+                      },
+                      "required": [
+                        "server",
+                        "serverName",
+                        "which",
+                        "databases",
+                        "enabled",
+                        "schedule",
+                        "every",
+                        "keepLocal",
+                        "keepRemote",
+                        "notes"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.rule.get": {
+      "post": {
+        "operationId": "hosting.backup.database.rule.get",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OfServer",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "server"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupDatabaseRule",
+                      "type": "object",
+                      "properties": {
+                        "server": {
+                          "type": "string"
+                        },
+                        "serverName": {
+                          "type": "string"
+                        },
+                        "which": {
+                          "$ref": "#/components/schemas/HostingBackupDatabaseWhich"
+                        },
+                        "databases": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingBackupDatabaseTick"
+                          }
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "keepLocal": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "keepRemote": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "nextAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "errorAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "server",
+                        "serverName",
+                        "which",
+                        "databases",
+                        "enabled",
+                        "schedule",
+                        "every",
+                        "keepLocal",
+                        "keepRemote"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.rule.options": {
+      "post": {
+        "operationId": "hosting.backup.database.rule.options",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        },
+                        "total": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.rule.run": {
+      "post": {
+        "operationId": "hosting.backup.database.rule.run",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OfServer",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "server"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Begun",
+                      "type": "object",
+                      "properties": {
+                        "started": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "notices": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "x-ui": {
+                            "notice": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "started",
+                        "notices"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.run": {
+      "post": {
+        "operationId": "hosting.backup.database.run",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Chosen",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "databases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 63
+                    },
+                    "maxItems": 1000,
+                    "default": []
+                  },
+                  "database": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "default": null
+                  }
+                },
+                "required": [
+                  "server"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Begun",
+                      "type": "object",
+                      "properties": {
+                        "started": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "notices": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "x-ui": {
+                            "notice": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "started",
+                        "notices"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.backup.delete": {
       "post": {
         "operationId": "hosting.backup.delete",
@@ -70451,6 +71947,266 @@
           "undeclared"
         ]
       },
+      "HostingBackupDatabaseChecked": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/HostingBackupDatabaseState"
+          },
+          "lacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostingBackupDatabaseLacking"
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "lacks"
+        ]
+      },
+      "HostingBackupDatabaseCommand": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string"
+          },
+          "what": {
+            "$ref": "#/components/schemas/HostingBackupDatabaseLack"
+          },
+          "beyondReading": {
+            "type": "boolean"
+          },
+          "databases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sql",
+          "what",
+          "beyondReading",
+          "databases"
+        ]
+      },
+      "HostingBackupDatabaseLack": {
+        "type": "string",
+        "enum": [
+          "connect",
+          "objects",
+          "rowSecurity",
+          "largeObjects"
+        ]
+      },
+      "HostingBackupDatabaseLacking": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "$ref": "#/components/schemas/HostingBackupDatabaseLack"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "byHand": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "what",
+          "count",
+          "names",
+          "byHand"
+        ]
+      },
+      "HostingBackupDatabaseRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "serverName": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string"
+          },
+          "databaseId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "major": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          },
+          "scheduled": {
+            "type": "boolean"
+          },
+          "local": {
+            "type": "boolean"
+          },
+          "storageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/HostingBackupStage"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostingBackupSending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "serverId",
+          "serverName",
+          "database",
+          "state",
+          "scheduled",
+          "local",
+          "createdAt",
+          "stage",
+          "places",
+          "available",
+          "icon"
+        ]
+      },
+      "HostingBackupDatabaseState": {
+        "type": "string",
+        "enum": [
+          "readable",
+          "closed",
+          "unchecked"
+        ]
+      },
+      "HostingBackupDatabaseTick": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63,
+            "x-ui": {
+              "key": true
+            }
+          },
+          "copy": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "database"
+        ]
+      },
+      "HostingBackupDatabaseWhich": {
+        "type": "string",
+        "enum": [
+          "all",
+          "chosen"
+        ]
+      },
       "HostingBackupMode": {
         "type": "string",
         "enum": [
@@ -70506,6 +72262,24 @@
           },
           "icon": {
             "type": "string"
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "database": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copyable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -70674,7 +72448,8 @@
         "type": "string",
         "enum": [
           "rule",
-          "exception"
+          "exception",
+          "server"
         ]
       },
       "HostingBackupRuleMode": {
@@ -70901,7 +72676,8 @@
       "HostingBackupSubject": {
         "type": "string",
         "enum": [
-          "site"
+          "site",
+          "database"
         ]
       },
       "HostingCertificate": {

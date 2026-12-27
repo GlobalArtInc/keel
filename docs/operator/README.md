@@ -606,7 +606,7 @@ the databases of this PostgreSQL, whether Databases is on or off; site backups d
 A backup of a site holds its files, the databases of its hosting user and its mailboxes. Databases
 are taken from this server: from MariaDB and, when PostgreSQL was installed from the panel, from its
 cluster `17/clients`. Databases on other servers are not in the archive, and the log of the task
-names them; back them up where they are.
+names them; see [Databases on another PostgreSQL server](#databases-on-another-postgresql-server).
 
 One database that cannot be dumped, of MariaDB or of PostgreSQL, fails the whole backup: it is listed
 as failed and leaves no archive, not even of the files, and the older archives stay. Its error names
@@ -739,8 +739,8 @@ old copies would then stay and fill it.
 
 The list shows for each storage how much its copies take, next to the limit if it has one, how many
 copies are stored there and when the last one was written. A copy that is being sent or waits to be
-removed takes room too. The row of this server counts the backups of the panel and of the sites
-whose files are here.
+removed takes room too. The row of this server counts the backups of the panel, of the sites and of
+the databases whose files are here.
 
 The address needs `https` with a certificate from a known authority. `http` is accepted only for a
 storage in your own network. The archive classes `GLACIER` and `DEEP_ARCHIVE` are refused, since a
@@ -793,6 +793,63 @@ earlier key of its own, can be downloaded from the storage, but not restored her
 When a site is deleted, its copies stay in the storage for 30 days. When you disconnect the storage, the
 question names the rule and the sites that send copies there. They send none after that and keep at least
 one copy on this server.
+
+### Databases on another PostgreSQL server
+
+The panel can copy the databases of a PostgreSQL server that is connected to it over the network. Each
+server has a rule of its own, and it is off until you turn it on. An administrator sets it in "Backups",
+"Rules", in the row "Databases on" with the name of the server. The form lists the databases, says which
+of them the panel cannot read and shows the commands for the other server. The copies are listed in
+"Backups", "Copies". The same can be done with commands; the `id` of the server is in the answer of
+`keel ctl hosting.database.server.list`.
+
+This server needs `pg_dump` that is not older than the other server:
+
+```
+apt install postgresql-client
+```
+
+First ask what the login of the panel can read there:
+
+```
+runuser -u keel -- keel ctl hosting.backup.database.check server=<id>
+```
+
+A database with the state `closed` cannot be copied whole, so the panel does not copy it. `unchecked`
+means that the check did not get to it in time or that it answered with an error; `reason` says which.
+Check again, or put right what the error names. The answer holds the `commands` that open the closed
+databases. Run them on the other server as its administrator. Look at `beyondReading` first: where it is
+`true`, the command gives the login of the panel more than reading. `BYPASSRLS` takes it past the row-level
+security of every database there. `GRANT <owner>` is about large objects and can stand there for a database
+that is `readable` already. It lets the login write, change and delete all that owner has, so it is not
+required: try a copy first, and run the command only when the copy fails on a large object. The panel
+never asks for a superuser.
+
+Then turn the rule on. This one copies every database of the server at 1 at night and keeps the 3 newest
+copies of each on this server and the 30 newest in the storage:
+
+```
+runuser -u keel -- keel ctl hosting.backup.database.rule.edit server=<id> enabled=true every=day at=01:00 which=all keepLocal=3 keepRemote=30 storage=<id of the storage>
+```
+
+A database made later is copied without a change of the rule. To copy only some of them, give their names:
+
+```
+runuser -u keel -- keel ctl hosting.backup.database.rule.edit server=<id> enabled=true every=day at=01:00 which=chosen databases='[{"database":"shop","copy":true},{"database":"wiki","copy":true}]' keepLocal=3
+```
+
+Each command writes the whole rule anew, so without `storage` the new copies stay on this server. The
+other two show the rule and start its copies now:
+
+```
+runuser -u keel -- keel ctl hosting.backup.database.rule.get server=<id>
+runuser -u keel -- keel ctl hosting.backup.database.rule.run server=<id>
+```
+
+When the server does not answer, the rule shows an `error`, the panel raises a problem and tries again
+every hour. `keel ctl hosting.backup.database.list` shows the copies and why one failed. They lie in
+`/var/lib/keel/backups/databases`, in the custom format of `pg_dump`, and `pg_restore` puts one back. When
+you remove the server from the panel, its rule goes and the copies stay.
 
 ### The password for the copies
 

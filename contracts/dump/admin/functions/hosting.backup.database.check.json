@@ -1,0 +1,180 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.database.check",
+  "module": "hosting_backup",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.read"
+  },
+  "params": {
+    "title": "OfServer",
+    "type": "object",
+    "properties": {
+      "server": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "server"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "HostingBackupDatabaseCheck",
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": "string"
+      },
+      "serverName": {
+        "type": "string"
+      },
+      "login": {
+        "type": "string"
+      },
+      "databases": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingBackupDatabaseChecked"
+        }
+      },
+      "commands": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingBackupDatabaseCommand"
+        }
+      }
+    },
+    "required": [
+      "server",
+      "serverName",
+      "login",
+      "databases",
+      "commands"
+    ],
+    "$defs": {
+      "HostingBackupDatabaseChecked": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/$defs/HostingBackupDatabaseState"
+          },
+          "lacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/HostingBackupDatabaseLacking"
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "lacks"
+        ]
+      },
+      "HostingBackupDatabaseState": {
+        "type": "string",
+        "enum": [
+          "readable",
+          "closed",
+          "unchecked"
+        ]
+      },
+      "HostingBackupDatabaseLacking": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "$ref": "#/$defs/HostingBackupDatabaseLack"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "byHand": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "what",
+          "count",
+          "names",
+          "byHand"
+        ]
+      },
+      "HostingBackupDatabaseLack": {
+        "type": "string",
+        "enum": [
+          "connect",
+          "objects",
+          "rowSecurity",
+          "largeObjects"
+        ]
+      },
+      "HostingBackupDatabaseCommand": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string"
+          },
+          "what": {
+            "$ref": "#/$defs/HostingBackupDatabaseLack"
+          },
+          "beyondReading": {
+            "type": "boolean"
+          },
+          "databases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sql",
+          "what",
+          "beyondReading",
+          "databases"
+        ]
+      }
+    }
+  }
+}

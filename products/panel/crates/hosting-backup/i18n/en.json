@@ -5,6 +5,9 @@
         "copies": "Backups of the site",
         "copy": "Back up",
         "create": "Back up a site",
+        "database": "Edit",
+        "databaseCopies": "Backups of the database",
+        "databaseCopy": "Back up",
         "dates": "All backups by date",
         "delete": "Delete",
         "download": "Download",
@@ -14,6 +17,7 @@
         "rule": "Edit",
         "run": "Back up now",
         "run_all": "Back up now",
+        "run_server": "Back up now",
         "send": "Send to the storage"
       },
       "apply": {
@@ -62,10 +66,156 @@
         "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
         "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
         "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
-        "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out."
+        "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out.",
+        "run_server": "Back up now the databases of this server that its rule takes? A database that already waits or is being copied is left out."
       },
       "create": {
         "title": "Back up a site"
+      },
+      "database": {
+        "action": {
+          "copy": "Back up",
+          "delete": "Delete",
+          "download": "Download"
+        },
+        "column": {
+          "bytes": "Size",
+          "createdAt": "Created",
+          "database": "Database",
+          "owner": "Owner on the server",
+          "places": "Where",
+          "reason": "Reason",
+          "scheduled": "How made",
+          "serverName": "Server",
+          "stage": "State"
+        },
+        "done": {
+          "copy": "Copies started: {started}"
+        },
+        "empty": "No copies of databases yet",
+        "error": {
+          "connect": "The login {login} of the panel may not connect to the database {database}. Give it CONNECT on the server, then copy again",
+          "detached": "The panel is still starting, so databases cannot be copied yet. Try again",
+          "directory": "The directory {directory} for the copies of databases cannot be used: {detail}",
+          "guarded": "Row-level security hides rows of the database {database} from the login {login} of the panel, so a copy would not be whole: {guarded}",
+          "id": "There is no copy {id} of a database",
+          "none": "Name the database to copy",
+          "not_there": "The server {server} has no database {database} that the panel can copy",
+          "only_there": "The copy of {database} is only in the storage. Tick “Delete from the storage too”, or leave it out",
+          "row": "The copy {id} cannot be sent: its record has no sound {field}",
+          "server": "The panel connects to no PostgreSQL server {server} over the network",
+          "unchecked": "The check ran out of time before it reached this database. Check again",
+          "unreadable": "The login {login} of the panel cannot read all of the database {database}, so a copy would not be whole. Closed to it: {objects}",
+          "unreadable_and_guarded": "The login {login} of the panel cannot read all of the database {database}, so a copy would not be whole. Closed to it: {objects}. Row-level security hides rows of: {guarded}"
+        },
+        "list": {
+          "heading": "Backups of the database {database}",
+          "title": "Copies of databases"
+        },
+        "none_started": "No new copies started: these databases are already being copied",
+        "problem": {
+          "unreached": "The databases of the server {server} are not being copied: the panel could not read their list. It tries again every hour. The rule of this server names the reason",
+          "unsent": "Copies of the database {database} do not reach their storage. The oldest one that waited was deleted from this server, so that the disk does not fill up. Look at the state of the storage"
+        },
+        "rule": {
+          "at": "Time",
+          "at.00:00": "00:00",
+          "at.01:00": "01:00",
+          "at.02:00": "02:00",
+          "at.03:00": "03:00",
+          "at.04:00": "04:00",
+          "at.05:00": "05:00",
+          "at.06:00": "06:00",
+          "at.07:00": "07:00",
+          "at.08:00": "08:00",
+          "at.09:00": "09:00",
+          "at.10:00": "10:00",
+          "at.11:00": "11:00",
+          "at.12:00": "12:00",
+          "at.13:00": "13:00",
+          "at.14:00": "14:00",
+          "at.15:00": "15:00",
+          "at.16:00": "16:00",
+          "at.17:00": "17:00",
+          "at.18:00": "18:00",
+          "at.19:00": "19:00",
+          "at.20:00": "20:00",
+          "at.21:00": "21:00",
+          "at.22:00": "22:00",
+          "at.23:00": "23:00",
+          "databases": "What to copy",
+          "databases.copy": "Copy",
+          "databases.title": "Database",
+          "day": "Day of the month",
+          "edit": {
+            "title": "Databases of another server"
+          },
+          "enabled": "Copy the databases of this server",
+          "error": {
+            "names": "Choose at least one database, or take all databases of the server",
+            "slow": "The server {server} did not say within {seconds} seconds which databases it has, so no copies were started. Try again",
+            "unasked": "The list of databases of the server {server} was not read before the copies. Try again"
+          },
+          "every": "How often",
+          "every.day": "Every day",
+          "every.hour": "Every hour",
+          "every.month": "Every month",
+          "every.own": "Own expression",
+          "every.sixHours": "Every 6 hours",
+          "every.twelveHours": "Every 12 hours",
+          "every.week": "Every week",
+          "hint": {
+            "absent": "not on the server",
+            "closed": "no right to read",
+            "gib": "{whole}.{tenth} GiB",
+            "mib": "{size} MiB",
+            "owner": "owner {owner}",
+            "unchecked": "rights not checked"
+          },
+          "keepLocal": "Copies kept on the server",
+          "keepRemote": "Copies kept in the storage",
+          "note": {
+            "beyond": "These commands give more than reading: with them the panel can do more than read the databases. Run them on the database server only if you accept that; without them those databases will have no copies.",
+            "by_hand": "Large objects in these databases belong to a privileged role, so the panel gives no command for them: {databases}. If a copy fails on a large object, give the login {login} the right to read those objects by hand on the database server, or copy these databases another way.",
+            "readable": "The login of the panel, {login}, cannot read all databases of this server, so those databases will have no copies. Run these commands once on the database server as its administrator: they give reading only, the panel will not be able to change data. Databases the panel created itself do not need them.",
+            "refused": "The list of databases cannot be shown, and the saved choice stays as it is. {reason}",
+            "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is."
+          },
+          "page": {
+            "keeping": "Where and how many",
+            "when": "When",
+            "which": "Which databases"
+          },
+          "schedule": "Expression",
+          "storage": "Send to a storage",
+          "weekday": "Day of the week",
+          "weekday.friday": "Friday",
+          "weekday.monday": "Monday",
+          "weekday.saturday": "Saturday",
+          "weekday.sunday": "Sunday",
+          "weekday.thursday": "Thursday",
+          "weekday.tuesday": "Tuesday",
+          "weekday.wednesday": "Wednesday",
+          "which": "Databases",
+          "which.all": "All, and new ones too",
+          "which.chosen": "Chosen"
+        },
+        "scheduled": {
+          "false": "By hand",
+          "true": "By a rule"
+        },
+        "stage": {
+          "failed": "Failed",
+          "incomplete": "Incomplete",
+          "pending": "Being made",
+          "ready": "Ready",
+          "sending": "Being sent",
+          "unsent": "Not sent",
+          "waiting": "Waits to be sent"
+        },
+        "take": {
+          "title": "Copy of a database"
+        }
       },
       "deleting": {
         "all": "Deleted for good from this server and from the storage: {count}.",
@@ -81,8 +231,10 @@
         "there_named": "Only in the storage “{storage}”, so tick the box or leave it out: {count}."
       },
       "done": {
+        "databaseCopy": "Copies started: {started}",
         "run": "Copies started: {started}",
         "run_all": "Copies started: {started}",
+        "run_server": "Copies started: {started}",
         "send": "Queued for sending: {sent}"
       },
       "empty": "No site backups yet",
@@ -125,6 +277,8 @@
         "storages": "Storages"
       },
       "overview": {
+        "database_gone": "{database} (server removed)",
+        "database_removed": "{database} ({server}, removed)",
         "every_state": "all",
         "never": "none yet",
         "no_sites": {
@@ -139,6 +293,9 @@
         },
         "title": "Backups",
         "total": "Sites: {all}. In order: {well}, need attention: {attention}, not backed up: {off}",
+        "total_databases": "Sites: {sites}, databases: {databases}. In order: {well}, need attention: {attention}, not backed up: {off}",
+        "total_databases_first": "Sites: {sites}, databases: {databases}. In order: {well}, need attention: {attention}, not backed up yet: {first}, not backed up: {off}",
+        "total_databases_off": "Sites: {sites}, databases: {databases}, none of them is backed up",
         "total_first": "Sites: {all}. In order: {well}, need attention: {attention}, not backed up yet: {first}, not backed up: {off}",
         "total_off": "Sites: {all}, none of them is backed up"
       },
@@ -228,6 +385,7 @@
         "weekday.wednesday": "Wednesday"
       },
       "rules": {
+        "databases": "Databases on {server}",
         "keeps": {
           "both": "{local} on the server, {remote} in “{storage}”",
           "here": "{local} on the server",
@@ -236,6 +394,8 @@
         "none_started": "No new copies started: there is nothing to copy, or the copies are already being made",
         "notice": "New sites come under the rule “All sites” on their own. The first copy is made at the next scheduled time.",
         "scope": {
+          "databases_all": "all databases",
+          "databases_chosen": "Databases: {count}",
           "none": "not backed up",
           "off": "turned off",
           "own": "own settings",
@@ -382,7 +542,7 @@
         "waiting": "Waits to be sent"
       },
       "tend": {
-        "title": "Sending site backups to the storage"
+        "title": "Sending backups to the storage"
       }
     }
   }

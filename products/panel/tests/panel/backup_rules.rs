@@ -752,8 +752,10 @@ async fn this_server_counts_the_copy_of_a_site_until_it_has_left_for_the_storage
         "{row}"
     );
     let directory = site.path("backups").display().to_string();
+    let dumps = harness.data_dir().join("backups/databases");
     let place = row["place"].as_str().expect("a place");
-    assert!(place.ends_with(&format!(" · {directory}")), "{place}");
+    let both = format!(" · {directory} · {}", dumps.display());
+    assert!(place.ends_with(&both), "{place}");
 
     run_job(&harness, SCHEDULED_JOB).await;
     arrived(&harness, &one).await;

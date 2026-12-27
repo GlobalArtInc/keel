@@ -1448,6 +1448,16 @@ The footer counts all sites the caller sees, whatever the filter: in order are `
 missing and a site without an exception is `off`, an administrator gets a warning that opens
 `hosting.backup.rule.edit`.
 
+An administrator also has a row for every database of another server that has a copy, or that the rule of
+its server lists by name. Its `kind` is `database`, its icon `database`, and it stands by the same states,
+with the rule of its server in place of the rule of all sites; a copy being made is `running`. The server
+is not asked, so a database the rule takes with all the others has a row from its first attempt on.
+`domain` holds its name, with the name of the server in brackets when another database of the list has the
+same name. A database of a server the panel no longer has is always named with that server and the word
+"removed", or with "server removed" when the name is not known. Such a row carries `server` and `database`,
+and `copyable` while the panel still has the server. With databases in the list the footer counts sites and databases apart. Nobody else gets these
+rows, and the answer and the queries of everybody else do not change.
+
 A copy that waits because its storage is down or full has no error of its own, so an administrator reads
 that the storage of that name is not available or is full. The state of the storage comes with its name
 from `choices`.
@@ -1489,15 +1499,17 @@ A row of it names the site, a link to `hosting.backup.site.list` with `scope.sit
 `reason`, `lastAt`, `places`, `copies` and `size`; the icon comes from `icon` of the row. The filter of
 the state is pinned and offers `attention` and `off`. The toolbar makes a backup and opens the list by
 date, and the menu of a row opens the list of the site and the form of a backup filled with it. A
-caller who sees no site at all gets a notice instead of the table, which opens `hosting.site.create`
-when the caller may. Both lists show `stage` as their only column of the state, with `places` and
-`reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
+caller whose list would be empty, with no site and no database, gets a notice instead of the table, which
+opens `hosting.site.create` when the caller may. Both lists show `stage` as their only column of the
+state, with `places` and `reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
 list by date names the site in every row; the list of a site has no column for it and begins with
 `createdAt`. They have the same actions. A row that is not `available` offers neither a download nor a
 restore, and "Send to the storage" stands for a row that is `sendable`, for an administrator alone.
 Before a restore or a deletion every chosen backup is named by its site and the time it was made. The
 overview and both lists are read again after `backup.copy.settled`, which says that the sending of a
-copy ended, well or not.
+copy ended, well or not. A row of a database links to `hosting.backup.database.list` with `scope.server`
+and `scope.database`, and its menu opens that list and starts a copy of the database through
+`hosting.backup.database.run`.
 
 **A site in the form of a backup.** A form asks `hosting.backup.sites` for the site it already holds
 by searching for its id. A search that is an id, and `values`, answer with those of the named sites
@@ -1552,6 +1564,13 @@ words (`Pace` of `cron`); how many copies stay where. The row of the rule cannot
 own action opens `hosting.backup.rule.edit`. Above the rows stands a line saying that a new site comes
 under the rule at once, or, while the rule is off, the warning that opens it.
 
+After the exceptions stands a row for every PostgreSQL server of the network, by name, with the `kind`
+`server` and the id of the server, also while its rule was never saved. `scope` says that it is turned
+off, that all databases are taken or how many are listed, or else why the last hourly pass got no list.
+The server is not asked. The row cannot be selected. Its link and its menu open
+`hosting.backup.database.rule.edit`, and its menu starts the rule through
+`hosting.backup.database.rule.run`; a rule of its own and the deletion do not apply to it.
+
 **The screens.** The forms of the rule and of a schedule take the time from lists (`Timing` of `cron`);
 a call that gives only `schedule` works too. An optional number of these forms has no switch for
 unlimited. The mode `off` hides when the site is backed up and where its copies stay; what is hidden is
@@ -1582,8 +1601,131 @@ field that is left out, for everybody. A client changes the time and `keep` of i
 leaves the other fields as they are. It can neither change a row in the mode `off` nor delete a row in
 which the administrator set something.
 
-The locks are taken in one order: the rows of `hosting_backup` by id, the storages by id, the rows of
-`backup_copy`, the rule, the exceptions by id.
+**Databases on other PostgreSQL servers.** A server connected over the network belongs to no site, so
+the panel copies its databases one by one, without the agent. `RemotePostgres` of `keel_hosting_db::api`
+gives the servers, their databases with those the panel does not know, and the means to connect; the
+server of this machine and the clusters reached through the agent are not among them. It also tells
+which of some databases the panel still has, from its own table alone, and the names of all databases on
+a server, also of those that take no connections. Every function is for administrators.
+
+| Function | What it does |
+|---|---|
+| `hosting.backup.database.list` | the copies by date, with the places, the state and the reason of the rows of sites. `scope.server` and `scope.database` narrow it, and with a database the answer has a `heading` with its name. Its button that makes a copy takes both from the scope, so it works only in the narrowed list |
+| `hosting.backup.database.run` | takes `server` and `databases`, or one `database`, starts one task for each database that is not being copied already and answers their number in `started` |
+| `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
+| `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
+| `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where. Neither asks the server which databases it has |
+| `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get` and `notes`, the warnings above its fields |
+| `hosting.backup.database.rule.options` | the databases of the form, with `scope.server`: the name, and as `hint` the size, the owner and whether the login of the panel cannot read it. A listed database the server no longer has says so |
+| `hosting.backup.database.rule.run` | starts the copies of the rule now, also while it is off, and answers their number in `started` |
+| `hosting.backup.database.check` | which databases of a `server` the login of the panel reads whole, what the others lack and the commands that give it |
+
+The internal task `hosting.backup.database.take` runs one at a time for a server. It first asks whether
+the login of the panel can read the database whole. If not, nothing is dumped, and the row says what is
+closed: a copy without a part of the data never counts as made. Large objects of other owners only add a
+line to the journal. The dump is written to `/var/lib/keel/backups/databases/<row id>.part`. When it is
+whole, counted and on the disk, it gets the name `<row id>.dump`, never over another file, and only then
+the row becomes `active`. The directory belongs to `keel` with mode `0700`; a directory of another user,
+or a link in its place, is refused. The other databases of the same call go on after a refusal.
+
+The row in `hosting_backup_database` keeps the names of the server and the database, the owner, the
+version of PostgreSQL, the size and the SHA-256 that `DbDumps` counted. The copy goes to the storage
+with the source `hosting.backup.database`, and its `details` say the same, so that it can be told
+without the panel. The password of the server is in none of them. Sending and counting are those of the
+sites, apart for every database of a server. A database is the row the panel has for it, not its name:
+one that was deleted and made again under the same name counts anew, and its copies do not push out the
+earlier ones. Copies of a database the panel does not know are counted by its name. While a server has no
+rule, or its rule is off, a copy stays on this server and at least 7 are kept.
+
+The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a
+server. Its fields are those of the rule of all sites and two more: `which` is `all`, every database and
+the later ones too, or `chosen`, and `databases` lists the chosen ones as `{ database, copy }`, of which
+those with `copy` are kept. A call without `databases` keeps the saved list, which is what the form sends
+while it takes all. Until the rule is saved, `.rule.get` shows a rule that is off: every day at 01:00,
+all databases, 3 copies on the server and 30 in a storage. A rule that is on, chooses and has no database
+is refused on `databases`. The names are not compared with the server, which may be away while the rule
+is saved.
+
+The form of the rule has the sections of the rule of all sites, after one that says which databases.
+`.rule.form` and `.rule.options` share one look at a server: it is kept for 10 seconds, a second caller
+waits for the first instead of asking again, and it ends after 8 seconds. When the login of the panel
+cannot read every database, `notes` holds the commands of `.check` that give reading only in one warning
+and those that give more than reading in another, which says so. A further warning names the databases
+with large objects for which there is no command. When the server does not answer in time, a warning says
+that the list cannot be shown; when it cannot be asked for another reason, the warning gives that reason,
+in the words `.check` has for a database. The options are then the saved names, and saving keeps them.
+
+The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
+that came due in a transaction of its own, before it asks any server, so a panel that stops in between
+leaves the turn out and does not take it twice. Then it asks the servers side by side, outside of a
+transaction and for 15 seconds at most, which databases they have. With `all` it starts a task for each
+of them but the reserved ones and those that take no connections, so a new database needs no change of
+the rule. For copies the database the panel connects to the server through is not reserved: only
+`postgres`, `template0`, `template1`, `keel` and the database of the panel itself are left out, and the
+products that create and delete databases go on treating it as before. A database that already waits or
+is being copied is left out. A name that the server does not
+have still gets its task, and the row of that copy says that there is no such database; the earlier
+copies stay, and the others go on.
+
+A server that does not answer is not a server without databases. Nothing is started, the rule keeps the
+reason and the time (`error` and `errorAt` of `.rule.get`), comes due again at the next full hour, and
+the problem `hosting.backup.database.problem.unreached` is raised. The first pass the server answers
+clears the reason and closes the problem; so does turning the rule off, at the next hourly pass. A rule
+that is saved while it has a reason keeps the attempt of the next hour. A list without a database to copy
+is an answer: the catalogue of PostgreSQL shows every database to every login, also one it may not
+connect to, so a lost right does not make the list shorter.
+
+`.rule.run` is a write and stands in the audit. It asks the server in a `before` hook, so no transaction is
+open meanwhile, and waits four seconds of the five a hook may take. A server that is silent for longer is
+refused with `hosting.backup.database.rule.error.slow`; other errors of the server go to the caller as
+they are. The call changes neither `next_at` nor the reason. A rule that was never saved acts as it is
+shown, with all databases.
+
+The tasks of a server are queued under the lock of the row of its rule, and a database that waits in the
+queue or has a row `running` is left out, so two calls at once, or a call and the hourly job, as a rule
+do not take a database twice. Two gaps are left: a server whose rule was never saved has no row to lock,
+and between the moment a task leaves the queue and the moment it writes its row, some milliseconds, it
+is seen in neither place. Then one copy more than needed is made.
+
+New numbers of a rule act from the next copy or the next hourly pass. The rule goes with its server, in
+the transaction that deletes or forgets it, and the hourly job removes a rule whose server is gone all
+the same; the copies stay, and those that had not been queued for the storage are not sent any more. When
+a storage is disconnected, the rule lets go of it as the rule of all sites does, and the question before
+that names the server.
+
+`.check` opens at most four connections at once and ends after 20 seconds. Every database has a `state`:
+
+| `state` | Meaning |
+|---|---|
+| `readable` | nothing a dump needs is closed to the login. Large objects of other owners can still be named in `lacks`: only `pg_dump` finds out whether it reads them |
+| `closed` | a copy would be refused; `lacks` names what is closed, with `count` and the first names |
+| `unchecked` | the database was not reached in time or answered with an error, which `reason` tells |
+
+`commands` holds the commands of `Readable::remedies`, one that several databases need only once, with
+the `databases` it helps. `beyondReading` marks those that give more than reading: `BYPASSRLS` and the
+membership in the owner of large objects. A lack with `byHand` has no command. Nothing is run on the
+server.
+
+At the start and every hour a row still `running` without a live task becomes an error, and a `.part`
+without a live task is removed. This pass never removes a `.dump`, whatever its row says and also
+without a row: after the panel came back from an older copy of itself, such files can be the only
+copies. The deletion of a copy by an administrator removes both names. At the start the journal names
+the number of dumps without a row and the directory, and the administrator deletes them by hand.
+
+A copy outlives its server, which it names by itself, and then stays without a term. It gets one only
+when its database is gone for certain: the panel still has the server, has no row of the database in any
+state, and the server, asked by the hourly pass, has no database of that name. Then what arrived in the
+storage stays there for 30 more days, what had not arrived is no longer sent, and the file on this
+server stays. While the name is on the server, because the database was released, could not be dropped
+or was made again, the copies stay without a term until an administrator deletes them. When a server
+does not answer, nothing changes for its copies, and the pass asks again an hour later. The pass reads
+the rows of the databases before those of the servers, so a server that is forgotten together with its
+databases in between gives no term, and it reads both again under the locks of the copies before it
+writes. The deletion of an account only takes the account out of the rows.
+
+The locks are taken in one order: the rows of `hosting_backup` by id, the rows of
+`hosting_backup_database` by id, the storages by id, the rows of `backup_copy`, the rule, the exceptions
+by id. The deletion of an account takes the first two before it changes anything.
 
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape
