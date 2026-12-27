@@ -791,7 +791,8 @@ runuser -u keel -- keel ctl backup.list
   holds the keys of the panel, so it goes only to a storage with a password.
 - **What is in it.** The database and the settings of the panel, but neither the databases of the
   customers nor their letters: take those from the backups of the sites. `customerData=true` takes the
-  MariaDB databases and the letters along, and the copy grows by their size.
+  MariaDB databases and the letters along, and the copy grows by their size. A restore does not load them:
+  they stay in the archive for you to take out by hand.
 - **The secret key** of the panel is in a copy that goes to a storage, sealed. The text of the opened key
   file of the storage opens it. Restore with the flag `--with-secret-key`: without it the command looks
   neither at the key in the archive nor at `KEEL_BACKUP_PASSPHRASE`. A copy taken without a storage has
@@ -819,8 +820,7 @@ runuser -u keel -- keel ctl backup.list
 
 The scheduled copies of the panel in the storage bring the panel back on another server. You need the
 address of the storage, the bucket and the folder, the two parts of the access key and the password of
-the copies. The databases, letters and files of the customers come back from the backups of their sites,
-unless the copy was made with `customerData=true`.
+the copies. The databases, letters and files of the customers come back from the backups of their sites.
 
 1. Turn the old server off, or make sure that it stays off. Two servers with the same installation send to
    the same place in the storage and delete the copies of each other.
@@ -848,7 +848,36 @@ unless the copy was made with `customerData=true`.
    When `keel restore` names a tree with `agent.yaml`, copy that file to `/etc/keel` as root and restart
    `keel-privileged.service` before the start.
 
-Other ways to call it:
+### The hosting after that
+
+The panel now knows its users, sites, databases and mailboxes, but the new server has none of them yet.
+Bring them back in this order:
+
+1. In "Backups", "Rules", turn off the rule and the schedules of the sites until the last site is back.
+2. Install the versions of PHP the sites use and point the domains to the new server.
+3. In the list of the hosting users press "Retry" at each one with the error "This user is not on this
+   server". The panel creates the account with an empty home. When the name or the home is taken, free it
+   and press "Retry" again. Then restart the panel with `systemctl restart keel.service`: without that a
+   site may wait for its server block up to an hour.
+4. In "Databases" press "Retry" at each database in error. They get the error within an hour after the start.
+   Do this before you restore the sites: a database in error is left out of the restore. Then delete each
+   database user, create it again with the password in the settings of its site and give it its rights.
+5. Open one mailbox and save it: that writes all the mailboxes. Save **every** FTP login.
+6. Once a domain points here, delete its certificate and issue it again. Upload your own certificates again.
+   Until then such a site does not open, not even over plain http.
+7. In "Backups" restore the newest backup of each site and look at the site. Then turn the rule and the
+   schedules on again.
+
+Not everything comes back:
+
+- the PostgreSQL databases customers had on the server that is gone, unless you have dumps of your own;
+- files of a user outside the directory of the site, SSH keys among them, and personal crontabs;
+- the keys of certificates you uploaded;
+- letters of a domain without a site, and sites that have no backup;
+- backups of sites made after the copy of the panel: the list does not show them, though they are in the
+  bucket. Schedule the copy of the panel after the backups of the sites.
+
+### Other ways to call `keel backup fetch`
 
 - `--list` shows the copies: the time, the server, the version of Keel, the size, whether the data of
   customers is in it, the key and the id. Copies with the same number of the key are under one key. A copy that
