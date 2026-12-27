@@ -205,6 +205,8 @@ commands. The job `lint` ends with `cargo-semver-checks` against the facade crat
 `tasks,backup`, the seven modules of M3 without each of `auth`, `settings`, `audit` and `tasks` in
 turn, and the nested prefixes `auth,settings,audit,tasks`, `…,cron` and `…,cron,notify`, against
 Postgres and the mail catcher;
+one job runs a group of sets one after another, runs them all even when one fails and names the
+failed ones at the end; a pull request has five such groups and a push to `dev` five more;
 every integration test of the crate is a module of the one test binary `tests/system/main.rs`, gated
 with `#[cfg(feature = ...)]` on the modules it needs, so a test is skipped when they are off. The
 job `rehearsal` proves that the `dns` module crates build and pass their tests when `bin/keel` takes

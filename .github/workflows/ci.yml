@@ -576,7 +576,7 @@ jobs:
         run: df -h /
 
   system:
-    name: keel-system with ${{ matrix.features }}
+    name: keel-system with ${{ matrix.sets }}
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.system == 'true' }}
     runs-on: ubuntu-24.04
@@ -584,10 +584,9 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 7
       matrix:
-        features: >-
-          ${{ fromJSON(github.event_name == 'pull_request' && '["peers", "auth", "webhooks", "notify", "update", "plugins", "stats", "cron", "backup", "svc", "tasks", "audit", "settings"]' || '["auth,settings,tasks,cron,notify,webhooks", "auth,audit,tasks,cron,notify,webhooks", "auth,settings,audit,tasks,cron", "auth,settings,audit,tasks,cron,notify", "auth,settings,audit,cron,notify,webhooks", "peers", "auth", "auth,settings,audit,tasks", "settings,audit,tasks,cron,notify,webhooks", "tasks,cron,notify,update", "webhooks", "notify", "update", "plugins", "tasks,backup", "stats", "cron", "backup", "svc", "tasks", "audit", "settings"]') }}
+        sets: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings"]' || '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings", "auth,settings,audit,cron,notify,webhooks", "auth,settings,audit,tasks,cron,notify tasks,backup", "auth,audit,tasks,cron,notify,webhooks settings,audit,tasks,cron,notify,webhooks", "auth,settings,audit,tasks,cron auth,settings,tasks,cron,notify,webhooks", "auth,settings,audit,tasks tasks,cron,notify,update"]') }}
 
     services:
       postgres:
@@ -621,7 +620,7 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           shared-key: system
-          save-if: ${{ matrix.features == 'auth,settings,tasks,cron,notify,webhooks' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+          save-if: ${{ matrix.sets == 'auth,settings,audit,tasks,cron auth,settings,tasks,cron,notify,webhooks' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Wait for the test services
         uses: ./.github/actions/wait-for-services
@@ -629,11 +628,24 @@ jobs:
           postgres: ${{ job.services.postgres.id }}
           mailpit: ${{ job.services.mailpit.id }}
 
-      - name: Clippy
-        run: cargo clippy -p keel-system --all-targets --no-default-features --features ${{ matrix.features }} -- -D warnings
-
-      - name: Test
-        run: cargo test -p keel-system --no-default-features --features ${{ matrix.features }}
+      - name: Clippy and test every set of the group
+        env:
+          SETS: ${{ matrix.sets }}
+        run: |
+          read -ra sets <<<"$SETS"
+          failed=()
+          for features in "${sets[@]}"; do
+            echo "::group::$features"
+            if ! { cargo clippy -p keel-system --all-targets --no-default-features --features "$features" -- -D warnings &&
+              cargo test -p keel-system --no-default-features --features "$features"; }; then
+              failed+=("$features")
+            fi
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::keel-system failed with: ${failed[*]}"
+            exit 1
+          fi
 
       - name: No test database remains
         run: hack/check-test-databases.sh
