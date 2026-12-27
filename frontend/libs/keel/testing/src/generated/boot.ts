@@ -1,7 +1,7 @@
 import type { Boot } from '@globalart/keel/meta';
 
 export const BOOT_NONE: Boot = {
-  keel: { version: '0.8.0-rc.35', api: 1 },
+  keel: { version: '0.8.0-rc.36', api: 1 },
   products: [],
   brand: { name: 'keel.brand', mark: '/brand/mark.svg', hue: 264, chroma: 0.18 },
   principal: {
@@ -111,12 +111,12 @@ export const BOOT_NONE: Boot = {
   dashboard: [{ kind: 'stat', func: 'keel.widget.accounts' }],
   dashboard_refresh: 60,
   views: [],
-  meta: 'm-9b2252b63cf35a3c',
+  meta: 'm-f829764f8f89a68b',
   problems: null,
 };
 
 export const BOOT_ONE: Boot = {
-  keel: { version: '0.8.0-rc.35', api: 1 },
+  keel: { version: '0.8.0-rc.36', api: 1 },
   products: [
     {
       id: 'demo',
