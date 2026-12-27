@@ -14,11 +14,12 @@ import {
   KeelI18n,
   isActive,
   isCancellable,
+  isDownloadRef,
   type TaskDetail,
   type TaskRow,
 } from '@globalart/keel/client';
-import type { CallError, Id, TaskProgress } from '@globalart/keel/meta';
-import { describeError, valueOf } from '@globalart/keel/renderer';
+import type { CallError, DownloadLink, Id, TaskProgress } from '@globalart/keel/meta';
+import { KeelDownloads, describeError, valueOf } from '@globalart/keel/renderer';
 import {
   PHX_DRAWER_DATA,
   PHX_LABELS,
@@ -72,6 +73,7 @@ export const STATE_COLORS: Readonly<Record<TaskRow['state'], PhxBadgeColor>> = {
 };
 
 export const LOG_HEIGHT = 240;
+export const TASKS_DOWNLOAD_KEY = 'keel.log.download';
 
 @Component({
   selector: 'keel-task-drawer',
@@ -179,6 +181,20 @@ export const LOG_HEIGHT = 240;
                 </button>
               </div>
             }
+            @if (download(); as link) {
+              <div class="actions">
+                <button
+                  phxButton
+                  type="button"
+                  class="download"
+                  icon="download"
+                  [loading]="saving()"
+                  (click)="save(link)"
+                >
+                  {{ downloadLabel() }}
+                </button>
+              </div>
+            }
           }
         }
       }
@@ -262,15 +278,18 @@ export class KeelTaskDrawerComponent {
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
   private readonly toasts = inject(PhxToastService);
+  private readonly downloads = inject(KeelDownloads);
   private readonly held = signal<JobsState>({ phase: 'loading' });
   private readonly shown = signal<DetailState>({ phase: 'loading' });
   private readonly busy = signal(false);
+  private readonly fetching = signal(false);
   private sequence = 0;
 
   readonly selected = signal<Id | null>(this.data.id);
   readonly jobs = this.held.asReadonly();
   readonly detail = this.shown.asReadonly();
   readonly cancelling = this.busy.asReadonly();
+  readonly saving = this.fetching.asReadonly();
 
   protected readonly logHeight = LOG_HEIGHT;
   protected readonly heading = computed(() => {
@@ -281,6 +300,7 @@ export class KeelTaskDrawerComponent {
   });
   protected readonly emptyTitle = computed(() => this.i18n.t(TASKS_EMPTY_KEY));
   protected readonly logLabel = computed(() => this.i18n.t(TASKS_LOG_KEY));
+  protected readonly downloadLabel = computed(() => this.i18n.t(TASKS_DOWNLOAD_KEY));
   protected readonly rows = computed(() => {
     const state = this.jobs();
     return state.phase === 'loaded' ? state.rows : [];
@@ -324,6 +344,10 @@ export class KeelTaskDrawerComponent {
     }
   });
   protected readonly logText = computed(() => this.loaded()?.logTail.join('\n') ?? '');
+  protected readonly download = computed(() => {
+    const detail = this.loaded();
+    return detail?.state === 'done' && isDownloadRef(detail.result) ? detail.result.download : null;
+  });
   protected readonly props = computed<PhxProp[]>(() => {
     const detail = this.loaded();
     if (detail === null) {
@@ -386,6 +410,18 @@ export class KeelTaskDrawerComponent {
       }
     } finally {
       this.busy.set(false);
+    }
+  }
+
+  async save(link: DownloadLink): Promise<void> {
+    if (this.fetching()) {
+      return;
+    }
+    this.fetching.set(true);
+    try {
+      await this.downloads.save(link, this.heading());
+    } finally {
+      this.fetching.set(false);
     }
   }
 

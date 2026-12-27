@@ -1054,10 +1054,12 @@ export class ContainersCreateComponent {
       this.goToList();
     }
     if (isTaskRef(data)) {
-      const outcome = await this.tasks.follow(data, { title });
-      if (!outcome?.ok) {
-        return;
-      }
+      const name = 'name' in data ? data.name : null;
+      void this.tasks.follow(data, {
+        title: typeof name === 'string' ? `${title}: ${name}` : title,
+        func: CONTAINER_CREATE,
+      });
+      return;
     }
     this.toasts.success(this.t(DONE_KEY, { action: title }));
   }

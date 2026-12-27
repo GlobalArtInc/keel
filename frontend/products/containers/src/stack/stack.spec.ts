@@ -93,6 +93,7 @@ async function render(options: Options = {}) {
   });
   const events = new Subject<KeelEvent>();
   const follow = jest.fn(() => Promise.resolve(ok({})));
+  const details = jest.fn();
   const navigation = {
     leave: jest.fn(),
     screen: jest.fn(),
@@ -106,7 +107,7 @@ async function render(options: Options = {}) {
       { provide: KeelClient, useValue: client },
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
-      { provide: KeelTasks, useValue: { follow } },
+      { provide: KeelTasks, useValue: { follow, open: details } },
       { provide: KeelNavigation, useValue: navigation },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: options.params ?? { id: SHOP.id } } },
     ],
@@ -136,6 +137,7 @@ async function render(options: Options = {}) {
     asked,
     client,
     component,
+    details,
     element,
     events,
     find,
@@ -319,7 +321,7 @@ describe('the screen of a stack', () => {
     ]);
     expect(paramsOf(STACK_APPLY)).toEqual([{ id: SHOP.id, revision: 3, plan: 'plan-one' }]);
     expect(paramsOf(STACK_SAVE)).toEqual([]);
-    expect(follow).toHaveBeenCalledWith(TASK, expect.anything());
+    expect(follow).toHaveBeenCalledWith(TASK, expect.objectContaining({ func: STACK_APPLY }));
   });
 
   it('saves a changed text before the plan', async () => {
@@ -403,6 +405,14 @@ describe('the screen of a stack', () => {
     expect(component.form.file.value).toBe('mine');
   });
 
+  it('opens the task of a running operation in the drawer without following it', async () => {
+    const running = { ...SHOP, operation: { task: 't1', function: STACK_APPLY } };
+    const { details, follow, press } = await render({ answers: { [STACK_GET]: ok(running) } });
+    await press('.progress');
+    expect(details).toHaveBeenCalledWith('t1');
+    expect(follow).not.toHaveBeenCalled();
+  });
+
   it('shows the words of a failure beside what is still to change', async () => {
     const error = 'shop-api did not start. No container changed';
     const broken: StackDetail = { ...SHOP, state: 'error', error };
@@ -411,15 +421,17 @@ describe('the screen of a stack', () => {
     expect(find('.apply')?.textContent).toContain('screen.apply.one');
   });
 
-  it('removes an applied stack only with its name typed', async () => {
-    const { asked, open, paramsOf, press, navigation } = await render({
+  it('removes an applied stack only with its name typed and leaves before the task ends', async () => {
+    const { asked, open, paramsOf, press, follow, navigation } = await render({
       answers: { [STACK_REMOVE]: ok(TASK) },
     });
+    follow.mockReturnValue(new Promise<Envelope>(() => undefined));
     await press('.buttons .remove');
     expect(open).not.toHaveBeenCalledWith(expect.objectContaining({ banner: expect.anything() }));
     expect(asked(0).input?.expected).toBe('shop');
     expect(asked(0).items).toHaveLength(4);
     expect(paramsOf(STACK_REMOVE)).toEqual([{ id: SHOP.id }]);
+    expect(follow).toHaveBeenCalledWith(TASK, expect.objectContaining({ func: STACK_REMOVE }));
     expect(navigation.leave).toHaveBeenCalled();
   });
 

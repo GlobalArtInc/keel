@@ -1313,7 +1313,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   who may list problems, a selected message marked read and a message naming a problem key
   opening `notify.problem.list` searching it; help opens the about drawer over `/boot.keel` and
   `/boot.products`, the smallest target before the support screen of `panel` in M5. An item
-  whose function the descriptor index lacks is disabled.
+  whose function the descriptor index lacks is disabled. The task drawer is the one place where the
+  progress of a task is read and the task is cancelled: "Details" on the toast of a task opens it on
+  that job, and the rail listens for this only while `task.list` is in the descriptor index, so
+  without it the toast has no such button. A done job whose result holds a `download` has a button
+  that saves the file, which is how the file is taken after the tab that started the task was
+  closed.
 - The home screen at `/` renders the tiles `/boot.shortcuts` and the widgets `/boot.dashboard`
   names, a `stat` as a tile and a `props`, `list` or `chart` as a `phx-widget-card`; without a
   widget and a tile `/` redirects to the first menu item.
