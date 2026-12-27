@@ -603,6 +603,12 @@ against the manifest and the version against `min_upgrade_from` of the channel h
 `bin/previous`, refreshes the unit files from the release's `deploy/systemd/` and restarts
 `keel-privileged.service` and `keel.service`. The new binary migrates before its port opens.
 
+After the restart three versions stay in `/opt/keel/versions/`: the current one, the previous one
+and the newest of the others; the older directories are removed, and the unit's journal names them.
+The version `bin/previous` points at is always kept, so the rollback below has its files. Older
+versions do not stay on the host, and an update never returns to a version older than the previous
+one.
+
 `update.rollback`, its button and `keel update rollback` write the same request for the version
 the installation was updated from, within the same `contract`; the root side installs a lower
 version only when `bin/previous` points at it. Across a contract, the rollback is the operator's,

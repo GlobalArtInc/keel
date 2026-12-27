@@ -276,6 +276,15 @@ impl Site {
         fs::read_link(self.opt().join("bin/previous")).ok()
     }
 
+    fn versions(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.opt().join("versions"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
     fn systemctl_calls(&self) -> Vec<String> {
         fs::read_to_string(self.path("systemctl.log"))
             .map(|text| text.lines().map(str::to_owned).collect())
@@ -736,6 +745,69 @@ fn a_request_for_the_version_of_current_finishes_an_installation_cut_after_the_s
     site.request(asked);
     assert_eq!(site.update(), ExitCode::FAILURE);
     assert!(site.systemctl_calls().is_empty());
+}
+
+#[test]
+fn old_versions_are_removed_after_the_restart_and_neither_without_it_nor_by_a_rollback() {
+    let site = Site::new();
+    for version in ["0.1.0", "0.1.1", "0.1.2", "0.1.3"] {
+        site.install_current(version, 1);
+    }
+    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    let all = ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.2.0"];
+    let asked = r#"{"version":"0.2.0","channel":"stable","requested_by":"admin"}"#;
+    let stub = fs::read_to_string(site.path("systemctl")).unwrap();
+    let failing = format!("{stub}[ \"$*\" != \"restart keel.service\" ]\n");
+    fs::write(site.path("systemctl"), failing).unwrap();
+    site.request(asked);
+    assert_eq!(site.update(), ExitCode::FAILURE);
+    assert_eq!(site.systemctl_calls(), restart_sequence());
+    assert_eq!(site.versions(), all);
+
+    let looking = format!(
+        "{stub}ls {} > {}\n",
+        site.opt().join("versions").display(),
+        site.path("seen").display()
+    );
+    fs::write(site.path("systemctl"), looking).unwrap();
+    site.request(asked);
+    assert_eq!(site.update(), ExitCode::SUCCESS);
+    let seen = fs::read_to_string(site.path("seen")).unwrap();
+    assert_eq!(seen.lines().collect::<Vec<_>>(), all);
+    assert_eq!(site.versions(), ["0.1.2", "0.1.3", "0.2.0"]);
+
+    fs::create_dir(site.version_dir("0.1.0")).unwrap();
+    assert_eq!(site.rollback(None), ExitCode::SUCCESS);
+    assert_eq!(site.current(), site.binary_of("0.1.3"));
+    assert_eq!(site.versions(), ["0.1.0", "0.1.2", "0.1.3", "0.2.0"]);
+}
+
+#[test]
+fn a_request_down_to_the_previous_version_removes_nothing_even_when_it_is_finished_later() {
+    let all = ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.2.0"];
+    for cut in [false, true] {
+        let site = Site::new();
+        for version in all {
+            site.install_current(version, 1);
+        }
+        symlink(site.binary_of("0.1.3"), site.opt().join("bin/previous")).unwrap();
+        site.publish("0.1.3", 1, "0.0.1", Channel::Stable);
+        site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+        let asked = r#"{"version":"0.1.3","channel":"stable","requested_by":"admin"}"#;
+        if cut {
+            let stub = fs::read_to_string(site.path("systemctl")).unwrap();
+            fs::write(site.path("systemctl"), "#!/bin/sh\nexit 3\n").unwrap();
+            site.request(asked);
+            assert_eq!(site.update(), ExitCode::FAILURE);
+            assert_eq!(site.current(), site.binary_of("0.1.3"));
+            fs::write(site.path("systemctl"), stub).unwrap();
+        }
+        site.request(asked);
+        assert_eq!(site.update(), ExitCode::SUCCESS);
+        assert_eq!(site.current(), site.binary_of("0.1.3"));
+        assert_eq!(site.previous(), Some(site.binary_of("0.2.0")));
+        assert_eq!(site.versions(), all, "cut: {cut}");
+    }
 }
 
 fn serve_directory(root: PathBuf) -> (SocketAddr, tokio::sync::oneshot::Sender<()>) {
