@@ -9,10 +9,12 @@ use keel_sdk::system::Backups;
 use super::entity::{Column as Stored, Entity, Model};
 use super::given::{Addressing, address_of, gib_of};
 use super::reason::retold;
+use super::shelf::Held;
 use super::{
     CHECK, CREATE, DELETE, DOWN, EVENTS, FULL, GET, KEY, LIST, MANAGE, OPTIONS, PASSWORD, PREVIEW,
     Pick, UPDATE, WORKS, Words, copy, found,
 };
+use crate::backup::list as archives;
 
 const LOCAL: &str = "local";
 const S3: &str = "s3";
@@ -100,13 +102,53 @@ fn listed(row: Model) -> Listed {
     }
 }
 
-async fn counted(db: &Db, rows: &mut [Listed]) -> Result<()> {
+async fn of_the_panel(backups: &dyn Backups) -> Result<Held> {
+    let mut held = Held::default();
+    for archive in archives::rows(backups).await? {
+        held.add(Held {
+            copies: 1,
+            bytes: archive.bytes,
+            last_at: Some(archive.at),
+        });
+    }
+    Ok(held)
+}
+
+async fn on_this_server(call: &Call<ListQuery>, row: &mut Listed) -> Result<()> {
+    let backups = call.require::<dyn Backups>()?;
+    let mut total = Held::default();
+    match of_the_panel(backups.as_ref()).await {
+        Ok(held) => total.add(held),
+        Err(error) => {
+            tracing::warn!(error = %error, "the backups of the panel could not be counted");
+        }
+    }
+    for shelf in copy::shelves(call)? {
+        match shelf.held(call.db()).await {
+            Ok(held) => total.add(held),
+            Err(error) => {
+                let source = shelf.name.as_str();
+                tracing::warn!(source, error = %error, "copies could not be counted");
+            }
+        }
+        row.place = format!("{} · {}", row.place, shelf.directory);
+    }
+    row.used = Some(i64::try_from(total.bytes).unwrap_or(i64::MAX));
+    row.copies = Some(total.copies);
+    row.sent_at = total.last_at;
+    Ok(())
+}
+
+async fn counted(call: &Call<ListQuery>, rows: &mut [Listed]) -> Result<()> {
+    if let Some(row) = rows.iter_mut().find(|row| row.kind == LOCAL) {
+        on_this_server(call, row).await?;
+    }
     let ids: Vec<String> = rows
         .iter()
         .filter(|row| row.kind == S3)
         .map(|row| row.id.clone())
         .collect();
-    let mut usage = copy::usage(db, &ids).await?;
+    let mut usage = copy::usage(call.db(), &ids).await?;
     for row in rows.iter_mut().filter(|row| row.kind == S3) {
         let held = usage.remove(&row.id).unwrap_or_default();
         row.used = Some(held.used);
@@ -180,7 +222,7 @@ impl ListSource for Listing {
             .skip(size.saturating_mul(query.page.saturating_sub(1) as usize))
             .take(size)
             .collect();
-        counted(call.db(), &mut data).await?;
+        counted(call, &mut data).await?;
         let page = Page::new(data, total);
         Ok(match notice {
             Some(notice) => page.notice(notice),

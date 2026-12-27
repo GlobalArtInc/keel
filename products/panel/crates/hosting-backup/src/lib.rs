@@ -24,6 +24,7 @@ mod schedules;
 mod seal;
 mod seat;
 mod send;
+mod shelf;
 mod tend;
 mod tree;
 
@@ -157,6 +158,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(rules::uses())
+        .contribute(shelf::contribution())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())
         .contribute(ops::unpack_op())

@@ -106,7 +106,7 @@ pub fn archive_path(directory: &Path, name: &str) -> Option<PathBuf> {
     is_archive_name(name).then(|| directory.join(name))
 }
 
-async fn rows(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
+pub(super) async fn rows(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
     let directory = backups.directory();
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,

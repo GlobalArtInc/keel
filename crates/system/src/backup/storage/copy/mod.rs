@@ -26,6 +26,7 @@ use keel_sdk::system::Installation;
 use keel_storage::Fault;
 use tokio::time::timeout;
 
+use super::shelf::Shelf;
 use super::uses::StorageUse;
 use crate::cron::api::CronJob;
 
@@ -122,6 +123,10 @@ pub(super) async fn usage(db: &Db, storages: &[String]) -> Result<BTreeMap<Strin
 
 pub(super) fn uses<P>(call: &Call<P>) -> Result<Vec<StorageUse>> {
     Ok(call.require::<Ledger>()?.parts()?.uses.clone())
+}
+
+pub(super) fn shelves<P>(call: &Call<P>) -> Result<Vec<Shelf>> {
+    Ok(call.require::<Ledger>()?.parts()?.shelves.clone())
 }
 
 fn later(now: DateTime<Utc>) -> DateTime<Utc> {

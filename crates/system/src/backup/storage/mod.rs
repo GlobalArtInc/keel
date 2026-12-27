@@ -11,6 +11,7 @@ mod password;
 mod probe;
 mod reason;
 mod seal;
+pub mod shelf;
 pub mod uses;
 
 use keel_sdk::prelude::*;

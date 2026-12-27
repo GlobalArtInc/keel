@@ -685,7 +685,8 @@ old copies would then stay and fill it.
 
 The list shows for each storage how much its copies take, next to the limit if it has one, how many
 copies are stored there and when the last one was written. A copy that is being sent or waits to be
-removed takes room too.
+removed takes room too. The row of this server counts the backups of the panel and of the sites
+whose files are here.
 
 The address needs `https` with a certificate from a known authority. `http` is accepted only for a
 storage in your own network. The archive classes `GLACIER` and `DEEP_ARCHIVE` are refused, since a
