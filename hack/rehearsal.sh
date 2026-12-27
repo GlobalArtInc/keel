@@ -129,6 +129,8 @@ if problems:
     sys.exit(1)
 out += ["", f"[patch.{json.dumps(source)}]"]
 out += [f"{name} = {{ path = {json.dumps(paths[name])} }}" for name in reachable]
+for name in [*paths, *modules]:
+    out += ["", f"[profile.dev.package.{name}]", "opt-level = 0"]
 with open(os.path.join(workspace, "Cargo.toml"), "w") as handle:
     handle.write("\n".join(out) + "\n")
 EOF
