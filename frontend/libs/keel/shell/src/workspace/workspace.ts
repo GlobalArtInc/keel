@@ -488,6 +488,15 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       : this.askRoute(lost.length).then((leave) => leave && enter());
   }
 
+  listName(func: string, params: Record<string, unknown>): string {
+    const children = sectionOf(this.boot.menu(), func)?.children ?? [];
+    const [value] = growingItems(children).flatMap(({ growth }) => {
+      const held = params[growth.param];
+      return typeof held === 'string' && held !== '' ? [held] : [];
+    });
+    return value === undefined ? func : `${func}:${encodeURIComponent(value)}`;
+  }
+
   listState(tab: string, func: string): WorkspaceListState | null {
     return this.lists()[listKey(tab, func)] ?? null;
   }

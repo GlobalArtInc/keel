@@ -542,9 +542,12 @@ other; a walk that finds none on any page answers only once the page it started 
 A root list, the one at depth 0 of the screen tree (`KEEL_SCREEN_DEPTH`), keeps its search, sort,
 filters and page in the workspace tab it was opened in (`KeelWorkspace.listState` and
 `saveListState`, reached through the `KEEL_WORKSPACE` token so the renderer never imports the
-shell). A `search` screen parameter wins over the saved search and the saved sort, filters and page
-are then left out. Scroll and selection are not saved. A refresh of the tab strip refetches a root
-list.
+shell). The state is kept under the function, and in a section with a growing branch under the
+function and the value of `growth.param` (`KeelWorkspace.listName`), so every kind has its own and
+another kind starts afresh or comes back as it was; the switcher and the second choice do not part
+it, and the column choice stays per function. A `search` screen parameter wins over the saved
+search and the saved sort, filters and page are then left out. Scroll and selection are not saved.
+A refresh of the tab strip refetches a root list.
 
 The column mapping is `COLUMN_TYPES` in `columns.ts`: `text`, `number`, `link`, `status` and
 `toggle` map onto the `PhxColumn.type` of the same name; `date` onto `date`, formatted in UTC so
@@ -999,7 +1002,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   tab whose id is the section's
   path (with its `_tab` number, below) and whose title is the section's label, so moving inside the
   section replaces the route of that workspace tab, and the saved list state of such a screen is
-  kept per function; an object
+  kept per function, or per kind in a growing branch; an object
   tab is titled by the label `KeelNavigation.object` gives it; a function the menu does not hold is
   titled by its own `ui.title` (the title of its component for a view), without one by the name of
   its list, and by the function name only when there is neither. The list is `<prefix>.list`,
