@@ -29,6 +29,11 @@ spec:
             limits:
               memory: 256Mi`;
 
+export const CHECKOUT = SAMPLE.replaceAll('my-app', 'checkout').replace(
+  'checkout:1.0',
+  'shop/checkout:3.9.0',
+);
+
 export const BROKEN = `apiVersion: v1
 kind: ConfigMap
 metadata:

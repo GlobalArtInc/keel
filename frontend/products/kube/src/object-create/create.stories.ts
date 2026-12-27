@@ -8,6 +8,7 @@ import { KubeCreateComponent } from './create.component';
 import {
   AGENT,
   BROKEN,
+  CHECKOUT,
   CLUSTERS,
   CLUSTER_ID,
   EXISTING,
@@ -94,7 +95,7 @@ export const ObjectCreateResult: Story = story(
 
 export const ObjectCreateExists: Story = story(
   {
-    [CREATE_START]: okEnvelope(started()),
+    [CREATE_START]: okEnvelope(started({ text: CHECKOUT })),
     [CREATE_CHECK]: okEnvelope(EXISTING),
   },
   ['button.check'],

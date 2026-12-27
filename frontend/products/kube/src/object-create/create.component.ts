@@ -1,12 +1,23 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule } from '@angular/forms';
 import { KeelI18n } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
-import { KEEL_WORKSPACE, KeelNavigation, describeError } from '@globalart/keel/renderer';
+import { KEEL_WORKSPACE, KeelNavigation, RETRY_KEY, describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxErrorComponent,
   PhxPageHeaderComponent,
   PhxPanelComponent,
   PhxSelectComponent,
@@ -18,7 +29,14 @@ import { KubeCardComponent } from '../shared/card.component';
 import { KubePendingComponent } from '../shared/pending.component';
 import { KubeRefusalComponent } from '../shared/refusal.component';
 import { YAML_KEYS, unseen } from '../workload/yaml';
-import { CREATE, CREATE_KEYS, blockedBanner, isAllCreated, summaryBanner } from './create';
+import {
+  CREATE,
+  CREATE_KEYS,
+  blockedBanner,
+  isAllCreated,
+  passedText,
+  summaryBanner,
+} from './create';
 import { KubeCreateStore } from './create.store';
 import { KubeCreateObjectsComponent } from './objects.component';
 import { KubeCreateResultComponent } from './result.component';
@@ -38,6 +56,7 @@ const EDITOR_HEIGHT_TOLD = 572;
     PhxBannerComponent,
     PhxButtonComponent,
     PhxCodeEditorComponent,
+    PhxErrorComponent,
     PhxPageHeaderComponent,
     PhxPanelComponent,
     PhxSelectComponent,
@@ -75,7 +94,7 @@ const EDITOR_HEIGHT_TOLD = 572;
               class="check"
               [loading]="store.checking()"
               [disabled]="!store.checkable()"
-              (click)="store.check()"
+              (click)="check($event)"
             >
               {{ t(store.checked() || store.problem() ? keys.checkAgain : keys.check) }}
             </button>
@@ -93,6 +112,8 @@ const EDITOR_HEIGHT_TOLD = 572;
         }
       </phx-page-header>
 
+      <p class="announce" role="status">{{ announced() }}</p>
+
       @if (store.unlisted(); as error) {
         <phx-banner class="unlisted" status="danger" role="alert">{{ describe(error) }}</phx-banner>
       }
@@ -109,6 +130,11 @@ const EDITOR_HEIGHT_TOLD = 572;
       } @else if (store.started()) {
         @if (store.started(); as started) {
           @if (started.refusal; as refusal) {
+            @if (store.failure(); as error) {
+              <phx-banner class="failed-again" status="danger" role="alert">
+                {{ describe(error) }}
+              </phx-banner>
+            }
             <phx-panel>
               <keel-kube-refusal
                 [refusal]="refusal"
@@ -157,7 +183,7 @@ const EDITOR_HEIGHT_TOLD = 572;
                 <keel-kube-card class="source" [heading]="t(keys.yaml)">
                   <phx-code-editor
                     language="yaml"
-                    [label]="t(keys.yaml)"
+                    [label]="t(keys.editor)"
                     [height]="height()"
                     [readonly]="store.creating()"
                     [formControl]="store.editor"
@@ -170,7 +196,7 @@ const EDITOR_HEIGHT_TOLD = 572;
                       [agreed]="store.agreed()"
                       [creating]="store.creating()"
                       (agreedChange)="store.agreed.set($event)"
-                      (confirmed)="store.create()"
+                      (confirmed)="create()"
                       (opened)="open($event)"
                     />
                   }
@@ -178,8 +204,7 @@ const EDITOR_HEIGHT_TOLD = 572;
                     <phx-select
                       class="namespaces"
                       clearable
-                      [label]="t(keys.namespace)"
-                      [placeholder]="t(keys.namespaceNone)"
+                      [placeholder]="t(keys.namespace)"
                       [formControl]="store.home"
                       [options]="store.namespaceOptions()"
                       [remote]="store.namespaces()?.partial() ?? false"
@@ -215,7 +240,7 @@ const EDITOR_HEIGHT_TOLD = 572;
         <keel-kube-card class="pick" [heading]="t(keys.cluster)">
           <phx-select
             class="clusters"
-            [label]="t(keys.cluster)"
+            [placeholder]="t(keys.chooseCluster)"
             [formControl]="store.picked"
             [options]="store.clusters()"
             [remote]="store.clustersPartial()"
@@ -224,9 +249,12 @@ const EDITOR_HEIGHT_TOLD = 572;
             width="full"
           />
           @if (store.clustersFailure(); as error) {
-            <p class="unread" role="alert">
-              {{ t(keys.clustersUnread, { reason: describe(error) }) }}
-            </p>
+            <phx-error
+              class="clusters-unread"
+              [text]="t(keys.clustersUnread, { reason: describe(error) })"
+              [retryLabel]="t(retry)"
+              (retry)="store.seekClusters('')"
+            />
           }
         </keel-kube-card>
       } @else {
@@ -245,7 +273,7 @@ const EDITOR_HEIGHT_TOLD = 572;
       display: flex;
       flex-wrap: wrap;
       gap: 8px 16px;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
     }
     .told span {
@@ -265,9 +293,9 @@ const EDITOR_HEIGHT_TOLD = 572;
       gap: 16px;
       align-items: start;
     }
-    @container (min-width: 960px) {
+    @container (min-width: 800px) {
       .columns {
-        grid-template-columns: minmax(0, 1fr) minmax(320px, 456px);
+        grid-template-columns: minmax(0, 1fr) clamp(320px, 38cqi, 456px);
       }
     }
     .side {
@@ -277,6 +305,7 @@ const EDITOR_HEIGHT_TOLD = 572;
       min-width: 0;
     }
     phx-code-editor,
+    phx-error,
     phx-select {
       align-self: stretch;
       min-width: 0;
@@ -288,6 +317,15 @@ const EDITOR_HEIGHT_TOLD = 572;
     }
     .pick {
       max-width: 560px;
+    }
+    .announce {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
   `,
   host: {
@@ -301,14 +339,24 @@ export class KubeCreateComponent {
   private readonly i18n = inject(KeelI18n);
   private readonly navigation = inject(KeelNavigation);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
+
+  private gone = false;
 
   protected readonly keys = CREATE_KEYS;
+  protected readonly retry = RETRY_KEY;
 
   protected readonly blocked = computed(() => {
     const checked = this.store.checked();
     return checked === null
       ? null
-      : blockedBanner(checked, (key, params) => this.i18n.t(key, params));
+      : blockedBanner(checked, this.store.wasSent(), (key, params) => this.i18n.t(key, params));
+  });
+  protected readonly announced = computed(() => {
+    const checked = this.store.checked();
+    return checked === null ? '' : passedText(checked, (key, params) => this.i18n.t(key, params));
   });
   protected readonly summary = computed(() => {
     const result = this.store.result();
@@ -330,6 +378,7 @@ export class KubeCreateComponent {
 
   constructor() {
     this.workspace?.refreshes.pipe(takeUntilDestroyed()).subscribe(() => void this.store.open());
+    inject(DestroyRef).onDestroy(() => (this.gone = true));
   }
 
   unsaved(): boolean {
@@ -358,6 +407,21 @@ export class KubeCreateComponent {
     this.navigation.leave();
   }
 
+  protected async check(event: Event): Promise<void> {
+    const held = this.document.activeElement === event.currentTarget;
+    await this.store.check();
+    if (held) {
+      this.restoreFocus('button.check');
+    }
+  }
+
+  protected async create(): Promise<void> {
+    await this.store.create();
+    this.restoreFocus(
+      this.store.result() === null ? 'button.check' : '.actions .edit-rest, .actions .close',
+    );
+  }
+
   protected open(target: Opening): void {
     void this.navigation.screen(target);
   }
@@ -368,5 +432,20 @@ export class KubeCreateComponent {
 
   protected describe(error: CallError): string {
     return describeError(this.i18n, error);
+  }
+
+  private restoreFocus(selector: string): void {
+    if (this.gone) {
+      return;
+    }
+    afterNextRender(
+      () => {
+        const active = this.document.activeElement;
+        if (active === null || active === this.document.body) {
+          this.element.nativeElement.querySelector<HTMLElement>(selector)?.focus();
+        }
+      },
+      { injector: this.injector },
+    );
   }
 }

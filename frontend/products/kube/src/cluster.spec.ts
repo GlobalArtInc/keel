@@ -10,7 +10,6 @@ import { KeelMockClient, mergeMessages } from '@globalart/keel/testing';
 import {
   PhxChartComponent,
   PhxConfirmService,
-  PhxPageHeaderComponent,
   PhxToastService,
   providePhoenixIcons,
   type PhxConfirmOptions,
@@ -197,22 +196,20 @@ describe('the page of a cluster', () => {
     expect(screen).toHaveBeenCalledWith({ screen: 'kube.workload.get', params: { id: 'wl_1' } });
   });
 
-  it('offers to create objects from YAML only to who may call it', async () => {
-    const owner = await render(FULL, { descriptors: [...FUNCTIONS, ...offered(CREATE)] });
-    const menu = (fixture: ComponentFixture<unknown>) =>
-      (
-        fixture.debugElement.query(By.directive(PhxPageHeaderComponent))
-          .componentInstance as PhxPageHeaderComponent
-      )
-        .menuItems()
-        .map((item) => item.label);
-    expect(menu(owner.fixture)).toEqual(['Create from YAML']);
-    owner.component.createObjects();
+  it('offers to create objects from YAML beside Edit and only to who may call it', async () => {
+    const descriptors = [
+      ...FUNCTIONS.filter((entry) => entry.name === CLUSTER_EDIT),
+      ...offered(CREATE),
+    ];
+    const owner = await render(FULL, { descriptors });
+    expect(owner.text('button.edit + button.create-yaml')).toBe('Create from YAML');
+    expect(owner.find('.buttons.tight button.more-actions')).not.toBeNull();
+    owner.find<HTMLButtonElement>('button.create-yaml')?.click();
     expect(owner.screen).toHaveBeenCalledWith({ screen: CREATE, params: { cluster: FULL.id } });
     TestBed.resetTestingModule();
 
     const other = await render(FULL);
-    expect(menu(other.fixture)).toEqual([]);
+    expect(other.find('button.create-yaml')).toBeNull();
   });
 
   it.each([
@@ -259,6 +256,7 @@ describe('the page of a cluster', () => {
 
     for (const selector of [
       'button.edit',
+      'button.create-yaml',
       'button.recheck',
       'button.disconnect',
       'button.change-access',

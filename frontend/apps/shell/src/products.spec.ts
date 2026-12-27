@@ -42,6 +42,7 @@ describe('the products of the shell application', () => {
         'kube.chart.get',
         'kube.chart.repository.create',
         'kube.chart.repository.edit',
+        'kube.object.create',
       ],
       ['hosting.file-manager', 'hosting.site.config-editor'],
       [

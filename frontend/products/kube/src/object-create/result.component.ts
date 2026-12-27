@@ -63,7 +63,7 @@ import { CREATE_KEYS, resultRow, type MadeObject } from './create';
       </tbody>
     </table>
   `,
-  styleUrl: '../shared/table.css',
+  styleUrls: ['../shared/table.css', '../shared/stacked.css'],
   styles: `
     .object {
       width: 25%;

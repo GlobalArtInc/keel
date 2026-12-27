@@ -14,7 +14,9 @@ import {
   CREATE,
   CREATE_CHECK,
   CREATE_START,
+  blockedBanner,
   restOf,
+  type Outcome,
 } from './object-create/create';
 import { KubeCreateComponent } from './object-create/create.component';
 import {
@@ -141,9 +143,11 @@ describe('the screen that creates objects from YAML', () => {
   });
 
   it.each(['text', 'namespace'])('drops the check when the %s changes', async (changed) => {
-    const { store, fixture, find, press } = await render();
+    const { store, fixture, find, press } = await render({ [CREATE_CHECK]: ok(RISKY_CHECK) });
     await press('button.check');
-    expect(find('button.create')).not.toBeNull();
+    store.agreed.set(true);
+    await settle(fixture);
+    expect(find<HTMLButtonElement>('button.create')?.disabled).toBe(false);
 
     if (changed === 'text') {
       store.editor.setValue(`${SAMPLE}\n`);
@@ -162,12 +166,22 @@ describe('the screen that creates objects from YAML', () => {
     await press('button.check');
 
     store.editor.setValue('kind: Service');
+    expect(store.checkable()).toBe(true);
+    await settle(fixture);
+    await press('button.check');
     client.held[0].next(ok(READY));
     client.held[0].complete();
     await settle(fixture);
 
     expect(find('[data-line]')).toBeNull();
-    expect(store.checkable()).toBe(true);
+    expect(store.checking()).toBe(true);
+
+    client.held[1].next(ok(READY));
+    client.held[1].complete();
+    await settle(fixture);
+
+    expect(find('[data-line]')).not.toBeNull();
+    expect(store.checking()).toBe(false);
   });
 
   it.each([
@@ -177,11 +191,12 @@ describe('the screen that creates objects from YAML', () => {
       answered([object('ConfigMap', 'a', 'ready', { manager: 'Argo CD (shop)' })]),
     ],
   ])('asks for consent to %s and sends it once', async (_name, checked) => {
-    const { client, store, fixture, find, press } = await render({
+    const { client, store, fixture, find, text, press } = await render({
       [CREATE_START]: ok(started({ text: AGENT })),
       [CREATE_CHECK]: ok(checked),
     });
     await press('button.check');
+    expect(text('.announce')).toBe('Some objects need your consent.');
     expect(find<HTMLButtonElement>('button.create')?.disabled).toBe(true);
 
     store.agreed.set(true);
@@ -200,10 +215,13 @@ describe('the screen that creates objects from YAML', () => {
     const taken = answered([object('Deployment', 'checkout', 'exists', { open: OPENING })]);
     const { navigation, find, text, press } = await render({ [CREATE]: ok(taken) });
     await press('button.check');
+    expect(text('.announce')).toBe('The object can be created.');
     await press('button.create');
 
     expect(find('phx-code-editor')).not.toBeNull();
+    expect(document.activeElement).toBe(find('button.check'));
     expect(text('.blocked strong')).toBe('Deployment checkout already exists in shop-prod.');
+    expect(text('.notes li')).toBe('Open it to see it or to change its YAML');
     await press('button.open-existing');
     expect(navigation.screen).toHaveBeenCalledWith(OPENING);
   });
@@ -247,7 +265,7 @@ describe('the screen that creates objects from YAML', () => {
       object('ConfigMap', 'two', 'refused', { line: 4, endLine: 6, reason: 'quota' }),
       object('Service', 'three', 'unsent', { line: 8, endLine: 9 }),
     ]);
-    const { store, text, press } = await render({
+    const { store, find, text, press } = await render({
       [CREATE_START]: ok(started({ text: THREE })),
       [CREATE_CHECK]: ok(
         answered([
@@ -264,6 +282,7 @@ describe('the screen that creates objects from YAML', () => {
     expect(text('.summary')).toContain(
       '1 of 3 objects are created. ConfigMap two was refused, so the rest were not sent.',
     );
+    expect(document.activeElement).toBe(find('.actions .edit-rest'));
     await press('button.edit-rest');
     expect(store.editor.value).toBe(
       '# about the second\nkind: ConfigMap\nmetadata: {name: two}\n---\nkind: Service\nmetadata: {name: three}',
@@ -279,6 +298,87 @@ describe('the screen that creates objects from YAML', () => {
     expect(find('phx-banner.lost')).not.toBeNull();
     expect(find('button.create')).toBeNull();
     expect(client.callsOf(CREATE)).toHaveLength(1);
+  });
+
+  it.each([
+    ['keel.error.timeout', '.lost'],
+    ['kube.object.create.error.silent', '.failed'],
+  ])('reads %s by its key and keeps after an edit only what is unknown', async (key, banner) => {
+    const { store, fixture, find, press } = await render({
+      [CREATE]: { ok: false, error: { code: 'unavailable', key } },
+    });
+    await press('button.check');
+    await press('button.create');
+    expect(find(`phx-banner${banner}`)).not.toBeNull();
+
+    store.editor.setValue('kind: Service');
+    await settle(fixture);
+
+    expect(find(`phx-banner${banner}`) !== null).toBe(banner === '.lost');
+  });
+
+  it('does not count the created when the only object is lost', async () => {
+    const lost = answered([object('ConfigMap', 'a', 'lost')]);
+    const { text, press } = await render({ [CREATE]: ok(lost) });
+    await press('button.check');
+    await press('button.create');
+
+    expect(text('.summary strong')).toBe('It is not known whether anything was created.');
+  });
+
+  it('stops saying that nothing was created once something was sent, until cleared', async () => {
+    const taken = answered([object('Deployment', 'checkout', 'exists')]);
+    const { client, text, press } = await render({ [CREATE_CHECK]: [ok(READY), ok(taken)] });
+    await press('button.check');
+    client.dropping = CREATE;
+    await press('button.create');
+    await press('button.check');
+    expect(text('.blocked')).toContain('It is left as it is.');
+    expect(text('.blocked')).not.toContain('nothing has been created');
+
+    await press('button.clear');
+    await press('button.check');
+
+    expect(text('.blocked')).toContain('nothing has been created');
+  });
+
+  it.each<[Outcome[], boolean, string]>([
+    [['exists', 'refused'], false, 'kube.object.create.view.nothingYet'],
+    [['exists', 'refused'], true, 'kube.object.create.view.takeOut'],
+    [['refused', 'refused'], true, ''],
+  ])('says under several objects %j, sent before: %s', (outcomes, sent, said) => {
+    const made = answered(outcomes.map((outcome) => object('ConfigMap', 'a', outcome)));
+
+    expect(blockedBanner(made, sent, (key) => key)?.text).toBe(said);
+  });
+
+  it('shows why a retry from the refusal failed', async () => {
+    const silent = started({
+      refusal: { reason: 'silent', title: 'The cluster does not answer', text: '' },
+    });
+    const failed: Envelope = {
+      ok: false,
+      error: { code: 'unavailable', key: 'keel.error.unavailable' },
+    };
+    const { find, press } = await render({ [CREATE_START]: [ok(silent), failed] });
+    expect(find('.failed-again')).toBeNull();
+
+    await press('button.retry');
+
+    expect(find('.failed-again')).not.toBeNull();
+  });
+
+  it('reads the clusters again after they could not be read', async () => {
+    const failed: Envelope = {
+      ok: false,
+      error: { code: 'unavailable', key: 'keel.error.unavailable' },
+    };
+    const { find, press } = await render({ [CLUSTER_OPTIONS]: [failed, ok(CLUSTERS)] }, {});
+    expect(find('.clusters-unread')).not.toBeNull();
+
+    await press('.clusters-unread button');
+
+    expect(find('.clusters-unread')).toBeNull();
   });
 
   it('holds only an edited text and asks before it is cleared', async () => {

@@ -30,6 +30,7 @@ import { CREATE_KEYS, isCreatable, needsConsent, objectItem, type ObjectsMade } 
                       <button type="button" class="link open-it" (click)="opened.emit(target)">
                         {{ t(keys.openIt) }}
                       </button>
+                      &ngsp;
                     }
                     <span class="said">{{ note.text }}</span>
                   </li>

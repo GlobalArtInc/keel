@@ -73,6 +73,7 @@ export class KubeCreateStore {
   readonly checking = signal(false);
   readonly creating = signal(false);
   readonly agreed = signal(false);
+  readonly wasSent = signal(false);
 
   readonly ready = computed(() => this.started()?.refusal === null);
   readonly namespaceOptions = computed<PhxSelectOption<string>[]>(() => {
@@ -188,10 +189,10 @@ export class KubeCreateStore {
     this.problem.set(null);
     const turn = this.turn;
     const answer = await envelopeOf<ObjectsMade>(this.client, CREATE_CHECK, this.request());
-    this.checking.set(false);
     if (this.gone || turn !== this.turn) {
       return;
     }
+    this.checking.set(false);
     if (answer.ok) {
       this.checked.set(answer.data);
     } else {
@@ -208,6 +209,7 @@ export class KubeCreateStore {
     this.creating.set(true);
     this.home.disable({ emitEvent: false });
     this.problem.set(null);
+    this.wasSent.set(true);
     const answer = await firstValueFrom(
       this.client.call<ObjectsMade>(CREATE, { ...this.request(), agreed: this.agreed() }),
     ).catch(() => null);
@@ -254,6 +256,7 @@ export class KubeCreateStore {
       return;
     }
     this.problem.set(null);
+    this.wasSent.set(false);
     this.editor.setValue(this.sample());
   }
 
@@ -278,7 +281,11 @@ export class KubeCreateStore {
 
   private outdate(): void {
     this.turn += 1;
+    this.checking.set(false);
     this.forgetCheck();
+    if (this.problem()?.kind === 'failed') {
+      this.problem.set(null);
+    }
   }
 
   private forgetCheck(): void {

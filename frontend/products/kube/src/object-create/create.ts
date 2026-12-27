@@ -33,11 +33,12 @@ export const CREATE_KEYS = {
   close: `${VIEW}.close`,
   editRest: `${VIEW}.editRest`,
   yaml: `${VIEW}.yaml`,
+  editor: `${VIEW}.editor`,
   namespace: `${VIEW}.namespace`,
-  namespaceNone: `${VIEW}.namespaceNone`,
   namespacesUnread: `${VIEW}.namespacesUnread`,
   severalText: `${VIEW}.severalText`,
   cluster: `${VIEW}.cluster`,
+  chooseCluster: `${VIEW}.chooseCluster`,
   clustersUnread: `${VIEW}.clustersUnread`,
   objects: `${VIEW}.objects`,
   checkedAt: `${VIEW}.checkedAt`,
@@ -50,9 +51,14 @@ export const CREATE_KEYS = {
   blocked: `${VIEW}.blocked`,
   blockedOne: `${VIEW}.blockedOne`,
   nothingYet: `${VIEW}.nothingYet`,
+  takeOut: `${VIEW}.takeOut`,
+  passed: `${VIEW}.passed`,
+  passedOne: `${VIEW}.passedOne`,
+  passedConsent: `${VIEW}.passedConsent`,
   exists: `${VIEW}.exists`,
   existsWhole: `${VIEW}.existsWhole`,
   existsText: `${VIEW}.existsText`,
+  existsTextSent: `${VIEW}.existsTextSent`,
   openNamed: `${VIEW}.openNamed`,
   openIt: `${VIEW}.openIt`,
   openItRest: `${VIEW}.openItRest`,
@@ -307,7 +313,18 @@ export function resultRow(object: MadeObject, t: Translate): ResultRow {
   };
 }
 
-export function blockedBanner(made: ObjectsMade, t: Translate): Blocked | null {
+export function passedText(made: ObjectsMade, t: Translate): string {
+  if (!isCreatable(made)) {
+    return '';
+  }
+  if (needsConsent(made)) {
+    return t(CREATE_KEYS.passedConsent);
+  }
+  const count = made.objects.length;
+  return count === 1 ? t(CREATE_KEYS.passedOne) : t(CREATE_KEYS.passed, { count });
+}
+
+export function blockedBanner(made: ObjectsMade, sent: boolean, t: Translate): Blocked | null {
   const blocked = made.objects.filter((object) => !isPassed(object));
   if (blocked.length === 0) {
     return null;
@@ -320,18 +337,20 @@ export function blockedBanner(made: ObjectsMade, t: Translate): Blocked | null {
       bold: namespace
         ? t(CREATE_KEYS.exists, { object, namespace })
         : t(CREATE_KEYS.existsWhole, { object }),
-      text: t(CREATE_KEYS.existsText),
+      text: t(sent ? CREATE_KEYS.existsTextSent : CREATE_KEYS.existsText),
       open,
       name,
     };
   }
   const total = made.objects.length;
+  const taken = blocked.some(({ outcome }) => outcome === 'exists');
+  const again = taken ? t(CREATE_KEYS.takeOut) : '';
   return {
     bold:
       total === 1
         ? t(CREATE_KEYS.blockedOne)
         : t(CREATE_KEYS.blocked, { count: blocked.length, total }),
-    text: t(CREATE_KEYS.nothingYet),
+    text: sent ? again : t(CREATE_KEYS.nothingYet),
     open: null,
     name: '',
   };
@@ -365,9 +384,10 @@ export function summaryBanner(made: ObjectsMade, t: Translate): Summary {
   const stopper = objects[at];
   const more = objects.slice(at + 1).some(({ outcome }) => outcome === 'unsent');
   const stopped = t(stopKey(stopper.outcome, more), { object: titleOf(stopper, t) });
+  const unknown = created === 0 && objects.some(({ outcome }) => outcome === 'lost');
   return {
     status: 'warning',
-    bold: t(CREATE_KEYS.partly, { created, total }),
+    bold: unknown ? t(CREATE_KEYS.lost) : t(CREATE_KEYS.partly, { created, total }),
     text: created > 0 ? `${stopped} ${t(CREATE_KEYS.stays)}` : stopped,
   };
 }
