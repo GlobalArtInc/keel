@@ -634,6 +634,41 @@ files and databases, and is started again.
 
 The backup of the installation, `keel backup`, does not hold the PostgreSQL databases of the clients.
 
+## A storage for copies
+
+Copies that lie only on this server are lost together with it. The panel can be connected to an S3
+storage in another place. In this release it only connects and checks the storage, and sends no copies
+to it yet, so keep copying the archives off the host yourself. The screen is not in the menu: open
+`/f/backup.storage.list` at the address of the panel as an administrator.
+
+Prepare at the provider of the storage:
+
+- a bucket for the copies alone, closed to the public;
+- a key for this bucket alone, not the main key of your account, with these rights:
+
+| Right | What for |
+|---|---|
+| `s3:ListBucket` | to see which copies are there |
+| `s3:PutObject` | to send copies |
+| `s3:GetObject` | to bring a copy back |
+| `s3:AbortMultipartUpload` | to clean up after a large copy that was broken off |
+| `s3:DeleteObject` | to delete old copies |
+
+Press "Connect a storage" and enter the address, the bucket and the two parts of the key. Leave the
+region and the address of the bucket as they are, the panel finds them out. "Check and connect" writes
+a small file, reads it, tries an upload in parts and deletes the file again. The storage is saved only
+when all of that but the deletion works. Without `s3:DeleteObject` it is saved with a warning, because
+old copies would then stay and fill it.
+
+The address needs `https` with a certificate from a known authority. `http` is accepted only for a
+storage in your own network. The archive classes `GLACIER` and `DEEP_ARCHIVE` are refused, since a
+file comes back from them only after hours.
+
+The secret key is kept sealed and is never shown again. When you change the address, the bucket or the
+access key, enter it again: the panel does not send a kept secret to a new place. "Check the
+connection" in the menu of a row shows each step and what is wrong with it. "Disconnect" forgets the
+address and the keys and leaves the files in the bucket.
+
 ## Run it
 
 | Task | How |

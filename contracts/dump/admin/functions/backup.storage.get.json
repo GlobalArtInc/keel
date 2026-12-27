@@ -1,0 +1,88 @@
+{
+  "keel": 1,
+  "name": "backup.storage.get",
+  "module": "backup",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "backup.storage.manage"
+  },
+  "params": {
+    "title": "BackupStoragePick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "BackupStorageForm",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "endpoint": {
+        "type": "string"
+      },
+      "bucket": {
+        "type": "string"
+      },
+      "folder": {
+        "type": "string"
+      },
+      "accessKey": {
+        "type": "string"
+      },
+      "region": {
+        "type": "string"
+      },
+      "addressing": {
+        "$ref": "#/$defs/BackupStorageAddressing"
+      },
+      "limitGib": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "storageClass": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "endpoint",
+      "bucket",
+      "folder",
+      "accessKey",
+      "region",
+      "addressing"
+    ],
+    "$defs": {
+      "BackupStorageAddressing": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "subdomain",
+          "path"
+        ]
+      }
+    }
+  }
+}

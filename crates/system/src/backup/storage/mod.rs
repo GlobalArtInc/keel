@@ -1,0 +1,131 @@
+mod check;
+mod connect;
+mod delete;
+mod entity;
+mod given;
+mod list;
+mod probe;
+mod reason;
+
+use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::EntityTrait;
+use keel_sdk::system::{Caller, CallerOptions, SecretCipher, Texts};
+use keel_sdk::types::Scope;
+
+pub use probe::StorageProbe;
+
+pub const LIST: &str = "backup.storage.list";
+pub const GET: &str = "backup.storage.get";
+pub const CREATE: &str = "backup.storage.create";
+pub const UPDATE: &str = "backup.storage.update";
+pub const CHECK: &str = "backup.storage.check";
+pub const PREVIEW: &str = "backup.storage.preview";
+pub const DELETE: &str = "backup.storage.delete";
+pub const OPTIONS: &str = "backup.storage.options";
+pub const CONNECTED: &str = "backup.storage.connected";
+pub const CHANGED: &str = "backup.storage.changed";
+pub const CHECKED: &str = "backup.storage.checked";
+pub const FUNCTIONS: [&str; 11] = [
+    LIST, GET, CREATE, UPDATE, CHECK, PREVIEW, DELETE, OPTIONS, CONNECTED, CHANGED, CHECKED,
+];
+const MANAGE: &str = "backup.storage.manage";
+const EVENT_SAVED: &str = "backup.storage.saved";
+const EVENT_TESTED: &str = "backup.storage.tested";
+const EVENT_DELETED: &str = "backup.storage.deleted";
+const EVENTS: &str = "backup.storage.*";
+const WORKS: &str = "works";
+const DOWN: &str = "down";
+const FULL: &str = "full";
+const ERROR_SEALED: &str = "backup.storage.error.sealed";
+const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const ID_MAX: usize = 64;
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars", rename = "BackupStoragePick")]
+struct Pick {
+    #[schemars(length(min = 1, max = ID_MAX))]
+    id: String,
+}
+
+struct Words {
+    texts: Arc<dyn Texts>,
+    lang: String,
+}
+
+impl Words {
+    fn of<P>(call: &Call<P>) -> Result<Self> {
+        Ok(Self {
+            texts: call.require::<dyn Texts>()?,
+            lang: call.principal().lang.clone(),
+        })
+    }
+
+    fn say(&self, key: &str, params: Value) -> String {
+        self.texts
+            .text(&self.lang, key, &params)
+            .unwrap_or_else(|| key.to_owned())
+    }
+}
+
+pub(super) fn register(r: &mut Registrar) {
+    r.require::<dyn Caller>()
+        .require::<dyn SecretCipher>()
+        .require::<dyn Texts>()
+        .permission(MANAGE, &[])
+        .function(list::list())
+        .function(list::get())
+        .function(list::options())
+        .function(connect::create())
+        .function(connect::update())
+        .function(connect::connected())
+        .function(connect::changed())
+        .function(check::check())
+        .function(check::checked())
+        .function(delete::preview())
+        .function(delete::delete());
+}
+
+fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
+    if !principal.scope.admits_write() {
+        return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", function));
+    }
+    let mut principal = principal.clone();
+    principal.scope = Scope::Full;
+    Ok(principal)
+}
+
+async fn record<P>(
+    call: &Call<P>,
+    principal: Principal,
+    function: &str,
+    params: Value,
+) -> Result<Value> {
+    let options = CallerOptions {
+        request_id: Some(call.request_id().to_owned()),
+        task: None,
+    };
+    call.require::<dyn Caller>()?
+        .call(principal, function, params, options)
+        .await
+}
+
+async fn found(db: &Db, id: &str) -> Result<entity::Model> {
+    entity::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(missing)
+}
+
+fn missing() -> KeelError {
+    KeelError::not_found("keel.error.not_found")
+}
+
+fn unsealed(cipher: &dyn SecretCipher, sealed: &str) -> Result<Secret> {
+    cipher
+        .open(sealed)
+        .ok()
+        .and_then(|plain| String::from_utf8(plain).ok())
+        .map(Secret::new)
+        .ok_or_else(|| KeelError::unavailable(ERROR_SEALED))
+}

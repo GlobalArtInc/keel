@@ -1,0 +1,620 @@
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+
+use keel_sdk::prelude::*;
+use keel_sdk::system::{AuditEvent, AuditSink};
+use keel_sdk::types::{ErrorCode, Scope};
+use keel_system::backup::MODULE;
+use keel_system::backup::api::{Checked, Fault, Keys, Place, Step, StorageProbe, Style};
+use keel_system::backup::storage::{
+    CHANGED, CHECK, CHECKED, CONNECTED, CREATE, DELETE, GET, LIST, OPTIONS, PREVIEW, UPDATE,
+};
+use keel_testkit::{Harness, Who, tokio};
+use tokio::sync::Semaphore;
+
+const SECRET: &str = "hunter2-of-the-storage";
+const ACCESS: &str = "AKEXAMPLE0000000";
+const REGION: &str = "eu-central-1";
+const HELD: &str = "held";
+const PAUSE: Duration = Duration::from_millis(20);
+
+static WATCH: LazyLock<Arc<Watch>> = LazyLock::new(Arc::default);
+static GATE: Semaphore = Semaphore::const_new(0);
+
+static WATCHER: ModuleDef = ModuleDef {
+    id: "watcher",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.provide::<dyn AuditSink>(WATCH.clone())
+            .provide::<dyn StorageProbe>(WATCH.clone());
+        Ok(())
+    },
+};
+
+#[derive(Default)]
+struct Watch {
+    faults: Mutex<BTreeMap<String, (Step, Fault)>>,
+    asked: Mutex<Vec<String>>,
+    events: Mutex<Vec<AuditEvent>>,
+}
+
+impl AuditSink for Watch {
+    fn record(&self, event: AuditEvent) {
+        self.events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event);
+    }
+}
+
+#[async_trait]
+impl StorageProbe for Watch {
+    async fn check(&self, place: &Place, keys: &Keys, class: Option<&str>) -> Checked {
+        let bucket = place.bucket();
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(format!(
+                "{}{bucket}/{} {} {}",
+                place.endpoint(),
+                place.prefix(),
+                keys.access(),
+                class.unwrap_or("-")
+            ));
+        if bucket.starts_with(HELD) {
+            GATE.acquire().await.expect("the gate").forget();
+        }
+        let failed = self
+            .faults
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(bucket)
+            .cloned();
+        Checked {
+            left: failed
+                .as_ref()
+                .is_some_and(|(step, _)| *step == Step::Delete),
+            failed,
+            region: REGION.to_owned(),
+            style: Style::Host,
+        }
+    }
+}
+
+fn breaks(bucket: &str, fault: Option<(Step, Fault)>) {
+    let mut faults = WATCH.faults.lock().unwrap_or_else(PoisonError::into_inner);
+    match fault {
+        Some(fault) => faults.insert(bucket.to_owned(), fault),
+        None => faults.remove(bucket),
+    };
+}
+
+fn asked(bucket: &str) -> Vec<String> {
+    let asked = WATCH.asked.lock().unwrap_or_else(PoisonError::into_inner);
+    asked
+        .iter()
+        .filter(|line| line.contains(&format!("/{bucket}/")))
+        .cloned()
+        .collect()
+}
+
+async fn boot() -> Harness {
+    Harness::new()
+        .module(&keel_system::tasks::MODULE)
+        .module(&MODULE)
+        .module(&WATCHER)
+        .boot()
+        .await
+}
+
+fn given(bucket: &str) -> Value {
+    json!({
+        "name": bucket, "endpoint": "s3.example.com", "bucket": bucket, "folder": "/server1/",
+        "accessKey": ACCESS, "secretKey": SECRET, "limitGib": 1024,
+    })
+}
+
+fn with(mut params: Value, changes: Value) -> Value {
+    for (name, value) in changes.as_object().expect("an object") {
+        params[name] = value.clone();
+    }
+    params
+}
+
+fn kept(id: &Value, bucket: &str) -> Value {
+    with(
+        given(bucket),
+        json!({ "id": id, "secretKey": null, "region": REGION, "addressing": "subdomain" }),
+    )
+}
+
+async fn data(harness: &Harness, func: &str, params: Value) -> Value {
+    let reply = harness.call(Who::Admin, func, params).await;
+    assert!(reply.error().is_none(), "{func}: {:?}", reply.error());
+    reply.data().expect("data").clone()
+}
+
+async fn refused(harness: &Harness, func: &str, params: Value) -> (String, String) {
+    let reply = harness.call(Who::Admin, func, params).await;
+    let error = reply
+        .error()
+        .unwrap_or_else(|| panic!("{func} answered {:?}", reply.data()));
+    let said = format!("{error:?}");
+    assert!(!said.contains(SECRET), "{said}");
+    match error.fields.as_slice() {
+        [field] => (field.path.clone(), field.key.clone().unwrap_or_default()),
+        _ => (String::new(), error.key.clone()),
+    }
+}
+
+fn at(field: &str, key: &str) -> (String, String) {
+    (field.to_owned(), format!("backup.storage.error.{key}"))
+}
+
+async fn journaled(is_wanted: impl Fn(&AuditEvent) -> bool) -> AuditEvent {
+    for _ in 0..200 {
+        let found = WATCH
+            .events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|event| is_wanted(event))
+            .cloned();
+        if let Some(event) = found {
+            return event;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    panic!("the journal has no such event");
+}
+
+async fn sealed(harness: &Harness) -> Vec<String> {
+    harness
+        .database()
+        .rows("SELECT secret_sealed FROM backup_storage ORDER BY name")
+        .await
+}
+
+async fn stored(harness: &Harness) -> Vec<String> {
+    harness
+        .database()
+        .rows("SELECT concat_ws('|', name, endpoint, bucket, prefix, region, style, storage_class, access_key, limit_bytes, state, error) FROM backup_storage ORDER BY name")
+        .await
+}
+
+#[tokio::test]
+async fn a_storage_is_checked_kept_sealed_and_told_without_its_secret() {
+    let harness = boot().await;
+    let bucket = "told-copies";
+    let typed = json!({ "storageClass": "glacier_ir", "secretKey": format!(" {SECRET}\n") });
+    let wanted = with(given(bucket), typed);
+    let created = data(&harness, CREATE, wanted).await;
+    let pick = json!({ "id": created["id"] });
+    assert_eq!(
+        asked(bucket),
+        [format!(
+            "https://s3.example.com/{bucket}/server1 {ACCESS} GLACIER_IR"
+        )]
+    );
+    assert_eq!(
+        stored(&harness).await,
+        [format!(
+            "{bucket}|https://s3.example.com/|{bucket}|server1|{REGION}|host|GLACIER_IR|{ACCESS}|1099511627776|works"
+        )]
+    );
+    let opened = data(&harness, GET, pick.clone()).await;
+    assert_eq!(opened["addressing"], json!("subdomain"));
+    assert_eq!(opened["region"], json!(REGION));
+    assert_eq!(opened["limitGib"], json!(1024));
+    assert!(opened.get("secretKey").is_none());
+
+    let listed = data(&harness, LIST, json!({})).await;
+    let checked = data(
+        &harness,
+        CHECK,
+        json!({ "scope": { "storage": created["id"] } }),
+    )
+    .await;
+    let options = data(&harness, OPTIONS, json!({ "search": "TOLD" })).await;
+    assert_eq!(options["data"][0]["value"], created["id"]);
+    let batch = json!({ "ids": [created["id"]] });
+    let preview = data(&harness, PREVIEW, batch.clone()).await;
+    assert_eq!(preview["items"], json!([bucket]));
+    data(&harness, DELETE, batch).await;
+    assert!(stored(&harness).await.is_empty());
+    assert_eq!(refused(&harness, GET, pick).await.1, "keel.error.not_found");
+
+    let connected =
+        journaled(|event| event.function == CONNECTED && event.params["name"] == json!(bucket))
+            .await;
+    let deleted =
+        journaled(|event| event.function == DELETE && event.params["ids"][0] == created["id"])
+            .await;
+    let events = [connected, deleted];
+    let outbox = harness
+        .database()
+        .rows("SELECT data_json::text FROM keel_outbox")
+        .await;
+    let said = [created, opened, listed, checked, options, preview].map(|told| told.to_string());
+    for text in said
+        .into_iter()
+        .chain(outbox)
+        .chain([format!("{events:?}")])
+    {
+        assert!(!text.contains(SECRET), "{text}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_secret_never_goes_to_another_address_bucket_or_access_key() {
+    let harness = boot().await;
+    let bucket = "kept-copies";
+    let created = data(&harness, CREATE, given(bucket)).await;
+    let kept = kept(&created["id"], bucket);
+    let before = sealed(&harness).await;
+
+    data(
+        &harness,
+        UPDATE,
+        with(kept.clone(), json!({ "name": "Renamed", "limitGib": null })),
+    )
+    .await;
+    assert_eq!(asked(bucket).len(), 1);
+    let row = stored(&harness).await;
+    assert!(
+        row[0].starts_with("Renamed|") && row[0].ends_with(&format!("{ACCESS}|works")),
+        "{row:?}"
+    );
+
+    for moved in [
+        json!({ "endpoint": "s3.example.net" }),
+        json!({ "endpoint": "http://s3.example.com" }),
+        json!({ "bucket": "other-copies" }),
+        json!({ "accessKey": "AKEXAMPLE0000001" }),
+    ] {
+        for empty in [Value::Null, json!(""), json!(" \n")] {
+            let params = with(
+                with(kept.clone(), moved.clone()),
+                json!({ "secretKey": empty }),
+            );
+            assert_eq!(
+                refused(&harness, UPDATE, params).await,
+                at("secretKey", "retype"),
+                "{moved}"
+            );
+        }
+    }
+    assert_eq!(asked(bucket).len(), 1);
+    assert!(asked("other-copies").is_empty());
+
+    data(
+        &harness,
+        UPDATE,
+        with(kept.clone(), json!({ "folder": "server2" })),
+    )
+    .await;
+    assert_eq!(asked(bucket).len(), 2);
+    assert_eq!(sealed(&harness).await, before);
+
+    let typed = json!({ "bucket": "other-copies", "secretKey": SECRET });
+    data(&harness, UPDATE, with(kept, typed)).await;
+    assert_eq!(asked("other-copies").len(), 1);
+    assert_ne!(sealed(&harness).await, before);
+    let event = journaled(|event| {
+        event.function == CHANGED && event.params["bucket"] == json!("other-copies")
+    })
+    .await;
+    assert!(!format!("{event:?}").contains(SECRET), "{event:?}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_that_fails_is_not_kept_but_one_that_only_cannot_delete_is() {
+    let harness = boot().await;
+    let bucket = "faulty-copies";
+    let region = Fault::Region {
+        found: Some("eu-north-1".to_owned()),
+    };
+    for (step, fault, expected) in [
+        (Step::Address, Fault::Unknown, at("endpoint", "unknown")),
+        (Step::Tls, Fault::Certificate, at("endpoint", "certificate")),
+        (Step::List, Fault::AccessKey, at("accessKey", "access_key")),
+        (Step::List, Fault::SecretKey, at("secretKey", "secret_key")),
+        (Step::List, Fault::Bucket, at("bucket", "no_bucket")),
+        (Step::List, region, at("region", "other_region")),
+        (Step::List, Fault::Denied, at("", "denied")),
+        (Step::Write, Fault::Class, at("storageClass", "other_class")),
+        (Step::Read, Fault::Mismatch, at("", "mismatch")),
+        (Step::Parts, Fault::NoRoom, at("", "no_room")),
+    ] {
+        breaks(bucket, Some((step, fault)));
+        assert_eq!(refused(&harness, CREATE, given(bucket)).await, expected);
+    }
+    for (change, expected) in [
+        (json!({ "name": " " }), at("name", "name")),
+        (
+            json!({ "endpoint": "https://a:b@s3.example.com" }),
+            at("endpoint", "endpoint"),
+        ),
+        (json!({ "bucket": "Copies" }), at("bucket", "bucket")),
+        (json!({ "folder": "a/../b" }), at("folder", "folder")),
+        (json!({ "region": "eu central" }), at("region", "region")),
+        (json!({ "accessKey": "A K" }), at("accessKey", "access")),
+        (json!({ "secretKey": "a b" }), at("secretKey", "secret")),
+        (
+            json!({ "storageClass": "COLD-1" }),
+            at("storageClass", "class"),
+        ),
+        (
+            json!({ "storageClass": "GLACIER" }),
+            at("storageClass", "archive"),
+        ),
+        (
+            json!({ "storageClass": "DEEP_ARCHIVE" }),
+            at("storageClass", "archive"),
+        ),
+    ] {
+        let wanted = with(given("unasked-copies"), change);
+        assert_eq!(refused(&harness, CREATE, wanted).await, expected);
+    }
+    assert!(asked("unasked-copies").is_empty());
+    assert!(stored(&harness).await.is_empty());
+
+    breaks(bucket, Some((Step::Delete, Fault::Denied)));
+    let created = data(&harness, CREATE, given(bucket)).await;
+    let row = stored(&harness).await;
+    assert!(
+        row[0].ends_with(
+            r#"|works|unavailable: backup.storage.error.no_delete {"right":"s3:DeleteObject"}"#
+        ),
+        "{row:?}"
+    );
+    breaks(bucket, Some((Step::Write, Fault::Denied)));
+    let moved = with(kept(&created["id"], bucket), json!({ "folder": "server2" }));
+    assert_eq!(refused(&harness, UPDATE, moved).await, at("", "denied"));
+    assert_eq!(stored(&harness).await, row);
+    let again = with(given("again-copies"), json!({ "name": "FAULTY-copies" }));
+    assert_eq!(refused(&harness, CREATE, again).await, at("name", "exists"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_that_did_not_work_is_checked_again_when_its_form_is_saved() {
+    let harness = boot().await;
+    let bucket = "mended-copies";
+    let created = data(&harness, CREATE, given(bucket)).await;
+    let kept = kept(&created["id"], bucket);
+    let scope = json!({ "scope": { "storage": created["id"] } });
+    let ends = async |end: &str| {
+        let row = stored(&harness).await;
+        assert!(
+            row[0].starts_with(bucket) && row[0].contains(end),
+            "{row:?}"
+        );
+    };
+    for (fault, state) in [
+        ((Step::Write, Fault::Denied), "|down|unavailable: "),
+        ((Step::Write, Fault::NoRoom), "|full|unavailable: "),
+    ] {
+        breaks(bucket, Some(fault));
+        data(&harness, CHECK, scope.clone()).await;
+        ends(state).await;
+        let renamed = with(kept.clone(), json!({ "name": "Renamed" }));
+        assert_eq!(refused(&harness, UPDATE, renamed).await.0, "");
+        ends(state).await;
+        breaks(bucket, None);
+        data(&harness, UPDATE, kept.clone()).await;
+        assert!(stored(&harness).await[0].ends_with("|works"));
+    }
+    breaks(bucket, Some((Step::Delete, Fault::Denied)));
+    data(&harness, CHECK, scope).await;
+    ends("|works|unavailable: ").await;
+    breaks(bucket, None);
+    data(&harness, UPDATE, kept).await;
+    assert!(stored(&harness).await[0].ends_with("|works"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_address_inside_a_cloud_is_refused_by_the_real_check() {
+    let harness = Harness::new()
+        .module(&keel_system::tasks::MODULE)
+        .module(&MODULE)
+        .boot()
+        .await;
+    let wanted = with(
+        given("inner-copies"),
+        json!({ "endpoint": "http://169.254.169.254" }),
+    );
+    assert_eq!(
+        refused(&harness, CREATE, wanted).await,
+        at("endpoint", "forbidden")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_change_made_during_a_check_is_not_lost() {
+    let harness = boot().await;
+    let bucket = "held-copies";
+    GATE.add_permits(1);
+    let created = data(&harness, CREATE, given(bucket)).await;
+    let kept = kept(&created["id"], bucket);
+    let moved = with(kept.clone(), json!({ "folder": "server2" }));
+    let renamed = with(kept, json!({ "name": "Renamed" }));
+    let (key, ()) = tokio::join!(refused(&harness, UPDATE, moved), async {
+        while asked(bucket).len() < 2 {
+            tokio::time::sleep(PAUSE).await;
+        }
+        data(&harness, UPDATE, renamed.clone()).await;
+        GATE.add_permits(1);
+    });
+    assert_eq!(key, at("", "changed"));
+
+    let scope = json!({ "scope": { "storage": created["id"] } });
+    tokio::join!(
+        async {
+            breaks(bucket, Some((Step::List, Fault::Unreachable)));
+            data(&harness, CHECK, scope).await;
+        },
+        async {
+            while asked(bucket).len() < 3 {
+                tokio::time::sleep(PAUSE).await;
+            }
+            data(&harness, UPDATE, renamed.clone()).await;
+            GATE.add_permits(1);
+        }
+    );
+    let row = stored(&harness).await;
+    assert!(
+        row[0].starts_with("Renamed|") && row[0].contains("|server1|"),
+        "{row:?}"
+    );
+    assert!(row[0].ends_with("|works"), "{row:?}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_list_starts_with_this_server_and_warns_above_the_rows() {
+    let harness = boot().await;
+    let alone = data(&harness, LIST, json!({})).await;
+    assert_eq!(alone["total"], json!(1));
+    assert_eq!(alone["data"][0]["kind"], json!("local"));
+    assert_eq!(alone["notice"]["open"]["screen"], json!(CREATE));
+
+    let bucket = "listed-copies";
+    let created = data(&harness, CREATE, given(bucket)).await;
+    data(&harness, CREATE, given("a-copies")).await;
+    let quiet = data(&harness, LIST, json!({})).await;
+    assert!(quiet.get("notice").is_none(), "{quiet}");
+
+    breaks(bucket, Some((Step::List, Fault::Denied)));
+    let scope = json!({ "scope": { "storage": created["id"] } });
+    let checked = data(&harness, CHECK, scope.clone()).await;
+    let results: Vec<&Value> = checked["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| &row["result"])
+        .collect();
+    assert_eq!(
+        results,
+        [
+            "ok", "ok", "failed", "skipped", "skipped", "skipped", "skipped"
+        ]
+    );
+    let detail = checked["data"][2]["detail"].as_str().expect("a detail");
+    assert!(detail.contains("s3:ListBucket"), "{detail}");
+
+    let listed = data(
+        &harness,
+        LIST,
+        json!({ "sort": { "key": "name", "dir": "desc" } }),
+    )
+    .await;
+    let names: Vec<&Value> = listed["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| &row["name"])
+        .collect();
+    assert_eq!(names[1..], [bucket, "a-copies"]);
+    assert_eq!(listed["data"][0]["id"], json!("local"));
+    assert_eq!(listed["data"][1]["state"], json!("down"));
+    assert_eq!(
+        listed["data"][1]["place"],
+        json!(format!("{bucket} · s3.example.com"))
+    );
+    assert_eq!(listed["notice"]["tone"], json!("danger"));
+    assert_eq!(listed["notice"]["open"]["params"]["id"], created["id"]);
+    let text = listed["notice"]["text"].as_str().expect("a text");
+    assert!(text.contains("s3:ListBucket"), "{text}");
+    let second = data(&harness, LIST, json!({ "page": 2, "pageSize": 2 })).await;
+    assert_eq!(second["data"][0]["name"], json!(bucket));
+
+    breaks(bucket, Some((Step::Delete, Fault::Slow)));
+    let checked = data(&harness, CHECK, scope).await;
+    assert_eq!(checked["notes"].as_array().map(Vec::len), Some(1));
+    let listed = data(&harness, LIST, json!({})).await;
+    assert!(listed.get("notice").is_none(), "{listed}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn only_an_administrator_who_may_write_reaches_a_storage() {
+    let harness = boot().await;
+    let bucket = "read-copies";
+    let created = data(&harness, CREATE, given(bucket)).await;
+    for who in [Who::Reseller, Who::A1] {
+        for func in [LIST, GET, CREATE, UPDATE, CHECK, PREVIEW, DELETE, OPTIONS] {
+            let reply = harness.call(who, func, json!({})).await;
+            let error = reply.error().expect("a refusal");
+            assert_eq!(error.code, ErrorCode::Forbidden, "{func}: {error:?}");
+        }
+    }
+    let before = stored(&harness).await;
+    let kept_row = json!({
+        "name": "Forged", "endpoint": "https://s3.example.net/", "bucket": bucket, "prefix": "",
+        "accessKey": ACCESS, "secretKey": SECRET,
+        "proof": { "region": REGION, "style": "path" },
+    });
+    let seen = json!({ "id": created["id"], "seen": "2026-12-27T10:00:00Z" });
+    let outcome = json!({ "state": "down", "region": REGION, "style": "path" });
+    for (func, params) in [
+        (CONNECTED, kept_row.clone()),
+        (CHANGED, with(kept_row, seen.clone())),
+        (CHECKED, with(outcome, seen)),
+    ] {
+        assert_eq!(
+            refused(&harness, func, params).await.1,
+            "keel.error.internal_only",
+            "{func}"
+        );
+    }
+    let mut reader = harness.principal(Who::Admin).clone();
+    reader.scope = Scope::ReadOnly;
+    for (func, params) in [
+        (CREATE, given("unread-copies")),
+        (
+            UPDATE,
+            with(kept(&created["id"], bucket), json!({ "name": "Other" })),
+        ),
+        (CHECK, json!({ "scope": { "storage": created["id"] } })),
+    ] {
+        let reply = harness.call_as_principal(&reader, func, params).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.key, "keel.error.token_read_only", "{func}");
+    }
+    assert_eq!(asked(bucket).len(), 1);
+    assert!(asked("unread-copies").is_empty());
+    assert_eq!(stored(&harness).await, before);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_table_comes_to_a_database_that_is_in_use() {
+    let harness = Harness::new()
+        .module(&keel_system::tasks::MODULE)
+        .boot()
+        .await;
+    let accounts = "SELECT id FROM keel_account ORDER BY id";
+    let before = harness.database().rows(accounts).await;
+    assert!(!before.is_empty());
+    let database = harness.stop().await;
+    let harness = Harness::new()
+        .module(&keel_system::tasks::MODULE)
+        .module(&MODULE)
+        .module(&WATCHER)
+        .database(database)
+        .boot()
+        .await;
+    assert_eq!(harness.database().rows(accounts).await, before);
+    data(&harness, CREATE, given("late-copies")).await;
+    assert_eq!(stored(&harness).await.len(), 1);
+    harness.finish().await;
+}
