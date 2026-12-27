@@ -11,6 +11,10 @@ root boundary in [../docs/design/06-host.md](../docs/design/06-host.md).
 
 - A clean Debian 12 or newer, or Ubuntu 24.04 or newer, booted with systemd, not a container.
   A host that already carries `/opt/keel` or `/var/lib/keel` is refused.
+- KeelPanel needs Debian 13 or newer, because it needs dovecot 2.4; KeelDNS installs on Debian 12
+  and Ubuntu 24.04 and newer as well. With `panel` among the products the installer runs
+  `apt-get update` once the run is confirmed and refuses a host whose package sources offer an
+  older `dovecot-core`, before it installs anything.
 - Root.
 - `x86_64`: the channel publishes `keel-<ver>-x86_64-linux-musl.tar.zst` alone. Another
   architecture takes a build of its own through `--binary`.
@@ -594,6 +598,11 @@ runuser -u keel -- keel update apply --wait
 runuser -u keel -- keel update rollback
 ```
 
+A finished dump removes the others: the newest dump of the version just updated from stays, and the
+newest one of each of the two highest of the other versions. The log of the task names what was
+removed, and the path in the log of an old task may name a dump that is gone. The archives of
+`keel backup` are never removed.
+
 `keel-update.service` reads the version, the channel and the requesting principal from the request
 and nothing else, reads the head of the channel and refuses it, with nothing downloaded or
 changed, when its signature fails or it is expired or carries no `expires_at` (the unit's
@@ -816,7 +825,8 @@ the second factor checked by hand afterwards.
 socket; the call records the change and queues the internal task `keel.restart`, which drains the
 task queue, takes the pre-change dump of the database with `COPY … TO STDOUT` into
 `/var/lib/keel/backups/pre-restart-<version>-<instant>/`, one file per table with a
-`manifest.json`, and then makes the kernel exit with status 75. `keel.service` carries
+`manifest.json`, and then makes the kernel exit with status 75. These dumps are kept by the same
+rule as the pre-update ones, counted apart from them. `keel.service` carries
 `RestartForceExitStatus=75` and `SuccessExitStatus=75`, so the service manager starts the service
 again and the new product's modules migrate before the port opens:
 

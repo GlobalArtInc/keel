@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::schema_for;
-use keel_sdk::system::{ContextExt, TaskRunner, Texts};
+use keel_sdk::system::{Backups, ContextExt, TaskRunner, Texts};
 use keel_sdk::types::Platform;
 
 use super::tasks::api::Drain;
@@ -64,6 +64,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn TaskRunner>()
         .require::<dyn SettingsSource>()
         .require::<Drain>()
+        .require::<dyn Backups>()
         .require::<Platform>()
         .require::<dyn Texts>()
         .contribute(ConfigSection::new::<UpdateConfig>(SECTION))
@@ -161,7 +162,8 @@ mod tests {
             .iter()
             .map(|key| key.name())
             .collect();
-        assert_eq!(required.len(), 5);
+        assert_eq!(required.len(), 6);
+        assert!(required.iter().any(|name| name.ends_with("Backups")));
         assert!(required.iter().any(|name| name.ends_with("Texts")));
         assert!(required.iter().any(|name| name.ends_with("TaskRunner")));
         assert!(required.iter().any(|name| name.ends_with("SettingsSource")));

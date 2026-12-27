@@ -2,7 +2,7 @@ name: Task check
 
 on:
   push:
-    branches: ['containers-*', 'kube-*', 'feat/*', 'fix/*', 'ci/*']
+    branches: ['containers-*', 'kube-*', 'feat/*', 'fix/*', 'ci/*', 'test/*']
 
 permissions:
   contents: read

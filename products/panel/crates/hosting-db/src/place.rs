@@ -5,12 +5,13 @@ use keel_dbclient::api::ClientHost;
 use crate::component::engine_off;
 use crate::names::bare_name;
 use crate::road::Engine;
-use crate::server::{self, VIA_NETWORK};
+use crate::server::{self, LOCAL, VIA_NETWORK};
 use crate::servers::{self, Own};
 use crate::{database, login};
 
 const UNKNOWN: &str = "hosting.database.error.server";
 const ENGINE_OFF: &str = "hosting.database.error.engine_off";
+pub(crate) const ENGINE_ABSENT: &str = "hosting.database.error.engine_absent";
 const RESERVED: &str = "hosting.database.error.reserved";
 const OWNER_ROLE: &str = "hosting.database.error.owner_role";
 const NO_HOSTS: &str = "hosting.database.error.no_hosts";
@@ -55,9 +56,13 @@ impl Place {
             .one(db)
             .await?
             .ok_or_else(|| {
-                KeelError::validation(UNKNOWN)
-                    .field("server")
-                    .param("server", id)
+                if id == LOCAL {
+                    KeelError::conflict(ENGINE_ABSENT).field("server")
+                } else {
+                    KeelError::validation(UNKNOWN)
+                        .field("server")
+                        .param("server", id)
+                }
             })?;
         server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
         let parts = call.require::<dyn Components>()?;

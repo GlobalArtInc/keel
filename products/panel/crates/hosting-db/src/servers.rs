@@ -1,3 +1,4 @@
+mod agent;
 mod cluster;
 
 use std::collections::HashMap;
@@ -22,6 +23,8 @@ use keel_dbclient::api::{DbClient, Flavor, Password, Probe, Server, ServerKind, 
 use keel_host::api::Origin;
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
+pub(crate) use agent::{LocalRow, mariadb_row};
+use cluster::free_name;
 pub(crate) use cluster::{Gate, Keeper, local};
 
 use crate::component::servers_off;
@@ -42,6 +45,7 @@ pub(crate) const FORGET: &str = "hosting.database.server.forget";
 pub(crate) const CHECK: &str = "hosting.database.server.check";
 const OPTIONS: &str = "hosting.database.server.options";
 pub(crate) const DEFAULTS: &str = "hosting.database.defaults";
+const EMPTY: &str = "hosting.database.server.empty";
 const DETACHED: &str = "hosting.database.error.detached";
 pub(crate) const DOWN: &str = "hosting.database.server.down";
 const ERROR_NAME: &str = "hosting.database.server.error.name";
@@ -707,7 +711,11 @@ pub(crate) fn list() -> FunctionDef {
                     .count_from(UNASSIGNED_COUNT),
             )
             .row_actions(["edit", "check", "delete", "forget", "remove"])
-            .invalidate_on(["hosting.database.server.*", "hosting.database.postgresql.*"]))
+            .invalidate_on([
+                "hosting.database.server.*",
+                "hosting.database.postgresql.*",
+                "hosting.database.mariadb.*",
+            ]))
         .default_sort("name", SortDir::Asc)
         .source(Listing)
 }
@@ -1044,6 +1052,10 @@ impl Held {
     }
 }
 
+pub(crate) async fn empty(db: &Db, server: &str) -> Result<bool> {
+    Ok(Held::on(db, server).await?.is_empty())
+}
+
 pub(crate) async fn unused(
     db: &Db,
     server: Select<server::Entity>,
@@ -1223,10 +1235,15 @@ fn tell<P>(call: &Call<P>, forgotten: Vec<Forgotten>) -> Result<()> {
 struct Nothing {}
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "HostingDatabaseDefaults")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingDatabaseDefaults",
+    rename_all = "camelCase"
+)]
 struct Defaults {
     server: Option<String>,
+    server_hint: Option<String>,
 }
 
 async fn offered<P>(call: &Call<P>) -> Result<Select<server::Entity>> {
@@ -1242,7 +1259,8 @@ pub(crate) fn defaults() -> FunctionDef {
         .unowned()
         .handler(|call: Call<Nothing>| async move {
             let offered = offered(&call).await?;
-            let local = offered
+            let staying = offered.clone().filter(server::staying());
+            let local = staying
                 .clone()
                 .filter(server::Column::Id.eq(LOCAL))
                 .one(call.db())
@@ -1250,20 +1268,23 @@ pub(crate) fn defaults() -> FunctionDef {
             let chosen = match local {
                 Some(local) => Some(local),
                 None => {
-                    offered
+                    staying
                         .filter(server::Column::State.eq(STATE_CONNECTED))
-                        .filter(
-                            server::Column::Error
-                                .is_null()
-                                .or(server::Column::Error.ne(server::LEAVING)),
-                        )
                         .order_by_asc(server::Column::Id)
                         .one(call.db())
                         .await?
                 }
             };
+            let server_hint = if chosen.is_none() && offered.count(call.db()).await? == 0 {
+                let texts = call.require::<dyn Texts>()?;
+                let lang = call.principal().lang.as_str();
+                Some(say(texts.as_ref(), lang, EMPTY, json!({})))
+            } else {
+                None
+            };
             Ok(Defaults {
                 server: chosen.map(|row| row.id),
+                server_hint,
             })
         })
 }
@@ -1496,11 +1517,7 @@ impl Watch {
         server::Entity::find()
             .filter(server::Column::Id.is_not_in(servers_off(parts.as_ref(), db).await?))
             .filter(server::Column::State.eq(STATE_ERROR))
-            .filter(
-                server::Column::Error
-                    .is_null()
-                    .or(server::Column::Error.ne(server::LEAVING)),
-            )
+            .filter(server::staying())
             .order_by_asc(server::Column::Id)
             .all(db)
             .await?
