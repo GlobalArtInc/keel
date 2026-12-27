@@ -58,7 +58,7 @@ class Machine:
             "-device", f"virtio-blk-pci,drive=disk,bootindex={disk_place}",
             "-drive", f"if=none,id=cd,file={iso},format=raw,media=cdrom,readonly=on",
             "-device", f"ide-cd,drive=cd,bus=ide.0,bootindex={cd_place}",
-            "-netdev", f"user,id=net,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:{PANEL_PORT}-:1500",
+            "-netdev", f"user,id=net{',hostname=named-by-dhcp' if answers else ''},hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:{PANEL_PORT}-:1500",
             "-device", "virtio-net-pci,netdev=net",
         ]
         if answers and medium == "usb":
@@ -263,6 +263,7 @@ def answer_medium(work, options, password, public_key):
     version = options.version
     values = {
         "netcfg/get_hostname": "keel-iso",
+        "netcfg/hostname": "keel-iso",
         "passwd/root-password": password,
         "passwd/root-password-again": password,
         "keel-setup/products": ", ".join(options.products.split(",")),
@@ -445,6 +446,7 @@ def install(options, out):
         checks.check("the machine booted from the expected firmware", facts["firmware"] == options.firmware, facts["firmware"])
         if options.firmware == "uefi":
             checks.check("Secure Boot is on", facts["secureboot"] == "1")
+        checks.check("the server has the name of the answers", facts["hostname"] == "keel-iso", facts["hostname"])
         checks.check("no account can sign in but root", facts["accounts"] == "root", facts["accounts"])
         checks.check("no unit has failed", not facts["failed"].strip(), facts["failed"])
         checks.check("the release is installed", bool(facts["version"]), f"{facts['version']}; {facts['products']}")

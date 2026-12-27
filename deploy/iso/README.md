@@ -83,7 +83,8 @@ Attach a second medium with the label `KEELANSWERS` and a file `answers.cfg`: a 
 stick with a FAT file system. A fixed disk with that label is refused. The installer reads the medium
 before its first question. The file has the format of a Debian preseed, and what it does not answer is
 asked as usual. [answers.example.cfg](answers.example.cfg) has every line needed; replace each
-`@EDIT-ME@`, a file that still has one is refused.
+`@EDIT-ME@`, a file that still has one is refused. The name of the server is there twice: with
+`netcfg/get_hostname` alone, a name from DHCP or from the reverse DNS of the address would win.
 
 ```sh
 mkdir answers && cp answers.example.cfg answers/answers.cfg

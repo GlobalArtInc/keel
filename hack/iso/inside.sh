@@ -39,6 +39,7 @@ case ${1-} in
   facts)
     echo "encoding=$(cd / && runuser -u postgres -- psql -X -d keel -qAt -c 'SHOW server_encoding')"
     echo "permitrootlogin=$(sshd -T | sed -n 's/^permitrootlogin //p')"
+    echo "hostname=$(hostname)"
     echo "accounts=$(awk -F: '$2 ~ /^\$/ { print $1 }' /etc/shadow | tr '\n' ' ' | sed 's/ $//')"
     echo "version=$("$keel" --version)"
     echo "products=$(cd / && runuser -u keel -- "$keel" product list | tr '\n' ';')"
