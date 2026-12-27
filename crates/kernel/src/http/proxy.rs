@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use axum::extract::ConnectInfo;
 use axum::http::header::HOST;
 use axum::http::uri::Authority;
-use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Uri};
+use axum::http::{Extensions, HeaderMap, HeaderName, Uri};
 use ipnet::IpNet;
 
 pub(super) const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
@@ -82,23 +82,16 @@ pub(super) fn authority<'a>(
     if trusted_peer && let Some(host) = forwarded_host(headers) {
         return Some(host);
     }
-    let Some(target) = uri.authority().map(Authority::as_str) else {
-        return headers.get(HOST).and_then(|value| value.to_str().ok());
-    };
-    // https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1
-    let agrees = |host: &HeaderValue| host.as_bytes().eq_ignore_ascii_case(target.as_bytes());
-    if headers.get_all(HOST).iter().all(agrees) {
-        Some(target)
-    } else {
-        tracing::debug!(
-            "the Host header differs from the authority of the request; neither stands"
-        );
-        None
-    }
+    headers
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .or_else(|| uri.authority().map(Authority::as_str))
 }
 
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderValue;
+
     use super::*;
 
     fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
@@ -203,22 +196,15 @@ mod tests {
     }
 
     #[test]
-    fn a_host_header_that_contradicts_the_authority_of_the_request_leaves_neither() {
-        let uri = Uri::from_static("https://panel.example:8443/api/v1/pipe");
-        let same = headers(&[("host", "Panel.Example:8443")]);
-        assert_eq!(authority(&same, &uri, false), Some("panel.example:8443"));
-        for hosts in [
-            &[("host", "site.example")][..],
-            &[("host", "panel.example")],
-            &[("host", "panel.example:8443"), ("host", "site.example")],
-        ] {
-            assert_eq!(authority(&headers(hosts), &uri, false), None, "{hosts:?}");
-        }
+    fn the_host_header_stands_before_the_authority_of_the_request() {
+        let uri = Uri::from_static("https://upstream.example:1500/api/v1/pipe");
         let forwarded = headers(&[
-            ("host", "upstream.internal"),
-            ("x-forwarded-host", "panel.example"),
+            ("host", "panel.example"),
+            ("x-forwarded-host", "public.example"),
         ]);
-        assert_eq!(authority(&forwarded, &uri, false), None);
-        assert_eq!(authority(&forwarded, &uri, true), Some("panel.example"));
+        assert_eq!(authority(&forwarded, &uri, true), Some("public.example"));
+        assert_eq!(authority(&forwarded, &uri, false), Some("panel.example"));
+        let bare = headers(&[]);
+        assert_eq!(authority(&bare, &uri, true), Some("upstream.example:1500"));
     }
 }

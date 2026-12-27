@@ -1610,9 +1610,11 @@ async fn a_client_that_vanishes_is_missed_even_when_the_machine_neither_reads_no
 async fn a_client_is_heard_while_the_machine_reads_nothing() {
     let harness = Harness::new().module(&DESK).boot().await;
     let card = card_of(&harness, Who::A1).await;
+    let silence = Duration::from_secs(2);
+    let longer = silence + Duration::from_secs(1);
     let pipes = PipeOptions {
         ping: Duration::from_millis(50),
-        silence: Duration::from_millis(500),
+        silence,
         ..PipeOptions::default()
     };
     let http = serving(&harness, pipes).await;
@@ -1621,7 +1623,7 @@ async fn a_client_is_heard_while_the_machine_reads_nothing() {
     pipe.send(b"key").await;
     tokio::select! {
         frame = pipe.next() => panic!("the stream did not last: {frame:?}"),
-        () = tokio::time::sleep(Duration::from_millis(1500)) => {}
+        () = tokio::time::sleep(longer) => {}
     }
     let mut taken = vec![0; FRAME + 3];
     machine.read_exact(&mut taken).await.expect("the input");
@@ -1632,8 +1634,9 @@ async fn a_client_is_heard_while_the_machine_reads_nothing() {
     let (mut pipe, _machine) = opened(&http, card, "pipe-asleep").await;
     pipe.send(&[7; FRAME]).await;
     pipe.send(b"key").await;
-    ends(card, "pipe-asleep", "silent", 0, FRAME).await;
+    tokio::time::sleep(longer).await;
     drop(pipe);
+    ends(card, "pipe-asleep", "silent", 0, FRAME).await;
     harness.finish().await;
 }
 

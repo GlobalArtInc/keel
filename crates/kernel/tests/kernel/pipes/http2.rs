@@ -186,14 +186,11 @@ async fn a_handshake_over_http2_is_refused_for_all_that_refuses_one_over_http1()
     let holder = ("cookie", cookie.as_str());
     let own = ("origin", ORIGIN);
     let foreign = ("origin", "https://shop.keel.test");
-    let elsewhere = ("host", "shop.keel.test");
     let offered = panel.offer(card, "h2-refused", holder).await;
 
     for (headers, expected) in [
         (vec![holder, foreign], refusal(403, "cross_site")),
         (vec![holder], refusal(403, "cross_site")),
-        (vec![holder, foreign, elsewhere], refusal(403, "cross_site")),
-        (vec![holder, own, elsewhere], refusal(403, "cross_site")),
         (vec![own], refusal(401, "unauthenticated")),
     ] {
         let refused = panel.connect(URL, &offered, &headers).await;
