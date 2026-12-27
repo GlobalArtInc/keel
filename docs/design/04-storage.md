@@ -656,7 +656,8 @@ while a copy waited, the copy itself is sealed to the new key, and only `keyId` 
 that dies in the middle leaves a trace. The dump is made after that, so the mark is in every scheduled
 copy. The backup source `backup.schedule.state` writes nothing and only names `error` and `error_params`
 as columns a restore forgets. When a person stops the task, `last_at` and the error are put back as they
-were before the copy; when the panel is stopped, the error stays.
+were before the copy; when the panel is stopped, the error stays and is a problem in the centre of
+problems. A copy cut that way is not made again before the next time of the schedule.
 
 **Taking a copy.** The archive is written under a hidden name and its SHA-256 is counted from the disk.
 Then one transaction locks the storage, hands the archive over with `Copies::queue`, writes the row and
