@@ -1,7 +1,7 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use keel::prelude::*;
 use keel_dns_zones::api::Following;
@@ -31,6 +31,13 @@ pub(crate) enum Echo {
 
 impl Site {
     pub(crate) fn new() -> Self {
+        let now = SystemTime::UNIX_EPOCH
+            .elapsed()
+            .expect("the clock")
+            .as_secs();
+        if 86_400 - now % 86_400 <= 60 {
+            std::thread::sleep(Duration::from_secs(61));
+        }
         let dir = tempfile::tempdir().expect("a temporary directory");
         for sub in ["zones", "named", "bin"] {
             fs::create_dir(dir.path().join(sub)).expect("a directory of the site");

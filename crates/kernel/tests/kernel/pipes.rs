@@ -1,3 +1,5 @@
+mod http2;
+
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::poll_fn;
@@ -53,6 +55,7 @@ const THROUGH: &str = "desk.card.through";
 const SOON: Duration = Duration::from_secs(5);
 const HELD: &str = "hold-";
 const BRIEF: &str = "brief";
+const UNREAD: &str = "unread";
 const TORN: &str = "torn";
 const DEAF: &str = "deaf";
 const SITE: &str = "keel.test";
@@ -195,6 +198,9 @@ impl Authenticator for Warden {
         let Credential::Session(secret) = credential else {
             return Ok(None);
         };
+        if secret.expose() == UNREAD {
+            std::future::pending::<()>().await;
+        }
         let principal = locked(&SESSIONS).get(secret.expose()).cloned();
         if secret.expose() == BRIEF && BRIEFLY.fetch_add(1, Ordering::SeqCst) == 1 {
             locked(&SESSIONS).remove(BRIEF);
@@ -1002,6 +1008,10 @@ async fn offer(
     let answer = http
         .request("POST", &route(OPEN), &headers, Some(&body))
         .await;
+    offer_in(&answer)
+}
+
+fn offer_in(answer: &Answer) -> String {
     assert_eq!(answer.status, 200, "{}", answer.body);
     let ticket = answer.json()["data"]["ticket"].clone();
     format!("{PIPE_PROTOCOL}, {}", ticket.as_str().expect("a ticket"))
@@ -1593,6 +1603,90 @@ async fn a_client_that_vanishes_is_missed_even_when_the_machine_neither_reads_no
     }
     drop(pipe);
     ends(card, "pipe-stuck", "left", 0, FRAME).await;
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_client_is_heard_while_the_machine_reads_nothing() {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let silence = Duration::from_secs(2);
+    let longer = silence + Duration::from_secs(1);
+    let pipes = PipeOptions {
+        ping: Duration::from_millis(50),
+        silence,
+        ..PipeOptions::default()
+    };
+    let http = serving(&harness, pipes).await;
+    let (mut pipe, mut machine) = opened(&http, card, "pipe-patient").await;
+    pipe.send(&[7; FRAME]).await;
+    pipe.send(b"key").await;
+    tokio::select! {
+        frame = pipe.next() => panic!("the stream did not last: {frame:?}"),
+        () = tokio::time::sleep(longer) => {}
+    }
+    let mut taken = vec![0; FRAME + 3];
+    machine.read_exact(&mut taken).await.expect("the input");
+    assert!(taken.ends_with(b"\x07key"));
+    pipe.close().await;
+    ends(card, "pipe-patient", "left", 0, FRAME + 3).await;
+
+    let (mut pipe, _machine) = opened(&http, card, "pipe-asleep").await;
+    pipe.send(&[7; FRAME]).await;
+    pipe.send(b"key").await;
+    tokio::time::sleep(longer).await;
+    drop(pipe);
+    ends(card, "pipe-asleep", "silent", 0, FRAME).await;
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn what_a_client_sent_before_it_left_still_reaches_a_machine_that_was_busy() {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let http = harness.http().await;
+    let (mut pipe, mut machine) = opened(&http, card, "pipe-parting").await;
+    pipe.send(&[7; FRAME]).await;
+    pipe.send(b"exit").await;
+    let busy = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let output = vec![7; 4 * FRAME];
+        machine.write_all(&output).await.expect("output for nobody");
+        let mut taken = Vec::new();
+        machine.read_to_end(&mut taken).await.expect("the input");
+        taken
+    };
+    let ((), taken) = tokio::join!(pipe.close(), busy);
+    assert_eq!(taken.len(), FRAME + 4);
+    assert!(taken.ends_with(b"exit"));
+    let end = trail("pipe-parting").await.remove(1).params;
+    assert_eq!(end["reason"], "left");
+    assert_eq!(end["received"], FRAME + 4);
+    harness.finish().await;
+}
+
+fn tight() -> PipeOptions {
+    PipeOptions {
+        backlog: 2 * FRAME,
+        ..PipeOptions::default()
+    }
+}
+
+async fn overruns(pipe: &mut TestPipe, card: Id, order: &str) {
+    for _ in 0..4 {
+        pipe.send(&[7; FRAME]).await;
+    }
+    assert_eq!(pipe.next().await, closed(1011, "failed"));
+    ends(card, order, "failed", 0, FRAME).await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_stream_fails_once_more_input_waits_than_it_may_hold() {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let http = serving(&harness, tight()).await;
+    let (mut pipe, _machine) = opened(&http, card, "pipe-overrun").await;
+    overruns(&mut pipe, card, "pipe-overrun").await;
     harness.finish().await;
 }
 

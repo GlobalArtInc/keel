@@ -1,3 +1,4 @@
+mod backlog;
 mod redeem;
 mod relay;
 mod tickets;
@@ -42,6 +43,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 const PING: Duration = Duration::from_secs(30);
 const SILENCE: Duration = Duration::from_secs(90);
 const LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
+const BACKLOG: usize = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct PipeOptions {
@@ -53,6 +55,7 @@ pub struct PipeOptions {
     pub ping: Duration,
     pub silence: Duration,
     pub lifetime: Duration,
+    pub backlog: usize,
 }
 
 impl Default for PipeOptions {
@@ -66,6 +69,7 @@ impl Default for PipeOptions {
             ping: PING,
             silence: SILENCE,
             lifetime: LIFETIME,
+            backlog: BACKLOG,
         }
     }
 }

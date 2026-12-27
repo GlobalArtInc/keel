@@ -454,10 +454,12 @@ address standing for its `/32` or `/128`, a bad entry failing the start naming i
 peer address lies inside one of them, the client address is the rightmost `X-Forwarded-For` entry
 that is not itself a trusted proxy, and the authority for the brand patch, `/boot` and the
 `Origin` comparison of the cross-site check comes from `X-Forwarded-Host` when it is a single
-`host[:port]`; the peer address and the `Host` header stand otherwise, an entry of
-`X-Forwarded-For` that is not a bare IP address leaves the peer address, and a malformed header
-is logged at debug level. The IP rules, the lockout and the audit record follow through the
-client address the transport resolved.
+`host[:port]`; the peer address and the `Host` header, or the `:authority` of HTTP/2 when there is no
+`Host`, stand otherwise, an entry of `X-Forwarded-For` that is not a bare IP address leaves the peer
+address, and a malformed header is logged at debug level. The IP rules, the lockout and the audit record follow through the
+client address the transport resolved. A proxy may speak HTTP/1.1 or HTTP/2 to the installation: a
+WebSocket passes over either, over HTTP/2 as an extended `CONNECT` ("Byte streams" in
+[10-contracts.md](10-contracts.md)).
 
 Sign-in through an outside service and passkeys need the setting `auth.shell_url`: an `https`
 address, the only source of the return address a provider is given and of the relying party of a
@@ -504,8 +506,10 @@ a message naming the file and the key. An empty file is the same as no file. The
 port of the installation is open ([11-decisions.md](11-decisions.md)); the value above is only an
 example, and M0 keeps the provisional default `127.0.0.1:1500` while the port is undecided. The
 body limit of a request is a kernel constant, 1 MiB, not a key of this file; the multipart body
-of an `upload` is bounded by its file fields instead ([10-contracts.md](10-contracts.md)). The
-runtime binds
+of an `upload` is bounded by its file fields instead ([10-contracts.md](10-contracts.md)). Two more
+constants bound what an HTTP/2 connection takes in before anybody reads it: 1 MiB for a stream and
+16 MiB for the connection, so a request that is read slowly holds up no other that a proxy sends
+through the same connection. The runtime binds
 the listener before the kernel boots and attaches the dispatcher after it, so `/healthz` answers
 `{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and later `draining`,
 or `database` when `SELECT 1` fails) with `503` until it reports `ready`, and `/api/v1/*`
