@@ -1,5 +1,6 @@
 import type {
   BootMenuGroup,
+  BootMenuGrowth,
   BootMenuItem,
   BootSwitcher,
   CallError,
@@ -17,12 +18,22 @@ export const EDIT_PARAM = 'id';
 export type LabelWith = (key: string, params?: Record<string, unknown>) => string;
 
 export interface ProductEntry extends MenuEntry {
+  key: string;
   path: string;
+  group: string | null;
+  growing: boolean;
   divided: boolean;
   scoped: boolean;
   disabled: boolean;
   tabs: ProductEntry[];
 }
+
+export interface Grown {
+  list: (growth: BootMenuGrowth) => ChoiceList | null;
+  rows: readonly BootMenuItem[];
+}
+
+export type EntryFlags = Pick<BootMenuItem, 'scoped' | 'narrowed'>;
 
 export interface NarrowScope {
   param: string;
@@ -88,7 +99,26 @@ export function scopedUrl(url: string, param: string, value: string): string {
   return `${url}?${encodeURIComponent(param)}=${encodeURIComponent(value)}`;
 }
 
-function entryUrl(url: string, item: BootMenuItem, scope: Scope | null): string {
+export function grownKey(func: string, value: string): string {
+  return `${func}|${value}`;
+}
+
+export function groupPath(branch: string, group: string): string {
+  return `${branch}/${group}`;
+}
+
+export function opensFunc(choice: Choice, growth: BootMenuGrowth): string {
+  return choice.to ?? growth.to;
+}
+
+const UNGROWN: Grown = { list: () => null, rows: [] };
+
+function entryUrl(
+  url: string,
+  item: EntryFlags,
+  scope: Scope | null,
+  own: readonly string[] = [],
+): string {
   const value = scope?.value ?? null;
   if (scope === null || value === null) {
     return url;
@@ -97,6 +127,7 @@ function entryUrl(url: string, item: BootMenuItem, scope: Scope | null): string 
   if (item.scoped === true) {
     query.push(queryPair(scope.param, value));
   }
+  query.push(...own);
   const narrow = scope.narrow ?? null;
   if (item.narrowed === true && narrow !== null && narrow.value !== NARROW_DEFAULT) {
     query.push(queryPair(narrow.param, narrow.value));
@@ -117,16 +148,105 @@ function isAbsent(path: string, absent: readonly string[]): boolean {
   return absent.some((gone) => path === gone || path.startsWith(`${gone}/`));
 }
 
+function flagsOf(
+  func: string,
+  growth: BootMenuGrowth,
+  rows: readonly BootMenuItem[],
+): EntryFlags | null {
+  if (func === growth.to) {
+    return { scoped: true, narrowed: growth.narrowed === true };
+  }
+  return rows.find((row) => row.func === func) ?? null;
+}
+
+function grownRow(
+  branch: string,
+  growth: BootMenuGrowth,
+  choice: Choice,
+  scope: Scope,
+  rows: readonly BootMenuItem[],
+): ProductEntry | null {
+  const func = opensFunc(choice, growth);
+  const flags = flagsOf(func, growth, rows);
+  if (flags === null) {
+    return null;
+  }
+  const group = choice.group ?? null;
+  return {
+    func,
+    url: entryUrl(funcUrl(func), flags, scope, [queryPair(growth.param, choice.value)]),
+    label: choice.label,
+    icon: null,
+    problem: null,
+    key: grownKey(func, choice.value),
+    path: `${groupPath(branch, group ?? '')}/${choice.value}`,
+    group,
+    growing: false,
+    divided: false,
+    scoped: flags.scoped === true,
+    disabled: false,
+    tabs: [],
+  };
+}
+
+function groupRow(branch: string, growth: BootMenuGrowth, group: string): ProductEntry {
+  const path = groupPath(branch, group);
+  return {
+    func: growth.to,
+    url: funcUrl(growth.to),
+    label: group,
+    icon: null,
+    problem: null,
+    key: path,
+    path,
+    group: null,
+    growing: false,
+    divided: false,
+    scoped: false,
+    disabled: false,
+    tabs: [],
+  };
+}
+
+function grownRows(
+  branch: string,
+  growth: BootMenuGrowth,
+  choices: readonly Choice[],
+  scope: Scope,
+  taken: readonly BootMenuItem[],
+): ProductEntry[] {
+  const rows: ProductEntry[] = [];
+  let group: ProductEntry | null = null;
+  for (const choice of choices) {
+    const row = grownRow(branch, growth, choice, scope, taken);
+    if (row === null) {
+      continue;
+    }
+    if (row.group === null) {
+      group = null;
+      rows.push(row);
+      continue;
+    }
+    if (group?.label !== row.group) {
+      group = groupRow(branch, growth, row.group);
+      rows.push(group);
+    }
+    group.tabs.push(row);
+  }
+  return rows;
+}
+
 export function productEntries(
   items: readonly BootMenuItem[],
   label: LabelWith,
   absent: readonly string[],
   scope: Scope | null,
+  grown: Grown = UNGROWN,
 ): ProductEntry[] {
   let pending = false;
   return items.flatMap((item): ProductEntry[] => {
     const children = item.children ?? [];
-    const tabs = productEntries(children, label, absent, scope);
+    const tabs = productEntries(children, label, absent, scope, grown);
     const divided = pending || item.divided === true;
     if (isAbsent(item.path, absent) || (children.length > 0 && tabs.length === 0)) {
       pending = divided;
@@ -134,14 +254,23 @@ export function productEntries(
     }
     pending = false;
     const bound = item.scoped === true ? scope : null;
+    const growth = scope === null || scope.value === null ? null : (item.growth ?? null);
+    const list = growth === null ? null : grown.list(growth);
+    const rows =
+      growth === null || scope === null
+        ? tabs
+        : [...tabs, ...grownRows(item.path, growth, list?.choices ?? [], scope, grown.rows)];
     return menuEntries([{ ...item, children: [] }], label).map((entry): ProductEntry => ({
       ...entry,
       url: entryUrl(entry.url, item, scope),
+      key: entry.func,
       path: item.path,
+      group: null,
+      growing: growth !== null && list === null,
       divided,
       scoped: bound !== null,
       disabled: bound !== null && bound.value === null,
-      tabs,
+      tabs: rows,
     }));
   });
 }
@@ -162,11 +291,17 @@ export function splitAtDividers(entries: readonly ProductEntry[]): ProductEntry[
 export function destinationOf(
   entries: readonly ProductEntry[],
   highlighted: string | null,
+  fallback: string | null = null,
 ): ProductEntry | null {
   const scoped = entries
     .flatMap((entry) => leavesOf(entry))
     .filter((entry) => entry.scoped && !entry.disabled);
-  return scoped.find((entry) => entry.func === highlighted) ?? scoped[0] ?? null;
+  return (
+    scoped.find((entry) => entry.key === highlighted) ??
+    scoped.find((entry) => entry.key === fallback) ??
+    scoped[0] ??
+    null
+  );
 }
 
 function mayExist(list: ChoiceList | null, value: string): boolean {

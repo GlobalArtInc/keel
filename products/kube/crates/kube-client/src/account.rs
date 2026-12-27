@@ -277,11 +277,14 @@ impl CustomKind {
         if !is_label(plural) {
             return refused("plural", "the resource is not a valid name");
         }
-        if is_known(group) {
+        if is_closed(group) {
             return refused(
                 "group",
                 "the group belongs to Kubernetes or to a section of Keel",
             );
+        }
+        if catalog::by_plural(group, plural).is_some() {
+            return refused("plural", "the resource has a section of Keel");
         }
         if plural == SECRETS {
             return refused("plural", "resources named secrets are not read this way");
@@ -322,7 +325,7 @@ pub fn custom(found: &Found) -> Custom {
     let silent = found
         .silent
         .iter()
-        .filter(|group| !is_known(group))
+        .filter(|group| !is_closed(group))
         .cloned()
         .collect();
     Custom { kinds, silent }
@@ -334,8 +337,9 @@ pub fn is_seen_from_namespaces(kind: &Entry) -> bool {
         .any(|(group, resources, _)| *group == kind.group && resources.contains(&kind.plural))
 }
 
-fn is_known(group: &str) -> bool {
-    catalog::has_group(group) || BUILT_IN.contains(&group)
+fn is_closed(group: &str) -> bool {
+    let is_built_in = catalog::has_group(group) && !catalog::is_defined(group);
+    is_built_in || BUILT_IN.contains(&group) || catalog::has_keys_in_messages(group)
 }
 
 pub fn manifest(level: Level, scope: &Scope, switches: Switches, custom: &[CustomKind]) -> String {
@@ -796,7 +800,16 @@ mod tests {
             ("Example.com", "backups"),
             ("example.com/v1", "backups"),
             ("apps", "deployments"),
+            ("apps", "backups"),
             ("rbac.authorization.k8s.io", "roles"),
+            ("coordination.k8s.io", "backups"),
+            ("autoscaling.k8s.io", "verticalpodautoscalers"),
+            ("autoscaling.k8s.io", "secrets"),
+            ("gateway.networking.k8s.io", "httproutes"),
+            ("keda.sh", "clustertriggerauthentications"),
+            ("source.toolkit.fluxcd.io", "gitrepositories"),
+            ("notification.toolkit.fluxcd.io", "providers"),
+            ("notification.toolkit.fluxcd.io", "backups"),
             ("example.com", ""),
             ("example.com", "*"),
             ("example.com", "backups/status"),
@@ -820,23 +833,32 @@ mod tests {
         let found = Found {
             resources: vec![
                 served("apps", "deployments"),
+                served("autoscaling.k8s.io", "verticalpodautoscalercheckpoints"),
                 served("autoscaling.k8s.io", "verticalpodautoscalers"),
                 served("coordination.k8s.io", "leases"),
                 served("events.k8s.io", "events"),
                 served("example.com", "backups"),
                 served("example.com", "secrets"),
                 served("metrics.k8s.io", "pods"),
+                served("notification.toolkit.fluxcd.io", "backups"),
                 served("snapshot.storage.k8s.io", "volumesnapshots"),
             ],
-            silent: ["apps", "backup.example.com", "metrics.k8s.io"]
-                .map(str::to_owned)
-                .into(),
+            silent: [
+                "apps",
+                "backup.example.com",
+                "keda.sh",
+                "metrics.k8s.io",
+                "notification.toolkit.fluxcd.io",
+            ]
+            .map(str::to_owned)
+            .into(),
         };
         let custom = custom(&found);
-        assert_eq!(custom.silent, ["backup.example.com"]);
+        assert_eq!(custom.silent, ["backup.example.com", "keda.sh"]);
         assert_eq!(
             custom.kinds,
             [
+                ("autoscaling.k8s.io", "verticalpodautoscalercheckpoints"),
                 ("example.com", "backups"),
                 ("snapshot.storage.k8s.io", "volumesnapshots"),
             ]

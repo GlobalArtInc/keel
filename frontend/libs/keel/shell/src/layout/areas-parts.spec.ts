@@ -145,6 +145,7 @@ describe('the parts of the menu by areas', () => {
     const element = await found([
       {
         area: 'dns',
+        key: 'dns.zone.list',
         func: 'dns.zone.list',
         url: '/f/dns.zone.list',
         icon: 'globe',

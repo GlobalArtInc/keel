@@ -1,7 +1,7 @@
-use keel_sdk::{MenuGroup, MenuNode, MenuSection, MenuSwitcher, ProductManifest};
+use keel_sdk::{MenuGroup, MenuGrowth, MenuNode, MenuSection, MenuSwitcher, ProductManifest};
 use keel_types::{
-    Badge, BootMenuGroup, BootMenuItem, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow, Kind,
-    Level, Principal,
+    Badge, BootMenuGroup, BootMenuGrowth, BootMenuItem, BootSwitcher, BootSwitcherLink,
+    BootSwitcherNarrow, Kind, Level, Principal,
 };
 
 use crate::http::Projection;
@@ -194,6 +194,9 @@ impl Menu<'_> {
                 ..only
             });
         }
+        let growth = section
+            .growth_value()
+            .and_then(|growth| self.growth(growth, params));
         if let Some(switcher) = &mut switcher {
             let also = self.off_menu(switcher, &children);
             if let Some(narrow) = &mut switcher.narrow {
@@ -214,7 +217,22 @@ impl Menu<'_> {
             scoped: false,
             narrowed: false,
             divided: false,
+            growth,
             children,
+        })
+    }
+
+    fn growth(&self, growth: &MenuGrowth, params: Params<'_>) -> Option<BootMenuGrowth> {
+        let to = self.registry.function(growth.to())?;
+        let is_open =
+            self.projection.callable(growth.func()) && self.projection.callable(growth.to());
+        is_open.then(|| BootMenuGrowth {
+            func: growth.func().to_owned(),
+            to: growth.to().to_owned(),
+            param: growth.param().to_owned(),
+            narrowed: params
+                .narrow
+                .is_some_and(|param| self.projection.takes(to, param)),
         })
     }
 
@@ -308,6 +326,7 @@ impl Menu<'_> {
             scoped: takes(params.chosen),
             narrowed: takes(params.narrow),
             divided: node.is_divided(),
+            growth: None,
             children: Vec::new(),
         })
     }
@@ -768,6 +787,86 @@ mod tests {
     }
 
     module!(DOCK, "dock", [], dock_init);
+
+    fn vine_init(r: &mut Registrar) -> Result<()> {
+        r.function(listing("vine.entry", Level::User, &["yard"]))
+            .function(listing("vine.closed", Level::Owner, &["yard"]))
+            .function(listing(
+                "vine.grown",
+                Level::User,
+                &["yard", "piers", "sort"],
+            ))
+            .function(listing("vine.sealed", Level::Admin, &["yard", "sort"]))
+            .function(choices("vine.options", Level::User))
+            .function(choices("vine.piers", Level::User))
+            .function(choices("vine.sorts", Level::Reseller))
+            .section(
+                MenuSection::new("system/vine", "vine.menu.vine", "users")
+                    .own_menu()
+                    .switcher(
+                        MenuSwitcher::new("vine.menu.vine", "vine.options", "yard").narrow(
+                            "vine.menu.vine",
+                            "vine.piers",
+                            "piers",
+                        ),
+                    ),
+            )
+            .menu(MenuNode::new("system/vine/grown", "vine.grown").label("vine.menu.vine"));
+        for (branch, entry, to) in [
+            ("open", "vine.entry", "vine.grown"),
+            ("sealed", "vine.entry", "vine.sealed"),
+            ("empty", "vine.closed", "vine.grown"),
+        ] {
+            let path = format!("system/vine/{branch}");
+            r.section(MenuSection::new(&path, "vine.menu.vine", "boxes").grows(
+                "vine.sorts",
+                to,
+                "sort",
+            ))
+            .menu(MenuNode::new(&format!("{path}/entry"), entry).label("vine.menu.vine"));
+        }
+        r.i18n(
+            "en",
+            r#"{ "vine": { "closed": "Closed", "entry": "Entry", "grown": "Grown", "sealed": "Sealed",
+                            "menu": { "vine": "Vine" } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(VINE, "vine", [], vine_init);
+
+    #[test]
+    fn a_branch_grows_when_both_functions_are_open_and_it_has_an_entry_that_is_shown() {
+        let grown = |level: Level| -> Vec<(String, Option<(String, bool)>)> {
+            served(&VINE, level)
+                .into_iter()
+                .filter(|item| item.path == "system/vine")
+                .flat_map(|item| item.children)
+                .filter(|item| !item.children.is_empty())
+                .map(|branch| {
+                    let growth = branch.growth.map(|growth| (growth.to, growth.narrowed));
+                    (branch.path.replace("system/vine/", ""), growth)
+                })
+                .collect()
+        };
+        let branch = |name: &str, growth: Option<(&str, bool)>| {
+            let growth = growth.map(|(to, narrowed)| (to.to_owned(), narrowed));
+            (name.to_owned(), growth)
+        };
+        let open = branch("open", Some(("vine.grown", true)));
+        assert_eq!(
+            grown(Level::User),
+            [branch("open", None), branch("sealed", None)]
+        );
+        assert_eq!(
+            grown(Level::Reseller),
+            [open.clone(), branch("sealed", None)]
+        );
+        assert_eq!(
+            grown(Level::Admin),
+            [open, branch("sealed", Some(("vine.sealed", false)))]
+        );
+    }
 
     fn quay_init(r: &mut Registrar) -> Result<()> {
         r.function(listing("quay.found", Level::User, &["yard", "piers"]))

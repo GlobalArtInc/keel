@@ -120,6 +120,77 @@ describe('the entries of a product menu', () => {
   });
 });
 
+describe('a branch that grows', () => {
+  const branch = node('kube/resources/custom', 'kube.definition.list', {
+    growth: { func: 'kube.custom.options', to: 'kube.custom.list', param: 'kind', narrowed: true },
+    children: [node('kube/resources/custom/definitions', 'kube.definition.list', { scoped: true })],
+  });
+  const kinds: ChoiceList = {
+    choices: [
+      { value: 'certificates.cert-manager.io', label: 'Certificate', group: 'cert-manager.io' },
+      { value: 'issuers.cert-manager.io', label: 'Issuer', group: 'cert-manager.io' },
+      { value: 'scalers.keda.sh', label: 'Scaler', group: 'keda.sh' },
+    ],
+    complete: true,
+    failure: null,
+  };
+  const grown = (value: string | null, list: ChoiceList | null) =>
+    productEntries(
+      [branch],
+      label,
+      [],
+      { param: 'cluster', value, narrow: { param: 'namespaces', value: 'shop' } },
+      { list: () => list, rows: [node('a/b/vpa', 'kube.vpa.list', { scoped: true })] },
+    )[0];
+
+  it('puts the groups and their kinds under the entries that do not change', () => {
+    const entry = grown('c1', kinds);
+    expect(entry.tabs.map((tab) => [tab.label, tab.tabs.map((kind) => kind.label)])).toEqual([
+      ['kube.definition.list.title', []],
+      ['cert-manager.io', ['Certificate', 'Issuer']],
+      ['keda.sh', ['Scaler']],
+    ]);
+    const [certificate] = entry.tabs[1].tabs;
+    expect(certificate.url).toBe(
+      '/f/kube.custom.list?cluster=c1&kind=certificates.cert-manager.io&namespaces=shop',
+    );
+    expect(certificate.key).toBe('kube.custom.list|certificates.cert-manager.io');
+    expect(entry.growing).toBe(false);
+  });
+
+  it('opens the list a choice names with the flags of its entry, and hides it without one', () => {
+    const own: ChoiceList = {
+      ...kinds,
+      choices: [
+        { value: 'vpas.autoscaling.k8s.io', label: 'VPA', group: 'auto', to: 'kube.vpa.list' },
+        { value: 'routes.gateway.io', label: 'Route', group: 'gateway', to: 'kube.route.list' },
+      ],
+    };
+    const [, ...groups] = grown('c1', own).tabs;
+    expect(groups.map((group) => group.label)).toEqual(['auto']);
+    expect(groups[0].tabs.map((row) => [row.key, row.url])).toEqual([
+      [
+        'kube.vpa.list|vpas.autoscaling.k8s.io',
+        '/f/kube.vpa.list?cluster=c1&kind=vpas.autoscaling.k8s.io',
+      ],
+    ]);
+  });
+
+  it('is growing while unread, and does not grow without the value above it', () => {
+    expect(grown('c1', null).growing).toBe(true);
+    const bare = grown(null, kinds);
+    expect([bare.growing, bare.tabs.length]).toEqual([false, 1]);
+  });
+
+  it('a new choice keeps the kind it has, else goes to the entry named for that', () => {
+    const entry = [grown('c2', kinds)];
+    const kept = destinationOf(entry, 'kube.custom.list|scalers.keda.sh', 'kube.definition.list');
+    expect(kept?.key).toBe('kube.custom.list|scalers.keda.sh');
+    const lost = destinationOf(entry, 'kube.custom.list|gone', 'kube.definition.list');
+    expect(lost?.key).toBe('kube.definition.list');
+  });
+});
+
 describe('the value of the switcher', () => {
   it('is the one of the address, else the remembered one, else the first choice', () => {
     expect(pickValue('c2', 'c1', LIST)).toBe('c2');

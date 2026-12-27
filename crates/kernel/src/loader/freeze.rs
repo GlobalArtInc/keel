@@ -700,6 +700,52 @@ pub enum FreezeProblem {
         param: String,
     },
     #[error(
+        "module {module}: menu section {path} grows, but it is not a branch of a section with a menu of its own and a switcher"
+    )]
+    MenuGrowthPlace { module: String, path: String },
+    #[error(
+        "module {module}: menu section {path} grows from {function}, which is not a registered options function"
+    )]
+    MenuGrowthFunction {
+        module: String,
+        path: String,
+        function: String,
+    },
+    #[error(
+        "module {module}: menu section {path} grows from {function}, which does not take scope.{param}"
+    )]
+    MenuGrowthUnscoped {
+        module: String,
+        path: String,
+        function: String,
+        param: String,
+    },
+    #[error(
+        "module {module}: menu section {path} grows into {function}, which is not a registered list function"
+    )]
+    MenuGrowthList {
+        module: String,
+        path: String,
+        function: String,
+    },
+    #[error(
+        "module {module}: menu section {path} grows into {function}, which does not take the parameter {param}"
+    )]
+    MenuGrowthUntaken {
+        module: String,
+        path: String,
+        function: String,
+        param: String,
+    },
+    #[error(
+        "module {module}: menu section {path} grows by the parameter {param}, which the switcher of its section already chooses"
+    )]
+    MenuGrowthParam {
+        module: String,
+        path: String,
+        param: String,
+    },
+    #[error(
         "module {module}: menu section {path} names the group {group}, which no enabled product declares"
     )]
     MenuSectionGroupUnknown {
@@ -1901,10 +1947,73 @@ impl Freezer {
             .iter()
             .filter(|node| is_under(node.path(), section.path()))
             .filter_map(|node| self.functions.get(node.func()))
-            .any(|function| {
-                function.scoped_by(param)
-                    || property_names(&function.descriptor.params).contains(param)
+            .any(|function| takes(function, param))
+    }
+
+    fn growth_faults(&self, module: &str, branch: &MenuSection) -> Vec<FreezeProblem> {
+        let Some(growth) = branch.growth_value() else {
+            return Vec::new();
+        };
+        let module = module.to_owned();
+        let path = branch.path().to_owned();
+        let switcher = parent_of(branch.path())
+            .and_then(|parent| {
+                self.menu_sections
+                    .iter()
+                    .find(|section| section.path() == parent && section.has_own_menu())
             })
+            .and_then(MenuSection::switcher_value);
+        let Some(switcher) = switcher else {
+            return vec![FreezeProblem::MenuGrowthPlace { module, path }];
+        };
+        let registered = |name: &str, kind: Kind| {
+            self.functions
+                .get(name)
+                .filter(|function| function.descriptor.kind == kind)
+        };
+        let mut faults = Vec::new();
+        match registered(growth.func(), Kind::Options) {
+            None => faults.push(FreezeProblem::MenuGrowthFunction {
+                module: module.clone(),
+                path: path.clone(),
+                function: growth.func().to_owned(),
+            }),
+            Some(function) if !admits_scope(&function.descriptor.params, switcher.param()) => {
+                faults.push(FreezeProblem::MenuGrowthUnscoped {
+                    module: module.clone(),
+                    path: path.clone(),
+                    function: growth.func().to_owned(),
+                    param: switcher.param().to_owned(),
+                });
+            }
+            Some(_) => {}
+        }
+        match registered(growth.to(), Kind::List) {
+            None => faults.push(FreezeProblem::MenuGrowthList {
+                module: module.clone(),
+                path: path.clone(),
+                function: growth.to().to_owned(),
+            }),
+            Some(function) => {
+                let params = BTreeSet::from([switcher.param(), growth.param()]);
+                let untaken = params.into_iter().filter(|param| !takes(function, param));
+                faults.extend(untaken.map(|param| FreezeProblem::MenuGrowthUntaken {
+                    module: module.clone(),
+                    path: path.clone(),
+                    function: growth.to().to_owned(),
+                    param: param.to_owned(),
+                }));
+            }
+        }
+        let narrowed = switcher.narrow_value().map(|narrow| narrow.param());
+        if [Some(switcher.param()), narrowed].contains(&Some(growth.param())) {
+            faults.push(FreezeProblem::MenuGrowthParam {
+                module,
+                path,
+                param: growth.param().to_owned(),
+            });
+        }
+        faults
     }
 
     fn section_faults(&self, module: &str, section: &MenuSection) -> Vec<FreezeProblem> {
@@ -2138,6 +2247,7 @@ impl Freezer {
                 });
             }
             problems.extend(self.section_faults(&module, section));
+            problems.extend(self.growth_faults(&module, section));
         }
         self.problems.extend(problems);
     }
@@ -4416,6 +4526,77 @@ mod tests {
                 "module thin: the switcher of menu section system/other narrows by thin.placed, which is not a registered options function",
                 "module thin: the switcher of menu section system/same narrows by the parameter place, which it already chooses",
                 "module thin: the switcher of menu section system/shut narrows by thin.shut, which does not take scope.place",
+            ]
+        );
+    }
+
+    fn vine_init(r: &mut Registrar) -> Result<()> {
+        let one = "vine.menu.one";
+        r.section(
+            MenuSection::new("system/area", one, "users")
+                .own_menu()
+                .switcher(MenuSwitcher::new(one, "vine.options", "place").narrow(
+                    one,
+                    "vine.options",
+                    "rows",
+                )),
+        )
+        .section(MenuSection::new("system/bare", one, "users").own_menu())
+        .section(MenuSection::new("system/bare/low", one, "users").grows(
+            "vine.options",
+            "vine.listed",
+            "sort",
+        ))
+        .section(MenuSection::new("system/top", one, "users").grows(
+            "vine.options",
+            "vine.listed",
+            "sort",
+        ))
+        .menu(MenuNode::new("system/area/one", "vine.listed").label(one));
+        for (name, func, to, param) in [
+            ("good", "vine.options", "vine.listed", "sort"),
+            ("half", "vine.options", "vine.half", "sort"),
+            ("list", "vine.options", "vine.placed", "sort"),
+            ("lost", "vine.gone", "vine.gone", "sort"),
+            ("narrow", "vine.options", "vine.listed", "rows"),
+            ("other", "vine.placed", "vine.listed", "sort"),
+            ("same", "vine.options", "vine.listed", "place"),
+            ("shut", "vine.shut", "vine.listed", "sort"),
+            ("untold", "vine.options", "vine.listed", "shelf"),
+        ] {
+            let path = format!("system/area/{name}");
+            r.section(MenuSection::new(&path, one, "users").grows(func, to, param));
+        }
+        r.function(options_named("vine.options"))
+            .function(options("vine.shut"))
+            .function(placed("vine.placed"))
+            .function(listed(
+                "vine.listed",
+                List::new(one).scope(["place", "rows", "sort"]),
+            ))
+            .function(listed("vine.half", List::new(one).scope(["sort"])))
+            .i18n("en", r#"{ "vine": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(VINE, "vine", [], vine_init);
+
+    #[test]
+    fn a_branch_grows_under_a_switcher_from_options_into_a_list_that_takes_both_parameters() {
+        assert_eq!(
+            problems(&[&VINE], &[]),
+            [
+                "module vine: menu section system/bare/low grows, but it is not a branch of a section with a menu of its own and a switcher",
+                "module vine: menu section system/top grows, but it is not a branch of a section with a menu of its own and a switcher",
+                "module vine: menu section system/area/half grows into vine.half, which does not take the parameter place",
+                "module vine: menu section system/area/list grows into vine.placed, which is not a registered list function",
+                "module vine: menu section system/area/lost grows from vine.gone, which is not a registered options function",
+                "module vine: menu section system/area/lost grows into vine.gone, which is not a registered list function",
+                "module vine: menu section system/area/narrow grows by the parameter rows, which the switcher of its section already chooses",
+                "module vine: menu section system/area/other grows from vine.placed, which is not a registered options function",
+                "module vine: menu section system/area/same grows by the parameter place, which the switcher of its section already chooses",
+                "module vine: menu section system/area/shut grows from vine.shut, which does not take scope.place",
+                "module vine: menu section system/area/untold grows into vine.listed, which does not take the parameter shelf",
             ]
         );
     }
@@ -7998,6 +8179,10 @@ fn list_problem(kind: Kind, ui: &ScreenUi) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn takes(function: &Function, param: &str) -> bool {
+    function.scoped_by(param) || property_names(&function.descriptor.params).contains(param)
 }
 
 fn admits_scope(params: &Schema, name: &str) -> bool {

@@ -178,7 +178,7 @@ const DATABASE_MESSAGES = {
     database: {
       user: {
         access: 'Access',
-        'access.title': 'Database on prod1-postgres',
+        'access.title': 'Database on main-postgres',
         'access.read': 'R',
         'access.read.full': 'Can read tables',
         'access.write': 'W',

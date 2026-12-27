@@ -4,6 +4,7 @@ import {
   lookup,
   type BootBrand,
   type BootMenuGroup,
+  type BootMenuGrowth,
   type BootMenuItem,
   type BootProduct,
   type Level,
@@ -24,6 +25,10 @@ export interface MenuEntry {
   icon: PhxIconName | null;
   problem: string | null;
   tabs: MenuEntry[];
+}
+
+export interface GrowingItem extends BootMenuItem {
+  growth: BootMenuGrowth;
 }
 
 export interface Nested<T> {
@@ -59,6 +64,17 @@ export function itemLeaves(items: readonly BootMenuItem[]): BootMenuItem[] {
   });
 }
 
+function isGrowing(item: BootMenuItem): item is GrowingItem {
+  return item.growth !== undefined && item.growth !== null;
+}
+
+export function growingItems(items: readonly BootMenuItem[]): GrowingItem[] {
+  return items.flatMap((item) => [
+    ...(isGrowing(item) ? [item] : []),
+    ...growingItems(item.children ?? []),
+  ]);
+}
+
 export function problemKeysOf(entry: MenuEntry): string[] {
   const own = leavesOf(entry).map((leaf) => leaf.problem);
   return [...new Set(own.filter((key): key is string => key !== null))];
@@ -73,6 +89,9 @@ export function sectionOf(menu: readonly BootMenuGroup[], func: string): BootMen
   return (
     items.find((item) => ownsFunc(itemLeaves(item.children ?? []), func)) ??
     items.find((item) => item.switcher?.all?.func === func) ??
+    items.find((item) =>
+      growingItems(item.children ?? []).some((branch) => branch.growth.to === func),
+    ) ??
     null
   );
 }

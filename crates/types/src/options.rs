@@ -59,6 +59,8 @@ pub struct Choice {
     pub absent: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 impl Choice {
@@ -73,6 +75,7 @@ impl Choice {
             tone: None,
             absent: Vec::new(),
             tag: None,
+            to: None,
         }
     }
 
@@ -108,12 +111,30 @@ impl Choice {
         self.tag = Some(key.into());
         self
     }
+
+    pub fn to(mut self, func: impl Into<String>) -> Self {
+        self.to = Some(func.into());
+        self
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_choice_names_the_function_it_opens_only_when_it_has_its_own() {
+        let plain = Choice::new("crates", "Crates");
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            json!({ "value": "crates", "label": "Crates" })
+        );
+        let own = plain.to("dock.crate.list");
+        let wire = json!({ "value": "crates", "label": "Crates", "to": "dock.crate.list" });
+        assert_eq!(serde_json::to_value(&own).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Choice>(wire).unwrap(), own);
+    }
 
     #[test]
     fn an_empty_options_query_takes_the_defaults() {

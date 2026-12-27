@@ -237,7 +237,8 @@
       "accepted"
     ],
     "scope": [
-      "cluster"
+      "cluster",
+      "kind"
     ],
     "columns": [
       {

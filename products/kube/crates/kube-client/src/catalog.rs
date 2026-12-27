@@ -21,6 +21,7 @@ pub struct Entry {
 const CORE: &str = "";
 const ADMISSION: &str = "admissionregistration.k8s.io";
 const APPS: &str = "apps";
+const AUTOSCALING: &str = "autoscaling.k8s.io";
 const BATCH: &str = "batch";
 const DEVICES: &str = "resource.k8s.io";
 const GATEWAY: &str = "gateway.networking.k8s.io";
@@ -78,7 +79,7 @@ pub static KINDS: &[Entry] = &[
     placed(
         "vertical_autoscaler",
         "VerticalPodAutoscaler",
-        "autoscaling.k8s.io",
+        AUTOSCALING,
         V1,
         "verticalpodautoscalers",
         Full,
@@ -489,8 +490,19 @@ pub fn by_kind(group: &str, kind: &str) -> Option<&'static Entry> {
         .find(|entry| entry.group == group && entry.kind == kind)
 }
 
+pub fn by_plural(group: &str, plural: &str) -> Option<&'static Entry> {
+    KINDS
+        .iter()
+        .find(|entry| entry.group == group && entry.plural == plural)
+}
+
 pub fn has_group(group: &str) -> bool {
     KINDS.iter().any(|entry| entry.group == group)
+}
+
+pub fn is_defined(group: &str) -> bool {
+    let is_built_in = !group.contains('.') || group.ends_with(".k8s.io");
+    has_group(group) && (!is_built_in || [AUTOSCALING, GATEWAY].contains(&group))
 }
 
 pub fn has_keys_in_messages(group: &str) -> bool {
@@ -544,12 +556,36 @@ mod tests {
         for entry in KINDS {
             assert_eq!(by_id(entry.id), Some(entry));
             assert_eq!(by_kind(entry.group, entry.kind), Some(entry));
+            assert_eq!(by_plural(entry.group, entry.plural), Some(entry));
             assert!(has_group(entry.group) && !entry.versions.is_empty());
             assert_eq!(entry.plural, entry.plural.to_lowercase());
         }
         assert_eq!(by_id("configmaps"), None);
         assert_eq!(by_kind("example.com", "Secret"), None);
         assert!(!has_group("example.com"));
+    }
+
+    #[test]
+    fn the_groups_that_come_from_definitions_are_told_from_those_of_kubernetes() {
+        let groups: BTreeSet<&str> = KINDS.iter().map(|entry| entry.group).collect();
+        let defined: Vec<&str> = groups
+            .into_iter()
+            .filter(|group| is_defined(group))
+            .collect();
+        assert_eq!(
+            defined,
+            [
+                AUTOSCALING,
+                GATEWAY,
+                "helm.toolkit.fluxcd.io",
+                IMAGE,
+                KEDA,
+                "kustomize.toolkit.fluxcd.io",
+                NOTIFICATION,
+                SOURCE,
+            ]
+        );
+        assert!(!is_defined("example.com"));
     }
 
     #[test]
