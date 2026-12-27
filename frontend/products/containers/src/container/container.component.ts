@@ -176,7 +176,9 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
         @if (page.isStale) {
           <phx-banner class="silent" status="warning">{{ staleText() }}</phx-banner>
         }
-        @if (problem(); as error) {
+        @if (removed()) {
+          <phx-banner class="removed" status="warning">{{ t(keys.removed) }}</phx-banner>
+        } @else if (problem(); as error) {
           <phx-banner class="stale" status="warning">
             {{ t(keys.unreloaded, { reason: describe(error) }) }}
             <button phxBannerActions phxButton type="button" class="reload" (click)="load()">
@@ -308,6 +310,7 @@ export class ContainersContainerComponent {
   private readonly list = signal<Descriptor | null>(null);
   private readonly listFailure = signal<CallError | null>(null);
   protected readonly problem = computed(() => this.failure() ?? this.listFailure());
+  protected readonly removed = computed(() => this.failure()?.code === 'not_found');
 
   protected readonly tabs = computed(() => {
     const offered = (this.page()?.terminal ?? null) !== null || this.terminal()?.used() === true;
@@ -337,7 +340,7 @@ export class ContainersContainerComponent {
   protected readonly offered = computed<Offered[]>(() => {
     const page = this.page();
     const descriptor = this.list();
-    if (page === null || descriptor === null) {
+    if (page === null || descriptor === null || this.removed()) {
       return [];
     }
     return ACTION_IDS.flatMap((id) => {

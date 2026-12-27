@@ -969,7 +969,7 @@ describe('the page of a container', () => {
     const { find, openTab } = await renderTerminal(TERMINAL_REFUSED);
     await openTab(TERMINAL_TAB);
 
-    expect(find('.refused')?.textContent?.trim()).toBe('containers.terminal.off.stopped');
+    expect(find('.refused')?.textContent?.trim()).toBe('containers.failed.not_running');
     expect(find('button.open-terminal')).toBeNull();
   });
 
@@ -1023,5 +1023,19 @@ describe('the page of a container', () => {
     expect(tabs()).toBe(3);
     expect(find('keel-terminal')).toBe(terminal);
     expect(dialled[0].closedWith).toEqual([]);
+  });
+
+  it('offers no actions for a container that is gone and keeps what its terminal said', async () => {
+    const { find, offered, fixture, openSession, reread } = await renderTerminal();
+    await openSession();
+    find<HTMLButtonElement>('keel-terminal [data-action="close"]')?.click();
+    await settle(fixture);
+    const terminal = find('keel-terminal');
+
+    await reread(errorEnvelope({ code: 'not_found', key: 'keel.error.not_found' }));
+
+    expect(offered()).toEqual([]);
+    expect(find('.removed')?.textContent).toContain('containers.failed.no_container');
+    expect(find('keel-terminal')).toBe(terminal);
   });
 });
