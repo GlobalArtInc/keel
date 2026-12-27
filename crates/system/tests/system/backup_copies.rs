@@ -88,6 +88,10 @@ impl Shelf {
             .collect()
     }
 
+    fn object(&self, name: &str) -> Vec<u8> {
+        lock(&self.objects)[name].clone()
+    }
+
     fn begin(&self, id: &str, key: &str) {
         let upload = Upload {
             key: key.to_owned(),
@@ -519,10 +523,10 @@ async fn a_copy_is_sealed_on_its_way_and_described_beside_it() {
         .expect("a text")
         .parse()
         .expect("a key");
-    let object = lock(&stand.shelf.objects)[&format!("{name}.age")].clone();
+    let object = stand.shelf.object(&format!("{name}.age"));
     assert!(opened(&identity, &object) == text);
 
-    let description = lock(&stand.shelf.objects)[&format!("{name}.json")].clone();
+    let description = stand.shelf.object(&format!("{name}.json"));
     let description: Value = serde_json::from_slice(&description).expect("a description");
     let body = description["body"].as_str().expect("a body");
     let mac = hex(&description_key(&identity).sign(body.as_bytes()));
@@ -557,7 +561,7 @@ async fn an_archive_replaced_after_it_was_queued_is_not_sent() {
     assert_eq!(stand.queue(parcel.clone()).await.expect("again"), id);
     stand.until(STATES, &["first|stored"]).await;
     let name = format!("{}site/{id}.tar.zst", stand.within());
-    assert_eq!(lock(&stand.shelf.objects)[&name], text);
+    assert_eq!(stand.shelf.object(&name), text);
 
     let twice = stand.queue(parcel.clone()).await.expect_err("is there");
     assert_eq!(twice.key(), "backup.copy.error.exists");
@@ -621,7 +625,7 @@ async fn a_sending_cut_off_in_the_middle_is_aborted_after_the_start_and_goes_aga
         };
         stand.until(STATES, &["first|stored"]).await;
         stand.left(2, &[]).await;
-        assert!(lock(&stand.shelf.objects)[&stand.copies()[1]] == text);
+        assert!(stand.shelf.object(&stand.copies()[1]) == text);
         stand.harness.finish().await;
     }
 }
@@ -651,7 +655,7 @@ async fn a_copy_over_the_limit_waits_and_two_sendings_never_share_the_same_room(
     stand.until(states, &[waits, "stored"]).await;
     assert_eq!(stand.rows(STORAGE).await, ["full"]);
     assert_eq!(stand.copies().len(), 2);
-    assert!(lock(&stand.shelf.objects)[&stand.copies()[1]] == text);
+    assert!(stand.shelf.object(&stand.copies()[1]) == text);
 
     let raised = with(stand.form.clone(), json!({ "id": stand.id }));
     data(&stand.harness, UPDATE, raised).await;
