@@ -15,6 +15,7 @@ import {
 } from '@globalart/keel/client';
 import { unreachable } from '@globalart/keel/forms';
 import { lookup, type Envelope, type Id, type Messages, type Page } from '@globalart/keel/meta';
+import { titleWordsOf } from '@globalart/keel/renderer';
 import { firstValueFrom, type Observable } from 'rxjs';
 import type { TaskProgress } from '@globalart/keel/meta';
 
@@ -29,6 +30,10 @@ export const TITLE_SUFFIX = '.title';
 
 export function functionLabel(messages: Messages, func: string): string {
   return lookup(messages, `${func}${TITLE_SUFFIX}`) ?? func;
+}
+
+export function taskLabel(messages: Messages, row: Pick<TaskRow, 'function' | 'title'>): string {
+  return titleWordsOf(row.title, messages) ?? functionLabel(messages, row.function);
 }
 
 export function activeIds(rows: readonly Pick<TaskRow, 'id' | 'state'>[]): Set<Id> {

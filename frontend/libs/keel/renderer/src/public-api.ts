@@ -113,6 +113,7 @@ export {
   hiddenToFit,
   needsOf,
   statusOf,
+  titleWordsOf,
   toColumn,
   totalsOf,
   wrapsOf,

@@ -46,7 +46,7 @@ import {
   TASKS_TITLE_KEY,
   TASK_COLUMN_PREFIX,
   TASK_STATE_PREFIX,
-  functionLabel,
+  taskLabel,
 } from './tasks';
 
 export interface TaskDrawerData {
@@ -127,7 +127,7 @@ export const TASKS_DOWNLOAD_KEY = 'keel.log.download';
                       (click)="open(row.id)"
                     >
                       <span class="job__main">
-                        <span class="job__function">{{ functionOf(row.function) }}</span>
+                        <span class="job__function">{{ labelOf(row) }}</span>
                         <phx-badge [color]="colorOf(row.state)">{{ stateOf(row.state) }}</phx-badge>
                       </span>
                       <span class="job__meta">
@@ -295,7 +295,7 @@ export class KeelTaskDrawerComponent {
   protected readonly heading = computed(() => {
     const state = this.detail();
     return this.selected() !== null && state.phase === 'loaded'
-      ? this.functionOf(state.detail.function)
+      ? this.labelOf(state.detail)
       : this.i18n.t(TASKS_TITLE_KEY);
   });
   protected readonly emptyTitle = computed(() => this.i18n.t(TASKS_EMPTY_KEY));
@@ -356,7 +356,7 @@ export class KeelTaskDrawerComponent {
     const column = (key: string): string => this.i18n.t(`${TASK_COLUMN_PREFIX}.${key}`);
     const items: PhxProp[] = [
       { label: this.i18n.t(TASKS_ID_KEY), value: detail.id, mono: true, copyable: true },
-      { label: column('function'), value: this.functionOf(detail.function) },
+      { label: column('function'), value: this.labelOf(detail) },
       { label: column('state'), value: this.stateOf(detail.state) },
       { label: column('progress'), value: detail.progress },
       { label: column('createdAt'), value: this.when(detail.createdAt) },
@@ -425,8 +425,8 @@ export class KeelTaskDrawerComponent {
     }
   }
 
-  protected functionOf(func: string): string {
-    return functionLabel(this.i18n.messages(), func);
+  protected labelOf(row: TaskRow): string {
+    return taskLabel(this.i18n.messages(), row);
   }
 
   protected stateOf(state: TaskRow['state']): string {
