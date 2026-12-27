@@ -1633,6 +1633,7 @@
         "file.error.large": "The file is larger than 256 KiB",
         "file.error.many": "A container can have {most} files",
         "file.error.name": "Up to 63 Latin letters, digits, dots, dashes and underscores",
+        "file.error.not_text": "The file holds too many control characters. Only text can be kept here",
         "file.error.repeated": "The container already has a file {name}",
         "file.error.same": "Nothing is changed in the file",
         "file.error.total": "The files and variables together are too large to send at once. Add some of the files after the container is created",
@@ -1678,6 +1679,7 @@
         "name": "Name",
         "network": "Network",
         "new": {
+          "add_file": "Add a file",
           "add_secret": "Add a secret",
           "add_variable": "Add a variable",
           "add_volume": "Add a volume",
@@ -1697,7 +1699,12 @@
             "volume_maybe": "the volume {name}, if there is none yet"
           },
           "label": {
+            "file_content": "File {number}: content",
+            "file_name": "File {number}: name",
+            "file_secret": "File {number}. Secret: never show the content",
+            "file_target": "File {number}: path in the container",
             "hide_secret": "Hide secret {number}",
+            "remove_file": "Remove file {number}",
             "remove_secret": "Remove secret {number}",
             "remove_variable": "Remove variable {number}",
             "remove_volume": "Remove volume {number}",
@@ -1823,6 +1830,12 @@
             "server": "This server only",
             "title": "Address",
             "unread": "The domains could not be read: {reason}"
+          },
+          "files": {
+            "actions": "Actions with {name}",
+            "in_stack": "These files are changed in the file of the stack",
+            "none": "The container has no settings files",
+            "title": "Files"
           },
           "health": {
             "checks": "Checks",
