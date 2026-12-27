@@ -26,7 +26,11 @@ jobs:
     name: scope and quick checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      pull: ${{ steps.pull.outputs.open }}
       crates: ${{ steps.scope.outputs.crates }}
       services: ${{ steps.scope.outputs.services }}
       shell: ${{ steps.scope.outputs.shell }}
@@ -40,6 +44,21 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Find an open pull request of the branch into dev
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          open=false
+          if ! count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=dev -f head="$OWNER:$BRANCH" --jq length); then
+            echo "::warning::the pull requests could not be read, so every check of the branch runs"
+          elif [ "$count" -gt 0 ]; then
+            open=true
+          fi
+          echo "open=$open" | tee -a "$GITHUB_OUTPUT"
 
       - name: Find what the branch changed
         id: scope
@@ -122,7 +141,7 @@ jobs:
   rust:
     name: fmt, clippy and tests of the changed crates
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.crates != '' }}
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && needs.scope.outputs.crates != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -361,7 +380,7 @@ jobs:
   frontend:
     name: frontend lint, test, build, storybook
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.frontend == 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && needs.scope.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -435,7 +454,7 @@ jobs:
   storage:
     name: storage
     needs: scope
-    if: ${{ !cancelled() && contains(needs.scope.outputs.crates, 'keel-storage') }}
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && contains(needs.scope.outputs.crates, 'keel-storage') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -454,7 +473,7 @@ jobs:
   containers-agent:
     name: containers agent on ${{ matrix.engine }}
     needs: scope
-    if: ${{ !cancelled() && (contains(needs.scope.outputs.crates, 'keel-containers-agent') || contains(needs.scope.outputs.crates, 'keel-containers-engine') || contains(needs.scope.outputs.crates, 'keel-containers-rules')) }}
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && (contains(needs.scope.outputs.crates, 'keel-containers-agent') || contains(needs.scope.outputs.crates, 'keel-containers-engine') || contains(needs.scope.outputs.crates, 'keel-containers-rules')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:

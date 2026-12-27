@@ -35,10 +35,26 @@ integrations/
 
 ## Building and running
 
-The checks below are the ones CI runs; run them before pushing. CI runs them as parallel jobs, and
-the job `ci` is green only when every other job passed or was skipped by design. A push to `dev`
-runs all of them; a pull request leaves out the job `rehearsal` and runs the job `system` over the
-single modules alone. `main` only takes a `dev` commit that passed, so CI does not run there again. Every job that compiles `bin/keel` builds the shell first, since
+The checks below are the ones CI runs; run them before pushing. CI runs them as parallel jobs. The
+first, `scope`, always runs `hack/ci-scope.py --self-test`, `hack/check-vocabulary.sh --self-test`,
+`hack/check-vocabulary.sh` and `hack/check-docs.sh`, and decides which of the other jobs run: a push
+to `dev` runs all of them, a pull request only those its files can break. `hack/ci-scope.py <base>`
+prints that decision. A file inside a crate counts for the crate and for every crate that depends on
+it, a change of `Cargo.lock` is followed from the changed packages up to the crates of the
+workspace, and a change of the root `Cargo.toml` that reaches further than its members and workspace
+dependencies runs everything. The tables at the head of the script say what the files outside the
+crates count for, and a path they do not know runs everything, so a test, spec or script that starts
+to read a file of another crate or directory needs a row there unless its job already follows that
+file. The job `ci` is green only when `scope` passed and every other job passed or was skipped
+because the change does not need it. A pull request also leaves out the job `rehearsal` and runs the
+job `system` over the single modules alone. Two things are left to the push to `dev`: a change of
+the frontend alone does not run the tests and proofs of the binary that read its sources or the
+built shell, and a change of the documents alone does not run the operator blocks
+`hack/check-docs.sh` runs against the binary. A push to a task branch that has an open pull request
+into `dev` leaves the Rust, frontend, storage and containers agent jobs of the workflow `Task check`
+to CI. `main` only takes a `dev` commit that passed, so CI does not run there again.
+
+Every job that compiles `bin/keel` builds the shell first, since
 `cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`; the tests,
 `hack/prove-binary.sh`, `hack/conformance.sh`, `hack/descriptors.sh`, `hack/e2e.sh` and
 `hack/peers-e2e.sh` use the Postgres superuser connection in `KEEL_TEST_DATABASE_URL`, from which
