@@ -1,6 +1,6 @@
 import type { CallError, TaskRef } from '@globalart/keel/meta';
 import type { PhxIconName } from '@globalart/phoenix-ui';
-import { amount, bytes } from '../container/container';
+import { PUBLICATION_MASKS, amount, bytes } from '../container/container';
 
 export const STACK_GET = 'containers.stack.get';
 export const STACK_SAVE = 'containers.stack.save';
@@ -11,6 +11,7 @@ export const STACK_START = 'containers.stack.start';
 export const STACK_STOP = 'containers.stack.stop';
 export const STACK_RESTART = 'containers.stack.restart';
 export const STACK_REMOVE = 'containers.stack.remove';
+export const STACK_REMOVE_PREVIEW = 'containers.stack.remove.preview';
 export const STACK_DELETE = 'containers.stack.delete';
 export const STACK_LIST = 'containers.stack.list';
 export const SERVER_OPTIONS = 'containers.server.options';
@@ -18,7 +19,11 @@ export const SERVER_OPTIONS = 'containers.server.options';
 export const CHECK_DELAY_MS = 800;
 export const SERVERS_PAGE = 100;
 
-export const STACK_MASKS: readonly string[] = ['containers.stack.*', 'containers.container.*'];
+export const STACK_MASKS: readonly string[] = [
+  'containers.stack.*',
+  'containers.container.*',
+  ...PUBLICATION_MASKS,
+];
 
 export const PLAN_CHANGED = 'containers.stack.error.plan_changed';
 export const NOTHING_TO_DO = 'containers.stack.error.nothing_to_do';
@@ -97,6 +102,9 @@ export const KEYS = {
   changesUnknown: `${SCREEN}.changes.unknown`,
   changesNone: `${SCREEN}.changes.none`,
   changesFallback: `${SCREEN}.changes.fallback`,
+  addressesTitle: `${SCREEN}.addresses.title`,
+  addressesService: `${SCREEN}.addresses.service`,
+  serverOnly: 'containers.container.view.address.server',
   membersTitle: `${SCREEN}.members.title`,
   membersEmpty: `${SCREEN}.members.empty`,
   memberName: `${SCREEN}.members.name`,
@@ -223,6 +231,13 @@ export interface Change {
   reasons: ChangeReason[];
 }
 
+export interface StackWebsite {
+  service: string;
+  domain: string;
+  from: number;
+  to: number;
+}
+
 export interface Checked {
   applicable: boolean;
   refusals: Refusal[];
@@ -233,6 +248,7 @@ export interface Checked {
   notes: { key: string; line: number; column: number }[];
   folders: { name: string; uid: number; gid: number }[];
   changes: Change[] | null;
+  websites: StackWebsite[];
   changesUnknown: boolean;
   unrecorded: boolean;
 }
@@ -469,6 +485,32 @@ function reasonOf(reason: ChangeReason, t: Translate, locale: string): string {
   return `${subject} ${was} → ${now}`;
 }
 
+function itemOf(change: Change, t: Translate, locale: string): ChangeItem {
+  if (change.action === 'unneeded') {
+    return {
+      icon: 'info',
+      title: t(`${ITEM}.${change.thing}.unneeded`, { name: change.name }),
+      text: t(`${ITEM}.unneeded`),
+    };
+  }
+  const why = change.why === null ? [] : [t(`${ITEM}.why.${change.why}`)];
+  const text = [...change.reasons.map((reason) => reasonOf(reason, t, locale)), ...why];
+  return {
+    icon:
+      change.action === 'create' ? 'plus' : change.action === 'remove' ? 'trash-2' : 'rotate-cw',
+    title: t(`${ITEM}.${change.thing}.${change.action}`, { name: change.name }),
+    text: text.length === 0 ? null : text.join('. '),
+  };
+}
+
+function websiteItemOf({ service, domain, to }: StackWebsite, t: Translate): ChangeItem {
+  return {
+    icon: 'globe',
+    title: t(`${ITEM}.website.follows`, { domain, service }),
+    text: t(`${ITEM}.website.text`, { to }),
+  };
+}
+
 export function changeItems(checked: Checked, t: Translate, locale: string): ChangeItem[] {
   const changes = checked.changes ?? [];
   const items: ChangeItem[] = [];
@@ -477,27 +519,16 @@ export function changeItems(checked: Checked, t: Translate, locale: string): Cha
       .filter((change) => change.thing === thing && change.action === action)
       .map((change) => change.name)
       .join(', ');
-  for (const change of changes) {
-    if (change.action === 'keep') {
-      continue;
-    }
-    if (change.action === 'unneeded') {
-      items.push({
-        icon: 'info',
-        title: t(`${ITEM}.${change.thing}.unneeded`, { name: change.name }),
-        text: t(`${ITEM}.unneeded`),
-      });
-      continue;
-    }
-    const why = change.why === null ? [] : [t(`${ITEM}.why.${change.why}`)];
-    const text = [...change.reasons.map((reason) => reasonOf(reason, t, locale)), ...why];
-    items.push({
-      icon:
-        change.action === 'create' ? 'plus' : change.action === 'remove' ? 'trash-2' : 'rotate-cw',
-      title: t(`${ITEM}.${change.thing}.${change.action}`, { name: change.name }),
-      text: text.length === 0 ? null : text.join('. '),
-    });
-  }
+  const acted = changes.filter((change) => change.action !== 'keep');
+  items.push(
+    ...acted
+      .filter((change) => change.thing === 'container')
+      .map((change) => itemOf(change, t, locale)),
+    ...checked.websites.map((website) => websiteItemOf(website, t)),
+    ...acted
+      .filter((change) => change.thing !== 'container')
+      .map((change) => itemOf(change, t, locale)),
+  );
   const running = names('container', 'keep');
   if (running !== '') {
     items.push({

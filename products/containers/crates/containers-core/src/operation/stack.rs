@@ -75,6 +75,8 @@ const NAMES_SHOWN: usize = 5;
 #[serde(crate = "keel::sdk::serde")]
 struct Plan {
     stack: String,
+    #[serde(default)]
+    awaits: Vec<String>,
     steps: Vec<Planned>,
     done: Vec<Finished>,
     sent: Option<usize>,
@@ -152,6 +154,7 @@ pub async fn start_stack<P>(call: &Call<P>, order: StackOrder) -> Result<Accepte
     });
     let plan = Plan {
         stack: order.stack,
+        awaits: order.awaits,
         steps: steps.collect(),
         done: Vec::new(),
         sent: None,
@@ -216,6 +219,11 @@ pub(super) fn given(mut values: StackValues, service: &str, spec: &Spec) -> Opti
         variables: json!(variables),
         files: Value::Array(files),
     })
+}
+
+pub(super) fn awaits(row: &operation::Model) -> Result<Vec<String>> {
+    let plan: Plan = serde_json::from_value(row.args.clone())?;
+    Ok(plan.awaits)
 }
 
 pub(super) fn end_of(row: &operation::Model, closing: &Closing) -> Result<StackEnd> {

@@ -14,7 +14,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { KeelClient, KeelDates, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import { KeelDiffComponent } from '@globalart/keel/diff';
-import type { CallError } from '@globalart/keel/meta';
+import type { CallError, ConfirmPreview } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
   KeelNavigation,
@@ -46,6 +46,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import { answerOf } from '../container-create/create';
+import { StackAddressesComponent } from './addresses.component';
 import { StackChangesComponent } from './changes.component';
 import { StackForm } from './form';
 import { goToLine } from './goto';
@@ -66,6 +67,7 @@ import {
   STACK_MASKS,
   STACK_PLAN,
   STACK_REMOVE,
+  STACK_REMOVE_PREVIEW,
   STACK_RESTART,
   STACK_SAVE,
   STACK_START,
@@ -149,6 +151,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
     PhxSwitcherComponent,
     PhxTabComponent,
     PhxTabGroupComponent,
+    StackAddressesComponent,
     StackChangesComponent,
     StackInputsComponent,
     StackMembersComponent,
@@ -428,6 +431,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
             <div class="side">
               <keel-containers-stack-changes [checked]="result()?.checked ?? null" />
               @if (detail(); as saved) {
+                <keel-containers-stack-addresses [detail]="saved" />
                 <keel-containers-stack-members [members]="saved.containers" />
               }
               <keel-containers-stack-inputs
@@ -847,12 +851,22 @@ export class ContainersStackComponent {
     ];
     this.busy.set('remove');
     try {
+      const previewed = await this.call<ConfirmPreview>(STACK_REMOVE_PREVIEW, { id: saved.id });
+      if (this.gone || !this.element.nativeElement.isConnected) {
+        return;
+      }
+      if (!previewed.ok) {
+        this.report(previewed.error);
+        return;
+      }
+      const { banner, banner_status: bannerStatus, option } = previewed.data;
       const answered = await this.confirms.open({
         title: this.t(KEYS.removeTitle, params),
         text: this.t(KEYS.removeText, params),
         items,
         itemsShown: items.length,
         itemsWrap: true,
+        ...(banner ? { banner, bannerStatus: bannerStatus ?? 'info' } : {}),
         input: { label: this.t(KEYS.removeType, params), expected: saved.name },
         confirmLabel: this.t(KEYS.remove),
         cancelLabel: this.t(KEYS.cancel),
@@ -861,7 +875,10 @@ export class ContainersStackComponent {
       if (!answered.confirmed || this.gone) {
         return;
       }
-      const answer = await this.call<Accepted>(STACK_REMOVE, { id: saved.id });
+      const answer = await this.call<Accepted>(STACK_REMOVE, {
+        id: saved.id,
+        ...(banner && option ? { [option.param]: true } : {}),
+      });
       if (!answer.ok) {
         this.report(answer.error);
         await this.load();

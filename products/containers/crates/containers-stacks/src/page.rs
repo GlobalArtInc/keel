@@ -10,6 +10,7 @@ use crate::entity::{file, variable};
 use crate::sight::Sight;
 use crate::state::{UNKNOWN, state_of, words};
 use crate::stored::{Stored, text};
+use crate::websites;
 
 const GET: &str = "containers.stack.get";
 const PLAN: &str = "containers.stack.plan";
@@ -175,6 +176,7 @@ pub(crate) fn plan() -> FunctionDef {
             let stored = Stored::load(call.db(), &row.id, cipher).await?;
             let applied = stored.applied(&row)?;
             let looked = look(stored.text(&row)?, applied, row.expected, sight).await?;
+            let looked = websites::asked(&call, call.db(), &row.server_id, looked).await?;
             Ok(Planned {
                 revision: row.revision,
                 plan: looked.plan(&row.id, row.revision)?,

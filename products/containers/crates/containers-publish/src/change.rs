@@ -23,12 +23,12 @@ const GET: &str = "containers.publication.get";
 pub(crate) const NOT_FOUND: &str = "keel.error.not_found";
 const FOREIGN: &str = "containers.publication.error.foreign";
 const CHANGED_OUTSIDE: &str = "containers.publication.error.changed";
-const IN_STACK: &str = "containers.publication.error.in_stack";
 const REMOTE: &str = "containers.publication.error.remote";
 const LEAVING: &str = "containers.publication.error.leaving";
+const IN_PROGRESS: &str = "containers.failed.in_progress";
 const GONE: &str = "containers.publication.error.gone";
 const PUBLISHED: &str = "containers.publication.error.published";
-const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
+pub(crate) const PORT_LEAVING: &str = "containers.publication.error.port_leaving";
 const PORT_TCP: &str = "containers.publication.error.port_tcp";
 const PORT_MISSING: &str = "containers.publication.error.port_missing";
 const PORT_ADDRESS: &str = "containers.publication.error.port_address";
@@ -510,11 +510,11 @@ async fn opening<P>(
     if !found.is_own {
         return Err(refused(FOREIGN));
     }
-    if !found.stands_alone {
-        return Err(refused(IN_STACK));
-    }
     if found.is_leaving {
         return Err(refused(LEAVING));
+    }
+    if found.is_busy {
+        return Err(refused(IN_PROGRESS));
     }
     if !is_local(call, found).await? {
         return Err(refused(REMOTE));
@@ -525,7 +525,7 @@ async fn opening<P>(
             .param("port", asked)
     };
     let port = port::inside(asked).ok_or_else(|| on_port(PORT_TCP))?;
-    let target = port::tcp(found)
+    let target = port::tcp(&found.ports)
         .remove(&port)
         .ok_or_else(|| on_port(PORT_MISSING))?
         .ok_or_else(|| on_port(PORT_ADDRESS))?;

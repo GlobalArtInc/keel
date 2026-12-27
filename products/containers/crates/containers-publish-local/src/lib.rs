@@ -158,8 +158,8 @@ impl Websites for Local {
         true
     }
 
-    fn is_on(&self, asking: &dyn Asking) -> bool {
-        serves(asking)
+    fn is_on(&self, components: &dyn Components) -> bool {
+        serves(components)
     }
 
     fn may(&self, asking: &dyn Asking, deed: Deed) -> bool {
@@ -167,9 +167,9 @@ impl Websites for Local {
             Deed::Publish => {
                 writes(asking, PUBLISH, SITE_MANAGE)
                     && reads(asking, ADMITTED, SITE_READ)
-                    && serves(asking)
+                    && serves(asking.components())
             }
-            Deed::Retarget => writes(asking, RETARGET, SITE_MANAGE) && serves(asking),
+            Deed::Retarget => writes(asking, RETARGET, SITE_MANAGE) && serves(asking.components()),
             Deed::Unpublish => writes(asking, UNPUBLISH, SITE_MANAGE),
             Deed::Record => {
                 self.has_dns.get().is_some_and(|has_dns| *has_dns)
@@ -328,7 +328,7 @@ impl Websites for Local {
     }
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>> {
-        if !serves(asking) || !reads(asking, SITE_LIST, SITE_READ) {
+        if !serves(asking.components()) || !reads(asking, SITE_LIST, SITE_READ) {
             return Ok(HashMap::new());
         }
         let knows_certificates = reads(asking, CERTIFICATE_LIST, CERTIFICATE_READ);
@@ -360,8 +360,8 @@ fn read<T: DeserializeOwned>(answer: Value) -> Result<T> {
     serde_json::from_value(answer).map_err(|error| KeelError::internal(ANSWER).source(error))
 }
 
-fn serves(asking: &dyn Asking) -> bool {
-    asking.components().shown(COMPONENT)
+fn serves(components: &dyn Components) -> bool {
+    components.shown(COMPONENT)
 }
 
 fn reads(asking: &dyn Asking, func: &str, permission: &str) -> bool {

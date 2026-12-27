@@ -2518,6 +2518,7 @@ dependencies = [
  "keel",
  "keel-containers-compose",
  "keel-containers-core",
+ "keel-containers-publish",
  "keel-containers-rules",
  "keel-containers-servers",
  "tracing",

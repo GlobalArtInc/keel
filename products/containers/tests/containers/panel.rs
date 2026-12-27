@@ -7,6 +7,7 @@ use keel_system::audit::api::Flush;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{CallOptions, Harness, Who, tokio};
 
+use crate::publications::remembers;
 use crate::support::{
     Agent, Answer, container, done, eventually, failed, hex, id_of, listed, listing, own, polled,
     record, refused, rows, running,
@@ -691,6 +692,7 @@ async fn a_revert_that_failed_tells_which_version_is_left() {
     let harness = agent.boot().await;
     let mut web = own("web", 'a', true, 1);
     web["record"]["has_previous"] = json!(true);
+    remembers(&agent, web.clone(), json!([]));
     agent.answers(
         "containers.list",
         Answer::Gives(listing(vec![web], Vec::new())),

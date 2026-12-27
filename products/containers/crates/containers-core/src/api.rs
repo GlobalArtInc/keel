@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::net::{IpAddr, Ipv4Addr};
 
 use keel::prelude::*;
 use keel_containers_rules::names::{AdoptedName, ContainerId, ImageRef, Name, NetworkId};
+use keel_containers_rules::ports::{Port, Protocol};
 use keel_containers_rules::spec::{Spec, Variable};
 use keel_containers_servers::api::Server;
 
@@ -11,7 +13,7 @@ pub use keel_registry::{Fault, Host, Login, Refused};
 pub use crate::known::{known, stacks_underway};
 pub use crate::operation::Accepted;
 pub use crate::operation::stack::start_stack;
-pub use crate::subject::{subject, subject_named, subjects_named};
+pub use crate::subject::{subject, subject_named, subjects_in, subjects_named};
 pub use crate::words::Reason;
 
 #[derive(Clone, Debug)]
@@ -54,6 +56,24 @@ pub trait Publications: Send + Sync {
         port: u16,
         field: &str,
     ) -> Result<()>;
+
+    async fn may_change(
+        &self,
+        db: &Db,
+        server: &str,
+        container: &str,
+        ports: &[HostPort],
+    ) -> Result<Vec<Moved>>;
+
+    fn may_list(&self, principal: &Principal) -> Result<bool>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub container: String,
+    pub domain: String,
+    pub from: u16,
+    pub to: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +83,24 @@ pub struct HostPort {
     pub container_port: String,
 }
 
+impl HostPort {
+    pub fn is_for_websites(&self) -> bool {
+        let protocol = self.container_port.split_once('/').map(|(_, name)| name);
+        protocol == Some(Protocol::Tcp.as_str()) && self.address == Ipv4Addr::LOCALHOST.to_string()
+    }
+}
+
+impl From<&Port> for HostPort {
+    fn from(port: &Port) -> Self {
+        let address = port.address.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        Self {
+            address: address.to_string(),
+            server_port: port.server_port.get(),
+            container_port: format!("{}/{}", port.container_port, port.protocol.as_str()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Subject {
     pub id: String,
@@ -70,7 +108,6 @@ pub struct Subject {
     pub name: String,
     pub is_own: bool,
     pub is_changed: bool,
-    pub stands_alone: bool,
     pub is_leaving: bool,
     pub is_busy: bool,
     pub is_running: bool,
@@ -215,6 +252,7 @@ pub struct StackOrder {
     pub new_containers: Vec<String>,
     pub volumes: Vec<String>,
     pub networks: Vec<String>,
+    pub awaits: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

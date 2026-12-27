@@ -7,9 +7,10 @@ use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, ContextExt, PermissionCatalogue};
-use keel_containers_core::api::Publications;
+use keel_containers_core::api::{HostPort, Moved, Publications};
 
 use crate::api::{Asking, Forgetting, Standing, Websites};
+use crate::change::PORT_LEAVING;
 use crate::entity::{LEAVING, held_port, publication};
 use crate::list::may_list;
 use crate::{held, port};
@@ -22,6 +23,9 @@ const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off"
 const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken";
 const SERVER_PORT_RESTS: &str = "containers.publication.error.server_port_rests";
 const SERVER_PORT_RESTS_OFF: &str = "containers.publication.error.server_port_rests_off";
+const PORT_PUBLISHED: &str = "containers.publication.error.port_published";
+const FOLLOW_OFF: &str = "containers.publication.error.follow_off";
+const FOLLOW_CLOSED: &str = "containers.publication.error.follow_closed";
 const REST: TimeDelta = TimeDelta::seconds(60);
 
 pub(crate) struct Occupied {
@@ -32,6 +36,7 @@ pub(crate) struct Occupied {
 struct Attached {
     websites: Arc<dyn Websites>,
     caller: Arc<dyn Caller>,
+    components: Arc<dyn Components>,
     permissions: Arc<dyn PermissionCatalogue>,
     clock: Arc<dyn Clock>,
     db: Db,
@@ -46,6 +51,7 @@ impl Keeper {
             .set(Attached {
                 websites: ctx.require::<dyn Websites>()?,
                 caller: ctx.require::<dyn Caller>()?,
+                components: ctx.require::<dyn Components>()?,
                 permissions: ctx.require::<dyn PermissionCatalogue>()?,
                 clock: ctx.require::<dyn Clock>()?,
                 db: ctx.db(),
@@ -192,6 +198,49 @@ impl Attached {
             Standing::Gone => true,
         })
     }
+
+    fn kept(&self, row: &publication::Model, container: &str, ports: &[HostPort]) -> Result<()> {
+        if port::holds(ports, &row.target) || !is_resting(row, self.clock.now()) {
+            return Ok(());
+        }
+        let is_unknown = row.gone_at.is_none() && !self.websites.is_here();
+        let key = if is_unknown {
+            STILL_LEAVING_OFF
+        } else {
+            PORT_LEAVING
+        };
+        Err(on_port(key, container, row))
+    }
+
+    async fn moved(
+        &self,
+        row: &publication::Model,
+        container: &str,
+        ports: &[HostPort],
+    ) -> Result<Option<Moved>> {
+        let inside = port::number(row.port);
+        if port::leads(ports, inside, &row.target) {
+            return Ok(None);
+        }
+        let Some(target) = port::tcp(ports).remove(&inside).flatten() else {
+            return Err(on_port(PORT_PUBLISHED, container, row));
+        };
+        if !self.websites.is_here() || !self.websites.is_on(self.components.as_ref()) {
+            return Err(on_port(FOLLOW_OFF, container, row));
+        }
+        let to = port::on_server(&target)?;
+        let asked = vec![target.clone()];
+        let admitted = self.websites.admitted(self.caller.as_ref(), asked).await?;
+        if !admitted.contains(&target) {
+            return Err(on_port(FOLLOW_CLOSED, container, row).param("to", to.to_string()));
+        }
+        Ok(Some(Moved {
+            container: container.to_owned(),
+            domain: row.domain.clone(),
+            from: port::on_server(&row.target)?,
+            to,
+        }))
+    }
 }
 
 fn of_others(server: &str, container: &str, port: u16) -> Select<publication::Entity> {
@@ -211,7 +260,8 @@ fn of_container(server: &str, container: &str) -> Condition {
 }
 
 fn unconfirmed(rows: &[publication::Model]) -> Vec<&publication::Model> {
-    rows.iter().filter(|row| row.gone_at.is_none()).collect()
+    let leaving = rows.iter().filter(|row| row.is_leaving());
+    leaving.filter(|row| row.gone_at.is_none()).collect()
 }
 
 pub(crate) fn live(rows: &[publication::Model]) -> Vec<&publication::Model> {
@@ -224,6 +274,10 @@ pub(crate) fn refused(key: &str, container: &str, holding: &[&publication::Model
     KeelError::conflict(key)
         .param("name", container)
         .param("domain", domains.join(", "))
+}
+
+fn on_port(key: &str, container: &str, row: &publication::Model) -> KeelError {
+    refused(key, container, &[row]).param("port", port::shown(port::number(row.port)))
 }
 
 pub(crate) fn free_while_off(container: &str, rows: &[publication::Model]) -> Result<()> {
@@ -290,7 +344,7 @@ impl Publications for Keeper {
         server: &str,
         container: &str,
     ) -> Result<Vec<String>> {
-        if !may_list(principal, self.attached()?.permissions.as_ref()) {
+        if !self.may_list(principal)? {
             return Ok(Vec::new());
         }
         let rows = publication::Entity::find()
@@ -318,6 +372,40 @@ impl Publications for Keeper {
                 .param("domain", by.domain)),
             None => Ok(()),
         }
+    }
+
+    async fn may_change(
+        &self,
+        db: &Db,
+        server: &str,
+        container: &str,
+        ports: &[HostPort],
+    ) -> Result<Vec<Moved>> {
+        let rows = publication::Entity::find()
+            .filter(of_container(server, container))
+            .order_by_asc(publication::Column::Port)
+            .all(db)
+            .await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let attached = self.attached()?;
+        if attached.websites.is_here() {
+            attached.confirm(&unconfirmed(&rows)).await?;
+        }
+        let mut moved = Vec::new();
+        for row in &rows {
+            if row.is_leaving() {
+                attached.kept(row, container, ports)?;
+            } else {
+                moved.extend(attached.moved(row, container, ports).await?);
+            }
+        }
+        Ok(moved)
+    }
+
+    fn may_list(&self, principal: &Principal) -> Result<bool> {
+        Ok(may_list(principal, self.attached()?.permissions.as_ref()))
     }
 }
 

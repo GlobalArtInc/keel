@@ -16,6 +16,7 @@ use crate::given::{Draft, Fate, Given};
 use crate::sight::{IN_PROGRESS, Sight, underway};
 use crate::state::DRAFT;
 use crate::stored::{Stored, write_files, write_variables};
+use crate::websites;
 
 const CHECK: &str = "containers.stack.check";
 pub(crate) const SAVE: &str = "containers.stack.save";
@@ -273,7 +274,8 @@ async fn examine<P>(
             .collect(),
         files: given.files.into_iter().map(|taken| taken.item).collect(),
     };
-    looked(text, applied, expected, sight).await
+    let looked = looked(text, applied, expected, sight).await?;
+    websites::asked(call, call.db(), &server.id, looked).await
 }
 
 async fn settle<P>(

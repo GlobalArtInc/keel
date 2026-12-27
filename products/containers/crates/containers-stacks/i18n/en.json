@@ -124,6 +124,9 @@
       "component": {
         "title": "Stacks"
       },
+      "confirm": {
+        "remove_published": "Published on {domain}. What is published there is deleted from KeelPanel too, together with its certificates, FTP accounts and backups. The stack is removed about a minute later."
+      },
       "empty": "No stacks yet",
       "error": {
         "applied": "The stack {name} was already applied. Remove it with the Remove button",
@@ -180,6 +183,10 @@
         "title": "Stack"
       },
       "screen": {
+        "addresses": {
+          "service": "Service",
+          "title": "Addresses"
+        },
         "apply": {
           "button": "Apply",
           "many": "Apply {count} changes",
@@ -220,7 +227,7 @@
         "file": {
           "changes": "Only changes",
           "mode": "View of the file",
-          "new_hint": "Ports are open only to the server itself. A domain for a stack cannot be set up yet.",
+          "new_hint": "Ports are open only to the server itself. After the stack is applied, a port can be published on a domain through KeelPanel.",
           "title": "compose.yaml",
           "whole": "Whole file"
         },
@@ -278,6 +285,10 @@
             "unneeded": "Volume {name}"
           },
           "volumes_stay": "Volumes stay",
+          "website": {
+            "follows": "{domain} follows {service}",
+            "text": "The website passes requests to port {to}"
+          },
           "why": {
             "again": "The last apply did not finish it",
             "apart": "Changed on its own page, not in this file"

@@ -200,10 +200,10 @@ async fn moved(
         return Ok(None);
     }
     let port = port::number(row.port);
-    if port::leads(found, port, &row.target) {
+    if port::leads(&found.ports, port, &row.target) {
         return Ok(None);
     }
-    let Some(target) = port::tcp(found).remove(&port).flatten() else {
+    let Some(target) = port::tcp(&found.ports).remove(&port).flatten() else {
         return Ok(None);
     };
     let fit = port::fit(websites, caller, is_local, found).await?;
