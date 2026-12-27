@@ -505,7 +505,8 @@ milliseconds since 1970, here and in the files.
 
 The link calls `host.panel.seen` when the panel says that it has recorded the node, not when a packet
 arrives: a panel whose database is down is no contact. The agent keeps the last one in memory and in
-`/var/lib/keel-agent/contact.json`, mode 0600:
+`/var/lib/keel-agent/contact.json`, mode 0600, and neither reads nor writes it where somebody else could
+have put it: the rule of the directory is in "The key of the agent" of [06-host.md](06-host.md).
 
 ```json
 { "version": 1, "recordedAt": 1800000000000, "bootId": "…", "uptimeMs": 86400000, "term": 3, "revokedAt": null }

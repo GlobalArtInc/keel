@@ -1,20 +1,20 @@
-use std::fs::{self, DirBuilder, File};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::serde::ts_milliseconds_option;
 use chrono::{DateTime, Utc};
+use rustix::fs::fsync;
 use serde::{Deserialize, Serialize};
 
 use crate::ops;
 use crate::protocol::{ERROR_IO, Failure};
+use crate::state;
 
 const FILE: &str = "contact.json";
 const VERSION: u32 = 1;
-const STATE_MODE: u32 = 0o700;
 const WRITTEN_EVERY: Duration = Duration::from_secs(60);
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const UPTIME: &str = "/proc/uptime";
@@ -190,7 +190,11 @@ impl Contacts {
     }
 
     pub(crate) fn recall(&self) {
-        match Record::read(&self.state.join(FILE)) {
+        let kept = state::opened(&self.state).and_then(|dir| match dir {
+            Some(_) => Record::read(&self.state.join(FILE)),
+            None => Ok(None),
+        });
+        match kept {
             Ok(record) => *locked(&self.last) = record,
             Err(failure) => tracing::error!(
                 detail = %failure.detail,
@@ -231,18 +235,11 @@ impl Contacts {
     }
 
     fn write(&self, record: &Record) -> Result<(), Failure> {
-        let failed = |error: &io::Error| Failure::io(self.state.display(), error);
-        match DirBuilder::new().mode(STATE_MODE).create(&self.state) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(failed(&error)),
-        }
+        let dir = state::made(&self.state)?;
         let content = serde_json::to_vec(record)
             .map_err(|error| Failure::new(ERROR_IO, format!("{FILE}: {error}")))?;
         ops::keep(&self.state.join(FILE), &content)?;
-        File::open(&self.state)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|error| failed(&error))
+        fsync(&dir).map_err(|errno| Failure::io(self.state.display(), &io::Error::from(errno)))
     }
 }
 
@@ -257,12 +254,13 @@ fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::MetadataExt;
+    use std::fs::Permissions;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::protocol::ERROR_ARGS;
+    use crate::protocol::{ERROR_ARGS, ERROR_POLICY};
 
     const RECORDED: i64 = 1_800_000_000_000;
 
@@ -400,6 +398,30 @@ mod tests {
         fs::create_dir(&above).unwrap();
         contacts.seen(&recorded(RECORDED), &at(101, start)).unwrap();
         assert_eq!(file(&state)["uptimeMs"], 101_000);
+    }
+
+    #[test]
+    fn a_contact_is_kept_only_where_nobody_else_could_have_put_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = Instant::now();
+        let state = dir.path().join("state");
+        Contacts::of(&state)
+            .seen(&recorded(RECORDED), &at(1, start))
+            .unwrap();
+        let mode = || fs::metadata(&state).unwrap().mode() & 0o777;
+        for (bits, trusted) in [(0o755, true), (0o770, false)] {
+            let open = || fs::set_permissions(&state, Permissions::from_mode(bits)).unwrap();
+            open();
+            let contacts = Contacts::of(&state);
+            contacts.recall();
+            assert_eq!(contacts.last(|| at(2, start)).is_some(), trusted);
+            assert_eq!(mode(), if trusted { 0o700 } else { bits });
+            open();
+            let written = contacts.seen(&recorded(RECORDED), &at(3, start));
+            let key = written.err().map(|failure| failure.key);
+            assert_eq!(key.as_deref(), (!trusted).then_some(ERROR_POLICY));
+            assert_eq!(mode(), if trusted { 0o700 } else { bits });
+        }
     }
 
     #[test]

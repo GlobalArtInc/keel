@@ -131,7 +131,17 @@ fn operations(stage: &Arc<Stage>) -> Vec<Operation> {
         None => Err(Failure::new("host.error.args", "no object")),
     };
     let read = |_: &Value| Ok(Access::Read);
+    let looks = Arc::clone(stage);
     vec![
+        operation("probe.object.looked", "probe")
+            .access(move |args| {
+                looks.play(&format!(
+                    "look {}",
+                    args["call"].as_str().unwrap_or_default()
+                ));
+                object(args)
+            })
+            .answers_within(LONG),
         operation("probe.host", "probe").answers_within(LONG),
         operation("probe.host.brief", "probe"),
         operation("probe.host.denied", "denied").answers_within(LONG),
@@ -558,6 +568,23 @@ fn a_call_whose_caller_leaves_while_it_waits_is_never_started() {
         assert!(!site.stage.entered(call), "{call}");
     }
     assert!(!site.stage.entered("behind"));
+}
+
+#[test]
+fn a_call_whose_caller_leaves_while_the_agent_looks_up_what_it_works_on_is_never_started() {
+    let site = Site::start("looked", 600);
+    let stream = site.connect();
+    let request_id = site.write(&stream, "probe.object.looked", "gone", "a");
+    site.stage.await_inside(&["look gone"]);
+    drop(stream);
+    site.stage.release("look gone");
+    let line = site.journal(&request_id, "abandoned");
+    assert!(
+        line.contains("awaited=\"the lock of probe a and "),
+        "{line}"
+    );
+    site.done("probe.object", "after", "a");
+    assert!(!site.stage.entered("gone"));
 }
 
 #[test]

@@ -217,6 +217,7 @@ mod tests {
     use rustix::fs::RawMode;
 
     use super::*;
+    use crate::policy::Policy;
     use crate::protocol::ERROR_ARGS;
 
     const KEEL: u32 = 990;
@@ -290,6 +291,30 @@ mod tests {
                 failure.key == ERROR_ARGS && failure.detail.contains(NOT_NAMED)
             });
             assert_eq!(refused, !looked_at, "{path} with {named:?}");
+        }
+    }
+
+    #[test]
+    fn the_policy_as_it_comes_lets_no_job_have_a_socket_of_the_agent_the_panel_or_an_engine() {
+        let policy = Policy::default();
+        let dirs = &policy.tools().job_sockets;
+        for path in [
+            "/run/keel/agent.sock",
+            "/run/keel/core.sock",
+            "/run/docker.sock",
+            "/run/docker/containerd/containerd.sock",
+            "/run/containerd/containerd.sock",
+            "/run/podman/podman.sock",
+            "/run/keel-containers/podman.sock",
+            "/run/postgresql/.s.PGSQL.5432",
+            "/run/keel-panel-pg/.s.PGSQL.5432",
+            "/run/mysqld/mysqld.sock",
+            "/run/systemd/private",
+            "/run/dbus/system_bus_socket",
+        ] {
+            let failure = socket(Path::new(path), KEEL, dirs).unwrap_err();
+            assert_eq!(failure.key, ERROR_ARGS, "{path}");
+            assert!(failure.detail.contains(NOT_NAMED), "{}", failure.detail);
         }
     }
 

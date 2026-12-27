@@ -23,6 +23,7 @@ use crate::protocol::{
     ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_TIMEOUT, ERROR_UNAVAILABLE,
     Failure,
 };
+use crate::state;
 
 const BOOTED: &str = "/run/systemd/system";
 const UNFINISHED_LIMIT: usize = 64;
@@ -275,6 +276,9 @@ impl<'a> Jobs<'a> {
         end::ensure(&tools.jobs, &tools.units, || {
             slot.systemctl(["daemon-reload"]).map(drop)
         })?;
+        if tools.jobs.parent() == Some(tools.agent_dir.as_path()) {
+            state::made(&tools.agent_dir)?;
+        }
         slot.record.create()
     }
 
@@ -1180,6 +1184,11 @@ esac
             assert!(!site.record("old").exists(), "{key_first}");
             assert_eq!(fs::read(dir.join("archive.key")).unwrap(), key);
             assert!(attest::is_authentic(dir, &message, &tag).unwrap());
+
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+            site.start(&job("later")).unwrap();
+            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{key_first}");
         }
     }
 

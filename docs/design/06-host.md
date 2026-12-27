@@ -692,15 +692,21 @@ without a key answers `host.error.unsupported`.
 
 The key is `archive.key` in `/var/lib/keel-agent` (the tool `agent_dir`): 32 random bytes in a file
 of `root` with mode `0600`, in a directory of `root` with mode `0700`, outside `/var/lib/keel`, which
-belongs to `keel`. The directory also holds the records of the jobs; whichever is written first makes
-it with that mode, and nothing that deletes a record touches the key. The first `authenticate` makes
-the key: it writes it beside its place, syncs it, renames it and syncs the directory, under a lock on
-the directory, so two first requests get one key.
+belongs to `keel`. The directory also holds the records of the jobs and, on a node, the last contact
+with the panel; whichever is written first makes it with that mode, and nothing that deletes a record
+touches the key. The first `authenticate` makes the key: it writes it beside its place, syncs it,
+renames it and syncs the directory, under a lock on the directory, so two first requests get one key.
 A key that is a link, belongs to another uid, has another mode or another length is refused with
 `host.error.policy` and stays as it is, since a new key in its place would quietly disown every tag
-given before; a directory that others may enter is refused as well. `is_authentic` never makes a key:
-without one no tag is authentic. The key goes into no answer, journal line or error, `keel backup`
-does not hold it, and what the agent signed on one server means nothing on another.
+given before. `is_authentic` never makes a key: without one no tag is authentic. The key goes into no
+answer, journal line or error, `keel backup` does not hold it, and what the agent signed on one server
+means nothing on another.
+
+The key, the jobs and the contact hold their directory to one rule. When it belongs to `root` and lets
+others look into it, the agent closes it to them, says so in its log and goes on, since they could
+see names there and nothing else. When it belongs to somebody else or lets others write to it, it is
+refused and stays as it is, since what lies there may not be the agent's own. So `agent_dir` names a
+directory for the agent alone, never one that other programs use.
 
 ### Duties
 

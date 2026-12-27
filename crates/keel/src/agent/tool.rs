@@ -75,10 +75,11 @@ impl Runtime {
 mod tests {
     use std::ffi::OsString;
 
+    use clap::FromArgMatches;
     use keel_sdk::prelude::*;
 
     use super::*;
-    use crate::cli::Command;
+    use crate::cli::{Cli, Command};
 
     fn seven() -> ExitCode {
         ExitCode::from(7)
@@ -109,6 +110,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[&MODULE],
+        companion: false,
         bridges: &[],
         menu: &[],
         levels: LevelLabels {
@@ -116,7 +118,6 @@ mod tests {
             disabled: &[],
         },
         account_kinds: &["user"],
-        editions: &[],
         i18n: &[("en", r#"{ "product": { "probe": { "brand": "Probe" } } }"#)],
         assets: &[],
     };
@@ -130,8 +131,10 @@ mod tests {
             ("keel agent-tool probe.eight send", EXIT_USAGE),
             ("keel agent-tool probe", EXIT_USAGE),
         ] {
-            let words = line.split(' ').map(OsString::from).collect();
-            let Command::AgentTool(args) = runtime.parse(words).unwrap().command else {
+            let words: Vec<OsString> = line.split(' ').map(OsString::from).collect();
+            let matches = runtime.matched(&mut runtime.known().unwrap(), &words);
+            let cli = Cli::from_arg_matches(&matches.unwrap()).unwrap();
+            let Command::AgentTool(args) = cli.command else {
                 panic!("{line} is parsed as another command");
             };
             assert_eq!(

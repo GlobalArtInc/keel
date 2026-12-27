@@ -488,7 +488,9 @@ mod tests {
         let agent = tokio::spawn(bound.serve(async {
             stopped.await.ok();
         }));
-        let heard = tokio::task::spawn_blocking(move || heard.recv().unwrap());
+        let heard = tokio::task::spawn_blocking(move || {
+            heard.recv_timeout(Duration::from_secs(60)).unwrap()
+        });
         assert_eq!(
             heard.await.unwrap(),
             json!({

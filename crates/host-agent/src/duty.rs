@@ -545,7 +545,7 @@ mod tests {
         }
         assert_eq!(shared, 1);
         drop(release);
-        clock.ended(PATIENCE).await;
+        ended(clock, BEYOND_PATIENCE).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -585,7 +585,7 @@ mod tests {
                 *times += 1;
             }
         }
-        clock.ended(PATIENCE).await;
+        ended(clock, BEYOND_PATIENCE).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -606,9 +606,9 @@ mod tests {
         }
         thread::sleep(Duration::from_millis(100));
         let began = Instant::now();
-        ended(clock, Duration::from_secs(20)).await;
+        ended(clock, BEYOND_PATIENCE).await;
         let waited = began.elapsed();
-        assert!(waited < Duration::from_secs(5), "{waited:?}");
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -637,7 +637,7 @@ mod tests {
         for _ in 0..3 {
             next(&events);
         }
-        clock.ended(PATIENCE).await;
+        ended(clock, BEYOND_PATIENCE).await;
         assert!(began.elapsed() < PATIENCE);
     }
 

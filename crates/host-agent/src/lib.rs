@@ -16,6 +16,7 @@ mod postgres;
 mod process;
 mod protocol;
 pub mod software;
+mod state;
 #[cfg(test)]
 mod stub;
 
