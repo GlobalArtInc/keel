@@ -1,6 +1,6 @@
 import type { ConfirmPreview, LogLine } from '@globalart/keel/meta';
 import en from '../../../../../products/containers/crates/containers-core/i18n/en.json';
-import type { ContainerPage, PublicationRow } from './container';
+import type { ContainerPage, PortRow, PublicationRow } from './container';
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -24,6 +24,7 @@ export const HEALTHY: ContainerPage = {
   canRemove: true,
   canUpdate: true,
   canRevert: false,
+  canChangePorts: false,
   image: {
     name: 'registry.example.com/shop/api',
     tag: '2.14.0',
@@ -152,6 +153,47 @@ export const UNPUBLISHED_ROW: PublicationRow = {
   canUnpublish: false,
 };
 
+export const OWNED: ContainerPage = { ...SHOP, project: null, canChangePorts: true };
+
+export const NO_PORTS: ContainerPage = { ...OWNED, ports: [] };
+
+export const EXPOSED: ContainerPage = {
+  ...OWNED,
+  ports: [
+    { address: '127.0.0.1', serverPort: 8080, containerPort: '8080/tcp', reach: 'server' },
+    { address: '203.0.113.10', serverPort: 9090, containerPort: '9090/tcp', reach: 'internet' },
+  ],
+};
+
+export const LOCAL_PORT_ROW: PortRow = {
+  id: 'ct_1/127.0.0.1:9090/tcp',
+  container: 'ct_1',
+  address: '127.0.0.1',
+  serverPort: 9090,
+  port: '9090/tcp',
+  canChange: true,
+  canRemove: true,
+  canOpen: true,
+  canClose: false,
+};
+
+export const PUBLISHED_PORT_ROW: PortRow = {
+  ...LOCAL_PORT_ROW,
+  id: 'ct_1/127.0.0.1:8080/tcp',
+  serverPort: 8080,
+  port: '8080/tcp',
+  canRemove: false,
+  canOpen: false,
+};
+
+export const EXPOSED_PORT_ROW: PortRow = {
+  ...LOCAL_PORT_ROW,
+  id: 'ct_1/203.0.113.10:9090/tcp',
+  address: '203.0.113.10',
+  canOpen: false,
+  canClose: true,
+};
+
 export const PUBLISHED_ROW: PublicationRow = {
   id: 'ct_1:8080/tcp',
   container: 'ct_1',
@@ -168,6 +210,12 @@ export const PUBLISHED_ROW: PublicationRow = {
   canPublish: false,
   canEdit: true,
   canUnpublish: true,
+};
+
+export const EXPOSED_ROW: PublicationRow = {
+  ...UNPUBLISHED_ROW,
+  address: '203.0.113.10:9090',
+  canPublish: false,
 };
 
 export const PENDING_ROW: PublicationRow = {

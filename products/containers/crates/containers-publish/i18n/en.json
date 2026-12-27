@@ -2,7 +2,7 @@
   "containers": {
     "publication": {
       "action": {
-        "edit": "Change",
+        "edit": "Lead the domain to another port",
         "publish": "Publish",
         "unpublish": "Unpublish"
       },

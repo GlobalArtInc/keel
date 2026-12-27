@@ -252,6 +252,7 @@
           "certificateUntil": "Certificate until {date}",
           "inside": "Port inside",
           "internet": "The whole internet",
+          "none": "The container opens no ports",
           "open": "Open to",
           "panel": "The panel",
           "server": "This server only",

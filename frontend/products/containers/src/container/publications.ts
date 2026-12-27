@@ -23,11 +23,16 @@ import type { PhxIconName } from '@globalart/phoenix-ui';
 import { filter, firstValueFrom } from 'rxjs';
 import {
   KEYS,
+  PORT_ADD,
+  PORT_CHANGES,
+  PORT_LIST,
+  PORT_REMOVAL,
   PUBLICATION_ACTIONS,
   PUBLICATION_LIST,
   PUBLICATION_MASKS,
   PUBLICATION_PAGE,
   callErrorOf,
+  type PortRow,
   type PublicationRow,
 } from './container';
 
@@ -94,9 +99,9 @@ export interface ProjectScope {
 
 export type PublicationScope = ContainerScope | ProjectScope;
 
-export interface Published {
+export interface Listed<Row> {
   descriptor: Descriptor;
-  rows: PublicationRow[];
+  rows: Row[];
 }
 
 export interface Offered {
@@ -124,12 +129,15 @@ export interface ActedLine {
   row: PublicationRow | null;
 }
 
-export class Publications {
+export interface OfferedPorts {
+  changes: Offered[];
+  removal: Offered[];
+}
+
+export class Listing<Row> {
   private readonly client = inject(KeelClient);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly runner = inject(KeelActionRunner);
-  private readonly i18n = inject(KeelI18n);
-  private readonly dates = inject(KeelDates);
   private readonly navigation = inject(KeelNavigation);
 
   private turn = 0;
@@ -137,11 +145,14 @@ export class Publications {
   private outdated = false;
   private gone = false;
 
-  readonly published = signal<Published | null>(null);
+  readonly listed = signal<Listed<Row> | null>(null);
   readonly failure = signal<CallError | null>(null);
   readonly acting = signal<string | null>(null);
 
-  constructor(private readonly scope: () => PublicationScope) {
+  constructor(
+    private readonly func: string,
+    private readonly scope: () => PublicationScope | null,
+  ) {
     effect(() => {
       this.scope();
       untracked(() => this.refresh());
@@ -173,14 +184,21 @@ export class Publications {
       return;
     }
     const turn = ++this.turn;
-    this.reading = true;
     this.outdated = false;
-    this.read().then(
-      (published) => this.settle(turn, published, null),
+    const scope = this.scope();
+    if (scope === null) {
+      this.reading = false;
+      this.listed.set(null);
+      this.failure.set(null);
+      return;
+    }
+    this.reading = true;
+    this.read(scope).then(
+      (listed) => this.settle(turn, listed, null),
       (error: unknown) => {
         const failure = callErrorOf(error);
         const isUnavailable = UNAVAILABLE.includes(failure.code);
-        this.settle(turn, isUnavailable ? null : this.published(), isUnavailable ? null : failure);
+        this.settle(turn, isUnavailable ? null : this.listed(), isUnavailable ? null : failure);
       },
     );
   }
@@ -193,25 +211,95 @@ export class Publications {
     }
   }
 
-  async act(action: Action, { key, row }: ActedLine): Promise<void> {
-    const published = this.published();
-    if (published === null || row === null || this.acting() !== null) {
+  protected async perform(
+    action: Action,
+    key: string,
+    cells?: Record<string, unknown>,
+  ): Promise<void> {
+    const listed = this.listed();
+    const current = this.scope();
+    if (listed === null || current === null || this.acting() !== null) {
       return;
     }
-    const { descriptor } = published;
-    const scope = { ...this.scope() };
+    const { descriptor } = listed;
+    const scope = { ...current };
     const screen = action.screen ?? null;
     if (screen !== null) {
-      const params = screenParamsOf(descriptor, action, scope, { ...row });
+      const params = screenParamsOf(descriptor, action, scope, cells);
       void this.navigation.screen({ screen, params });
       return;
     }
     this.acting.set(key);
     try {
-      await this.runner.run({ descriptor, action, rows: [{ ...row }], screen: scope });
+      const rows = cells === undefined ? [] : [cells];
+      await this.runner.run({ descriptor, action, rows, screen: scope });
       this.load();
     } finally {
       this.acting.set(null);
+    }
+  }
+
+  protected offeredBy(cells: Record<string, unknown>, ids: readonly string[]): Offered[] {
+    const context = { principal: null, params: { ...this.scope() } };
+    return ids.flatMap((id) => {
+      const entry = this.entryOf(id);
+      return entry === null || isHidden(entry.action, cells, context) ? [] : [entry];
+    });
+  }
+
+  protected entryOf(id: string): Offered | null {
+    const descriptor = this.listed()?.descriptor;
+    if (descriptor === undefined) {
+      return null;
+    }
+    const action = actionOf(descriptor, id);
+    if (action === null) {
+      return null;
+    }
+    const label = this.runner.label({ descriptor, action });
+    return { action, label, icon: iconOf(action) };
+  }
+
+  private async read(scope: PublicationScope): Promise<Listed<Row>> {
+    const descriptor = await this.descriptors.get(this.func);
+    const query: ListQuery = {
+      page: 1,
+      pageSize: PUBLICATION_PAGE,
+      scope: { ...scope },
+    };
+    const envelope = await firstValueFrom(this.client.call<Page<Row>>(this.func, query));
+    if (!envelope.ok) {
+      throw new KeelCallError(envelope.error);
+    }
+    return { descriptor, rows: envelope.data.data };
+  }
+
+  private settle(turn: number, listed: Listed<Row> | null, failure: CallError | null): void {
+    if (turn !== this.turn || this.gone) {
+      return;
+    }
+    this.reading = false;
+    this.listed.set(listed);
+    this.failure.set(failure);
+    if (this.outdated) {
+      this.load();
+    }
+  }
+}
+
+export class Publications extends Listing<PublicationRow> {
+  private readonly i18n = inject(KeelI18n);
+  private readonly dates = inject(KeelDates);
+
+  readonly published = this.listed;
+
+  constructor(scope: () => PublicationScope) {
+    super(PUBLICATION_LIST, scope);
+  }
+
+  async act(action: Action, { key, row }: ActedLine): Promise<void> {
+    if (row !== null) {
+      await this.perform(action, key, { ...row });
     }
   }
 
@@ -225,48 +313,12 @@ export class Publications {
     };
   }
 
-  private async read(): Promise<Published> {
-    const descriptor = await this.descriptors.get(PUBLICATION_LIST);
-    const query: ListQuery = {
-      page: 1,
-      pageSize: PUBLICATION_PAGE,
-      scope: { ...this.scope() },
-    };
-    const envelope = await firstValueFrom(
-      this.client.call<Page<PublicationRow>>(PUBLICATION_LIST, query),
-    );
-    if (!envelope.ok) {
-      throw new KeelCallError(envelope.error);
-    }
-    return { descriptor, rows: envelope.data.data };
-  }
-
-  private settle(turn: number, published: Published | null, failure: CallError | null): void {
-    if (turn !== this.turn || this.gone) {
-      return;
-    }
-    this.reading = false;
-    this.published.set(published);
-    this.failure.set(failure);
-    if (this.outdated) {
-      this.load();
-    }
-  }
-
   private offeredOf(row: PublicationRow): Offered[] {
-    const descriptor = this.published()?.descriptor;
-    if (descriptor === undefined) {
-      return [];
-    }
-    const scope = { principal: null, params: { ...this.scope() } };
-    return PUBLICATION_ACTIONS.flatMap(({ id, allowed }) => {
-      const action = actionOf(descriptor, id);
-      if (action === null || !row[allowed] || isHidden(action, { ...row }, scope)) {
-        return [];
-      }
-      const label = this.runner.label({ descriptor, action });
-      return [{ action, label, icon: iconOf(action) }];
-    });
+    const allowed = PUBLICATION_ACTIONS.filter((entry) => row[entry.allowed]);
+    return this.offeredBy(
+      { ...row },
+      allowed.map((entry) => entry.id),
+    );
   }
 
   private siteOf(row: PublicationRow): Site | null {
@@ -306,5 +358,30 @@ export class Publications {
       default:
         return '';
     }
+  }
+}
+
+export class Ports extends Listing<PortRow> {
+  constructor(scope: () => ContainerScope | null) {
+    super(PORT_LIST, scope);
+  }
+
+  act(action: Action, key: string, row: PortRow): Promise<void> {
+    return this.perform(action, key, { ...row });
+  }
+
+  offeredOn(row: PortRow): OfferedPorts {
+    return {
+      changes: this.offeredBy({ ...row }, PORT_CHANGES),
+      removal: this.offeredBy({ ...row }, PORT_REMOVAL),
+    };
+  }
+
+  addition(): Offered | null {
+    return this.entryOf(PORT_ADD);
+  }
+
+  add(action: Action): Promise<void> {
+    return this.perform(action, PORT_ADD);
   }
 }
