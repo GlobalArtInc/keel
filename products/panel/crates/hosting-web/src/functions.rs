@@ -8,7 +8,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde_json;
 use keel::sdk::system::AccountSource;
 use keel::types::Scope;
-use keel_hosting_users::api::{HostingUser, HostingUsers};
+use keel_hosting_users::api::{HostingUser, HostingUsers, account_labels};
 
 use crate::api::{Deferred, DnsProvider, SiteCertificates, SiteZone};
 use crate::host::{Effects, Files, Gone, Turn};
@@ -31,6 +31,7 @@ pub(crate) const USER: &str = "hosting.site.error.user";
 const USER_PENDING: &str = "hosting.site.error.user_pending";
 pub(crate) const SITE_ID: &str = "hosting.site.error.site_id";
 const FOREIGN_ZONE: &str = "hosting.site.error.foreign_zone";
+const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
 const TARGET_FIXED: &str = "hosting.site.error.target_fixed";
 const TARGET_PHP: &str = "hosting.site.error.target_php";
 const REMOVING: &str = "hosting.site.error.removing";
@@ -472,12 +473,41 @@ async fn refuse_foreign<P: Send + Sync>(
             own_account,
         };
         if dns.foreign(&invoke, &zone).await? {
-            return Err(KeelError::validation(FOREIGN_ZONE)
-                .field(field)
-                .param("name", name));
+            let refusal = named_holder(call, &zone, field).await?;
+            return Err(refusal.unwrap_or_else(|| {
+                KeelError::validation(FOREIGN_ZONE)
+                    .field(field)
+                    .param("name", name)
+            }));
         }
     }
     Ok(())
+}
+
+pub(crate) async fn named_holder<P: Send + Sync>(
+    call: &Call<P>,
+    site: &SiteZone,
+    field: &str,
+) -> Result<Option<KeelError>> {
+    if !zones(call)? {
+        return Ok(None);
+    }
+    let invoke = |func: &str, params: Value| call.invoke(func, params);
+    let Some(holder) = call
+        .require::<dyn DnsProvider>()?
+        .holder(&invoke, &call.principal().scope, site)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let labels = account_labels(call, [holder.account.as_str()]).await?;
+    Ok(labels.get(&holder.account).map(|label| {
+        KeelError::validation(ZONE_OF_ACCOUNT)
+            .field(field)
+            .param("name", site.name.as_str())
+            .param("zone", holder.zone.as_str())
+            .param("account", label.as_str())
+    }))
 }
 
 pub(crate) fn delete(turn: Turn) -> FunctionDef {

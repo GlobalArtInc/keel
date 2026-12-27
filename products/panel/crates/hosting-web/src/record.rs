@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::types::Check;
 
 use crate::api::{DnsProvider, HeldZone, Placed};
-use crate::functions::{zone_of, zones};
+use crate::functions::{named_holder, zone_of, zones};
 
 const NO_ZONE: &str = "hosting.site.error.no_zone";
 const RECORD_TAKEN: &str = "hosting.site.error.record_taken";
@@ -64,11 +64,15 @@ pub(crate) async fn planned<P: Send + Sync>(
         return Err(no_zone(domain));
     }
     let invoke = |func: &str, params: Value| call.invoke(func, params);
-    let zone = call
+    let site = zone_of(call, account, domain);
+    let held = call
         .require::<dyn DnsProvider>()?
-        .holding(&invoke, &zone_of(call, account, domain))
-        .await?
-        .ok_or_else(|| no_zone(domain))?;
+        .holding(&invoke, &site)
+        .await?;
+    let Some(zone) = held else {
+        let refusal = named_holder(call, &site, DOMAIN).await?;
+        return Err(refusal.unwrap_or_else(|| no_zone(domain)));
+    };
     Ok(Some(Record { zone, addresses }))
 }
 

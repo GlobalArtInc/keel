@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, Scope};
 use keel::{ExitCode, Runtime};
 use keel_testkit::{Builder, Harness, TestDatabase, Who, tokio};
 
@@ -212,12 +212,6 @@ async fn a_site_an_alias_or_a_mail_domain_in_a_zone_of_another_account_is_refuse
             "blog.shop.example",
         ),
         (
-            Who::Admin,
-            json!({ "user": alice, "domain": "admin.shop.example" }),
-            "domain",
-            "admin.shop.example",
-        ),
-        (
             Who::A1,
             json!({ "user": alice, "domain": "a.own.example", "aliases": ["www.shop.example"] }),
             "aliases",
@@ -227,7 +221,39 @@ async fn a_site_an_alias_or_a_mail_domain_in_a_zone_of_another_account_is_refuse
         let reply = harness.call(who, CREATE, params.clone()).await;
         let refused = refused_on(&reply, site_key);
         assert_eq!(refused.path, field, "{params}");
-        assert_eq!(refused.params["name"], json!(name), "{params}");
+        assert_eq!(json!(refused.params), json!({ "name": name }), "{params}");
+    }
+    let mut token = harness.principal(Who::Admin).clone();
+    for mask in ["dns.zone.list", "keel.account.options"] {
+        token.scope = Scope::Functions(vec!["hosting.*".to_owned(), mask.to_owned()]);
+        let params = json!({ "user": alice, "domain": "admin.shop.example" });
+        let reply = harness.call_as_principal(&token, CREATE, params).await;
+        let refused = refused_on(&reply, site_key);
+        assert_eq!(
+            json!(refused.params),
+            json!({ "name": "admin.shop.example" }),
+            "{mask}"
+        );
+    }
+    for (params, field, name) in [
+        (
+            json!({ "user": alice, "domain": "admin.shop.example" }),
+            "domain",
+            "admin.shop.example",
+        ),
+        (
+            json!({ "user": alice, "domain": "a.own.example", "aliases": ["www.shop.example"] }),
+            "aliases",
+            "www.shop.example",
+        ),
+    ] {
+        let reply = harness.call(Who::Admin, CREATE, params).await;
+        let refused = refused_on(&reply, "hosting.site.error.zone_of_account");
+        assert_eq!(refused.path, field);
+        assert_eq!(
+            json!(refused.params),
+            json!({ "name": name, "zone": "shop.example", "account": "a2" })
+        );
     }
     let kept = harness
         .call(
@@ -246,7 +272,17 @@ async fn a_site_an_alias_or_a_mail_domain_in_a_zone_of_another_account_is_refuse
         .await;
     let refused = refused_on(&edited, site_key);
     assert_eq!(refused.path, "aliases");
-    assert_eq!(refused.params["name"], json!("cdn.shop.example"));
+    assert_eq!(json!(refused.params), json!({ "name": "cdn.shop.example" }));
+    let edited = harness
+        .call(
+            Who::Admin,
+            "hosting.site.edit",
+            json!({ "id": id, "aliases": ["cdn.shop.example"], "root": "www.own.example" }),
+        )
+        .await;
+    let refused = refused_on(&edited, "hosting.site.error.zone_of_account");
+    assert_eq!(refused.path, "aliases");
+    assert_eq!(refused.params["account"], json!("a2"));
     let mail = harness
         .call(
             Who::A1,

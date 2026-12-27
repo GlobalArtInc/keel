@@ -896,6 +896,7 @@ pub trait DnsProvider: Send + Sync {
     async fn foreign(&self, invoke: &Invoke<'_>, zone: &SiteZone) -> Result<bool>;
     async fn add_records(&self, invoke: &Invoke<'_>, zone: &SiteZone, records: &[ZoneRecord]) -> Result<bool>;
     async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
+    async fn holder(&self, invoke: &Invoke<'_>, scope: &Scope, site: &SiteZone) -> Result<Option<ZoneHolder>>;
     async fn add_addresses(&self, invoke: &Invoke<'_>, site: &SiteZone, zone: &HeldZone, addresses: &[IpAddr]) -> Result<Placed>;
     async fn open(&self, db: &Db, zone: &SiteZone) -> Result<String>;
 }
@@ -913,6 +914,14 @@ there; `add_records` places the MX and SPF records of a mail domain into the zon
 name within the account and answers `false`, without an error, when there is none; `open` answers
 the address the zone of a site opens at. `holding` and `add_addresses` serve a site whose zone is
 there already, "The record of a published site" below.
+
+`holder` names the longest zone around the name that is not of the site's account, and the account
+of that zone, to a caller who may see both. A refusal then says so,
+`hosting.site.error.zone_of_account` in place of `hosting.site.error.foreign_zone` or
+`hosting.site.error.no_zone`, on the same field, with the account's label of `keel.account.options`.
+It takes `dns.zone.list` and `keel.account.options` with the caller's rights and its token's masks,
+which a nested call does not check by itself; when either refuses or shows nothing, when KeelDNS is
+turned off, or with `dns-peer`, the refusal stays the plain one and names neither.
 
 Two rules keep one customer from taking the names of another on an installation. They compare
 accounts only and prove nothing about who registered a domain. Let T be the account a zone or a
@@ -1090,7 +1099,8 @@ Together with `dnsZone`, which asks for a new zone, they are refused:
 
 - `holding` answers the longest zone of the site's account that holds the name by whole labels, the
   name of the zone itself included. When any zone around the name belongs to another account there is
-  none, and the refusal, `hosting.site.error.no_zone` on `domain`, is the same as for no zone at all.
+  none, and the refusal, `hosting.site.error.no_zone` on `domain`, is the same as for no zone at all,
+  except to a caller `holder` answers.
 - `add_addresses` looks at the A, AAAA and CNAME records of the name. An address that stands already
   is left alone. Any other address or a CNAME is never overwritten and gives
   `hosting.site.error.record_taken` on `domain` with the `type` of that record; its value is not
