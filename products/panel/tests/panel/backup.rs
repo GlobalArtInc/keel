@@ -362,7 +362,7 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
         .iter()
         .position(|call| {
             call == &format!(
-                "mariadb --batch --sandbox --skip-column-names --default-character-set=utf8mb4 {DATABASE}"
+                "mariadb --batch --sandbox --skip-column-names --binary-mode --default-character-set=utf8mb4 --comments --local-infile=0 --host=localhost --protocol=socket --user=keel.definer.{DATABASE} {DATABASE}"
             )
         })
         .unwrap_or_else(|| panic!("no import in {calls:?}"));

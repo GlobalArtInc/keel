@@ -2,7 +2,9 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use super::journal::{DATABASE, END, USER};
-use super::{CHARSET, CLIENT, SANDBOX, SESSION, command, pinned, rows, unhex, unreadable};
+use super::{
+    BINARY_MODE, CHARSET, CLIENT, SANDBOX, SESSION, command, pinned, rows, unhex, unreadable,
+};
 use crate::policy::Policy;
 use crate::process;
 use crate::protocol::Failure;
@@ -15,7 +17,7 @@ const ROLE: &str = "role";
 const OPEN: &str = "open";
 const CLOSED: &str = "closed";
 const HOLDINGS: &str = "SELECT 'keel-row' AS `k`, 'database' AS `t`, HEX(`SCHEMA_NAME`) AS `n`, '' AS `h` FROM `information_schema`.`SCHEMATA` WHERE BINARY `SCHEMA_NAME` NOT IN ('#mysql50#lost+found', 'information_schema', 'keel_agent', 'mysql', 'performance_schema', 'sys') ORDER BY `SCHEMA_NAME` LIMIT 10;
-SELECT 'keel-row' AS `k`, IF(`Host` = '', 'role', 'user') AS `t`, HEX(`User`) AS `n`, HEX(`Host`) AS `h` FROM `mysql`.`global_priv` WHERE NOT (`Host` = 'localhost' AND `User` IN ('debian-sys-maint', 'mariadb.sys', 'mysql', 'root')) AND NOT (`Host` = '' AND `User` = 'PUBLIC') ORDER BY `User`, `Host` LIMIT 10;";
+SELECT 'keel-row' AS `k`, IF(`Host` = '', 'role', 'user') AS `t`, HEX(`User`) AS `n`, HEX(`Host`) AS `h` FROM `mysql`.`global_priv` WHERE NOT (`Host` = 'localhost' AND `User` IN ('debian-sys-maint', 'mariadb.sys', 'mysql', 'root')) AND NOT (`Host` = '' AND `User` = 'PUBLIC') AND NOT (`Host` = 'localhost' AND `User` LIKE 'keel.definer.%') ORDER BY `User`, `Host` LIMIT 10;";
 const EXPOSURE: &str = "SELECT 'keel-row' AS `k`, IF(@@GLOBAL.skip_networking, 'closed', 'open') AS `t`, COALESCE(HEX(@@GLOBAL.bind_address), '') AS `n`, '' AS `h`;
 SELECT 'keel-row' AS `k`, 'user' AS `t`, HEX(`User`) AS `n`, HEX(`Host`) AS `h` FROM `mysql`.`global_priv` WHERE `User` = '' OR (`User` = 'root' AND `Host` <> 'localhost') ORDER BY `User`, `Host` LIMIT 10;";
 
@@ -74,7 +76,7 @@ pub(crate) fn exposure(policy: &Policy) -> Result<Vec<String>, Failure> {
 
 fn ask(policy: &Policy, selects: &str) -> Result<Vec<Row>, Failure> {
     let (program, base) = command(policy, CLIENT)?;
-    let mut args = pinned(base, &[SANDBOX, CHARSET]);
+    let mut args = pinned(base, &[SANDBOX, BINARY_MODE, CHARSET]);
     args.extend(LOCAL.map(str::to_owned));
     let script = format!(
         "{SESSION}\nDELIMITER //\nBEGIN NOT ATOMIC\n{selects}\nSELECT '{END}' AS `k`;\nEND//\nDELIMITER ;\n"
@@ -117,6 +119,7 @@ fn shown(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ops::mariadb::loader::PREFIX;
     use crate::protocol::ERROR_EXEC_FAILED;
     use crate::stub::write_tool;
 
@@ -172,11 +175,13 @@ mod tests {
             ]
         );
         assert!(
-            asked.starts_with("--batch --sandbox --default-character-set=utf8mb4 --host=localhost --protocol=socket --user=root\n"),
+            asked.starts_with("--batch --sandbox --binary-mode --default-character-set=utf8mb4 --host=localhost --protocol=socket --user=root\n"),
             "{asked}"
         );
         assert!(!asked.contains("Priv"), "{asked}");
         assert!(asked.contains("'#mysql50#lost+found'"), "{asked}");
+        let definers = format!("NOT (`Host` = 'localhost' AND `User` LIKE '{PREFIX}%')");
+        assert!(asked.contains(&definers), "{asked}");
     }
 
     #[test]

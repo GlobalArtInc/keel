@@ -1961,7 +1961,8 @@ and future objects.
 
 The boundaries hold whatever the caller asks. Reserved databases and roles (`postgres`, `template0`,
 `template1`, `keel`, the maintenance database, the `pg_` roles; `mysql`, `information_schema`,
-`performance_schema`, `sys`, `root`, `mariadb.sys`, `debian-sys-maint`, compared without case),
+`performance_schema`, `sys`, `root`, `mariadb.sys`, `debian-sys-maint` and logins that begin with
+`keel.definer.`, compared without case),
 superusers and privileged accounts, owner roles and the panel's own login are refused for every
 change. A privileged account is, on PostgreSQL, a role with superuser, `CREATEROLE`, `CREATEDB`,
 `BYPASSRLS` or `REPLICATION`, or a member, directly or not, of a

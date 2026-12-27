@@ -639,6 +639,13 @@ A file with a second name somewhere else on the disk changes its owner there too
 such files with `find <directory> -type f ! -user <user> -links +1`, and delete those that do not belong
 to the site.
 
+A MariaDB database is restored by an account of that database alone, `keel.definer.<database>`, which
+stays locked and owns its views, triggers, routines and events afterwards. A view or a foreign key that
+uses another database stops the restore with the error of MariaDB, and the database then holds only what
+was loaded before it. When you turned on the binary log of MariaDB, a database with functions or triggers
+is restored only with `log_bin_trust_function_creators` on; without it the restore stops before it
+touches that database.
+
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the
 restored one is complete, so an error leaves that database as it was. An object only a superuser of

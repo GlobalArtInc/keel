@@ -36,6 +36,7 @@ const MARIADB_DATABASES: [&str; 5] = [
     "keel_agent",
 ];
 const MARIADB_LOGINS: [&str; 4] = ["root", "mariadb.sys", "mysql", "debian-sys-maint"];
+const MARIADB_DEFINER: &str = "keel.definer.";
 
 pub(crate) fn plain_database(name: &str) -> bool {
     bare_name(name, PG_DATABASE_MAX)
@@ -174,7 +175,7 @@ impl Place {
     pub(crate) fn reserved_login(&self, own: &Own, name: &str) -> bool {
         let kept = match self.engine {
             Engine::Postgresql => PG_ROLES.contains(&name) || name.starts_with(SYSTEM_PREFIX),
-            Engine::Mariadb => MARIADB_LOGINS.contains(&name),
+            Engine::Mariadb => MARIADB_LOGINS.contains(&name) || name.starts_with(MARIADB_DEFINER),
         };
         self.remote()
             && (kept || self.row.login.as_deref() == Some(name) || self.own_role(own, name))

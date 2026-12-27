@@ -31,6 +31,7 @@ const MARIADB_DATABASES: &[&str] = &[
     AGENT_JOURNAL,
 ];
 const MARIADB_LOGINS: &[&str] = &["root", "mariadb.sys", "mysql", "debian-sys-maint"];
+const MARIADB_DEFINER: &str = "keel.definer.";
 
 pub(crate) fn valid(value: &str, limit: usize) -> bool {
     !value.is_empty()
@@ -133,6 +134,9 @@ pub(crate) fn mariadb_reserved_login(name: &str, service: &str) -> bool {
         .iter()
         .any(|reserved| reserved.eq_ignore_ascii_case(name))
         || name.eq_ignore_ascii_case(service)
+        || name
+            .get(..MARIADB_DEFINER.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(MARIADB_DEFINER))
 }
 
 pub(crate) fn postgres_identifier(value: &str) -> String {
@@ -347,10 +351,13 @@ mod tests {
             "Debian-Sys-Maint",
             "mysql",
             "Panel",
+            "keel.definer.shop",
+            "Keel.Definer.shop",
         ] {
             assert!(mariadb_reserved_login(name, "panel"), "{name}");
         }
         assert!(!mariadb_reserved_login("shop", "panel"));
+        assert!(!mariadb_reserved_login("keel.definer", "panel"));
     }
 
     #[test]
