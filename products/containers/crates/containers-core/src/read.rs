@@ -15,6 +15,7 @@ use crate::wire::{
 
 const ENGINES: [&str; 2] = ["docker", "podman"];
 const SAMPLES_AT_ONCE: usize = 256;
+const BROKEN_TOLD: usize = 10;
 const MOST_LOAD: f32 = 10_000_000.0;
 const NO_ANSWER: &str = "containers.server.error.no_answer";
 const BAD_ANSWER: &str = "containers.server.error.answer";
@@ -70,12 +71,16 @@ pub(crate) async fn read(
         .await
         .map_err(|error| fault(&error))?;
     sieve.listing(&mut listing);
-    for broken in &listing.broken {
+    for broken in listing.broken.iter().take(BROKEN_TOLD) {
         tracing::warn!(
             file = broken.file,
             reason = broken.reason,
             "a record of a container is not read"
         );
+    }
+    let untold = listing.broken.len().saturating_sub(BROKEN_TOLD);
+    if untold > 0 {
+        tracing::warn!(count = untold, "more records of containers are not read");
     }
     let mut rest = Rest { host, lost: false };
     let machine = rest.machine().await;

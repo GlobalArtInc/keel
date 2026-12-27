@@ -12,7 +12,7 @@ use crate::wire::{
 use crate::words::NO_WORDS;
 
 const TEXT: usize = 4096;
-const PARAM: usize = 300;
+const PARAM: usize = 1000;
 const NAME_BYTES: usize = 2048;
 const ID_BYTES: usize = 512;
 const LIST: usize = 20_000;
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_reason_keeps_a_key_of_ours_and_short_plain_parameters() {
-        let long = format!("one\ntwo\u{0}{}", "я".repeat(400));
+        let long = format!("one\ntwo\u{0}{}", "я".repeat(PARAM));
         let (key, params) = said(
             "host.error.args",
             json!({ "detail": long, "count": 3, "list": ["a"], "object": { "a": 1 } }),
