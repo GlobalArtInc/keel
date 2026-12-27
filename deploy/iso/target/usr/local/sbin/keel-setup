@@ -263,12 +263,12 @@ retry() {
   fi
   DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null || fail "dpkg --configure -a failed, so no package can be installed; repair the packages and try again. Nothing was removed"
   if [ -e "$STATE/started" ] && ! clean; then
-    [ -f "$RELEASE/deploy/uninstall.sh" ] || fail "$RELEASE/deploy/uninstall.sh is missing, so the unfinished installation cannot be removed"
     case $(administrators) in
       none) ;;
       some) fail "Keel on this server has an administrator already; nothing was removed" ;;
       *) fail "PostgreSQL does not say whether Keel has an administrator, so nothing was removed. See systemctl status postgresql; to remove everything yourself, run bash $RELEASE/deploy/uninstall.sh --purge" ;;
     esac
+    [ -f "$RELEASE/deploy/uninstall.sh" ] || fail "$RELEASE/deploy/uninstall.sh is missing, so the unfinished installation cannot be removed"
     bash "$RELEASE/deploy/uninstall.sh" --purge --yes
   fi
   rm -f "$STATE/started" "$STATE/failure"

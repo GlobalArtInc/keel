@@ -50,7 +50,9 @@ class Machine:
         monitor = self.work / "qmp.sock"
         command = [
             "qemu-system-x86_64", "-machine", "q35,accel=kvm,smm=on", "-cpu", "host", "-smp", "2",
-            "-m", str(memory), "-display", "none", "-vga", "std", "-serial", f"file:{self.serial}",
+            "-m", str(memory), "-display", "none", "-vga", "std", 
+            "-chardev", f"socket,id=serial,path={self.work / 'serial.sock'},server=on,wait=off,logfile={self.serial}",
+            "-serial", "chardev:serial",
             "-qmp", f"unix:{monitor},server=on,wait=off",
             "-drive", f"if=none,id=disk,file={self.disk},format={disk_format},cache=unsafe",
             "-device", f"virtio-blk-pci,drive=disk,bootindex={disk_place}",
@@ -140,6 +142,27 @@ class Machine:
             time.sleep(1)
         self.shot("stuck")
         raise Failed(f"the screen did not settle within {limit} s")
+
+    def installer_log(self, path):
+        begin, end = b"KEEL-LOG-BEGIN", b"KEEL-LOG-END"
+        script = "{ printf 'KEEL-LOG-%s\\n' BEGIN; cat /var/log/syslog /proc/net/dev /proc/modules; printf 'KEEL-LOG-%s\\n' END; } >/dev/ttyS0\r"
+        received = b""
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.connect(str(self.work / "serial.sock"))
+            channel.settimeout(1)
+            for keys, pause in ((b"\x012", 3), (b"\r", 3), (script.encode(), 60)):
+                channel.sendall(keys)
+                deadline = time.monotonic() + pause
+                while time.monotonic() < deadline and end not in received:
+                    try:
+                        received += channel.recv(65536)
+                    except TimeoutError:
+                        continue
+        if begin not in received or end not in received:
+            say("the installer did not give its log on the serial console")
+            return
+        path.write_bytes(received.split(begin, 1)[1].split(end, 1)[0])
+        say(f"kept {path.name}")
 
     def stop(self):
         if self.process.poll() is None:
@@ -360,7 +383,13 @@ def leaves_the_disk_alone(options, out, disk, medium, checks, reason):
         checks.check("the installer says that the disk is not empty and does not use the answers", reason in said, reason)
         checks.check("the installer waits for the person", "Write the changes" not in said and "Installing the base system" not in said)
     finally:
-        machine.stop()
+        try:
+            machine.shot("installer")
+            machine.installer_log(out / "installer-again.log")
+        except (Failed, OSError) as error:
+            say(f"no log of the installer: {error}")
+        finally:
+            machine.stop()
     checks.check("the disk is unchanged", before == digest_of(disk))
 
 
@@ -381,6 +410,13 @@ def keep_logs(guest, out):
     if guest.answers():
         (out / "keel-setup.log").write_text(guest.run("journalctl -u keel-setup -u keel-console --no-pager", check=False))
         (out / "installer.log").write_text(guest.run("cat /var/log/installer/syslog", check=False, timeout=60))
+
+
+def retry_says(guest):
+    guest.run("mv /var/lib/keel-setup/done /var/lib/keel-setup/started")
+    said = guest.run("keel-setup retry 2>&1", check=False)
+    guest.run("mv /var/lib/keel-setup/started /var/lib/keel-setup/done")
+    return said.splitlines()[-1] if said else ""
 
 
 def install(options, out):
@@ -413,6 +449,10 @@ def install(options, out):
         checks.check("no unit has failed", not facts["failed"].strip(), facts["failed"])
         checks.check("the release is installed", bool(facts["version"]), f"{facts['version']}; {facts['products']}")
 
+        said = retry_says(guest)
+        checks.check("retry sees that Keel has no administrator, and stops without the release to remove it with",
+                     "uninstall.sh is missing" in said and ready_status() == 200, said)
+
         guest.run("systemctl restart keel.service", timeout=300)
         second = wait_for("the new setup link on the console", lambda: console_matches(guest), 60)
         checks.check("after a restart of Keel the console shows the new link", second != first)
@@ -421,11 +461,12 @@ def install(options, out):
         screen = words(guest.inside("screen"))
         checks.check("the console shows the address of the panel instead of the link", "Panel: https://10.0.2.15:1500/" in screen)
         machine.shot("administrator-exists")
-        guest.run("mv /var/lib/keel-setup/done /var/lib/keel-setup/started")
-        said = guest.run("keel-setup retry 2>&1", check=False)
-        guest.run("mv /var/lib/keel-setup/started /var/lib/keel-setup/done")
+        said = retry_says(guest)
         checks.check("retry removes nothing when Keel has an administrator",
-                     "has an administrator already; nothing was removed" in said and ready_status() == 200, said.splitlines()[-1] if said else "")
+                     "has an administrator already; nothing was removed" in said and ready_status() == 200, said)
+        guest.run("systemctl mask --runtime postgresql.service && systemctl stop 'postgresql@*'")
+        said = retry_says(guest)
+        checks.check("retry removes nothing when PostgreSQL does not answer", "does not say whether Keel has an administrator" in said, said)
 
         boot = guest.run("cat /proc/sys/kernel/random/boot_id")
         guest.run("systemctl reboot", check=False)
