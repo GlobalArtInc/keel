@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
-use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
-use axum::http::{Method, Request, Response, StatusCode};
+use axum::http::header::{SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_PROTOCOL};
+use axum::http::{HeaderName, Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use hyper::client::conn::http2::{self, SendRequest};
 use hyper::ext::Protocol;
@@ -70,12 +70,14 @@ impl TestHttp2 {
         if answer.status() != StatusCode::OK {
             return Err(answered(url, answer).await);
         }
-        let chosen = answer
-            .headers()
-            .get(SEC_WEBSOCKET_PROTOCOL)
-            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+        let said = |name: HeaderName| {
+            let value = answer.headers().get(name)?;
+            Some(String::from_utf8_lossy(value.as_bytes()).into_owned())
+        };
+        let protocol = said(SEC_WEBSOCKET_PROTOCOL);
+        let accept = said(SEC_WEBSOCKET_ACCEPT);
         match within("the upgrade", hyper::upgrade::on(&mut answer)).await {
-            Ok(upgraded) => Ok(TestPipe::upgraded(TokioIo::new(upgraded), chosen).await),
+            Ok(upgraded) => Ok(TestPipe::upgraded(TokioIo::new(upgraded), protocol, accept).await),
             Err(error) => panic!("the stream of {url} did not open: {error}"),
         }
     }

@@ -1,5 +1,7 @@
 use super::*;
 
+const KEY: (&str, &str) = ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==");
+
 #[keel_testkit::tokio::test]
 async fn a_stream_over_http2_carries_every_byte_and_its_end_leaves_its_neighbour_alone() {
     let harness = Harness::new().module(&DESK).boot().await;
@@ -133,6 +135,32 @@ async fn a_handshake_over_http2_is_refused_for_all_that_refuses_one_over_http1()
 }
 
 #[keel_testkit::tokio::test]
+async fn a_key_that_a_proxy_left_in_the_handshake_over_http2_is_answered_once_it_is_accepted() {
+    const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+    const LATER: (&str, &str) = ("sec-websocket-key", "x3JJHMbDL1EzLkh9GBhXDw==");
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
+    for (order, headers, expected) in [
+        ("h2-key", vec![BEARER, KEY], Some(ACCEPT)),
+        ("h2-key-first", vec![BEARER, KEY, LATER], Some(ACCEPT)),
+        ("h2-key-none", vec![BEARER], None),
+    ] {
+        let offered = panel.offer(card, order, BEARER).await;
+        let pipe = panel.connect(URL, &offered, &headers).await;
+        let pipe = pipe.expect(order);
+        assert_eq!(pipe.accept(), expected, "{order}");
+        pipe.close().await;
+        ends_unused(card, order, "left").await;
+        let spent = panel.connect(URL, &offered, &headers).await;
+        let spent = spent.expect_err(order);
+        assert_eq!(declined(&spent), invalid(), "{order}");
+        assert_eq!(spent.header("sec-websocket-accept"), None, "{order}");
+    }
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
 async fn an_origin_over_http2_is_held_against_the_forwarded_host_of_a_trusted_proxy_alone() {
     const UPSTREAM: &str = "https://upstream.test:1500";
     let harness = Harness::new().module(&DESK).module(&WARDEN).boot().await;
@@ -193,14 +221,14 @@ async fn a_server_that_stops_ends_a_stream_over_http2_as_one_over_http1_and_as_s
 }
 
 #[keel_testkit::tokio::test]
-async fn neither_the_ticket_nor_the_bytes_of_a_stream_over_http2_reach_a_log() {
+async fn neither_the_ticket_nor_the_key_nor_the_bytes_of_a_stream_over_http2_reach_a_log() {
     let harness = Harness::new().module(&DESK).boot().await;
     let card = card_of(&harness, Who::A1).await;
     let panel = Panel::start(&harness, HttpOptions::default()).await;
     let (journal, logging) = journalled("trace");
     let offered = async {
         let offered = panel.offer(card, "h2-hushed", BEARER).await;
-        let pipe = panel.connect(URL, &offered, &[BEARER]).await;
+        let pipe = panel.connect(URL, &offered, &[BEARER, KEY]).await;
         let mut pipe = pipe.expect("a stream");
         let mut machine = machine(card).expect("the handler ran");
         pipe.send(b"typed-by-hand").await;
@@ -219,7 +247,7 @@ async fn neither_the_ticket_nor_the_bytes_of_a_stream_over_http2_reach_a_log() {
     let journal = journal.text();
     assert!(journal.contains("a byte stream ended"), "{journal}");
     let ticket = offered.rsplit(' ').next().expect("a ticket");
-    for content in [ticket, "typed-by-hand"] {
+    for content in [ticket, KEY.1, "typed-by-hand"] {
         assert!(!journal.contains(content), "{content}");
     }
 }
