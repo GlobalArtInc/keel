@@ -5,7 +5,9 @@ import {
   DestroyRef,
   computed,
   inject,
+  linkedSignal,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -53,8 +55,9 @@ import {
 } from './container';
 import { ContainersLogsComponent } from './logs.component';
 import { ContainersOverviewComponent } from './overview.component';
+import { ContainersTerminalComponent } from './terminal.component';
 
-export type ContainerTab = 'overview' | 'logs';
+export type ContainerTab = 'overview' | 'logs' | 'terminal';
 
 interface TabEntry {
   id: ContainerTab;
@@ -71,6 +74,7 @@ interface Offered {
 const TABS: readonly TabEntry[] = [
   { id: 'overview', label: KEYS.tabOverview, icon: 'info' },
   { id: 'logs', label: KEYS.tabLogs, icon: 'history' },
+  { id: 'terminal', label: KEYS.tabTerminal, icon: 'terminal' },
 ];
 
 const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
@@ -81,6 +85,7 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
     NgTemplateOutlet,
     ContainersLogsComponent,
     ContainersOverviewComponent,
+    ContainersTerminalComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxErrorComponent,
@@ -91,12 +96,24 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
     PhxTabComponent,
     PhxTabGroupComponent,
   ],
+  host: {
+    '(window:beforeunload)': 'holdUnload($event)',
+  },
   template: `
-    @if (page()) {
+    @if (page(); as page) {
       <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
-        @for (entry of tabs; track entry.id) {
+        @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
-            @if (tab() === entry.id) {
+            @if (entry.id === 'terminal') {
+              @if (terminalVisited()) {
+                <div class="page">
+                  @if (current() === 'terminal') {
+                    <ng-container *ngTemplateOutlet="head" />
+                  }
+                  <keel-containers-terminal [container]="page.id" [offer]="page.terminal ?? null" />
+                </div>
+              }
+            } @else if (current() === entry.id) {
               <ng-container *ngTemplateOutlet="content" />
             }
           </phx-tab>
@@ -118,58 +135,64 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
       }
     }
 
+    <ng-template #head>
+      @if (page(); as page) {
+        <phx-page-header [title]="page.name" leading="close" (leadingClick)="leave()">
+          <span phxTitleSuffix class="place">
+            {{ page.server }}
+            @if (page.project) {
+              · {{ t(keys.stack, { name: page.project }) }}
+            }
+          </span>
+          <span phxActions class="status" [attr.data-tone]="tone()">
+            {{ t('containers.container.status.' + page.status) }}
+          </span>
+          @if (offered().length) {
+            <div phxToolbar class="buttons">
+              @for (entry of offered(); track entry.action.id; let first = $first) {
+                <button
+                  [phxButton]="first ? 'primary' : 'default'"
+                  type="button"
+                  [icon]="entry.icon"
+                  [attr.data-action]="entry.action.id"
+                  [attr.aria-label]="entry.label"
+                  [title]="entry.label"
+                  [loading]="acting() === entry.action.id"
+                  [disabled]="acting() !== null"
+                  (click)="act(entry.action)"
+                >
+                  @if (entry.action.id !== removing) {
+                    {{ entry.label }}
+                  }
+                </button>
+              }
+            </div>
+          }
+        </phx-page-header>
+
+        @if (page.note) {
+          <phx-banner class="note" [status]="noteStatus()">{{ page.note }}</phx-banner>
+        }
+        @if (page.isStale) {
+          <phx-banner class="silent" status="warning">{{ staleText() }}</phx-banner>
+        }
+        @if (problem(); as error) {
+          <phx-banner class="stale" status="warning">
+            {{ t(keys.unreloaded, { reason: describe(error) }) }}
+            <button phxBannerActions phxButton type="button" class="reload" (click)="load()">
+              {{ t(retry) }}
+            </button>
+          </phx-banner>
+        }
+      }
+    </ng-template>
+
     <ng-template #content>
       @if (page(); as page) {
         <div class="page">
-          <phx-page-header [title]="page.name" leading="close" (leadingClick)="leave()">
-            <span phxTitleSuffix class="place">
-              {{ page.server }}
-              @if (page.project) {
-                · {{ t(keys.stack, { name: page.project }) }}
-              }
-            </span>
-            <span phxActions class="status" [attr.data-tone]="tone()">
-              {{ t('containers.container.status.' + page.status) }}
-            </span>
-            @if (offered().length) {
-              <div phxToolbar class="buttons">
-                @for (entry of offered(); track entry.action.id; let first = $first) {
-                  <button
-                    [phxButton]="first ? 'primary' : 'default'"
-                    type="button"
-                    [icon]="entry.icon"
-                    [attr.data-action]="entry.action.id"
-                    [attr.aria-label]="entry.label"
-                    [title]="entry.label"
-                    [loading]="acting() === entry.action.id"
-                    [disabled]="acting() !== null"
-                    (click)="act(entry.action)"
-                  >
-                    @if (entry.action.id !== removing) {
-                      {{ entry.label }}
-                    }
-                  </button>
-                }
-              </div>
-            }
-          </phx-page-header>
+          <ng-container *ngTemplateOutlet="head" />
 
-          @if (page.note) {
-            <phx-banner class="note" [status]="noteStatus()">{{ page.note }}</phx-banner>
-          }
-          @if (page.isStale) {
-            <phx-banner class="silent" status="warning">{{ staleText() }}</phx-banner>
-          }
-          @if (problem(); as error) {
-            <phx-banner class="stale" status="warning">
-              {{ t(keys.unreloaded, { reason: describe(error) }) }}
-              <button phxBannerActions phxButton type="button" class="reload" (click)="load()">
-                {{ t(retry) }}
-              </button>
-            </phx-banner>
-          }
-
-          @switch (tab()) {
+          @switch (current()) {
             @case ('overview') {
               <keel-containers-overview [page]="page" />
             }
@@ -254,6 +277,11 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
     phx-banner {
       display: block;
     }
+    @media (min-width: 641px) {
+      keel-containers-terminal {
+        --keel-terminal-height: clamp(260px, calc(100dvh - 560px), 430px);
+      }
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -264,6 +292,8 @@ export class ContainersContainerComponent {
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
   private readonly navigation = inject(KeelNavigation);
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
+  private readonly terminal = viewChild(ContainersTerminalComponent);
   private readonly id = String(injectKeelViewContext().params['id'] ?? '');
 
   private turn = 0;
@@ -279,11 +309,23 @@ export class ContainersContainerComponent {
   private readonly listFailure = signal<CallError | null>(null);
   protected readonly problem = computed(() => this.failure() ?? this.listFailure());
 
-  protected readonly tabs = TABS;
+  protected readonly tabs = computed(() => {
+    const offered = (this.page()?.terminal ?? null) !== null || this.terminal()?.used() === true;
+    return TABS.filter(({ id }) => id !== 'terminal' || offered);
+  });
+  protected readonly current = computed<ContainerTab>(
+    () => this.tabs().find((entry) => entry.id === this.tab())?.id ?? 'overview',
+  );
+  protected readonly terminalVisited = linkedSignal<ContainerTab, boolean>({
+    source: () => this.current(),
+    computation: (tab, previous) => tab === 'terminal' || previous?.value === true,
+  });
   protected readonly keys = KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly removing = REMOVE_ACTION;
-  protected readonly tabIndex = computed(() => TABS.findIndex((entry) => entry.id === this.tab()));
+  protected readonly tabIndex = computed(() =>
+    this.tabs().findIndex((entry) => entry.id === this.current()),
+  );
 
   protected readonly tone = computed(() => {
     const page = this.page();
@@ -332,9 +374,7 @@ export class ContainersContainerComponent {
     invalidations(inject(KeelEvents).dataInvalidate$, () => EVENT_MASKS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.refresh());
-    inject(KEEL_WORKSPACE, { optional: true })
-      ?.refreshes.pipe(takeUntilDestroyed())
-      .subscribe(() => this.load());
+    this.workspace?.refreshes.pipe(takeUntilDestroyed()).subscribe(() => this.load());
     inject(DestroyRef).onDestroy(() => (this.gone = true));
   }
 
@@ -370,7 +410,8 @@ export class ContainersContainerComponent {
     try {
       const outcome = await this.runner.run({ descriptor, action, rows: [{ ...page }] });
       if (outcome?.ok && action.id === REMOVE_ACTION) {
-        this.leave();
+        this.terminal()?.close();
+        await this.leave();
       } else {
         this.load();
       }
@@ -380,11 +421,24 @@ export class ContainersContainerComponent {
   }
 
   selectTab(index: number): void {
-    this.tab.set(TABS[index]?.id ?? 'overview');
+    this.tab.set(this.tabs()[index]?.id ?? 'overview');
   }
 
-  leave(): void {
+  unsaved(): boolean {
+    return this.terminal()?.live() === true;
+  }
+
+  async leave(): Promise<void> {
+    if (this.terminal()?.live() && !(await (this.workspace?.confirmDiscard?.() ?? true))) {
+      return;
+    }
     this.navigation.leave();
+  }
+
+  holdUnload(event: Event): void {
+    if (this.unsaved()) {
+      event.preventDefault();
+    }
   }
 
   protected t(key: string, params?: Record<string, unknown>): string {
@@ -415,7 +469,7 @@ export class ContainersContainerComponent {
       this.failure.set(null);
     } else {
       this.failure.set(envelope.error);
-      if (envelope.error.code === 'not_found') {
+      if (envelope.error.code === 'not_found' && this.terminal()?.used() !== true) {
         this.page.set(null);
       }
     }

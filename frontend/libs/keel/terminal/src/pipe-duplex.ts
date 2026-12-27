@@ -19,6 +19,11 @@ export interface KeelTerminalSize {
 
 export type KeelPipeOpener = (size: KeelTerminalSize) => KeelPipe;
 
+export type KeelTerminalEnding = 'draining' | 'expired' | 'limit' | 'lost';
+
+const SAID_BY_SERVER = 'done';
+const NAMED_ENDINGS: readonly KeelTerminalEnding[] = ['draining', 'expired', 'limit'];
+
 function clamped(value: number): number {
   return Math.min(SIZE_LIMIT, Math.max(1, Math.trunc(value) || 1));
 }
@@ -36,6 +41,7 @@ export class KeelPipeDuplex implements KeelDuplex {
   readonly reason: Signal<string | null>;
   readonly opened = this.hasOpened.asReadonly();
   readonly ended: Signal<boolean>;
+  readonly ending: Signal<KeelTerminalEnding | null>;
   readonly output: Observable<Uint8Array>;
 
   constructor(private readonly open: KeelPipeOpener) {
@@ -48,6 +54,13 @@ export class KeelPipeDuplex implements KeelDuplex {
     this.ended = computed(
       () => this.state() === 'closed' && this.hasOpened() && !this.leftByCaller(),
     );
+    this.ending = computed(() => {
+      const reason = this.reason() ?? '';
+      if (!this.ended() || reason === SAID_BY_SERVER) {
+        return null;
+      }
+      return NAMED_ENDINGS.find((named) => named === reason) ?? 'lost';
+    });
     const sockets = this.pipes.pipe(switchMap((pipe) => pipe.sockets));
     sockets.subscribe((socket) => {
       this.socket = socket;

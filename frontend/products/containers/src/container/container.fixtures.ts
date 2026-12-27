@@ -62,6 +62,19 @@ export const HEALTHY: ContainerPage = {
   ],
 };
 
+export const TERMINAL_OFFERED: ContainerPage = {
+  ...HEALTHY,
+  terminal: { allowed: true, reason: null },
+};
+
+export const TERMINAL_REFUSED: ContainerPage = {
+  ...HEALTHY,
+  status: 'stopped',
+  isRunning: false,
+  cpu: null,
+  terminal: { allowed: false, reason: 'containers.terminal.off.stopped' },
+};
+
 const BARE: Partial<ContainerPage> = {
   project: null,
   canUpdate: false,

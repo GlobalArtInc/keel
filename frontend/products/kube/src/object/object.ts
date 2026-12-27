@@ -91,15 +91,7 @@ export const OBJECT_KEYS = {
 
 const TERMINAL_VIEW = `${VIEW}.terminal`;
 
-const TERMINAL_END = `${TERMINAL_VIEW}.end`;
-
-export const TERMINAL_LOST_KEY = `${TERMINAL_END}.lost`;
-
-export const TERMINAL_END_KEYS: ReadonlyMap<string, string> = new Map([
-  ['draining', `${TERMINAL_END}.draining`],
-  ['expired', `${TERMINAL_END}.expired`],
-  ['limit', `${TERMINAL_END}.limit`],
-]);
+export const TERMINAL_END = `${TERMINAL_VIEW}.end`;
 
 export const TERMINAL_KEYS = {
   tab: `${TERMINAL_VIEW}.tab`,

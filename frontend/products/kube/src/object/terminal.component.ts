@@ -31,17 +31,14 @@ import { mainContainer } from '../workload/format';
 import {
   OBJECT_KEYS,
   POD_TERMINAL,
-  TERMINAL_END_KEYS,
+  TERMINAL_END,
   TERMINAL_KEYS,
-  TERMINAL_LOST_KEY,
   TERMINAL_OFF_REASON,
   type ObjectContainer,
   type Offer,
 } from './object';
 
 export type PodShell = 'auto' | 'sh' | 'bash' | 'ash';
-
-const SAID_BY_SERVER = 'done';
 
 const SHELLS: readonly PodShell[] = ['auto', 'sh', 'bash', 'ash'];
 
@@ -224,12 +221,8 @@ export class KubePodTerminalComponent {
     return error ? describeError(this.i18n, error) : null;
   });
   protected readonly ending = computed(() => {
-    const duplex = this.duplex();
-    const reason = duplex?.reason() ?? '';
-    if (!duplex?.ended() || reason === SAID_BY_SERVER) {
-      return null;
-    }
-    return this.t(TERMINAL_END_KEYS.get(reason) ?? TERMINAL_LOST_KEY);
+    const ending = this.duplex()?.ending();
+    return ending ? this.t(`${TERMINAL_END}.${ending}`) : null;
   });
 
   constructor() {
