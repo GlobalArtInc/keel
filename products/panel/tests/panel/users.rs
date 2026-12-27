@@ -9,7 +9,8 @@ use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::support::{
-    FIRST_UID, LAST_UID, PATIENCE, Site, create, data, eventually, panel, rows, state_becomes,
+    FIRST_UID, LAST_UID, PATIENCE, Site, chosen, create, data, eventually, panel, rows,
+    state_becomes,
 };
 
 const REFUSE: &str = "
@@ -594,6 +595,8 @@ async fn the_choice_of_a_user_names_its_account_to_a_caller_of_several_accounts_
     }
     let own = harness.call(Who::A1, OPTIONS, json!({})).await;
     assert_eq!(offered(&own), [named(&alice, None)]);
+    let asked = chosen(&harness, Who::A1, OPTIONS, &[&alice, &bob]).await;
+    assert_eq!(asked, [alice.as_str()]);
 
     let mut token = harness.principal(Who::Admin).clone();
     token.scope = Scope::Functions(vec!["hosting.*".to_owned()]);

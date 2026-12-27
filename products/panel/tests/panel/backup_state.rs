@@ -10,7 +10,7 @@ use crate::backup_rules::{
     CONNECTED, DELETE, SCHEDULE_CREATE, STORAGE, arrived, neighbour, refused, ruled, started, taken,
 };
 use crate::remote::execute;
-use crate::support::{Site, data, eventually, rows};
+use crate::support::{Site, chosen_by, data, eventually, rows, without_sites};
 
 const OVERVIEW: &str = "hosting.backup.overview";
 const LIST: &str = "hosting.backup.list";
@@ -456,6 +456,10 @@ async fn a_site_a_form_already_holds_is_named_to_those_who_see_it() {
         );
         let hidden = seen(&harness, Who::A2, SITES, query.clone()).await;
         assert_eq!(hidden["data"], json!([]), "{query}");
+    }
+    for caller in without_sites(&harness, Who::A1, SITES) {
+        let unread = chosen_by(&harness, &caller, SITES, &[&site_id]).await;
+        assert!(unread.is_empty(), "{unread:?}");
     }
     harness.finish().await;
 }

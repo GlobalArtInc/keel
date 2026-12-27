@@ -5,7 +5,9 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::db_network::{made, refused, state_of};
 use crate::remote::{PASSWORD, count, execute};
-use crate::support::{Site, composed, create, data, eventually, panel, rows, state_becomes};
+use crate::support::{
+    Site, chosen, composed, create, data, eventually, panel, rows, state_becomes,
+};
 
 const RECOMPUTE: &str = "hosting.database.recompute";
 const OPTIONS: &str = "hosting.database.options";
@@ -380,5 +382,32 @@ async fn a_password_in_a_recompute_reaches_neither_the_audit_nor_an_answer() {
         "SELECT count(*)::text FROM audit_call WHERE function = '{RECOMPUTE}' OR audit_call::text LIKE '%{PASSWORD}%'"
     );
     assert_eq!(count(&harness, &told).await, "0");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn databases_logins_and_servers_asked_for_by_value_are_found_whatever_their_name() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let user = alice(&harness).await;
+    let app = login(&harness, "hp_alice_app").await;
+    let mut databases = many_databases(&harness, &user, 2).await;
+    databases.sort();
+    let both: Vec<&str> = databases.iter().map(String::as_str).collect();
+    let asked = [
+        (OPTIONS, both),
+        ("hosting.database.user.options", vec![app.as_str()]),
+    ];
+    for (function, values) in asked {
+        let own = chosen(&harness, Who::A1, function, &values).await;
+        assert_eq!(own, values, "{function}");
+        let foreign = chosen(&harness, Who::A2, function, &values).await;
+        assert!(foreign.is_empty(), "{function}: {foreign:?}");
+    }
+    let servers = "hosting.database.server.options";
+    let local = chosen(&harness, Who::A1, servers, &["local"]).await;
+    assert_eq!(local, ["local"]);
+    let unknown = chosen(&harness, Who::A1, servers, &["elsewhere"]).await;
+    assert!(unknown.is_empty(), "{unknown:?}");
     harness.finish().await;
 }

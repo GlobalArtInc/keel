@@ -727,3 +727,39 @@ async fn an_exception_with_nothing_on_the_server_opens_with_nothing_while_the_ru
     assert_eq!(data(&opened)["keepLocal"], 0);
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn this_server_counts_the_copy_of_a_site_until_it_has_left_for_the_storage() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 0, 1).await;
+    let here = async || {
+        let page = harness
+            .call(Who::Admin, "backup.storage.list", json!({}))
+            .await;
+        data(&page)["data"][0].clone()
+    };
+
+    let one = taken(&harness, &site_id).await;
+    let sql = format!("SELECT bytes::text FROM hosting_backup WHERE id = '{one}'");
+    let bytes: u64 = rows(&harness, &sql).await[0].parse().expect("a size");
+    let row = here().await;
+    assert_eq!(
+        json!([row["copies"], row["used"]]),
+        json!([1, bytes]),
+        "{row}"
+    );
+    let directory = site.path("backups").display().to_string();
+    let place = row["place"].as_str().expect("a place");
+    assert!(place.ends_with(&format!(" · {directory}")), "{place}");
+
+    run_job(&harness, SCHEDULED_JOB).await;
+    arrived(&harness, &one).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert!(!archive(&site, &one).exists());
+    let row = here().await;
+    assert_eq!(json!([row["copies"], row["used"]]), json!([0, 0]), "{row}");
+    harness.finish().await;
+}

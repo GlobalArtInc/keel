@@ -4,6 +4,7 @@ use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, 
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
 use keel::types::ErrorCode;
+use keel_hosting_web::api::site_choices;
 
 use crate::acme::{self, DIRECTORY, Directory, EMAIL};
 use crate::certificate::{
@@ -261,6 +262,9 @@ pub(crate) fn sites() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
+            if !query.values.is_empty() {
+                return site_choices(&call, &query.values).await;
+            }
             let limit = if query.limit == 0 {
                 CHOICES
             } else {
