@@ -29,6 +29,9 @@ const REMOVING: &str = "hosting.site.error.removing";
 const NOWHERE: &str = "https://127.0.0.1:1/directory";
 const POLL_JOB: &str = "notify.problems.poll";
 const STUCK: &str = "SELECT params_json->>'domain' FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.stuck'";
+const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id ORDER BY 1";
+const NO_ZONE: &str = "hosting.site.error.no_zone";
+const RECORD_TAKEN: &str = "hosting.site.error.record_taken";
 const REFUSE_ONCE: &str = "
 CREATE SEQUENCE attempts;
 CREATE FUNCTION refuse_once() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1023,5 +1026,115 @@ async fn a_repeat_takes_the_zone_the_account_has_and_refuses_one_of_another_acco
         }
     }
     assert_eq!(count(&harness, "dns_zone").await, "2");
+    harness.finish().await;
+}
+
+async fn zone(harness: &Harness, who: Who, name: &str) -> String {
+    let reply = harness
+        .call(who, "dns.zone.create", json!({ "name": name }))
+        .await;
+    data(&reply)["id"].as_str().expect("an id").to_owned()
+}
+
+async fn record(harness: &Harness, zone: &str, kind: &str, name: &str, value: &str) {
+    let params = json!({ "zone": zone, "type": kind, "name": name, "value": value });
+    data(&harness.call(Who::A1, "dns.record.create", params).await);
+}
+
+fn reached(harness: &Harness, domain: &str) -> Value {
+    with(
+        with(plain(harness, domain), "ip", json!("192.0.2.1")),
+        "ip6",
+        json!("2001:db8::1"),
+    )
+}
+
+#[tokio::test]
+async fn a_published_site_gets_its_records_once_in_the_longest_zone_of_its_account() {
+    let site = Site::new();
+    let harness = with_dns(&site).boot().await;
+    hosted(&harness, Who::A1, "alice").await;
+    zone(&harness, Who::A1, "example.net").await;
+    let nested = zone(&harness, Who::A1, "apps.example.net").await;
+    record(&harness, &nested, "A", "@", "192.0.2.1").await;
+    record(&harness, &nested, "TXT", "shop", "\"kept\"").await;
+    for (who, domain) in [
+        (Who::A1, "shop.apps.example.net"),
+        (Who::Admin, "Apps.Example.net"),
+        (Who::A1, "www.example.net"),
+    ] {
+        for _ in 0..2 {
+            let reply = module_for(&harness, who, PUBLISH, reached(&harness, domain)).await;
+            data(&reply);
+        }
+    }
+    assert_eq!(count(&harness, "hosting_site").await, "3");
+    assert_eq!(
+        rows(&harness, RECORDS).await,
+        [
+            "apps.example.net @ A 192.0.2.1",
+            "apps.example.net @ AAAA 2001:db8::1",
+            "apps.example.net shop A 192.0.2.1",
+            "apps.example.net shop AAAA 2001:db8::1",
+            "apps.example.net shop TXT \"kept\"",
+            "example.net www A 192.0.2.1",
+            "example.net www AAAA 2001:db8::1",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_record_that_cannot_be_added_is_refused_on_the_domain_and_leaves_no_site() {
+    let site = Site::new();
+    let harness = with_dns(&site).boot().await;
+    hosted(&harness, Who::A1, "alice").await;
+    zone(&harness, Who::A2, "foreign.example").await;
+    zone(&harness, Who::A2, "theirs.own.example").await;
+    let own = zone(&harness, Who::A1, "own.example").await;
+    record(&harness, &own, "A", "old", "192.0.2.9").await;
+    record(&harness, &own, "AAAA", "six", "2001:db8::9").await;
+    record(&harness, &own, "CNAME", "link", "example.net").await;
+    let before = rows(&harness, RECORDS).await;
+    for who in [Who::A1, Who::Admin] {
+        for domain in [
+            "shop.nowhere.example",
+            "shop.foreign.example",
+            "shop.theirs.own.example",
+        ] {
+            let refused = module_for(&harness, who, PUBLISH, reached(&harness, domain)).await;
+            let field = only_field(&refused);
+            assert_eq!(field.path, "domain", "{domain}");
+            assert_eq!(field.key.as_deref(), Some(NO_ZONE), "{domain}");
+        }
+    }
+    for (domain, kind, value) in [
+        ("old.own.example", "A", "192.0.2.9"),
+        ("six.own.example", "AAAA", "2001:db8::9"),
+        ("link.own.example", "CNAME", "example.net"),
+    ] {
+        let refused = module(&harness, PUBLISH, reached(&harness, domain)).await;
+        let field = only_field(&refused);
+        assert_eq!(field.path, "domain", "{domain}");
+        assert_eq!(field.key.as_deref(), Some(RECORD_TAKEN), "{domain}");
+        assert_eq!(field.params["name"], json!(domain));
+        assert_eq!(field.params["type"], json!(kind));
+        assert_eq!(field.params["value"], json!(value));
+    }
+    assert_eq!(rows(&harness, RECORDS).await, before);
+    assert_eq!(count(&harness, "hosting_site").await, "0");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn without_keeldns_on_the_server_no_record_is_added_and_no_site_is_made() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    hosted(&harness, Who::A1, "alice").await;
+    let refused = module(&harness, PUBLISH, reached(&harness, "shop.example")).await;
+    let field = only_field(&refused);
+    assert_eq!(field.path, "domain");
+    assert_eq!(field.key.as_deref(), Some("dns_peer.error.elsewhere"));
+    assert_eq!(count(&harness, "hosting_site").await, "0");
     harness.finish().await;
 }

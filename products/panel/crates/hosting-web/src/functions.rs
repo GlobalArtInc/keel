@@ -13,6 +13,7 @@ use keel_hosting_users::api::{HostingUser, HostingUsers};
 use crate::api::{Deferred, DnsProvider, SiteCertificates, SiteZone};
 use crate::host::{Effects, Files, Gone, Turn};
 use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
+use crate::record::{self, Record};
 use crate::target::{self, TARGET_MAX};
 use crate::{lifecycle, site};
 
@@ -253,6 +254,7 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
                         target: None,
                         origin: None,
                         dns_zone: params.dns_zone,
+                        record: None,
                         lets_encrypt: params.lets_encrypt,
                     },
                 )
@@ -271,6 +273,7 @@ pub(crate) struct NewSite {
     pub(crate) target: Option<String>,
     pub(crate) origin: Option<String>,
     pub(crate) dns_zone: bool,
+    pub(crate) record: Option<Record>,
     pub(crate) lets_encrypt: bool,
 }
 
@@ -312,7 +315,12 @@ pub(crate) async fn place<P: Send + Sync>(
     }
     .insert(tx)
     .await?;
-    ask(call, &id, account, &new.domain, zone, new.lets_encrypt).await?;
+    let asked = Asked {
+        zone,
+        record: new.record.as_ref(),
+        certificate: new.lets_encrypt,
+    };
+    ask(call, &id, account, &new.domain, asked).await?;
     apply_after_commit(call, turn, vec![row.id.clone()], Files::Prepare)?;
     Ok(row)
 }
@@ -332,7 +340,7 @@ pub(crate) async fn has_zone<P: Send + Sync>(
         .await
 }
 
-fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone {
+pub(crate) fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone {
     SiteZone {
         name: domain.to_owned(),
         account,
@@ -340,22 +348,30 @@ fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone {
     }
 }
 
+pub(crate) struct Asked<'a> {
+    pub(crate) zone: bool,
+    pub(crate) record: Option<&'a Record>,
+    pub(crate) certificate: bool,
+}
+
 pub(crate) async fn ask<P: Send + Sync>(
     call: &Call<P>,
     id: &Id,
     account: Id,
     domain: &str,
-    zone: bool,
-    certificate: bool,
+    asked: Asked<'_>,
 ) -> Result<()> {
     let invoke = |func: &str, params: Value| call.invoke(func, params);
-    if zone {
+    if asked.zone {
         let dns = call.require::<dyn DnsProvider>()?;
         let after = |hook: Deferred| call.after_commit(hook);
         dns.add_zone(&invoke, &after, id, &zone_of(call, account, domain))
             .await?;
     }
-    if certificate {
+    if let Some(record) = asked.record {
+        record::add(call, account, domain, record).await?;
+    }
+    if asked.certificate {
         call.require::<dyn SiteCertificates>()?
             .request(&invoke, id)
             .await?;

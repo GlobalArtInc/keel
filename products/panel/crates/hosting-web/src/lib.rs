@@ -12,6 +12,7 @@ mod overrides;
 mod page;
 mod problems;
 mod publish;
+mod record;
 mod service;
 mod site;
 mod stats;
