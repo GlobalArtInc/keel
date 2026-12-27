@@ -317,6 +317,10 @@ fn only_the_first_pass_leaves_a_port_to_the_program_that_already_has_it() {
     keeper.pass();
     assert_eq!(closed(&room.ports), NOTHING);
     assert_eq!(told(&room), [PORT_ANSWERED]);
+    room.ports.is_deaf.store(true, Ordering::SeqCst);
+    keeper.pass();
+    assert_eq!(closed(&room.ports), NOTHING);
+    room.ports.is_deaf.store(false, Ordering::SeqCst);
 
     stranger(false);
     keeper.pass();
@@ -397,21 +401,60 @@ fn a_record_that_cannot_be_read_keeps_its_own_port_and_no_other_one() {
 }
 
 #[test]
+fn the_first_pass_is_not_over_while_a_record_cannot_be_read() {
+    let room = shop();
+    let id = own(&room);
+    beside(&room, 2, "broken", 18081);
+    assert_eq!(key(room.server().stop(&asked(about(3, &id)))), "yes");
+    boot(&room, "one");
+    let record = room.state().join("containers/2.json");
+    let whole = fs::read(&record).unwrap();
+    let spared = room.state().join("spared.json");
+    fs::remove_file(&spared).unwrap();
+    *room.ports.busy.lock().unwrap() = vec![listens("127.0.0.1", 18080)];
+    let time = Time::default();
+    for (content, is_over) in [("{".as_bytes(), false), (whole.as_slice(), true)] {
+        fs::write(&record, content).unwrap();
+        begin(&room, &time).unwrap();
+        assert_eq!(closed(&room.ports), NOTHING);
+        assert_eq!(spared.exists(), is_over);
+    }
+}
+
+fn put_a_range_beside(room: &Room, id: &ContainerId) -> String {
+    let mut world = room.fake.world();
+    let (far, mut other) = ("d".repeat(64), world.containers[id.as_str()].clone());
+    other["Id"] = json!(far);
+    other["Name"] = json!("other");
+    other["Config"]["Labels"] = json!({});
+    other["NetworkSettings"]["Ports"] = json!({
+        "79/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "18079" }],
+        "80/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "18080" }],
+    });
+    world.containers.insert(far.clone(), other);
+    far
+}
+
+#[test]
 fn a_foreign_container_keeps_the_whole_range_of_which_podman_lists_the_first_port() {
     let room = shop_on_podman();
     let id = own(&room);
-    {
-        let mut world = room.fake.world();
-        let (far, mut other) = ("d".repeat(64), world.containers[id.as_str()].clone());
-        other["Id"] = json!(far);
-        other["Name"] = json!("other");
-        other["Config"]["Labels"] = json!({});
-        other["NetworkSettings"]["Ports"] = json!({
-            "79/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "18079" }],
-            "80/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "18080" }],
-        });
-        world.containers.insert(far, other);
-    }
+    let far = put_a_range_beside(&room, &id);
     assert_eq!(key(room.server().stop(&asked(about(2, &id)))), "yes");
+    assert_eq!(closed(&room.ports), NOTHING);
+
+    boot(&room, "one");
+    let time = Time::default();
+    let spared = room.state().join("spared.json");
+    fs::remove_file(&spared).unwrap();
+    room.fake.world().silent = Some(format!("libpod/containers/{far}/json"));
+    begin(&room, &time).unwrap();
+    assert_eq!(closed(&room.ports), NOTHING);
+    assert!(!spared.exists());
+    room.fake.world().silent = None;
+
+    fs::write(room.state().join("containers/1.json"), "{").unwrap();
+    *room.ports.closed.lock().unwrap() = vec![listens("127.0.0.1", 18080)];
+    begin(&room, &time).unwrap();
     assert_eq!(closed(&room.ports), NOTHING);
 }

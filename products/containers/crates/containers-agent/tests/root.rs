@@ -167,6 +167,21 @@ fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
     let refused = TcpStream::connect(place).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
 
+    for gone in [
+        ["flush", "chain", "inet", TABLE, "closed"],
+        ["delete", "chain", "inet", TABLE, "closed"],
+        ["delete", "set", "inet", TABLE, "closed_ip"],
+        ["delete", "set", "inet", TABLE, "closed_ip6"],
+    ] {
+        assert!(nft(&gone).is_success(), "{gone:?}");
+    }
+    drop(TcpStream::connect(place).unwrap());
+    machine.close_ports(closed.as_flattened(), &[]).unwrap();
+    let refused = TcpStream::connect(place).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+    machine.close_ports(&[], closed.as_flattened()).unwrap();
+    drop(TcpStream::connect(place).unwrap());
+
     machine.guard_ports(&[], &[]).unwrap();
     drop(TcpStream::connect(place).unwrap());
     assert!(nft(&["delete", "table", "inet", TABLE]).is_success());

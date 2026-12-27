@@ -414,14 +414,17 @@ refuses the port.
   and without an open operation is taken for one that runs, and the others are refused.
 - The ports of an own container are those of its record. The ports of a foreign one are those the
   engine lists. Podman lists only the first port of a published range, so when a port to be refused
-  could lie in such a range, the ports are taken from the description of that container.
+  could lie in such a range, the ports are taken from the description of that container. When the
+  description cannot be got, the ports that could lie in the range are not refused until the next
+  pass. While a record cannot be read, every foreign container of Podman is asked for: the port left
+  in the sets for that record may lie in its range, and no record says so.
 - The chain `closed` has two rules, one for each address, and their ports lie in the sets
   `closed_ip` and `closed_ip6`. A record that cannot be read does not freeze the ports of the
   others: only this chain and these sets are changed then, by the records that can be read, and the
-  other rules stay. A port that no readable record and no entry of `vacated.json` knows is left in
-  the sets, so the port of the container with that record stays refused if it was refused before. If
-  it was open, or the table has been emptied meanwhile, it stays open until the record is readable:
-  nothing else says which port it is.
+  other rules stay. A port that is not the current one of a readable record, that no container that
+  runs has and that `vacated.json` does not name is left in the sets, so the port of the container
+  with that record stays refused if it was refused before. If it was open, or the table has been
+  emptied meanwhile, it stays open until the record is readable: nothing else says which port it is.
 - When another program listens on the port of a container that does not run, the container has the
   problem `containers.failed.port_held` with its name and the address, and the log of the service
   says so once. The program is not reached on 127.0.0.1, and the container does not start until the
@@ -431,15 +434,18 @@ refuses the port.
   program listens on. They stay open for as long as they are there, so that program does answer the
   visitors of a site that is published on the port. The container has a problem of its own for this,
   `containers.failed.port_answered`, which says so and what to do. The file is written before the
-  rules, so a break in the middle neither loses an exception nor makes another pass the first. No
-  later pass adds one: a fallen container and a quick program would be enough to get it.
+  rules, so a break in the middle neither loses an exception nor makes another pass the first. Once
+  the file is written, no later pass adds an exception: a fallen container and a quick program would
+  be enough to get it. Until then the pass stays the first one, and what it finds holds without the
+  file. It is not written while a record cannot be read, while the ports of a foreign container are
+  only guessed, or when the disk refuses it.
 - An exception ends when the port is free or the container runs; from then on the port is refused
   like any other. It also ends when the container is removed or gets another port, and then the port
   is not refused for 10 minutes: the program has answered there all along, and the problem itself
   advises these two ways out.
 - A failure beside the rules does not hold them back. When it is not known who listens and there is
-  no `spared.json` yet, nothing is refused and the next pass is the first one again; later every
-  port of a container that does not run is refused, the exceptions too, until it is known. A
+  no `spared.json` yet, nothing is refused and the next pass is the first one again; later the
+  exceptions stay as they are, and every other port of a container that does not run is refused. A
   `spared.json` that cannot be read holds no exceptions and is written anew. One that cannot be
   written is told of in the log, and the rules are laid as they were worked out.
 

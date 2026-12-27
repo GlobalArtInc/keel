@@ -59,6 +59,7 @@ struct Heard {
     client: Engine,
     listed: Vec<ContainerSummary>,
     is_silent: Cell<bool>,
+    is_sure: Cell<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,28 +127,45 @@ impl Spared {
 }
 
 impl Heard {
-    fn ports_of(&self, one: &ContainerSummary, down: &[Down], open: &[Taken]) -> Vec<Taken> {
-        let first = first_ports_of(one);
-        let may_reach = |down: &Down| {
-            !is_met(open, &down.place) && first.iter().any(|one| one.port < down.place.port)
-        };
-        let is_whole = self.client.kind() != Kind::Podman || !down.iter().any(may_reach);
-        if is_whole || self.is_silent.get() {
+    fn ports_of(
+        &self,
+        one: &ContainerSummary,
+        down: &[Down],
+        open: &[Taken],
+        is_whole: bool,
+    ) -> Vec<Taken> {
+        let mut first = first_ports_of(one);
+        if self.client.kind() != Kind::Podman {
             return first;
         }
-        match self.client.containers(AT_ONCE).inspect(&one.id) {
-            Ok(found) => ports_in(&found.raw),
-            Err(error) => {
-                tracing::warn!(
-                    id = %one.id,
-                    %error,
-                    "only the first port of every range is known"
-                );
-                let is_gone = matches!(error, EngineError::NotFound { .. });
-                self.is_silent.set(!is_gone);
-                first
+        let may_reach = |place: &Taken| {
+            let port = place.port;
+            let mut lower = first.iter().filter(|one| one.port < port);
+            lower.any(|one| Taken { port, ..*one }.is_in_the_way_of(place))
+        };
+        let places = down.iter().map(|down| down.place);
+        let shut = places.filter(|place| !is_met(open, place));
+        let reached: Vec<Taken> = shut.filter(may_reach).collect();
+        if is_whole && reached.is_empty() {
+            return first;
+        }
+        if !self.is_silent.get() {
+            match self.client.containers(AT_ONCE).inspect(&one.id) {
+                Ok(found) => return ports_in(&found.raw),
+                Err(error) => {
+                    tracing::warn!(
+                        id = %one.id,
+                        %error,
+                        "only the first port of every range is known"
+                    );
+                    let is_late = matches!(error, EngineError::Timeout { .. });
+                    self.is_silent.set(is_late);
+                }
             }
         }
+        self.is_sure.set(false);
+        first.extend(reached);
+        first
     }
 }
 
@@ -214,15 +232,17 @@ impl Server {
             open,
             strangers,
         } = self.judge(client, &records, turn, now, is_whole);
-        let made = records.iter().flat_map(|one| one.container.all_made());
         let laid = if is_partial {
             let mut lifted = open;
             lifted.extend(self.store.vacated().known());
-            lifted.extend(made.flat_map(places_of));
+            let current = records.iter().map(|one| &one.container.current);
+            lifted.extend(current.flat_map(places_of));
             self.system.close_ports(&closed, &lifted)
         } else {
             let mut published = more.to_vec();
-            made.for_each(|made| published.extend(&made.published));
+            for made in records.iter().flat_map(|one| one.container.all_made()) {
+                published.extend(&made.published);
+            }
             published.sort();
             published.dedup();
             self.system.guard_ports(&published, &closed)
@@ -280,25 +300,27 @@ impl Server {
         down.extend(judged.iter().flat_map(Judged::places));
         down.retain(|one| one.place.can_be_refused());
         let heard = self.heard(client);
-        let (open, theirs) = self.answering(heard.as_ref(), &judged, &down, turn);
+        let (open, theirs) = self.answering(heard.as_ref(), &judged, &down, turn, is_whole);
         down.retain(|one| !is_met(&open, &one.place));
-        let before = self.before();
+        let is_sure = heard.as_ref().is_some_and(|heard| heard.is_sure.get());
         let mut strangers = None;
-        if let Some(busy) = self.listening(&down, &theirs) {
-            let taken = down.iter().filter(|one| is_met(&busy, &one.place));
-            let held: Vec<Down> = taken.cloned().collect();
-            let is_judged =
-                |one: &Spared| is_whole || judged.iter().any(|by| by.number == one.container);
-            let spared = self.spare(&held, before, heard.is_some(), is_judged);
-            let is_spared = |place: &Taken| spared.iter().any(|one| one.has(place));
-            down.retain(|one| !is_spared(&one.place));
-            let found = held.into_iter().map(|on| Stranger {
-                is_refused: !is_spared(&on.place),
-                on,
-            });
-            strangers = heard.is_some().then(|| found.collect());
-        } else if matches!(before, Before::Nothing) {
-            down.clear();
+        match (self.listening(&down, &theirs), self.before()) {
+            (Some(busy), before) => {
+                let taken = down.iter().filter(|one| is_met(&busy, &one.place));
+                let held: Vec<Down> = taken.cloned().collect();
+                let is_judged =
+                    |one: &Spared| is_whole || judged.iter().any(|by| by.number == one.container);
+                let spared = self.spare(&held, before, is_sure, is_whole, is_judged);
+                down.retain(|one| !is_spared(&spared, &one.place));
+                let found = held.into_iter().map(|on| Stranger {
+                    is_refused: !is_spared(&spared, &on.place),
+                    on,
+                });
+                strangers = heard.is_some().then(|| found.collect());
+            }
+            (None, Before::Nothing) => down.clear(),
+            (None, Before::Kept(spared)) => down.retain(|one| !is_spared(&spared, &one.place)),
+            (None, Before::Unread) => {}
         }
         Judgement {
             closed: down.iter().map(|one| one.place).collect(),
@@ -332,21 +354,22 @@ impl Server {
         &self,
         held: &[Down],
         before: Before,
-        is_heard: bool,
+        is_sure: bool,
+        is_whole: bool,
         is_judged: impl Fn(&Spared) -> bool,
     ) -> Vec<Spared> {
         let mine: Vec<Spared> = held.iter().filter_map(Spared::of).collect();
         let (spared, is_new) = match before {
-            Before::Nothing => (mine, true),
+            Before::Nothing => (mine, is_whole),
             Before::Unread => (Vec::new(), true),
             Before::Kept(mut spared) => {
                 let count = spared.len();
-                spared.retain(|one| !is_heard || mine.contains(one) || !is_judged(one));
+                spared.retain(|one| !is_sure || mine.contains(one) || !is_judged(one));
                 let is_new = spared.len() != count;
                 (spared, is_new)
             }
         };
-        if is_heard
+        if is_sure
             && is_new
             && let Err(error) = stored::save(&self.store.root, SPARED, &spared)
         {
@@ -372,6 +395,7 @@ impl Server {
         judged: &[Judged<'_>],
         down: &[Down],
         turn: Turn<'_>,
+        is_whole: bool,
     ) -> (Vec<Taken>, Vec<Taken>) {
         let started = match turn {
             Turn::Started(id) => Some(id),
@@ -393,7 +417,7 @@ impl Server {
         for (owner, one) in alive {
             let ports = match owner.and_then(|owner| owner.made(&one.id)) {
                 Some(made) => places_of(made),
-                None => heard.ports_of(one, down, &open),
+                None => heard.ports_of(one, down, &open, is_whole),
             };
             theirs.extend_from_slice(&ports);
             let is_leaving = started != Some(one.id.as_str())
@@ -416,6 +440,7 @@ impl Server {
                 client,
                 listed,
                 is_silent: Cell::new(false),
+                is_sure: Cell::new(true),
             })
         });
         heard
@@ -460,6 +485,10 @@ impl Server {
 
 pub(crate) fn places_of(made: &Made) -> Vec<Taken> {
     made.published.iter().map(Taken::from).collect()
+}
+
+fn is_spared(spared: &[Spared], place: &Taken) -> bool {
+    spared.iter().any(|one| one.has(place))
 }
 
 fn is_met(by: &[Taken], place: &Taken) -> bool {

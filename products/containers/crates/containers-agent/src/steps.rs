@@ -448,10 +448,19 @@ impl Server {
         op: &OperationId,
         now: SystemTime,
     ) -> Result<Option<Progress>, Refused> {
-        match self.store.lead(op)? {
-            Some(_lead) => self.advance_with(op, now, &Given::default()).map(Some),
-            None => Ok(None),
+        let progress = match self.store.lead(op)? {
+            Some(_lead) => self.advance_with(op, now, &Given::default()),
+            None => return Ok(None),
+        };
+        if progress.as_ref().is_err_and(|refused| !refused.is_busy()) {
+            match self.lock() {
+                Ok(guard) => self.lay_or_tell(&guard, None, Turn::Nobody),
+                Err(refused) => {
+                    tracing::warn!(%op, %refused, "the rules of the ports wait for the next pass");
+                }
+            }
         }
+        progress.map(Some)
     }
 
     pub(crate) fn check_anew(&self, guard: &Guard<'_>, now: SystemTime) -> Result<(), Refused> {
