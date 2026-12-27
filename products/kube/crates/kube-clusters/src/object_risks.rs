@@ -18,6 +18,11 @@ const API_SERVICE: &str = "APIService";
 const WEBHOOK: &str = "Webhook";
 const DEFINITION: &str = "definition";
 const VOLUME: &str = "volume";
+const SECRET: &str = "secret";
+const KEYS_OF_THE_CLUSTER: [&str; 2] = [
+    "kubernetes.io/service-account-token",
+    "bootstrap.kubernetes.io/token",
+];
 const CAPABILITY: &str = "CAP_";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
@@ -55,7 +60,8 @@ pub(crate) fn of(group: &str, kind: Option<&Entry>, object: &Value) -> BTreeSet<
     let is_served_elsewhere =
         group == AGGREGATION && object["kind"] == API_SERVICE && !spec["service"].is_null();
     let is_converted_elsewhere = is(DEFINITION) && spec["conversion"]["strategy"] == WEBHOOK;
-    let of_rights = kind.is_some_and(|entry| OF_RIGHTS.contains(&entry.id));
+    let of_rights = kind.is_some_and(|entry| OF_RIGHTS.contains(&entry.id))
+        || (is(SECRET) && KEYS_OF_THE_CLUSTER.iter().any(|key| object["type"] == *key));
     let mut found: BTreeSet<Risk> = [
         (RiskCode::HostPath, is(VOLUME) && spec["local"].is_object()),
         (RiskCode::Rights, of_rights),
@@ -222,6 +228,12 @@ mod tests {
         for kind in OF_RIGHTS {
             assert_eq!(found(kind, &json!({})), whole(RiskCode::Rights), "{kind}");
         }
+        for key in KEYS_OF_THE_CLUSTER {
+            let key = json!({ "type": key });
+            assert_eq!(found(SECRET, &key), whole(RiskCode::Rights), "{key}");
+            assert!(found("config_map", &key).is_empty(), "{key}");
+        }
+        assert!(found(SECRET, &json!({ "type": "Opaque" })).is_empty());
         let of_node = json!({ "spec": { "hostPath": { "path": "/data" } } });
         assert_eq!(found("volume", &of_node), whole(RiskCode::HostPath));
         let of_disk = json!({ "spec": { "local": { "path": "/mnt/disks/one" } } });

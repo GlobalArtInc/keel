@@ -26,7 +26,7 @@ const RBAC: &str = "rbac.authorization.k8s.io/v1";
 const PAUSE: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(20);
 
-fn cluster(
+pub(crate) fn cluster(
     kept: &[&str],
     instead: impl Fn(&Seen) -> Option<Answer> + Send + Sync + 'static,
 ) -> Fake {
@@ -47,15 +47,15 @@ fn cluster(
     })
 }
 
-fn is_dry(seen: &Seen) -> bool {
+pub(crate) fn is_dry(seen: &Seen) -> bool {
     seen.query.contains("dryRun=All")
 }
 
-fn is_of(seen: &Seen, name: &str) -> bool {
+pub(crate) fn is_of(seen: &Seen, name: &str) -> bool {
     seen.method == "POST" && seen.body["metadata"]["name"] == json!(name)
 }
 
-fn sent(fake: &Fake) -> Vec<String> {
+pub(crate) fn sent(fake: &Fake) -> Vec<String> {
     writes(fake)
         .iter()
         .filter(|seen| !is_dry(seen))
@@ -66,12 +66,12 @@ fn sent(fake: &Fake) -> Vec<String> {
         .collect()
 }
 
-fn object(api: &str, kind: &str, metadata: &Value) -> String {
+pub(crate) fn object(api: &str, kind: &str, metadata: &Value) -> String {
     let object = json!({ "apiVersion": api, "kind": kind, "metadata": metadata });
     format!("{object}\n")
 }
 
-fn map(name: &str) -> String {
+pub(crate) fn map(name: &str) -> String {
     object("v1", "ConfigMap", &json!({ "name": name }))
 }
 
@@ -89,7 +89,7 @@ fn running(kind: &str, name: &str, pod: &Value) -> String {
     format!("{object}\n")
 }
 
-async fn asked(harness: &Harness, function: &str, text: &str, agreed: bool) -> Reply {
+pub(crate) async fn asked(harness: &Harness, function: &str, text: &str, agreed: bool) -> Reply {
     let mut params = json!({ "cluster": PRODUCTION, "namespace": "shop", "text": text });
     if function == CREATE {
         params["agreed"] = json!(agreed);
@@ -102,7 +102,7 @@ pub(crate) fn parts(reply: &Reply, part: &str) -> Vec<Value> {
     objects.iter().map(|object| object[part].clone()).collect()
 }
 
-fn told(name: &str) -> Vec<AuditEvent> {
+pub(crate) fn told(name: &str) -> Vec<AuditEvent> {
     journal()
         .into_iter()
         .filter(|event| event.function == CREATE && event.params["name"] == json!(name))
@@ -243,12 +243,7 @@ async fn what_the_level_and_the_namespaces_do_not_give_is_closed_and_the_cluster
             object("v1", "Namespace", &json!({ "name": "keel-access" })),
             "create_own",
         ),
-        (
-            "full",
-            "null",
-            object("v1", "Secret", &one),
-            "create_secret",
-        ),
+        ("full", "null", object("v1", "Secret", &one), "secrets_off"),
         (
             "full",
             "null",

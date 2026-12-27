@@ -79,6 +79,12 @@ pub struct ObjectRow {
     pub uid: String,
 }
 
+impl Making {
+    pub(crate) fn is_secret(self) -> bool {
+        matches!(self, Self::Known(entry) if entry.id == SECRET)
+    }
+}
+
 impl AddressKind {
     pub(crate) fn read(text: &str) -> Option<Self> {
         if text.contains('.') {
@@ -95,7 +101,7 @@ impl AddressKind {
         }
     }
 
-    fn is_secret(&self) -> bool {
+    pub(crate) fn is_secret(&self) -> bool {
         matches!(self, Self::Known(entry) if entry.id == SECRET)
     }
 
@@ -298,7 +304,7 @@ pub enum Refusal {
     CreateFull,
     CreateUnknown,
     CreateOwn,
-    CreateSecret,
+    CreateUnseen,
     Kind,
     Closed,
     Absent,
@@ -320,7 +326,7 @@ impl Refusal {
             Self::CreateFull => "create_full",
             Self::CreateUnknown => "create_unknown",
             Self::CreateOwn => "create_own",
-            Self::CreateSecret => "create_secret",
+            Self::CreateUnseen => "create_unseen",
             Self::Kind => "kind",
             Self::Closed => "closed",
             Self::Absent => "absent",
@@ -389,7 +395,7 @@ impl Refusal {
             | Self::TerminalOwn
             | Self::CreateUnknown
             | Self::CreateOwn
-            | Self::CreateSecret
+            | Self::CreateUnseen
             | Self::Kind
             | Self::Closed
             | Self::Absent
@@ -432,7 +438,7 @@ impl From<Refusal> for KeelError {
             | Refusal::CreateFull
             | Refusal::CreateUnknown
             | Refusal::CreateOwn
-            | Refusal::CreateSecret
+            | Refusal::CreateUnseen
             | Refusal::Closed => KeelError::forbidden(key),
             Refusal::Kind => KeelError::validation(key),
             _ => KeelError::unavailable(key),
@@ -689,9 +695,6 @@ impl Gate {
             Making::Any | Making::Custom => None,
         };
         let is = |id: &str| entry.is_some_and(|entry| entry.id == id);
-        if is(SECRET) {
-            return Err(Refusal::CreateSecret);
-        }
         let is_of_keel = match spot {
             Spot::Open => false,
             Spot::Whole(name) => is(NAMESPACE) && name == account::NAMESPACE,
@@ -709,6 +712,9 @@ impl Gate {
         };
         if !is_given {
             return Err(Refusal::CreateFull);
+        }
+        if is(SECRET) {
+            self.secrets()?;
         }
         let is_whole =
             matches!(spot, Spot::Whole(_)) || entry.is_some_and(|entry| !entry.namespaced);
@@ -1161,9 +1167,27 @@ mod tests {
         ] {
             assert_eq!(creates(gate, text), expected, "{text}");
         }
-        for gate in [&view, &work, &narrow, &whole] {
+        let allowing = |access: &str| choosing(access, &["shop"], "except", &["bank"]);
+        let (seen, blind) = (
+            allowing("full"),
+            choosing("full", &["shop"], "only", &["blog"]),
+        );
+        for (gate, text, expected) in [
+            (&allowing("view"), "secret shop", Refusal::CreateViewOnly),
+            (&allowing("work"), "secret shop", Refusal::CreateFull),
+            (&whole, "secret shop", Refusal::SecretsOff),
+            (&whole, "secret *", Refusal::SecretsOff),
+            (&seen, "secret bank", Refusal::Outside),
+            (&hiding, "secret bank", Refusal::LeftOut),
+            (&blind, "secret *", Refusal::NothingRead),
+        ] {
+            assert_eq!(creates(gate, text), Err(expected), "{text}");
+        }
+        assert_eq!(creates(&seen, "secret *"), Ok(()));
+        assert_eq!(creates(&seen, "secret shop"), Ok(()));
+        for gate in [&view, &work, &narrow, &whole, &hiding] {
             for (text, expected) in [
-                ("secret shop", Refusal::CreateSecret),
+                ("secret keel-access", Refusal::CreateOwn),
                 ("unknown *", Refusal::CreateUnknown),
                 ("config_map keel-access", Refusal::CreateOwn),
                 ("custom keel-access", Refusal::CreateOwn),
@@ -1323,7 +1347,7 @@ mod tests {
             (Refusal::CreateFull, "create_full", json!({})),
             (Refusal::CreateUnknown, "create_unknown", json!({})),
             (Refusal::CreateOwn, "create_own", json!({})),
-            (Refusal::CreateSecret, "create_secret", json!({})),
+            (Refusal::CreateUnseen, "create_unseen", json!({})),
             (own.refusal(&missing), "absent", json!({})),
             (
                 own.refusal(&Error::Timeout { sent: true }),

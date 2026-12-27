@@ -195,7 +195,7 @@
           "terminal": "Can open a terminal in pods"
         },
         "secrets": "Secrets",
-        "secretsHint": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+        "secretsHint": "Off: Keel sees nothing of them, and Helm releases stay hidden. On together with \"Everything\": Secrets can also be created from YAML",
         "secretsShow": "Let Keel show values of Secrets",
         "secretsWarning": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
         "showToken": "Show the token",
@@ -326,7 +326,7 @@
         "name": "Only for Keel. Nothing changes in the cluster",
         "named": "With \"Only look\" Keel sees only these namespaces. With the other levels it changes things only in them but reads the whole cluster, Config Maps included",
         "namespaces": "With \"Only look\" Keel sees only these namespaces. With the other levels it changes things only in them but reads the whole cluster, Config Maps included. Empty means the whole cluster",
-        "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+        "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden. On together with \"Everything\": Secrets can also be created from YAML",
         "server": "The panel must be able to reach it",
         "terminal": "Runs commands inside pods: they read the Secrets, the variables and the token of the pod, change its data and act in the cluster with the rights of the pod itself, even when Secrets are not shown and the level is \"Only look\". A privileged pod gives access to the node itself. Choose only the namespaces where the terminal is needed",
         "way": "A service account has only the rights you choose here"
@@ -1175,11 +1175,13 @@
       "create": {
         "error": {
           "absent": "This cluster does not know such a kind. The program that adds it may not be installed",
+          "base64": "This value is not base64. Put plain text under stringData",
           "body": "{path} is not written the way the cluster keeps it",
           "changed": "The access to the cluster changed in the meantime. This object was not sent",
           "definition": "This kind is defined in the same text. Create the definition first, then the object",
           "empty": "The text holds no objects",
           "exists": "{object} already exists. It is left as it is. Give the new object another name, or change the one that is there",
+          "forbidden": "The cluster forbade it: a quota or an admission rule. Its words are not shown, because they can repeat a value",
           "home": "Choose a namespace above or name one in the text",
           "late": "The time for one creation ran out. This object was not sent and can be created again",
           "list": "A list is not created as one object. Put its objects one after another with a line of --- between them",
@@ -1219,6 +1221,7 @@
           "unchecked": "Not checked",
           "unsent": "Not sent"
         },
+        "overloaded": "The cluster is overloaded. Try again in a moment",
         "risk": {
           "admission": "The object takes part in accepting what is written to the cluster. It can see new objects, Secrets among them, and change or refuse any of them",
           "all_capabilities": "The container {container} gets all the capabilities of the kernel. With them it can take over the node",
@@ -1240,6 +1243,7 @@
         "submit": "Create",
         "title": "Create from YAML",
         "unknown_field": "The cluster does not know this field",
+        "unspoken": "Its words are not shown, because they can repeat a value",
         "view": {
           "allCreated": "All {count} objects are created.",
           "blocked": "{count} of {total} objects cannot be created.",
@@ -1307,6 +1311,7 @@
           "unnamed": "Object",
           "yaml": "YAML"
         },
+        "warned": "The cluster gave warnings. They are not shown, because they can repeat a value",
         "warns": "The cluster warns: {text}",
         "wrong_type": "This field takes a value of the type {type}"
       },
@@ -1386,13 +1391,13 @@
           "text": "The account of Keel lives in it, so nothing is created there",
           "title": "This is the namespace of Keel itself"
         },
-        "create_secret": {
-          "text": "Remove the Secret from the text. The rest can be created",
-          "title": "Secrets are not created here yet"
-        },
         "create_unknown": {
           "text": "Keel has no page for objects of this kind, so it does not create them either",
           "title": "Keel does not create such objects"
+        },
+        "create_unseen": {
+          "text": "You may not see Secrets, so you cannot create them either",
+          "title": "Secrets are closed to you"
         },
         "create_view_only": {
           "text": "Keel is connected without the right to change anything. The level of access is chosen in the settings of the cluster",
@@ -1951,6 +1956,7 @@
     },
     "secret": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {

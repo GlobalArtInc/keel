@@ -159,7 +159,7 @@ fn a_bare_number_with_a_leading_zero_is_read_as_octal() {
         let value = json!({ "a": expected });
         assert_eq!(read(&text), Ok(value.clone()), "{text}");
         let many = read_many(&format!("b: 1\n---\n{text}")).unwrap();
-        assert_eq!(many[1].value, value, "{text}");
+        assert_eq!(json!(many[1].root), value, "{text}");
         assert_eq!(read(&write(&value).unwrap()), Ok(value));
     }
 }
@@ -200,7 +200,7 @@ d: |
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         for (found, (line, end_line, value)) in found.iter().zip(&expected) {
             assert_eq!((found.line, found.end_line), (*line, *end_line));
-            assert_eq!(found.value, *value);
+            assert_eq!(json!(found.root), *value);
             let own = lines[line - 1..*end_line].concat();
             assert_eq!(read(&own).unwrap(), *value);
             let shown = format!("Document(lines {line}-{end_line})");
@@ -211,7 +211,7 @@ d: |
         assert!(read_many(text).unwrap().is_empty(), "{text:?}");
     }
     let hidden = read_many("# a\u{85}b: 1\n").unwrap();
-    assert_eq!(hidden[0].value, json!({ "b": 1 }));
+    assert_eq!(json!(hidden[0].root), json!({ "b": 1 }));
 }
 
 #[test]
@@ -302,7 +302,7 @@ proptest! {
         if let Ok(value) = read(&text) {
             let found = read_many(&text).unwrap();
             prop_assert_eq!(found.len(), 1);
-            prop_assert_eq!(&found[0].value, &value);
+            prop_assert_eq!(json!(found[0].root), value);
         }
     }
 

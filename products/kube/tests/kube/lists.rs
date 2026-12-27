@@ -205,7 +205,6 @@ async fn a_list_of_what_a_person_writes_has_a_button_to_create_it_from_yaml() {
             "kube.resource_slice.list",
             "kube.scaled_job.list",
             "kube.scaled_object.list",
-            "kube.secret.list",
             "kube.trigger_authentication.list",
             "kube.validating_webhook.list",
         ]
@@ -213,6 +212,7 @@ async fn a_list_of_what_a_person_writes_has_a_button_to_create_it_from_yaml() {
     for (name, kind) in [
         ("kube.cron_job.list", json!("cron_job")),
         ("kube.config_map.list", json!("config_map")),
+        ("kube.secret.list", json!("secret")),
         ("kube.namespace.list", json!("namespace")),
         ("kube.definition.list", json!("definition")),
         ("kube.custom.list", json!("$screen.params.kind")),

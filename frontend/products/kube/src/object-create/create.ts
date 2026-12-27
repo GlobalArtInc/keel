@@ -16,6 +16,7 @@ export const LOST_KEYS: readonly string[] = [
 ];
 
 const OBJECT = 'kube.object.create';
+const SECRET = 'Secret';
 const VIEW = `${OBJECT}.view`;
 
 export const CREATE_KEYS = {
@@ -270,8 +271,10 @@ function reasonNotes({ outcome, reason, reasons }: MadeObject): Note[] {
   return reason ? [note(tone, reason)] : [];
 }
 
-function warningNotes({ warnings }: MadeObject, t: Translate): Note[] {
-  return warnings.map((text) => note('warning', t(CREATE_KEYS.warns, { text })));
+function warningNotes({ kind, warnings }: MadeObject, t: Translate): Note[] {
+  return warnings.map((text) =>
+    note('warning', kind === SECRET ? text : t(CREATE_KEYS.warns, { text })),
+  );
 }
 
 export function objectItem(object: MadeObject, t: Translate): ObjectItem {

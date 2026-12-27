@@ -31,6 +31,10 @@ impl SecretText {
     pub fn expose(&self) -> &str {
         self.0.trim()
     }
+
+    pub fn whole(&self) -> &str {
+        &self.0
+    }
 }
 
 impl From<Zeroizing<String>> for SecretText {

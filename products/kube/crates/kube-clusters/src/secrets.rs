@@ -18,7 +18,7 @@ use crate::probe;
 use crate::snapshot::same;
 use crate::workload_page::{LIMIT, label, opened, within};
 
-const GET: &str = "kube.secret.get";
+pub(crate) const GET: &str = "kube.secret.get";
 const REVEAL: &str = "kube.secret.reveal";
 const READ: &str = "kube.secret.read";
 const ERROR_GONE: &str = "kube.object.error.gone";
@@ -120,6 +120,10 @@ pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
         .function(get())
         .function(reveal())
         .permission(REVEAL, &[]);
+}
+
+pub(crate) fn are_seen_by<P>(call: &Call<P>) -> Result<bool> {
+    Ok(Viewer::of(call)?.stop(GET, READ).is_none())
 }
 
 fn get() -> FunctionDef {
