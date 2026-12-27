@@ -1096,6 +1096,81 @@ export const SecurityNarrow: Story = {
   },
 };
 
+async function openCrumb(canvasElement: HTMLElement): Promise<void> {
+  await within(canvasElement).findByText('Renew the certificates');
+  await userEvent.click(titleLink(canvasElement));
+  await waitFor(() => expect(openPages(canvasElement)).toHaveLength(3));
+}
+
+export const LongCrumb: Story = {
+  decorators: [
+    withKeel({
+      boot: KEEL_BOOT.one,
+      calls: CALLS,
+      routes: routesTo('note.list'),
+      messages: {
+        note: {
+          list: { title: 'Notes of the installation' },
+          edit: { title: 'Add a site from a backup' },
+        },
+      },
+    }),
+  ],
+  loaders: [
+    () => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('keel.workspace.')) {
+          localStorage.removeItem(key);
+        }
+      }
+      return Promise.resolve({});
+    },
+  ],
+  play: async ({ canvasElement }) => {
+    await openCrumb(canvasElement);
+    await waitFor(() => {
+      const labels = canvasElement.querySelectorAll('phx-tab-bar .cluster_joined .tab__label');
+      expect(labels).toHaveLength(2);
+      for (const label of labels) {
+        expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+        const tab = label.closest('.tab:not(.tab_pinned)');
+        if (tab !== null) {
+          const free = tab.getBoundingClientRect().right - label.getBoundingClientRect().right;
+          expect(free).toBeGreaterThanOrEqual(54);
+        }
+      }
+    });
+  },
+};
+
+export const CrowdedCrumb: Story = {
+  decorators: LongCrumb.decorators,
+  loaders: LongCrumb.loaders,
+  render: () => ({ template: '<div style="max-width: 740px"><keel-layout /></div>' }),
+  play: async ({ canvasElement }) => {
+    await openCrumb(canvasElement);
+    await waitFor(() => {
+      const tabs = canvasElement.querySelectorAll(
+        'phx-tab-bar .cluster_joined .tab:not(.tab_pinned)',
+      );
+      expect(tabs).toHaveLength(2);
+      let cut = 0;
+      for (const tab of tabs) {
+        const label = tab.querySelector('.tab__label');
+        if (label === null) {
+          throw new Error('a tab without a label');
+        }
+        if (label.scrollWidth > label.clientWidth) {
+          cut += 1;
+          const kept = tab.getBoundingClientRect().right - label.getBoundingClientRect().right;
+          expect(kept).toBeLessThanOrEqual(19);
+        }
+      }
+      expect(cut).toBeGreaterThan(0);
+    });
+  },
+};
+
 const AUDIT_CALL = {
   id: '01J8A000000000000000000C14',
   at: '2026-09-14T09:30:00.000Z',

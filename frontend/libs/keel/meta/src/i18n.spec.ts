@@ -184,6 +184,43 @@ describe('lookup', () => {
     expect(lookup(catalogue, 'keel.page.other')).toBeUndefined();
   });
 
+  it.each<[string, string[]]>([
+    ['bare', []],
+    ['title', []],
+    ['note.title', ['keel.title']],
+    ['note.column.title', ['keel.title', 'keel.column.title']],
+    ['dns.zone.column.name', ['keel.column.name', 'keel.zone.column.name']],
+    [
+      'shop.order.line.action.delete',
+      ['keel.line.action.delete', 'keel.order.line.action.delete', 'keel.action.delete'],
+    ],
+    ['shop.order.line.name', ['keel.line.name', 'keel.order.line.name', 'keel.name']],
+    ['shop.order.line.title', ['keel.line.title', 'keel.order.line.title']],
+    ['a.b.action.x', ['keel.action.x', 'keel.b.action.x']],
+    ['a.b.band.x', ['keel.band.x', 'keel.b.band.x']],
+    ['a.b.chart.x', ['keel.chart.x', 'keel.b.chart.x']],
+    ['a.b.column.x', ['keel.column.x', 'keel.b.column.x']],
+    ['a.b.confirm.x', ['keel.confirm.x', 'keel.b.confirm.x']],
+    ['a.b.done.x', ['keel.done.x', 'keel.b.done.x']],
+    ['a.b.page.x', ['keel.page.x', 'keel.b.page.x']],
+    ['a.b.c.d.name', ['keel.c.d.name', 'keel.b.c.d.name', 'keel.d.name']],
+    ['keel.column.id', ['keel.id']],
+    ['keel.page.main', ['keel.main']],
+    ['keel.account.kind', ['keel.kind']],
+  ])('the shared keys of %s are those the server asks for', (key, shared) => {
+    expect(sharedKeys(key)).toEqual(shared);
+  });
+
+  it('an entity of three segments inherits the shared keys too, a title of its own never', () => {
+    const shared: Messages = {
+      keel: { action: { delete: 'Delete' }, name: 'Name', title: 'Title' },
+    };
+    expect(lookup(shared, 'shop.order.line.action.delete')).toBe('Delete');
+    expect(lookup(shared, 'shop.order.line.name')).toBe('Name');
+    expect(lookup(shared, 'shop.order.line.title')).toBeUndefined();
+    expect(lookup(shared, 'keel.account.column.name')).toBeUndefined();
+  });
+
   it('walks nested objects and flat entries alike, as the kernel does', () => {
     expect(lookup(catalogue, 'dns.zone.list.title')).toBe('Zones');
     expect(lookup(catalogue, 'dns.zone.empty')).toBe('No zones');

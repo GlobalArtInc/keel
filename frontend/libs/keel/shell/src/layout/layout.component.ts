@@ -447,6 +447,19 @@ export function plainClick(event: MouseEvent): boolean {
     phx-sidebar.compact phx-sidebar-item.branch ::ng-deep .children {
       display: none;
     }
+    phx-tab-bar ::ng-deep .cluster_joined {
+      flex: 0 1 auto;
+      max-width: none;
+    }
+    phx-tab-bar ::ng-deep .cluster_joined .tab {
+      flex: 1 1 auto;
+    }
+    phx-tab-bar ::ng-deep .cluster_joined .tab:not(.tab_pinned) .tab__title::after {
+      flex: 0 10000 auto;
+      width: 38px;
+      min-width: 0;
+      content: '';
+    }
     .growing {
       display: flex;
       align-items: center;

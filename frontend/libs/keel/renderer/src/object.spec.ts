@@ -175,6 +175,36 @@ describe('keel-object', () => {
     ]);
   });
 
+  it('a list of several items stands in a column, a single one reads as text and an absent value is a muted dash', async () => {
+    const listed: Descriptor = {
+      ...GET,
+      result: {
+        type: 'object',
+        properties: {
+          domains: { type: 'array', items: { type: 'string' } },
+          tags: { type: 'array', items: { type: 'string' } },
+          failure: { type: ['string', 'null'] },
+        },
+      },
+    };
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'keel.account.get': answer({ domains: ['a.org', 'b.org'], tags: ['edge'], failure: null }),
+      },
+    });
+    const fixture = await render(client, { id: ID }, listed);
+    const element: HTMLElement = fixture.nativeElement;
+    const shown = (path: string) => element.querySelector(`phx-prop[data-path="${path}"]`);
+    expect(
+      [...(shown('domains')?.querySelectorAll('li') ?? [])].map((item) => item.textContent),
+    ).toEqual(['a.org', 'b.org']);
+    expect(shown('tags')?.querySelector('li')).toBeNull();
+    expect(shown('tags')?.querySelector('.value-text')?.textContent?.trim()).toBe('edge');
+    expect(shown('failure')?.querySelector('.blank')?.textContent).toBe(EMPTY_VALUE);
+  });
+
   it('a failed read shows the error with its request id and retries on demand', async () => {
     const client = new KeelMockClient({
       boot: BOOT,
@@ -343,6 +373,7 @@ describe('keel-object', () => {
     expect(available?.querySelector('.badge')?.textContent).toBe('0.6.1');
     expect(failure?.querySelector('.badge')).toBeNull();
     expect(failure?.querySelector('.blank')?.textContent).toBe(EMPTY_VALUE);
+    expect(failure?.querySelector('.value-text')?.textContent?.trim()).toBe(EMPTY_VALUE);
   });
 });
 

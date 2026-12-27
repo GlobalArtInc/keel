@@ -82,7 +82,9 @@ export interface CompactAct {
                     @case ('status') {
                       @let status = statusOf(column, row);
                       @let dot = wordless(column, $index);
-                      @if (status.status !== none) {
+                      @if (status.status === none) {
+                        <span class="blank">—</span>
+                      } @else {
                         <span [class.status]="!dot">
                           <span
                             class="mark"
@@ -98,6 +100,9 @@ export interface CompactAct {
                       }
                     }
                     @case ('tag') {
+                      @if (tagText(column, row) === '' && !column.empty) {
+                        <span class="blank">—</span>
+                      }
                       <ng-container
                         *ngTemplateOutlet="pill; context: { column: column, row: row }"
                       />
@@ -148,7 +153,12 @@ export interface CompactAct {
       } @else if (column.kind === 'relative' && !blank(column, row)) {
         <keel-age class="text" [age]="textOf(column, row)" [full]="titleOf(column, row)" />
       } @else {
-        <span class="text" [attr.title]="titleOf(column, row)">{{ textOf(column, row) }}</span>
+        @let text = textOf(column, row);
+        @if (text === '' && column.kind !== 'icon' && untagged(column, row)) {
+          <span class="blank">—</span>
+        } @else {
+          <span class="text" [attr.title]="titleOf(column, row)">{{ text }}</span>
+        }
       }
     </ng-template>
     <ng-template #pill let-column="column" let-row="row">
@@ -163,6 +173,8 @@ export interface CompactAct {
           [attr.title]="text"
           >{{ text }}</span
         >
+      } @else if (column.empty) {
+        <span class="empty aside" [attr.data-column]="column.key">{{ column.empty }}</span>
       }
     </ng-template>
   `,
@@ -231,6 +243,13 @@ export interface CompactAct {
     .empty {
       color: var(--phx-ink-muted);
     }
+    .aside {
+      margin-inline-start: 8px;
+    }
+    .table_stack .aside {
+      display: block;
+      margin: 2px 0 4px;
+    }
     .clickable {
       cursor: pointer;
     }
@@ -241,6 +260,9 @@ export interface CompactAct {
     .button {
       height: 28px;
       padding-block: 0;
+    }
+    .blank {
+      color: var(--phx-ink-muted);
     }
     .status {
       display: inline-flex;
@@ -424,6 +446,10 @@ export class KeelCompactTableComponent {
     const date =
       column.kind === 'moment' || column.kind === 'relative' ? dateOf(column.read(row)) : null;
     return date === null ? this.textOf(column, row) : formatOf(column, column.full, date);
+  }
+
+  protected untagged(column: CompactColumn, row: Row): boolean {
+    return column.tags.every((tag) => this.tagText(tag, row) === '' && !tag.empty);
   }
 
   protected tagText(column: CompactColumn, row: Row): string {

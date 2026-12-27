@@ -721,6 +721,33 @@ describe('keel-field', () => {
     expect(labelsOf(fixture, 'Chosen')).toEqual(['example.netsecondary']);
   });
 
+  it('the kind under an account is said in words', async () => {
+    const client = new KeelMockClient({
+      catalogue: {
+        lang: 'en',
+        messages: { ...MESSAGES, keel: { account: { kind: { reseller: 'Reseller' } } } },
+      },
+      answers: {
+        'keel.account.options': {
+          ok: true,
+          data: { data: [{ value: 'a1', label: 'Acme', hint: 'reseller' }], more: false },
+          meta: { requestId: 'req-accounts' },
+        },
+      },
+    });
+    const descriptor = descriptorWith({
+      type: 'array',
+      items: { type: 'string' },
+      'x-keel': { options: 'keel.account.options' },
+    });
+    const field = buildForm(descriptor, { client }).field('value');
+    if (field === undefined) {
+      throw new Error('no field value');
+    }
+    const fixture = await render(field, client);
+    expect(labelsOf(fixture, 'Available')).toEqual(['AcmeReseller']);
+  });
+
   it('a readonly field renders its control disabled', async () => {
     const descriptor = descriptorWith({ type: 'string' });
     descriptor.ui = {

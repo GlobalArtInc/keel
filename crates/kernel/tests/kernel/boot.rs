@@ -1156,6 +1156,40 @@ async fn a_function_without_an_en_title_key_fails_start_naming_every_missing_key
     database.finish().await;
 }
 
+fn zoned_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<ListQuery, Page<Item>>("zoned.zone.list")
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new("zoned.zone.list.title")
+                .column(Column::new("weight", ColumnType::Number)))
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+    )
+    .i18n(
+        "en",
+        r#"{ "zoned": { "zone": { "list": { "title": "Zones" } } }, "keel": { "zone": { "column": { "weight": "Weight" } } } }"#,
+    );
+    Ok(())
+}
+
+static ZONED: ModuleDef = ModuleDef {
+    id: "zoned",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: zoned_init,
+};
+
+#[tokio::test]
+async fn a_column_translated_by_the_shared_key_of_its_entity_alone_passes_the_start() {
+    start(Composition::new().module(&ZONED))
+        .await
+        .finish()
+        .await;
+}
+
 #[tokio::test]
 async fn dashboard_widgets_and_problem_counts_come_from_the_contributions_and_stay_empty_without_them()
  {
