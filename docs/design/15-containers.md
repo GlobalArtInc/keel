@@ -1079,6 +1079,10 @@ with its field renamed to the one of the form (`target` is `port`).
   stays the second line. The task looks every second. A restart of Keel does not end the wait, it begins
   anew. A cancel ends it: the container stays, the domains do not come back. While it waits, no other
   operation on the container begins and nothing is published on it.
+- The operation keeps which container was asked to be deleted and compares it with the one there is
+  before the server is asked. If another one, made outside Keel, has the name by then, the operation
+  fails with `containers.container.error.recreated` and nothing is deleted. A container the engine no
+  longer has is recognised by the number of its record.
 - After 10 minutes of waiting the operation fails with the last reason, as a rule
   `containers.publication.error.still_leaving`, and the container stays as it was. KeelPanel goes on
   deleting the website by itself, and another deletion of the container waits again, without `unpublish`

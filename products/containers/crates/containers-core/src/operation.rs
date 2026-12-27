@@ -41,6 +41,7 @@ const ERROR_ID: &str = "containers.container.error.operation";
 const ERROR_NOT_CONNECTED: &str = "containers.server.error.not_connected";
 const LOST: &str = "containers.container.error.lost";
 const EXPIRED: &str = "containers.container.error.expired";
+const RECREATED: &str = "containers.container.error.recreated";
 const CANCELLED: &str = "containers.container.error.cancelled";
 const STOPPED: &str = "containers.container.error.stopped";
 const STALLED: &str = "containers.container.error.stalled";
@@ -118,6 +119,7 @@ const STILL_FOR: TimeDelta = TimeDelta::minutes(16);
 const KEPT_FOR: TimeDelta = TimeDelta::days(30);
 const SHOWN_DIGITS: usize = 12;
 const PRESENT: &str = "present";
+const ASKED: &str = "asked";
 const CREDENTIALS: &str = "credentials";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -672,6 +674,17 @@ async fn progress(task: &TaskHandle, done: u64, total: Option<u64>, words: &str)
     }
 }
 
+pub(crate) fn asked_for(row: &container::Model) -> Value {
+    json!({ ASKED: { "id": row.engine_id, "number": row.number } })
+}
+
+fn is_still(asked: &Value, found: &container::Model) -> bool {
+    match (asked["id"].as_str(), &found.engine_id) {
+        (Some(asked), Some(found)) => asked == found,
+        _ => asked["number"].as_i64() == found.number,
+    }
+}
+
 async fn addressed(db: &Db, row: &operation::Model) -> Result<std::result::Result<Value, Reason>> {
     let mut args = row.args.clone();
     let Some(id) = busy::container_in(row) else {
@@ -680,16 +693,21 @@ async fn addressed(db: &Db, row: &operation::Model) -> Result<std::result::Resul
     let Some(found) = container::Entity::find_by_id(id).one(db).await? else {
         return Ok(Err(Reason::plain(NO_CONTAINER)));
     };
+    let refused = |key: &str| Reason {
+        key: key.to_owned(),
+        params: Map::from_iter([("name".to_owned(), json!(row.name))]),
+    };
+    let asked = args.as_object_mut().and_then(|args| args.remove(ASKED));
+    if asked.is_some_and(|asked| !is_still(&asked, &found)) {
+        return Ok(Err(refused(RECREATED)));
+    }
     let which = match (&found.engine_id, found.number) {
         (Some(id), _) => Some(("id", json!(id))),
         (None, Some(number)) if row.op == ops::REMOVE => Some(("number", json!(number))),
         (None, _) => None,
     };
     let Some((kind, value)) = which else {
-        return Ok(Err(Reason {
-            key: ERROR_OFFER.to_owned(),
-            params: Map::from_iter([("name".to_owned(), json!(row.name))]),
-        }));
+        return Ok(Err(refused(ERROR_OFFER)));
     };
     if row.op == ops::REMOVE {
         args["container"] = json!({ kind: value });

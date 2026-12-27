@@ -60,6 +60,7 @@ const UNPUBLISH_FIRST_OFF: &str = "containers.publication.error.unpublish_first_
 const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_first_web_off";
 const IN_PROGRESS: &str = "containers.failed.in_progress";
 const NOT_OFFERED: &str = "containers.container.error.not_offered";
+const RECREATED: &str = "containers.container.error.recreated";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
 fn with_panel(transfer: &Path) -> Builder {
@@ -617,6 +618,30 @@ async fn a_removal_that_waits_goes_on_after_a_restart() {
     harness.clock().advance(TimeDelta::seconds(60));
     removed(&harness, &agent).await;
     ended(&harness, REMOVE, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_container_created_again_outside_while_its_removal_waits_is_not_deleted() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    data(&harness, REMOVE, confirmed(&harness, "api").await).await;
+    waits(&harness, &agent).await;
+    let again = listing(vec![container("api", 'f', "foreign", false)], Vec::new());
+    agent.answers("containers.list", Answer::Gives(again));
+    let database = harness.stop().await;
+
+    let harness = agent
+        .boot_on_of(database, with_panel(transfer.path()))
+        .await;
+    waits(&harness, &agent).await;
+    finished(&harness).await;
+    harness.clock().advance(TimeDelta::seconds(60));
+    ended(&harness, REMOVE, "failed").await;
+    assert_eq!(reason(&harness).await["key"], json!(RECREATED));
+    assert!(agent.asked(OP_REMOVE).is_empty());
     harness.finish().await;
 }
 

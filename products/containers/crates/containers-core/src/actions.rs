@@ -196,9 +196,9 @@ fn remove() -> FunctionDef {
                     server,
                     function: REMOVE,
                     objects: of_container(&row),
+                    args: operation::asked_for(&row),
                     name: row.name,
                     op: ops::REMOVE,
-                    args: json!({}),
                 },
             )
             .await
