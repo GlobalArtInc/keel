@@ -68,6 +68,30 @@
     "restore": {
       "title": "Restore a backup"
     },
+    "schedule": {
+      "error": {
+        "denied": "The panel may not write into its backup directory",
+        "exists": "There is already an archive with this name, and it is not overwritten. Take the copy again",
+        "expression": "The schedule {schedule} is not a time: five fields are needed, as in 0 2 * * *",
+        "failed": "The archive could not be made. The journal of the panel names the reason",
+        "no_place": "The copies need a place: keep at least one on this server or in a storage",
+        "no_room": "There is no room left on the disk for the archive",
+        "no_storage": "Choose the storage the copies go to, or keep none there",
+        "stopped": "The panel was stopped before the copy was whole",
+        "storage_gone": "This storage is not connected any more. Choose another one",
+        "unanswered": "The storage does not answer",
+        "untended": "The copy is made, but the older ones could not be gone through. The journal of the panel names the reason"
+      },
+      "panel": "Scheduled copies of the panel",
+      "problem": {
+        "failed": "The last scheduled copy of the panel did not end well. {error}",
+        "unsent": "The last copy of the panel is not in the storage {storage} yet. {error}. Copies that wait: {waiting}. No more than two of them are kept on this server beyond the chosen number"
+      },
+      "progress": {
+        "keep": "Going through the older copies",
+        "place": "Writing the archive down"
+      }
+    },
     "shortcut": {
       "create": "Back up the panel"
     },

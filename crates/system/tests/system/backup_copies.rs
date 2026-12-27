@@ -43,7 +43,7 @@ use tokio::net::TcpListener;
 
 use crate::backup_storages::{data, given, lock, refused, with};
 
-const PASSWORD: &str = "correct horse battery";
+pub const PASSWORD: &str = "correct horse battery";
 const DOMAIN: &str = "shop.example.com";
 const SOURCE: &str = "site.copy";
 const FOLDER: &str = "server1";
@@ -364,7 +364,7 @@ static QUIET: ModuleDef = ModuleDef {
     },
 };
 
-fn modules() -> Builder {
+pub fn modules() -> Builder {
     Harness::new()
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
@@ -372,15 +372,15 @@ fn modules() -> Builder {
         .module(&MODULE)
 }
 
-struct Stand {
-    harness: Harness,
+pub struct Stand {
+    pub harness: Harness,
     shelf: Arc<Shelf>,
     form: Value,
-    id: Value,
+    pub id: Value,
 }
 
 impl Stand {
-    async fn of(builder: Builder, changes: Value) -> Self {
+    pub async fn of(builder: Builder, changes: Value) -> Self {
         let harness = builder.boot().await;
         let shelf = Arc::<Shelf>::default();
         let place = json!({
@@ -397,7 +397,7 @@ impl Stand {
         }
     }
 
-    fn service<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
+    pub fn service<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
         self.harness
             .registry()
             .services()
@@ -405,11 +405,11 @@ impl Stand {
             .expect("the service")
     }
 
-    async fn rows(&self, sql: &str) -> Vec<String> {
+    pub async fn rows(&self, sql: &str) -> Vec<String> {
         self.harness.database().rows(sql).await
     }
 
-    async fn run(&self, sql: &str) {
+    pub async fn run(&self, sql: &str) {
         self.harness
             .db()
             .execute_unprepared(sql)
@@ -417,7 +417,7 @@ impl Stand {
             .expect("the statement runs");
     }
 
-    async fn until(&self, sql: &str, wanted: &[&str]) {
+    pub async fn until(&self, sql: &str, wanted: &[&str]) {
         let mut found = Vec::new();
         for _ in 0..TRIES {
             found = self.rows(sql).await;
@@ -513,7 +513,7 @@ impl Stand {
         hurried
     }
 
-    async fn pass(&self, is_daily: bool) {
+    pub async fn pass(&self, is_daily: bool) {
         let passed = self.call(PASS, json!({ "daily": is_daily })).await;
         passed.expect("the pass ends");
     }
@@ -525,7 +525,7 @@ impl Stand {
         drain
     }
 
-    async fn call(&self, func: &str, params: Value) -> Result<Value> {
+    pub async fn call(&self, func: &str, params: Value) -> Result<Value> {
         self.service::<dyn Caller>()
             .call(owner(), func, params, CallerOptions::default())
             .await
@@ -558,13 +558,13 @@ impl Stand {
         panic!("{:?} stays in the storage", self.copies());
     }
 
-    async fn problems(&self, wanted: &[&str]) {
+    pub async fn problems(&self, wanted: &[&str]) {
         let scheduler = self.service::<Scheduler>();
         for _ in 0..TRIES {
             if let Ok(started) = scheduler.run_now(POLL_JOB).await {
                 scheduler.wait(started.run).await.expect("an outcome");
             }
-            let open = "SELECT concat_ws('|', key, params_json->>'name', params_json->>'waiting') FROM notify_problem WHERE cleared_at IS NULL";
+            let open = "SELECT concat_ws('|', key, params_json->>'name', params_json->>'waiting') FROM notify_problem WHERE cleared_at IS NULL ORDER BY key";
             if self.rows(open).await == wanted {
                 return;
             }
@@ -607,7 +607,7 @@ async fn commit(tx: Db) {
         .expect("commits");
 }
 
-fn limited(test: impl AsyncFnOnce() + Send + 'static) {
+pub fn limited(test: impl AsyncFnOnce() + Send + 'static) {
     let (ended, end) = channel::<()>();
     let name = thread::current().name().unwrap_or_default().to_owned();
     let running = thread::Builder::new()
@@ -1231,7 +1231,7 @@ fn the_daily_pass_removes_what_expired_and_aborts_what_nobody_sends() {
     });
 }
 
-fn sealing() -> Value {
+pub fn sealing() -> Value {
     json!({ "encrypt": true, "password": PASSWORD, "saved": true })
 }
 

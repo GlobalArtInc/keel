@@ -336,15 +336,7 @@ impl Copies for Ledger {
     }
 
     async fn of(&self, db: &Db, source: &str, ids: &[String]) -> Result<Vec<CopyView>> {
-        Entity::find()
-            .filter(Column::Source.eq(source))
-            .filter(of_sources(ids))
-            .order_by_asc(Column::Id)
-            .all(db)
-            .await?
-            .iter()
-            .map(view)
-            .collect()
+        copies_of(db, source, ids).await
     }
 
     async fn hurry(&self, tx: &Db, source: &str, ids: &[String]) -> Result<usize> {
@@ -438,6 +430,22 @@ impl Copies for Ledger {
     async fn open(&self, db: &Db, id: Id) -> Result<Opened> {
         Opened::of(Held::of(db, self.parts()?, id).await?).await
     }
+}
+
+pub(in crate::backup) async fn copies_of(
+    db: &Db,
+    source: &str,
+    ids: &[String],
+) -> Result<Vec<CopyView>> {
+    Entity::find()
+        .filter(Column::Source.eq(source))
+        .filter(of_sources(ids))
+        .order_by_asc(Column::Id)
+        .all(db)
+        .await?
+        .iter()
+        .map(view)
+        .collect()
 }
 
 async fn holding(tx: &Db, source: &str, ids: &[String]) -> Result<Vec<storage::Model>> {

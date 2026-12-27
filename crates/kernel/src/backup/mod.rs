@@ -23,7 +23,7 @@ pub use dump::DataKey;
 pub use files::KEPT_SUFFIX;
 pub use prechange::{MANIFEST as DUMP_MANIFEST, PreChange};
 pub use restore::{Note, Request, Restore};
-pub use seal::{PASSPHRASE_VARIABLE, Passphrase};
+pub use seal::{FILE as SEALED_KEY_FILE, PASSPHRASE_VARIABLE, Passphrase, SealedKey};
 pub use service::{Created, Handle, Site};
 
 const ERROR_ARCHIVE: &str = "keel.error.backup_archive";

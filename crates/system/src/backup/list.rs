@@ -1,11 +1,18 @@
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
+use keel_sdk::serde_json;
 use keel_sdk::system::{BackupManifest, Backups};
 use keel_sdk::types::{Filter, FilterOp, FilterValue};
 
+use super::keep::Away;
+use super::schedule::SOURCE;
+use super::schedule::archive::{self, Details, ids_of};
+use super::storage::copy::{CopyState, CopyView, copies_of};
+use super::storage::uses::choices;
 use super::{CREATE, LIST, MENU_ICON, RESTORE};
 
 pub const ARCHIVE_SUFFIX: &str = ".tar.zst";
@@ -13,6 +20,45 @@ pub const ERROR_DIRECTORY: &str = "backup.error.directory";
 const SORT_AT: &str = "at";
 const SORT_FILE: &str = "file";
 const SORT_BYTES: &str = "bytes";
+const HERE: &str = "here";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
+#[schemars(crate = "keel_sdk::schemars", rename_all = "lowercase")]
+pub enum Sending {
+    Waiting,
+    Sending,
+    Failed,
+}
+
+impl Sending {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Sending => "sending",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
+#[schemars(crate = "keel_sdk::schemars", rename_all = "lowercase")]
+pub enum ArchiveState {
+    Ready,
+    Sending,
+    Unsent,
+}
+
+impl ArchiveState {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Sending => "sending",
+            Self::Unsent => "unsent",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
@@ -26,6 +72,11 @@ pub struct ArchiveRow {
     pub tables: u32,
     pub sources: u32,
     pub secret_key: bool,
+    pub places: Vec<String>,
+    pub sending: Option<Sending>,
+    pub scheduled: bool,
+    pub customer_data: bool,
+    pub state: ArchiveState,
 }
 
 impl ArchiveRow {
@@ -44,7 +95,62 @@ impl ArchiveRow {
             tables: u32::try_from(manifest.tables.len()).unwrap_or(u32::MAX),
             sources: u32::try_from(manifest.sources.len()).unwrap_or(u32::MAX),
             secret_key: manifest.secret_key,
+            places: vec![HERE.to_owned()],
+            sending: None,
+            scheduled: false,
+            customer_data: manifest.omitted.is_empty(),
+            state: ArchiveState::Ready,
         }
+    }
+
+    fn away(row: &archive::Model, details: Details) -> Self {
+        Self {
+            file: row.file.clone(),
+            bytes: u64::try_from(row.bytes).unwrap_or_default(),
+            at: details.taken_at,
+            keel: details.keel,
+            products: details
+                .products
+                .iter()
+                .map(|product| product.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            tables: details.tables,
+            sources: details.sources,
+            secret_key: details.secret_key,
+            places: Vec::new(),
+            sending: None,
+            scheduled: true,
+            customer_data: details.customer_data,
+            state: ArchiveState::Ready,
+        }
+    }
+
+    fn on_schedule(
+        mut self,
+        row: &archive::Model,
+        copies: &[CopyView],
+        names: &BTreeMap<String, String>,
+    ) -> Self {
+        let stored = row
+            .own(copies)
+            .filter(|copy| copy.state == CopyState::Stored)
+            .filter_map(|copy| names.get(&copy.storage_id).cloned());
+        self.places.extend(stored);
+        self.sending = match row.away(copies) {
+            Away::Nowhere | Away::Stored => None,
+            Away::Sending => Some(Sending::Sending),
+            Away::Queued if row.unsent.is_none() => Some(Sending::Waiting),
+            Away::Queued | Away::Failed => Some(Sending::Failed),
+        };
+        self.state = match self.sending {
+            None => ArchiveState::Ready,
+            Some(Sending::Failed) => ArchiveState::Unsent,
+            Some(Sending::Waiting | Sending::Sending) => ArchiveState::Sending,
+        };
+        self.scheduled = true;
+        self.customer_data = row.customer_data;
+        self
     }
 
     fn value(&self, key: &str) -> String {
@@ -57,6 +163,11 @@ impl ArchiveRow {
             "tables" => self.tables.to_string(),
             "sources" => self.sources.to_string(),
             "secretKey" => self.secret_key.to_string(),
+            "places" => self.places.join(", "),
+            "sending" => self.sending.map_or("", Sending::as_str).to_owned(),
+            "scheduled" => self.scheduled.to_string(),
+            "customerData" => self.customer_data.to_string(),
+            "state" => self.state.as_str().to_owned(),
             _ => String::new(),
         }
     }
@@ -106,7 +217,7 @@ pub fn archive_path(directory: &Path, name: &str) -> Option<PathBuf> {
     is_archive_name(name).then(|| directory.join(name))
 }
 
-async fn rows(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
+async fn here(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
     let directory = backups.directory();
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -141,6 +252,44 @@ async fn rows(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
     Ok(rows)
 }
 
+async fn rows(backups: &dyn Backups, db: &Db) -> Result<Vec<ArchiveRow>> {
+    let scheduled = archive::all(db).await?;
+    let copies = copies_of(db, SOURCE, &ids_of(&scheduled)).await?;
+    let names: BTreeMap<String, String> = choices(db)
+        .await?
+        .into_iter()
+        .map(|storage| (storage.id, storage.name))
+        .collect();
+    let mut found = BTreeSet::new();
+    let mut rows = Vec::new();
+    for row in here(backups).await? {
+        let own = scheduled
+            .iter()
+            .find(|own| own.file == row.file && own.is_of(row.bytes));
+        rows.push(match own {
+            Some(own) => {
+                found.insert(own.id.as_str());
+                row.on_schedule(own, &copies, &names)
+            }
+            None => row,
+        });
+    }
+    let elsewhere = scheduled
+        .iter()
+        .filter(|own| !found.contains(own.id.as_str()) && own.away(&copies) == Away::Stored);
+    for own in elsewhere {
+        match serde_json::from_value(own.details.clone()) {
+            Ok(details) => {
+                rows.push(ArchiveRow::away(own, details).on_schedule(own, &copies, &names));
+            }
+            Err(error) => {
+                tracing::warn!(file = %own.file, error = %error, "what is kept about a copy of the panel is not readable, so it is not listed");
+            }
+        }
+    }
+    Ok(rows)
+}
+
 struct ArchiveSource;
 
 #[async_trait]
@@ -151,7 +300,7 @@ impl ListSource for ArchiveSource {
         let backups = call.require::<dyn Backups>()?;
         let query = call.params();
         let search = query.search.trim().to_lowercase();
-        let mut rows: Vec<ArchiveRow> = rows(backups.as_ref())
+        let mut rows: Vec<ArchiveRow> = rows(backups.as_ref(), call.db())
             .await?
             .into_iter()
             .filter(|row| search.is_empty() || row.file.to_lowercase().contains(&search))
@@ -224,8 +373,6 @@ pub(super) fn list() -> FunctionDef {
 
 #[cfg(test)]
 mod tests {
-    use keel_sdk::serde_json;
-
     use super::*;
 
     fn manifest(at: &str, products: &[&str]) -> BackupManifest {
@@ -244,6 +391,7 @@ mod tests {
             modules: Vec::new(),
             tables: Vec::new(),
             sources: vec!["dns.zonefiles".into()],
+            omitted: Vec::new(),
             config: Vec::new(),
             data: Vec::new(),
             secret_key: true,
@@ -280,6 +428,11 @@ mod tests {
         let json = serde_json::to_value(&row).unwrap();
         assert_eq!(json["secretKey"], json!(true));
         assert_eq!(json["bytes"], json!(2048));
+        assert_eq!(json["places"], json!(["here"]));
+        assert_eq!(json["sending"], json!(null));
+        assert_eq!(json["scheduled"], json!(false));
+        assert_eq!(json["customerData"], json!(true));
+        assert_eq!(json["state"], json!("ready"));
         let filter = |key: &str, op: FilterOp, value: FilterValue| Filter {
             key: key.to_owned(),
             op,

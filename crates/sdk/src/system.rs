@@ -17,6 +17,7 @@ use keel_types::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
+use zeroize::Zeroizing;
 
 use crate::access::AccountScope;
 use crate::call::Call;
@@ -595,6 +596,8 @@ pub struct BackupManifest {
     pub modules: Vec<BackupModule>,
     pub tables: Vec<BackupTable>,
     pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
     pub config: Vec<String>,
     pub data: Vec<String>,
     pub secret_key: bool,
@@ -631,10 +634,34 @@ pub struct BackupCreated {
     pub manifest: BackupManifest,
 }
 
+pub struct BackupPlan {
+    pub customer_data: bool,
+    pub passphrase: Option<Zeroizing<String>>,
+}
+
+impl Default for BackupPlan {
+    fn default() -> Self {
+        Self {
+            customer_data: true,
+            passphrase: None,
+        }
+    }
+}
+
+impl fmt::Debug for BackupPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackupPlan")
+            .field("customer_data", &self.customer_data)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "***"))
+            .finish()
+    }
+}
+
 #[async_trait]
 pub trait Backups: Send + Sync {
     fn directory(&self) -> PathBuf;
     async fn create(&self, archive: &Path) -> Result<BackupCreated>;
+    async fn create_with(&self, archive: &Path, plan: BackupPlan) -> Result<BackupCreated>;
     async fn inspect(&self, archive: &Path) -> Result<BackupManifest>;
     fn admits(&self, manifest: &BackupManifest) -> Result<()>;
     async fn request_restore(&self, archive: &Path, requested_by: &str) -> Result<PathBuf>;

@@ -1,6 +1,6 @@
 use keel_sdk::prelude::*;
 use keel_sdk::types::Envelope;
-use keel_system::backup::{FUNCTIONS, LIST, MENU_PATH, MODULE, storage};
+use keel_system::backup::{FUNCTIONS, LIST, MENU_PATH, MODULE, schedule, storage};
 use keel_testkit::{Harness, tokio};
 
 #[tokio::test]
@@ -23,7 +23,9 @@ async fn backup_alone_boots_with_its_tables_and_lists_an_empty_directory() {
     assert_eq!(
         tables,
         [
+            "backup_archive",
             "backup_copy",
+            "backup_schedule",
             "backup_storage",
             "backup_storage_key",
             "keel_migration_backup",
@@ -40,6 +42,7 @@ async fn backup_alone_boots_with_its_tables_and_lists_an_empty_directory() {
         .into_iter()
         .chain(storage::FUNCTIONS)
         .chain(storage::copy::FUNCTIONS)
+        .chain(schedule::FUNCTIONS)
         .collect();
     assert_eq!(registered.len(), wanted.len());
     for name in wanted {

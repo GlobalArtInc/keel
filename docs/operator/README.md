@@ -654,9 +654,10 @@ The backup of the installation, `keel backup`, does not hold the PostgreSQL data
 ## A storage for copies
 
 Copies that lie only on this server are lost together with it. The panel can be connected to an S3
-storage in another place and sends the backups of sites there. The backups of the panel itself are not
-sent yet, so keep copying those archives off the host yourself. An
-administrator opens the storages from the menu, or at `/f/backup.storage.list` of the panel.
+storage in another place and sends there the backups of sites and the scheduled copies of the panel
+itself (see "Copies of the panel on a schedule" below). A backup of the panel made by hand stays on this
+server, so copy such an archive off the host yourself. An administrator opens the storages from the menu,
+or at `/f/backup.storage.list` of the panel.
 
 Prepare at the provider of the storage:
 
@@ -761,6 +762,34 @@ password of the key file:
 age -d -i keel-copies-<id>.age copy.age > copy
 ```
 
+## Copies of the panel on a schedule
+
+The panel can take a copy of itself at a set time and send it to a storage with a password. It has no
+screen yet and is set from the command line, as root:
+
+```
+runuser -u keel -- keel ctl backup.schedule.edit enabled=true schedule='0 2 * * *' keepLocal=3 storage=<id> keepRemote=30
+runuser -u keel -- keel ctl backup.schedule.run
+runuser -u keel -- keel ctl backup.list
+```
+
+- `schedule` is minute, hour, day, month and weekday in UTC. The panel looks once an hour, so the copy
+  starts within an hour after that time. When the server was off, one copy is made for all it missed.
+- `keepLocal` is how many copies stay on this server and `keepRemote` how many in the storage. Without
+  `storage` the copies stay here only. `backup.schedule.storages` lists the storages that fit: the copy
+  holds the keys of the panel, so it goes only to a storage with a password.
+- **What is in it.** The database and the settings of the panel, but neither the databases of the
+  customers nor their letters: take those from the backups of the sites. `customerData=true` takes the
+  MariaDB databases and the letters along, and the copy grows by their size.
+- **The secret key** of the panel is in a copy that goes to a storage, sealed. The text of the opened key
+  file of the storage opens it (`age -d keel-copies-<id>.age`): give it to `keel restore` in
+  `KEEL_BACKUP_PASSPHRASE`. A copy that stays here only has no secret key.
+- **After a restore** of a copy without the data of customers the accounts, sites and mailboxes are in
+  the panel, the mailboxes are empty, and a database this server does not have gets the state `error`.
+- **When a copy fails or does not arrive**, it stands among the problems of the panel until the next one
+  is good. While the storage does not answer, no more than two copies stay here beyond `keepLocal`.
+- Archives you make yourself are never sent and never removed.
+
 ## Run it
 
 | Task | How |
@@ -775,7 +804,7 @@ age -d -i keel-copies-<id>.age copy.age > copy
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
-Keel never removes the archives of `keel backup`. The copies of the database it takes itself before
+Keel never removes the archives of `keel backup`, only those of the schedule. The copies of the database it takes itself before
 an update and before a restart it also removes itself, each kind on its own: the newest copy of the
 version just updated from or restarted stays, and the newest one of each of the two highest of the
 other versions.

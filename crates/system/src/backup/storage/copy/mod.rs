@@ -25,11 +25,14 @@ use tokio::time::timeout;
 use super::uses::StorageUse;
 use crate::cron::api::CronJob;
 
+pub(in crate::backup) use archive::hex;
 pub use fetch::Fetched;
 pub use open::Opened;
 pub(super) use pass::awake;
 pub(super) use place::{followed, movable};
+pub(in crate::backup) use room::ERROR_OPEN;
 use service::Ledger;
+pub(in crate::backup) use service::copies_of;
 pub use service::{Copies, CopyFault, CopyKind, CopyState, CopyView, Parcel};
 
 pub const SEND: &str = "backup.copy.send";
@@ -86,7 +89,7 @@ fn later(now: DateTime<Utc>) -> DateTime<Utc> {
     now + BEFORE_THE_NEXT_PASS
 }
 
-async fn begin(db: &Db) -> Result<Db> {
+pub(in crate::backup) async fn begin(db: &Db) -> Result<Db> {
     let transaction = db
         .connection()
         .ok_or_else(|| KeelError::unavailable(ERROR_NO_DATABASE))?
@@ -95,7 +98,7 @@ async fn begin(db: &Db) -> Result<Db> {
     Ok(Db::from_transaction(transaction))
 }
 
-async fn commit(tx: Db) -> Result<()> {
+pub(in crate::backup) async fn commit(tx: Db) -> Result<()> {
     let transaction = tx
         .into_transaction()
         .ok()

@@ -16,7 +16,8 @@ use crate::survey::{self, AgentList, bounded};
 
 pub(crate) const SOURCE: &str = "hosting_database.undumped";
 const FILE: &str = "databases.json";
-const REASON: &str = "turned_off";
+const TURNED_OFF: &str = "turned_off";
+const OMITTED: &str = "omitted";
 const NO_DUMP: &str = "hosting.database.error.no_dump";
 const LIST: &str = "hosting.database.error.undumped_list";
 const BATCH: usize = 1000;
@@ -24,6 +25,8 @@ const BATCH: usize = 1000;
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 struct Undumped {
+    #[serde(default)]
+    reason: String,
     databases: Vec<Named>,
 }
 
@@ -33,16 +36,36 @@ struct Named {
     id: String,
 }
 
+pub(crate) async fn write(dir: &BackupDir) -> Result<()> {
+    if dir.customer_data() {
+        return Ok(());
+    }
+    let left = database::Entity::find()
+        .filter(database::Column::ServerId.eq(LOCAL))
+        .filter(database::Column::State.eq(database::STATE_ACTIVE))
+        .order_by_asc(database::Column::Name)
+        .all(dir.db())
+        .await?;
+    if left.is_empty() {
+        return Ok(());
+    }
+    listed(&dir.path().join(FILE), OMITTED, &left).await
+}
+
 pub(crate) async fn record(dumps: &Path, left: &[database::Model]) -> Result<()> {
+    let file = dumps.with_file_name(SOURCE).join(FILE);
+    listed(&file, TURNED_OFF, left).await
+}
+
+async fn listed(file: &Path, reason: &str, left: &[database::Model]) -> Result<()> {
     let databases: Vec<Value> = left
         .iter()
         .map(|row| json!({ "id": row.id, "name": row.name }))
         .collect();
-    let list = serde_json::to_vec_pretty(&json!({ "reason": REASON, "databases": databases }))?;
-    let file = dumps.with_file_name(SOURCE).join(FILE);
-    tokio::fs::write(&file, list)
+    let list = serde_json::to_vec_pretty(&json!({ "reason": reason, "databases": databases }))?;
+    tokio::fs::write(file, list)
         .await
-        .map_err(|error| unusable(&file, error))
+        .map_err(|error| unusable(file, error))
 }
 
 pub(crate) async fn mark(dir: &BackupDir) -> Result<()> {
@@ -53,6 +76,11 @@ pub(crate) async fn mark(dir: &BackupDir) -> Result<()> {
         Err(error) => return Err(unusable(&file, error)),
     };
     let left: Undumped = serde_json::from_slice(&text).map_err(|error| unusable(&file, error))?;
+    let reason = match left.reason.as_str() {
+        OMITTED => "it was asked for without the data of customers",
+        TURNED_OFF => "MariaDB was turned off when it was taken",
+        _ => "this version does not know the reason",
+    };
     let ids: Vec<String> = left.databases.into_iter().map(|row| row.id).collect();
     let mut marked = 0;
     for batch in ids.chunks(BATCH) {
@@ -66,7 +94,8 @@ pub(crate) async fn mark(dir: &BackupDir) -> Result<()> {
     }
     tracing::warn!(
         databases = marked,
-        "the backup carries no dumps of these databases, because MariaDB was turned off when it was taken; those that MariaDB of this server does not have get an error once it runs"
+        reason,
+        "the backup carries no dumps of these databases; those that MariaDB of this server does not have get an error once it runs"
     );
     Ok(())
 }

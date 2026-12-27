@@ -367,6 +367,7 @@ mod tests {
             modules: Vec::new(),
             tables: Vec::new(),
             sources: vec!["dns.zonefiles".into()],
+            omitted: Vec::new(),
             config: vec!["config.yaml".into()],
             data: Vec::new(),
             secret_key: true,

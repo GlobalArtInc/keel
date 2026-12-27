@@ -7,10 +7,14 @@ use chrono::{DateTime, Utc};
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::runtime::{Contributions, Services};
 use keel_sdk::sea_orm::DatabaseConnection;
-use keel_sdk::system::{BackupCreated, BackupManifest, BackupModule, BackupProduct, Backups};
+use keel_sdk::system::{
+    BackupCreated, BackupManifest, BackupModule, BackupPlan, BackupProduct, Backups,
+};
 use keel_sdk::{KeelError, Result as SdkResult};
 use keel_types::Id;
+use zeroize::Zeroizing;
 
+use super::files::PRIVATE_MODE;
 use super::prechange::{self, PreChange};
 use super::restore::Request;
 use super::seal::{Passphrase, SealedKey};
@@ -27,7 +31,6 @@ use crate::secret::Key;
 pub const DIRECTORY: &str = "backups";
 const TLS_DIR: &str = "tls";
 const STAGING_PREFIX: &str = ".staging-";
-const SEALED_MODE: u32 = 0o600;
 
 fn archive_name(version: &str, at: DateTime<Utc>) -> String {
     format!(
@@ -140,20 +143,26 @@ impl Site {
         out: &Path,
         passphrase: Option<&Passphrase>,
     ) -> Result<Created, BackupError> {
+        self.create_with(db, out, passphrase, true).await
+    }
+
+    pub async fn create_with(
+        &self,
+        db: &DatabaseConnection,
+        out: &Path,
+        passphrase: Option<&Passphrase>,
+        customer_data: bool,
+    ) -> Result<Created, BackupError> {
         let parent = match out.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent.to_owned(),
             _ => PathBuf::from("."),
         };
-        fs::create_dir_all(&parent).map_err(|source| BackupError::Create {
-            path: parent.clone(),
-            source,
-        })?;
+        files::private_dir(&parent)?;
         let staging = parent.join(format!("{STAGING_PREFIX}{}", Id::generate()));
-        fs::create_dir_all(&staging).map_err(|source| BackupError::Create {
-            path: staging.clone(),
-            source,
-        })?;
-        let outcome = self.stage(db, &staging, out, passphrase).await;
+        files::private_dir(&staging)?;
+        let outcome = self
+            .stage(db, &staging, out, passphrase, customer_data)
+            .await;
         let _ = fs::remove_dir_all(&staging);
         outcome
     }
@@ -164,6 +173,7 @@ impl Site {
         staging: &Path,
         out: &Path,
         passphrase: Option<&Passphrase>,
+        customer_data: bool,
     ) -> Result<Created, BackupError> {
         let at = self.clock.now();
         let dumped = dump::write(db, &staging.join(archive::DB_DIR)).await?;
@@ -194,12 +204,13 @@ impl Site {
             None => false,
         };
         data.sort();
-        let sources = sources::write_all(
+        let written = sources::write_all(
             &self.contributions,
             &self.services,
             db,
             &staging.join(archive::SOURCES_DIR),
             &self.data_dir,
+            customer_data,
         )
         .await?;
         let manifest = BackupManifest {
@@ -223,7 +234,8 @@ impl Site {
                 })
                 .collect(),
             tables: dumped.tables,
-            sources,
+            sources: written.written,
+            omitted: written.omitted,
             config,
             data,
             secret_key,
@@ -233,10 +245,7 @@ impl Site {
             source,
         })?;
         let manifest_path = staging.join(archive::MANIFEST);
-        fs::write(&manifest_path, text).map_err(|source| BackupError::Write {
-            path: manifest_path,
-            source,
-        })?;
+        files::write_whole(&manifest_path, &text, PRIVATE_MODE)?;
         let bytes = archive::pack(staging, out)?;
         Ok(Created {
             archive: out.to_owned(),
@@ -268,10 +277,12 @@ impl Site {
         passphrase: &Passphrase,
     ) -> Result<(), BackupError> {
         let path = self.data_dir.join(SECRET_KEY_FILE);
-        let text = fs::read_to_string(&path).map_err(|source| BackupError::Read {
-            path: path.clone(),
-            source,
-        })?;
+        let text = fs::read_to_string(&path)
+            .map(Zeroizing::new)
+            .map_err(|source| BackupError::Read {
+                path: path.clone(),
+                source,
+            })?;
         let key = Key::parse_hex(&text).map_err(|source| BackupError::SecretKey {
             path: path.clone(),
             source,
@@ -281,7 +292,7 @@ impl Site {
             what: "the sealed secret key",
             source,
         })?;
-        files::write_whole(&data_staging.join(seal::FILE), &text, SEALED_MODE)
+        files::write_whole(&data_staging.join(seal::FILE), &text, PRIVATE_MODE)
     }
 }
 
@@ -337,8 +348,15 @@ impl Backups for Handle {
     }
 
     async fn create(&self, archive: &Path) -> SdkResult<BackupCreated> {
+        self.create_with(archive, BackupPlan::default()).await
+    }
+
+    async fn create_with(&self, archive: &Path, plan: BackupPlan) -> SdkResult<BackupCreated> {
         let (site, db) = self.attached()?;
-        let created = site.create(db, archive, None).await?;
+        let passphrase = plan.passphrase.map(Passphrase::from);
+        let created = site
+            .create_with(db, archive, passphrase.as_ref(), plan.customer_data)
+            .await?;
         Ok(BackupCreated {
             archive: created.archive,
             bytes: created.bytes,
@@ -416,6 +434,7 @@ mod tests {
             modules: Vec::new(),
             tables: Vec::new(),
             sources: Vec::new(),
+            omitted: Vec::new(),
             config: Vec::new(),
             data: Vec::new(),
             secret_key: false,
