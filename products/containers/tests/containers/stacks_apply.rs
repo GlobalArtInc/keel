@@ -214,6 +214,11 @@ impl Shop {
         self.agent.order(&OPS).split_off(before)
     }
 
+    fn looks_beside_polls(&self) -> Option<usize> {
+        let polls = self.agent.asked("containers.problems").len();
+        self.agent.asked(OP_ADDRESSES).len().checked_sub(polls)
+    }
+
     fn done_by_now(&self) -> usize {
         self.agent.order(&OPS).len()
     }
@@ -512,7 +517,7 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
     };
     let mut shop = Shop::saved(&web_at("'8080:80'")).await;
     assert_eq!(shop.plan().await["checked"]["opens"], json!([]));
-    assert!(shop.agent.asked(OP_ADDRESSES).is_empty());
+    assert_eq!(shop.looks_beside_polls(), Some(0));
 
     let here = json!({ "addresses": ["203.0.113.10", "2001:db8::10"] });
     shop.agent.answers(OP_ADDRESSES, Answer::Gives(here));
@@ -531,11 +536,15 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
     assert!(rows(&shop.harness, STATES).await.is_empty());
 
     asked["open"] = json!(true);
-    let looks = shop.agent.asked(OP_ADDRESSES).len();
+    let looks = shop.looks_beside_polls();
     shop.agent.answers_next(OP_MAKE, made('1'));
     assert_eq!(data(&shop.harness, APPLY, asked).await["opens"], both);
     shop.ended(APPLY, "done").await;
-    assert_eq!(shop.agent.asked(OP_ADDRESSES).len(), looks);
+    eventually(
+        "an apply takes no other look at the addresses",
+        async || shop.looks_beside_polls() == looks,
+    )
+    .await;
     nowhere(&shop.harness, &[PASSWORD, TOKEN]).await;
     let written = rows(&shop.harness, APPLIED).await;
     assert_eq!(written.len(), 1, "{written:?}");

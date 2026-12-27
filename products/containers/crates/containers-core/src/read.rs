@@ -4,13 +4,13 @@ use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::Map;
 use keel::types::ErrorCode;
-use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen};
+use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen, Site};
 use keel_host::api::{Host, SystemInfo, Ticks};
 
 use crate::clean::{INNER, MOST, Sieve};
 use crate::ops;
 use crate::wire::{
-    Container, EngineInfo, Image, Listing, Network, Problem, Sample, Told, Usage, Volume,
+    Addresses, Container, EngineInfo, Image, Listing, Network, Problem, Sample, Told, Usage, Volume,
 };
 
 const ENGINES: [&str; 2] = ["docker", "podman"];
@@ -99,6 +99,7 @@ pub(crate) async fn read(
         .iter()
         .map(|(id, sample)| (id.clone(), load_of(former.samples.get(id), sample)))
         .collect();
+    let addresses: Option<Addresses> = rest.ask(ops::ADDRESSES, json!({})).await;
     let seen = seen(
         &engine,
         &listing,
@@ -106,6 +107,7 @@ pub(crate) async fn read(
         machine.as_ref(),
         former.ticks.as_ref(),
         problems.as_deref(),
+        addresses.as_ref(),
     );
     former.samples = samples;
     former.ticks = machine.and_then(|machine| machine.ticks);
@@ -232,6 +234,7 @@ fn seen(
     machine: Option<&SystemInfo>,
     former: Option<&Ticks>,
     problems: Option<&[Problem]>,
+    addresses: Option<&Addresses>,
 ) -> Seen {
     let counted = |running: bool| {
         let found = listing
@@ -272,6 +275,10 @@ fn seen(
         containers_total: counted(false),
         containers_running: counted(true),
         problems: problems.map(|problems| of_the_server(&engine.problems, problems)),
+        site: addresses.map(|addresses| Site {
+            address: addresses.site,
+            panel_known: addresses.panel_known,
+        }),
     }
 }
 

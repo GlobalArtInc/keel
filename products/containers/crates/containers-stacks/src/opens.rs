@@ -99,7 +99,7 @@ fn is_agreed(turn: &Turn, address: IpAddr, port: &Port) -> bool {
 }
 
 fn is_same(open: &HostPort, address: IpAddr, port: &Port) -> bool {
-    let wanted = HostPort::from(port);
+    let wanted = HostPort::at(address, port);
     let stands = open.address.parse::<IpAddr>();
     stands.is_ok_and(|stands| stands.to_canonical() == address.to_canonical())
         && open.server_port == wanted.server_port

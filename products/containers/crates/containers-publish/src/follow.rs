@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
@@ -10,7 +11,7 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
 
 use crate::api::{Asking, DELETED, Deed, Forgetting, Websites};
 use crate::asker::Asker;
-use crate::change::{NOT_FOUND, Nothing, Opening, Pick, held, is_local, lead};
+use crate::change::{NOT_FOUND, Nothing, Opening, Pick, held, lead, server_of};
 use crate::entity::{LEAVING, publication};
 use crate::keeper::{Keeper, Rows};
 use crate::{MANAGE, READ, port};
@@ -68,12 +69,12 @@ async fn followed(call: &Call<Pick>, keeper: &Keeper) -> Result<Option<String>> 
     let websites = call.require::<dyn Websites>()?;
     let asker = Asker::of(call)?;
     let caller = call.require::<dyn Caller>()?;
-    let is_local = is_local(call, &found).await?;
+    let site = server_of(call, &row.server_id).await?.site_for_websites();
     let to = moved(
         websites.as_ref(),
         &asker,
         caller.as_ref(),
-        is_local,
+        site.ok(),
         &row,
         &found,
     );
@@ -123,11 +124,39 @@ async fn left_behind(call: &Call<Nothing>, keeper: &Keeper) -> Result<Vec<String
     if !websites.may(&asker, Deed::Retarget) {
         return Ok(Vec::new());
     }
-    let Some(server) = call.require::<dyn Servers>()?.local(call.db()).await? else {
-        return Ok(Vec::new());
-    };
+    let caller = call.require::<dyn Caller>()?;
+    let mut ids = Vec::new();
+    for server in call.require::<dyn Servers>()?.list(call.db()).await? {
+        let Ok(site) = server.site_for_websites() else {
+            continue;
+        };
+        for (row, found) in published_on(call, &server.id).await? {
+            let to = moved(
+                websites.as_ref(),
+                &asker,
+                caller.as_ref(),
+                Some(site),
+                &row,
+                &found,
+            );
+            let Some(to) = to.await? else {
+                continue;
+            };
+            match is_open(call.db(), keeper, &found, &to).await {
+                Ok(false) => {}
+                Ok(true) | Err(_) => ids.push(row.id),
+            }
+        }
+    }
+    Ok(ids)
+}
+
+async fn published_on(
+    call: &Call<Nothing>,
+    server: &str,
+) -> Result<Vec<(publication::Model, Subject)>> {
     let rows = live()
-        .filter(publication::Column::ServerId.eq(server.id.as_str()))
+        .filter(publication::Column::ServerId.eq(server))
         .order_by_asc(publication::Column::Id)
         .all(call.db())
         .await?;
@@ -138,34 +167,19 @@ async fn left_behind(call: &Call<Nothing>, keeper: &Keeper) -> Result<Vec<String
         .iter()
         .filter_map(|row| row.container.as_deref())
         .collect();
-    let found: HashMap<String, Subject> = subjects_named(call, &server.id, &names)
+    let found: HashMap<String, Subject> = subjects_named(call, server, &names)
         .await?
         .into_iter()
         .map(|found| (found.name.clone(), found))
         .collect();
-    let caller = call.require::<dyn Caller>()?;
-    let mut ids = Vec::new();
-    for row in &rows {
-        let Some(found) = row.container.as_ref().and_then(|name| found.get(name)) else {
-            continue;
-        };
-        let to = moved(
-            websites.as_ref(),
-            &asker,
-            caller.as_ref(),
-            server.local,
-            row,
-            found,
-        );
-        let Some(to) = to.await? else {
-            continue;
-        };
-        match is_open(call.db(), keeper, found, &to).await {
-            Ok(false) => {}
-            Ok(true) | Err(_) => ids.push(row.id.clone()),
+    let mut published = Vec::with_capacity(rows.len());
+    for row in rows {
+        let found = row.container.as_ref().and_then(|name| found.get(name));
+        if let Some(found) = found.cloned() {
+            published.push((row, found));
         }
     }
-    Ok(ids)
+    Ok(published)
 }
 
 async fn is_open(db: &Db, keeper: &Keeper, found: &Subject, to: &Opening) -> Result<bool> {
@@ -187,7 +201,7 @@ async fn moved(
     websites: &dyn Websites,
     asking: &dyn Asking,
     caller: &dyn Caller,
-    is_local: bool,
+    site: Option<IpAddr>,
     row: &publication::Model,
     found: &Subject,
 ) -> Result<Option<Opening>> {
@@ -203,10 +217,10 @@ async fn moved(
     if port::leads(&found.ports, port, &row.target) {
         return Ok(None);
     }
-    let Some(target) = port::tcp(&found.ports).remove(&port).flatten() else {
+    let Some(target) = port::tcp(&found.ports, site).remove(&port).flatten() else {
         return Ok(None);
     };
-    let fit = port::fit(websites, caller, is_local, found).await?;
+    let fit = port::fit(websites, caller, site, found).await?;
     Ok(fit.contains(&port).then_some(Opening { port, target }))
 }
 

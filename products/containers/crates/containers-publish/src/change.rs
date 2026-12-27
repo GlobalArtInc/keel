@@ -3,7 +3,7 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set,
 };
 use keel_containers_core::api::{Subject, subject, subject_named};
-use keel_containers_servers::api::Servers;
+use keel_containers_servers::api::{Server, Servers, Unfit};
 
 use crate::api::{
     Addresses, Asking, DELETED, Deed, Forgetting, HOSTING_OFF, Wanted, Website, Websites, Withdrawn,
@@ -23,7 +23,9 @@ const GET: &str = "containers.publication.get";
 pub(crate) const NOT_FOUND: &str = "keel.error.not_found";
 const FOREIGN: &str = "containers.publication.error.foreign";
 const CHANGED_OUTSIDE: &str = "containers.publication.error.changed";
-const REMOTE: &str = "containers.publication.error.remote";
+const ADDRESS_UNCONFIRMED: &str = "containers.publication.error.address_unconfirmed";
+const ADDRESS_CHANGED: &str = "containers.publication.error.address_changed";
+const PANEL_UNKNOWN: &str = "containers.publication.error.panel_unknown";
 const LEAVING: &str = "containers.publication.error.leaving";
 const IN_PROGRESS: &str = "containers.failed.in_progress";
 const GONE: &str = "containers.publication.error.gone";
@@ -516,26 +518,34 @@ async fn opening<P>(
     if found.is_busy {
         return Err(refused(IN_PROGRESS));
     }
-    if !is_local(call, found).await? {
-        return Err(refused(REMOTE));
-    }
+    let server = server_of(call, &found.server).await?;
+    let site = server
+        .site_for_websites()
+        .map_err(|unfit| refused(key_of(unfit)))?;
     let on_port = |key: &str| {
         KeelError::validation(key)
             .field(FIELD_PORT)
             .param("port", asked)
     };
     let port = port::inside(asked).ok_or_else(|| on_port(PORT_TCP))?;
-    let target = port::tcp(&found.ports)
+    let target = port::tcp(&found.ports, Some(site))
         .remove(&port)
         .ok_or_else(|| on_port(PORT_MISSING))?
-        .ok_or_else(|| on_port(PORT_ADDRESS))?;
+        .ok_or_else(|| on_port(PORT_ADDRESS).param("address", site.to_string()))?;
     Ok(Opening { port, target })
 }
 
-pub(crate) async fn is_local<P>(call: &Call<P>, found: &Subject) -> Result<bool> {
-    Ok(call
-        .require::<dyn Servers>()?
-        .get(call.db(), &found.server)
+pub(crate) fn key_of(unfit: Unfit) -> &'static str {
+    match unfit {
+        Unfit::Unconfirmed => ADDRESS_UNCONFIRMED,
+        Unfit::Changed => ADDRESS_CHANGED,
+        Unfit::PanelUnknown => PANEL_UNKNOWN,
+    }
+}
+
+pub(crate) async fn server_of<P>(call: &Call<P>, server: &str) -> Result<Server> {
+    call.require::<dyn Servers>()?
+        .get(call.db(), server)
         .await?
-        .is_some_and(|server| server.local))
+        .ok_or_else(|| KeelError::not_found(NOT_FOUND))
 }

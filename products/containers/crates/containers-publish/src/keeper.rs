@@ -8,9 +8,10 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, ContextExt, PermissionCatalogue};
 use keel_containers_core::api::{HostPort, Moved, Publications};
+use keel_containers_servers::api::{Server, Servers};
 
 use crate::api::{Asking, Forgetting, Standing, Websites};
-use crate::change::PORT_LEAVING;
+use crate::change::{NOT_FOUND, PORT_LEAVING, key_of};
 use crate::entity::{LEAVING, held_port, publication};
 use crate::list::may_list;
 use crate::{held, port};
@@ -35,6 +36,7 @@ pub(crate) struct Occupied {
 
 struct Attached {
     websites: Arc<dyn Websites>,
+    servers: Arc<dyn Servers>,
     caller: Arc<dyn Caller>,
     components: Arc<dyn Components>,
     permissions: Arc<dyn PermissionCatalogue>,
@@ -50,6 +52,7 @@ impl Keeper {
         self.0
             .set(Attached {
                 websites: ctx.require::<dyn Websites>()?,
+                servers: ctx.require::<dyn Servers>()?,
                 caller: ctx.require::<dyn Caller>()?,
                 components: ctx.require::<dyn Components>()?,
                 permissions: ctx.require::<dyn PermissionCatalogue>()?,
@@ -191,11 +194,11 @@ impl Attached {
             .websites
             .standing(self.caller.as_ref(), &row.site_id)
             .await?;
-        let held = port::target(port::number(row.port));
+        let held = port::number(row.port);
         Ok(match standing {
-            Standing::Serving(target) => target.as_ref() != Some(&held),
+            Standing::Serving(Some(target)) => port::on_server(&target)? != held,
+            Standing::Serving(None) | Standing::Gone => true,
             Standing::Unsettled => false,
-            Standing::Gone => true,
         })
     }
 
@@ -217,12 +220,20 @@ impl Attached {
         row: &publication::Model,
         container: &str,
         ports: &[HostPort],
+        server: &Server,
     ) -> Result<Option<Moved>> {
         let inside = port::number(row.port);
         if port::leads(ports, inside, &row.target) {
             return Ok(None);
         }
-        let Some(target) = port::tcp(ports).remove(&inside).flatten() else {
+        let site = server.site_for_websites();
+        let Some(target) = port::tcp(ports, site.ok()).remove(&inside) else {
+            return Err(on_port(PORT_PUBLISHED, container, row));
+        };
+        if let Err(unfit) = site {
+            return Err(on_port(key_of(unfit), container, row));
+        }
+        let Some(target) = target else {
             return Err(on_port(PORT_PUBLISHED, container, row));
         };
         if !self.websites.is_here() || !self.websites.is_on(self.components.as_ref()) {
@@ -249,7 +260,7 @@ fn of_others(server: &str, container: &str, port: u16) -> Select<publication::En
         .add(publication::Column::Container.ne(container));
     publication::Entity::find()
         .filter(publication::Column::ServerId.eq(server))
-        .filter(publication::Column::Target.eq(port::target(port)))
+        .filter(publication::Column::Target.ends_with(format!(":{port}")))
         .filter(of_another)
 }
 
@@ -393,12 +404,17 @@ impl Publications for Keeper {
         if attached.websites.is_here() {
             attached.confirm(&unconfirmed(&rows)).await?;
         }
+        let here = attached
+            .servers
+            .get(db, server)
+            .await?
+            .ok_or_else(|| KeelError::not_found(NOT_FOUND))?;
         let mut moved = Vec::new();
         for row in &rows {
             if row.is_leaving() {
                 attached.kept(row, container, ports)?;
             } else {
-                moved.extend(attached.moved(row, container, ports).await?);
+                moved.extend(attached.moved(row, container, ports, &here).await?);
             }
         }
         Ok(moved)

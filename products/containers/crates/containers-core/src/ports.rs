@@ -315,31 +315,33 @@ fn line_of(port: &HostPort) -> String {
     }
 }
 
-fn placed(ports: &[Port], line: &str, row: &container::Model) -> Result<usize> {
+fn placed(ports: &[Port], line: &str, row: &container::Model, site: IpAddr) -> Result<usize> {
     let found = ports
         .iter()
-        .position(|port| line_of(&HostPort::from(port)) == line);
+        .position(|port| line_of(&HostPort::at(site, port)) == line);
     found.ok_or_else(|| changed(row))
 }
 
-fn stands_on(port: &Port) -> IpAddr {
-    port.address.unwrap_or(THIS_SERVER)
+fn stands_on(port: &Port, site: IpAddr) -> IpAddr {
+    port.address.unwrap_or(site)
 }
 
-fn place_of(port: &Port) -> (IpAddr, NonZeroU16, Protocol) {
-    (stands_on(port), port.server_port, port.protocol)
+fn place_of(port: &Port, site: IpAddr) -> (IpAddr, NonZeroU16, Protocol) {
+    (stands_on(port, site), port.server_port, port.protocol)
 }
 
-fn is_open(port: &Port) -> bool {
-    !stands_on(port).is_loopback()
+fn is_open(port: &Port, site: IpAddr) -> bool {
+    let address = stands_on(port, site);
+    !address.is_loopback() && address != site
 }
 
-pub(crate) fn opened_again(recorded: &Recorded) -> Option<String> {
-    let present: Vec<_> = recorded.ports.iter().map(place_of).collect();
+pub(crate) fn opened_again(recorded: &Recorded, site: IpAddr) -> Option<String> {
+    let present = recorded.ports.iter().map(|port| place_of(port, site));
+    let present: Vec<_> = present.collect();
     let previous = recorded.previous.iter().flatten();
     let places: BTreeSet<SocketAddr> = previous
-        .filter(|port| is_open(port) && !present.contains(&place_of(port)))
-        .map(|port| SocketAddr::new(stands_on(port), port.server_port.get()))
+        .filter(|port| is_open(port, site) && !present.contains(&place_of(port, site)))
+        .map(|port| SocketAddr::new(stands_on(port, site), port.server_port.get()))
         .collect();
     let places: Vec<String> = places.iter().map(SocketAddr::to_string).collect();
     (!places.is_empty()).then(|| places.join(", "))
@@ -419,9 +421,10 @@ async fn held<P>(call: &Call<P>, id: &str, recorded: Option<&Recorded>) -> Resul
 }
 
 impl Held {
-    fn place(&self, line: &str, may: fn(&Port) -> bool) -> Result<usize> {
-        let place = placed(&self.ports, line, &self.row)?;
-        if may(&self.ports[place]) {
+    fn place(&self, line: &str, may: fn(&Port, IpAddr) -> bool) -> Result<usize> {
+        let site = self.server.site();
+        let place = placed(&self.ports, line, &self.row, site)?;
+        if may(&self.ports[place], site) {
             Ok(place)
         } else {
             Err(KeelError::conflict(ERROR_OFFER).param("name", self.row.name.as_str()))
@@ -448,24 +451,30 @@ async fn altered<P>(
         server,
         ports: former,
     } = held;
+    let site = server.site();
     let tx = call.tx()?;
     let publications = call.require::<dyn Publications>()?;
     if let Some(port) = &touched {
         let number = port.server_port.get();
-        let place = place_of(port);
+        let place = place_of(port, site);
         let on_field = |error: KeelError| match field {
             Some(field) => error.field(field),
             None => error,
         };
-        if ports.iter().filter(|one| place_of(one) == place).count() > 1 {
+        if ports
+            .iter()
+            .filter(|one| place_of(one, site) == place)
+            .count()
+            > 1
+        {
             let error = KeelError::conflict(ERROR_REPEATED).param("port", number.to_string());
             return Err(on_field(error));
         }
         if is_closed(number) {
             return Err(on_field(KeelError::validation(PORT_CLOSED)));
         }
-        let is_new = former.iter().all(|one| place_of(one) != place);
-        if is_new && HostPort::from(port).is_for_websites() {
+        let is_new = former.iter().all(|one| place_of(one, site) != place);
+        if is_new && HostPort::at(site, port).may_have_websites(&server) {
             let name = field.unwrap_or(SERVER_PORT);
             publications
                 .may_take(tx, &row.server_id, &row.name, number, name)
@@ -476,7 +485,8 @@ async fn altered<P>(
                 })?;
         }
     }
-    let wanted: Vec<HostPort> = ports.iter().map(HostPort::from).collect();
+    let wanted = ports.iter().map(|port| HostPort::at(site, port));
+    let wanted: Vec<HostPort> = wanted.collect();
     publications
         .may_change(tx, &row.server_id, &row.name, &wanted)
         .await?;
@@ -535,19 +545,20 @@ async fn listed<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<Listed>
         return Ok(seen.map(|port| bare(row, port)).collect());
     }
     let ports = read(call, row).await?.ports;
+    let site = server_of(call, row).await?.site();
     let may =
         is_changeable(row, &offers::container(row)) && !Busy::now(call).await?.holds_container(row);
     let publications = call.require::<dyn Publications>()?;
     let mut listed = Vec::with_capacity(ports.len());
     for (place, port) in ports.iter().enumerate() {
-        let shown = bare(row, HostPort::from(port));
+        let shown = bare(row, HostPort::at(site, port));
         if !may {
             listed.push(shown);
             continue;
         }
         let rest = ports.iter().enumerate();
         let rest = rest.filter(|(other, _)| *other != place);
-        let rest: Vec<HostPort> = rest.map(|(_, port)| HostPort::from(port)).collect();
+        let rest: Vec<HostPort> = rest.map(|(_, port)| HostPort::at(site, port)).collect();
         let change = publications.may_change(call.db(), &row.server_id, &row.name, &rest);
         let may_leave = match change.await {
             Ok(_) => true,
@@ -557,8 +568,8 @@ async fn listed<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<Listed>
         listed.push(Listed {
             can_change: is_tcp(port),
             can_remove: may_leave,
-            can_open: may_leave && is_tcp(port) && !is_open(port),
-            can_close: is_tcp(port) && is_open(port),
+            can_open: may_leave && is_tcp(port) && !is_open(port, site),
+            can_close: is_tcp(port) && is_open(port, site),
             ..shown
         });
     }
@@ -644,12 +655,13 @@ fn get() -> FunctionDef {
             let (container, line) = parted(id)?;
             let row = stored(call.db(), container).await?;
             let ports = read(&call, &row).await?.ports;
-            let port = &ports[placed(&ports, line, &row)?];
+            let site = server_of(&call, &row).await?.site();
+            let port = &ports[placed(&ports, line, &row, site)?];
             Ok(Shown {
                 id: id.clone(),
                 port: port.container_port.get(),
                 server_port: port.server_port.get(),
-                address: is_open(port).then(|| stands_on(port).to_string()),
+                address: is_open(port, site).then(|| stands_on(port, site).to_string()),
             })
         })
 }
@@ -690,13 +702,15 @@ fn edit() -> FunctionDef {
             let (container, line) = parted(&asked.id)?;
             let wanted = port_of_this_server(asked.port, Some(asked.server_port))?;
             let held = held(&call, container, asked.recorded.as_ref()).await?;
-            let place = held.place(line, is_tcp)?;
+            let place = held.place(line, |port, _| is_tcp(port))?;
+            let site = held.server.site();
             let former = &held.ports[place];
             let port = Port {
-                address: Some(stands_on(former)),
+                address: Some(stands_on(former, site)),
                 ..wanted
             };
-            if place_of(&port) == place_of(former) && port.container_port == former.container_port {
+            let is_there = place_of(&port, site) == place_of(former, site);
+            if is_there && port.container_port == former.container_port {
                 return Err(KeelError::conflict(ERROR_SAME).field(SERVER_PORT));
             }
             let ports = held.with(place, port.clone());
@@ -724,7 +738,7 @@ fn open() -> FunctionDef {
             let addresses = addresses.ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
             let address = one_of(&asked.address, addresses)?;
             let held = held(&call, container, asked.recorded.as_ref()).await?;
-            let place = held.place(line, |port| is_tcp(port) && !is_open(port))?;
+            let place = held.place(line, |port, site| is_tcp(port) && !is_open(port, site))?;
             let port = Port {
                 address: Some(address),
                 ..held.ports[place].clone()
@@ -745,7 +759,7 @@ fn close() -> FunctionDef {
             let asked = call.params();
             let (container, line) = parted(&asked.id)?;
             let held = held(&call, container, asked.recorded.as_ref()).await?;
-            let place = held.place(line, |port| is_tcp(port) && is_open(port))?;
+            let place = held.place(line, |port, site| is_tcp(port) && is_open(port, site))?;
             let port = Port {
                 address: Some(THIS_SERVER),
                 ..held.ports[place].clone()
@@ -766,7 +780,7 @@ fn remove() -> FunctionDef {
             let asked = call.params();
             let (container, line) = parted(&asked.id)?;
             let held = held(&call, container, asked.recorded.as_ref()).await?;
-            let place = held.place(line, |_| true)?;
+            let place = held.place(line, |_, _| true)?;
             let mut ports = held.ports.clone();
             ports.remove(place);
             altered(&call, REMOVE, held, ports, None, None).await
@@ -817,6 +831,28 @@ mod tests {
             (port("", "80/tcp"), "0.0.0.0:8080/tcp"),
         ] {
             assert_eq!(line_of(&port), expected);
+        }
+    }
+
+    #[test]
+    fn a_port_without_an_address_stands_where_the_server_keeps_its_websites_and_is_not_open() {
+        let site: IpAddr = "10.20.0.5".parse().expect("an address");
+        let port = |address: Option<&str>| Port {
+            address: address.map(|address| address.parse().expect("an address")),
+            server_port: NonZeroU16::new(8080).expect("a port"),
+            container_port: NonZeroU16::new(80).expect("a port"),
+            protocol: Protocol::Tcp,
+        };
+        let bare = port(None);
+        assert_eq!(line_of(&HostPort::at(site, &bare)), "10.20.0.5:8080/tcp");
+        for (address, opens) in [
+            (None, false),
+            (Some("10.20.0.5"), false),
+            (Some("127.0.0.1"), false),
+            (Some("192.0.2.1"), true),
+            (Some("10.20.0.6"), true),
+        ] {
+            assert_eq!(is_open(&port(address), site), opens, "{address:?}");
         }
     }
 

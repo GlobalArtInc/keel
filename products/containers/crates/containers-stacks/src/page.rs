@@ -178,7 +178,7 @@ pub(crate) fn plan() -> FunctionDef {
             let applied = stored.applied(&row)?;
             let looked = look(stored.text(&row)?, applied, row.expected, sight).await?;
             let nowhere = nowhere(&call, &server, &looked).await?;
-            let looked = websites::asked(&call, call.db(), &row.server_id, looked).await?;
+            let looked = websites::asked(&call, call.db(), &server, looked).await?;
             let looked = looked.blocked_by(nowhere);
             Ok(Planned {
                 revision: row.revision,

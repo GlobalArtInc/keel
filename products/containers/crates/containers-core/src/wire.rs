@@ -260,6 +260,10 @@ pub(crate) struct Network {
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Addresses {
     pub(crate) addresses: Vec<IpAddr>,
+    #[serde(default)]
+    pub(crate) site: Option<IpAddr>,
+    #[serde(default)]
+    pub(crate) panel_known: bool,
 }
 
 #[derive(Debug, Deserialize)]

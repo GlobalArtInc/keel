@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use keel::prelude::*;
 use keel::sdk::system::Caller;
@@ -25,18 +25,20 @@ pub(crate) fn number(stored: i32) -> u16 {
     u16::try_from(stored).unwrap_or_default()
 }
 
-pub(crate) fn tcp(ports: &[HostPort]) -> BTreeMap<u16, Option<String>> {
+pub(crate) fn tcp(ports: &[HostPort], site: Option<IpAddr>) -> BTreeMap<u16, Option<String>> {
     let mut found: BTreeMap<u16, Option<u16>> = BTreeMap::new();
     for port in ports {
         if let Some(inside) = inside(&port.container_port) {
             let lowest = found.entry(inside).or_default();
-            let own = port.is_for_websites().then_some(port.server_port);
+            let is_there = site.is_some_and(|site| port.is_for_websites(site));
+            let own = is_there.then_some(port.server_port);
             *lowest = lowest.iter().copied().chain(own).min();
         }
     }
+    let leading = |port: u16| site.map(|site| target(site, port));
     let found = found.into_iter();
     found
-        .map(|(inside, lowest)| (inside, lowest.map(target)))
+        .map(|(inside, lowest)| (inside, lowest.and_then(leading)))
         .collect()
 }
 
@@ -51,29 +53,33 @@ pub(crate) fn holds(ports: &[HostPort], target: &str) -> bool {
 }
 
 fn holds_at(port: &HostPort, held: &str) -> bool {
-    port.is_for_websites() && target(port.server_port) == held
+    port.tcp_address()
+        .is_some_and(|address| target(address, port.server_port) == held)
 }
 
-pub(crate) fn address(subject: &Subject, port: u16) -> Option<String> {
-    let found = subject
+pub(crate) fn place(subject: &Subject, port: u16, site: IpAddr) -> Option<&HostPort> {
+    subject
         .ports
         .iter()
         .filter(|one| inside(&one.container_port) == Some(port))
-        .min_by_key(|one| one.address != Ipv4Addr::LOCALHOST.to_string())?;
-    let address = if found.address.is_empty() {
-        Ipv4Addr::UNSPECIFIED.to_string()
-    } else {
-        found.address.clone()
-    };
-    Some(if address.contains(':') {
-        format!("[{address}]:{}", found.server_port)
-    } else {
-        format!("{address}:{}", found.server_port)
-    })
+        .min_by_key(|one| !one.is_for_websites(site))
 }
 
-pub(crate) fn target(server_port: u16) -> String {
-    format!("http://{}:{server_port}", Ipv4Addr::LOCALHOST)
+pub(crate) fn address(place: &HostPort) -> String {
+    let address = if place.address.is_empty() {
+        Ipv4Addr::UNSPECIFIED.to_string()
+    } else {
+        place.address.clone()
+    };
+    if address.contains(':') {
+        format!("[{address}]:{}", place.server_port)
+    } else {
+        format!("{address}:{}", place.server_port)
+    }
+}
+
+pub(crate) fn target(address: IpAddr, server_port: u16) -> String {
+    format!("http://{}", SocketAddr::new(address, server_port))
 }
 
 pub(crate) fn on_server(target: &str) -> Result<u16> {
@@ -86,11 +92,11 @@ pub(crate) async fn open(
     websites: &dyn Websites,
     asking: &dyn Asking,
     caller: &dyn Caller,
-    is_local: bool,
+    site: Option<IpAddr>,
     subject: &Subject,
 ) -> Result<BTreeSet<u16>> {
     if websites.may(asking, Deed::Publish) {
-        fit(websites, caller, is_local, subject).await
+        fit(websites, caller, site, subject).await
     } else {
         Ok(BTreeSet::new())
     }
@@ -99,13 +105,13 @@ pub(crate) async fn open(
 pub(crate) async fn fit(
     websites: &dyn Websites,
     caller: &dyn Caller,
-    is_local: bool,
+    site: Option<IpAddr>,
     subject: &Subject,
 ) -> Result<BTreeSet<u16>> {
-    if !is_local || !subject.is_own {
+    if !subject.is_own {
         return Ok(BTreeSet::new());
     }
-    let targets: Vec<(u16, String)> = tcp(&subject.ports)
+    let targets: Vec<(u16, String)> = tcp(&subject.ports, site)
         .into_iter()
         .filter_map(|(port, target)| Some((port, target?)))
         .collect();
@@ -126,6 +132,9 @@ pub(crate) async fn fit(
 mod tests {
     use super::*;
 
+    const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const THERE: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 20, 0, 5));
+
     fn at(address: &str, server_port: u16, container_port: &str) -> HostPort {
         HostPort {
             address: address.to_owned(),
@@ -135,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_tcp_port_is_shown_and_only_the_loopback_address_takes_a_website() {
+    fn only_a_tcp_port_is_shown_and_only_the_address_of_the_server_takes_a_website() {
         let subject = Subject {
             id: "c".to_owned(),
             server: "s".to_owned(),
@@ -151,23 +160,29 @@ mod tests {
                 at("192.0.2.1", 9000, "9000/tcp"),
                 at("::1", 9001, "9001/tcp"),
                 at("127.0.0.1", 5353, "53/udp"),
+                at("10.20.0.5", 8082, "80/tcp"),
             ],
         };
-        assert_eq!(
-            tcp(&subject.ports),
-            BTreeMap::from([
-                (80, Some("http://127.0.0.1:8081".to_owned())),
-                (9000, None),
-                (9001, None),
-            ])
-        );
-        for (inside, on_server) in [
-            (80, Some("127.0.0.1:8081")),
-            (9000, Some("192.0.2.1:9000")),
-            (9001, Some("[::1]:9001")),
-            (53, None),
+        for (site, target) in [
+            (None, None),
+            (Some(HERE), Some("http://127.0.0.1:8081")),
+            (Some(THERE), Some("http://10.20.0.5:8082")),
         ] {
-            assert_eq!(address(&subject, inside).as_deref(), on_server, "{inside}");
+            assert_eq!(
+                tcp(&subject.ports, site),
+                BTreeMap::from([(80, target.map(str::to_owned)), (9000, None), (9001, None),]),
+                "{site:?}"
+            );
+        }
+        for (inside, site, on_server) in [
+            (80, HERE, Some("127.0.0.1:8081")),
+            (80, THERE, Some("10.20.0.5:8082")),
+            (9000, HERE, Some("192.0.2.1:9000")),
+            (9001, HERE, Some("[::1]:9001")),
+            (53, HERE, None),
+        ] {
+            let shown = place(&subject, inside, site).map(address);
+            assert_eq!(shown.as_deref(), on_server, "{inside} {site}");
         }
     }
 
@@ -178,16 +193,22 @@ mod tests {
             at("127.0.0.1", 8081, "80/tcp"),
             at("127.0.0.1", 5353, "53/udp"),
         ];
-        assert_eq!(tcp(&ports), BTreeMap::from([(80, Some(target(8081)))]));
-        assert!(leads(&ports, 80, &target(8090)));
-        assert!(!leads(&ports, 81, &target(8090)));
-        assert!(holds(&ports, &target(8090)));
-        assert!(!holds(&ports, &target(5353)));
+        let lowest = BTreeMap::from([(80, Some(target(HERE, 8081)))]);
+        assert_eq!(tcp(&ports, Some(HERE)), lowest);
+        assert!(leads(&ports, 80, &target(HERE, 8090)));
+        assert!(!leads(&ports, 81, &target(HERE, 8090)));
+        assert!(!leads(&ports, 80, &target(THERE, 8090)));
+        assert!(holds(&ports, &target(HERE, 8090)));
+        assert!(!holds(&ports, &target(HERE, 5353)));
     }
 
     #[test]
     fn the_port_of_the_server_is_read_back_from_the_target() {
-        assert_eq!(on_server(&target(8081)).ok(), Some(8081));
+        let sixth = "fd00::5".parse().expect("an address");
+        assert_eq!(target(sixth, 8081), "http://[fd00::5]:8081");
+        for address in [HERE, THERE, sixth] {
+            assert_eq!(on_server(&target(address, 8081)).ok(), Some(8081));
+        }
         assert!(on_server("http://127.0.0.1").is_err());
     }
 

@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel::types::ErrorCode;
 use keel_containers_core::api::{HostPort, Publications};
+use keel_containers_servers::api::Server;
 
 use crate::check::Looked;
 use crate::ready::{Ready, Turn};
@@ -41,7 +42,7 @@ impl Told {
 pub(crate) async fn asked<P>(
     call: &Call<P>,
     db: &Db,
-    server: &str,
+    server: &Server,
     mut looked: Looked,
 ) -> Result<Looked> {
     let Some(ready) = &looked.ready else {
@@ -62,19 +63,20 @@ pub(crate) async fn asked<P>(
 async fn told(
     publications: &dyn Publications,
     db: &Db,
-    server: &str,
+    server: &Server,
     ready: &Ready,
 ) -> Result<Told> {
     let mut told = Told::default();
     let members = ready.members();
     for turn in ready.turns.iter().filter(|turn| turn.deed.makes()) {
         let ports = turn.described.spec.ports.iter();
-        let ports: Vec<HostPort> = ports.map(HostPort::from).collect();
+        let ports = ports.map(|port| HostPort::at(server.site(), port));
+        let ports: Vec<HostPort> = ports.collect();
         let is_of_another = members
             .iter()
             .any(|one| one.name == turn.name() && one.service.as_deref() != Some(turn.service()));
         let kept: &[HostPort] = if is_of_another { &[] } else { &ports };
-        let change = publications.may_change(db, server, turn.name(), kept);
+        let change = publications.may_change(db, &server.id, turn.name(), kept);
         let moved = told.unless_refused(change.await)?.into_iter();
         told.websites.extend(moved.map(|moved| WebsiteRow {
             service: turn.service().to_owned(),
@@ -82,16 +84,16 @@ async fn told(
             from: moved.from,
             to: moved.to,
         }));
-        for port in ports.iter().filter(|port| port.is_for_websites()) {
+        for port in ports.iter().filter(|port| port.may_have_websites(server)) {
             let port = port.server_port;
-            let take = publications.may_take(db, server, turn.name(), port, FIELD_PORTS);
+            let take = publications.may_take(db, &server.id, turn.name(), port, FIELD_PORTS);
             told.unless_refused(take.await)?;
         }
     }
     let names: BTreeSet<&str> = ready.turns.iter().map(Turn::name).collect();
     let members = members.into_iter();
     for one in members.filter(|one| !names.contains(one.name.as_str())) {
-        let change = publications.may_change(db, server, &one.name, &[]);
+        let change = publications.may_change(db, &server.id, &one.name, &[]);
         told.unless_refused(change.await)?;
     }
     Ok(told)

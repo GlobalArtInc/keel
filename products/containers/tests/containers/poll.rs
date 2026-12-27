@@ -12,6 +12,7 @@ const VOLUMES: &str = "SELECT concat_ws('|', name, coalesce(size::text, '-'), us
 const NETWORKS: &str = "SELECT concat_ws('|', name, driver) FROM containers_network";
 const SERVER: &str = "SELECT concat_ws('|', state, engine, engine_version, cores, disk_used, images_size, containers_total, containers_running) FROM containers_server";
 const STATE: &str = "SELECT state FROM containers_server";
+const SITE: &str = "SELECT concat_ws('|', state, coalesce(site_told, '-'), coalesce(site_address, '-'), coalesce(panel_known::text, '-')) FROM containers_server";
 const CLAIMS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(health, '-'), coalesce(want, '-'), coalesce(length(service)::text, '-'), coalesce(to_char(started_at, 'YYYY'), '-'), to_char(seen_at, 'YYYY')) FROM containers_container ORDER BY name";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'containers.%' ORDER BY type";
 
@@ -298,6 +299,28 @@ async fn an_answer_with_claims_nobody_can_believe_is_cleaned_and_its_honest_part
         servers["data"][0]["problem"],
         json!(unsaid("containers.failed.engine_stopped"))
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_address_for_websites_is_the_one_the_server_tells_and_stays_when_it_is_not_read() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    assert_eq!(rows(&harness, SITE).await, ["connected|-|-|-"]);
+    let told = json!({ "addresses": [], "site": "10.20.0.5", "panel_known": true });
+    let unread = Answer::Refuses("containers.failed.addresses", json!({}));
+    for (answer, expected) in [
+        (Answer::Gives(told), "connected|10.20.0.5|-|true"),
+        (unread, "connected|10.20.0.5|-|true"),
+        (
+            Answer::Gives(json!({ "addresses": [] })),
+            "connected|-|-|false",
+        ),
+    ] {
+        agent.answers("containers.addresses", answer);
+        polled(&harness).await;
+        assert_eq!(rows(&harness, SITE).await, [expected]);
+    }
     harness.finish().await;
 }
 

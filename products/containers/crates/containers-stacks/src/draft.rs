@@ -277,7 +277,7 @@ async fn examine<P>(
     };
     let looked = looked(text, applied, expected, sight).await?;
     let nowhere = nowhere(call, server, &looked).await?;
-    let looked = websites::asked(call, call.db(), &server.id, looked).await?;
+    let looked = websites::asked(call, call.db(), server, looked).await?;
     Ok(looked.blocked_by(nowhere))
 }
 

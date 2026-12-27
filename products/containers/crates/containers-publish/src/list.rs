@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
@@ -11,7 +12,7 @@ use crate::api::{
     Websites,
 };
 use crate::asker::Asker;
-use crate::change::{CREATE, DELETE, EDIT, NOT_FOUND, is_local};
+use crate::change::{CREATE, DELETE, EDIT, NOT_FOUND, server_of};
 use crate::entity::{ACTIVE, ERROR, WAITING, publication};
 use crate::keeper::confirmed_gone;
 use crate::{MANAGE, READ, port};
@@ -40,6 +41,7 @@ struct Listed {
     container_name: String,
     port: String,
     address: Option<String>,
+    for_websites: bool,
     publication: Option<String>,
     domain: Option<String>,
     url: Option<String>,
@@ -53,6 +55,8 @@ struct Listed {
 }
 
 struct Ways {
+    site: IpAddr,
+    leads_to: Option<IpAddr>,
     fit: BTreeSet<u16>,
     is_here: bool,
     is_on: bool,
@@ -125,10 +129,13 @@ async fn rows_of(
         })
         .collect();
     let mut looks = websites.look(asker, &places).await?;
-    let is_local = is_local(call, found).await?;
+    let server = server_of(call, &found.server).await?;
     let caller = call.require::<dyn Caller>()?;
+    let leads_to = server.site_for_websites().ok();
     let ways = Ways {
-        fit: port::fit(websites, caller.as_ref(), is_local, found).await?,
+        site: server.site(),
+        leads_to,
+        fit: port::fit(websites, caller.as_ref(), leads_to, found).await?,
         is_here: websites.is_here(),
         is_on: websites.is_on(asker.components()),
     };
@@ -168,7 +175,7 @@ fn listed(
     rights: &Rights,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Vec<Listed> {
-    let ports = port::tcp(&found.ports);
+    let ports = port::tcp(&found.ports, ways.leads_to);
     let mut published: BTreeMap<u16, publication::Model> = rows
         .into_iter()
         .map(|row| (port::number(row.port), row))
@@ -179,30 +186,32 @@ fn listed(
             Some(row) => {
                 let look = looks.remove(&row.site_id);
                 let waits = waits(found, &row, Some(target.as_deref()), ways, say);
-                shown(found, row, look, waits, rights, say)
+                shown(found, row, look, waits, rights, ways.site, say)
             }
             None => Listed {
                 can_publish: rights.open.contains(port),
-                ..bare(found, *port)
+                ..bare(found, *port, ways.site)
             },
         });
     }
     for row in published.into_values() {
         let look = looks.remove(&row.site_id);
         let waits = waits(found, &row, None, ways, say);
-        listed.push(shown(found, row, look, waits, rights, say));
+        listed.push(shown(found, row, look, waits, rights, ways.site, say));
     }
     listed
 }
 
-fn bare(found: &Subject, port: u16) -> Listed {
+fn bare(found: &Subject, port: u16, site: IpAddr) -> Listed {
     let shown = port::shown(port);
+    let place = port::place(found, port, site);
     Listed {
         id: format!("{}:{shown}", found.id),
         container: found.id.clone(),
         container_name: found.name.clone(),
         port: shown,
-        address: port::address(found, port),
+        address: place.map(port::address),
+        for_websites: place.is_some_and(|place| place.is_for_websites(site)),
         publication: None,
         domain: None,
         url: None,
@@ -258,6 +267,7 @@ fn shown(
     look: Option<Look>,
     waits: Option<String>,
     rights: &Rights,
+    site: IpAddr,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Listed {
     let condition = look.as_ref().map(|look| look.condition);
@@ -277,7 +287,7 @@ fn shown(
         note,
         can_edit: rights.can_edit,
         can_unpublish: rights.can_unpublish,
-        ..bare(found, port::number(row.port))
+        ..bare(found, port::number(row.port), site)
     };
     match look {
         Some(look) => Listed {
