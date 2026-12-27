@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use clap::error::ErrorKind;
+use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use keel_host_agent::exec::{self, Target};
 use keel_host_agent::{DEFAULT_TEMPLATES, DEFAULT_USER, Policy};
 use keel_host_agent::{home, journal, software};
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::VERSION;
+use crate::agent;
 use crate::backup::{self, BackupCliError, RESTORE_CLI, describe_manifest};
 use crate::doctor::SupportCliError;
 use crate::error::{Error, describe};
@@ -34,7 +36,7 @@ const HELP: &str = "help";
 const EXIT_CANNOT_EXECUTE: u8 = 126;
 
 #[derive(Debug, Parser)]
-#[command(name = "keel", version = VERSION, about = "The keel installation: serve, migrate, product, ctl, update, backup, restore, doctor, support-bundle and privileged")]
+#[command(name = "keel", version = VERSION, about = "The keel installation: serve, migrate, product, ctl, update, backup, restore, doctor, support-bundle, privileged and agent")]
 pub(crate) struct Cli {
     #[arg(long, global = true, env = "KEEL_CONFIG", value_name = "PATH")]
     pub(crate) config: Option<PathBuf>,
@@ -63,6 +65,10 @@ pub(crate) enum Command {
         about = "The one root code path of the installation: serves the update policy, and the host policy once a product loads the host module"
     )]
     Privileged(PrivilegedArgs),
+    #[command(
+        about = "The console of root on this host: ask the agent and run the commands the products bring, without the panel"
+    )]
+    Agent(AgentArgs),
     #[command(about = "Write a backup archive of the installation, or inspect the manifest of one")]
     Backup(BackupArgs),
     #[command(about = "Restore a backup archive while the service is stopped")]
@@ -98,6 +104,26 @@ pub(crate) struct AgentSoftwareArgs {
     pub(crate) policy: PathBuf,
     #[arg(long, value_name = "ID")]
     pub(crate) job: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AgentArgs {
+    #[arg(long, global = true, default_value = privileged::DEFAULT_SOCKET, value_name = "PATH")]
+    pub(crate) socket: PathBuf,
+    #[arg(long, global = true, default_value = privileged::DEFAULT_OPT, value_name = "DIR")]
+    pub(crate) opt: PathBuf,
+    #[command(subcommand)]
+    pub(crate) action: AgentAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AgentAction {
+    #[command(
+        about = "Whether the agent answers, the versions installed here and what each product tells of this host; exit 1 when the agent does not answer or the block of a product fails"
+    )]
+    Status,
+    #[command(external_subcommand)]
+    Product(Vec<String>),
 }
 
 #[derive(Debug, Args)]
@@ -240,9 +266,16 @@ pub(crate) struct PrivilegedArgs {
     pub(crate) policy: PathBuf,
     #[arg(
         long,
+        default_value = privileged::DEFAULT_NODE,
+        value_name = "PATH",
+        help = "The file that makes this host a node of a cluster: while it exists, the admitted account is the link to the panel"
+    )]
+    pub(crate) node: PathBuf,
+    #[arg(
+        long,
         default_value = DEFAULT_USER,
         value_name = "NAME",
-        help = "The one account whose connections the agent socket admits, checked by peer credentials"
+        help = "The account the agent socket admits for the panel, checked by peer credentials; beside it root is admitted, as the console of the host"
     )]
     pub(crate) user: String,
     #[arg(
@@ -449,7 +482,8 @@ impl Runtime {
             let _ = error.print();
             ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
         };
-        let matches = match known.try_get_matches_from_mut(args) {
+        let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+        let matches = match self.matched(&mut known, &args) {
             Ok(matches) => matches,
             Err(error) => return wrong(error),
         };
@@ -470,7 +504,7 @@ impl Runtime {
         }
     }
 
-    fn known(&self) -> Result<clap::Command, Error> {
+    pub(crate) fn known(&self) -> Result<clap::Command, Error> {
         let mut known = Cli::command();
         for command in &self.commands {
             if command.name == HELP || known.find_subcommand(command.name).is_some() {
@@ -481,8 +515,30 @@ impl Runtime {
         Ok(known)
     }
 
+    pub(crate) fn matched(
+        &self,
+        known: &mut clap::Command,
+        args: &[OsString],
+    ) -> Result<ArgMatches, clap::Error> {
+        let told = known.clone();
+        let error = match known.try_get_matches_from_mut(args) {
+            Ok(matches) => return Ok(matches),
+            Err(error) => error,
+        };
+        let help = matches!(
+            error.kind(),
+            ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        ) && args.iter().any(|arg| arg == agent::NAME);
+        let Some(commands) = help.then(|| self.agent_help()).flatten() else {
+            return Err(error);
+        };
+        told.mut_subcommand(agent::NAME, |agent| agent.after_help(commands))
+            .try_get_matches_from(args)
+    }
+
     fn execute(&self, cli: Cli) -> Result<ExitCode, Error> {
         let command = match cli.command {
+            Command::Agent(args) => return self.agent(args),
             Command::AgentExec(args) => return Ok(agent_exec(args)),
             Command::AgentHome(args) => return Ok(ExitCode::from(home::serve(&args.args))),
             Command::AgentSoftware(args) => return Ok(agent_software(args)),
@@ -549,6 +605,7 @@ impl Runtime {
                         let host = HostPolicy {
                             socket: &args.socket,
                             policy: &args.policy,
+                            node: &args.node,
                             user: &args.user,
                             templates: &args.templates,
                             catalogue: self.host_catalogue()?,
@@ -563,6 +620,7 @@ impl Runtime {
                     }
                     Some(PrivilegedAction::Update(update)) => Ok(privileged_update(update).await),
                 },
+                Command::Agent(args) => self.agent(args),
                 Command::AgentExec(args) => Ok(agent_exec(args)),
                 Command::AgentHome(args) => Ok(ExitCode::from(home::serve(&args.args))),
                 Command::AgentSoftware(args) => Ok(agent_software(args)),
@@ -1174,6 +1232,7 @@ mod tests {
         };
         assert_eq!(args.socket, PathBuf::from("/run/keel/agent.sock"));
         assert_eq!(args.policy, PathBuf::from("/etc/keel/agent.yaml"));
+        assert_eq!(args.node, PathBuf::from("/etc/keel/node.yaml"));
         assert_eq!(args.user, "keel");
         assert_eq!(args.templates, PathBuf::from("/etc/keel/templates"));
         assert!(args.action.is_none());
@@ -1583,8 +1642,9 @@ mod tests {
         }
         static OWN: ProductCommand = named("own");
         static SERVE: ProductCommand = named("serve");
+        static AGENT: ProductCommand = named("agent");
         static HELP: ProductCommand = named("help");
-        for taken in [&SERVE, &HELP, &OWN] {
+        for taken in [&SERVE, &AGENT, &HELP, &OWN] {
             let runtime = Runtime::new().command(&OWN).command(taken);
             assert_eq!(runtime.run_from(["keel", "own"]), ExitCode::FAILURE);
         }

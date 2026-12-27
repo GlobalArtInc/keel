@@ -46,6 +46,7 @@ keel-kube-charts = { path = "products/kube/crates/kube-charts" }
 keel-kube-client = { path = "products/kube/crates/kube-client" }
 keel-kube-clusters = { path = "products/kube/crates/kube-clusters" }
 keel-kube-releases = { path = "products/kube/crates/kube-releases" }
+keel-link = { path = "crates/link" }
 keel-panel = { path = "products/panel" }
 keel-registry = { path = "crates/registry" }
 keel-release = { path = "crates/release" }
@@ -231,6 +232,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-kube-releases]
+opt-level = "s"
+
+[profile.release.package.keel-link]
 opt-level = "s"
 
 [profile.release.package.keel-panel]

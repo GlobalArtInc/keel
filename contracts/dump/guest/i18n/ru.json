@@ -1113,6 +1113,7 @@
         "function": "Функция",
         "ip": "Адрес",
         "module": "Модуль",
+        "nodes": "Узлы",
         "paramsRedacted": "Параметры",
         "principalId": "Идентификатор пользователя",
         "principalLogin": "Пользователь",

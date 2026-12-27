@@ -22,7 +22,7 @@ async fn audit_alone_boots_with_its_table_and_one_owner_write_leaves_one_row_aft
         .database()
         .rows("SELECT count(*)::text FROM keel_migration_audit")
         .await;
-    assert_eq!(applied, ["1"]);
+    assert_eq!(applied, ["2"]);
     let tables = harness
         .database()
         .rows("SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'audit\\_%' ORDER BY table_name")

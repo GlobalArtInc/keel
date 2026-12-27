@@ -200,10 +200,14 @@ overwrite.
 ## The host agent
 
 `keel-privileged.service` serves the host policy of `/etc/keel/agent.yaml` on
-`/run/keel/agent.sock`. The socket admits the account `keel` alone, checked by peer credentials
-(`--user` names another account for a rehearsal). Every operation of the catalogue is one line in
-`journalctl -u keel-privileged` with the actor, the request id and the outcome, and a request
-outside the policy is refused with `host.error.policy` and appears there too. A
+`/run/keel/agent.sock`. The socket admits two uids, checked by peer credentials: the account `keel`
+(`--user` names another account for a rehearsal), and root, which may only read and call the
+operations kept for the console of the host; any other is turned away. Root connects with
+`keel agent`, which needs neither the panel nor the database: `keel agent status` tells whether the
+agent answers and which versions are installed, and `keel agent --help` lists the commands the
+products bring. Every operation of the catalogue is one line in `journalctl -u keel-privileged` with
+the actor, the request id, the caller and the outcome, and a request outside the policy is refused
+with `host.error.policy` and appears there too. A
 `host.user.delete` that had to end processes adds one more line with the outcome
 `processes_stopped`, the same actor and request id, the user, its uid and the number of processes
 sent SIGTERM and SIGKILL, summed over the rounds, and the number of rounds:

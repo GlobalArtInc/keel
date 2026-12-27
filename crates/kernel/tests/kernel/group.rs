@@ -388,6 +388,9 @@ fn edit(multi: &[&str]) -> FunctionDef {
             .multi(multi.iter().copied()))
         .handler(|call: Call<CardEdit>| async move {
             let params = call.params();
+            if let Some(node) = params.id {
+                call.on_node(node);
+            }
             TRACE
                 .handled
                 .lock()
@@ -892,6 +895,12 @@ async fn a_group_edit_above_the_threshold_becomes_a_job_of_chunks() {
         ]
     );
     assert_eq!(RUNNER.spawned_for(&caller).len(), 1);
+    let audited = TRACE.audit_of(&format!("task-{id}"));
+    assert_eq!(audited.len(), 1);
+    assert_eq!(
+        audited[0].nodes, ids,
+        "the chunks and their rows share one list"
+    );
     harness.finish().await;
 }
 

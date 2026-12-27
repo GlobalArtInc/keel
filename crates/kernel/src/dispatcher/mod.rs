@@ -201,12 +201,15 @@ fn audited(def: &FunctionDef) -> bool {
     def.mode() == Mode::Write || matches!(def.kind(), Kind::Download | Kind::Upload | Kind::Stream)
 }
 
+type Nodes = Arc<Mutex<Vec<Id>>>;
+
 struct Origin {
     client: Option<Client>,
     tz: Tz,
     task: Option<TaskHandle>,
     handled: Arc<AtomicBool>,
     signed_in: SignedIn,
+    nodes: Nodes,
     pipe: bool,
 }
 
@@ -215,6 +218,7 @@ struct Recorded {
     client: Option<Client>,
     handled: Arc<AtomicBool>,
     signed_in: SignedIn,
+    nodes: Nodes,
 }
 
 impl Recorded {
@@ -233,6 +237,7 @@ impl Recorded {
             client,
             handled,
             signed_in,
+            nodes,
         } = self;
         let refused = outcome.is_err() && !handled.load(Ordering::SeqCst);
         target.prepared.drop_undeclared(def.key(), &mut params);
@@ -270,6 +275,7 @@ impl Recorded {
             params,
             subject,
             result,
+            nodes: listed(&nodes),
             outcome: match outcome {
                 Ok(_) => AuditOutcome::Committed,
                 Err(error) => AuditOutcome::Failed {
@@ -280,6 +286,10 @@ impl Recorded {
             elapsed,
         }
     }
+}
+
+fn listed(nodes: &Nodes) -> Vec<Id> {
+    nodes.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 fn subject(def: &FunctionDef, params: &Value) -> Option<String> {
@@ -311,17 +321,19 @@ struct CallShared {
     function: String,
     handled: Arc<AtomicBool>,
     signed_in: SignedIn,
+    nodes: Nodes,
 }
 
 type Shared = Arc<CallShared>;
 type SignedIn = Arc<Mutex<Option<String>>>;
 
 impl CallShared {
-    fn of(function: &str, handled: Arc<AtomicBool>, signed_in: SignedIn) -> Self {
+    fn of(function: &str, handled: Arc<AtomicBool>, signed_in: SignedIn, nodes: Nodes) -> Self {
         Self {
             function: function.to_owned(),
             handled,
             signed_in,
+            nodes,
             ..Self::default()
         }
     }
@@ -545,12 +557,14 @@ impl Dispatcher {
         let outside = options.task.is_none();
         let handled = Arc::new(AtomicBool::new(false));
         let signed_in = SignedIn::default();
+        let nodes = Nodes::default();
         let recorded =
             (audited(target.function.def()) && self.inner.audit.is_some()).then(|| Recorded {
                 params: params.clone(),
                 client: options.client.clone(),
                 handled: handled.clone(),
                 signed_in: signed_in.clone(),
+                nodes: nodes.clone(),
             });
         let outcome = self
             .inner
@@ -566,6 +580,7 @@ impl Dispatcher {
                     task: options.task,
                     handled,
                     signed_in,
+                    nodes,
                     pipe: options.pipe,
                 },
             )
@@ -756,6 +771,7 @@ impl Inner {
             def.name(),
             origin.handled.clone(),
             origin.signed_in.clone(),
+            origin.nodes.clone(),
         ));
         if def.is_pipe() {
             return self
@@ -769,6 +785,7 @@ impl Inner {
             .signed_in(origin.signed_in.clone())
             .tz(origin.tz)
             .task(origin.task.clone())
+            .nodes(after.nodes.clone())
             .read(self.db.clone());
         let group = group::detect(def, target.function.descriptor(), &params)?;
         match &group {
@@ -893,6 +910,7 @@ impl Inner {
                         .signed_in(origin.signed_in)
                         .tz(origin.tz)
                         .task(origin.task)
+                        .nodes(after.nodes.clone())
                         .extra(extra)
                         .write(transaction);
                     let work = match group {
@@ -1376,6 +1394,7 @@ impl Inner {
             .signed_in(after.signed_in.clone())
             .tz(outer.tz())
             .task(outer.task().cloned())
+            .nodes(outer.nodes())
             .invoker(Arc::new(LocalInvoker {
                 inner: self.clone(),
                 after: after.clone(),

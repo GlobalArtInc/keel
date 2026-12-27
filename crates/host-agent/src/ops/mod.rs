@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
+use crate::peer::{Caller, Peer};
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::postgres::{self, Cluster};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
@@ -100,6 +101,7 @@ const NAME_LIMIT: usize = 32;
 pub(crate) struct Context {
     policy: Policy,
     admitted: u32,
+    node: bool,
     templates: PathBuf,
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
@@ -162,6 +164,7 @@ impl Context {
         Self {
             policy,
             admitted,
+            node: false,
             templates,
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
@@ -178,8 +181,17 @@ impl Context {
         &self.templates
     }
 
+    pub(crate) fn on_node(mut self, node: bool) -> Self {
+        self.node = node;
+        self
+    }
+
     pub(crate) fn admitted(&self) -> u32 {
         self.admitted
+    }
+
+    pub(crate) fn peer(&self, uid: u32) -> Option<Peer> {
+        Peer::of(uid, self.admitted, self.node)
     }
 
     pub(crate) fn extend(
@@ -191,6 +203,9 @@ impl Context {
             let name = operation.name().to_owned();
             if name.starts_with(CATALOGUE_PREFIX) || name == OP_MARIADB_EXEC {
                 return Err(AgentError::BuiltIn(name));
+            }
+            if operation.is_at_console() && operation.is_stream() {
+                return Err(AgentError::StreamAtConsole(name));
             }
             if self.operations.insert(name.clone(), operation).is_some() {
                 return Err(AgentError::OperationTwice(name));
@@ -225,6 +240,41 @@ impl Context {
             .get(&request.op)
             .and_then(Operation::limit)
             .unwrap_or_else(|| self.policy.answer_limit())
+    }
+
+    pub(crate) fn admit(&self, caller: Caller, request: &Request) -> Result<(), Failure> {
+        let op = request.op.as_str();
+        let operation = self.operations.get(op);
+        let at_console = operation.is_some_and(Operation::is_at_console);
+        match caller {
+            Caller::Kernel | Caller::Link if at_console => Err(Failure::policy(format!(
+                "{op} is called at the console of the host alone, not by its {caller}"
+            ))),
+            Caller::Kernel | Caller::Link => Ok(()),
+            Caller::Console if at_console => Ok(()),
+            Caller::Console => {
+                let reads = match operation {
+                    Some(operation) if operation.is_stream() => {
+                        return Err(Failure::policy(format!(
+                            "{op} opens a stream, which the console of the host is not handed"
+                        )));
+                    }
+                    Some(operation) => operation.access_of(&request.args) == Ok(Access::Read),
+                    None if matches!(op, plugin::OP_SPAWN | plugin::OP_STOP) => false,
+                    None => match built_in(request) {
+                        Ok(None) => return Err(unknown(op)),
+                        access => access == Ok(Some(Access::Read)),
+                    },
+                };
+                if reads {
+                    Ok(())
+                } else {
+                    Err(Failure::policy(format!(
+                        "{op} changes the host, and the console of the host calls reads and the operations kept for it"
+                    )))
+                }
+            }
+        }
     }
 
     pub(crate) fn claim(&self, request: &Request) -> Result<Claim, Failure> {
@@ -350,13 +400,20 @@ fn unknown(op: &str) -> Failure {
     )
 }
 
-pub(crate) fn execute(context: &Context, request: &Request) -> Result<Returned, Failure> {
+pub(crate) fn run(context: &Context, peer: Peer, request: &Request) -> Result<Returned, Failure> {
     match context.operations.get(&request.op) {
-        Some(operation) => {
-            extension::run(&context.call(&request.product)?, operation, &request.args)
-        }
-        None => catalogue(context, request).map(Returned::plain),
+        Some(operation) => extension::run(
+            &context.call(&request.product)?,
+            peer,
+            operation,
+            &request.args,
+        ),
+        None => execute(context, request),
     }
+}
+
+pub(crate) fn execute(context: &Context, request: &Request) -> Result<Returned, Failure> {
+    catalogue(context, request).map(Returned::plain)
 }
 
 fn catalogue(context: &Context, request: &Request) -> Result<Value, Failure> {
@@ -753,7 +810,8 @@ mod tests {
     use crate::protocol::{Actor, ERROR_ARGS, ERROR_POLICY};
 
     #[test]
-    fn every_built_in_operation_has_its_access_and_an_invented_one_leaves_no_entry() {
+    fn every_built_in_operation_has_its_access_and_its_callers_and_an_invented_one_leaves_no_entry()
+    {
         let request = |op: &str, product: &str, args: Value| Request {
             id: 1,
             op: op.to_owned(),
@@ -764,6 +822,12 @@ mod tests {
             request_id: "r".to_owned(),
             product: product.to_owned(),
             args,
+        };
+        let policy = Policy::parse("policy:\n  products:\n    demo: {}\n").unwrap();
+        let context = Context::new(policy, 0, PathBuf::new());
+        let callers = |request: &Request| {
+            [Caller::Kernel, Caller::Link, Caller::Console]
+                .map(|caller| context.admit(caller, request).is_ok())
         };
         for (access, names) in [
             (
@@ -789,8 +853,11 @@ mod tests {
             ),
         ] {
             for name in names.split_whitespace() {
-                let found = built_in(&request(name, "demo", Value::Null)).unwrap();
+                let request = request(name, "demo", Value::Null);
+                let found = built_in(&request).unwrap();
                 assert_eq!(found.as_ref(), Some(&access), "{name}");
+                let read = access == Access::Read;
+                assert_eq!(callers(&request), [true, true, read], "{name}");
             }
         }
         let dest = json!({ "root": "dumps", "name": "keel-demo-1" });
@@ -805,14 +872,10 @@ mod tests {
             ),
         ] {
             let shop = Access::Object("postgresql/shop".to_owned());
-            assert_eq!(
-                built_in(&request(op, "demo", args)).unwrap(),
-                Some(shop),
-                "{op}"
-            );
+            let request = request(op, "demo", args);
+            assert_eq!(built_in(&request).unwrap(), Some(shop), "{op}");
+            assert_eq!(callers(&request), [true, true, false], "{op}");
         }
-        let policy = Policy::parse("policy:\n  products:\n    demo: {}\n").unwrap();
-        let context = Context::new(policy, 0, PathBuf::new());
         let claim = |op: &str, product: &str| context.claim(&request(op, product, Value::Null));
         for (op, product, key) in [
             ("host.postgres.dump", "demo", ERROR_ARGS),

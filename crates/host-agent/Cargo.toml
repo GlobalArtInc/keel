@@ -1,6 +1,6 @@
 [package]
 name = "keel-host-agent"
-description = "The server side of the root boundary: the agent socket admitting one uid by its peer credentials, the agent.yaml policy, the operation catalogue, the journal audit and the impersonation helper"
+description = "The server side of the root boundary: the agent socket admitting by peer credentials the account of the panel and root as the console of the host, the agent.yaml policy, the operation catalogue, the journal audit and the impersonation helper"
 version.workspace = true
 license.workspace = true
 edition.workspace = true

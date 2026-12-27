@@ -198,6 +198,19 @@ for forbidden in tokio reqwest hyper axum sea-orm sqlx; do
 done
 echo "keel-release graph checked"
 
+link=$(cargo tree -p keel-link --all-features -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
+if [ -n "$link" ]; then
+  echo "keel-link depends on workspace crates: $link" >&2
+  fail=1
+fi
+for forbidden in axum reqwest sqlx sea-orm tonic; do
+  if cargo tree -p keel-link --all-features -e normal --prefix none | awk '{print $1}' | grep -qx "$forbidden"; then
+    echo "keel-link depends on $forbidden; it carries the link and knows nothing about the database or the panel's HTTP" >&2
+    fail=1
+  fi
+done
+echo "keel-link graph checked"
+
 for forbidden in keel-kernel keel-sdk keel-types; do
   if cargo tree -p keel-bin -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep -qx "$forbidden"; then
     echo "keel-bin depends directly on $forbidden; the binary composes through the facade keel" >&2

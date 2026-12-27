@@ -146,6 +146,7 @@ impl<G: Ground> Tail<G> {
             subject: Some(self.subject.clone()),
             params,
             result: None,
+            nodes: Vec::new(),
             outcome: AuditOutcome::Committed,
             at: call.require::<dyn Clock>()?.now(),
             elapsed: started.elapsed(),

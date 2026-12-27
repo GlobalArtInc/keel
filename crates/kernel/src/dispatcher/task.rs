@@ -174,6 +174,7 @@ impl Inner {
                     task: Some(task.clone()),
                     handled: handled.clone(),
                     signed_in: SignedIn::default(),
+                    nodes: pool.nodes(),
                     pipe: false,
                 },
             ))

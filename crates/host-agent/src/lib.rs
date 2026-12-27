@@ -17,5 +17,6 @@ mod stub;
 
 pub use agent::{Agent, AgentError, Bound, DEFAULT_TEMPLATES, DEFAULT_USER};
 pub use ops::{Access, Jobs, Operation, OperationCall, Template};
+pub use peer::Caller;
 pub use policy::{Policy, PolicyError};
 pub use protocol::Failure;
