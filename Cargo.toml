@@ -54,6 +54,7 @@ keel-panel = { path = "products/panel" }
 keel-registry = { path = "crates/registry" }
 keel-release = { path = "crates/release" }
 keel-sdk = { path = "crates/sdk" }
+keel-storage = { path = "crates/storage" }
 keel-system = { path = "crates/system", default-features = false }
 keel-testkit = { path = "crates/testkit" }
 keel-types = { path = "crates/types" }
@@ -255,6 +256,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-registry]
+opt-level = "s"
+
+[profile.release.package.keel-storage]
 opt-level = "s"
 
 [profile.release.package.keel-system]

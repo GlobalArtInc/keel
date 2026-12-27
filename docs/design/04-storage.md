@@ -19,10 +19,8 @@ database, distinguished by their module prefix; there is nothing per product in 
 Database access goes through sea-orm 1.1 (`sqlx-postgres`, `runtime-tokio-rustls`); modules
 contain no raw sqlx. The connection pool belongs to `keel-kernel`. `keel-sdk` knows nothing about
 the pool: a module receives only the transaction of the current call through `call.tx()`. The
-`keel-storage` crate, the library of remote backup targets (S3) the design foresees, has nothing to
-do with the database and is not built: backups, the per-site archives of M5 included, are written
-to local directories without it, and remote targets wait for a later milestone, see
-[09-operations.md](09-operations.md).
+crate `keel-storage` has nothing to do with the database: it is the client of remote storages for
+backups, see [Backup storages](#backup-storages).
 
 A single engine for the whole line means one SQL dialect, one migrator without extensions, and one
 test matrix instead of the whole class of tests that would have to run against two engines. The
@@ -270,6 +268,57 @@ age -d -i key.age copy.age > copy
 
 On a copy that is cut or damaged it writes the chunks it could verify and exits with an error. What a
 failed run leaves in `copy` is not a copy and is to be thrown away.
+
+## Backup storages
+
+`keel-storage` is a client of S3 and of the storages that speak the same protocol. It is a library
+without a screen, a table or a task; no module uses it yet, and backups still go to local
+directories ([09-operations.md](09-operations.md)). A ready SDK is too large for the size limit of
+the binary, and only a few calls are needed, so the client is our own.
+
+**What it does.** A `Client` works with one `Place`: an address, a bucket, a prefix, a region and
+the way the bucket is named, in the path or in the host name. It writes, reads, measures, lists and
+deletes objects, and it starts, fills, finishes, cancels and lists uploads in parts. Every request
+is signed with Signature Version 4, and the hash of the body is always the real one. Every key is
+taken under the prefix. A key from a list that is outside the prefix or cannot be asked for is
+left out and counted.
+
+**Sending a file.** `send` takes a source of a known length. Below 16 MiB it is one request; from
+there on it goes in parts of 16 MiB, or larger ones when there would be more than 9000 parts. Two
+parts travel at a time, and no more than two are in memory. The caller gets the source back before
+the object is finished and says whether it is right, for example whether the hash of the archive
+fits. A source of another length, a refusal, a stop and a dropped call cancel the upload. When the
+cancelling fails too, the first failure is told together with the id of the upload that stays. An
+upload whose id never arrived, because the answer to its start was lost or the process died, is
+found with `uploads`. After the end the size of the object is compared; the ETag is not, because it
+means something else at every storage.
+
+**Repeats.** A lost connection, a 5xx answer other than 501, 505 and 507, `SlowDown` and
+`RequestTimeout` are repeated up to five times after 1, 4, 15, 60 and 120 seconds. Any other
+refusal ends the call at once. Every request has a time limit that grows with its size.
+
+**Addresses.** The address is `https` and holds no login, query or fragment. Link-local addresses,
+the metadata services of clouds, multicast, the zero network and broadcast are refused. A private
+network and the server itself are allowed, because a storage often stands there. `http` is allowed
+only when every address of the name is private or the server itself. Each new connection looks the
+name up again and goes only to addresses that passed these rules (`keel_types::net`). Redirects are
+not followed, and a proxy from the environment is not used. A certificate is always checked; an
+own CA can be added to the ones the server trusts.
+
+**Region.** The client starts with `us-east-1`. When the storage names another region in a header,
+in `<Region>` or in `<Endpoint>`, the request is repeated once with it, at the same address: the
+address from the answer is never used.
+
+**The check.** `check` walks the steps address, TLS, list, write, read, parts and delete, and tells
+which one failed. It returns the region and the way of naming the bucket that worked, so the caller
+can keep them. The object it writes, `<prefix>/check/<id>`, is removed also when a step fails or
+the caller leaves; when that is not possible, the answer says so.
+
+**Errors.** Every known refusal has a name of its own: the access key, the secret key, the bucket,
+the region, the clock, the right, the room. Any other is a status and a code of letters and digits.
+The text of the storage, the secret key and the signature are in no error and in no debug output.
+The body of an answer is read up to 1 MiB, and a page of a list holds 200 keys so that the longest
+keys fit.
 
 ## Kernel tables
 

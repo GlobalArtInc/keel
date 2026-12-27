@@ -119,7 +119,7 @@ for forbidden in keel-kernel keel-sdk keel-system keel-testkit keel keel-host ke
 done
 echo "keel-client graph checked"
 
-for library in keel-registry; do
+for library in keel-registry keel-storage; do
   direct=$(cargo tree -p "$library" --all-features --target all -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
   if [ "$direct" != "keel-types " ]; then
     echo "$library is a client of a foreign service and depends on workspace crates other than keel-types: $direct" >&2

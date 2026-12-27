@@ -678,6 +678,23 @@ jobs:
         if: always()
         run: df -h /
 
+  storage:
+    name: storage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: The client against an S3 server
+        run: crates/storage/tests/live.sh
+
   containers-agent:
     name: containers agent on ${{ matrix.engine }}
     runs-on: ubuntu-24.04
@@ -937,7 +954,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, test, build, binary, browser, bundles, system, import-reader, age, kube-client, containers-engine, containers-agent, frontend-tests, frontend, rehearsal]
+    needs: [lint, test, build, binary, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, frontend-tests, frontend, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 

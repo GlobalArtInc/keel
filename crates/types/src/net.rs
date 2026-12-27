@@ -46,6 +46,18 @@ pub fn is_private(address: IpAddr) -> bool {
     falls(address, is_private_v4, is_private_v6)
 }
 
+pub fn is_loopback(address: IpAddr) -> bool {
+    address.to_canonical().is_loopback()
+}
+
+pub fn is_inside(address: IpAddr) -> bool {
+    is_loopback(address)
+        || match address.to_canonical() {
+            IpAddr::V4(v4) => is_private_v4(v4),
+            IpAddr::V6(v6) => is_private_v6(v6),
+        }
+}
+
 fn falls(address: IpAddr, v4: fn(Ipv4Addr) -> bool, v6: fn(Ipv6Addr) -> bool) -> bool {
     match address.to_canonical() {
         IpAddr::V4(place) => v4(place),
@@ -113,4 +125,31 @@ fn is_nowhere(v4: Ipv4Addr) -> bool {
 fn within(v6: Ipv6Addr, places: [usize; 4]) -> Ipv4Addr {
     let octets = v6.octets();
     Ipv4Addr::from(places.map(|place| octets[place]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_inside_by_itself_and_not_by_what_it_carries() {
+        for (text, private, inside) in [
+            ("10.0.0.7", true, true),
+            ("::ffff:192.168.1.5", true, true),
+            ("fd00::7", true, true),
+            ("127.0.0.1", false, true),
+            ("::1", false, true),
+            ("198.51.100.7", false, false),
+            ("2001:db8::7", false, false),
+            ("64:ff9b::a00:7", true, false),
+            ("2002:a00:7::1", true, false),
+        ] {
+            let address = text.parse().unwrap();
+            assert_eq!(
+                (is_private(address), is_inside(address)),
+                (private, inside),
+                "{text}"
+            );
+        }
+    }
 }

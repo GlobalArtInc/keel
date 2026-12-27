@@ -3055,6 +3055,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-storage"
+version = "0.8.0-rc.39"
+dependencies = [
+ "bytes",
+ "chrono",
+ "futures",
+ "keel-types",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "roxmltree",
+ "rustls",
+ "rustls-platform-verifier",
+ "thiserror",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "keel-system"
 version = "0.8.0-rc.39"
 dependencies = [

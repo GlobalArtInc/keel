@@ -1,0 +1,28 @@
+[package]
+name = "keel-storage"
+description = "A small client of S3 storages for backups: objects under one prefix of one bucket, files sent in parts, and a check that tells which step fails"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+bytes = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+keel-types = { workspace = true }
+reqwest = { workspace = true }
+ring = { workspace = true }
+roxmltree = { workspace = true }
+rustls = { workspace = true }
+rustls-platform-verifier = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+rcgen = { workspace = true }
