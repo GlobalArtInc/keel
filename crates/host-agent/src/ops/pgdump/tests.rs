@@ -1,13 +1,12 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
-use std::sync::PoisonError;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::script::key;
-use super::{DETAIL_LIMIT, Turns, share_of};
+use super::{DETAIL_LIMIT, share_of};
 use crate::ops::{Context, execute, seal};
 use crate::policy::Policy;
 use crate::protocol::{
@@ -100,11 +99,7 @@ impl Site {
             "args": args,
         }))
         .unwrap();
-        let _others = self
-            .context
-            .serial
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _others = self.context.turns.agent();
         execute(&self.context, &request)
     }
 
@@ -365,16 +360,4 @@ fn an_import_is_refused_by_its_seal_its_logins_and_the_room_before_a_copy_is_mad
     let log = site.log();
     assert!(!log.iter().any(|line| line.contains("create")), "{log:?}");
     site.import_with(SIZE, named(&"a".repeat(63))).unwrap();
-}
-
-#[test]
-fn a_turn_holds_back_its_own_database_and_no_other() {
-    let turns = Turns::default();
-    let soon = || Instant::now() + Duration::from_millis(50);
-    let shop = turns.take("shop", soon()).unwrap();
-    assert!(turns.take("shop", soon()).is_none());
-    assert!(turns.take("shop", soon()).is_none());
-    assert!(turns.take("blog", soon()).is_some());
-    drop(shop);
-    assert!(turns.take("shop", soon()).is_some());
 }

@@ -1,10 +1,8 @@
-use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use nix::fcntl::OFlag;
@@ -12,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::script::{HELD, Staging, VERSION};
+use super::turns::{Object, Turn, Turns};
 use super::{Call, Dest, exec, parse, seal};
 use crate::policy::Policy;
 use crate::process::{self, Input};
@@ -82,17 +81,6 @@ const MAJOR: u32 = 17;
 const MAJOR_DIVISOR: u32 = 10_000;
 const SWAP_LIMIT: Duration = Duration::from_secs(10 * 60);
 const SWEEP_LIMIT: Duration = Duration::from_secs(5 * 60);
-
-#[derive(Default)]
-pub(super) struct Turns {
-    taken: Mutex<BTreeSet<String>>,
-    freed: Condvar,
-}
-
-struct Turn<'t> {
-    turns: &'t Turns,
-    database: &'t str,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -218,35 +206,6 @@ fn import(call: &Call<'_>, turns: &Turns, args: Import) -> Result<Value, Failure
     Ok(json!({}))
 }
 
-impl Turns {
-    fn take<'t>(&'t self, database: &'t str, deadline: Instant) -> Option<Turn<'t>> {
-        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        let (mut taken, _) = self
-            .freed
-            .wait_timeout_while(
-                taken,
-                deadline.saturating_duration_since(Instant::now()),
-                |taken| taken.contains(database),
-            )
-            .unwrap_or_else(PoisonError::into_inner);
-        taken.insert(database.to_owned()).then(|| Turn {
-            turns: self,
-            database,
-        })
-    }
-}
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        self.turns
-            .taken
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(self.database);
-        self.turns.freed.notify_all();
-    }
-}
-
 impl<'p> Cluster<'p> {
     fn open(policy: &'p Policy) -> Result<Self, Failure> {
         software::permitted(policy, PROGRAM)?;
@@ -267,8 +226,9 @@ impl<'p> Cluster<'p> {
         time
     }
 
-    fn turn<'t>(&self, turns: &'t Turns, database: &'t str) -> Result<Turn<'t>, Failure> {
-        turns.take(database, self.deadline).ok_or_else(|| {
+    fn turn<'t>(&self, turns: &'t Turns, database: &str) -> Result<Turn<'t>, Failure> {
+        let object = Object::PostgresDatabase(database.to_owned());
+        turns.take_by(object, self.deadline).ok_or_else(|| {
             Failure::new(
                 ERROR_BUSY,
                 format!(

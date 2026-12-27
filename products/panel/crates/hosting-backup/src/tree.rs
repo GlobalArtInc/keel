@@ -111,15 +111,30 @@ pub(crate) fn descend(
                 let Some(placement) = create else {
                     return Ok(None);
                 };
-                at::mkdirat(&current, name, Mode::RWXU)?;
-                let next = File::from(at::openat(&current, name, directory(), Mode::empty())?);
-                settle(&next, placement.uid, placement.gid, placement.mode)?;
-                OwnedFd::from(next)
+                entered(&current, name, placement)?
             }
             Err(error) => return Err(error.into()),
         };
     }
     Ok(Some(current))
+}
+
+fn entered(parent: &OwnedFd, name: &OsStr, placement: Placement) -> io::Result<OwnedFd> {
+    let (dir, made) = make_dir(parent, name)?;
+    if made {
+        settle(&dir, placement.uid, placement.gid, placement.mode)?;
+    }
+    Ok(OwnedFd::from(dir))
+}
+
+fn make_dir(parent: &OwnedFd, name: &OsStr) -> io::Result<(File, bool)> {
+    let made = match at::mkdirat(parent, name, Mode::RWXU) {
+        Ok(()) => true,
+        Err(Errno::EXIST) => false,
+        Err(error) => return Err(error.into()),
+    };
+    let dir = at::openat(parent, name, directory(), Mode::empty())?;
+    Ok((File::from(dir), made))
 }
 
 pub(crate) fn names(relative: &Path) -> io::Result<Vec<&OsStr>> {
@@ -250,15 +265,11 @@ pub(crate) fn unpack<R: Read>(
     let mtime = entry.header().mtime()?;
     match kind {
         EntryType::Directory => {
-            match lookup(&parent, last)?.map(|stat| FileType::from_raw_mode(stat.st_mode)) {
-                Some(FileType::Directory) => {}
-                Some(_) => {
-                    at::unlinkat(&parent, *last, AtFlags::empty())?;
-                    at::mkdirat(&parent, *last, Mode::RWXU)?;
-                }
-                None => at::mkdirat(&parent, *last, Mode::RWXU)?,
+            let found = lookup(&parent, last)?.map(|stat| FileType::from_raw_mode(stat.st_mode));
+            if found.is_some_and(|kind| kind != FileType::Directory) {
+                at::unlinkat(&parent, *last, AtFlags::empty())?;
             }
-            let dir = File::from(at::openat(&parent, *last, directory(), Mode::empty())?);
+            let (dir, _) = make_dir(&parent, last)?;
             settle(&dir, placement.uid, placement.gid, mode)?;
         }
         EntryType::Regular => {
@@ -502,6 +513,31 @@ mod tests {
             "a link is never descended"
         );
         assert!(descend(&dir, Path::new("absent"), None).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_directory_that_appeared_meanwhile_is_entered_as_it_is_and_a_link_is_refused() {
+        let site = tempfile::tempdir().unwrap();
+        let base = open_dir(site.path()).unwrap();
+        let placement = Placement::of(&base, 0o755).unwrap();
+        let mode = |name: &str| fs::metadata(site.path().join(name)).unwrap().mode() & 0o7777;
+
+        entered(&base, OsStr::new("fresh"), placement).unwrap();
+        assert_eq!(mode("fresh"), 0o755);
+
+        fs::create_dir(site.path().join("css")).unwrap();
+        fs::set_permissions(site.path().join("css"), Permissions::from_mode(0o700)).unwrap();
+        entered(&base, OsStr::new("css"), placement).unwrap();
+        assert_eq!(mode("css"), 0o700);
+
+        symlink("css", site.path().join("link")).unwrap();
+        fs::write(site.path().join("file"), "a file").unwrap();
+        for refused in ["link", "file"] {
+            assert!(
+                entered(&base, OsStr::new(refused), placement).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

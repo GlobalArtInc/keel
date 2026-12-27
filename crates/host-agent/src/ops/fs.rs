@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nix::fcntl::OFlag;
 use nix::unistd::geteuid;
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::files::{Kind, Placement, Previous, place, settle};
+use super::turns::{Object, Turns};
 use super::{Call, Dest, seal, valid_file_name};
 use crate::protocol::{ERROR_IO, ERROR_NOT_FOUND, Failure};
 
@@ -101,11 +102,14 @@ pub(super) fn read(call: &Call<'_>, args: Read) -> Result<Value, Failure> {
     }))
 }
 
-pub(super) fn remove(call: &Call<'_>, args: Remove) -> Result<Value, Failure> {
-    let target = call.resolve(&args.dest)?;
-    if call.naming.is_home_root(&args.dest.root) {
-        live_home(call, &args.dest)?;
-    }
+pub(super) fn remove(call: &Call<'_>, turns: &Turns, args: Remove) -> Result<Value, Failure> {
+    let _turn = if args.recursive {
+        Some(turns.take([Object::Directory(removable(call, &args.dest)?)]))
+    } else {
+        None
+    };
+    let _agent = turns.agent();
+    let target = removable(call, &args.dest)?;
     let meta = match fs::symlink_metadata(&target) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -127,6 +131,14 @@ pub(super) fn remove(call: &Call<'_>, args: Remove) -> Result<Value, Failure> {
         seal::discard(&target)?;
     }
     Ok(json!({ "removed": true }))
+}
+
+fn removable(call: &Call<'_>, dest: &Dest) -> Result<PathBuf, Failure> {
+    let target = call.resolve(dest)?;
+    if call.naming.is_home_root(&dest.root) {
+        live_home(call, dest)?;
+    }
+    Ok(target)
 }
 
 fn live_home(call: &Call<'_>, dest: &Dest) -> Result<(), Failure> {
