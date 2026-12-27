@@ -101,8 +101,8 @@ fn listed(
         .into_iter()
         .filter(|database| {
             database.accepts_connections
-                && !database.reserved
-                && !place.reserved_database(own, &database.name)
+                && (place.only_maintenance(own, &database.name)
+                    || !database.reserved && !place.reserved_database(own, &database.name))
         })
         .map(|database| RemoteDatabase {
             held: held.remove(&database.name),
@@ -159,5 +159,70 @@ impl RemotePostgres for Reach {
     async fn target(&self, db: &Db, server: &str) -> Result<Server> {
         let row = found(db, server).await?;
         servers::target(&row, self.means()?.cipher.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copied(maintenance: &str) -> Vec<String> {
+        let now = keel::sdk::chrono::Utc::now();
+        let place = Place::of(server::Model {
+            id: "db1".to_owned(),
+            name: "db1".to_owned(),
+            kind: KIND_POSTGRESQL.to_owned(),
+            via: VIA_NETWORK.to_owned(),
+            host: None,
+            port: None,
+            login: Some("service".to_owned()),
+            password_enc: None,
+            maintenance_db: Some(maintenance.to_owned()),
+            tls: None,
+            ca_pem: None,
+            default_hosts: Vec::new(),
+            identity: None,
+            version: None,
+            superuser: false,
+            rights_missing: Vec::new(),
+            public_schema_open: false,
+            state: server::STATE_CONNECTED.to_owned(),
+            error: None,
+            detail: None,
+            checked_at: None,
+            unassigned_count: None,
+            cluster: None,
+            socket: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .expect("a server");
+        let own = Own {
+            identity: None,
+            database: "panel".to_owned(),
+            role: "panel".to_owned(),
+        };
+        let on_server = ["postgres", "template1", "shop", "panel"]
+            .into_iter()
+            .map(|name| Database {
+                name: name.to_owned(),
+                owner: None,
+                encoding: None,
+                size_bytes: None,
+                accepts_connections: true,
+                reserved: name == "template1" || name == "postgres" || name == maintenance,
+            })
+            .collect();
+        listed(&place, &own, on_server, Vec::new())
+            .into_iter()
+            .map(|database| database.name)
+            .collect()
+    }
+
+    #[test]
+    fn the_database_the_panel_connects_to_is_listed_unless_it_is_left_out_anyway() {
+        assert_eq!(copied("shop"), ["shop"]);
+        assert_eq!(copied("postgres"), ["shop"]);
+        assert_eq!(copied("panel"), ["shop"]);
     }
 }

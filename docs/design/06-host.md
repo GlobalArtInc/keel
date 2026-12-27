@@ -1557,7 +1557,10 @@ that came due in a transaction of its own, before it asks any server, so a panel
 leaves the turn out and does not take it twice. Then it asks the servers side by side, outside of a
 transaction and for 15 seconds at most, which databases they have. With `all` it starts a task for each
 of them but the reserved ones and those that take no connections, so a new database needs no change of
-the rule. A database that already waits or is being copied is left out. A name that the server does not
+the rule. For copies the database the panel connects to the server through is not reserved: only
+`postgres`, `template0`, `template1`, `keel` and the database of the panel itself are left out, and the
+products that create and delete databases go on treating it as before. A database that already waits or
+is being copied is left out. A name that the server does not
 have still gets its task, and the row of that copy says that there is no such database; the earlier
 copies stay, and the others go on.
 

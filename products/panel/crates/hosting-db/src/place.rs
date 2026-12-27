@@ -165,6 +165,12 @@ impl Place {
         self.remote() && (kept || self.own_database(own, name))
     }
 
+    pub(crate) fn only_maintenance(&self, own: &Own, name: &str) -> bool {
+        self.row.maintenance_db.as_deref() == Some(name)
+            && !PG_DATABASES.contains(&name)
+            && !self.own_database(own, name)
+    }
+
     pub(crate) fn reserved_login(&self, own: &Own, name: &str) -> bool {
         let kept = match self.engine {
             Engine::Postgresql => PG_ROLES.contains(&name) || name.starts_with(SYSTEM_PREFIX),
