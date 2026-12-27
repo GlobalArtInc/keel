@@ -16,9 +16,9 @@ goes to out/results.txt:
   ok|FAIL <number> <what>[: <fact or faults>]
 
 The step 7, the taken port, runs second: only a machine that never had MariaDB
-can show that a refusal installs no package. The steps 9 to 13 each begin with
-MariaDB purged and installed anew, the step 14 with it purged. Not meant to run
-on a workstation.
+can show that a refusal installs no package. The steps 9 to 13, 15 and 16 each
+begin with MariaDB purged and installed anew, the step 14 with it purged. Not
+meant to run on a workstation.
 EOF
 }
 
@@ -44,8 +44,9 @@ DATA=/var/lib/mysql
 LOOPBACK=127.0.0.1:3306
 ANY=0.0.0.0:3306
 SOCKET_LINK=/etc/systemd/system/sockets.target.wants/mariadb.socket
-POSTRM=/var/lib/dpkg/info/mariadb-server.postrm
-SAVED_POSTRM=/root/stand/mariadb-server.postrm
+SCRIPTS=/var/lib/dpkg/info/mariadb-server
+SAVED_SCRIPTS=/root/stand/mariadb-server
+START_POLICY=/usr/sbin/policy-rc.d
 JOB_WAIT=600
 APT=(apt-get -o DPkg::Lock::Timeout=300)
 mkdir -p "$OUT/logs"
@@ -156,7 +157,7 @@ run_job() {
 }
 
 job_done() {
-  expect "the job is $JOB_STATE, not done: $JOB_KEY $JOB_DETAIL" test "$JOB_STATE" = done
+  expect "the job is $JOB_STATE, not done: $JOB_KEY $JOB_DETAIL" test "$JOB_STATE" = "done"
 }
 
 job_failed() {
@@ -440,30 +441,57 @@ fresh_server() {
 
 inode() { stat -c %i "$1" 2>/dev/null || printf 'none'; }
 
-cut_removal() {
-  expect "the postrm of mariadb-server could not be saved" cp -p "$POSTRM" "$SAVED_POSTRM"
-  printf '#!/bin/sh\nexit 1\n' >"$POSTRM"
-  run_job host.software.remove
-  expect "the postrm of mariadb-server could not be put back" cp -p "$SAVED_POSTRM" "$POSTRM"
-  job_failed host.error.exec_failed
+replace_script() {
+  expect "the $1 of mariadb-server could not be saved" cp -p "$SCRIPTS.$1" "$SAVED_SCRIPTS.$1"
+  printf '#!/bin/sh\n%s\n' "$2" >"$SCRIPTS.$1"
+}
+
+restore_script() {
+  expect "the $1 of mariadb-server could not be put back" cp -p "$SAVED_SCRIPTS.$1" "$SCRIPTS.$1"
+}
+
+dpkg_says() {
   DPKG_STATUS=$(dpkg-query -W -f='${db:Status-Abbrev}' mariadb-server 2>&1)
   DPKG_STATUS=${DPKG_STATUS% }
-  expect "dpkg-query says '$DPKG_STATUS', not a removal begun" \
-    grep -qE '^[rp][HUFWt]' <<<"$DPKG_STATUS"
+  expect "dpkg-query says '$DPKG_STATUS', not '$1'" test "$DPKG_STATUS" = "$1"
+}
+
+unpacked_in_job() {
+  local found
+  found=$(sed -n 's/^Unpacking \([^ :]*\).*/\1/p' "$OUT/logs/job-$JOBS-install.log" | sort -u | tr '\n' ' ')
+  expect "the job unpacked '${found% }', not '$1'" test "${found% }" = "$1"
+}
+
+cut_removal() {
+  local script=$1 status=$3
+  replace_script "$script" "$2"
+  run_job host.software.remove
+  restore_script "$script"
+  job_failed host.error.exec_failed
+  dpkg_says "$status"
   expect "the mark mariadb.removing is not there" test -e "$MARKS/mariadb.removing"
+  expect "$SETTINGS is gone" test -f "$SETTINGS"
   state_is partial
 }
 
 cut_removal_then_install() {
-  local data_file data_directory down started=dpkg
+  local data_file data_directory cut down started=dpkg
   fresh_server
   data_file=$(inode "$DATA/ibdata1")
   data_directory=$(inode "$DATA")
   expect "there is no $DATA/ibdata1 to compare with" test "$data_file" != none
-  cut_removal
+  cut_removal postrm 'exit 1' rH
+  cut=$DPKG_STATUS
   down=$(systemctl is-active mariadb.service)
+  start_watch
   run_job host.software.install
+  stop_watch repair
   job_done
+  read_samples 0
+  loopback_alone
+  expect "3306 listened in $UNCOVERED samples without $SETTINGS" test "$UNCOVERED" -eq 0
+  unpacked_in_job mariadb-server
+  dpkg_says ii
   ! grep -qx 'start mariadb' "$OUT/logs/job-$JOBS-install.log" || started="the agent"
   state_is installed
   package_installed mariadb-server
@@ -473,14 +501,14 @@ cut_removal_then_install() {
   expect "$DATA is another directory" test "$(inode "$DATA")" = "$data_directory"
   no_marks
   report 9 "an installation over a removal that was cut brings the server back" \
-    "dpkg-query said '$DPKG_STATUS', the service was $down, started by $started"
+    "dpkg-query said '$cut', the service was $down, started by $started"
 }
 
 cut_removal_then_removal() {
   local data_file down
   fresh_server
   data_file=$(inode "$DATA/ibdata1")
-  cut_removal
+  cut_removal postrm 'exit 1' rH
   down=$(systemctl is-active mariadb.service)
   expect "the server still runs, so the removal may have asked it" test "$down" != active
   run_job host.software.remove
@@ -612,6 +640,67 @@ window_of_apt() {
     "the watch saw $ANY of the control; $TOTAL samples of the job, $AHEAD with the file and no listener, then $SEEN with $LOOPBACK"
 }
 
+killed_removal_then_install() {
+  local data_file cut repaired
+  fresh_server
+  data_file=$(inode "$DATA/ibdata1")
+  cut_removal prerm \
+    'systemctl stop mariadb.service; kill -KILL "$(cut -d " " -f 4 "/proc/$PPID/stat")" "$PPID"; exit 1' rF
+  cut=$DPKG_STATUS
+  expect "the server still runs" test "$(systemctl is-active mariadb.service)" = inactive
+  expect "$START_POLICY is there already" test ! -e "$START_POLICY"
+  printf '#!/bin/sh\nexit 101\n' >"$START_POLICY"
+  chmod 0755 "$START_POLICY"
+  run_job host.software.install
+  rm -f "$START_POLICY"
+  job_done
+  unpacked_in_job ''
+  package_installed mariadb-server
+  repaired=$(dpkg-query -W -f='${db:Status-Abbrev}' mariadb-server 2>&1)
+  expect "the agent did not start the server that dpkg left down" \
+    grep -qx 'start mariadb' "$OUT/logs/job-$JOBS-install.log"
+  state_is installed
+  service_is active enabled
+  expect "3306 does not listen on 127.0.0.1 alone" port_is_local
+  expect "$DATA/ibdata1 is another file" test "$(inode "$DATA/ibdata1")" = "$data_file"
+  no_marks
+  report 15 "an installation over a removal killed before the files were gone, with dpkg kept from starting the server" \
+    "dpkg-query said '$cut' and then '${repaired% }'"
+}
+
+unconfigured_server() {
+  local data_file archive cut refusal
+  fresh_server
+  data_file=$(inode "$DATA/ibdata1")
+  archive=$(find /var/cache/apt/archives -name 'mariadb-server_*.deb' | head -n 1)
+  expect "dpkg could not unpack '$archive'" dpkg --unpack "$archive"
+  replace_script postinst 'exit 1'
+  expect "dpkg configured the package without its postinst" \
+    bash -c '! dpkg --configure mariadb-server'
+  dpkg_says iF
+  cut=$DPKG_STATUS
+  state_is partial
+  run_job host.software.install
+  job_failed host.error.exec_failed
+  detail_names mariadb-server
+  refusal=$JOB_DETAIL
+  dpkg_says iF
+  expect "the failure took the service out of the start of the host" \
+    test "$(systemctl is-enabled mariadb.service 2>&1)" = enabled
+  restore_script postinst
+  run_job host.software.install
+  job_done
+  unpacked_in_job ''
+  dpkg_says ii
+  state_is installed
+  service_is active enabled
+  expect "3306 does not listen on 127.0.0.1 alone" port_is_local
+  expect "$DATA/ibdata1 is another file" test "$(inode "$DATA/ibdata1")" = "$data_file"
+  no_marks
+  report 16 "a package that is unpacked and not configured is only configured" \
+    "dpkg-query said '$cut', and with the postinst still broken: $refusal"
+}
+
 prepare
 JOBS=0
 set +e
@@ -629,3 +718,5 @@ newer_data
 socket_enabled
 lost_and_found
 window_of_apt
+killed_removal_then_install
+unconfigured_server
