@@ -216,6 +216,7 @@ fn public(row: Model) -> Server {
     Server {
         id: row.id,
         local: row.node.is_none(),
+        node: row.node,
         name: row.name,
         engine: row.engine,
         state: row.state,

@@ -9,13 +9,13 @@ use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel::sdk::terminal::{End, FrameError, SIDE_MAX, TerminalSession, relay};
 use keel::sdk::tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use keel_containers_servers::api::{Fault, Server, is_agent_answering};
-use keel_host::api::{Host, HostExecutor, Origin};
+use keel_host::api::Host;
 
 use crate::entity::container;
 use crate::offers::{FOREIGN, OWN};
 use crate::ops;
 use crate::page::{found, server_of};
-use crate::poll::PRODUCT;
+use crate::reach::{Reach, is_reachable};
 use crate::read;
 use crate::store::{RUNNING, UNKNOWN};
 use crate::terminal_wire::{Ended, Said, SaidDecoder};
@@ -137,7 +137,7 @@ pub(crate) fn offer<P>(
 }
 
 fn place<'r>(row: &'r container::Model, server: &Server) -> Result<&'r str, &'static str> {
-    if !server.local || !is_agent_answering(&server.state) || row.status == UNKNOWN {
+    if !is_reachable(server) || !is_agent_answering(&server.state) || row.status == UNKNOWN {
         return Err(OFF_SERVER);
     }
     let engine_id = row.engine_id.as_deref().ok_or(NO_CONTAINER)?;
@@ -173,8 +173,8 @@ async fn opened(call: &Call<Asked>) -> Result<Piped> {
         .to_owned();
     let texts = call.require::<dyn Texts>()?;
     let lang = call.principal().lang.clone();
-    let executor = call.require::<dyn HostExecutor>()?;
-    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
+    let reach = Reach::of(call, &server)?;
+    let host = reach.host();
     let (mut shell, second) = params.shell.names();
     let mut answer = ask(&host, &engine_id, shell, params).await;
     if let Some(second) = second

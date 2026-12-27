@@ -8,12 +8,13 @@ use keel::sdk::system::{Caller, CallerOptions, TaskRunner};
 use keel::sdk::tokio::sync::Mutex;
 use keel::sdk::tokio::time::sleep;
 use keel_containers_servers::api::{Server, Servers};
-use keel_host::api::{HostExecutor, Origin};
+use keel_host::api::HostExecutor;
 use keel_system::cron::api::{
     CronJob, ERROR_NOT_LEADER, ERROR_RUNNING, JobRun, JobRunExt, Scheduler,
 };
 
 use crate::operation;
+use crate::reach::Reach;
 use crate::read::{self, Former};
 use crate::store::{self, Changed};
 
@@ -81,8 +82,8 @@ impl Poller {
         let Some(server) = attached.servers.local(&db).await? else {
             return Ok(());
         };
-        let origin = Origin::installation(PRODUCT, &run.request_id());
-        let changed = attached.visit(&db, &server, origin, &mut former).await?;
+        let reach = Reach::of_installation(&attached.host, &server, &run.request_id())?;
+        let changed = attached.visit(&db, &server, &reach, &mut former).await?;
         if changed.any() {
             run.invoke(POLLED, serde_json::to_value(changed)?).await?;
         }
@@ -92,8 +93,8 @@ impl Poller {
     pub(crate) async fn refresh(&self, db: &Db, server: &Server, voice: &Voice) -> Result<()> {
         let attached = self.attached()?;
         let mut former = self.former.lock().await;
-        let origin = Origin::installation(PRODUCT, &voice.request_id);
-        let changed = attached.visit(db, server, origin, &mut former).await?;
+        let reach = Reach::of_installation(&attached.host, server, &voice.request_id)?;
+        let changed = attached.visit(db, server, &reach, &mut former).await?;
         if changed.any() {
             voice.tell(POLLED, serde_json::to_value(changed)?).await?;
         }
@@ -112,11 +113,10 @@ impl Attached {
         &self,
         db: &Db,
         server: &Server,
-        origin: Origin,
+        reach: &Reach,
         former: &mut Former,
     ) -> Result<Changed> {
-        let host = self.host.on(origin);
-        let outcome = read::read(&host, former).await;
+        let outcome = read::read(&reach.host(), former).await;
         if let Err(fault) = &outcome {
             tracing::warn!(
                 server = server.name,

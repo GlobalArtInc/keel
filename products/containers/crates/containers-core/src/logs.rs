@@ -10,13 +10,12 @@ use keel::sdk::tokio;
 use keel::sdk::tokio::sync::mpsc;
 use keel::sdk::tokio::time::{Instant, sleep_until};
 use keel_containers_servers::api::Fault;
-use keel_host::api::{HostExecutor, Origin};
 
 use crate::actions::ERROR_OFFER;
 use crate::container::READ;
 use crate::entity::container;
-use crate::page::{NO_ANSWER, found, server_of};
-use crate::poll::PRODUCT;
+use crate::page::{found, server_of};
+use crate::reach::{NO_ANSWER, Reach, is_reachable};
 use crate::read;
 use crate::text::say;
 use crate::wire::{LogChunk, LogPage};
@@ -50,8 +49,7 @@ struct Asked {
 
 struct Follow {
     db: Db,
-    executor: Arc<dyn HostExecutor>,
-    origin: Origin,
+    reach: Reach,
     texts: Arc<dyn Texts>,
     lang: String,
     row: container::Model,
@@ -91,14 +89,13 @@ async fn admitted(call: &Call<Asked>) -> Result<(Follow, LogPage)> {
     let unread = |key: &str, told: Value| {
         KeelError::unavailable(ERROR_UNREAD).param("reason", say(texts.as_ref(), &lang, key, told))
     };
-    if !server.local {
+    if !is_reachable(&server) {
         return Err(unread(NO_ANSWER, json!({})));
     }
     let after = params.since.and_then(place_of);
     let follow = Follow {
         db: call.db().clone(),
-        executor: call.require::<dyn HostExecutor>()?,
-        origin: Origin::new(PRODUCT, call.principal(), call.request_id()),
+        reach: Reach::of(call, &server)?,
         texts: Arc::clone(&texts),
         lang: lang.clone(),
         row,
@@ -131,7 +128,7 @@ fn tell(call: &Call<Asked>, follow: &Follow, started: Instant) -> Result<()> {
         subject: Some(follow.row.id.clone()),
         params,
         result: None,
-        nodes: Vec::new(),
+        nodes: follow.reach.node().into_iter().collect(),
         outcome: AuditOutcome::Committed,
         at: call.require::<dyn Clock>()?.now(),
         elapsed: started.elapsed(),
@@ -141,9 +138,8 @@ fn tell(call: &Call<Asked>, follow: &Follow, started: Instant) -> Result<()> {
 
 impl Follow {
     async fn ask(&self) -> Result<LogPage> {
-        let host = self.executor.on(self.origin.clone());
         let args = json!({ "id": self.engine_id, "after": self.after, "lines": self.lines });
-        read::ask(&host, AGENT_LOGS, args).await
+        read::ask(&self.reach.host(), AGENT_LOGS, args).await
     }
 
     async fn pump(mut self, mut page: LogPage, mut asked: Instant, tx: &mpsc::Sender<LogLine>) {

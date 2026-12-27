@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::ConnectionTrait;
 use keel::types::ErrorCode;
 use keel_testkit::{Harness, PRINCIPAL_HEADER, Who, tokio};
 
-use crate::support::{Agent, Answer, container, hex, id_of, listing, own, polled};
+use crate::support::{Agent, Answer, container, hex, id_of, listing, nodes_audited, own, polled};
 
 const GET: &str = "containers.container.get";
 const LOGS: &str = "containers.container.logs";
@@ -365,6 +365,26 @@ async fn the_log_of_a_stopped_container_gives_its_tail_at_a_pace_and_ends() {
         agent.asked(AGENT_LOGS)[2],
         json!({ "id": hex('b'), "after": "1767322800.000000000:0", "lines": 5000 })
     );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_audit_of_a_log_names_no_node_for_the_panel_server() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    agent.answers(
+        AGENT_LOGS,
+        page_of_log(json!([]), "1767322800.000000000:0", false),
+    );
+    let id = id_of(&harness, "container", "db").await;
+    let http = harness.http().await;
+    let admin = [(PRINCIPAL_HEADER, Who::Admin.login())];
+
+    let mut log = http.stream(&log_of(&id), &admin).await;
+    assert_eq!(log.next_event().await.event.as_deref(), Some("end"));
+    assert_eq!(nodes_audited(&harness, LOGS).await, [""]);
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

@@ -11,7 +11,6 @@ use keel::sdk::tokio::time::timeout;
 use keel::types::{ErrorCode, NoteTone};
 use keel_containers_rules::ports::{Port, Protocol, is_closed};
 use keel_containers_servers::api::{Fault, Server, Servers};
-use keel_host::api::{HostExecutor, Origin};
 
 use crate::actions::{ERROR_OFFER, ERROR_SERVER, MANAGE, offered, stored, without_field};
 use crate::api::{HostPort, Publications};
@@ -25,8 +24,8 @@ use crate::entity::container;
 use crate::offers::{self, OWN, Offers};
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
-use crate::page::{NO_ANSWER, address_of, recorded_ports, server_of};
-use crate::poll::PRODUCT;
+use crate::page::{address_of, recorded_ports, server_of};
+use crate::reach::{self, NO_ANSWER, Reach};
 use crate::read;
 use crate::text::{on_row, removing};
 use crate::wire::{Addresses, ContainerDetail};
@@ -221,12 +220,8 @@ async fn answered<P, R: DeserializeOwned>(
     op: &str,
     args: Value,
 ) -> Result<Result<R>> {
-    if !server.local {
-        return Err(KeelError::unavailable(NO_ANSWER));
-    }
-    let executor = call.require::<dyn HostExecutor>()?;
-    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    timeout(PATIENCE, read::ask(&host, op, args))
+    let reach = Reach::of(call, server)?;
+    timeout(PATIENCE, read::ask(&reach.host(), op, args))
         .await
         .map_err(|_| KeelError::unavailable(NO_ANSWER))
 }
@@ -406,9 +401,7 @@ pub(crate) async fn locked<P>(
     }
     let row = changeable(call, id, in_stack).await?;
     let server = server_of(call, &row).await?;
-    if !server.local {
-        return Err(KeelError::unavailable(NO_ANSWER));
-    }
+    reach::admit(call, &server)?;
     if row.engine_id.as_deref() != Some(engine_id) {
         return Err(changed(&row));
     }

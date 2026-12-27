@@ -9,22 +9,20 @@ use keel::sdk::system::Texts;
 use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::{RecordedSpec, Restart};
 use keel_containers_servers::api::{Fault, Server, Servers};
-use keel_host::api::{HostExecutor, Origin};
 
 use crate::busy::Busy;
 use crate::container::{self as listed, READ};
 use crate::entity::{container, volume};
 use crate::offers::{self, Offers};
 use crate::ops;
-use crate::poll::PRODUCT;
 use crate::ports::is_changeable;
+use crate::reach::{NO_ANSWER, Reach, is_reachable};
 use crate::read;
 use crate::terminal::{self, OFF_SERVER, Offer};
 use crate::text::say;
 use crate::wire::{ContainerDetail, Mount, Port};
 
 pub(crate) const GET: &str = "containers.container.get";
-pub(crate) const NO_ANSWER: &str = "containers.server.error.no_answer";
 const STAYS_DOWN: &str = "containers.container.stays_down";
 const LOCAL_NAME: &str = "containers.server.local_name";
 const OWN: &str = "own";
@@ -196,12 +194,12 @@ pub(crate) fn get() -> FunctionDef {
             let Some(engine_id) = row.engine_id.as_deref() else {
                 return Ok(shown);
             };
-            if !server.local {
+            if !is_reachable(&server) {
                 shown.silent(say(texts.as_ref(), lang, NO_ANSWER, json!({})));
                 return Ok(shown);
             }
-            let executor = call.require::<dyn HostExecutor>()?;
-            let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
+            let reach = Reach::of(&call, &server)?;
+            let host = reach.host();
             match read::ask::<ContainerDetail>(&host, ops::GET, json!({ "id": engine_id })).await {
                 Ok(detail) => {
                     if stays_down(&row, &detail) {
@@ -238,7 +236,7 @@ impl Shown {
             server.name.clone()
         };
         let (name, tag) = parts(&row.image);
-        let may_change = server.local && is_changeable(row, &may);
+        let may_change = is_reachable(server) && is_changeable(row, &may);
         Self {
             id: row.id.clone(),
             engine_id: row.engine_id.clone(),
