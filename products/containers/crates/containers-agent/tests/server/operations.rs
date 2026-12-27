@@ -227,7 +227,7 @@ fn the_addresses_of_the_server_are_told_without_those_no_port_is_opened_on() {
         Vec::from_iter(told.iter().map(ToString::to_string))
     };
     let docker = shop();
-    assert_eq!(key(docker.server().addresses()), "failed.refused");
+    assert_eq!(key(docker.server().addresses()), "failed.addresses");
     let ours = format!("br-{}", "a".repeat(12));
     let found = [
         ("lo", "127.0.0.1"),

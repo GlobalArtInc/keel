@@ -488,7 +488,7 @@ impl Server {
         let look = self.look()?;
         gate::allowed_on_engine(EngineOperation::NetworkList, &look.taint)?;
         let interfaces = self.system.interfaces().map_err(|message| {
-            Refused::new("containers.failed.refused").with("message", message)
+            Refused::new("containers.failed.addresses").with("message", message)
         })?;
         let bridges = bridges_of(&look);
         let site = self.policy.site_address();

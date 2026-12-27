@@ -330,6 +330,7 @@
     },
     "failed": {
       "address_changed": "The container opens a port on the address {address}, and it is no longer the address of the server for the panel. The port stays closed until the container is made again.",
+      "addresses": "The addresses of the server could not be read",
       "auto_remove": "The engine deletes the container {container} as soon as it stops, so it cannot be taken under management. Start it without the option --rm and try again.",
       "broken_off": "The action broke off on the server. Look at the list to see how it ended.",
       "broken_record": "The record of the container on the server is damaged",
