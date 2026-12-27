@@ -337,8 +337,10 @@ cluster until the removal command is run. `everything` asks for `*` on `*` in th
 unless `full` was chosen there; `elsewhere` asks in the whole cluster to `patch` Deployments, or to
 `list` them at `view`, and only when namespaces were chosen. Where there is nothing to ask the field
 is `null` and `unread` does not name it. A right that is left is shown on the card as not chosen but
-still allowed, also of an account from a kubeconfig file. Former rights given in one namespace that
-is no longer chosen are not looked for.
+still allowed, also of an account from a kubeconfig file. Two kinds of former rights are not looked
+for: those given in one namespace that is no longer chosen, and `*` on `*` in the chosen ones when
+their level went from `full` to `work`. The latter show only in the rows of Secrets and of the
+terminal, while those switches are off.
 
 **Lists of other kinds** are read as the table the cluster itself makes, with the metadata of each
 object and nothing else of it. Cells are found by the name of their column. Pages hold 500 objects; a

@@ -145,18 +145,18 @@ export function accessRows(account: AccountView, locale: string, t: Translate): 
         : [row('change', wide[0], true, granted?.change)];
   const everything =
     granted?.everything === true ? [row('all', KEYS.all, false, granted.everything)] : [];
-  const covered = account.access === 'full' && !account.secrets;
+  const covered = account.access === 'full' && granted?.everything !== true;
   const secrets = row(
     'secrets',
     account.secrets && named ? KEYS.secretsIn : KEYS.secrets,
     account.secrets,
-    covered ? null : granted?.secrets,
+    covered && !account.secrets ? null : granted?.secrets,
   );
   const terminal = row(
     'terminal',
     account.terminal && named ? KEYS.terminalIn : KEYS.terminal,
     account.terminal,
-    account.access === 'full' && !account.terminal ? null : granted?.terminal,
+    covered && !account.terminal ? null : granted?.terminal,
   );
   return [...see, ...change, ...everything, secrets, terminal];
 }

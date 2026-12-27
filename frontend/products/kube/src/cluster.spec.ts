@@ -101,8 +101,21 @@ const LEFT: LeftCase[] = [
   [
     'full',
     ['shop'],
-    { change: true, everything: true, elsewhere: true },
-    ['see:yes', 'change:yes', 'changeElsewhere:extra', 'all:extra', 'secrets:no', 'terminal:no'],
+    { change: true, secrets: true, terminal: true, everything: true, elsewhere: true },
+    [
+      'see:yes',
+      'change:yes',
+      'changeElsewhere:extra',
+      'all:extra',
+      'secrets:extra',
+      'terminal:extra',
+    ],
+  ],
+  [
+    'full',
+    ['shop'],
+    { change: true, secrets: true, terminal: true, everything: false, elsewhere: false },
+    ['see:yes', 'change:yes', 'changeElsewhere:no', 'secrets:no', 'terminal:no'],
   ],
   [
     'view',

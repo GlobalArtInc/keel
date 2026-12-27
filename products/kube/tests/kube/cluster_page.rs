@@ -567,8 +567,14 @@ async fn rights_left_beyond_the_choice_are_told_and_the_widest_choice_asks_of_no
     let shop = "[\"shop\"]";
     let admin = granting(|_, _, _| true);
     let worker = granting(|_, resource, _| resource != "*");
-    let reader = granting(|verb, resource, namespace| {
-        resource != "*" && (verb == "list" || namespace == "shop")
+    let applied = granting(|verb, resource, namespace| {
+        !["*", "secrets", "pods/exec"].contains(&resource)
+            && (["get", "list"].contains(&verb) || namespace == "shop")
+    });
+    let listed = json!({ "verb": "list", "group": "apps", "resource": "deployments" });
+    let former = Fake::start(move |seen| match seen.path.as_str() {
+        REVIEWS => reviewed(seen.body["spec"]["resourceAttributes"] == listed),
+        _ => office(seen),
     });
     let narrow = granting(|_, _, namespace| namespace == "shop");
     for (case, fake, access, namespaces, everything, elsewhere) in [
@@ -577,8 +583,8 @@ async fn rights_left_beyond_the_choice_are_told_and_the_widest_choice_asks_of_no
         ("admin", &admin, "work", shop, true, Some(true)),
         ("admin", &admin, "full", shop, true, Some(true)),
         ("worker", &worker, "work", shop, false, Some(true)),
-        ("reader", &reader, "work", shop, false, Some(false)),
-        ("reader", &reader, "view", shop, false, Some(true)),
+        ("applied", &applied, "work", shop, false, Some(false)),
+        ("former", &former, "view", shop, false, Some(true)),
         ("narrow", &narrow, "view", shop, false, Some(false)),
     ] {
         assert_eq!(
