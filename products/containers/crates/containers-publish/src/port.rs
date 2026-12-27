@@ -44,6 +44,24 @@ pub(crate) fn leads(subject: &Subject, port: u16, target: &str) -> bool {
     })
 }
 
+pub(crate) fn address(subject: &Subject, port: u16) -> Option<String> {
+    let found = subject
+        .ports
+        .iter()
+        .filter(|one| inside(&one.container_port) == Some(port))
+        .min_by_key(|one| one.address != Ipv4Addr::LOCALHOST.to_string())?;
+    let address = if found.address.is_empty() {
+        Ipv4Addr::UNSPECIFIED.to_string()
+    } else {
+        found.address.clone()
+    };
+    Some(if address.contains(':') {
+        format!("[{address}]:{}", found.server_port)
+    } else {
+        format!("{address}:{}", found.server_port)
+    })
+}
+
 fn target_of(port: &HostPort) -> Option<String> {
     (port.address == Ipv4Addr::LOCALHOST.to_string()).then(|| target(port.server_port))
 }
@@ -78,7 +96,7 @@ pub(crate) async fn fit(
     is_local: bool,
     subject: &Subject,
 ) -> Result<BTreeSet<u16>> {
-    if !is_local || !subject.stands_alone {
+    if !is_local || !subject.is_own {
         return Ok(BTreeSet::new());
     }
     let targets: Vec<(u16, String)> = tcp(subject)
@@ -111,14 +129,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_tcp_port_with_the_loopback_address_has_somewhere_to_send_a_website() {
+    fn only_a_tcp_port_is_shown_and_only_the_loopback_address_takes_a_website() {
         let subject = Subject {
             id: "c".to_owned(),
             server: "s".to_owned(),
             name: "web".to_owned(),
             is_own: true,
             is_changed: false,
-            stands_alone: true,
             is_leaving: false,
             is_busy: false,
             is_running: true,
@@ -138,6 +155,14 @@ mod tests {
                 (9001, None),
             ])
         );
+        for (inside, on_server) in [
+            (80, Some("127.0.0.1:8081")),
+            (9000, Some("192.0.2.1:9000")),
+            (9001, Some("[::1]:9001")),
+            (53, None),
+        ] {
+            assert_eq!(address(&subject, inside).as_deref(), on_server, "{inside}");
+        }
     }
 
     #[test]

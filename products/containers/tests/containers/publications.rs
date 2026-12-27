@@ -17,9 +17,9 @@ use crate::support::{
 };
 use crate::{REMOTE, composed, data, run};
 
-const LIST: &str = "containers.publication.list";
-const CREATE: &str = "containers.publication.create";
-const EDIT: &str = "containers.publication.edit";
+pub(super) const LIST: &str = "containers.publication.list";
+pub(super) const CREATE: &str = "containers.publication.create";
+pub(super) const EDIT: &str = "containers.publication.edit";
 const DELETE: &str = "containers.publication.delete";
 const DEFAULTS: &str = "containers.publication.defaults";
 const PORTS: &str = "containers.publication.ports";
@@ -30,8 +30,8 @@ const REMOVE: &str = "containers.container.remove";
 const PREVIEW: &str = "containers.container.remove.preview";
 const OP_REMOVE: &str = "containers.remove";
 const RESTART: &str = "containers.container.restart";
-const DOMAIN: &str = "shop.example";
-const PUBLISHED: &str = "SELECT domain || ' ' || port || ' ' || target FROM containers_publication WHERE state <> 'leaving' ORDER BY domain";
+pub(super) const DOMAIN: &str = "shop.example";
+pub(super) const PUBLISHED: &str = "SELECT domain || ' ' || port || ' ' || target FROM containers_publication WHERE state <> 'leaving' ORDER BY domain";
 const LEFT: &str = "SELECT state || ' ' || (gone_at IS NOT NULL)::text FROM containers_publication";
 const WAITS: &str =
     "SELECT state FROM task_job WHERE message = 'containers.container.progress.unpublish'";
@@ -58,13 +58,13 @@ const SERVER_PORT_TAKEN: &str = "containers.publication.error.server_port_taken"
 const UNPUBLISH_FIRST: &str = "containers.publication.error.unpublish_first";
 const UNPUBLISH_FIRST_OFF: &str = "containers.publication.error.unpublish_first_off";
 const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_first_web_off";
-const IN_PROGRESS: &str = "containers.failed.in_progress";
+pub(super) const IN_PROGRESS: &str = "containers.failed.in_progress";
 const NOT_OFFERED: &str = "containers.container.error.not_offered";
 const RECREATED: &str = "containers.container.error.recreated";
 const CANCELLED: &str = "containers.container.error.cancelled";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
-fn with_panel(transfer: &Path) -> Builder {
+pub(super) fn with_panel(transfer: &Path) -> Builder {
     composed()
         .product(&keel_panel::MANIFEST)
         .module(&keel_system::auth::MODULE)
@@ -85,7 +85,7 @@ fn recorded(mut wanted: Value, domain: &str) -> Value {
     wanted
 }
 
-fn port(address: &str, server_port: u16, container_port: &str) -> Value {
+pub(super) fn port(address: &str, server_port: u16, container_port: &str) -> Value {
     json!({ "address": address, "server_port": server_port, "container_port": container_port })
 }
 
@@ -101,13 +101,9 @@ fn docker() -> Agent {
     ]);
     let mut jobs = own("jobs", 'b', true, 2);
     jobs["ports"] = json!([port("127.0.0.1", 8083, "80/tcp")]);
-    let mut part = own("part", 'c', true, 3);
-    part["ports"] = json!([port("127.0.0.1", 8084, "80/tcp")]);
-    part["record"]["stack"] = json!("site");
-    part["record"]["service"] = json!("part");
     let mut stranger = container("stranger", 'd', "foreign", true);
     stranger["ports"] = json!([port("127.0.0.1", 8085, "80/tcp")]);
-    let all = listing(vec![api, jobs, part, stranger], Vec::new());
+    let all = listing(vec![api, jobs, stranger], Vec::new());
     agent.answers("containers.list", Answer::Gives(all));
     agent.answers(OP_REMOVE, done(json!({ "container": 1 })));
     agent
@@ -136,7 +132,7 @@ fn api_is(agent: &Agent, running: bool, server_ports: &[u16]) {
     agent.answers("containers.list", Answer::Gives(all));
 }
 
-async fn tried(harness: &Harness) {
+pub(super) async fn tried(harness: &Harness) {
     eventually("the websites are given to nginx", async || {
         let waiting = "SELECT id FROM hosting_site WHERE state = 'pending'";
         rows(harness, waiting).await.is_empty()
@@ -150,7 +146,7 @@ async fn works(harness: &Harness) {
     run(harness.db(), active).await;
 }
 
-async fn leads_to(harness: &Harness, server_port: u16) {
+pub(super) async fn leads_to(harness: &Harness, server_port: u16) {
     let site = format!("shop.example http://127.0.0.1:{server_port}");
     eventually("the website leads to the port", async || {
         rows(harness, SITES).await == [site.as_str()]
@@ -185,13 +181,13 @@ async fn note(harness: &Harness) -> String {
     row["note"].as_str().expect("a note").to_owned()
 }
 
-async fn booted(agent: &Agent, builder: Builder) -> Harness {
+pub(super) async fn booted(agent: &Agent, builder: Builder) -> Harness {
     let harness = agent.boot_of(builder).await;
     first_polled(&harness, "0").await;
     harness
 }
 
-async fn hosted(harness: &Harness, name: &str, uid: u32) -> String {
+pub(super) async fn hosted(harness: &Harness, name: &str, uid: u32) -> String {
     let id = Id::generate().to_string();
     let account = harness.fixtures().accounts.a1;
     run(
@@ -283,7 +279,13 @@ async fn removed(harness: &Harness, agent: &Agent) {
     assert!(rows(harness, PUBLICATION).await.is_empty());
 }
 
-async fn asked(harness: &Harness, name: &str, user: &str, port: &str, domain: &str) -> Value {
+pub(super) async fn asked(
+    harness: &Harness,
+    name: &str,
+    user: &str,
+    port: &str,
+    domain: &str,
+) -> Value {
     json!({
         "container": id_of(harness, "container", name).await,
         "domain": domain,
@@ -292,7 +294,7 @@ async fn asked(harness: &Harness, name: &str, user: &str, port: &str, domain: &s
     })
 }
 
-async fn error(harness: &Harness, func: &str, params: Value) -> CallError {
+pub(super) async fn error(harness: &Harness, func: &str, params: Value) -> CallError {
     let reply = harness.call(Who::Admin, func, params).await;
     reply
         .error()
@@ -300,23 +302,23 @@ async fn error(harness: &Harness, func: &str, params: Value) -> CallError {
         .clone()
 }
 
-async fn on_field(harness: &Harness, func: &str, params: Value) -> (String, String) {
+pub(super) async fn on_field(harness: &Harness, func: &str, params: Value) -> (String, String) {
     let error = error(harness, func, params).await;
     let field = error.fields.first().unwrap_or_else(|| panic!("{error:?}"));
     (field.path.clone(), field.key.clone().unwrap_or_default())
 }
 
-fn at(field: &str, key: &str) -> (String, String) {
+pub(super) fn at(field: &str, key: &str) -> (String, String) {
     (field.to_owned(), key.to_owned())
 }
 
-async fn ports(harness: &Harness, name: &str) -> Vec<Value> {
+pub(super) async fn ports(harness: &Harness, name: &str) -> Vec<Value> {
     let id = id_of(harness, "container", name).await;
     let page = data(harness, LIST, json!({ "scope": { "container": id } })).await;
     page["data"].as_array().expect("rows").clone()
 }
 
-fn can(row: &Value) -> [bool; 3] {
+pub(super) fn can(row: &Value) -> [bool; 3] {
     ["canPublish", "canEdit", "canUnpublish"].map(|name| row[name].as_bool().expect("a right"))
 }
 
@@ -841,12 +843,6 @@ async fn what_a_website_cannot_lead_to_is_refused_on_its_field_and_leaves_nothin
             "container",
             "containers.publication.error.foreign",
         ),
-        (
-            "part",
-            "80/tcp",
-            "container",
-            "containers.publication.error.in_stack",
-        ),
     ] {
         let wanted = asked(&harness, name, &user, port, DOMAIN).await;
         assert_eq!(
@@ -855,9 +851,7 @@ async fn what_a_website_cannot_lead_to_is_refused_on_its_field_and_leaves_nothin
             "{name} {port}"
         );
     }
-    for name in ["stranger", "part"] {
-        assert_eq!(can(&ports(&harness, name).await[0]), [false; 3], "{name}");
-    }
+    assert_eq!(can(&ports(&harness, "stranger").await[0]), [false; 3]);
     let unknown = Id::generate().to_string();
     let wanted = asked(&harness, "api", &unknown, "80/tcp", DOMAIN).await;
     assert_eq!(

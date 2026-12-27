@@ -945,7 +945,7 @@ its own, which another stack may share.
 without a number on the server, a port below 1024 or another closed one, an address other than the
 server itself, a user that is not a number, and a secret in `command`, `entrypoint`, `labels` or
 `healthcheck`, which the agent keeps in the open. A stack whose name already runs on the server
-without Keel is not applied. Taking it under management and publishing on a domain come later.
+without Keel is not applied. Taking it under management comes later.
 The rules of a description that are the same on every server are checked with the text: the numbers
 of variables and files, the ranges of the limits, the capabilities, the labels of the engine. What
 only the policy of a server decides, its open labels, the extra capabilities and the ceiling of
@@ -1013,21 +1013,24 @@ are written in one transaction, and an error of KeelPanel undoes both. A website
 without its row or the other way round, so an error of a nested call is always passed on, at most
 with its field renamed to the one of the form (`target` is `port`).
 
-- Only a container Keel made itself, outside a stack and on the server of the panel, is published,
+- Only a container Keel made itself, in a stack or not, on the server of the panel is published,
   and only a port with the address `127.0.0.1`. Ports the server needs itself are refused by
   KeelPanel, which `hosting.site.admitted` answers beforehand.
+- While an operation on the container is under way, one on its stack included, `create` and `edit` are
+  refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
+  publication would pass that check by. An operation on the container alone that did not succeed counts
+  too until the server is read again.
 - The key is the server, the name of the container and the port inside, so an update, which makes the
   container again under the same name, keeps the publication. If the container was changed outside
-  Keel, or the name now belongs to a container Keel did not make or to a service of a stack, or the
-  port is gone or its address cannot be published, the row is `waiting`: the domain goes on leading to
-  the same port of the server, whoever listens there once the 10 minutes of section 9 are over, and the
-  note says so. A container of another kind is offered nothing but Unpublish.
+  Keel, or the name now belongs to a container Keel did not make, or the port is gone or its address
+  cannot be published, the row is `waiting`: the domain goes on leading to the same port of the
+  server, whoever listens there once the 10 minutes of section 9 are over, and the note says so. A container of another kind is offered nothing but Unpublish.
 - If the port inside only got another port of the server, the website follows it. The internal
   function `containers.publication.follow` locks the server, the publication and the website, compares
   the port in the last reading of the server with `target` and calls `Websites::retarget` only when
   they differ, so a repeat does nothing and of two checks at once one moves the website. The row and the
   website change in one transaction. It moves only to what may be published anew: a running, unchanged
-  container of Keel outside a stack, a port at `127.0.0.1` which `hosting.site.admitted` allows. A
+  container of Keel, a port at `127.0.0.1` which `hosting.site.admitted` allows. A
   stopped container does not hold its port, so another may listen there. While an operation on the
   container is under way, or one that failed is newer than the last reading, nothing moves. While
   `target` is still one of the addresses of the port inside, nothing moves either. The new port must be
@@ -1175,12 +1178,17 @@ log by its name: otherwise a secret could be guessed without a trace.
 
 The functions of `containers_publication` are `containers.publication.list`, `.create`, `.edit` (the
 port inside), `.get`, `.delete` (Unpublish), `.defaults` (what the form opens with) and the choices
-`.containers`, `.ports` and `.users`; `.behind` and `.follow` are internal (section 18). The list takes the container in `scope.container` and answers a
-row for each of its TCP ports, published or not, then the publications whose port is gone:
+`.containers`, `.ports` and `.users`; `.behind` and `.follow` are internal (section 18). The list
+takes the container in `scope.container`, or a stack in `scope.server` and `scope.project`, the name
+of the stack, and then goes through the containers of the stack that are Keel's own, by name. One
+that was changed outside Keel is not among them and is asked for by `scope.container`. A stack nobody
+knows has an empty list. For each container it answers a row for each of its TCP ports, published or
+not, then the publications whose port is gone:
 
 | Member | Meaning |
 |--------|---------|
 | `id`, `container`, `port` | `<container>:<port>`, the container, the port inside such as `8080/tcp` |
+| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: the one at `127.0.0.1` if there are several, null when the port is gone |
 | `publication`, `domain`, `url` | null while the port is not published; `url` is null too when the website cannot be opened |
 | `state` | `active`, `waiting` or `error` |
 | `note` | why it waits or does not work, or why there is no certificate, in the language of the caller |
@@ -1201,7 +1209,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last with the marks of the services, sealed whole), `applying_sealed` (the same for an apply that is under way), `expected` (how many services have to run: those of the applied text, and after a failed apply those that stayed together with those it was to make), `state` (what was asked for last: `draft`, `running` or `stopped`; the shown state is counted from the containers when it is read, and is `unknown` while the server does not answer), `error` (why the last operation failed), `revision` (a save names the one it started from, so two windows do not overwrite each other) |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
-| `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (for services of stacks, not used yet), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
+| `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (always empty and not needed: a service is known by the name of its container, which stays when it is made again), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
 | `containers_publication_port` | `server_id`, `port` (of the server) and `site_id` (the three are the key), `container` (the name it is held for), `domain` it led from, `until` (when the port is free for others, unless the website still has to leave it) |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,

@@ -11,7 +11,7 @@ pub use keel_registry::{Fault, Host, Login, Refused};
 pub use crate::known::{known, stacks_underway};
 pub use crate::operation::Accepted;
 pub use crate::operation::stack::start_stack;
-pub use crate::subject::{subject, subject_named, subjects_named};
+pub use crate::subject::{subject, subject_named, subjects_in, subjects_named};
 pub use crate::words::Reason;
 
 #[derive(Clone, Debug)]
@@ -70,7 +70,6 @@ pub struct Subject {
     pub name: String,
     pub is_own: bool,
     pub is_changed: bool,
-    pub stands_alone: bool,
     pub is_leaving: bool,
     pub is_busy: bool,
     pub is_running: bool,

@@ -46,7 +46,6 @@
         "foreign": "{name} was not created by Keel, so it cannot be published here",
         "gone": "There is no container {name} any more. Unpublish the website or create the container again",
         "hosting_off": "KeelPanel is off on this server. Turn it on to publish containers on a domain",
-        "in_stack": "{name} belongs to a stack. Containers of stacks cannot be published yet",
         "leaving": "{name} is being deleted",
         "not_started": "Publishing has not started yet. Try again in a moment",
         "port_address": "Port {port} is not open at 127.0.0.1 of the server, so a website cannot reach it",
