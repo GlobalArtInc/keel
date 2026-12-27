@@ -731,9 +731,6 @@ impl Server {
             &look.taint,
             &look.facts.bounds,
         )?;
-        if matches!(change, Change::Recreate | Change::Edit) && container.is_running() {
-            self.addresses_are_allowed(&made.published)?;
-        }
         self.ports_pass_on(look, container, None, &made.published, &ready.published())?;
         let mut record = entry.container.clone();
         record.pending = Some(Pending {

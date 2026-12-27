@@ -336,9 +336,7 @@ adopted, and never from its description and the policy of today: the engine publ
 it was told to at the creation. After a change of `site_address` the ports of the containers made
 before stay closed at the old address to everyone but the panel, whether they run or not. Such a
 container is not started again (`containers.failed.address_changed`); recreating it moves it to the
-new address. While it runs, a `recreate` or a `change` is refused with the same answer before
-anything stops, because the container could not come back if the new one failed: it is stopped first
-and recreated then. An `update.start` goes on.
+new address.
 
 - **The addresses of the panel are taken only from `agent.yaml` of this server.** Root writes them
   when the server is connected. An empty list refuses publication from this server. The frame of an

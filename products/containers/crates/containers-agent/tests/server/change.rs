@@ -328,7 +328,7 @@ fn a_recreate_gives_its_files_to_the_container_only_when_it_has_come_up() {
 }
 
 #[test]
-fn a_running_container_that_could_not_return_to_its_address_is_not_stopped() {
+fn a_running_container_is_recreated_on_the_new_address_of_the_server() {
     let room = shop();
     let at = |site: &str| -> Server {
         room.server_with(json!({
@@ -336,22 +336,12 @@ fn a_running_container_that_could_not_return_to_its_address_is_not_stopped() {
         }))
     };
     let old = standing(&at("10.20.0.5"));
-    let server = at("10.20.0.6");
-    room.fake.calls();
-    let what = json!({ "files": [file("unwanted")] });
-    let refused = change(&server, 2, &old, what).unwrap_err();
-    assert_eq!(refused.key(), "containers.failed.address_changed");
-    assert_eq!(refused.params()["address"], "10.20.0.5");
-    let refused = key(recreate(&server, 3, &old, &json!([])));
-    assert_eq!(refused, "failed.address_changed");
-    assert!(room.fake.calls().is_empty());
-    assert_eq!(only_running(&room), OLD);
-    assert!(!room.kept().contains("unwanted"));
-
-    let stop = json!({ "op": op(4), "id": old });
-    assert_eq!(key(server.stop(&asked(stop))), "yes");
-    new_id(recreate(&server, 5, &old, &json!([])).unwrap());
-    only_running(&room);
+    hold_beside(&room, &[listens("10.20.0.5", 18080)], &[]);
+    let new = new_id(recreate(&at("10.20.0.6"), 2, &old, &json!([])).unwrap());
+    assert_eq!(only_running(&room), NEW);
+    let world = room.fake.world();
+    let bindings = &world.containers[new.as_str()]["HostConfig"]["PortBindings"];
+    assert_eq!(bindings["80/tcp"][0]["HostIp"], "10.20.0.6");
 }
 
 #[test]
