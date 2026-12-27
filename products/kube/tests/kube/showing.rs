@@ -180,6 +180,103 @@ async fn an_empty_list_says_where_nothing_is_only_of_what_was_read() {
 }
 
 #[tokio::test]
+async fn a_list_of_workloads_says_why_it_is_empty_or_old_when_the_cluster_is_silent() {
+    let harness = seeded().await;
+    let reason = words(&harness, "kube.cluster.error.timeout", &json!({}));
+    let reason = json!({ "reason": reason });
+    let stale = words(&harness, "kube.workload.stale", &reason);
+    let system = words(&harness, "kube.object.system", &json!({ "count": 1 }));
+    let count = words(
+        &harness,
+        "kube.object.showing.count",
+        &json!({ "count": 1 }),
+    );
+    let part = |part: &str| {
+        let key = format!("kube.object.refusal.silent.{part}");
+        words(&harness, &key, &reason)
+    };
+    let told = json!([
+        part("title"),
+        part("text"),
+        "kube.cluster.overview",
+        { "cluster": PRODUCTION },
+    ]);
+    let nothing = Value::Null;
+    let connected = "state = 'connected', error = NULL";
+    let silent = "state = 'silent', error = 'kube.cluster.error.timeout: secret text'";
+    let whole = json!({ "scope": { "cluster": PRODUCTION } });
+    let shop = json!({ "scope": { "cluster": PRODUCTION, "namespaces": "shop" } });
+    let search = json!({ "scope": { "cluster": PRODUCTION }, "search": "none" });
+    let sets = "kube.stateful_set.list";
+    let daemons = "kube.daemon_set.list";
+    for (state, function, params, notice, notes, footer) in [
+        (silent, sets, &whole, &told, &nothing, &nothing),
+        (silent, sets, &shop, &told, &nothing, &nothing),
+        (
+            silent,
+            WORKLOADS,
+            &whole,
+            &nothing,
+            &nothing,
+            &json!(format!("{stale}. {system}")),
+        ),
+        (
+            silent,
+            WORKLOADS,
+            &shop,
+            &nothing,
+            &nothing,
+            &json!(format!("{stale}. {count}")),
+        ),
+        (silent, sets, &search, &nothing, &json!([stale]), &nothing),
+        (
+            silent,
+            daemons,
+            &whole,
+            &nothing,
+            &json!([stale, system]),
+            &nothing,
+        ),
+        (
+            silent,
+            WORKLOADS,
+            &json!({}),
+            &nothing,
+            &nothing,
+            &json!(system),
+        ),
+        (connected, sets, &whole, &nothing, &nothing, &nothing),
+        (
+            connected,
+            WORKLOADS,
+            &whole,
+            &nothing,
+            &nothing,
+            &json!(system),
+        ),
+    ] {
+        execute(&harness, &format!("UPDATE kube_cluster SET {state}")).await;
+        let reply = harness.call(Who::Admin, function, params.clone()).await;
+        let page = data(&reply);
+        let shown = match &page["notice"] {
+            Value::Null => Value::Null,
+            shown => json!([
+                shown["title"],
+                shown["text"],
+                shown["open"]["screen"],
+                shown["open"]["params"],
+            ]),
+        };
+        assert_eq!(
+            (&shown, &page["notes"], &page["footer"]),
+            (notice, notes, footer),
+            "{state} {function} {params}"
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_kind_without_a_namespace_stays_beside_the_chosen_ones() {
     let fake = Fake::start(|seen| match seen.path.as_str() {
         "/apis/keda.sh/v1alpha1/namespaces/shop/triggerauthentications" => {

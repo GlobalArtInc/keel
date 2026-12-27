@@ -11,9 +11,10 @@ use keel_kube_client::catalog;
 use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, scoped_cluster};
 use crate::object_create::button;
 use crate::object_list::{ANYWHERE, SYSTEM};
-use crate::object_place::chosen_cluster;
+use crate::object_place::{Refusal, chosen_cluster};
 use crate::search::{folded, searched};
 use crate::showing::Showing;
+use crate::snapshot::Snapshot;
 use crate::workload_actions::{RESTART, SCALE};
 use crate::workload_page::GET;
 use crate::{cluster, snapshot, workload};
@@ -22,6 +23,8 @@ pub(crate) const LIST: &str = "kube.workload.list";
 const READ: &str = "kube.workload.read";
 const OPENED: [(&str, &str); 1] = [("id", "$id")];
 const READINESS: &str = "kube.workload.readiness";
+const STALE: &str = "kube.workload.stale";
+const ERROR_INTERNAL: &str = "keel.error.internal";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
 const DEPLOYMENT: &str = "Deployment";
@@ -108,19 +111,23 @@ struct Workloads {
     kind: Option<&'static str>,
 }
 
-async fn readable(db: &Db, chosen: Option<&str>) -> Result<Condition> {
+async fn clusters(db: &Db, chosen: Option<&str>) -> Result<Vec<cluster::Model>> {
     let mut clusters = cluster::Entity::find();
     if let Some(chosen) = chosen {
         clusters = clusters.filter(cluster::Column::Id.eq(chosen));
     }
+    Ok(clusters.all(db).await?)
+}
+
+fn readable(clusters: &[cluster::Model]) -> Condition {
     let mut readable = Condition::all();
-    for row in clusters.all(db).await? {
-        if let Some(inside) = snapshot::read_in(&row, workload::Column::Namespace) {
-            let elsewhere = workload::Column::ClusterId.ne(row.id);
+    for row in clusters {
+        if let Some(inside) = snapshot::read_in(row, workload::Column::Namespace) {
+            let elsewhere = workload::Column::ClusterId.ne(row.id.as_str());
             readable = readable.add(Condition::any().add(elsewhere).add(inside));
         }
     }
-    Ok(readable)
+    readable
 }
 
 #[async_trait]
@@ -138,7 +145,12 @@ impl ListSource for Workloads {
             }
             None => scoped_cluster(scope),
         };
-        select = select.filter(readable(call.db(), cluster.as_deref()).await?);
+        let rows = clusters(call.db(), cluster.as_deref()).await?;
+        select = select.filter(readable(&rows));
+        let chosen = cluster
+            .as_ref()
+            .and_then(|_| rows.into_iter().next())
+            .map(Snapshot::of);
         if let Some(cluster) = &cluster {
             select = select.filter(workload::Column::ClusterId.eq(cluster.as_str()));
         }
@@ -198,29 +210,53 @@ impl ListSource for Workloads {
             columns: page.columns,
         };
         let is_plain = call.params().search.trim().is_empty() && filters.is_empty();
+        let is_empty = shown.total == 0 && is_plain;
+        let silence = chosen.as_ref().and_then(Snapshot::silence);
+        if let (Some(refusal), Some(cluster)) = (&silence, &cluster)
+            && is_empty
+            && hidden == 0
+        {
+            let cluster = cluster
+                .parse::<Id>()
+                .map_err(|_| KeelError::internal(ERROR_INTERNAL))?;
+            return Ok(shown.notice(refusal.notice(cluster, texts.as_ref(), lang)));
+        }
         let told = if hidden > 0 {
             texts
                 .text(lang, SYSTEM, &json!({ "count": hidden }))
                 .or_else(|| Some(SYSTEM.to_owned()))
         } else {
-            let is_empty = shown.total == 0 && is_plain;
-            let named = cluster.as_deref().filter(|_| showing.names().is_some());
-            match named {
-                Some(cluster) => snapshot::one(call.db(), cluster).await?.and_then(|row| {
-                    row.told_of_workloads(&showing, is_empty, texts.as_ref(), lang)
-                }),
-                None => None,
-            }
+            chosen
+                .as_ref()
+                .filter(|_| showing.names().is_some())
+                .and_then(|row| row.told_of_workloads(&showing, is_empty, texts.as_ref(), lang))
         };
-        let Some(told) = told else {
-            return Ok(shown);
-        };
-        Ok(if shown.total == 0 {
-            shown.notes(vec![told])
+        let said: Vec<String> = silence
+            .and_then(|refusal| stale(&refusal, texts.as_ref(), lang))
+            .into_iter()
+            .chain(told)
+            .collect();
+        Ok(if said.is_empty() {
+            shown
+        } else if shown.total == 0 {
+            shown.notes(said)
         } else {
-            shown.footer(told)
+            shown.footer(said.join(". "))
         })
     }
+}
+
+fn stale(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Option<String> {
+    let Refusal::Silent(reason) = refusal else {
+        return None;
+    };
+    let said = |key: &str, params: &Value| {
+        texts
+            .text(lang, key, params)
+            .unwrap_or_else(|| key.to_owned())
+    };
+    let reason = said(reason, &json!({}));
+    Some(said(STALE, &json!({ "reason": reason })))
 }
 
 fn readiness(texts: &dyn Texts, lang: &str, counts: &Value) -> String {
@@ -386,10 +422,11 @@ pub(crate) fn namespaces() -> FunctionDef {
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
             let cluster = scoped_cluster(&query.scope);
+            let rows = clusters(call.db(), cluster.as_deref()).await?;
             let mut select = workload::Entity::find()
                 .select_only()
                 .column(workload::Column::Namespace)
-                .filter(readable(call.db(), cluster.as_deref()).await?)
+                .filter(readable(&rows))
                 .distinct();
             if let Some(cluster) = cluster {
                 select = select.filter(workload::Column::ClusterId.eq(cluster));

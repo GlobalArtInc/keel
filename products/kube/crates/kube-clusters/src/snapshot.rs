@@ -8,7 +8,7 @@ use keel_kube_client::{Kind as WorkloadKind, Namespace, Scope, catalog};
 use sha2::{Digest as _, Sha256};
 
 use crate::access::Granted;
-use crate::object_place::Gate;
+use crate::object_place::{Gate, Refusal};
 use crate::poll::Place;
 use crate::showing::Showing;
 use crate::{cluster, workload};
@@ -32,6 +32,14 @@ pub async fn one(db: &Db, id: &str) -> Result<Option<Snapshot>> {
 }
 
 impl Snapshot {
+    pub(crate) fn of(row: cluster::Model) -> Self {
+        Self(row)
+    }
+
+    pub(crate) fn silence(&self) -> Option<Refusal> {
+        Gate::of(self.0.clone()).silence()
+    }
+
     pub fn reading(&self) -> Option<Scope> {
         Granted::stored(&self.0)
             .ok()
