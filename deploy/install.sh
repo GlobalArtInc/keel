@@ -363,6 +363,12 @@ listen_loopback() {
   esac
 }
 
+os_name() {
+  local name
+  name=$(sed -nE 's/^PRETTY_NAME="?([^"]*)"?$/\1/p' /etc/os-release 2>/dev/null || true)
+  printf '%s\n' "${name:-unknown}"
+}
+
 check_host() {
   begin "checking the host"
   if [ "$(id -u)" -ne 0 ]; then
@@ -397,9 +403,7 @@ check_host() {
     install_openssl=1
   fi
   need tar runuser useradd groupadd getent sha256sum install hostname awk base64 sed
-  local name
-  name=$(sed -nE 's/^PRETTY_NAME="?([^"]*)"?$/\1/p' /etc/os-release 2>/dev/null || true)
-  say "host: ${name:-unknown}, $(uname -m), systemd $(systemctl --version | head -n 1 | awk '{print $2}')"
+  say "host: $(os_name), $(uname -m), systemd $(systemctl --version | head -n 1 | awk '{print $2}')"
 }
 
 confirm() {
@@ -427,6 +431,25 @@ confirm() {
   if [ "$answer" != "yes" ]; then
     fail "cancelled"
   fi
+}
+
+check_panel_packages() {
+  case " ${product_ids[*]} " in
+    *" panel "*) ;;
+    *) return 0 ;;
+  esac
+  begin "checking that the package sources offer dovecot 2.4 for panel"
+  need apt-cache dpkg
+  DEBIAN_FRONTEND=noninteractive apt-get update -q || fail "apt-get update failed, so the version of dovecot on offer is unknown; nothing is installed. Repair the package sources and run the installer again"
+  local candidate
+  candidate=$(LC_ALL=C apt-cache policy dovecot-core | sed -nE 's/^[[:space:]]*Candidate:[[:space:]]*//p') || fail "apt-cache policy dovecot-core failed; nothing is installed"
+  if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then
+    fail "the package dovecot-core is not in the package sources of this host and KeelPanel needs it; nothing is installed"
+  fi
+  if ! dpkg --compare-versions "$candidate" ge 1:2.4; then
+    fail "$(os_name) offers dovecot-core $candidate, and KeelPanel needs dovecot 2.4, that is Debian 13 or newer; nothing is installed. KeelDNS alone installs on this system too: --product dns"
+  fi
+  say "dovecot-core $candidate"
 }
 
 pg_socket_port() {
@@ -1012,7 +1035,7 @@ protocol lmtp {
 }
 CONF
   chmod 0644 "$PANEL_MAIL_DROP_IN"
-  doveconf -n >/dev/null || fail "doveconf -n refuses $PANEL_MAIL_DROP_IN; panel needs dovecot 2.4, the one of Debian 13"
+  doveconf -n >/dev/null || fail "doveconf -n refuses $PANEL_MAIL_DROP_IN"
   postfix check || fail "postfix check refuses the virtual maps under $PANEL_MAIL_MAPS"
 }
 
@@ -1255,6 +1278,7 @@ main() {
   trap on_exit EXIT
   check_host
   confirm
+  check_panel_packages
   ensure_tools
   fetch_release
   ensure_postgres
