@@ -236,7 +236,7 @@ async fn an_address_is_https_open_and_holds_no_login() {
     }
     assert!(fake.seen().is_empty());
     for open in ["10.0.0.7", "100.64.0.7", "198.51.100.7", "fd00::7"] {
-        assert!(!address::is_metadata(open.parse().unwrap()), "{open}");
+        assert!(!address::is_closed(open.parse().unwrap()), "{open}");
     }
 }
 

@@ -17,6 +17,7 @@ const DIGEST: &str = "sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009cc
 const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const EMPTY_DIGEST: &str =
     "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a";
+const METADATA: &str = "100.100.100.200";
 const HASTY: Duration = Duration::from_secs(2);
 
 fn login() -> Login {
@@ -331,6 +332,50 @@ async fn an_address_of_the_server_itself_is_never_connected_to() {
     ] {
         assert!(!crate::address::is_closed(open.parse().unwrap()), "{open}");
     }
+}
+
+#[tokio::test]
+async fn the_metadata_of_a_cloud_is_asked_for_neither_an_image_nor_a_token() {
+    let fake = Fake::start(|_| challenge(format!("Bearer realm=\"https://{METADATA}/token\"")));
+    for place in [
+        METADATA,
+        "168.63.129.16",
+        "192.0.0.192",
+        "fd00:ec2::254",
+        "fd20:ce::254",
+        "::ffff:100.100.100.200",
+        "64:ff9b::6464:64c8",
+        "64:ff9b:1::6464:64c8",
+        "2002:6464:64c8::1",
+    ] {
+        let client = fake.strict_client(vec![place.parse().unwrap()]);
+        assert_eq!(
+            client.check(&fake.host(), None, Some(&login())).await,
+            Err(Fault::Forbidden),
+            "{place}"
+        );
+        assert_eq!(
+            client.digest(&reference(&fake), None, None).await,
+            Err(Fault::Forbidden),
+            "{place}"
+        );
+    }
+    let client = Fake::guarded_client(&[&fake]);
+    let metadata = Host::parse(METADATA).unwrap();
+    assert_eq!(
+        client.check(&metadata, None, Some(&login())).await,
+        Err(Fault::Forbidden)
+    );
+    assert!(fake.seen().is_empty());
+    assert_eq!(
+        client
+            .check(&fake.host(), Some(&metadata), Some(&login()))
+            .await,
+        Err(Fault::Forbidden)
+    );
+    let seen = fake.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].pass(), None);
 }
 
 #[tokio::test]

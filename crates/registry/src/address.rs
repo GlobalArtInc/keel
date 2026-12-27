@@ -33,13 +33,14 @@ pub(crate) fn is_local_name(name: &str) -> bool {
 }
 
 pub(crate) fn is_closed(address: IpAddr) -> bool {
-    match address.to_canonical() {
-        IpAddr::V4(v4) => is_closed_v4(v4),
-        IpAddr::V6(v6) => is_closed_v6(v6),
-    }
+    is_metadata(address)
+        || match address.to_canonical() {
+            IpAddr::V4(v4) => is_closed_v4(v4),
+            IpAddr::V6(v6) => is_closed_v6(v6),
+        }
 }
 
-pub(crate) fn is_metadata(address: IpAddr) -> bool {
+fn is_metadata(address: IpAddr) -> bool {
     falls(
         address,
         |v4| METADATA_V4.contains(&v4),

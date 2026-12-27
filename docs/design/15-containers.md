@@ -377,7 +377,8 @@ new address.
   307, is not available.
 - `registries: any` is the default: a list does not stop anyone from taking a bad image out of an
   open registry. Whoever wants to narrow it writes a list of names. The addresses `127/8`,
-  `169.254/16` and `::1` are always refused, and so is HTTP without TLS.
+  `169.254/16` and `::1` are always refused, and so is HTTP without TLS. The panel itself also asks
+  nothing of the addresses where clouds keep the metadata of a server, whatever name leads there.
 - An update works with a digest that has already been downloaded. A tag serves only to find a new
   one.
 - **Labels are allowlisted:** `com.docker.compose.project`, `com.docker.compose.service`,
