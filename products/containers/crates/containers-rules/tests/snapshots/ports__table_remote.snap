@@ -1,6 +1,6 @@
 ---
 source: products/containers/crates/containers-rules/tests/ports.rs
-expression: "table(&published, &remote)"
+expression: "table(&published, &[], &remote)"
 ---
 add table inet keel_containers
 flush table inet keel_containers
@@ -18,4 +18,17 @@ table inet keel_containers {
         ip daddr 10.20.0.5 tcp dport 9000 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
         ip daddr 10.20.0.5 udp dport 9000 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
     }
+    set closed_ip {
+        type inet_service;
+    }
+    set closed_ip6 {
+        type inet_service;
+    }
+    chain closed {
+        type filter hook output priority -310; policy accept;
+        ip daddr 127.0.0.1 tcp dport @closed_ip tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset
+        ip6 daddr ::1 tcp dport @closed_ip6 tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset
+    }
 }
+flush set inet keel_containers closed_ip
+flush set inet keel_containers closed_ip6

@@ -21,7 +21,7 @@ use super::{Room, asked, create, key, op, own, plain, shop, spec};
 
 const FIRST: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
 const SECOND: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
-const HALF_A_MINUTE: Duration = Duration::from_secs(30);
+pub(super) const HALF_A_MINUTE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Default)]
 pub(super) struct Time(Arc<Mutex<Duration>>);
@@ -38,7 +38,7 @@ impl Time {
         })
     }
 
-    fn pass(&self, by: Duration) {
+    pub(super) fn pass(&self, by: Duration) {
         *self.0.lock().unwrap() += by;
     }
 }
@@ -53,7 +53,7 @@ pub(super) fn begin(room: &Room, time: &Time) -> Result<Keeper, Refused> {
     Keeper::begin(Arc::new(room.server()), time.clock())
 }
 
-fn fall(room: &Room, name: &str, code: i64) {
+pub(super) fn fall(room: &Room, name: &str, code: i64) {
     let mut world = room.fake.world();
     let id = world.id_of(name);
     set_running(world.containers.get_mut(&id).unwrap(), false, code);

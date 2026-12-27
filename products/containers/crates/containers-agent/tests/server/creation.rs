@@ -144,6 +144,24 @@ fn a_creation_cut_at_any_call_of_the_engine_goes_on_or_is_cleaned_up() {
 }
 
 #[test]
+fn a_container_is_not_made_on_the_port_of_a_listener_even_when_it_is_not_started() {
+    let room = shop();
+    let server = room.server();
+    let request = |number| Create {
+        start: false,
+        ..create(number)
+    };
+    let mine = vec![listens("127.0.0.1", 18080)];
+    *room.ports.busy.lock().unwrap() = mine.clone();
+    assert_eq!(key(server.create(&request(1))), "failed.refused");
+    assert!(room.fake.world().containers.is_empty());
+    room.ports.busy.lock().unwrap().clear();
+    assert_eq!(key(server.create(&create(2))), "yes");
+    *room.ports.busy.lock().unwrap() = mine;
+    assert_eq!(key(server.create(&request(3))), "yes");
+}
+
+#[test]
 fn a_container_that_is_not_as_described_never_starts() {
     let room = shop();
     let server = room.server();

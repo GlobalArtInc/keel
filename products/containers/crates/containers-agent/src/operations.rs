@@ -212,6 +212,17 @@ impl<'a> Operations<'a> {
         self.save(&operation)
     }
 
+    pub(crate) fn concerns(
+        &self,
+        guard: &Guard<'_>,
+        id: &OperationId,
+        container: Number,
+    ) -> Result<(), Error> {
+        let mut operation = self.unfinished(guard, id)?;
+        operation.container = Some(container);
+        self.save(&operation)
+    }
+
     pub(crate) fn turn_back(
         &self,
         guard: &Guard<'_>,

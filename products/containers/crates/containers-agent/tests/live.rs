@@ -1,16 +1,19 @@
 use std::fs;
-use std::net::{IpAddr, TcpListener};
+use std::io::{ErrorKind, Read};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::process::Command;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_agent::{
-    BusyPorts, Machine, Outcome, Paths, Progress, Refused, Server, System, VolumeView, Which,
+    BusyPorts, Keeper, Machine, Moment, Outcome, Paths, Progress, Refused, Server, System,
+    VolumeView, Which,
 };
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
 use keel_containers_rules::policy::Policy;
-use keel_containers_rules::ports::Published;
+use keel_containers_rules::ports::{Published, Taken};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -29,8 +32,8 @@ impl System for Nothing {
         self.0.busy_ports()
     }
 
-    fn guard_ports(&self, _: &[Published]) -> Result<(), String> {
-        Ok(())
+    fn guard_ports(&self, published: &[Published], closed: &[Taken]) -> Result<(), String> {
+        self.0.guard_ports(published, closed)
     }
 
     fn restart_engine(&self, _: Kind) -> Result<(), String> {
@@ -224,6 +227,96 @@ fn a_prepared_container_lets_its_port_go_when_it_is_stopped(live: &Live) {
     live.cli(&["rm", &id]);
 }
 
+fn said_at(place: (&str, u16)) -> Result<String, ErrorKind> {
+    let mut stream = TcpStream::connect(place).map_err(|error| error.kind())?;
+    let patience = Some(Duration::from_secs(2));
+    stream.set_read_timeout(patience).unwrap();
+    let mut said = String::new();
+    let read = stream.read_to_string(&mut said);
+    read.map_err(|error| error.kind())?;
+    Ok(said.trim().to_owned())
+}
+
+fn service() -> Keeper {
+    Keeper::begin(Arc::new(Live::open().server), Moment::clock()).unwrap()
+}
+
+fn a_port_is_refused_while_no_container_answers_on_it(live: &Live) {
+    let place = ("127.0.0.1", 18084);
+    let answers = || {
+        let started = Instant::now();
+        while said_at(place) != Ok("answers".to_owned()) {
+            assert!(started.elapsed() < PATIENCE, "{:?}", said_at(place));
+            thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let refuses_a_stranger = || {
+        let started = Instant::now();
+        let stranger = loop {
+            match TcpListener::bind(place) {
+                Ok(stranger) => break stranger,
+                Err(error) => assert!(started.elapsed() < PATIENCE, "{error}"),
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(said_at(place), Err(ErrorKind::ConnectionRefused));
+        stranger
+    };
+    let server = &live.server;
+    let network = json!({ "op": op(45), "name": "shop" });
+    server.network_create(&asked(network)).unwrap();
+    let script = "exec nc -lk -p 8080 -e echo answers";
+    let mut wanted = spec("answering", &live.digest("3.20"), script);
+    wanted["networks"] = json!([{ "name": "shop" }]);
+    let port = json!({ "server_port": place.1, "container_port": 8080, "protocol": "tcp" });
+    wanted["ports"] = json!([port]);
+    let request = json!({ "op": op(40), "spec": wanted, "start": true });
+    let id = server.create(&asked(request)).unwrap().id.unwrap();
+    answers();
+    let stop = json!({ "op": op(41), "id": id });
+    server.stop(&asked(stop)).unwrap();
+    drop(refuses_a_stranger());
+    let start = json!({ "op": op(42), "id": id });
+    server.start(&asked(start)).unwrap();
+    answers();
+    let update = json!({ "op": op(43), "id": id, "digest": live.digest("3.21") });
+    let id = live.finish(43, server.update_start(&asked(update)));
+    answers();
+
+    live.cli(&["kill", id.as_str()]);
+    let started = Instant::now();
+    let is_patient = || assert!(started.elapsed() < PATIENCE);
+    while !live.running().is_empty() {
+        is_patient();
+        thread::sleep(Duration::from_millis(100));
+    }
+    let mut keeper = service();
+    let stranger = refuses_a_stranger();
+    keeper.pass();
+    assert!(live.running().is_empty());
+    assert_eq!(said_at(place), Err(ErrorKind::ConnectionRefused));
+    let problems = server.problems().unwrap();
+    let is_told = |key: &str| problems.iter().any(|one| one.failure.key() == key);
+    assert!(is_told("containers.failed.port_held"), "{problems:?}");
+    drop(stranger);
+    while live.running().is_empty() {
+        is_patient();
+        thread::sleep(Duration::from_millis(500));
+        keeper.pass();
+    }
+    answers();
+
+    let remove = json!({ "op": op(44), "container": Which::Id(id) });
+    server.remove(&asked(remove)).unwrap();
+    let _stranger = refuses_a_stranger();
+
+    let flushed = Command::new("nft").args(["flush", "ruleset"]).status();
+    assert!(flushed.unwrap().success());
+    drop(TcpStream::connect(place).unwrap());
+    service();
+    assert_eq!(said_at(place), Err(ErrorKind::ConnectionRefused));
+}
+
 #[test]
 #[ignore = "needs a server with a live engine, see tests/live.sh"]
 fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
@@ -369,4 +462,6 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
         let remove = json!({ "op": op(15), "container": { "id": made } });
         server.remove(&asked(remove)).unwrap();
     }
+
+    a_port_is_refused_while_no_container_answers_on_it(&live);
 }

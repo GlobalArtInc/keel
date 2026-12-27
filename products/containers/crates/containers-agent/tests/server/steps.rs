@@ -34,7 +34,7 @@ pub(super) fn finish(
     panic!("the change never ends: {progress:?}");
 }
 
-fn update(server: &Server, number: usize, id: &ContainerId) -> Result<Outcome, Refused> {
+pub(super) fn update(server: &Server, number: usize, id: &ContainerId) -> Result<Outcome, Refused> {
     let request: UpdateStart = asked(json!({ "op": op(number), "id": id, "digest": DIGESTS[1] }));
     finish(server, &op(number), server.update_start(&request))
 }
@@ -305,6 +305,7 @@ fn the_old_container_stays_down_until_the_new_one_is_stopped_and_gone() {
         assert_eq!(key(advance()), "failed.engine_refused");
         assert_eq!(stuck(), refused);
         assert_eq!(room.fake.world().running(), [NEW]);
+        assert!(room.ports.closed.lock().unwrap().is_empty());
     }
     room.fake.world().refusing = Some(("remove", NEW.to_owned()));
     let step = Step::UndoRemove;

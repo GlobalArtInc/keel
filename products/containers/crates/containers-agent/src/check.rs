@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
+use std::time::SystemTime;
 
 use keel_containers_engine::{ContainerState, Error as EngineError, Kind as EngineKind};
 use keel_containers_rules::gate::{self, Operation};
@@ -9,18 +10,19 @@ use keel_containers_rules::policy::{IDS_PER_CONTAINER, Policy, Span};
 use keel_containers_rules::ports::{self, Port, Protocol, Published, Taken};
 use serde_json::Value;
 
+use crate::closed::Turn;
 use crate::containers::{ContainerRecord, Made};
 use crate::look::{Look, Watched, ids_of, record_of};
 use crate::ranges::Ranges;
 use crate::refused::Refused;
-use crate::server::Server;
+use crate::server::{Held, Server};
 use crate::system::BusyPorts;
 
 const PREPARED: &str = "initialized";
 const IN_USE: &str = "address already in use";
 const PORT_TAKEN: &str = "containers.refusal.port_taken";
 const TAKEN_BY_ANOTHER: &str = "containers.failed.port_taken";
-const EVERY_ADDRESS: [IpAddr; 2] = [
+pub(crate) const EVERY_ADDRESS: [IpAddr; 2] = [
     IpAddr::V4(Ipv4Addr::UNSPECIFIED),
     IpAddr::V6(Ipv6Addr::UNSPECIFIED),
 ];
@@ -29,10 +31,11 @@ pub(crate) const LOCAL_TIME: [&str; 2] = ["/etc/localtime", "/etc/timezone"];
 impl Server {
     pub(crate) fn before_start(
         &self,
-        look: &Look,
+        held: &Held<'_>,
         container: &Watched,
         operation: Operation<'_>,
     ) -> Result<(), Refused> {
+        let look = &held.look;
         let recorded = look.recorded(&container.seen.id);
         if let Some((_, made)) = recorded {
             networks_are_there(look, made)?;
@@ -57,7 +60,7 @@ impl Server {
                 let published = made.published.as_slice();
                 self.ports_are_free(published, &held_ports(look, container))?;
                 self.engine_is_closed(look)?;
-                self.guard_ports(look, published)
+                self.guard_ports(held, published)
             }
         }
     }
@@ -115,7 +118,7 @@ impl Server {
         }
     }
 
-    fn busy_beside(&self, own: &[Taken]) -> Result<BusyPorts, Refused> {
+    pub(crate) fn busy_beside(&self, own: &[Taken]) -> Result<BusyPorts, Refused> {
         let mut busy = self.system.busy_ports().map_err(|message| {
             Refused::new("containers.failed.busy_ports").with("message", message)
         })?;
@@ -162,16 +165,14 @@ impl Server {
         taken_port(&busy).unwrap_or(refused)
     }
 
-    pub(crate) fn guard_ports(&self, look: &Look, published: &[Published]) -> Result<(), Refused> {
-        let mut every = published.to_vec();
-        for made in look.records.iter().flat_map(|one| one.container.all_made()) {
-            every.extend(&made.published);
-        }
-        every.sort();
-        every.dedup();
-        self.system.guard_ports(&every).map_err(|message| {
-            Refused::new("containers.failed.port_rules").with("message", message)
-        })
+    pub(crate) fn guard_ports(
+        &self,
+        held: &Held<'_>,
+        published: &[Published],
+    ) -> Result<(), Refused> {
+        let (client, now) = (Some(&held.look.client), SystemTime::now());
+        let laid = self.lay_rules(&held.guard, client, published, Turn::Nobody, now)?;
+        laid.unread.map_or(Ok(()), Err)
     }
 
     pub(crate) fn ranges(&self) -> Result<Ranges, Refused> {
@@ -221,12 +222,16 @@ pub(crate) fn holds_its_ports(look: &Look, container: &Watched) -> bool {
     container.is_running() || is_prepared(look, &container.inspect.typed.state)
 }
 
-fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {
-    let mut held = Vec::new();
-    if !holds_its_ports(look, container) {
-        return held;
+pub(crate) fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {
+    match holds_its_ports(look, container) {
+        true => ports_in(&container.inspect.raw),
+        false => Vec::new(),
     }
-    let ports = container.inspect.raw.pointer("/NetworkSettings/Ports");
+}
+
+pub(crate) fn ports_in(inspect: &Value) -> Vec<Taken> {
+    let mut held = Vec::new();
+    let ports = inspect.pointer("/NetworkSettings/Ports");
     for (inside, places) in ports.and_then(Value::as_object).into_iter().flatten() {
         let protocol = match inside.rsplit_once('/') {
             Some((_, "tcp")) => Protocol::Tcp,

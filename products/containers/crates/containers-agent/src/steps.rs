@@ -18,6 +18,7 @@ use crate::changes::{
     clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
 };
 use crate::check::{holds_its_ports, is_prepared, networks_are_there, taken_port};
+use crate::closed::{Turn, places_of};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
@@ -313,6 +314,14 @@ pub(crate) fn has_no_step(operation: &Operation) -> bool {
     Change::of(operation).is_some() && operation.step.is_none()
 }
 
+pub(crate) fn is_stopping(operation: &Operation) -> bool {
+    matches!(Step::of(operation), Ok(Step::Stop | Step::UndoStop))
+}
+
+pub(crate) fn is_a_return(operation: &Operation) -> bool {
+    matches!(Change::of(operation), Some(Change::Revert))
+}
+
 fn broken() -> Refused {
     Refused::new("containers.failed.state").with("message", "the change has lost its containers")
 }
@@ -439,10 +448,19 @@ impl Server {
         op: &OperationId,
         now: SystemTime,
     ) -> Result<Option<Progress>, Refused> {
-        match self.store.lead(op)? {
-            Some(_lead) => self.advance_with(op, now, &Given::default()).map(Some),
-            None => Ok(None),
+        let progress = match self.store.lead(op)? {
+            Some(_lead) => self.advance_with(op, now, &Given::default()),
+            None => return Ok(None),
+        };
+        if progress.as_ref().is_err_and(|refused| !refused.is_busy()) {
+            match self.lock() {
+                Ok(guard) => self.lay_or_tell(&guard, None, Turn::Nobody),
+                Err(refused) => {
+                    tracing::warn!(%op, %refused, "the rules of the ports wait for the next pass");
+                }
+            }
         }
+        progress.map(Some)
     }
 
     pub(crate) fn check_anew(&self, guard: &Guard<'_>, now: SystemTime) -> Result<(), Refused> {
@@ -1002,6 +1020,9 @@ impl Server {
         };
         let cause = refused.failure();
         operations.turn_back(guard, &operation.id, &next.name()?, cause, now)?;
+        if matches!(step, Step::Stop) {
+            self.lay_or_tell(guard, None, Turn::Nobody);
+        }
         Ok(Progress::Going { step: next })
     }
 
@@ -1050,6 +1071,9 @@ impl Server {
         {
             self.drop_leftovers(guard, number);
         }
+        if has_failed {
+            self.lay_or_tell(guard, None, Turn::Nobody);
+        }
         Ok(Progress::Finished(outcome))
     }
 
@@ -1069,6 +1093,7 @@ impl Server {
             let new = &underway.successor()?.published;
             self.ports_pass_on(&look, container, next, former, new)
                 .map_err(|refused| taken_port(&refused).unwrap_or(refused))?;
+            self.close_before_the_stop(&look, underway.number)?;
             let grace = match container.is_running() {
                 true => grace_of(&container.inspect.raw),
                 false => Duration::ZERO,
@@ -1076,6 +1101,12 @@ impl Server {
             stop_and_free(&look, &replaced.id, grace)?;
         }
         self.move_on(operation, Step::Rename, now)
+    }
+
+    fn close_before_the_stop(&self, look: &Look, number: Number) -> Result<(), Refused> {
+        let guard = self.lock()?;
+        self.lay_or_tell(&guard, Some(&look.client), Turn::Stops(number));
+        Ok(())
     }
 
     fn move_on(
@@ -1255,6 +1286,8 @@ impl Server {
             }
         };
         let outcome = Outcome::Done(done_with(number, &new));
+        let (former, kept) = (&underway.record.current, places_of(&new));
+        self.vacate(&held.guard, number, former, &kept, now)?;
         let record = ContainerRecord {
             want: Want::Running,
             current: new,
@@ -1274,6 +1307,7 @@ impl Server {
             let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
             let is_kept = underway.change == Change::Revert;
             if container.is_alive() {
+                self.close_before_the_stop(&look, underway.number)?;
                 if container.is_paused() {
                     unpause(&look, id)?;
                 }

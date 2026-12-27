@@ -140,11 +140,16 @@ impl Store {
         }
     }
 
+    pub(crate) fn led(&self) -> Result<Vec<OperationId>, Error> {
+        let names = self.dir(LEADS)?.names()?.into_iter();
+        Ok(names
+            .filter_map(|name| OperationId::new(name).ok())
+            .collect())
+    }
+
     pub(crate) fn drop_left_leads(&self) -> Result<(), Error> {
-        for name in self.dir(LEADS)?.names()? {
-            if let Ok(op) = OperationId::new(&name) {
-                drop(self.lead(&op)?);
-            }
+        for op in self.led()? {
+            drop(self.lead(&op)?);
         }
         Ok(())
     }
