@@ -28,6 +28,7 @@ const COMMON: [&str; 11] = [
     "Dpkg::Options::=--force-confold",
 ];
 const NO_RECOMMENDS: &str = "--no-install-recommends";
+const REINSTALL: &str = "--reinstall";
 const NO_REMOVE: &str = "--no-remove";
 const REMOVE_ALONE: [&str; 4] = [
     "-o",
@@ -68,7 +69,13 @@ impl Action {
     }
 }
 
-pub(super) fn change(action: Action, extra: &[&str], packages: &[String]) -> Vec<String> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Request {
+    pub(super) packages: Vec<String>,
+    pub(super) anew: bool,
+}
+
+pub(super) fn change(action: Action, extra: &[&str], request: &Request) -> Vec<String> {
     let guard: &[&str] = match action {
         Action::Install => &[NO_RECOMMENDS],
         Action::Remove => &REMOVE_ALONE,
@@ -77,15 +84,16 @@ pub(super) fn change(action: Action, extra: &[&str], packages: &[String]) -> Vec
         .chain(COMMON)
         .chain(guard.iter().copied())
         .chain(extra.iter().copied())
+        .chain(request.anew.then_some(REINSTALL))
         .map(str::to_owned)
-        .chain(packages.iter().cloned())
+        .chain(request.packages.iter().cloned())
         .collect()
 }
 
-pub(super) fn real(action: Action, packages: &[String]) -> Vec<String> {
+pub(super) fn real(action: Action, request: &Request) -> Vec<String> {
     match action {
-        Action::Install => change(action, &[NO_REMOVE], packages),
-        Action::Remove => change(action, &[], packages),
+        Action::Install => change(action, &[NO_REMOVE], request),
+        Action::Remove => change(action, &[], request),
     }
 }
 
@@ -424,15 +432,19 @@ mod tests {
 
     #[test]
     fn only_a_real_install_forbids_a_removal_and_a_removal_keeps_the_settings() {
-        let packages = ["php-gd".to_owned()];
-        let simulated = change(Action::Install, &[SIMULATE], &packages);
+        let mut request = Request {
+            packages: vec!["php-gd".to_owned()],
+            anew: false,
+        };
+        let simulated = change(Action::Install, &[SIMULATE], &request);
         assert_eq!(simulated[0], "install");
         assert_eq!(simulated.last().unwrap(), "php-gd");
         assert!(simulated.contains(&"--no-install-recommends".to_owned()));
         assert!(!simulated.contains(&"--no-remove".to_owned()));
-        let install = real(Action::Install, &packages);
+        let install = real(Action::Install, &request);
         assert!(install.contains(&"--no-remove".to_owned()));
-        let remove = real(Action::Remove, &packages);
+        assert!(!install.contains(&REINSTALL.to_owned()));
+        let remove = real(Action::Remove, &request);
         assert_eq!(remove[0], "remove");
         assert!(remove.contains(&"APT::Get::Purge=false".to_owned()));
         assert!(
@@ -440,5 +452,12 @@ mod tests {
                 .iter()
                 .any(|arg| arg == "--no-remove" || arg == "--purge")
         );
+        request.anew = true;
+        for argv in [
+            change(Action::Install, &[SIMULATE], &request),
+            real(Action::Install, &request),
+        ] {
+            assert!(argv.ends_with(&[REINSTALL.to_owned(), "php-gd".to_owned()]));
+        }
     }
 }

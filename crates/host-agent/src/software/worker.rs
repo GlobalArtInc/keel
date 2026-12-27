@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::Output;
+use std::process::{ExitStatus, Output};
 use std::thread;
 use std::time::Duration;
 
-use super::apt::{self, Action, ENVIRONMENT, Plan, Sizes};
+use super::apt::{self, Action, ENVIRONMENT, Plan, Request, Sizes};
 use super::catalogue::{Held, Inventory, Kind, Program, fpm, fpm_version};
 use super::store::{Job, Phase, Services, Space, State, Step, StepPhase, Store, now};
 use super::{
@@ -190,19 +190,19 @@ impl<'p> Run<'p> {
         self.touched = true;
         self.finish_interrupted()?;
         let found = inventory(self.policy)?;
-        let packages = asked(self.job.action, &order, &found);
+        let request = request(self.job.action, &order, &found);
         let kept = order.program.kind == Kind::Cluster && self.job.action == Action::Remove;
-        let needed = !kept && (!packages.is_empty() || !found.broken(order.program).is_empty());
+        let needed = !kept && unfinished(&order, &request, &found);
         if needed && self.job.action == Action::Install {
             self.update()?;
         }
         if needed {
-            self.plan(&order, &packages)?;
+            self.plan(&order, &request)?;
         } else if self.job.action == Action::Install {
             offered(order.program, &Plan::default(), &found)?;
         }
         if needed && self.job.action == Action::Install {
-            self.room(&packages)?;
+            self.room(&request)?;
         }
 
         self.enter(Step::Packages)?;
@@ -210,7 +210,7 @@ impl<'p> Run<'p> {
             self.open_mariadb(&found)?;
         }
         if needed {
-            self.change(&order, &packages)?;
+            self.change(&order)?;
         } else if kept {
             self.log.say(&format!(
                 "the packages of {} are never removed",
@@ -277,11 +277,12 @@ impl<'p> Run<'p> {
         Ok(())
     }
 
-    fn plan(&self, order: &Order, packages: &[String]) -> Result<(), Failure> {
-        let text = self.dry(&apt::change(self.job.action, &[apt::SIMULATE], packages))?;
+    fn plan(&self, order: &Order, request: &Request) -> Result<(), Failure> {
+        let text = self.dry(&apt::change(self.job.action, &[apt::SIMULATE], request))?;
         let plan = apt::plan(&text).map_err(|detail| Failure::new(ERROR_EXEC_FAILED, detail))?;
         let inventory = inventory(self.policy)?;
-        if let Some(detail) = foreign(self.job.action, order.program, packages, &plan, &inventory) {
+        let asked = &request.packages;
+        if let Some(detail) = foreign(self.job.action, order.program, asked, &plan, &inventory) {
             return Err(Failure::new(ERROR_CONFLICT, detail));
         }
         match self.job.action {
@@ -296,8 +297,8 @@ impl<'p> Run<'p> {
         }
     }
 
-    fn room(&mut self, packages: &[String]) -> Result<(), Failure> {
-        let text = self.dry(&apt::change(Action::Install, &[apt::PRINT_URIS], packages))?;
+    fn room(&mut self, request: &Request) -> Result<(), Failure> {
+        let text = self.dry(&apt::change(Action::Install, &[apt::PRINT_URIS], request))?;
         let sizes = apt::sizes(&text).map_err(|detail| Failure::new(ERROR_EXEC_FAILED, detail))?;
         let space = tightest(sizes, measured(ARCHIVES)?, measured(SYSTEM)?);
         self.state.space = Some(space);
@@ -315,14 +316,24 @@ impl<'p> Run<'p> {
         Ok(())
     }
 
-    fn change(&mut self, order: &Order, packages: &[String]) -> Result<(), Failure> {
+    fn change(&mut self, order: &Order) -> Result<(), Failure> {
         let apt_get = &self.policy.tools().apt_get;
-        let argv = apt::real(self.job.action, packages);
         let output = self.patiently(|run| {
-            run.plan(order, packages)?;
+            let found = inventory(run.policy)?;
+            let request = request(run.job.action, order, &found);
+            if !unfinished(order, &request, &found) {
+                run.log.say("another program has finished the packages");
+                return Ok(Output {
+                    status: ExitStatus::default(),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                });
+            }
+            run.plan(order, &request)?;
             if order.program.kind == Kind::Mariadb {
                 run.begin_mariadb()?;
             }
+            let argv = apt::real(run.job.action, &request);
             run.attempt(apt_get, &argv, apt_limit(run.policy))
         })?;
         succeeded(&output)
@@ -752,6 +763,39 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
     }
 }
 
+fn request(action: Action, order: &Order, inventory: &Inventory) -> Request {
+    let mut packages = asked(action, order, inventory);
+    let needed: Vec<String> = match action {
+        Action::Install if order.modules.is_empty() => order
+            .program
+            .packages
+            .iter()
+            .chain([&order.program.versioned_by])
+            .map(|name| (*name).to_owned())
+            .collect(),
+        Action::Install => order
+            .modules
+            .iter()
+            .flat_map(|module| module.packages(&order.version))
+            .collect(),
+        Action::Remove => Vec::new(),
+    };
+    let anew = needed.iter().any(|name| inventory.torn(name));
+    if anew {
+        packages.retain(|name| inventory.state(name).is_none());
+        for name in needed {
+            if inventory.torn(&name) && !packages.contains(&name) {
+                packages.push(name);
+            }
+        }
+    }
+    Request { packages, anew }
+}
+
+fn unfinished(order: &Order, request: &Request, found: &Inventory) -> bool {
+    !request.packages.is_empty() || !found.broken(order.program).is_empty()
+}
+
 fn verified(action: Action, order: &Order, after: &Inventory) -> Result<(), Failure> {
     let wrong: Vec<String> = match action {
         Action::Install if order.modules.is_empty() => order
@@ -1100,6 +1144,78 @@ mod tests {
                 .detail,
             "these packages are not finished, and a repeat of the job tries again: php8.4-fpm"
         );
+    }
+
+    #[test]
+    fn a_package_dpkg_left_torn_is_unpacked_anew_and_a_whole_one_is_not() {
+        let gd = order(&["gd"]);
+        let mariadb = Order {
+            program: program("mariadb").unwrap(),
+            modules: Vec::new(),
+            version: "11.8".to_owned(),
+        };
+        let cluster = Order {
+            program: program("postgresql").unwrap(),
+            modules: Vec::new(),
+            version: "17".to_owned(),
+        };
+        let client = "mariadb-client\tii \t1\nmariadb-server";
+        for (order, lines, packages, anew) in [
+            (
+                &gd,
+                "php-gd\tii \t1\nphp8.4-gd\tiHR\t1\n".to_owned(),
+                "php8.4-gd",
+                true,
+            ),
+            (
+                &gd,
+                "php8.4-gd\trH \t1\n".to_owned(),
+                "php-gd php8.4-gd",
+                true,
+            ),
+            (
+                &gd,
+                "php-gd\tii \t1\nphp8.4-gd\tiF \t1\n".to_owned(),
+                "php-gd",
+                false,
+            ),
+            (
+                &gd,
+                "php-gd\tiU \t1\nphp8.4-gd\tiHR\t1\n".to_owned(),
+                "php8.4-gd",
+                true,
+            ),
+            (&gd, "php8.4-xml\trH \t1\n".to_owned(), "php-gd", false),
+            (
+                &mariadb,
+                format!("{client}\trH \t1\n"),
+                "mariadb-server",
+                true,
+            ),
+            (
+                &mariadb,
+                format!("{client}\trF \t1\n"),
+                "mariadb-server",
+                false,
+            ),
+            (&mariadb, format!("{client}\tii \t1\n"), "", false),
+            (
+                &cluster,
+                "postgresql\tii \t1\npostgresql-17\trH \t1\n".to_owned(),
+                "postgresql-17",
+                true,
+            ),
+        ] {
+            let found = request(Action::Install, order, &held(&lines));
+            assert_eq!(
+                (found.packages.join(" ").as_str(), found.anew),
+                (packages, anew),
+                "{lines}"
+            );
+        }
+        let removal = request(Action::Remove, &gd, &held("php8.4-gd\trH \t1\n"));
+        assert_eq!(removal.packages, ["php8.4-gd"]);
+        assert!(!removal.anew);
     }
 
     #[test]
