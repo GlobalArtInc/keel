@@ -4,13 +4,18 @@ use keel_system::backup::{FUNCTIONS, LIST, MENU_PATH, MODULE, storage};
 use keel_testkit::{Harness, tokio};
 
 #[tokio::test]
-async fn backup_alone_boots_on_the_tasks_module_with_its_table_and_lists_an_empty_directory() {
+async fn backup_alone_boots_with_its_tables_and_lists_an_empty_directory() {
     let harness = Harness::new()
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
         .module(&keel_system::tasks::MODULE)
         .module(&MODULE)
         .boot()
         .await;
-    assert_eq!(harness.modules(), ["keel", "task", "backup", "testkit"]);
+    assert_eq!(
+        harness.modules(),
+        ["keel", "cron", "notify", "task", "backup", "testkit"]
+    );
     let tables = harness
         .database()
         .rows("SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'backup\\_%' OR table_name LIKE 'keel\\_migration\\_backup%' ORDER BY table_name")
@@ -18,6 +23,7 @@ async fn backup_alone_boots_on_the_tasks_module_with_its_table_and_lists_an_empt
     assert_eq!(
         tables,
         [
+            "backup_copy",
             "backup_storage",
             "backup_storage_key",
             "keel_migration_backup",
@@ -30,8 +36,13 @@ async fn backup_alone_boots_on_the_tasks_module_with_its_table_and_lists_an_empt
         .map(|function| function.name())
         .filter(|name| name.starts_with("backup."))
         .collect();
-    assert_eq!(registered.len(), FUNCTIONS.len() + storage::FUNCTIONS.len());
-    for name in FUNCTIONS.into_iter().chain(storage::FUNCTIONS) {
+    let wanted: Vec<&str> = FUNCTIONS
+        .into_iter()
+        .chain(storage::FUNCTIONS)
+        .chain(storage::copy::FUNCTIONS)
+        .collect();
+    assert_eq!(registered.len(), wanted.len());
+    for name in wanted {
         assert!(registered.contains(&name), "{name} is registered");
     }
     assert!(

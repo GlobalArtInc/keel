@@ -154,6 +154,8 @@ pub fn asked(bucket: &str) -> Vec<String> {
 
 pub async fn boot() -> Harness {
     Harness::new()
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
         .module(&keel_system::tasks::MODULE)
         .module(&MODULE)
         .module(&WATCHER)
@@ -476,6 +478,8 @@ async fn a_storage_that_did_not_work_is_checked_again_when_its_form_is_saved() {
 #[tokio::test]
 async fn an_address_inside_a_cloud_is_refused_by_the_real_check() {
     let harness = Harness::new()
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
         .module(&keel_system::tasks::MODULE)
         .module(&MODULE)
         .boot()
@@ -669,6 +673,8 @@ async fn the_table_comes_to_a_database_that_is_in_use() {
     assert!(!before.is_empty());
     let database = harness.stop().await;
     let harness = Harness::new()
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
         .module(&keel_system::tasks::MODULE)
         .module(&MODULE)
         .module(&WATCHER)

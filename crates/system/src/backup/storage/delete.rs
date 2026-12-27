@@ -1,11 +1,13 @@
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
+use super::copy;
 use super::entity::{Column, Entity, Model};
 use super::{DELETE, EVENT_DELETED, ID_MAX, MANAGE, PREVIEW, Words};
 
 const MAX_BATCH: usize = 100;
 const ERROR_HELD: &str = "backup.storage.error.held";
+const LEFT: &str = "backup.storage.confirm.left";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -22,30 +24,24 @@ struct Deleted {
     deleted: u64,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Held {
     copies: u64,
     rules: u64,
 }
 
 impl Held {
-    async fn by(_: &Db, _: &Model) -> Result<Self> {
-        Ok(Self::default())
-    }
-
-    fn is_free(self) -> bool {
-        self.copies == 0 && self.rules == 0
-    }
-
-    fn params(self, row: &Model) -> Value {
-        json!({ "name": row.name, "copies": self.copies, "rules": self.rules })
+    async fn by(db: &Db, row: &Model) -> Result<Self> {
+        Ok(Self {
+            copies: copy::count(db, &row.id).await?,
+            rules: 0,
+        })
     }
 
     fn refusal(self, row: &Model) -> Option<KeelError> {
-        (!self.is_free()).then(|| {
+        (self.rules > 0).then(|| {
             KeelError::conflict(ERROR_HELD)
                 .param("name", row.name.as_str())
-                .param("copies", self.copies)
                 .param("rules", self.rules)
         })
     }
@@ -66,8 +62,12 @@ pub(super) fn preview() -> FunctionDef {
             let mut kept = Vec::new();
             for row in &rows {
                 let held = Held::by(call.db(), row).await?;
-                if !held.is_free() {
-                    kept.push(words.say(ERROR_HELD, held.params(row)));
+                if held.rules > 0 {
+                    let params = json!({ "name": row.name, "rules": held.rules });
+                    kept.push(words.say(ERROR_HELD, params));
+                } else if held.copies > 0 {
+                    let params = json!({ "name": row.name, "copies": held.copies });
+                    kept.push(words.say(LEFT, params));
                 }
             }
             let mut text = words.say("backup.storage.confirm.delete", Value::Null);
@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_storage_with_copies_or_rules_is_refused_with_their_numbers() {
+    fn a_storage_is_held_by_rules_and_not_by_copies() {
         let now = DateTime::<Utc>::UNIX_EPOCH;
         let row = Model {
             id: "one".to_owned(),
@@ -146,11 +146,12 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        assert!(Held::default().refusal(&row).is_none());
-        for (copies, rules) in [(604, 2), (1, 0), (0, 1)] {
+        for (copies, rules) in [(0, 0), (604, 0)] {
+            assert!(Held { copies, rules }.refusal(&row).is_none());
+        }
+        for (copies, rules) in [(604, 2), (0, 1)] {
             let refusal = Held { copies, rules }.refusal(&row).expect("a refusal");
             assert_eq!(refusal.key(), ERROR_HELD);
-            assert_eq!(refusal.params()["copies"], json!(copies));
             assert_eq!(refusal.params()["rules"], json!(rules));
         }
     }

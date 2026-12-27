@@ -25,10 +25,14 @@ default = [
 ]
 audit = ["dep:tokio", "dep:tracing"]
 backup = [
+  "cron",
+  "notify",
   "tasks",
   "dep:base64",
   "dep:keel-age",
   "dep:keel-storage",
+  "dep:ring",
+  "dep:rustix",
   "dep:tokio",
   "dep:tracing",
   "dep:zeroize",
@@ -113,6 +117,7 @@ rand = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
 roxmltree = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true, features = ["system"] }
 semver = { workspace = true, optional = true }
 sha1 = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

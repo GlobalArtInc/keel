@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use keel_sdk::bytes::Bytes;
 use keel_sdk::prelude::*;
-use keel_storage::{Checked, Fault, Keys, Place, Style};
+use keel_storage::{Checked, Client, Fault, Keys, Place, Style};
 use tokio::time::timeout;
 
 use super::given::Reached;
@@ -47,6 +47,10 @@ impl Reach {
 
     pub(super) fn place(&self) -> &Place {
         &self.reached.place
+    }
+
+    pub(super) fn client(&self) -> &Client {
+        &self.reached.client
     }
 
     pub(super) async fn check(&self) -> Checked {

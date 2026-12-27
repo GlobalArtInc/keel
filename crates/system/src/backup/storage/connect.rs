@@ -8,6 +8,7 @@ use keel_sdk::serde_json;
 use keel_sdk::system::SecretCipher;
 use keel_storage::Step;
 
+use super::copy::{awake, followed, movable};
 use super::entity::{ActiveModel, Entity, Model};
 use super::files::{self, Present, lay};
 use super::given::{Given, Reached, SECRET_MAX, Wanted, is_same_place, word_of};
@@ -123,6 +124,8 @@ struct Changed {
     #[schemars(extend("x-keel" = json!({ "secret": true })))]
     secret_key: Option<Secret>,
     key: Option<seal::Told>,
+    #[serde(default)]
+    newest: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -229,6 +232,11 @@ async fn updating(call: Call<Update>, principal: Principal) -> Result<Saved> {
     }
     free(call.db(), &wanted.name, Some(&current.id)).await?;
     let is_moved = !wanted.is_at(&current);
+    let newest = if is_moved {
+        movable(call.db(), &current.id).await?
+    } else {
+        None
+    };
     let is_resumed = wanted.encrypt && !current.encrypt;
     let is_laying = password.is_some() || is_keyed && (is_moved || is_resumed);
     let is_well = current.state == WORKS && current.error.is_none();
@@ -243,11 +251,15 @@ async fn updating(call: Call<Update>, principal: Principal) -> Result<Saved> {
         };
         Some(proven(&call, wanted.reached(secret.expose())?).await?)
     };
+    if let (Some(newest), Some((_, reach))) = (&newest, &proven) {
+        followed(reach, newest, call.require::<dyn Clock>()?.now()).await?;
+    }
     let mut given = serde_json::to_value(Kept::from(wanted))?;
     given["id"] = json!(current.id);
     given["seen"] = json!(current.updated_at);
     given["proof"] = json!(proven.as_ref().map(|(proof, _)| proof));
     given["secretKey"] = json!(new);
+    given["newest"] = json!(newest.map(|newest| newest.id));
     let Some((_, reach)) = proven.filter(|_| is_laying) else {
         return saved(record(&call, principal, CHANGED, given).await?);
     };
@@ -339,11 +351,19 @@ pub(super) fn changed() -> FunctionDef {
             {
                 return Err(retype());
             }
+            let is_moved = current.endpoint != kept.endpoint
+                || current.bucket != kept.bucket
+                || current.prefix != kept.prefix;
+            if is_moved && movable(tx, &current.id).await?.map(|newest| newest.id) != params.newest
+            {
+                return Err(changed_since());
+            }
             let now = call.require::<dyn Clock>()?.now();
             let later = now.max(current.updated_at + Duration::microseconds(1));
             if let Some(key) = &params.key {
                 key.insert(tx, &current.id, now).await?;
             }
+            let is_back = current.state != WORKS && params.proof.is_some();
             let mut row: ActiveModel = current.into();
             row.name = Set(kept.name.clone());
             row.endpoint = Set(kept.endpoint.clone());
@@ -371,6 +391,9 @@ pub(super) fn changed() -> FunctionDef {
                 .update(tx)
                 .await
                 .map_err(|error| taken_or(error, &kept.name))?;
+            if is_back {
+                awake(&call, &row.id).await?;
+            }
             told(&call, row)
         })
 }

@@ -119,12 +119,26 @@ impl Reason {
     }
 }
 
-pub(super) fn retold(words: &Words, stored: &str) -> String {
+pub(super) fn kept(error: &KeelError) -> String {
+    if error.params().is_empty() {
+        format!("{CODE}{}", error.key())
+    } else {
+        let params = Value::Object(error.params().clone());
+        format!("{CODE}{} {params}", error.key())
+    }
+}
+
+pub(super) fn parted(stored: &str) -> (&str, Value) {
     let text = stored.strip_prefix(CODE).unwrap_or(stored);
     match text.split_once(' ') {
-        Some((key, params)) => words.say(key, serde_json::from_str(params).unwrap_or(Value::Null)),
-        None => words.say(text, Value::Null),
+        Some((key, params)) => (key, serde_json::from_str(params).unwrap_or(Value::Null)),
+        None => (text, Value::Null),
     }
+}
+
+pub(super) fn retold(words: &Words, stored: &str) -> String {
+    let (key, params) = parted(stored);
+    words.say(key, params)
 }
 
 pub(super) fn unfit(invalid: Invalid) -> KeelError {
