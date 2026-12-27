@@ -3,7 +3,10 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::types::ErrorCode;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
-use crate::support::{Site, composed, composed_ftp, data, eventually, panel, rows, run_job};
+use crate::stops::switch;
+use crate::support::{
+    Site, composed, composed_data, composed_ftp, data, eventually, panel, rows, run_job,
+};
 
 const LIST: &str = "hosting.service.list";
 const POLL_JOB: &str = "notify.problems.poll";
@@ -265,5 +268,61 @@ async fn a_service_of_a_turned_off_part_is_started_only_by_turning_the_part_on()
     turn("keel.component.off", hide, false).await;
     assert_eq!(vsftpd().await, on);
     data(&act("restart").await);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn mariadb_turned_off_alone_is_no_problem_and_its_row_leads_back_to_it() {
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    let mariadb = json!({ "name": "mariadb" });
+    let row = async || {
+        let page = harness.call(Who::Admin, LIST, json!({})).await;
+        let rows = data(&page)["data"].as_array().expect("the rows").clone();
+        let row = rows.into_iter().find(|row| row["name"] == "mariadb");
+        let row = row.expect("mariadb is listed");
+        ["state", "component", "componentIds", "turnsOn"].map(|key| row[key].clone())
+    };
+    data(
+        &harness
+            .call(Who::Admin, "hosting.service.stop", mariadb.clone())
+            .await,
+    );
+    run_job(&harness, POLL_JOB).await;
+    assert_eq!(
+        rows(&harness, OPEN_DOWN).await,
+        ["mariadb warning inactive"]
+    );
+
+    let program = "hosting.database:mariadb";
+    switch(&harness, "off", program).await;
+    run_job(&harness, POLL_JOB).await;
+    assert!(rows(&harness, OPEN_DOWN).await.is_empty());
+    assert_eq!(
+        row().await,
+        [
+            json!("inactive"),
+            json!("MariaDB is turned off"),
+            json!([program]),
+            json!("MariaDB"),
+        ]
+    );
+    let refused = harness
+        .call(Who::Admin, "hosting.service.start", mariadb)
+        .await;
+    let error = refused.error().expect("MariaDB is turned off");
+    assert_eq!(error.key, "hosting.service.error.component_off");
+    assert_eq!(error.params["name"], "MariaDB");
+
+    switch(&harness, "on", program).await;
+    assert_eq!(
+        row().await,
+        [
+            json!("active"),
+            json!("Databases"),
+            Value::Null,
+            Value::Null
+        ]
+    );
     harness.finish().await;
 }

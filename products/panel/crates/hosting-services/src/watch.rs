@@ -63,10 +63,10 @@ impl Watch {
     }
 
     fn off(&self, unit: &str) -> bool {
-        self.parts
-            .get()
-            .zip(component_of(unit))
-            .is_some_and(|(parts, part)| !parts.shown(part))
+        self.parts.get().is_some_and(|parts| {
+            component_of(unit).is_some_and(|part| !parts.shown(part))
+                || parts.owner_of(unit).is_some_and(|owner| owner.stopped)
+        })
     }
 
     fn now(&self) -> Result<DateTime<Utc>> {

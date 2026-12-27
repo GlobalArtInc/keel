@@ -9,6 +9,7 @@ use keel::sdk::system::Texts;
 use keel_dbclient::api::Rights;
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
+use crate::component::servers_off;
 use crate::databases::MANAGE;
 use crate::grant::ALL;
 use crate::road::Engine;
@@ -407,7 +408,10 @@ pub(crate) fn recompute() -> FunctionDef {
                     .filter(|value| !value.is_empty())
             };
             let server = text(FIELD_SERVER).unwrap_or(LOCAL);
+            let parts = call.require::<dyn Components>()?;
+            let off = servers_off(parts.as_ref(), call.db()).await?;
             let (databases, logins) = match text(FIELD_OWNER) {
+                _ if off.iter().any(|id| id == server) => (Offered::nothing(), Offered::nothing()),
                 Some(value) => match owner_in_scope(&call, value).await? {
                     Some(owner) => narrowed_to(&call, server, Some(&owner)).await?,
                     None => (Offered::nothing(), Offered::nothing()),

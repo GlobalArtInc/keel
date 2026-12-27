@@ -19,6 +19,7 @@ use crate::names::{DATABASE_MAX, NAME, NAME_MAX, OWNER, owner_on};
 use crate::place::Place;
 use crate::release::RELEASE;
 use crate::server::{self, LOCAL, VIA_NETWORK};
+use crate::servers::DEFAULTS;
 use crate::unassigned::{COUNT as UNASSIGNED_COUNT, LIST as UNASSIGNED};
 use crate::{database, grant, limit, login};
 
@@ -226,6 +227,7 @@ pub(crate) fn create() -> FunctionDef {
         .access(Level::User, MANAGE)
         .owned::<database::Entity>()
         .ui(Form::new("hosting.database.create.title")
+            .read(DEFAULTS)
             .submit("hosting.database.create.submit")
             .page("main", ["name", "owner", "server"])
             .page(
@@ -237,6 +239,7 @@ pub(crate) fn create() -> FunctionDef {
             .note_after("hosting.database.note.addresses")
             .note_if("access != 'none'")
             .field("server")
+            .required_if("$mode == 'create'")
             .recompute(RECOMPUTE)
             .field("owner")
             .recompute(RECOMPUTE)
@@ -260,7 +263,7 @@ pub(crate) fn create() -> FunctionDef {
         .handler(|call: Call<DatabaseCreate>| async move {
             let params = call.params();
             let tx = call.tx()?;
-            let place = Place::held(tx, &params.server).await?;
+            let place = Place::held(&call, &params.server).await?;
             let name = params.name.clone();
             let max = place.database_max(DATABASE_MAX);
             let owner = owner_on(&call, &name, params.owner.as_deref(), max, &place).await?;

@@ -512,7 +512,7 @@ r.contribute(
   without a state. A link to a screen, or a removal by a function, that no loaded module registers is
   left out, with a warning at start. The words under "Covers" are the module's, under `<component id>.component.program.<program id>`.
 - `program_switch(switch)` lets a person turn off one program of a component and leave the rest of it
-  on. No bundle declares one yet. A `ProgramSwitch` holds the id of the program, its name as people
+  on. Databases declares one, for MariaDB. A `ProgramSwitch` holds the id of the program, its name as people
   read it, the declared services that stop with it, the `keeps` key of its dialog and `check`, which
   gets the database and either refuses with an error or answers `ComponentFacts`, whose `<key>_lost`
   texts the dialog lists:
@@ -615,6 +615,23 @@ that:
   rows the server never made (`on_host = false`) do not count. The backup of the panel is taken
   without the dumps of this server and names what it left out
   ([09-operations.md](09-operations.md#backup-and-restore)).
+- `hosting.database:mariadb` stops `mariadb` alone. Turned off as a whole, Databases hides every
+  database and so may keep rows on a server that rests; turned off alone, MariaDB leaves the section on
+  the screen, and dead databases would stand among living ones. So the `check` refuses with
+  `hosting.database.engine.mariadb.in_use` and both numbers while a row of a database or of a database
+  user has the server `local`, and nothing else has to handle a row whose engine rests: suspension,
+  limits, backups of sites and the deletion of accounts ask the component alone. Databases the panel does
+  not know are only named in the dialog. The press takes `FOR UPDATE` on the row of `local` and counts
+  after it; a new database, a new database user and an edit of one take `FOR SHARE` on the row of their
+  server and ask `recorded_off` after it, so of the two the second sees the first. The order is the lock
+  of the record first and the row second, so a transaction that holds the row takes no lock of the record.
+  While MariaDB is off the row stays and is passed over: it is not in the list of servers, in their
+  options, in their number, in the databases outside the panel nor in the problems, and the hourly job
+  does not ask the agent about it. A call that names `local`, or no server, gets
+  `hosting.database.error.engine_off` at `server`, never another server. An earlier version ignores the
+  record and may start the service and put databases there. The version after it finds the record again
+  and shows "Off, mariadb is still running": it stops nothing by itself, since only the task of the
+  program does that, and Turn off then goes by the same `check`.
 - `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
   backup when the user of the site has databases on this server, since an archive without them would
   push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
@@ -1945,10 +1962,11 @@ listen. A php-fpm that was stopped stays stopped. When both are asked PHP restar
 server `local`; a name stays unique across the panel as well as on its server, so a binary of the
 previous version keeps writing. The functions
 `hosting.database.server.{list,get,create,edit,check,delete,forget}` are `Level::Admin`;
-`hosting.database.server.options` gives the id and the name of every server to whoever may create
-databases. Create, edit and check ask the server in a `before` hook on the pool, so no transaction
-is open while the panel waits on another server; the hook has four seconds of the five a hook may
-take, puts its findings into a parameter the schema hides, and the handler refuses to run without
+`hosting.database.server.options` gives the id and the name of every server, except a MariaDB that is
+turned off alone, to whoever may create databases. Create, edit and check ask the server in a
+`before` hook on the pool, so no transaction is open while the panel waits on another server; the hook
+has four seconds of the five a hook may take, puts its findings into a parameter the
+schema hides, and the handler refuses to run without
 them or when they were found for another address. A server that cannot be reached, refuses the
 login, runs a version below the minimum or lets the login create neither databases nor logins is not
 saved, and the refusal stands at its field. The password is sealed with `SecretCipher` and sent to
@@ -2051,8 +2069,9 @@ user has databases there is neither backed up nor restored.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
-outside of any transaction, and lists the databases no row of that server names, with the owner on
-the server, the size and the encoding; reserved and system databases, templates and the database of
+outside of any transaction, except a MariaDB that is turned off alone, and lists the databases no row
+of that server names, with the owner on the server, the size and the encoding; reserved and system
+databases, templates and the database of
 the panel itself never appear (when the panel or the server cannot tell its identity, a database of
 the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
 At most four servers are asked at a time.
@@ -2232,6 +2251,15 @@ server still lists it under the owner role the panel expects, and a login gets i
 again; with `NULL` or `false` a taken name stays a refusal, so a retry takes over nothing the
 server did not confirm. A login that was never confirmed asks for its password once more, since the
 panel does not keep it.
+
+The forms of a new database and of a new database user read `hosting.database.defaults`, which fills
+in `server`: `local` while MariaDB is on, otherwise the first server, in the order of the options, that
+is `connected` and is not being removed. It takes the rights and the servers of
+`hosting.database.server.options`, so it never names one the options do not offer, and those options
+find a server by its id too, so the field shows a name at once. With no such server the field is empty
+and has to be filled in. A value that is read wins over a parameter of the screen
+([08-frontend.md](08-frontend.md)), so a form that needs to open with a given server has to settle that
+order first.
 
 A deletion sends the drop only for what the server confirmed: `on_host = true`, or `NULL` in a
 working state, the rows made before the column. A row with `false` or still `pending` sends none,
