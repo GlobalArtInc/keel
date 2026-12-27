@@ -176,14 +176,14 @@ mod tests {
     }
 
     impl Site {
-        async fn start(gate: Gate) -> Self {
+        async fn start(gate: Gate, idle: Duration) -> Self {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
             let listener = listener.expect("a port");
             let addr = listener.local_addr().expect("its address");
             let pair = TlsMaterial::generate(&Names::for_host(None, addr)).expect("a pair");
             let config = RustlsConfig::from_config(pair.server_config().expect("a config"));
             let listener = listener.into_std().expect("a listener");
-            let server = secured(listener, config, gate, IDLE).expect("a server");
+            let server = secured(listener, config, gate, idle).expect("a server");
             let router = Router::new()
                 .route("/slow", get(slow))
                 .route("/echo", get(echo));
@@ -231,7 +231,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_silent_connection_is_closed_and_a_slow_answer_is_not() {
-        let site = Site::start(Gate::new(&[])).await;
+        let site = Site::start(Gate::new(&[]), IDLE).await;
         let mut wire = site.dial().await.expect("a handshake");
         let asked = b"GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
         wire.write_all(asked).await.expect("the request");
@@ -246,8 +246,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_preface_of_http2_may_come_in_two_parts() {
+        let site = Site::start(Gate::new(&[]), SOON).await;
+        let wire = TcpStream::connect(site.addr).await.expect("connected");
+        let name = ServerName::try_from("localhost").expect("a name");
+        let http2 = site.trusting.with_alpn(vec![b"h2".to_vec()]);
+        let mut wire = http2.connect(name, wire).await.expect("a handshake");
+        let begun = wire.write_all(b"PRI * HTTP/2.0\r\n\r\n").await;
+        begun.expect("its beginning");
+        wire.flush().await.expect("sent");
+        sleep(SLOW).await;
+        let settings = b"SM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
+        wire.write_all(settings).await.expect("the rest");
+        let mut heard = [0; 9];
+        let answered = timeout(SOON, wire.read_exact(&mut heard)).await;
+        answered.expect("in time").expect("a frame");
+        assert_eq!(heard[3..], [4, 0, 0, 0, 0, 0], "{heard:?} is no SETTINGS");
+    }
+
+    #[tokio::test]
     async fn a_websocket_keeps_its_place_to_the_end_and_a_failed_handshake_gives_it_back() {
-        let site = Site::start(narrow(&[])).await;
+        let site = Site::start(narrow(&[]), IDLE).await;
         let mut plain = TcpStream::connect(site.addr).await.expect("connected");
         plain
             .write_all(b"GET / HTTP/1.1\r\n\r\n")

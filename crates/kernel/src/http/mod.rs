@@ -12,6 +12,7 @@ mod i18n;
 mod instance;
 mod lines;
 mod live;
+mod opening;
 mod pipe;
 mod proxy;
 mod raw;
@@ -32,7 +33,7 @@ use axum::routing::get;
 use axum::serve::ListenerExt;
 use axum::{Router, middleware};
 use axum_server::Server;
-use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
+use axum_server::tls_rustls::RustlsConfig;
 use hyper_util::rt::TokioTimer;
 use ipnet::IpNet;
 use keel_sdk::KeelError;
@@ -52,6 +53,7 @@ use crate::tls::TlsMaterial;
 use events::{SSE_KEEP_ALIVE, Streams};
 use gate::Gate;
 use live::Live;
+use opening::Prefaced;
 use pipe::Pipes;
 use seats::Seats;
 
@@ -396,9 +398,9 @@ fn secured(
     config: RustlsConfig,
     gate: Gate,
     idle: Duration,
-) -> io::Result<Server<SocketAddr, RustlsAcceptor<Gate>>> {
-    let mut server =
-        axum_server::from_tcp_rustls(listener, config)?.map(|acceptor| acceptor.acceptor(gate));
+) -> io::Result<Server<SocketAddr, Prefaced>> {
+    let mut server = axum_server::from_tcp_rustls(listener, config)?
+        .map(|acceptor| Prefaced(acceptor.acceptor(gate)));
     let builder = server.http_builder();
     builder
         .http1()
@@ -474,6 +476,7 @@ async fn fallback(State(state): State<Arc<Shared>>, request: Request) -> Respons
 mod tests {
     use axum::serve::Listener;
     use axum_server::accept::Accept;
+    use axum_server::tls_rustls::RustlsAcceptor;
 
     use super::*;
     use crate::tls::{Names, install_provider};
