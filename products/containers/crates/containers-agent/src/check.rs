@@ -14,10 +14,12 @@ use crate::look::{Look, Watched, ids_of, record_of};
 use crate::ranges::Ranges;
 use crate::refused::Refused;
 use crate::server::Server;
+use crate::system::BusyPorts;
 
 const PREPARED: &str = "initialized";
 const IN_USE: &str = "address already in use";
 const PORT_TAKEN: &str = "containers.refusal.port_taken";
+const TAKEN_BY_ANOTHER: &str = "containers.failed.port_taken";
 const EVERY_ADDRESS: [IpAddr; 2] = [
     IpAddr::V4(Ipv4Addr::UNSPECIFIED),
     IpAddr::V6(Ipv6Addr::UNSPECIFIED),
@@ -105,10 +107,7 @@ impl Server {
         if published.is_empty() {
             return Ok(());
         }
-        let mut busy = self.system.busy_ports().map_err(|message| {
-            Refused::new("containers.failed.busy_ports").with("message", message)
-        })?;
-        busy.listening.retain(|taken| !own.contains(taken));
+        let busy = self.busy_beside(own)?;
         let refusals = ports::taken(published, &busy.service, &busy.listening);
         match refusals.is_empty() {
             true => Ok(()),
@@ -116,20 +115,38 @@ impl Server {
         }
     }
 
+    fn busy_beside(&self, own: &[Taken]) -> Result<BusyPorts, Refused> {
+        let mut busy = self.system.busy_ports().map_err(|message| {
+            Refused::new("containers.failed.busy_ports").with("message", message)
+        })?;
+        busy.listening.retain(|taken| !own.contains(taken));
+        Ok(busy)
+    }
+
     pub(crate) fn ports_pass_on(
         &self,
         look: &Look,
         old: &Watched,
+        next: Option<&Watched>,
         former: &[Published],
         new: &[Published],
     ) -> Result<(), Refused> {
-        let own = held_ports(look, old);
+        let held = held_ports(look, old);
+        let mut own = held.clone();
+        own.extend(next.into_iter().flat_map(|next| held_ports(look, next)));
         self.ports_are_free(new, &own)?;
-        if !old.is_running() {
+        let returning: Vec<Taken> = former.iter().map(Taken::from).chain(held).collect();
+        if returning.is_empty() || !old.is_running() {
             return Ok(());
         }
-        self.ports_are_free(former, &own)
-            .map_err(|refused| taken_port(&refused).unwrap_or(refused))
+        let others = self.busy_beside(&own)?.listening;
+        let is_taken = |port: &&Taken| others.iter().any(|other| other.is_in_the_way_of(port));
+        match returning.iter().find(is_taken) {
+            Some(port) => Err(Refused::new(TAKEN_BY_ANOTHER)
+                .with("port", port.port)
+                .with("protocol", port.protocol.as_str())),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn not_prepared(&self, published: &[Published], error: EngineError) -> Refused {
@@ -235,10 +252,10 @@ fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {
     held
 }
 
-fn taken_port(busy: &Refused) -> Option<Refused> {
+pub(crate) fn taken_port(busy: &Refused) -> Option<Refused> {
     let mut refusals = busy.refusals().iter();
     let taken = refusals.find(|refusal| refusal.key == PORT_TAKEN)?;
-    let named = Refused::new("containers.failed.port_taken");
+    let named = Refused::new(TAKEN_BY_ANOTHER);
     let params = taken.params.iter();
     Some(params.fold(named, |refused, (name, value)| refused.with(name, value)))
 }

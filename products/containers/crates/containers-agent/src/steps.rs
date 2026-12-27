@@ -8,7 +8,7 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, ContainerPath, Digest, FileName, ImageRef, Name, OperationId, Text,
 };
 use keel_containers_rules::policy::ContainerIds;
-use keel_containers_rules::ports::Port;
+use keel_containers_rules::ports::{Port, Published};
 use keel_containers_rules::spec::{FileMount, Image, RecordedSpec, Restart, Spec, Variable};
 use keel_containers_rules::taint::Seen;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::changes::{
     clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
 };
-use crate::check::{holds_its_ports, is_prepared, networks_are_there};
+use crate::check::{holds_its_ports, is_prepared, networks_are_there, taken_port};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
@@ -286,6 +286,20 @@ impl Underway {
         }))
     }
 
+    fn former_ports(&self) -> &[Published] {
+        match self.change {
+            Change::Adopt => &[],
+            Change::Update | Change::Recreate | Change::Edit | Change::Revert => {
+                &self.record.current.published
+            }
+        }
+    }
+
+    fn is_in_the_way(&self, look: &Look, new: &Watched) -> bool {
+        let stays = self.change == Change::Revert;
+        new.is_alive() || stays && is_prepared(look, &new.inspect.typed.state)
+    }
+
     fn bind(&mut self, made: Made) {
         match self.change {
             Change::Update | Change::Recreate | Change::Edit => self.pending.next = Some(made),
@@ -395,7 +409,7 @@ impl Server {
             )?;
             self.still_fits(look, &entry.container, made, recorded)?;
             let former = &entry.container.current.published;
-            self.ports_pass_on(look, container, former, &made.published)?;
+            self.ports_pass_on(look, container, Some(target), former, &made.published)?;
             let mut record = entry.container.clone();
             record.pending = Some(Pending {
                 operation: op.clone(),
@@ -630,19 +644,40 @@ impl Server {
         if !refusals.is_empty() {
             return Err(refusals.into());
         }
-        let files = match &request.files {
-            Some(files) => {
-                let new = files.iter().map(|file| {
-                    let content = Content::new(file.content.as_str())?;
-                    Ok((&file.name, content, file.secret))
-                });
-                let new = new.collect::<Result<Vec<_>, Error>>()?;
-                let files = self.store.files();
-                files.put_aside(&held.guard, &owner, &new)?
-            }
-            None => old.made.files.clone(),
+        let published = self.published(&spec.ports);
+        self.ports_pass_on(look, old.container, None, &old.made.published, &published)?;
+        let Some(files) = &request.files else {
+            let files = &old.made.files;
+            return self.replace(held, old, &spec, files, &request.op, Change::Edit);
         };
-        self.replace(held, old, &spec, &files, &request.op, Change::Edit)
+        let replaced = self
+            .put_aside(&held.guard, &owner, files)
+            .and_then(|files| self.replace(held, old, &spec, &files, &request.op, Change::Edit));
+        if replaced.is_err() {
+            self.drop_leftovers(&held.guard, old.entry.number);
+        }
+        replaced
+    }
+
+    fn put_aside(
+        &self,
+        guard: &Guard<'_>,
+        owner: &Owner,
+        files: &[EditedFile],
+    ) -> Result<Vec<HeldFile>, Refused> {
+        let new = files.iter().map(|file| {
+            let content = Content::new(file.content.as_str())?;
+            Ok((&file.name, content, file.secret))
+        });
+        let new = new.collect::<Result<Vec<_>, Error>>()?;
+        Ok(self.store.files().put_aside(guard, owner, &new)?)
+    }
+
+    fn drop_leftovers(&self, guard: &Guard<'_>, number: Number) {
+        let owner = Owner::Container(number);
+        if let Err(error) = self.store.files().tidy(guard, &owner) {
+            tracing::warn!(%owner, %error, "the files of a failed change are left until the next one");
+        }
     }
 
     fn replace(
@@ -670,7 +705,7 @@ impl Server {
             &look.taint,
             &look.facts.bounds,
         )?;
-        self.ports_pass_on(look, container, &made.published, &ready.published())?;
+        self.ports_pass_on(look, container, None, &made.published, &ready.published())?;
         let mut record = entry.container.clone();
         record.pending = Some(Pending {
             operation: op.clone(),
@@ -722,6 +757,8 @@ impl Server {
         let ids = self.new_ids(held)?;
         let name = body::engine_name(&request.spec.name, &request.op);
         name_is_free(look, &name)?;
+        let published = self.published(&request.spec.ports);
+        self.ports_pass_on(look, container, None, &[], &published)?;
         let mut record = ContainerRecord {
             want: Want::Running,
             stack: request.stack.clone(),
@@ -732,7 +769,7 @@ impl Server {
                 image: image.digest.clone(),
                 spec: request.spec.without_secrets(),
                 files: Vec::new(),
-                published: self.published(&request.spec.ports),
+                published,
                 bound: None,
             },
             previous: None,
@@ -966,7 +1003,8 @@ impl Server {
         now: SystemTime,
     ) -> Result<Progress, Refused> {
         let containers = self.store.containers();
-        if matches!(outcome, Outcome::Failed(_))
+        let has_failed = matches!(outcome, Outcome::Failed(_));
+        if has_failed
             && let Some(number) = operation.container
             && let Some(mut record) = containers.get(number)?
             && let Some(pending) = record.pending.take()
@@ -980,6 +1018,12 @@ impl Server {
         }
         let operations = self.store.operations();
         operations.finish(guard, &operation.id, outcome.clone(), now)?;
+        if has_failed
+            && Change::of(operation) == Some(Change::Edit)
+            && let Some(number) = operation.container
+        {
+            self.drop_leftovers(guard, number);
+        }
         Ok(Progress::Finished(outcome))
     }
 
@@ -995,16 +1039,15 @@ impl Server {
             &look.facts.bounds,
         )?;
         if holds_its_ports(&look, container) {
+            let (next, former) = (underway.successor_in(&look)?, underway.former_ports());
+            let new = &underway.successor()?.published;
+            self.ports_pass_on(&look, container, next, former, new)
+                .map_err(|refused| taken_port(&refused).unwrap_or(refused))?;
             let grace = match container.is_running() {
                 true => grace_of(&container.inspect.raw),
                 false => Duration::ZERO,
             };
-            stop(&look, &replaced.id, grace)?;
-            let left = look.client.containers(READING).inspect(&replaced.id)?;
-            if is_prepared(&look, &left.typed.state) {
-                return Err(Refused::new("containers.failed.engine_broken")
-                    .with("message", "a stopped container still holds its ports"));
-            }
+            stop_and_free(&look, &replaced.id, grace)?;
         }
         self.move_on(operation, Step::Rename, now)
     }
@@ -1199,13 +1242,16 @@ impl Server {
         let underway = self.underway(operation)?;
         let look = self.look()?;
         if let Some(container) = underway.successor_in(&look)?
-            && container.is_alive()
+            && underway.is_in_the_way(&look, container)
         {
             let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
             if container.is_paused() {
                 unpause(&look, id)?;
             }
-            stop(&look, id, grace)?;
+            match container.is_alive() {
+                true => stop(&look, id, grace)?,
+                false => stop_and_free(&look, id, Duration::ZERO)?,
+            }
         }
         self.move_on(operation, Step::UndoRemove, now)
     }
@@ -1218,7 +1264,7 @@ impl Server {
     ) -> Result<Progress, Refused> {
         let mut underway = self.underway(operation)?;
         let left = underway.successor_in(&held.look)?;
-        if left.is_some_and(Watched::is_alive) {
+        if left.is_some_and(|left| underway.is_in_the_way(&held.look, left)) {
             return self.go(&held.guard, &operation.id, Step::UndoStop, now);
         }
         if underway.change != Change::Revert {
@@ -1255,7 +1301,9 @@ impl Server {
         now: SystemTime,
     ) -> Result<Progress, Refused> {
         let underway = self.underway(operation)?;
-        let is_left = |new: &Watched| underway.change != Change::Revert || new.is_alive();
+        let is_left = |new: &Watched| {
+            underway.change != Change::Revert || underway.is_in_the_way(&held.look, new)
+        };
         if underway.successor_in(&held.look)?.is_some_and(is_left) {
             return self.go(&held.guard, &operation.id, Step::UndoStop, now);
         }
@@ -1343,6 +1391,16 @@ fn grace_of(inspect: &Value) -> Duration {
     let asked = inspect.pointer("/Config/StopTimeout");
     let seconds = asked.and_then(Value::as_u64).unwrap_or(USUAL_GRACE);
     Duration::from_secs(seconds.min(MOST_GRACE))
+}
+
+fn stop_and_free(look: &Look, id: &str, grace: Duration) -> Result<(), Refused> {
+    stop(look, id, grace)?;
+    let left = look.client.containers(READING).inspect(id)?;
+    match is_prepared(look, &left.typed.state) {
+        true => Err(Refused::new("containers.failed.engine_broken")
+            .with("message", "a stopped container still holds its ports")),
+        false => Ok(()),
+    }
 }
 
 fn discard(look: &Look, id: &str) -> Result<(), Refused> {

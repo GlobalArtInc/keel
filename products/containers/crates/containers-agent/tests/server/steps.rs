@@ -6,7 +6,7 @@ use keel_containers_agent::{
     Want,
 };
 use keel_containers_rules::names::{ContainerId, OperationId};
-use keel_containers_rules::ports::Taken;
+use keel_containers_rules::ports::{Protocol, Taken};
 use serde_json::{Value, json};
 
 use super::fake::{Cut, DIGESTS, image_id, mounted, set_running};
@@ -357,7 +357,7 @@ fn a_way_back_to_a_container_that_cannot_start_is_refused_before_anything_stops(
     assert_eq!(refused(4), "containers.failed.network_gone");
 }
 
-fn hold_beside(room: &Room, own: &[Taken], others: &[Taken]) {
+pub(super) fn hold_beside(room: &Room, own: &[Taken], others: &[Taken]) {
     *room.ports.busy.lock().unwrap() = [own, others].concat();
     let (busy, left) = (room.ports.busy.clone(), others.to_vec());
     let let_go = move || {
@@ -401,6 +401,135 @@ fn a_listener_on_another_address_stops_a_replacement_only_when_it_is_in_the_way(
             assert!(room.fake.world().is_running(current.as_str()));
         }
     }
+}
+
+#[test]
+fn a_udp_port_and_an_ipv6_address_are_told_from_their_neighbours() {
+    for room in [shop(), shop_on_podman()] {
+        let server = room.server();
+        let port = |address: &str, protocol: &str| {
+            json!({
+                "address": address, "server_port": 18080, "container_port": 80,
+                "protocol": protocol,
+            })
+        };
+        let mut spec = spec();
+        spec["ports"] = json!([port("127.0.0.1", "udp"), port("::1", "tcp")]);
+        let request = json!({ "op": op(1), "spec": spec, "start": true });
+        let old = server.create(&asked(request)).unwrap().id.unwrap();
+        let udp = |address: &str| Taken {
+            protocol: Protocol::Udp,
+            ..listens(address, 18080)
+        };
+        let mine = [udp("127.0.0.1"), listens("::1", 18080)];
+        hold_beside(&room, &mine, &[udp("0.0.0.0")]);
+        let refused = update(&server, 2, &old).unwrap_err();
+        let refusal = &refused.refusals()[0];
+        assert_eq!(refusal.key, "containers.refusal.port_taken");
+        assert_eq!(refusal.params["protocol"], "udp");
+        let beside = [udp("192.0.2.10"), listens("0.0.0.0", 18080)];
+        hold_beside(&room, &mine, &beside);
+        new_id(update(&server, 3, &old).unwrap());
+        only_running(&room);
+    }
+}
+
+#[test]
+fn two_containers_have_the_same_number_on_different_addresses() {
+    for room in [shop(), shop_on_podman()] {
+        let server = room.server();
+        let made = |number, name: &str, address: &str| {
+            let mut spec = plain(name);
+            spec["networks"] = json!([{ "name": "shop" }]);
+            spec["ports"] = json!([{
+                "address": address, "server_port": 18080, "container_port": 80, "protocol": "tcp",
+            }]);
+            let request = json!({ "op": op(number), "spec": spec, "start": true });
+            server.create(&asked(request)).unwrap().id.unwrap()
+        };
+        let places = ["127.0.0.1", "192.0.2.10"].map(|address| listens(address, 18080));
+        let first = made(1, "magazine", "127.0.0.1");
+        *room.ports.busy.lock().unwrap() = places[..1].to_vec();
+        let second = made(2, "blog", "192.0.2.10");
+        hold_beside(&room, &places[..1], &places[1..]);
+        let new = new_id(update(&server, 3, &first).unwrap());
+        let world = room.fake.world();
+        assert_eq!(world.running().len(), 2);
+        assert!(world.is_running(new.as_str()) && world.is_running(second.as_str()));
+    }
+}
+
+#[test]
+fn a_port_taken_before_the_service_comes_back_leaves_the_old_container_running() {
+    let room = shop();
+    let old = own(&room);
+    let fake = room.fake.clone();
+    let die = move || {
+        fake.world().cut = Some(Cut {
+            after: 0,
+            performed: false,
+            has_come: false,
+        });
+    };
+    room.fake.world().on_call = Some(("/stop", Box::new(die)));
+    update(&room.server(), 2, &old).unwrap_err();
+    assert!(cut_has_come(&room));
+    let listening = ["127.0.0.1", "::"].map(|address| listens(address, 18080));
+    *room.ports.busy.lock().unwrap() = listening.to_vec();
+    room.fake.calls();
+    let server = room.server();
+    server.recover(SystemTime::now()).unwrap();
+    let begun = server.advance(&op(2), SystemTime::now());
+    let refused = failed(finish(&server, &op(2), begun).unwrap());
+    assert_eq!(refused, "containers.failed.port_taken");
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
+}
+
+#[test]
+fn a_previous_container_podman_only_prepared_lets_its_ports_go() {
+    let room = shop_on_podman();
+    let server = room.server();
+    let old = own(&room);
+    let new = new_id(update(&server, 2, &old).unwrap());
+    let revert = |number| {
+        let request: UpdateRevert = asked(json!({ "op": op(number), "id": new }));
+        finish(&server, &op(number), server.update_revert(&request))
+    };
+    let prepared = json!("initialized");
+    let (fake, busy, id) = (room.fake.clone(), room.ports.busy.clone(), old.clone());
+    let state = prepared.clone();
+    let prepare = move || {
+        let mut world = fake.world();
+        world.containers.get_mut(id.as_str()).unwrap()["State"]["Status"] = state;
+        busy.lock().unwrap().push(listens("127.0.0.1", 18080));
+        world.on_call = Some(("/stop", Box::new(move || busy.lock().unwrap().clear())));
+    };
+    {
+        let mut world = room.fake.world();
+        world.refusing = Some(("start", OLD.to_owned()));
+        world.on_call = Some(("/start", Box::new(prepare)));
+    }
+    assert_eq!(
+        failed(revert(3).unwrap()),
+        "containers.failed.engine_refused"
+    );
+    assert_eq!(only_running(&room), NEW);
+
+    let stop = json!({ "op": op(4), "id": new });
+    server.stop(&asked(stop)).unwrap();
+    {
+        let mut world = room.fake.world();
+        world.refusing = None;
+        world.containers.get_mut(old.as_str()).unwrap()["State"]["Status"] = prepared;
+    }
+    room.ports
+        .busy
+        .lock()
+        .unwrap()
+        .push(listens("127.0.0.1", 18080));
+    assert_eq!(new_id(revert(5).unwrap()), old);
+    only_running(&room);
 }
 
 #[test]
@@ -598,6 +727,45 @@ fn a_foreign_container_is_replaced_by_an_own_one_over_the_same_volume() {
     let ours = volumes.filter(|volume| volume.is_ours);
     let ours: Vec<String> = ours.map(|volume| volume.name).collect();
     assert_eq!(ours, ["data"]);
+}
+
+#[test]
+fn a_port_in_the_way_refuses_an_adoption_before_the_foreign_container_stops() {
+    let room = shop();
+    let at = |address: &str| json!({ "HostIp": address, "HostPort": "18080" });
+    let foreign = room.fake.world().put("blog", |inspect| {
+        inspect["NetworkSettings"]["Ports"]["80/tcp"] = json!([at("192.0.2.10")]);
+        set_running(inspect, true, 0);
+    });
+    let server = room.server();
+    let adopt = |number, port: u16| {
+        let mut spec = plain("blog");
+        spec["networks"] = json!([{ "name": "shop" }]);
+        spec["ports"] = json!([{ "server_port": port, "container_port": 80, "protocol": "tcp" }]);
+        server.adopt(&asked(
+            json!({ "op": op(number), "id": foreign, "spec": spec }),
+        ))
+    };
+    let mine = [listens("192.0.2.10", 18080)];
+    hold_beside(&room, &mine, &[listens("127.0.0.1", 18081)]);
+    let refused = adopt(1, 18081).unwrap_err();
+    assert_eq!(refused.refusals()[0].key, "containers.refusal.port_taken");
+    hold_beside(&room, &mine, &[listens("::", 18080)]);
+    let refused = adopt(2, 18081).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.port_taken");
+    assert_eq!(refused.params()["port"], "18080");
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(room.fake.world().running(), ["blog"]);
+
+    let every = json!([at("0.0.0.0"), at("::")]);
+    let mut world = room.fake.world();
+    let inspect = world.containers.get_mut(&foreign).unwrap();
+    inspect["NetworkSettings"]["Ports"]["80/tcp"] = every;
+    drop(world);
+    let mine = ["0.0.0.0", "::"].map(|address| listens(address, 18080));
+    hold_beside(&room, &mine, &[]);
+    new_id(finish(&server, &op(3), adopt(3, 18080)).unwrap());
+    assert_eq!(only_running(&room), "blog-01jfz3qk5v8n2m4r6t7w9xy003");
 }
 
 #[test]

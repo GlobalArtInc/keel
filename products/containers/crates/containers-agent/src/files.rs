@@ -173,6 +173,14 @@ impl<'a> Files<'a> {
         Ok(aside)
     }
 
+    pub(crate) fn tidy(&self, guard: &Guard<'_>, owner: &Owner) -> Result<(), Error> {
+        guard.holds(self.store)?;
+        match self.shelf(owner)? {
+            Some(shelf) => self.drop_unused(owner, &shelf),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn name_only(
         &self,
         guard: &Guard<'_>,

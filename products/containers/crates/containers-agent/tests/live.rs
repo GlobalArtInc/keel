@@ -267,6 +267,8 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
         "--init",
         "--volume",
         "legacy:/data",
+        "--publish",
+        "18081:80",
         &image,
         "sh",
         "-c",
@@ -276,9 +278,13 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
     let legacy = ContainerId::new(live.cli(&inspect)).unwrap();
     let mut wanted = spec("legacy", &live.digest("3.20"), "exec sleep 900");
     wanted["volumes"] = json!([{ "name": "legacy", "target": "/data" }]);
+    wanted["networks"] = json!([{ "name": "shop" }]);
+    wanted["ports"] = json!([{ "server_port": 18081, "container_port": 80, "protocol": "tcp" }]);
     let adopt = json!({ "op": op(8), "id": legacy, "spec": wanted });
     let taken = live.finish(8, server.adopt(&asked(adopt)));
     assert_eq!(live.running().len(), 2);
+    let places = live.cli(&["port", taken.as_str()]);
+    assert_eq!(places, "80/tcp -> 127.0.0.1:18081");
     let script = "echo more >>/data/file && cat /data/file";
     let kept = ["exec", taken.as_str(), "sh", "-c", script];
     assert_eq!(live.cli(&kept), "kept\nmore");

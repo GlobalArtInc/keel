@@ -299,9 +299,12 @@ everything inside them (`/etc/x` too); and any folder that has a forbidden one i
   former ones before the container stops, and the list of the owner is replaced only when the new
   container has passed its check. After a refusal or a failure the former files are all there and
   still belong to the container.
-- Contents that neither the list of the owner nor a container needs are dropped when the service
-  starts and before the next `change` of the same container. The container before the last change
-  keeps its files for as long as it can be brought back.
+- While a container is being changed, `file.put` and `file.remove` of its files are refused with
+  `containers.failed.in_progress`: the end of the change would replace what they have written.
+- The contents of a `change` that is refused or has failed are dropped as soon as the former
+  container is back. What a cut has left behind goes before the next `change` of the same container
+  or when the service starts for the first time after a boot of the server. The container before the
+  last change keeps its files for as long as it can be brought back.
 - `secret: true` means that no read of the agent gives the content out and that the journal records
   only the size. The file lies on the disk readable by root; there is no encryption here.
 
@@ -338,20 +341,25 @@ new address.
 - A container is always given an explicit address. The default is 127.0.0.1. A port open to the
   world goes past the site, its certificate and the firewall of the server; the screen asks to
   confirm it and the list shows it.
-- Service ports are closed: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432, everything below 1024
-  and everything that already has a listener.
+- Service ports are closed on every address: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432 and
+  everything below 1024. Any other port is refused only when a listener is in its way.
 - A listener is in the way when it has the same number, the same protocol and an address the two
   share: the same one, or one that stands for every address. `0.0.0.0` covers every IPv4 address and
   `::` covers all of both families, because the kernel does not tell whether it takes IPv4 too.
-- Before `update.start`, `recreate`, `change` or `update.revert` stops a container, its own listeners
-  are left out of the list: exactly the pairs of address and port the engine names for it, not every
-  listener with the same number. What remains is what the new container finds when it starts, and the
-  former one if it has to return. When either would find its port taken, nothing is stopped.
+- Before `update.start`, `recreate`, `change`, `update.revert` or `adopt` stops a container, its own
+  listeners are left out of the list: exactly the pairs of address and port the engine names for it,
+  not every listener with the same number. What remains is what the new container finds when it
+  starts, and the former one if it has to return. When either would find its port taken, nothing is
+  stopped. The step that stops the container asks once more, because the service may have come back
+  long after the request. The ports of a foreign container are the ones the engine names, on every
+  address too. A container in the network of the server has none there, so its listeners count as
+  taken while it runs.
 - The rules of a new port are laid before the new container is created and those of the former one
   stay beside them, so at no moment is a port open wider than its container asks.
 - Podman takes the ports of a container as soon as it is prepared, in the state `initialized`, before
   it runs. A listener found then is the container itself and not a neighbour. A prepared container
-  is stopped without waiting: nothing runs in it yet.
+  is stopped without waiting: nothing runs in it yet. The previous container that a failed
+  `update.revert` left prepared is stopped too, so that the current one finds its ports free.
 - The agent never touches foreign ports or foreign tables: SSH or port 1501 cannot be closed through
   Keel.
 
@@ -502,10 +510,10 @@ connection or a reboot at any step the service continues or brings the previous 
 Unnamed volumes are handed to the new container by name. A rollback does not undo changes to data.
 
 A container the panel creates has its own name as an alias in its network, so its neighbours need
-not know the name the engine gave it. An update or a `recreate` of a container outside a stack adds
-the alias when it is missing. When another container of the network, running or not, has the name
-already, a creation is refused with `containers.refusal.name_taken`, and an update goes on without
-the alias and says so in the journal. In a stack the names are those of its services.
+not know the name the engine gave it. An update, a `recreate` or a `change` of a container outside a
+stack adds the alias when it is missing. When another container of the network, running or not, has
+the name already, a creation is refused with `containers.refusal.name_taken`, and the others go on
+without the alias and say so in the journal. In a stack the names are those of its services.
 
 `change {op, id, ports, files}` changes an own container without a whole new description. A list
 that is left out stays as it was, one that is given takes the place of the former one, and a request

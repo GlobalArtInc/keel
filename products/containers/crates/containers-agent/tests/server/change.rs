@@ -6,7 +6,9 @@ use keel_containers_agent::{Edit, FILE_LIMIT, Outcome, Refused, Server};
 use keel_containers_rules::names::ContainerId;
 use serde_json::{Value, json};
 
-use super::steps::{NEW, OLD, cut, cut_has_come, failed, finish, new_id, only_running};
+use super::steps::{
+    NEW, OLD, cut, cut_has_come, failed, finish, hold_beside, new_id, only_running,
+};
 use super::{Room, SECRET, asked, key, listens, op, shop, shop_on_podman, spec};
 
 const KEY: &str = "a key nobody sees";
@@ -145,19 +147,17 @@ fn a_change_that_does_not_come_up_gives_the_old_ports_and_files_back() {
     assert_eq!(only_running(&room), OLD);
     assert_eq!(room.fake.world().names(), [OLD]);
     assert_eq!(shape(&room, old.as_str()), before);
+    assert!(!room.kept().contains("second of them"));
 
     let what = json!({ "ports": [port(18082)] });
     let new = new_id(change(&server, 3, &old, what).unwrap());
     let after = shape(&room, new.as_str());
     assert_eq!(after.ports, ["18082"]);
     assert_eq!(after.files, before.files);
-    let what = json!({ "files": [file("third of them")] });
-    new_id(change(&server, 4, &new, what).unwrap());
-    assert!(!room.kept().contains("second of them"));
 }
 
 #[test]
-fn a_wrong_change_is_refused_before_anything_stops_and_its_own_port_is_free() {
+fn a_wrong_change_is_refused_before_anything_stops() {
     let room = shop();
     let server = room.server();
     let old = standing(&server);
@@ -208,13 +208,109 @@ fn a_wrong_change_is_refused_before_anything_stops_and_its_own_port_is_free() {
     assert!(room.fake.calls().is_empty());
     assert_eq!(only_running(&room), OLD);
     assert!(!room.kept().contains("unwanted"));
+}
 
-    let busy = room.ports.busy.clone();
-    let let_go = move || busy.lock().unwrap().retain(|taken| taken.port != 18080);
-    room.fake.world().on_call = Some(("/stop", Box::new(let_go)));
+#[test]
+fn a_listener_beside_the_old_port_stops_a_change_only_when_it_is_in_the_way() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let mine = [listens("127.0.0.1", 18080)];
+    hold_beside(&room, &mine, &[listens("::", 18080)]);
+    room.fake.calls();
+    let what = json!({ "files": [file("unwanted")] });
+    let refused = change(&server, 2, &old, what).unwrap_err();
+    assert_eq!(refused.refusals()[0].key, "containers.refusal.port_taken");
+    let what = json!({ "ports": [port(18081)] });
+    let refused = change(&server, 3, &old, what).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.port_taken");
+    assert_eq!(refused.params()["port"], "18080");
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
+    assert!(!room.kept().contains("unwanted"));
+
+    hold_beside(&room, &mine, &[listens("192.0.2.10", 18080)]);
     let what = json!({ "ports": [port(18080), port(18081)] });
-    let new = new_id(change(&server, 22, &old, what).unwrap());
+    let new = new_id(change(&server, 4, &old, what).unwrap());
     assert_eq!(shape(&room, new.as_str()).ports, ["18080", "18081"]);
+}
+
+#[test]
+fn a_port_moves_to_another_address_and_back() {
+    let room = shop();
+    let server = room.server();
+    let mut current = standing(&server);
+    let addresses = ["127.0.0.1", "192.0.2.10", "127.0.0.1"];
+    for (number, pair) in (2..).zip(addresses.windows(2)) {
+        hold_beside(&room, &[listens(pair[0], 18080)], &[]);
+        let mut moved = port(18080);
+        moved["address"] = json!(pair[1]);
+        let what = json!({ "ports": [moved] });
+        current = new_id(change(&server, number, &current, what).unwrap());
+        let world = room.fake.world();
+        let bindings = &world.containers[current.as_str()]["HostConfig"]["PortBindings"];
+        assert_eq!(bindings["80/tcp"][0]["HostIp"], pair[1]);
+    }
+    only_running(&room);
+}
+
+#[test]
+fn a_change_of_a_stopped_container_starts_it_whoever_has_its_old_port() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let stop = json!({ "op": op(2), "id": old });
+    assert_eq!(key(server.stop(&asked(stop))), "yes");
+    *room.ports.busy.lock().unwrap() = vec![listens("127.0.0.1", 18080)];
+    let same = json!({ "files": [] });
+    assert_eq!(key(change(&server, 3, &old, same)), "failed.refused");
+    assert!(room.fake.world().running().is_empty());
+    let what = json!({ "ports": [port(18081)] });
+    let new = new_id(change(&server, 4, &old, what).unwrap());
+    only_running(&room);
+    assert_eq!(shape(&room, new.as_str()).ports, ["18081"]);
+}
+
+#[test]
+fn a_change_without_its_image_is_refused_before_anything_stops() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    room.fake.world().without_images = true;
+    room.fake.calls();
+    let what = json!({ "files": [file("unwanted")] });
+    assert_eq!(key(change(&server, 2, &old, what)), "failed.no_image");
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
+    assert!(!room.kept().contains("unwanted"));
+}
+
+#[test]
+fn a_file_is_neither_put_nor_removed_while_its_container_is_changed() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let request = json!({ "op": op(2), "id": old, "files": [file("second of them")] });
+    let request: Edit = asked(request);
+    let begun = server.change(&request);
+    let owner = json!({ "container": 1 });
+    let put = |number| {
+        let request = json!({
+            "op": op(number), "owner": owner, "name": "app.conf", "content": "third of them",
+        });
+        key(server.file_put(&asked(request)))
+    };
+    assert_eq!(put(3), "failed.in_progress");
+    let remove = json!({ "op": op(4), "owner": owner, "name": "app.conf" });
+    assert_eq!(
+        key(server.file_remove(&asked(remove))),
+        "failed.in_progress"
+    );
+    new_id(finish(&server, &op(2), begun).unwrap());
+    let kept = room.kept();
+    assert!(kept.contains("second of them") && !kept.contains("third of them"));
+    assert_eq!(put(5), "yes");
+    assert!(room.kept().contains("third of them"));
 }
 
 #[test]

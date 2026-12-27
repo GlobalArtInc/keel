@@ -38,6 +38,7 @@ pub struct World {
     pub shares_ids: bool,
     pub is_podman: bool,
     pub without_names: bool,
+    pub without_images: bool,
     pub log: String,
     pub started_early: bool,
     pub registries: Option<Value>,
@@ -381,6 +382,7 @@ impl World {
             .iter()
             .position(|digest| name == format!("{REPOSITORY}@{digest}"))
             .or_else(|| (name == format!("{REPOSITORY}:6")).then_some(0))
+            .filter(|_| !self.without_images)
         else {
             return missing(name);
         };
@@ -537,11 +539,14 @@ pub fn set_running(inspect: &mut Value, running: bool, code: i64) {
     inspect["State"]["ExitCode"] = json!(code);
 }
 
-fn held_ports(inspect: &Value) -> Vec<Value> {
+fn held_ports(inspect: &Value) -> Vec<(&str, &Value)> {
     let ports = inspect["HostConfig"]["PortBindings"].as_object();
-    let bound = ports.into_iter().flat_map(Map::values);
-    let bound = bound.filter_map(Value::as_array).flatten();
-    bound.map(|one| one["HostPort"].clone()).collect()
+    let held = ports.into_iter().flatten().flat_map(|(inside, places)| {
+        let (_, protocol) = inside.split_once('/').unwrap();
+        let places = places.as_array().into_iter().flatten();
+        places.map(move |place| (protocol, place))
+    });
+    held.collect()
 }
 
 fn bare_name(inspect: &Value) -> &str {

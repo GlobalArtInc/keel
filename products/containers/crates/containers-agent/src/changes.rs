@@ -784,6 +784,9 @@ impl Server {
         if let Owner::Container(number) = owner {
             let entry = look.records.iter().find(|entry| entry.number == *number);
             let record = &entry.ok_or(Error::UnknownContainer(*number))?.container;
+            if let Some(pending) = &record.pending {
+                return Err(in_progress(&pending.operation));
+            }
             if let Some(bound) = &record.current.bound {
                 let container = look.expect(bound.id.as_str())?;
                 return Ok(gate::allowed(
