@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
@@ -7,12 +6,11 @@ use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
-use keel::sdk::tokio;
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
-use crate::config::BackupConfig;
-use crate::run::{self, APPLY, NOT_READY, Restored};
+use crate::back::{self, Found};
+use crate::run::{self, APPLY, Restored};
 use crate::{
     CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, listed, names, part,
     rule, schedule,
@@ -29,9 +27,13 @@ const DELETE: &str = "hosting.backup.delete";
 const DOWNLOAD: &str = "hosting.backup.download";
 const RUN: &str = "hosting.backup.run";
 const SITE_LIST: &str = "hosting.site.list";
-const GONE: &str = "hosting.backup.error.gone";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
+const FROM_HERE: &str = "hosting.backup.confirm.from_here";
+const FROM_STORAGE_MIB: &str = "hosting.backup.confirm.from_storage_mib";
+const FROM_STORAGE_GIB: &str = "hosting.backup.confirm.from_storage_gib";
+const MIB: u64 = 1 << 20;
+const GIB: u64 = 1 << 30;
 const CONTENT_TYPE: &str = "application/zstd";
 const CHOICES: u32 = 20;
 
@@ -201,28 +203,45 @@ pub(crate) fn preview() -> FunctionDef {
         .access(Level::User, MANAGE)
         .owned::<backup::Entity>()
         .handler(|call: Call<Pick>| async move {
-            let row = run::load(call.db(), &call.params().id).await?;
-            run::refuse_away(&row)?;
+            let row = run::finished(call.db(), &call.params().id).await?;
+            let coming = Found::of(&call, &row).await?.coming(&row)?;
             let texts = call.require::<dyn Texts>()?;
             let lang = &call.principal().lang;
-            Ok(previewed(row, |key| texts.text(lang, key, &Value::Null)))
+            let stored = coming.map(|coming| coming.bytes);
+            Ok(previewed(row, stored, |key, params| {
+                texts.text(lang, key, params)
+            }))
         })
 }
 
-fn previewed(row: backup::Model, say: impl Fn(&str) -> Option<String>) -> ConfirmPreview {
-    let mut keys = vec![RESTORES];
+fn previewed(
+    row: backup::Model,
+    stored: Option<u64>,
+    say: impl Fn(&str, &Value) -> Option<String>,
+) -> ConfirmPreview {
+    let mut said = vec![(RESTORES, Value::Null)];
     if !row.postgres.0.is_empty() {
-        keys.push(RESTORES_POSTGRES);
+        said.push((RESTORES_POSTGRES, Value::Null));
     }
-    let text: Vec<String> = keys
+    said.push(stored.map_or((FROM_HERE, Value::Null), from_storage));
+    let text: Vec<String> = said
         .into_iter()
-        .map(|key| say(key).unwrap_or_else(|| key.to_owned()))
+        .map(|(key, params)| say(key, &params).unwrap_or_else(|| key.to_owned()))
         .collect();
     ConfirmPreview {
         text: Some(text.join(" ")),
         items: vec![row.domain],
         ..ConfirmPreview::default()
     }
+}
+
+fn from_storage(bytes: u64) -> (&'static str, Value) {
+    if bytes < GIB {
+        return (FROM_STORAGE_MIB, json!({ "size": bytes.div_ceil(MIB) }));
+    }
+    let tenths = bytes.saturating_mul(10).div_ceil(GIB);
+    let size = format!("{}.{}", tenths / 10, tenths % 10);
+    (FROM_STORAGE_GIB, json!({ "size": size }))
 }
 
 pub(crate) fn delete() -> FunctionDef {
@@ -255,22 +274,16 @@ pub(crate) fn download() -> FunctionDef {
         .access(Level::User, READ)
         .owned::<backup::Entity>()
         .download(|call: Call<Pick>| async move {
-            let id = call.params().id;
-            let row = run::load(call.db(), &id).await?;
-            if row.state != STATE_ACTIVE {
-                return Err(KeelError::conflict(NOT_READY).param("id", id.to_string()));
-            }
-            run::refuse_away(&row)?;
-            let path = PathBuf::from(call.config::<BackupConfig>()?.archive_path(&row.file));
-            if tokio::fs::symlink_metadata(&path).await.is_err() {
-                return Err(KeelError::not_found(GONE).param("id", id.to_string()));
-            }
-            Ok(Download::file(
-                names::download_of(&row.domain, row.created_at),
-                CONTENT_TYPE,
-                path,
-            )
-            .into())
+            let row = run::finished(call.db(), &call.params().id).await?;
+            let name = names::download_of(&row.domain, row.created_at);
+            let download = match Found::of(&call, &row).await? {
+                Found::Here(path) => Download::file(name, CONTENT_TYPE, path),
+                Found::Stored { copy, .. } => {
+                    let opened = back::opened(&call, &row, copy).await?;
+                    Download::new(name, CONTENT_TYPE, opened.body).sized(opened.size)
+                }
+            };
+            Ok(download.into())
         })
 }
 
@@ -482,9 +495,9 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_names_the_rights_it_leaves_out_only_where_the_backup_holds_postgres() {
+    fn a_restore_names_the_rights_it_leaves_out_and_where_the_backup_comes_from() {
         let now = keel::sdk::chrono::Utc::now();
-        let shown = |postgres: &[&str]| {
+        let shown = |postgres: &[&str], stored: Option<u64>| {
             let row = backup::Model {
                 id: "b1".to_owned(),
                 account_id: "a1".to_owned(),
@@ -498,7 +511,7 @@ mod tests {
                 scheduled: false,
                 state: STATE_ACTIVE.to_owned(),
                 error: None,
-                local: true,
+                local: stored.is_none(),
                 digest: None,
                 tag: None,
                 storage_id: None,
@@ -507,14 +520,25 @@ mod tests {
                 created_at: now,
                 updated_at: now,
             };
-            previewed(row, |key| Some(format!("<{key}>")))
+            previewed(row, stored, |key, params| {
+                Some(format!("<{key}{}>", params["size"]))
+            })
         };
-        let plain = shown(&[]);
-        assert_eq!(plain.text, Some(format!("<{RESTORES}>")));
+        let plain = shown(&[], None);
+        assert_eq!(
+            plain.text,
+            Some(format!("<{RESTORES}null> <{FROM_HERE}null>"))
+        );
         assert_eq!(plain.items, ["a.org"]);
         assert_eq!(
-            shown(&["shop"]).text,
-            Some(format!("<{RESTORES}> <{RESTORES_POSTGRES}>"))
+            shown(&["shop"], Some(1)).text,
+            Some(format!(
+                "<{RESTORES}null> <{RESTORES_POSTGRES}null> <{FROM_STORAGE_MIB}1>"
+            ))
+        );
+        assert_eq!(
+            shown(&[], Some(GIB + 1)).text,
+            Some(format!("<{RESTORES}null> <{FROM_STORAGE_GIB}\"1.1\">"))
         );
     }
 }

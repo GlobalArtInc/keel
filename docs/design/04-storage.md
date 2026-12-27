@@ -605,7 +605,8 @@ works again.
 
 The service `Copies` gives a copy back in two ways. `fetch` puts the archive into a file on this server,
 so that the agent can restore from it. `open` gives the archive as a stream, so that a person can
-download it. Both take the id of the copy. No module calls them yet.
+download it. Both take the id of the copy. `hosting-backup` calls both of them
+([06-host.md](06-host.md#what-panel-places-on-the-host)).
 
 **Who may read a copy is decided by the caller.** The service does not look at the principal, the
 account or the module the copy belongs to, and trusts the id it gets. A function that calls it has to

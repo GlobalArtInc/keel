@@ -706,9 +706,15 @@ named the storage are not sent there. Turning the rule off deletes nothing; old 
 new one was made. A smaller `keepRemote` counts from the first new backup that has arrived in the
 storage, a larger one at once.
 
-A backup that is only in the storage cannot be restored or downloaded from the panel yet. This comes in a
-later release. Until then keep at least one copy on this server, or fetch the file from the bucket and
-open it as described below.
+A backup that is only in the storage is restored and downloaded like any other: the panel fetches it by
+itself, and the question before a restore names its size. For a restore the disk with
+`/var/lib/keel-panel-transfer` needs room for two archives of this size and 1 GiB more, and the disk with
+`/var/lib/keel-panel-backups` for one archive and 1 GiB. With less the restore fails and the site stays as
+it was. Other backups and restores wait meanwhile. When the storage does not give the copy, an
+administrator reads the reason in the task, and a client only that the copy could not be fetched. Once a
+storage is disconnected, the panel knows its copies no more; fetch the file from the bucket then and open
+it as described below. A backup in the storage that the agent of this server did not sign can be
+downloaded, but not restored here.
 
 When a site is deleted, its copies stay in the storage for 30 days. When you disconnect the storage, the
 question names the rule and the sites that send copies there. They send none after that and keep at least

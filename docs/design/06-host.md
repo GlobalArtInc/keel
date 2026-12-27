@@ -1124,8 +1124,36 @@ between the row still names an archive that is gone; it is settled with the next
 extra. The row lives as long as one of the two places has the copy, `local` says whether the server
 does.
 
-A backup that is only in the storage cannot be restored or downloaded yet. `hosting.backup.preview`,
-`.restore` and `.download` refuse it at once with `hosting.backup.error.not_here`.
+**Back from the storage.** A restore and a download look for the archive on this server first. When it is
+not there, they take the copy of this backup in the state `stored`, also when the row still says
+`local`, because the file can be gone before the row changes. When there is no such copy either, or its
+storage was disconnected, `hosting.backup.preview`, `.restore` and `.download` refuse at once with
+`hosting.backup.error.not_here`, and no task is made. `Copies` does not look at rights, so it is asked
+only after the kernel has checked who owns the backup. The preview says where the copy is taken from,
+and its size when that is the storage.
+
+The task of a restore does everything first that can fail without the archive: the site, its user and
+the parts that are turned off. The copy needs the digest and the tag in the row, since the agent takes
+an archive from outside only with them; a row without them is refused with
+`hosting.backup.error.untagged` before anything is fetched, and such a backup can still be downloaded.
+Then `Copies::fetch` writes a file in `hosting_backup.transfer_dir`, which has to be the root `transfer`
+of the agent and the same directory as `hosting.transfer_dir`. The file has the form of an archive,
+`keel-panel-<id>.tar.zst`, with a new id for every attempt, so an attempt never meets the file of the
+one before. The site, its lists and the paused parts are read again after that, because the download can
+take hours. The file goes as soon as the agent has unpacked it, and after every refusal, every error, a
+cancelled task and a stop of the panel as well. What a crash leaves there goes at the next start, like
+the dumps: only files of exactly this form with an id from before the start, so the `keel-panel-upload-*`
+of the file manager stay.
+
+The journal of the task has a line before the copy is fetched and one after it, and no steps in between,
+since `fetch` does not report any. When the storage fails, an administrator reads the reason. Everyone
+else gets `hosting.backup.error.unfetched` without the name of the storage or its address, and the
+reason is in the log of the panel. A download gives the stream of `Copies::open` with its size.
+
+At most one copy comes back at a time, because the free space is counted for one. No lock of its own is
+needed for that: making a backup and restoring one are tasks of the one class `hosting.backup`, and only
+one task of a class runs at a time. So a long fetch also holds back the backups of the other sites. A
+download writes nothing to the disk and does not count.
 
 **Deleting.** `hosting.backup.delete` removes the archive on the server and cancels a copy that has not
 arrived; a backup whose copy arrived stays in the list with `local` false. With `everywhere` the copy in

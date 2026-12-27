@@ -352,11 +352,6 @@ async fn a_backup_is_deleted_here_or_everywhere_and_a_deleted_site_leaves_its_co
         [format!("{one} stored"), format!("{three} stored")]
     );
 
-    for function in ["hosting.backup.preview", "hosting.backup.restore"] {
-        let refusal = refused(&harness, Who::A1, function, json!({ "id": one })).await;
-        let away = "hosting.backup.error.not_here".to_owned();
-        assert_eq!(refusal, (ErrorCode::Conflict, away), "{function}");
-    }
     let only_there = "hosting.backup.error.only_there".to_owned();
     for ids in [json!([one]), json!([one, three])] {
         let refusal = refused(&harness, Who::A1, DELETE, json!({ "ids": ids })).await;
