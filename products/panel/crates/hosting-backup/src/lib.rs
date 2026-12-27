@@ -49,6 +49,7 @@ const STATE_ERROR: &str = "error";
 const KEEP_DEFAULT: usize = 7;
 const KEEP_MAX: u32 = 30;
 const KEEP_REMOTE_MAX: u32 = 365;
+const KEEP_REMOTE_DEFAULT: i32 = 14;
 const SITE_DELETE: &str = "hosting.site.delete";
 const STORAGE_DELETE: &str = "backup.storage.delete";
 const STORAGE_LIST: &str = "backup.storage.list";
@@ -107,6 +108,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(rules::edit())
         .function(schedules::list())
         .function(schedules::get())
+        .function(schedules::fresh())
         .function(schedules::create())
         .function(schedules::edit())
         .function(schedules::delete())

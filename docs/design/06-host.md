@@ -1452,22 +1452,27 @@ own action opens `hosting.backup.rule.edit`. Above the rows stands a line saying
 under the rule at once, or, while the rule is off, the warning that opens it.
 
 **The screens.** The forms of the rule and of a schedule take the time from lists (`Timing` of `cron`); a
-call that gives only `schedule` works too. A schedule may leave the time out in the mode `off`: a new one
+call that gives only `schedule` works too. A new exception is filled from
+`hosting.backup.schedule.fresh`: for an administrator with what the rule of all sites does, for
+everybody else with every night and nothing about the rule. `.get` shows an administrator what acts for
+the site, not the empty places of the row. A rule without a storage opens with 14 copies to keep there. A schedule may leave the time out in the mode `off`: a new one
 keeps the time of every night, an old one keeps its own. The administrator sees `mode` and the three
 fields of the rule, everybody else `keep`; an `.edit` of an administrator that leaves `keep` out keeps
-the number the client set. An empty storage means "on the server only" in the rule and "as in the rule"
-in an exception. In the menu the section of backups holds the copies, and for an administrator the rules
+the number the client set. In the menu the section of backups holds the copies, and for an administrator the rules
 and the storages, for everybody else the schedules.
 
 **Whose fields these are.** The rule (`hosting.backup.rule.get` and `hosting.backup.rule.edit`) and, in
 `hosting.backup.schedule.create` and `.edit`, the fields `mode`, `keepLocal`, `keepRemote` and `storage`
 belong to the administrator. A call of anybody else that gives one of them a value is refused. In
-`.edit` a field that is left out stays as it is and `null` makes it that of the rule again, so `null` is
-refused as well; only `mode` knows no `null` and takes it as left out. A `keepRemote` above 0 that is
-left out while `storage` is `null` goes back to the rule together with the storage. In `.create` `null` is the same as
-a field that is left out, for everybody. A client changes the time and `keep` of its own schedule and leaves the other fields as they
-are. It can neither change a row in the mode `off` nor delete a row in which the administrator set
-something.
+`.edit` a field that is left out stays as it is, so `null` is refused as well; only `mode` knows no `null`
+and takes it as left out. `keepLocal` and `keepRemote` given as `null` are empty again, while `storage`
+given as `null` means "on the server only" and needs no `keepRemote`; a `storage` that is left out
+changes nothing in `.edit` and leaves the rule of all sites in force in `.create`. A `.create`, and an
+`.edit` of a row without its own, that send the storage and number the rule of all sites acts with keep
+neither, so the site follows the rule; a `keepLocal` equal to `keep` is not kept in the same way. In
+`.create` any other `null` is the same as a field that is left out, for everybody. A client changes the
+time and `keep` of its own schedule and leaves the other fields as they are. It can neither change a row in
+the mode `off` nor delete a row in which the administrator set something.
 
 The locks are taken in one order: the rows of `hosting_backup` by id, the storages by id, the rows of
 `backup_copy`, the rule, the exceptions by id.

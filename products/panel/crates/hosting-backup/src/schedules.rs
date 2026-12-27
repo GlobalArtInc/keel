@@ -12,11 +12,15 @@ use keel_system::cron::api::{Pace, Timing};
 
 use crate::functions::SITES;
 use crate::names;
+use crate::plan::Plan;
 use crate::rules::{EVERY_NIGHT, STORAGE_MAX, STORAGES, hold, sound, stored};
-use crate::{KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, run, schedule};
+use crate::{
+    KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_DEFAULT, KEEP_REMOTE_MAX, MANAGE, READ, rule, run, schedule,
+};
 
 const LIST: &str = "hosting.backup.schedule.list";
 const GET: &str = "hosting.backup.schedule.get";
+const FRESH: &str = "hosting.backup.schedule.fresh";
 pub(crate) const CREATE: &str = "hosting.backup.schedule.create";
 pub(crate) const EDIT: &str = "hosting.backup.schedule.edit";
 pub(crate) const DELETE: &str = "hosting.backup.schedule.delete";
@@ -93,15 +97,16 @@ struct ScheduleCreate {
         )
     )]
     keep_remote: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     #[schemars(
+        with = "Option<String>",
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "level": "admin", "options": STORAGES }),
-            "x-ui" = json!({ "help": "hosting.backup.help.storageOfSite" })
+            "x-ui" = json!({ "help": "hosting.backup.help.storage" })
         )
     )]
-    storage: Option<String>,
+    storage: Option<Option<String>>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -146,7 +151,7 @@ struct ScheduleEdit {
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "level": "admin", "options": STORAGES }),
-            "x-ui" = json!({ "help": "hosting.backup.help.storageOfSite" })
+            "x-ui" = json!({ "help": "hosting.backup.help.storage" })
         )
     )]
     storage: Option<Option<String>>,
@@ -233,6 +238,37 @@ struct Opened {
     pace: Pace,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupScheduleFresh",
+    rename_all = "camelCase"
+)]
+struct Fresh {
+    schedule: String,
+    #[serde(flatten)]
+    pace: Pace,
+    keep: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    mode: Option<Copying>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    keep_local: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    keep_remote: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    storage: Option<String>,
+}
+
 struct Listing;
 
 #[async_trait]
@@ -315,9 +351,68 @@ pub(crate) fn get() -> FunctionDef {
         .access(Level::User, READ)
         .owned::<schedule::Entity>()
         .handler(|call: Call<Pick>| async move {
-            let row = load(call.db(), &call.params().id).await?;
+            let mut row = load(call.db(), &call.params().id).await?;
+            if is_admin(&call) {
+                let rule = rule::of_sites().one(call.db()).await?;
+                show_acting(&mut row, rule.as_ref());
+            }
             let pace = Pace::of(&row.schedule);
             Ok(Opened { row, pace })
+        })
+}
+
+fn show_acting(row: &mut schedule::Model, rule: Option<&rule::Model>) {
+    let mut copied = row.clone();
+    copied.mode = schedule::OWN.to_owned();
+    let plan = Plan::of(rule, Some(&copied));
+    row.keep_local = i32::try_from(plan.local).ok();
+    row.keep_remote = Some(
+        plan.remote
+            .as_ref()
+            .and_then(|remote| i32::try_from(remote.keep).ok())
+            .unwrap_or(KEEP_REMOTE_DEFAULT),
+    );
+    row.storage_id = plan.storage();
+}
+
+pub(crate) fn fresh() -> FunctionDef {
+    function::<Nothing, Fresh>(FRESH)
+        .kind(Kind::Get)
+        .access(Level::User, READ)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let plain = Fresh {
+                schedule: EVERY_NIGHT.to_owned(),
+                pace: Pace::of(EVERY_NIGHT),
+                keep: keep_default(),
+                mode: None,
+                keep_local: None,
+                keep_remote: None,
+                storage: None,
+            };
+            if !is_admin(&call) {
+                return Ok(plain);
+            }
+            let rule = rule::of_sites()
+                .one(call.db())
+                .await?
+                .filter(|rule| rule.enabled);
+            let plan = Plan::of(rule.as_ref(), None);
+            let schedule = rule.map_or(plain.schedule, |rule| rule.schedule);
+            Ok(Fresh {
+                pace: Pace::of(&schedule),
+                schedule,
+                mode: Some(Copying::Own),
+                keep_local: Some(plan.local),
+                keep_remote: Some(
+                    plan.remote
+                        .as_ref()
+                        .and_then(|remote| i32::try_from(remote.keep).ok())
+                        .unwrap_or(KEEP_REMOTE_DEFAULT),
+                ),
+                storage: plan.storage(),
+                ..plain
+            })
         })
 }
 
@@ -327,7 +422,9 @@ pub(crate) fn create() -> FunctionDef {
         .access(Level::User, MANAGE)
         .owned::<schedule::Entity>()
         .ui(sections(
-            Form::new("hosting.backup.schedule.create.title").page("site", ["site", "mode"]),
+            Form::new("hosting.backup.schedule.create.title")
+                .read(FRESH)
+                .page("site", ["site", "mode"]),
         ))
         .handler(|call: Call<ScheduleCreate>| async move {
             let params = call.params();
@@ -349,12 +446,18 @@ pub(crate) fn create() -> FunctionDef {
             };
             let (text, next_at) = names::next_run(&text, now)?;
             let keep = stored(params.keep);
-            let keep_local = params.keep_local.map(stored);
-            let keep_remote = params.keep_remote.map(stored);
+            let places = Places {
+                keep_local: params.keep_local.map(stored),
+                keep_remote: match params.storage {
+                    Some(None) => Some(params.keep_remote.map_or(0, stored)),
+                    _ => params.keep_remote.map(stored),
+                },
+                storage: params.storage.clone().flatten(),
+            };
             sound(
-                keep_local.unwrap_or(keep),
-                keep_remote,
-                params.storage.as_deref(),
+                places.keep_local.unwrap_or(keep),
+                places.keep_remote,
+                places.storage.as_deref(),
             )?;
             let site = run::site_of(&call, &params.site).await?;
             let owner: Id = site
@@ -363,7 +466,7 @@ pub(crate) fn create() -> FunctionDef {
                 .map_err(|_| KeelError::internal("hosting.backup.error.site_row"))?;
             let owner = call.resolve_account(Some(owner)).await?.to_string();
             let tx = call.tx()?;
-            if let Some(storage) = &params.storage {
+            if let Some(storage) = &places.storage {
                 hold(tx, storage).await?;
             }
             let taken = schedule::Entity::find()
@@ -375,6 +478,7 @@ pub(crate) fn create() -> FunctionDef {
                     .field("site")
                     .param("site", site.domain.as_str()));
             }
+            let places = untied(tx, places, None, keep, params.storage.is_some()).await?;
             Ok(schedule::ActiveModel {
                 id: Set(Id::generate().to_string()),
                 account_id: Set(owner),
@@ -384,9 +488,9 @@ pub(crate) fn create() -> FunctionDef {
                 keep: Set(keep),
                 next_at: Set(next_of(mode, next_at)?),
                 mode: Set(mode.to_owned()),
-                keep_local: Set(keep_local),
-                keep_remote: Set(keep_remote),
-                storage_id: Set(params.storage.clone()),
+                keep_local: Set(places.keep_local),
+                keep_remote: Set(places.keep_remote),
+                storage_id: Set(places.storage),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -444,33 +548,76 @@ pub(crate) fn edit() -> FunctionDef {
                 None if is_admin(&call) => row.keep,
                 None => stored(keep_default()),
             };
-            let keep_local = match params.keep_local {
-                Some(number) => number.map(stored),
-                None => row.keep_local,
+            let places = Places {
+                keep_local: match params.keep_local {
+                    Some(number) => number.map(stored),
+                    None => row.keep_local,
+                },
+                keep_remote: match (params.keep_remote, &params.storage) {
+                    (number, Some(None)) => Some(number.flatten().map_or(0, stored)),
+                    (Some(number), _) => number.map(stored),
+                    (None, _) => row.keep_remote,
+                },
+                storage: params
+                    .storage
+                    .clone()
+                    .unwrap_or_else(|| row.storage_id.clone()),
             };
-            let keep_remote = match params.keep_remote {
-                Some(number) => number.map(stored),
-                None if params.storage == Some(None) => {
-                    row.keep_remote.filter(|number| *number == 0)
-                }
-                None => row.keep_remote,
-            };
-            let storage = params
-                .storage
-                .clone()
-                .unwrap_or_else(|| row.storage_id.clone());
-            sound(keep_local.unwrap_or(keep), keep_remote, storage.as_deref())?;
+            if params.keep_local.is_some()
+                || params.keep_remote.is_some()
+                || params.storage.is_some()
+            {
+                sound(
+                    places.keep_local.unwrap_or(keep),
+                    places.keep_remote,
+                    places.storage.as_deref(),
+                )?;
+            }
+            let places = untied(tx, places, Some(&row), keep, params.storage.is_some()).await?;
             let mut row = row.into_active_model();
             row.schedule = Set(text);
             row.keep = Set(keep);
             row.next_at = Set(next_of(&mode, next_at)?);
             row.mode = Set(mode);
-            row.keep_local = Set(keep_local);
-            row.keep_remote = Set(keep_remote);
-            row.storage_id = Set(storage);
+            row.keep_local = Set(places.keep_local);
+            row.keep_remote = Set(places.keep_remote);
+            row.storage_id = Set(places.storage);
             row.updated_at = Set(now);
             Ok(row.update(tx).await?)
         })
+}
+
+struct Places {
+    keep_local: Option<i32>,
+    keep_remote: Option<i32>,
+    storage: Option<String>,
+}
+
+async fn untied<C: ConnectionTrait>(
+    db: &C,
+    mut places: Places,
+    before: Option<&schedule::Model>,
+    keep: i32,
+    is_storage_given: bool,
+) -> Result<Places> {
+    if before.is_none_or(|row| row.keep_local.is_none()) && places.keep_local == Some(keep) {
+        places.keep_local = None;
+    }
+    if before.is_none_or(|row| row.keep_remote.is_none()) && is_storage_given {
+        let rule = rule::of_sites().one(db).await?;
+        let is_as_ruled = match (&places.storage, Plan::of(rule.as_ref(), None).remote) {
+            (None, None) => true,
+            (Some(storage), Some(ruled)) => {
+                *storage == ruled.storage && places.keep_remote == i32::try_from(ruled.keep).ok()
+            }
+            _ => false,
+        };
+        if is_as_ruled {
+            places.keep_remote = None;
+            places.storage = None;
+        }
+    }
+    Ok(places)
 }
 
 fn sections(form: Form) -> Form {

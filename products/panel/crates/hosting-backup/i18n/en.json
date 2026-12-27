@@ -89,8 +89,7 @@
       "help": {
         "keepLocal": "Zero: removed from the server as soon as it is sent.",
         "keepRemote": "Extra ones are removed only after a new copy succeeded.",
-        "storage": "Empty: the copies stay on the server only.",
-        "storageOfSite": "Empty: as in the rule “All sites”."
+        "storage": "Empty: the copies stay on the server only."
       },
       "list": {
         "heading": "Backups of {domain}",

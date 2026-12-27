@@ -10,7 +10,9 @@ use keel_system::backup::api::{StorageUse, StorageUser, held, leaving};
 use keel_system::cron::api::{Pace, Timing};
 
 use crate::names;
-use crate::{KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, rule, schedule};
+use crate::{
+    KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_DEFAULT, KEEP_REMOTE_MAX, MANAGE, READ, rule, schedule,
+};
 
 const GET: &str = "hosting.backup.rule.get";
 const SHOWN_WITH_A_STORAGE: &str = "storage";
@@ -108,7 +110,11 @@ pub(crate) fn get() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .handler(|call: Call<Nothing>| async move {
-            Ok(RuleView::of(rule::of_sites().one(call.db()).await?))
+            let mut view = RuleView::of(rule::of_sites().one(call.db()).await?);
+            if view.storage.is_none() {
+                view.keep_remote = KEEP_REMOTE_DEFAULT;
+            }
+            Ok(view)
         })
 }
 
