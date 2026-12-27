@@ -1201,6 +1201,7 @@ impl Column {
                 relative: false,
                 message: false,
                 icon_from: None,
+                words_from: None,
                 empty_text: None,
                 component: None,
                 beside: false,
@@ -1299,6 +1300,11 @@ impl Column {
             ));
         }
         self.inner.icon_from = Some(field.to_owned());
+        self
+    }
+
+    pub fn words_from(mut self, field: &str) -> Self {
+        self.inner.words_from = Some(field.to_owned());
         self
     }
 
@@ -1408,6 +1414,12 @@ impl Column {
     }
 
     fn settled(mut self) -> Self {
+        if self.inner.words_from.is_some() && !self.inner.message {
+            self.mistakes.push(format!(
+                "column {} takes its words from the row but is not a message",
+                self.inner.key
+            ));
+        }
         let Some(param) = self.unless.take() else {
             return self;
         };
@@ -1965,6 +1977,20 @@ mod tests {
                 Err(UiError::Misuse(message)) if message.contains("not a text or link column")
             ));
         }
+    }
+
+    #[test]
+    fn a_message_column_takes_its_words_from_the_row_and_no_other_column_does() {
+        let list = |column: Column| -> UiDef { List::new("t").column(column).into() };
+        let function = || Column::new("function", ColumnType::Link).words_from("title");
+        let def = list(function().message());
+        let screen = def.compile(&def.column_keys()).expect("admitted");
+        assert_eq!(screen.columns[0].words_from.as_deref(), Some("title"));
+        let def = list(function());
+        assert!(matches!(
+            def.compile(&def.column_keys()),
+            Err(UiError::Misuse(message)) if message.contains("is not a message")
+        ));
     }
 
     #[test]

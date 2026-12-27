@@ -852,10 +852,10 @@ newest, latest }`, the only reader of `keel_outbox` ([04-storage.md](04-storage.
 own id with its `instance_id`, answers a repeat as nothing new and refuses an event of this
 installation and an id the outbox holds for another one. `PrincipalSource` also answers
 `at_or_above(level)` and `of_account(account)`, the recipient lookups of `notify`. A module provides
-the others: `TaskRunner { spawn, enqueue, wake, progress, log, checkpoint, cancel, cancel_queued, state }`
+the others: `TaskRunner { spawn, enqueue, title, wake, progress, log, checkpoint, cancel, cancel_queued, state }`
 from `tasks`, behind which the dispatcher turns a call into a job, `enqueue(db, spec)` inserting the
-job through the caller's transaction and `wake(id)` publishing its state and waking the worker once
-that transaction committed, and `cancel_queued(db, account, except)` cancelling, in the
+job through the caller's transaction, `title(db, id, title)` naming it in the same transaction and
+`wake(id)` publishing its state and waking the worker once that transaction committed, and `cancel_queued(db, account, except)` cancelling, in the
 transaction that deletes an account, its queued jobs but the deleting one ([02-functions.md](02-functions.md)); `PeerReach { reaches, customer, admits,
 holds }` and `PeerLinks { offering, listed, link }` from `peers`, through which `auth`, `svc`,
 `webhooks`, `dns-peer` and `dns-zones` learn whether a principal reaches through a link, which
@@ -1450,8 +1450,25 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   resumable ones again, and so does the end of a drain without a restart, as when an update was
   refused or failed. A handler that panics ends its job as `failed` with `keel.error.internal`; the text of
   the panic goes to the log of the process only.
-- U+0000 in the message or checkpoint of a step, in a result or in an error is stored as U+FFFD, as
-  it is in the error of a `cron_run`, so a job or a run always ends.
+- A job is called by the title of its function. Where one internal function runs many different
+  actions, whoever enqueues the job gives it a title of its own, a `TaskTitle`: a key of the
+  dictionary and at most 8 parameters, each a text or a whole number.
+
+  ```rust
+  let task = runner.enqueue(tx, spec).await?;
+  let title = TaskTitle::new("vm.task.machine.move")?.with("name", name)?;
+  runner.title(tx, task, title).await?;
+  ```
+
+  It is stored in `task_job.title_json` (`NULL` for a job without one) through the transaction of
+  `enqueue`, so the two commit together, and every reader sees it in their own language. The key is
+  a constant of the module; what comes from outside, such as a name, goes into a parameter only. A
+  text over 200 characters is cut with an ellipsis, while a key or a parameter name of a wrong form
+  and a ninth parameter are errors. `task.list` and `task.get` answer it as `title`, which is absent
+  without one, and a stored title that cannot be read counts as none. The export of the list keeps
+  the title of the function.
+- U+0000 in the title of a job, in the message or checkpoint of a step, in a result or in an error is
+  stored as U+FFFD, as it is in the error of a `cron_run`, so a job or a run always ends.
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
   `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks`.

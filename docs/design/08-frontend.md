@@ -503,6 +503,12 @@ value itself, which search, sorting and the export see as it is. The compact lis
 draws no indent. The freeze refuses `nested_from` on a column that is not the primary one and a name
 the row schema does not have as a boolean.
 
+A `message` column with `words_from` takes the words of its cell from that member of the row, a
+`TaskTitle`: the key of the dictionary with its parameters filled in, always as plain text. A row
+without the member, or with a key the dictionary does not have, shows what the column showed before.
+The registration fails on `words_from` without `message`, and the freeze refuses a name the row
+schema does not have.
+
 A `message` column is left out while no row of the loaded page has a value in it and comes back with
 one, on a narrow screen and in the card of the home screen too; the decision is made on loaded rows
 and kept while a page loads or fails, and a column the list is sorted or filtered by stays. The

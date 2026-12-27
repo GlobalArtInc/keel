@@ -37,6 +37,8 @@ pub mod job {
         pub file_type: Option<String>,
         pub sequence: Option<Vec<String>>,
         pub cancel_requested: bool,
+        #[sea_orm(column_type = "JsonBinary", nullable)]
+        pub title_json: Option<Json>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

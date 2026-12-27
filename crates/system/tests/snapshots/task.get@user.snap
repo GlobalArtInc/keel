@@ -73,6 +73,16 @@ info:
           "null"
         ]
       },
+      "title": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskTitle"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "resumable": {
         "type": "boolean"
       },
@@ -133,6 +143,35 @@ info:
           "failed",
           "cancelled",
           "interrupted"
+        ]
+      },
+      "TaskTitle": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/TitleValue"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "params"
+        ]
+      },
+      "TitleValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          }
         ]
       }
     }

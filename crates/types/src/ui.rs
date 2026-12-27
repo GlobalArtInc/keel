@@ -89,6 +89,8 @@ pub struct Column {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<String>,
@@ -540,6 +542,7 @@ mod tests {
             relative: false,
             message: false,
             icon_from: None,
+            words_from: None,
             empty_text: None,
             component: None,
             beside: false,
@@ -617,6 +620,7 @@ mod tests {
             relative,
             message: false,
             icon_from: None,
+            words_from: None,
             empty_text: None,
             component: None,
             beside: false,
@@ -725,6 +729,7 @@ mod tests {
         let plain: Column =
             serde_json::from_value(json!({ "key": "error", "type": "text" })).unwrap();
         assert!(!plain.message);
+        assert_eq!(plain.words_from, None);
         let marked = Column {
             message: true,
             ..plain
@@ -733,6 +738,14 @@ mod tests {
             serde_json::to_value(&marked).unwrap(),
             json!({ "key": "error", "type": "text", "message": true })
         );
+        let worded = Column {
+            words_from: Some("title".into()),
+            ..marked
+        };
+        let wire =
+            json!({ "key": "error", "type": "text", "message": true, "words_from": "title" });
+        assert_eq!(serde_json::to_value(&worded).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Column>(wire).unwrap(), worded);
     }
 
     #[test]
@@ -804,6 +817,7 @@ mod tests {
                     relative: false,
                     message: false,
                     icon_from: None,
+                    words_from: None,
                     empty_text: None,
                     component: None,
                     beside: false,

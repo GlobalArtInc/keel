@@ -64,10 +64,10 @@ pub use principal::{
     Principal, Scope, Via, is_mask,
 };
 pub use task::{
-    DOWNLOAD_FUNCTION, DownloadFile, DownloadLink, DownloadRef, GroupResult, TaskLink,
-    TaskProgress, TaskRef, TaskState, UnknownTaskState,
+    DOWNLOAD_FUNCTION, DownloadFile, DownloadLink, DownloadRef, GroupResult, InvalidTitle,
+    TaskLink, TaskProgress, TaskRef, TaskState, TaskTitle, TitleValue, UnknownTaskState,
 };
-pub use texts::{SHARED_PREFIX, shared_keys};
+pub use texts::{SHARED_PREFIX, is_key, is_placeholder, shared_keys};
 pub use ui::{
     Action, ActionRole, AfterAction, ChartType, Column, ColumnFilter, ColumnType, Confirm,
     ConfirmContent, ConfirmDetails, ConfirmInput, ConfirmOption, ConfirmPreview, Empty,

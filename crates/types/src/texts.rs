@@ -17,6 +17,20 @@ pub fn shared_keys(key: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn is_key(text: &str) -> bool {
+    text.contains('.')
+        && !text.contains(char::is_whitespace)
+        && text.split('.').all(|segment| !segment.is_empty())
+}
+
+pub fn is_placeholder(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn owns_depth(segments: &[&str], depth: usize) -> bool {
     depth < ENTITY_DEPTH
         || (!MEMBER_KINDS.contains(&segments[2]) && segments[depth..] != [TITLE_TAIL])
