@@ -820,7 +820,7 @@ runuser -u keel -- keel ctl backup.list
 
 The scheduled copies of the panel in the storage bring the panel back on another server. You need the
 address of the storage, the bucket and the folder, the two parts of the access key and the password of
-the copies. The databases, letters and files of the customers come back from the backups of their sites.
+the copies. The databases, letters and files of the customers are in the backups of their sites.
 
 1. Turn the old server off, or make sure that it stays off. Two servers with the same installation send to
    the same place in the storage and delete the copies of each other.
@@ -850,32 +850,9 @@ the copies. The databases, letters and files of the customers come back from the
 
 ### The hosting after that
 
-The panel now knows its users, sites, databases and mailboxes, but the new server has none of them yet.
-Bring them back in this order:
-
-1. In "Backups", "Rules", turn off the rule and the schedules of the sites until the last site is back.
-2. Install the versions of PHP the sites use and point the domains to the new server.
-3. In the list of the hosting users press "Retry" at each one with the error "This user is not on this
-   server". The panel creates the account with an empty home. When the name or the home is taken, free it
-   and press "Retry" again. Then restart the panel with `systemctl restart keel.service`: without that a
-   site may wait for its server block up to an hour.
-4. In "Databases" press "Retry" at each database in error. They get the error within an hour after the start.
-   Do this before you restore the sites: a database in error is left out of the restore. Then delete each
-   database user, create it again with the password in the settings of its site and give it its rights.
-5. Open one mailbox and save it: that writes all the mailboxes. Save **every** FTP login.
-6. Once a domain points here, delete its certificate and issue it again. Upload your own certificates again.
-   Until then such a site does not open, not even over plain http.
-7. In "Backups" restore the newest backup of each site and look at the site. Then turn the rule and the
-   schedules on again.
-
-Not everything comes back:
-
-- the PostgreSQL databases customers had on the server that is gone, unless you have dumps of your own;
-- files of a user outside the directory of the site, SSH keys among them, and personal crontabs;
-- the keys of certificates you uploaded;
-- letters of a domain without a site, and sites that have no backup;
-- backups of sites made after the copy of the panel: the list does not show them, though they are in the
-  bucket. Schedule the copy of the panel after the backups of the sites.
+The panel now knows its users, sites, databases and mailboxes, but the new server has none of them yet,
+and this version does not bring them back by itself. The backups of the sites are still in the storage:
+download them from the list of the backups and take the files and dumps out by hand.
 
 ### Other ways to call `keel backup fetch`
 
