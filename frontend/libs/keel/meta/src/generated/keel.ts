@@ -809,6 +809,7 @@ export interface UiAttrs {
   order?: number | null;
   generate?: boolean;
   unlimited?: boolean | null;
+  clearable?: boolean;
   meter?: string | null;
   badge?: string | null;
   key?: boolean;

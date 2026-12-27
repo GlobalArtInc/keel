@@ -5,6 +5,7 @@ import {
   CONTROLS,
   KeelFieldComponent,
   applyAnswer,
+  bodyOf,
   buildForm,
   type FormField,
 } from '@globalart/keel/forms';
@@ -393,6 +394,40 @@ describe('keel-field', () => {
     );
     const trigger = element(fixture).querySelector('phx-select .trigger');
     expect(trigger?.textContent?.trim()).toBe('Switched off');
+  });
+
+  it('an optional choice that asks to be clearable is taken back and goes out as null', async () => {
+    const property = {
+      type: ['string', 'null'],
+      'x-keel': { options: 'dns.zone.options' },
+      'x-ui': { clearable: true },
+    };
+    const form = buildForm(descriptorWith(property), { values: { value: 'z1' } });
+    const field = form.field('value');
+    if (field === undefined) {
+      throw new Error('no field value');
+    }
+    const fixture = await render(field);
+    element(fixture).querySelector<HTMLButtonElement>('phx-select .clear')?.click();
+    fixture.detectChanges();
+    expect(field.control.value).toBeNull();
+    expect(bodyOf(form)).toEqual({ value: null });
+  });
+
+  it('a choice has no cross unless it asks and is optional with options from a function', async () => {
+    const type = ['string', 'null'];
+    const options = { 'x-keel': { options: 'dns.zone.options' } };
+    const asks = { 'x-ui': { clearable: true } };
+    for (const [property, required] of [
+      [{ type, ...options }, false],
+      [{ type, enum: ['on', 'off'], ...asks }, false],
+      [{ type, ...options, ...asks }, true],
+    ] as const) {
+      const fixture = await render(fieldOf(property, { value: 'on' }, required));
+      expect(element(fixture).querySelector('phx-select .trigger')).not.toBeNull();
+      expect(element(fixture).querySelector('phx-select .clear')).toBeNull();
+      TestBed.resetTestingModule();
+    }
   });
 
   it('a switcher offers the enum as radio buttons and writes the control', async () => {

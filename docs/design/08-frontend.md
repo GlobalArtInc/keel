@@ -199,13 +199,19 @@ Turns the parameter schema and the `ui` block of a descriptor into an Angular re
 `phx-form-sheet`, `phx-form-section` and `phx-form-row` with phoenix fields: input, password with
 `generate`, select with remote options from a function, toggle, switcher, slider with `unlimited`,
 date, time, file, list field, code field, tags, transfer list, matrix, multiline text. The `control` value from `x-ui` is a closed enum and
-maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`, `beside`) are
+maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`, `clearable`, `beside`) are
 presentation only and may be ignored without breaking anything, while the `x-keel` attributes (`level`, `secret`,
 `once`, `check`, `options`) carry protocol semantics that the server enforces.
 
 An optional number is offered with the switch that sets it to unlimited, null; `x-ui.unlimited: false`
 says that the number is plain and the field draws no switch (the priority, weight and port of a
 record), and no value is an empty field, sent as null.
+
+`x-ui.clearable: true` asks for a cross that takes a chosen value back to null. It is drawn on a
+`select` of one that takes its options from a function, may be null and is not required; a choice
+from an `enum` has none. Without the attribute there is no cross, since on a form that edits, null
+may mean "leave as it is". The freeze refuses the attribute on a parameter that cannot be null or
+is required.
 
 `x-ui.beside: "<field>"` on a checkbox puts it on the row of the named one, to its right, the row
 wrapping when the boxes do not fit. The row has the label of the named field; the field that stands
