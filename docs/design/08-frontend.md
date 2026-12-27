@@ -889,8 +889,8 @@ as is the rest of the window. Another row, a step, a step back, the cross, Escap
 on the veil, "open in a tab", the browser's Back and any other way to the list itself or to other
 namespaces ask the question of unsaved input, once. Another tab of the workspace asks nothing and
 keeps the screen with the panel. Another row makes the content anew, 250 ms after the last turn, and
-closing destroys it. Other namespaces close the panel as another cluster does; after "Stay" the old
-choice is kept.
+closing destroys it once the panel has left. Other namespaces close the panel as another cluster
+does; after "Stay" the old choice is kept.
 
 The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
 drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
@@ -909,8 +909,11 @@ deleted or filtered out, gives the focus to the table of the list instead. Escap
 field, a menu or a dialog inside, and closes the panel only when none of them has taken it. The panel
 is a modal dialog named by the label of the step and the title of the screen, or by the title alone,
 and says once that it has opened when the screen is named. Its header shows the same title, with the
-icon of the menu entry of the list, until there are steps. It appears with a short movement, which
-`prefers-reduced-motion` turns off.
+icon of the menu entry of the list, until there are steps. It appears with a short movement and
+leaves by the same movement back, which `prefers-reduced-motion` turns off. The list and the menu
+work at once on closing; what the panel showed stays inert and unchanged until the movement ends, its
+unsaved input is not asked about again, and it is then destroyed. A row opened in that time cuts the
+movement short.
 
 ### `/log`, `/diff` and `/terminal`
 

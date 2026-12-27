@@ -103,7 +103,7 @@ export function plainClick(event: MouseEvent): boolean {
   ],
   providers: [KeelProductChoices, KeelProductMenu],
   template: `
-    <phx-layout [storageKey]="storageKey" [class.covered]="covered()" [class.striped]="striped()">
+    <phx-layout [storageKey]="storageKey" [class.covered]="raised()" [class.striped]="striped()">
       <div
         #side
         phxSidebar
@@ -480,6 +480,7 @@ export class KeelLayoutComponent {
   private readonly toasts = inject(PhxToastService);
   private readonly busy = signal(false);
   protected readonly covered = inject(KeelAsideCover).covered;
+  protected readonly raised = inject(KeelAsideCover).raised;
   protected readonly outOfReach = computed(() => (this.covered() ? '' : null));
 
   protected readonly workspace = inject(KeelWorkspace);

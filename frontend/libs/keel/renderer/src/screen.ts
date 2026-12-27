@@ -407,8 +407,11 @@ export class KeelScreenComponent {
   private readonly formScreen = viewChild(KeelFormScreenComponent);
   private readonly wizard = viewChild(KeelWizardComponent);
   private readonly outlet = viewChild(NgComponentOutlet);
-  private readonly detail = viewChild<KeelScreenComponent>(KeelScreenComponent);
+  private readonly shownDetail = viewChild<KeelScreenComponent>(KeelScreenComponent);
   private readonly aside = viewChild(KeelAsideComponent);
+  private readonly detail = computed((): KeelScreenComponent | undefined =>
+    this.aside()?.leaving() === true ? undefined : this.shownDetail(),
+  );
   private readonly content = inject(KEEL_ASIDE_CONTENT, { optional: true });
   private readonly inside = computed(() => this.beside() && this.content !== null);
   private readonly tabNumber = this.route
@@ -544,7 +547,12 @@ export class KeelScreenComponent {
 
   constructor() {
     const cover = inject(KeelAsideCover);
-    inject(DestroyRef).onDestroy(cover.report(computed(() => !this.parked() && this.holdsPanel())));
+    inject(DestroyRef).onDestroy(
+      cover.report(
+        computed(() => !this.parked() && this.holdsPanel()),
+        computed(() => !this.parked() && (this.holdsPanel() || this.aside()?.leaving() === true)),
+      ),
+    );
     effect(() => {
       if (this.parked()) {
         return;

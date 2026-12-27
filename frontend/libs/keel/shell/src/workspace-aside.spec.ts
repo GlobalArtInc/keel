@@ -616,6 +616,46 @@ describe('a panel beside a list', () => {
     expect(covered()).toBe(true);
   });
 
+  it('lets a closed panel move away while the list and the menu already work', async () => {
+    configure({ id: '$id' }, TABBED, IN_LAYOUT);
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideNoopAnimations()] });
+    await load();
+    TestBed.inject(Router).setUpLocationChangeListener();
+    await go(ZONES);
+    const given: string[] = [];
+    await attach({ ...stubRows(), focus: (row) => given.push(row) });
+    await open(ONE);
+    await type('draft');
+    const covered = (): boolean => element('phx-layout').classList.contains('covered');
+    let finish = (): void => undefined;
+    const finished = new Promise<void>((done) => (finish = () => done()));
+    Object.defineProperty(Element.prototype, 'getAnimations', {
+      configurable: true,
+      value: () => [{ finished }],
+    });
+    try {
+      element<HTMLButtonElement>('.layer .close').focus();
+      await press('.layer .close');
+      await answer(true);
+
+      expect(element('.layer').classList).toContain('leaving');
+      expect(given).toEqual([ONE]);
+      expect(element('phx-sidebar').closest('[inert]')).toBeNull();
+      expect(covered()).toBe(true);
+      const unload = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(unload);
+      expect(unload.defaultPrevented).toBe(false);
+      expect(questions()).toBe(0);
+
+      finish();
+      await settle();
+      expect(find('.layer')).toBeNull();
+      expect(covered()).toBe(false);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'getAnimations');
+    }
+  });
+
   it('puts the top bar of a phone out of reach too', async () => {
     configure({ id: '$id' }, MENU, IN_LAYOUT);
     TestBed.configureTestingModule({
