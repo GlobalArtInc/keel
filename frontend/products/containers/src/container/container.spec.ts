@@ -186,8 +186,8 @@ describe('the page of a container', () => {
     find('[data-action="remove"]')?.click();
     await settle(fixture);
 
-    expect(confirm.mock.calls[0][0].banner).toContain('shop.example.com');
-    expect(confirm.mock.calls[0][0].banner).toContain('admin.example.com');
+    const domains = expect.stringContaining('admin.example.com, shop.example.com');
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ banner: domains }));
     expect(client.callsOf(REMOVE).map((call) => call.params)).toEqual([
       { id: HEALTHY.id, unpublish: true },
     ]);
@@ -198,7 +198,10 @@ describe('the page of a container', () => {
     find('[data-action="remove"]')?.click();
     await settle(fixture);
 
-    expect(confirm.mock.calls[0][0].banner).toBeUndefined();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalledWith(
+      expect.objectContaining({ banner: expect.anything() }),
+    );
     expect(client.callsOf(REMOVE).map((call) => call.params)).toEqual([{ id: HEALTHY.id }]);
   });
 
