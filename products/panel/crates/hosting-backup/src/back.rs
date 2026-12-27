@@ -79,30 +79,31 @@ impl Coming {
         )
         .await?;
         let task = call.task();
-        let stopped = || task.is_some_and(TaskHandle::is_cancelled);
+        let stopped = || task.is_some_and(TaskHandle::is_stopping);
         let fetched = copies.fetch(call.db(), self.copy, &path, &stopped).await;
         let landed = fetched.map(|_| Landed {
             file,
             outside: self.outside,
             path: Some(path),
         });
-        match (landed, task.filter(|task| task.is_cancelled())) {
+        let ended = task.and_then(|task| task.stop().map(|stop| task.stopped(stop)));
+        match (landed, ended) {
             (Ok(landed), None) => {
                 note(call, "the copy has arrived from the storage").await?;
                 Ok(landed)
             }
-            (Ok(landed), Some(task)) => {
+            (Ok(landed), Some(stopped)) => {
                 landed.clear().await;
-                Err(task.cancelled())
+                Err(stopped)
             }
             (Err(error), None) => Err(unfetched(call, row, error).await),
-            (Err(error), Some(task)) => {
+            (Err(error), Some(stopped)) => {
                 tracing::info!(
                     backup = %row.id,
                     error = %error,
                     "the copy of a site backup is not fetched any further, since its task was stopped"
                 );
-                Err(task.cancelled())
+                Err(stopped)
             }
         }
     }

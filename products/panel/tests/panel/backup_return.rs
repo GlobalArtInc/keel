@@ -7,6 +7,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::system::SecretCipher;
 use keel::types::ErrorCode;
+use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Reply, Who, tokio};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -289,7 +290,7 @@ async fn a_backup_without_a_tag_and_one_that_is_nowhere_are_refused_before_a_tas
 }
 
 #[tokio::test]
-async fn a_restore_cancelled_or_paused_while_its_copy_arrives_leaves_no_file() {
+async fn a_restore_cancelled_stopped_or_paused_while_its_copy_arrives_leaves_no_file() {
     let site = Site::new();
     let at = Some(instant("2026-09-26T02:30:00Z"));
     let harness = panel_of(&site, composed_data(&site), at).await;
@@ -309,6 +310,20 @@ async fn a_restore_cancelled_or_paused_while_its_copy_arrives_leaves_no_file() {
     let end = ended(&harness, &cancelled).await;
     assert!(end.starts_with("cancelled "), "{end}");
     assert!(leftovers(&site, "transfer").is_empty());
+
+    let stopped = harness.call(Who::A1, RESTORE, pick.clone()).await;
+    landing(&site).await;
+    let drain = harness
+        .registry()
+        .services()
+        .get::<Drain>()
+        .expect("the tasks module provides the drain");
+    let quiesced = drain.quiesce(Id::generate()).await.expect("a drain");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    let interrupted = "interrupted task.error.interrupted";
+    assert_eq!(ended(&harness, &stopped).await, interrupted);
+    assert!(leftovers(&site, "transfer").is_empty());
+    drain.resume().expect("the queue goes on");
 
     let paused = harness.call(Who::A1, RESTORE, pick).await;
     landing(&site).await;
