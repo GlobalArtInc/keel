@@ -880,7 +880,7 @@ async fn a_site_without_its_directory_makes_no_backup_and_keeps_the_one_it_has()
         .collect();
     assert!(
         reasons.contains(&&json!(
-            "The directory of the site is not on the server, so no backup was made"
+            "The directory of the site is not on the server, so no backup was made. Restore the site from an earlier backup or create the directory"
         )),
         "{reasons:?}"
     );
