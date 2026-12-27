@@ -6,6 +6,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
 use keel_sdk::system::BackupManifest;
 use keel_sdk::types::TaskState;
+use keel_system::backup::schedule::STATE;
 use keel_system::backup::{CREATE, ERROR_NAME, ERROR_NOT_FOUND, LIST, MENU_PATH, MODULE, RESTORE};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Reply, Who, tokio};
@@ -150,7 +151,7 @@ async fn backup_create_runs_as_a_task_that_writes_the_archive_under_backups_and_
         result["tables"].as_u64().is_some_and(|tables| tables > 5),
         "{result}"
     );
-    assert_eq!(result["sources"], json!([]));
+    assert_eq!(result["sources"], json!([STATE]));
     let id: Id = detail["id"].as_str().expect("id").parse().expect("ulid");
     assert_eq!(
         result["download"],

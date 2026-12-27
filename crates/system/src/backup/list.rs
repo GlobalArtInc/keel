@@ -11,6 +11,7 @@ use keel_sdk::types::{Filter, FilterOp, FilterValue};
 use super::keep::Away;
 use super::schedule::SOURCE;
 use super::schedule::archive::{self, Details, ids_of};
+use super::storage::Words;
 use super::storage::copy::{CopyState, CopyView, copies_of};
 use super::storage::uses::choices;
 use super::{CREATE, LIST, MENU_ICON, RESTORE};
@@ -20,18 +21,18 @@ pub const ERROR_DIRECTORY: &str = "backup.error.directory";
 const SORT_AT: &str = "at";
 const SORT_FILE: &str = "file";
 const SORT_BYTES: &str = "bytes";
-const HERE: &str = "here";
+const HERE: &str = "backup.place.here";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
 #[schemars(crate = "keel_sdk::schemars", rename_all = "lowercase")]
-pub enum Sending {
+pub enum Delivery {
     Waiting,
     Sending,
     Failed,
 }
 
-impl Sending {
+impl Delivery {
     const fn as_str(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",
@@ -72,15 +73,16 @@ pub struct ArchiveRow {
     pub tables: u32,
     pub sources: u32,
     pub secret_key: bool,
+    pub here: bool,
     pub places: Vec<String>,
-    pub sending: Option<Sending>,
+    pub sending: Option<Delivery>,
     pub scheduled: bool,
     pub customer_data: bool,
     pub state: ArchiveState,
 }
 
 impl ArchiveRow {
-    fn of(file: String, bytes: u64, manifest: &BackupManifest) -> Self {
+    fn of(file: String, bytes: u64, manifest: &BackupManifest, server: &str) -> Self {
         Self {
             file,
             bytes,
@@ -95,7 +97,8 @@ impl ArchiveRow {
             tables: u32::try_from(manifest.tables.len()).unwrap_or(u32::MAX),
             sources: u32::try_from(manifest.sources.len()).unwrap_or(u32::MAX),
             secret_key: manifest.secret_key,
-            places: vec![HERE.to_owned()],
+            here: true,
+            places: vec![server.to_owned()],
             sending: None,
             scheduled: false,
             customer_data: manifest.omitted.is_empty(),
@@ -118,6 +121,7 @@ impl ArchiveRow {
             tables: details.tables,
             sources: details.sources,
             secret_key: details.secret_key,
+            here: false,
             places: Vec::new(),
             sending: None,
             scheduled: true,
@@ -139,14 +143,14 @@ impl ArchiveRow {
         self.places.extend(stored);
         self.sending = match row.away(copies) {
             Away::Nowhere | Away::Stored => None,
-            Away::Sending => Some(Sending::Sending),
-            Away::Queued if row.unsent.is_none() => Some(Sending::Waiting),
-            Away::Queued | Away::Failed => Some(Sending::Failed),
+            Away::Sending => Some(Delivery::Sending),
+            Away::Queued if row.unsent.is_none() => Some(Delivery::Waiting),
+            Away::Queued | Away::Failed => Some(Delivery::Failed),
         };
         self.state = match self.sending {
             None => ArchiveState::Ready,
-            Some(Sending::Failed) => ArchiveState::Unsent,
-            Some(Sending::Waiting | Sending::Sending) => ArchiveState::Sending,
+            Some(Delivery::Failed) => ArchiveState::Unsent,
+            Some(Delivery::Waiting | Delivery::Sending) => ArchiveState::Sending,
         };
         self.scheduled = true;
         self.customer_data = row.customer_data;
@@ -163,8 +167,9 @@ impl ArchiveRow {
             "tables" => self.tables.to_string(),
             "sources" => self.sources.to_string(),
             "secretKey" => self.secret_key.to_string(),
+            "here" => self.here.to_string(),
             "places" => self.places.join(", "),
-            "sending" => self.sending.map_or("", Sending::as_str).to_owned(),
+            "sending" => self.sending.map_or("", Delivery::as_str).to_owned(),
             "scheduled" => self.scheduled.to_string(),
             "customerData" => self.customer_data.to_string(),
             "state" => self.state.as_str().to_owned(),
@@ -217,7 +222,7 @@ pub fn archive_path(directory: &Path, name: &str) -> Option<PathBuf> {
     is_archive_name(name).then(|| directory.join(name))
 }
 
-async fn here(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
+async fn here(backups: &dyn Backups, server: &str) -> Result<Vec<ArchiveRow>> {
     let directory = backups.directory();
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -243,7 +248,7 @@ async fn here(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
         }
         let bytes = entry.metadata().map(|meta| meta.len()).unwrap_or_default();
         match backups.inspect(&entry.path()).await {
-            Ok(manifest) => rows.push(ArchiveRow::of(name, bytes, &manifest)),
+            Ok(manifest) => rows.push(ArchiveRow::of(name, bytes, &manifest, server)),
             Err(error) => {
                 tracing::warn!(file = %name, error = %error, "an archive under backups/ is not readable and is not listed");
             }
@@ -252,7 +257,7 @@ async fn here(backups: &dyn Backups) -> Result<Vec<ArchiveRow>> {
     Ok(rows)
 }
 
-async fn rows(backups: &dyn Backups, db: &Db) -> Result<Vec<ArchiveRow>> {
+async fn rows(backups: &dyn Backups, db: &Db, server: &str) -> Result<Vec<ArchiveRow>> {
     let scheduled = archive::all(db).await?;
     let copies = copies_of(db, SOURCE, &ids_of(&scheduled)).await?;
     let names: BTreeMap<String, String> = choices(db)
@@ -262,7 +267,7 @@ async fn rows(backups: &dyn Backups, db: &Db) -> Result<Vec<ArchiveRow>> {
         .collect();
     let mut found = BTreeSet::new();
     let mut rows = Vec::new();
-    for row in here(backups).await? {
+    for row in here(backups, server).await? {
         let own = scheduled
             .iter()
             .find(|own| own.file == row.file && own.is_of(row.bytes));
@@ -300,7 +305,8 @@ impl ListSource for ArchiveSource {
         let backups = call.require::<dyn Backups>()?;
         let query = call.params();
         let search = query.search.trim().to_lowercase();
-        let mut rows: Vec<ArchiveRow> = rows(backups.as_ref(), call.db())
+        let server = Words::of(call)?.say(HERE, json!({}));
+        let mut rows: Vec<ArchiveRow> = rows(backups.as_ref(), call.db(), &server)
             .await?
             .into_iter()
             .filter(|row| search.is_empty() || row.file.to_lowercase().contains(&search))
@@ -347,6 +353,7 @@ pub(super) fn list() -> FunctionDef {
             )
             .column(Column::new(SORT_AT, ColumnType::Datetime).sortable())
             .column(Column::new(SORT_BYTES, ColumnType::Number).sortable())
+            .column(Column::new("places", ColumnType::Tags))
             .column(Column::new("keel", ColumnType::Text))
             .column(Column::new("products", ColumnType::Text))
             .column(Column::new("tables", ColumnType::Number))
@@ -361,6 +368,7 @@ pub(super) fn list() -> FunctionDef {
                 Action::new("restore", ActionRole::Button)
                     .screen(RESTORE)
                     .params([("archive", "$id")])
+                    .hidden_if("!here")
                     .icon("history"),
             )
             .action(Action::new("refresh", ActionRole::Refresh))
@@ -421,6 +429,7 @@ mod tests {
             "keel-0.1.0-a.tar.zst".into(),
             2048,
             &manifest("2026-09-21T10:15:30Z", &["demo", "dns"]),
+            "Server",
         );
         assert_eq!(row.products, "demo, dns");
         assert_eq!(row.sources, 1);
@@ -428,7 +437,8 @@ mod tests {
         let json = serde_json::to_value(&row).unwrap();
         assert_eq!(json["secretKey"], json!(true));
         assert_eq!(json["bytes"], json!(2048));
-        assert_eq!(json["places"], json!(["here"]));
+        assert_eq!(json["here"], json!(true));
+        assert_eq!(json["places"], json!(["Server"]));
         assert_eq!(json["sending"], json!(null));
         assert_eq!(json["scheduled"], json!(false));
         assert_eq!(json["customerData"], json!(true));
@@ -501,6 +511,10 @@ mod tests {
         assert_eq!(
             descriptor["ui"]["actions"][1]["params"]["archive"],
             json!("$id")
+        );
+        assert_eq!(
+            descriptor["ui"]["actions"][1]["hidden_if"],
+            json!({ "not": { "truthy": "here" } })
         );
         assert_eq!(descriptor["ui"]["empty"]["title"], json!("backup.empty"));
         let spec = def.list_spec().expect("a list spec");

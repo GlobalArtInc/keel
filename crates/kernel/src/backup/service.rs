@@ -157,7 +157,11 @@ impl Site {
             Some(parent) if !parent.as_os_str().is_empty() => parent.to_owned(),
             _ => PathBuf::from("."),
         };
-        files::private_dir(&parent)?;
+        let own = self.directory();
+        if parent.starts_with(&own) {
+            files::private_dir(&own)?;
+        }
+        files::plain_dir(&parent)?;
         let staging = parent.join(format!("{STAGING_PREFIX}{}", Id::generate()));
         files::private_dir(&staging)?;
         let outcome = self
@@ -320,6 +324,7 @@ impl Handle {
     pub(crate) async fn pre_change(&self, label: &str, reason: &str) -> SdkResult<PreChange> {
         let (site, db) = self.attached()?;
         let at = site.now();
+        files::private_dir(&site.directory())?;
         let dir = prechange::dir_of(&site.directory(), label, &site.version, at);
         Ok(prechange::write(db, &dir, &site.version, reason, at).await?)
     }
@@ -384,6 +389,11 @@ impl Backups for Handle {
             requested_by: requested_by.to_owned(),
         };
         Ok(request.write(site.data_dir())?)
+    }
+
+    async fn pending_restore(&self) -> SdkResult<Option<PathBuf>> {
+        let (site, _) = self.attached()?;
+        Ok(Request::pending(site.data_dir())?.map(|request| request.archive))
     }
 
     async fn prune_dumps(&self, written: &Path) -> SdkResult<Vec<String>> {

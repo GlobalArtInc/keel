@@ -864,43 +864,48 @@ server, and `hosting_mail.maildirs`, the letters. They do not run then, and the 
 learn it from `BackupDir::customer_data()`. `keel backup` and `backup.create` always take everything.
 
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
-`<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup
-inspect <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose
-archive is offered for download. Both stay on this server; only the copies of the schedule below go to
-a storage. Backups are readable by `keel` alone: the panel makes the directories with the mode 0700 and
-the files with 0600, also those it writes on the way. The per-site backups of `panel` are archives of
-their own in the agent's
-root `backups`, taken and restored by `hosting-backup` as tasks of that module
-([06-host.md](06-host.md)), and copies of them can go to an S3 storage
-([04-storage.md](04-storage.md#sending-of-the-copies)); the installation backup carries the module's
-three tables like every other
-table and none of the site archives, and its sources `hosting_database.dumps` and
-`hosting_mail.maildirs` read their configuration from `BackupDir` and reach the host agent through
-the attach hook, so `keel backup` carries them without starting any module.
+`<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup inspect
+<archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose archive is
+offered for download. Both stay on this server; only the copies of the schedule below go to a storage.
+Backups are readable by `keel` alone: the panel makes `<data_dir>/backups/` and the directories
+`.staging-*`, `.restore-*` and `pre-restart-*` with the mode 0700 and the files with 0600, also those it
+writes on the way. The dump before an update from the screen, `pre-update-*`, has the usual modes, and so
+has `<data_dir>/backups/` when that dump is the first to need it; it is `<data_dir>` itself, 0700 in the
+unit, that closes them to others. Other directories missing on the way to `--out` are made with the usual
+mode. The per-site backups of `panel` are archives of their own in the agent's root `backups`, taken and
+restored by `hosting-backup` as tasks of that module ([06-host.md](06-host.md)), and copies of them can
+go to an S3 storage ([04-storage.md](04-storage.md#sending-of-the-copies)); the installation backup
+carries the module's three tables like every other table and none of the site archives, and its sources
+`hosting_database.dumps` and `hosting_mail.maildirs` read their configuration from `BackupDir` and reach
+the host agent through the attach hook, so `keel backup` carries them without starting any module.
 
 **The schedule of the panel.** `backup.schedule.get`, `backup.schedule.edit` and `backup.schedule.run`
 are for the level `admin`, and `backup.schedule.storages` offers the storages with a password. The
-schedule is off until somebody turns it on. No copy on this server is allowed only with a storage and at
-least one copy there. The job `backup.schedule.hourly`, on the hour, looks whether the time has come, so
-the schedule is exact to an hour. A time that was missed while the panel stood still gives one copy, no
-matter how many were missed. The copy is made by `backup.schedule.take`, an internal task of the mode
-`read` in the class `backup`: a transaction that lasts as long as a dump would hold up the rest. Before
-it, `.staging-*` in the directory of the backups is removed when it is older than a day, because such a
-leftover holds the settings and a dump; a younger one may belong to a `keel backup` that is running.
-`pre-update-*` and `pre-restart-*` are never touched. The same hourly job offers an archive again that
-the storage refused, and removes from this server what has arrived beyond the number. How the archives
-are kept is in [04-storage.md](04-storage.md#scheduled-copies-of-the-panel).
+schedule is off until somebody turns it on. No copy on this server is allowed only with a storage, and
+a storage needs a number of copies of at least one. `backup.schedule.get` also gives `storageName`. The
+job `backup.schedule.hourly`, on the hour, looks whether the time has come, so the schedule is exact to
+an hour. A time that was missed while the panel stood still gives one copy, no matter how many were
+missed. The copy is made by `backup.schedule.take`, an internal task of the mode `read` in the class
+`backup`: a transaction that lasts as long as a dump would hold up the rest. Before it, `.staging-*` in
+the directory of the backups is removed when it is older than a day, because such a leftover holds the
+settings and a dump; a younger one may belong to a `keel backup` that is running. `pre-update-*` and
+`pre-restart-*` are never touched. The same hourly job offers an archive again that the storage
+refused, and removes from this server what has arrived beyond the number. How the archives are kept is
+in [04-storage.md](04-storage.md#scheduled-copies-of-the-panel).
 
 The source `backup.schedule.state` raises `backup.schedule.problem.failed` when the last copy did not
 end well or the panel was stopped in the middle of it, and `backup.schedule.problem.unsent` when the
 newest copy has not arrived and there is a reason. Both are over by themselves with the next good copy or
-when the copy arrives, and neither is raised while the schedule is off. The reason is told in words
+when the copy arrives, and neither is raised while the schedule is off. A copy a person stops is no
+problem, and a restore from a scheduled copy raises none. The reason is told in words
 without paths; the whole error is in the log of the panel.
 
 `backup.list` shows the archives of the directory and the scheduled copies that are only in a storage.
-`places` names where a copy lies, `here` or the name of a storage; `sending` is `waiting`, `sending`,
-`failed` or `null`; `state` is `ready`, `sending` or `unsent`; `scheduled` and `customerData` say who
-made it and what is in it. A copy that is only in a storage can be seen there and not restored yet.
+`here` says whether the archive is on this server; `places` names where a copy lies in words that are
+ready to be shown, "Server" in the language of the person and then the names of the storages, and is a
+column of the screen; `sending` is `waiting`, `sending`, `failed` or `null`; `state` is `ready`,
+`sending` or `unsent`; `scheduled` and `customerData` say who made it and what is in it. A copy that is
+only in a storage can be seen there and not restored yet, so its row has no action to restore.
 
 Copies in the storages are looked after without anybody's help. At the start the panel takes up again
 what the last process was sending, whether it was stopped or broke off, and cancels the uploads it left.
@@ -969,7 +974,8 @@ still writing when the panel comes back may appear after that and stays until th
 half of a dump an agent left when it was killed carries a hidden name and is removed by the agent
 itself when it starts ([06-host.md](06-host.md)). API tokens and sessions are
 stored as SHA-256 hashes, so an archive contains no usable keys. `secret.key` is included only with
-`--with-secret-key`, protected by a passphrase; values of type `Secret` in the dump are readable on
+`--with-secret-key` and in a scheduled copy that goes to a storage, protected by a passphrase, and
+`keel restore` puts it back only with `--with-secret-key`; values of type `Secret` in the dump are readable on
 another host only with that key. The M4 acceptance test is a backup taken on one VM and restored on
 another with two-factor authentication still working.
 
