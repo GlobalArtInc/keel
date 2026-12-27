@@ -437,10 +437,11 @@ impl Server {
 
     fn set_rules(&self, now: SystemTime) -> Result<Laid, Refused> {
         let guard = self.lock()?;
+        let laid = self.lay_rules(&guard, None, &[], Turn::Nobody, now)?;
         if let Err(error) = self.store.vacated().prune(&guard, now) {
             tracing::error!(%error, "the ports left lately are not given back");
         }
-        self.lay_rules(&guard, None, &[], Turn::Nobody, now)
+        Ok(laid)
     }
 
     fn wanted_running(&self) -> Result<BTreeSet<Number>, Refused> {

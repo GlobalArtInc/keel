@@ -1011,6 +1011,9 @@ impl Server {
         };
         let cause = refused.failure();
         operations.turn_back(guard, &operation.id, &next.name()?, cause, now)?;
+        if matches!(step, Step::Stop) {
+            self.lay_or_tell(guard, None, Turn::Nobody);
+        }
         Ok(Progress::Going { step: next })
     }
 
@@ -1274,11 +1277,8 @@ impl Server {
             }
         };
         let outcome = Outcome::Done(done_with(number, &new));
-        let former = &underway.record.current;
-        let (mut left, kept) = (places_of(former), places_of(&new));
-        left.retain(|port| !kept.contains(port));
-        let vacated = self.store.vacated();
-        vacated.add(&held.guard, &former.engine_name, &left, now)?;
+        let (former, kept) = (&underway.record.current, places_of(&new));
+        self.vacate(&held.guard, number, former, &kept, now)?;
         let record = ContainerRecord {
             want: Want::Running,
             current: new,

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::check::is_prepared;
-use crate::closed::{Turn, places_of};
+use crate::closed::Turn;
 use crate::containers::{Bound, ContainerRecord, Made, Number, Numbered, Pending, Want};
 use crate::error::Error;
 use crate::files::{Content, FileText, Owner};
@@ -351,7 +351,12 @@ impl Server {
             let stopped =
                 stop(&look, &container.seen.id, grace).and_then(|()| done(&look, container));
             let guard = self.lock()?;
-            self.finish(&guard, op, stopped)
+            let has_failed = stopped.is_err();
+            let finished = self.finish(&guard, op, stopped);
+            if has_failed {
+                self.lay_or_tell(&guard, Some(&look.client), Turn::Nobody);
+            }
+            finished
         })
     }
 
@@ -416,9 +421,13 @@ impl Server {
         if previous.is_none() {
             self.lay_or_tell(&held.guard, Some(&look.client), Turn::Stops(number));
         }
-        for one in bound {
+        let gone = bound.into_iter().try_for_each(|one| {
             stop(look, one.id.as_str(), Duration::from_secs(GRACE.into()))?;
-            remove(look, one.id.as_str())?;
+            remove(look, one.id.as_str())
+        });
+        if let Err(refused) = gone {
+            self.lay_or_tell(&held.guard, Some(&look.client), Turn::Nobody);
+            return Err(refused);
         }
         match previous {
             Some(id) => {
@@ -431,8 +440,7 @@ impl Server {
             }
             None => {
                 let (made, now) = (&record.current, SystemTime::now());
-                let vacated = self.store.vacated();
-                vacated.add(&held.guard, &made.engine_name, &places_of(made), now)?;
+                self.vacate(&held.guard, number, made, &[], now)?;
                 containers.remove(&held.guard, number)?;
             }
         }

@@ -320,10 +320,11 @@ The first release has no upload of files into a live volume.
 The panel states no port rules. The agent derives them from its own records at a start, at a stop
 and when the service starts.
 
-The table is `inet keel_containers` with the chains `prerouting` and `output`, both of priority
-`-310` (before `raw`, before the DNAT of the engine). Rule 1 stands in `prerouting` only, rule 2 in
-both and rule 3 in `output` only: a connection the server makes itself goes through `output`, and
-the DNAT of the engine catches it there.
+The table is `inet keel_containers` with the chains `prerouting`, `output` and `closed`, all of
+priority `-310` (before `raw`, before the DNAT of the engine). Rule 1 stands in `prerouting` only,
+rule 2 in `prerouting` and `output`, and rule 3 in `closed`, which hangs on the hook `output` too: a
+connection the server makes itself goes through that hook, and the DNAT of the engine catches it
+there.
 
 1. a packet with a destination in `127.0.0.0/8` that did not come from `lo` is dropped. This closes
    the `127.0.0.1` ports of Docker before version 28, which neighbours on the network can reach;
@@ -394,7 +395,9 @@ refuses the port.
   engine calls it `restarting` between a fall and the next start, and then its port stays open.
 - The rule stands before the container is stopped, because it refuses only the packet that opens a
   connection: the live requests end within the usual grace period, and no moment is left between the
-  end of the listener and the rule. New requests get an error of nginx from then on.
+  end of the listener and the rule. New requests get an error of nginx from then on. When the engine
+  refuses the stop or the removal and the container goes on running, its port is opened again at
+  once; when the engine does not answer at all, the nearest pass that gets an answer does it.
 - At a start the ports are checked, the engine starts the container, the container runs and then the
   rule is lifted. The rule refuses connections and not listeners, so it is not in the way of the
   engine. The service does the same with a fallen container, so its port is refused no longer than
@@ -407,30 +410,54 @@ refuses the port.
   one after a boot of the server too. A pass follows the fall of a container by about a second and
   another pass by 30 seconds at most. The engine is asked what runs, so a container with
   `want: stopped` that a person has started past Keel is opened by the nearest pass. When the engine
-  does not answer, the records alone decide: a container with `want: running` and without an open
-  operation is taken for one that runs, and the others are refused.
-- These are at most two rules, one for each address with the list of its ports.
+  does not answer within a few seconds, the records alone decide: a container with `want: running`
+  and without an open operation is taken for one that runs, and the others are refused.
+- The ports of an own container are those of its record. The ports of a foreign one are those the
+  engine lists. Podman lists only the first port of a published range, so when a port to be refused
+  could lie in such a range, the ports are taken from the description of that container.
+- The chain `closed` has two rules, one for each address, and their ports lie in the sets
+  `closed_ip` and `closed_ip6`. A record that cannot be read does not freeze the ports of the
+  others: only this chain and these sets are changed then, by the records that can be read, and the
+  other rules stay. A port that no readable record and no entry of `vacated.json` knows is left in
+  the sets, so the port of the container with that record stays refused if it was refused before. If
+  it was open, or the table has been emptied meanwhile, it stays open until the record is readable:
+  nothing else says which port it is.
 - When another program listens on the port of a container that does not run, the container has the
   problem `containers.failed.port_held` with its name and the address, and the log of the service
   says so once. The program is not reached on 127.0.0.1, and the container does not start until the
   port is free.
 - An update of Keel cuts nobody off by itself. The first pass that has no `spared.json` yet and gets
   an answer of the engine writes there the ports of containers that do not run and that another
-  program listens on. They stay open, and the same problem names them. The file is written before
-  the rules, so a break in the middle neither loses an exception nor makes another pass the first. No
-  later pass adds one: a fallen container and a quick program would be enough to get it. An
-  exception ends when the port is free, when the container runs or is removed, or when it gets
-  another port; from then on the port is refused like any other, after a removal and a change for the
-  usual 10 minutes. A `spared.json` that cannot be read holds no exceptions and is written anew.
+  program listens on. They stay open for as long as they are there, so that program does answer the
+  visitors of a site that is published on the port. The container has a problem of its own for this,
+  `containers.failed.port_answered`, which says so and what to do. The file is written before the
+  rules, so a break in the middle neither loses an exception nor makes another pass the first. No
+  later pass adds one: a fallen container and a quick program would be enough to get it.
+- An exception ends when the port is free or the container runs; from then on the port is refused
+  like any other. It also ends when the container is removed or gets another port, and then the port
+  is not refused for 10 minutes: the program has answered there all along, and the problem itself
+  advises these two ways out.
+- A failure beside the rules does not hold them back. When it is not known who listens and there is
+  no `spared.json` yet, nothing is refused and the next pass is the first one again; later every
+  port of a container that does not run is refused, the exceptions too, until it is known. A
+  `spared.json` that cannot be read holds no exceptions and is written anew. One that cannot be
+  written is told of in the log, and the rules are laid as they were worked out.
 
 What this does not cover:
 
-- A program that takes the port in the second between a fall and the pass gets the requests of that
-  second. The same goes for the time after a `flush ruleset`, until the next pass.
+- A program that takes the port between a fall and the pass gets the requests of that time. It is
+  about a second, and longer while another operation holds the lock of the state. The same goes for
+  the time after a `flush ruleset`, until the next pass.
 - The service is ordered before the engine but neither before nginx nor before the processes of the
   users. At a boot nginx may answer already while the ports are still open: those of stopped
   containers until the service is ready, those of containers with `want: running` until the engine
   answers and the first pass has asked it.
+- While the service is stopped, the rules stay in the kernel as they are. A container that a person
+  starts past Keel is refused on 127.0.0.1 until the service is back, and the port of one that falls
+  stays open.
+- A container in the network of the server (`network_mode: host`) publishes no ports, so nothing is
+  known of the ones it listens on: when one of them is the port of a container that does not run, it
+  is refused.
 - The rule does not ask who listens. A program of one's own that takes the port of a stopped
   container later is not reached on 127.0.0.1 either, until the container is removed or gets another
   port. This is why `containers.create` without `start` is refused as well when a listener that is no
@@ -567,7 +594,8 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   the server has the problem `containers.failed.engine_stopped`. In the first two minutes of the
   service the log says so without a warning: after a boot the engine comes up later than the service.
 - When `nft` refuses the rules, the service does not report ready and containers with ports do not
-  start. A record that cannot be read leaves the table in place as it is.
+  start. A record that cannot be read leaves the table in place, and only the ports of containers
+  that do not run are still kept up to date (section 9).
 - While the server shuts down or the engine is being stopped, nothing is started.
 - The service is part of `keel-privileged.service`: a Keel update restarts both, and the containers
   run on.

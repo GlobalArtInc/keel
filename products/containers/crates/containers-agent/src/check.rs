@@ -223,11 +223,15 @@ pub(crate) fn holds_its_ports(look: &Look, container: &Watched) -> bool {
 }
 
 pub(crate) fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {
-    let mut held = Vec::new();
-    if !holds_its_ports(look, container) {
-        return held;
+    match holds_its_ports(look, container) {
+        true => ports_in(&container.inspect.raw),
+        false => Vec::new(),
     }
-    let ports = container.inspect.raw.pointer("/NetworkSettings/Ports");
+}
+
+pub(crate) fn ports_in(inspect: &Value) -> Vec<Taken> {
+    let mut held = Vec::new();
+    let ports = inspect.pointer("/NetworkSettings/Ports");
     for (inside, places) in ports.and_then(Value::as_object).into_iter().flatten() {
         let protocol = match inside.rsplit_once('/') {
             Some((_, "tcp")) => Protocol::Tcp,

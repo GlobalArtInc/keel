@@ -60,6 +60,11 @@ impl<'a> VacatedList<'a> {
         closed.map(Vacated::down).collect()
     }
 
+    pub(crate) fn known(self) -> Vec<Taken> {
+        let kept = self.read().unwrap_or_default();
+        kept.iter().map(Vacated::place).collect()
+    }
+
     pub(crate) fn add(
         self,
         guard: &Guard<'_>,

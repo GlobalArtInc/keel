@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use keel_containers_engine::{Engine, Error as EngineError, Greeted, Info};
+use keel_containers_engine::{Engine, Error as EngineError, Greeted, Info, Timeouts};
 
 use crate::dir::descend;
 use crate::error::Error;
@@ -30,7 +30,11 @@ pub(crate) struct Reached {
 }
 
 impl Reached {
-    pub(crate) fn through(greeted: Greeted, host: &Host) -> Result<Self, EngineError> {
+    pub(crate) fn through(
+        greeted: Greeted,
+        host: &Host,
+        within: Timeouts,
+    ) -> Result<Self, EngineError> {
         let running = Running::behind(&greeted, host).unwrap_or_else(|refused| {
             tracing::warn!(%refused, "the process of the engine is not known");
             None
@@ -40,7 +44,7 @@ impl Reached {
             return Ok(kept);
         }
         let reached = Self {
-            client: greeted.agree(READING)?,
+            client: greeted.agree(within)?,
             running,
             info: None,
         };

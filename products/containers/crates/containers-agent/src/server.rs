@@ -22,6 +22,7 @@ use crate::system::System;
 
 pub(crate) const READING: Timeouts =
     Timeouts::new(Duration::from_secs(10), Duration::from_secs(30));
+pub(crate) const AT_ONCE: Timeouts = Timeouts::new(Duration::from_secs(2), Duration::from_secs(5));
 pub(crate) const CHANGING: Timeouts =
     Timeouts::new(Duration::from_secs(10), Duration::from_secs(120));
 
@@ -148,18 +149,28 @@ impl Server {
         Ok(self.reach()?.client)
     }
 
+    pub(crate) fn connect_at_once(&self) -> Result<Engine, Refused> {
+        self.engine_is_on().map_err(Refused::passing)?;
+        Ok(self.reach_within(AT_ONCE)?.client)
+    }
+
     pub(crate) fn reach(&self) -> Result<Reached, Refused> {
         self.engine_is_on().map_err(Refused::passing)?;
         self.reach_and_wake()
     }
 
     pub(crate) fn reach_and_wake(&self) -> Result<Reached, Refused> {
+        self.reach_within(READING)
+    }
+
+    fn reach_within(&self, within: Timeouts) -> Result<Reached, Refused> {
         let wanted = self.wanted()?;
         let socket = match wanted {
             Kind::Docker => &self.paths.docker,
             Kind::Podman => &self.paths.podman,
         };
-        let reached = Reached::through(Engine::greet(socket, READING)?, &self.host)?;
+        let greeted = Engine::greet(socket, within)?;
+        let reached = Reached::through(greeted, &self.host, within)?;
         let found = reached.client.kind();
         if found != wanted {
             return Err(Refused::new("containers.failed.other_engine")
