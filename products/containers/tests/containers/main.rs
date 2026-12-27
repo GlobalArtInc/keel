@@ -29,7 +29,7 @@ const OPTIONS: &str = "containers.server.options";
 const NETWORK_OPTIONS: &str = "containers.network.options";
 const OFF: &str = "keel.component.off";
 const ALL_OF_THEM: usize = 100;
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 12] = [
     "containers_server",
     "containers_container",
     "containers_operation",
@@ -38,6 +38,7 @@ const TABLES: [&str; 11] = [
     "containers_network",
     "containers_registry",
     "containers_publication",
+    "containers_publication_port",
     "containers_stack",
     "containers_stack_variable",
     "containers_stack_file",
