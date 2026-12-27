@@ -18,6 +18,7 @@ use super::{SOURCE, TEND, Working};
 use crate::backup::create::Nothing;
 use crate::backup::keep::{Away, KeepMoment, KeptCopy, surplus};
 use crate::backup::list::ERROR_DIRECTORY;
+use crate::backup::restore::queued;
 use crate::backup::storage::copy::{Copies, begin, commit};
 use crate::backup::storage::uses::held;
 
@@ -107,6 +108,7 @@ impl Keeper<'_> {
         for row in rows.iter_mut().filter(|row| !offered.contains(&row.id)) {
             self.offered_again(&tx, row, &plan).await?;
         }
+        let _files = self.working.files().await;
         let copies = self.copies.of(&tx, SOURCE, &ids).await?;
         let mut stand = Vec::new();
         for row in &rows {
@@ -118,12 +120,13 @@ impl Keeper<'_> {
             });
         }
         let mut surplus = surplus(&stand, plan.keep, moment);
-        let _files = self.working.files().await;
         if let Some(row) = self.awaited(&rows).await? {
             surplus.here.remove(row.id.as_str());
             surplus.unsent.remove(row.id.as_str());
         }
-        for row in rows.iter().filter(|row| self.working.is_used(&row.file)) {
+        let queued = queued(&tx).await?;
+        let is_used = |row: &&Model| self.working.is_used(&row.file) || queued.contains(&row.file);
+        for row in rows.iter().filter(is_used) {
             for places in [&mut surplus.here, &mut surplus.unsent, &mut surplus.there] {
                 places.remove(row.id.as_str());
             }

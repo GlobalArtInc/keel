@@ -14,7 +14,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use crate::cron::api::CronJob;
 
 pub(super) use entity::without;
-pub(super) use take::{Draft, LEFTOVER, blocking, swept};
+pub(super) use take::{Draft, LEFTOVER, blocking, swept, unstopped};
 
 pub const GET: &str = "backup.schedule.get";
 pub const EDIT: &str = "backup.schedule.edit";

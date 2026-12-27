@@ -8,7 +8,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::Backups;
 
 use super::list::{ArchiveRow, HERE, length_of, rows};
-use super::restore::{NAME_MAX, NAME_PATTERN};
+use super::restore::{NAME_MAX, NAME_PATTERN, queued};
 use super::schedule::archive::{deleted, ids_of, leaving};
 use super::schedule::{SOURCE, Working, blocking};
 use super::storage::Words;
@@ -63,7 +63,7 @@ pub(super) fn delete() -> FunctionDef {
             let chosen = call.params().files();
             let rows = leaving(tx, copies.as_ref(), &chosen).await?;
             let turn = working.files().await;
-            free(&working, backups.as_ref(), &chosen).await?;
+            free(tx, &working, backups.as_ref(), &chosen).await?;
             let ids = ids_of(&rows);
             if !ids.is_empty() {
                 copies.forget(tx, SOURCE, &ids).await?;
@@ -93,8 +93,10 @@ pub(super) fn delete() -> FunctionDef {
         })
 }
 
-async fn free(working: &Working, backups: &dyn Backups, files: &[String]) -> Result<()> {
-    if let Some(file) = files.iter().find(|file| working.is_used(file)) {
+async fn free(db: &Db, working: &Working, backups: &dyn Backups, files: &[String]) -> Result<()> {
+    let queued = queued(db).await?;
+    let is_used = |file: &&String| working.is_used(file) || queued.contains(*file);
+    if let Some(file) = files.iter().find(is_used) {
         return Err(KeelError::conflict(ERROR_USED).param("archive", file.as_str()));
     }
     let awaited = backups.pending_restore().await.map_err(|error| {
@@ -131,7 +133,7 @@ pub(super) fn preview() -> FunctionDef {
             let backups = call.require::<dyn Backups>()?;
             let files = call.params().files();
             let working = call.require::<Working>()?;
-            free(&working, backups.as_ref(), &files).await?;
+            free(call.db(), &working, backups.as_ref(), &files).await?;
             let server = words.say(HERE, Value::Null);
             let (chosen, left): (Vec<ArchiveRow>, Vec<ArchiveRow>) =
                 rows(backups.as_ref(), call.db(), &server)

@@ -25,30 +25,38 @@ async fn standing() -> Stand {
     let stand = Stand::of(builder, sealing()).await;
     let key = format!("{}\n", stand.harness.key().to_hex());
     std::fs::write(stand.harness.data_dir().join("secret.key"), key).expect("the key is written");
-    keeps(&stand, 1).await;
+    keeps(&stand, 1, 5).await;
     stand
 }
 
-async fn keeps(stand: &Stand, here: u32) {
+async fn keeps(stand: &Stand, here: u32, there: u32) {
     let form = json!({
         "enabled": true, "schedule": "0 2 * * *", "customerData": false,
-        "keepLocal": here, "storage": stand.id, "keepRemote": 5,
+        "keepLocal": here, "storage": stand.id, "keepRemote": there,
     });
     data(&stand.harness, EDIT, form).await;
 }
 
-async fn sent(stand: &Stand) -> PathBuf {
+async fn arrived(stand: &Stand, copies: usize) {
     data(&stand.harness, RUN, json!({})).await;
-    stand.until(COPIES, &["stored"]).await;
+    stand.until(COPIES, &vec!["stored"; copies]).await;
     let taken = format!("SELECT state FROM task_job WHERE function = '{TAKE}'");
-    stand.until(&taken, &["done"]).await;
+    stand.until(&taken, &vec!["done"; copies]).await;
+}
+
+async fn tended(stand: &Stand) {
+    stand.call(TEND, json!({})).await.expect("tends");
+}
+
+async fn sent(stand: &Stand) -> PathBuf {
+    arrived(stand, 1).await;
     directory(stand).join(stand.rows(FILES).await.remove(0))
 }
 
 async fn away(stand: &Stand, path: &Path) -> Vec<u8> {
     let text = std::fs::read(path).expect("the archive");
-    keeps(stand, 0).await;
-    stand.call(TEND, json!({})).await.expect("tends");
+    keeps(stand, 0, 5).await;
+    tended(stand).await;
     assert!(!path.exists());
     text
 }
@@ -106,7 +114,10 @@ async fn asked(stand: &Stand, path: &Path) -> Reply {
 
 async fn read(mut reply: Reply) -> Vec<u8> {
     let download = reply.download.take().expect("a file");
-    download.collect().await.expect("bytes")
+    let size = download.size;
+    let text = download.collect().await.expect("bytes");
+    assert_eq!(size, Some(text.len() as u64));
+    text
 }
 
 async fn deleted(stand: &Stand, paths: &[&Path]) -> Value {
@@ -132,9 +143,9 @@ fn a_download_gives_the_same_bytes_from_the_disk_and_from_the_storage() {
     limited(async || {
         let stand = standing().await;
         let path = sent(&stand).await;
-        let here = read(asked(&stand, &path).await).await;
+        let reply = asked(&stand, &path).await;
         let text = away(&stand, &path).await;
-        assert!(here == text);
+        assert!(read(reply).await == text);
 
         let reply = asked(&stand, &path).await;
         kept(&stand, &[&path], USED).await;
@@ -171,6 +182,14 @@ fn a_copy_from_the_storage_is_an_archive_here_again_and_waits_for_the_next_start
         assert_eq!(ended(&stand, task).await, TaskState::Cancelled);
         assert!(left(&stand).is_empty() && !request(&stand).exists());
 
+        let task = stand.silenced(restoring(&stand, &path)).await;
+        let drain = stand.service::<Drain>();
+        let paused = drain.quiesce(Id::generate()).await.expect("pauses");
+        assert!(paused.still_running.is_empty(), "{paused:?}");
+        assert_eq!(ended(&stand, task).await, TaskState::Interrupted);
+        assert!(left(&stand).is_empty() && !request(&stand).exists());
+        drain.resume().expect("goes on");
+
         let task = restoring(&stand, &path).await;
         assert_eq!(ended(&stand, task).await, TaskState::Done);
         assert!(std::fs::read(&path).expect("the archive") == text);
@@ -183,6 +202,52 @@ fn a_copy_from_the_storage_is_an_archive_here_again_and_waits_for_the_next_start
 
         let other = by_hand(&stand).await;
         kept(&stand, &[&other, &path], AWAITED).await;
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn an_archive_whose_restore_waits_for_its_turn_is_neither_deleted_nor_tidied_away() {
+    limited(async || {
+        let stand = standing().await;
+        let path = sent(&stand).await;
+        let drain = stand.service::<Drain>();
+        drain.quiesce(Id::generate()).await.expect("pauses");
+        let task = restoring(&stand, &path).await;
+        kept(&stand, &[&path], USED).await;
+        keeps(&stand, 0, 5).await;
+        tended(&stand).await;
+        assert_eq!(left(&stand), [name(&path)]);
+
+        drain.resume().expect("goes on");
+        assert_eq!(ended(&stand, task).await, TaskState::Done);
+        assert!(request(&stand).exists());
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn a_copy_that_is_being_downloaded_leaves_the_storage_only_after_that() {
+    limited(async || {
+        let stand = standing().await;
+        let path = sent(&stand).await;
+        let older = stand.copies();
+        let text = away(&stand, &path).await;
+        let reply = asked(&stand, &path).await;
+
+        keeps(&stand, 0, 1).await;
+        stand.harness.clock().advance(Span::seconds(1));
+        arrived(&stand, 2).await;
+        tended(&stand).await;
+        assert_eq!(stand.rows(COPIES).await, ["stored", "stored"]);
+        let there = stand.copies();
+        assert!(older.iter().all(|object| there.contains(object)));
+
+        assert!(read(reply).await == text);
+        tended(&stand).await;
+        stand.until(ROWS, &["1|1"]).await;
+        let there = stand.copies();
+        assert!(!older.iter().any(|object| there.contains(object)));
         stand.harness.finish().await;
     });
 }

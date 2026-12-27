@@ -10,7 +10,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use keel_sdk::serde_json;
 use keel_sdk::system::{BackupManifest, BackupPlan, Backups, SecretCipher, TaskRunner, TaskSpec};
-use keel_sdk::task::CANCELLED_KEY;
+use keel_sdk::task::{CANCELLED_KEY, INTERRUPTED_KEY};
 use keel_sdk::types::{ErrorCode, Platform, Scope};
 use ring::digest::{Context as Hash, SHA256};
 use tokio::task::spawn_blocking;
@@ -27,7 +27,7 @@ use crate::backup::storage::copy::{Copies, Parcel, begin, commit, hex};
 use crate::backup::storage::uses::held;
 use crate::backup::storage::{ERROR_KEY_SEALED, PanelKey, kept, panel_key};
 use crate::cron::api::{next_run, owner};
-use crate::tasks::api::{Drain, waiting};
+use crate::tasks::api::waiting;
 
 pub(in crate::backup) const LEFTOVER: &str = ".staging-";
 const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -124,6 +124,7 @@ fn wanted(principal: Principal, request_id: &str) -> TaskSpec {
         params: json!({}),
         principal,
         class: CLASS.to_owned(),
+        sequence: Vec::new(),
         resumable: false,
         request_id: Some(request_id.to_owned()),
     }
@@ -143,14 +144,13 @@ pub(super) fn take() -> FunctionDef {
                 .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
             let working = call.require::<Working>()?;
             let clock = call.require::<dyn Clock>()?;
-            let drain = call.require::<Drain>()?;
             let _taking = working.taking.lock().await;
             let now = clock.now();
             let before = found(call.db()).await?;
             let before = before.unwrap_or_else(|| Model::unset(now));
             begun(call.db(), now, STOPPED).await?;
             let taken = taken(&call, task, &before.plan(), now).await;
-            if taken.as_ref().is_err_and(|error| is_by_hand(error, &drain)) {
+            if taken.as_ref().is_err_and(is_by_hand) {
                 if let Err(error) = undone(call.db(), clock.now(), &before).await {
                     tracing::error!(error = %error, "a copy of the panel was stopped by hand, and its schedule could not be put back");
                 }
@@ -162,7 +162,7 @@ pub(super) fn take() -> FunctionDef {
                 tracing::error!(error = %error, "the failure of a scheduled copy of the panel could not be written down");
             }
             match (taken, failure) {
-                (Err(error), Some(failure)) if error.key() != CANCELLED_KEY => {
+                (Err(error), Some(failure)) if !is_stop(&error) => {
                     tracing::error!(error = %whole(&error), "the scheduled copy of the panel did not finish");
                     Err(failure.source(error))
                 }
@@ -174,13 +174,17 @@ pub(super) fn take() -> FunctionDef {
         })
 }
 
-fn is_by_hand(error: &KeelError, drain: &Drain) -> bool {
-    error.key() == CANCELLED_KEY && drain.is_quiesced().is_ok_and(|is_quiesced| !is_quiesced)
+fn is_by_hand(error: &KeelError) -> bool {
+    error.key() == CANCELLED_KEY
+}
+
+fn is_stop(error: &KeelError) -> bool {
+    matches!(error.key(), CANCELLED_KEY | INTERRUPTED_KEY)
 }
 
 fn told(error: &KeelError) -> KeelError {
     KeelError::unavailable(match error.key() {
-        CANCELLED_KEY => STOPPED,
+        CANCELLED_KEY | INTERRUPTED_KEY => STOPPED,
         UNTENDED => UNTENDED,
         KERNEL_EXISTS => EXISTS,
         _ => cause(error),
@@ -210,11 +214,10 @@ fn cause(error: &KeelError) -> &'static str {
     FAILED
 }
 
-fn unstopped(task: &TaskHandle) -> Result<()> {
-    if task.is_cancelled() {
-        Err(task.cancelled())
-    } else {
-        Ok(())
+pub(in crate::backup) fn unstopped(task: &TaskHandle) -> Result<()> {
+    match task.stop() {
+        Some(stop) => Err(task.stopped(stop)),
+        None => Ok(()),
     }
 }
 
@@ -511,6 +514,7 @@ mod tests {
             (nested(ErrorKind::UnexpectedEof), FAILED),
             (KeelError::conflict(KERNEL_EXISTS), EXISTS),
             (KeelError::unavailable(CANCELLED_KEY), STOPPED),
+            (KeelError::unavailable(INTERRUPTED_KEY), STOPPED),
         ] {
             let told = told(&error);
             assert_eq!(told.key(), key);

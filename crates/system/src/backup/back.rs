@@ -12,7 +12,7 @@ use tokio::task::spawn_blocking;
 
 use super::list::{ARCHIVE_SUFFIX, archive_path, length_of};
 use super::schedule::archive::named;
-use super::schedule::{Draft, LEFTOVER, SOURCE, Working, swept};
+use super::schedule::{Draft, LEFTOVER, SOURCE, Working, swept, unstopped};
 use super::storage::copy::{Copies, CopyState, copies_of};
 
 pub const ERROR_NAME: &str = "backup.error.name";
@@ -22,7 +22,7 @@ const ERROR_UNPLACED: &str = "backup.restore.error.unplaced";
 const PRIVATE_DIR_MODE: u32 = 0o700;
 
 pub(super) enum Found {
-    Here { path: PathBuf, bytes: u64 },
+    Here { path: PathBuf },
     There { copy: Id, is_covered: bool },
 }
 
@@ -47,9 +47,10 @@ impl Found {
                 });
             }
         }
-        bytes
-            .map(|bytes| Self::Here { path, bytes })
-            .ok_or_else(|| missing(name))
+        match bytes {
+            Some(_) => Ok(Self::Here { path }),
+            None => Err(missing(name)),
+        }
     }
 
     pub(super) async fn to_restore<P>(call: &Call<P>, name: &str) -> Result<Self> {
@@ -91,21 +92,19 @@ pub(super) async fn brought<P>(
     task.log("the archive is not on this server, so its copy is taken from the storage")
         .await?;
     let hidden = directory.join(format!("{LEFTOVER}{}{ARCHIVE_SUFFIX}", Id::generate()));
-    let stopped = || task.is_cancelled();
+    let stopped = || task.is_stopping();
     let fetched = copies.fetch(call.db(), copy, &hidden, &stopped).await;
     if let Err(error) = fetched {
-        if !task.is_cancelled() {
+        let Some(stop) = task.stop() else {
             return Err(error);
-        }
+        };
         tracing::info!(error = %error, "a copy of the panel is not fetched any further, since its task was stopped");
-        return Err(task.cancelled());
+        return Err(task.stopped(stop));
     }
     let draft = Draft(hidden);
     let written = draft.0.clone();
     on_disk(move || File::open(&written)?.sync_all()).await?;
-    if task.is_cancelled() {
-        return Err(task.cancelled());
-    }
+    unstopped(task)?;
     let path = directory.join(name);
     let into = path.clone();
     let is_placed = {
