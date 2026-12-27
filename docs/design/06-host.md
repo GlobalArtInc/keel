@@ -237,7 +237,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 
 | Family | What it does | Constraint |
 |--------|--------------|------------|
-| `host.user.*` | operating-system users: create, delete, which first locks the account and removes its crontab, then ends every process the user's real uid owns (SIGTERM, then SIGKILL after 3 seconds, never pid 1, the agent or a uid outside the range) so `userdel` does not fail on a worker that outlives its reload; a `userdel` that still finds the user busy is tried again after 200 ms, up to five rounds in all (each round ends the processes first), and any other failure ends at once; the kernel side of the panel retries the whole `host.user.delete` up to six times with a pause of two seconds when it answers `host.error.exec_failed`, so that a concurrent reload of the user's pool gets the agent's lock in between, and since M5 `modify`, which runs `usermod` with a fixed vector to set one of the shells the policy admits, to lock (`--lock --expiredate 1`, so no key opens the account either) or to unlock | names under `user_prefix`; uid from the range allotted to the installation at install, named under the calling product's `user_prefix`; under `names: bare` the rules of "Account names and homes" instead of the prefix |
+| `host.user.*` | operating-system users: create, delete, which first locks the account and removes its crontab, then ends every process the user's real uid owns (SIGTERM, then SIGKILL after 3 seconds, never pid 1, the agent or a uid outside the range) so `userdel` does not fail on a worker that outlives its reload; a `userdel` that still finds the user busy is tried again after 200 ms, up to five rounds in all (each round ends the processes first), and any other failure ends at once; the kernel side of the panel retries the whole `host.user.delete` up to six times with a pause of two seconds when it answers `host.error.exec_failed`, so that a concurrent reload of the user's pool gets the lock of the host in between, and since M5 `modify`, which runs `usermod` with a fixed vector to set one of the shells the policy admits, to lock (`--lock --expiredate 1`, so no key opens the account either) or to unlock | names under `user_prefix`; uid from the range allotted to the installation at install, named under the calling product's `user_prefix`; under `names: bare` the rules of "Account names and homes" instead of the prefix |
 | `host.user.check` | whether a name can be given to a new account: `{ name }` answers `valid`, `reserved`, `account` (`free`, `ours` when its uid, and under `names: bare` its gid, lie in the range, `foreign` otherwise or when a group of that name lies outside it, `null` for a name that is not valid or reserved), `homes`, one `{ root, path, free }` per home root, `free` false as well for a home root that another uid owns or that others may write to, and `available`, true for an account that is ours or free with every home path free | reads `getent` and the home roots, changes nothing |
 | `host.group.*` | groups | as for users |
 | `host.fs.*` | files and directories | path policy from `file_roots`; writes go through a temporary file and rename |
@@ -506,11 +506,11 @@ of one value give one key; bringing equal values to one form, as with letter cas
 function. A key is 1 to 256 bytes. A read may see the moment between two steps of a change beside
 it, so a handler of a read expects an entry it listed to be gone.
 
-What the policy or the form of the arguments refuses is answered at once, without a wait: a product
-without a section, an operation the agent does not know, a class not granted, arguments that name no
-object, and the names, the roots and the program of a copy, a removal or a deletion that takes an
-object. What can change meanwhile is checked again after the wait, and what a handler of a product
-checks itself is checked only then.
+These refusals are answered at once, without a wait: a product without a section, an operation the
+agent does not know, a class not granted, arguments that name no object, and the names, the roots and
+the program of a copy, a removal or a deletion that takes an object. The rest of the policy and of the
+arguments is checked when the operation has its turn. What can change meanwhile is checked again after
+the wait, and what a handler of a product checks itself is checked only then.
 
 `host.user.delete` looks the account up, waits for its home and looks again under the lock of the
 host. When the home in `passwd` is another one by then, it gives everything back and waits for the
