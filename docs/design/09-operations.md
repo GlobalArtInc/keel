@@ -454,10 +454,13 @@ address standing for its `/32` or `/128`, a bad entry failing the start naming i
 peer address lies inside one of them, the client address is the rightmost `X-Forwarded-For` entry
 that is not itself a trusted proxy, and the authority for the brand patch, `/boot` and the
 `Origin` comparison of the cross-site check comes from `X-Forwarded-Host` when it is a single
-`host[:port]`; the peer address and the `Host` header stand otherwise, an entry of
+`host[:port]`; the peer address and the authority of the request stand otherwise, which is the
+`:authority` of HTTP/2 or the `Host` header, and neither when both are there and differ. An entry of
 `X-Forwarded-For` that is not a bare IP address leaves the peer address, and a malformed header
 is logged at debug level. The IP rules, the lockout and the audit record follow through the
-client address the transport resolved.
+client address the transport resolved. A proxy may speak HTTP/1.1 or HTTP/2 to the installation: a
+WebSocket passes over either, over HTTP/2 as an extended `CONNECT` ("Byte streams" in
+[10-contracts.md](10-contracts.md)).
 
 Sign-in through an outside service and passkeys need the setting `auth.shell_url`: an `https`
 address, the only source of the return address a provider is given and of the relying party of a

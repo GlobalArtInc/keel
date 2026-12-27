@@ -66,7 +66,7 @@ below).
 | `GET /api/v1/instance` | instance identity for peers, `InstanceInfo`: `instanceId`, `keel`, `protocol`, `products`, the instance public key, `features` and service kinds; served outside authentication, `503 unavailable` without an instance identity; `?challenge=` of 32 to 128 letters, digits, `-` and `_` answers `ProvenInstance`, the same with `proof`, a signature of the instance key over the challenge and the handshake, and a malformed or repeated challenge `422 validation` with `keel.error.challenge` on `challenge` ([07-ecosystem.md](07-ecosystem.md)) |
 | `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
-| `GET /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
+| `GET /api/v1/pipe`, over HTTP/2 `CONNECT /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
 | `GET /brand/logo.svg`, `GET /brand/<id>/logo.svg` | the effective brand's logo and each compiled-in bundle's, served from the bundle's `assets` or the kernel's own logo, `no-store` ([08-frontend.md](08-frontend.md)) |
 | `GET /brand/mark.svg`, `GET /brand/<id>/mark.svg` | the sign, under the same headers: a logo uploaded for the host, otherwise the leading enabled product's mark (`/boot` rule, [08-frontend.md](08-frontend.md)) or the kernel's own for the platform brand, `404` for a product without one; by id, the bundle's own mark |
 | `/login?key=…` | the page that redeems a one-time login key same-origin ([07-ecosystem.md](07-ecosystem.md)) |
@@ -407,12 +407,13 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   cross-site post to it is refused exactly like a cookie call. A request is refused as
   `403 forbidden` with `keel.error.cross_site` when `Sec-Fetch-Site` says `cross-site`, a navigation
   included; when it says `same-site` and the request is not a top-level navigation; or when
-  `Origin` is present and its authority differs from the `Host` header, or from the request
-  authority when there is no `Host` — from `X-Forwarded-Host` when the peer is a trusted proxy
-  ([09-operations.md](09-operations.md)); a request that carries neither `Sec-Fetch-Site` nor
-  `Origin` is admitted. This is why the one-time login key is redeemed by a same-origin page at
-  `/login?key=…` that posts `auth.key.redeem`, instead of the key being accepted on a cross-site
-  navigation ([07-ecosystem.md](07-ecosystem.md)).
+  `Origin` is present and its authority differs from the authority of the request, which is
+  `X-Forwarded-Host` when the peer is a trusted proxy ([09-operations.md](09-operations.md)),
+  otherwise the `:authority` of HTTP/2, or the `Host` header when there is none; a request whose
+  `:authority` and `Host` differ has no authority, so any `Origin` is refused. A request that
+  carries neither `Sec-Fetch-Site` nor `Origin` is admitted. This is why the one-time login key is
+  redeemed by a same-origin page at `/login?key=…` that posts `auth.key.redeem`, instead of the key
+  being accepted on a cross-site navigation ([07-ecosystem.md](07-ecosystem.md)).
 - `same-site` is a page on another name of the same domain, where the sites of customers may live,
   or on another port of the same host. `SameSite=Lax` does not hold the cookie back from it, and an
   image, a script or a frame of it may come without `Origin`. A top-level navigation is `GET` or
@@ -519,6 +520,13 @@ Sec-WebSocket-Protocol: keel.pipe.1, <64 hex digits>
 
 101  Sec-WebSocket-Protocol: keel.pipe.1
 ```
+
+HTTP/2 has no `Upgrade`, so there the handshake is the extended `CONNECT` of
+[RFC 8441](https://www.rfc-editor.org/rfc/rfc8441), which the installation announces in its
+settings: `CONNECT` with `:protocol` set to `websocket`, the same path and headers, answered `200`
+in place of `101`. A proxy that speaks HTTP/2 to the installation turns the one into the other by
+itself. The checks, the refusals and the frames are the same, and the stream shares its connection
+with other requests, which go on when it ends. No other route takes `CONNECT`.
 
 What is wrong is told by an ordinary envelope before the connection turns into a WebSocket, checked
 in this order, a credential that is not valid and a foreign `Origin` before all of it, as on any

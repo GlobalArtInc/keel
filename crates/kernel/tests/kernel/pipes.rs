@@ -1,3 +1,5 @@
+mod http2;
+
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::poll_fn;
@@ -1002,6 +1004,10 @@ async fn offer(
     let answer = http
         .request("POST", &route(OPEN), &headers, Some(&body))
         .await;
+    offer_in(&answer)
+}
+
+fn offer_in(answer: &Answer) -> String {
     assert_eq!(answer.status, 200, "{}", answer.body);
     let ticket = answer.json()["data"]["ticket"].clone();
     format!("{PIPE_PROTOCOL}, {}", ticket.as_str().expect("a ticket"))

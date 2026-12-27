@@ -235,7 +235,7 @@ impl Http {
             .route("/call/{func}", get(call::get).post(call::post))
             .route("/i18n", get(i18n::serve))
             .route("/events", get(events::serve))
-            .route("/pipe", get(pipe::serve))
+            .route("/pipe", get(pipe::serve).connect(pipe::serve))
             .route(
                 "/x/{module}/{name}",
                 get(raw::get)
@@ -309,10 +309,12 @@ impl Http {
         let addr = listener.local_addr().map_err(HttpError::LocalAddr)?;
         let listener = listener.into_std().map_err(HttpError::LocalAddr)?;
         let handle = axum_server::Handle::new();
-        let server = axum_server::from_tcp_rustls(listener, RustlsConfig::from_config(config))
+        let mut server = axum_server::from_tcp_rustls(listener, RustlsConfig::from_config(config))
             .map_err(HttpError::Serve)?
             .map(prompt_tls)
             .handle(handle.clone());
+        // https://www.rfc-editor.org/rfc/rfc8441#section-3
+        server.http_builder().http2().enable_connect_protocol();
         let service = self
             .router()
             .into_make_service_with_connect_info::<SocketAddr>();
