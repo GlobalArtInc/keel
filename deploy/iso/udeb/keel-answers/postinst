@@ -84,6 +84,9 @@ case $drive in
   sr*)
     log "taking $drive away, so that the package manager does not look for packages on it"
     echo 1 >"/sys/block/$drive/device/delete"
+    update-dev --settle || log "waiting for $drive to go returned an error"
+    depmod -a || log "the list of kernel modules was not made again"
+    udevadm control --reload || log "udev did not read the list of kernel modules again; a network card may stay without its driver"
     ;;
 esac
 
