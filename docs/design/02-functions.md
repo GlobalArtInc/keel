@@ -535,7 +535,8 @@ The guard stage runs the checks a function's `access` and its registrations impl
   of [07-ecosystem.md](07-ecosystem.md): a customer a peer acts for above the token's level
   answers `keel.error.token_level`, and an actor whose token lacks `onBehalf`
   `keel.error.token_on_behalf`. The guard runs for the entered call only: a nested
-  `invoke` belongs to a call the guard already admitted, the same rule as module guards.
+  `invoke` belongs to a call the guard already admitted, the same rule as module guards. The one
+  exception is `call.invoke_internal`, which checks the scope for the internal function as well.
 - **Module guards.** Guards contributed by modules, such as the `auth` module's IP rules and
   rate limit; they stand before a raw route and a byte stream as before any call. A module
   registers one with `r.guard(Arc<dyn Guard>)`; the guard receives the function name and the
@@ -681,14 +682,20 @@ What a nested call is to the rest of the kernel is the same for both methods:
 - **On whose behalf.** The principal of the outer call, unchanged: the same person or token, the
   same `via` and the same account scope. Nothing raises it to `internal`.
 - **What it does not pass.** The guards that modules register, the component guard and the external
-  hooks look at calls that enter from outside, and the outer call has passed them.
+  hooks look at calls that enter from outside, and they have seen the outer call by its own name
+  alone. A component of the inner function that a person turned off therefore stops nothing here: a
+  module that invokes a function of another component asks `Components::shown` itself and refuses.
 - **Audit.** One event, of the outer function with its parameters and its outcome; the inner function
   is not named in it. A module that invokes an internal function therefore takes what matters, such
   as the domain, as a parameter of its own function.
 - **Its end.** It takes none of the places for writes and has no time limit of its own: it runs in the
   task, under the limit and in the transaction of the outer call. A client that goes away stops
-  neither. When the outer call fails, runs out of its time or is cut by a stop, everything the inner
-  function wrote is rolled back with it and no `after_commit` callback of either runs.
+  neither when the outer call is a write; a read that stays in the request is cancelled with it. When
+  the outer call fails, runs out of its time or is cut by a stop, everything the inner function wrote
+  is rolled back with it and no `after_commit` callback of either runs.
+- **Its error.** There is no savepoint. A handler that catches the error of a nested write and goes on
+  commits what the inner function had written and loses its `after_commit` callbacks, so the error is
+  passed on: its text or its field may be changed, the call still fails.
 
 ### Outbox
 

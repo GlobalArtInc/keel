@@ -1055,10 +1055,11 @@ A module that runs applications gives one of them a domain through `hosting-web`
 server block itself. It calls `hosting.site.publish`, `hosting.site.retarget` and
 `hosting.site.unpublish` ([05-modules.md](05-modules.md)) through `call.invoke_internal`, in the
 transaction that writes its own row and under the principal of the person who asked, whose level,
-permissions and token scope therefore apply; the functions are `internal`, so the same person cannot
-call them. The calling module answers for two things the
-functions cannot see:
+permissions, token scope, account and limits therefore apply; the functions are `internal`, so the
+same person cannot call them. The calling module answers for what the functions cannot see:
 
+- the component of the sites is on. A nested call does not pass the switch of a component
+  ([02-functions.md](02-functions.md)), so the module refuses by itself when it is off or missing;
 - the address belongs to an application of that account. `hosting-web` knows which networks and ports
   are admitted and not who listens there;
 - an address that was given up is not handed to another application while a server block may still
