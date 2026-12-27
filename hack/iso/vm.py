@@ -37,13 +37,14 @@ def say(text):
 
 
 class Machine:
-    def __init__(self, iso, firmware, out, memory, answers=None, installed=None):
+    def __init__(self, iso, firmware, out, memory, answers=None, medium="cd", installed=None):
         self.out = out
         self.shots = 0
         self.work = pathlib.Path(tempfile.mkdtemp(prefix="keel-iso."))
         self.disk = installed or self.work / "disk.qcow2"
         if not installed:
             subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", self.disk, "24G"], check=True)
+        disk_format = "raw" if self.disk.suffix == ".raw" else "qcow2"
         disk_place, cd_place = (2, 1) if installed else (1, 2)
         self.serial = out / ("serial-again.log" if installed else "serial.log")
         monitor = self.work / "qmp.sock"
@@ -51,14 +52,19 @@ class Machine:
             "qemu-system-x86_64", "-machine", "q35,accel=kvm,smm=on", "-cpu", "host", "-smp", "2",
             "-m", str(memory), "-display", "none", "-vga", "std", "-serial", f"file:{self.serial}",
             "-qmp", f"unix:{monitor},server=on,wait=off",
-            "-drive", f"if=none,id=disk,file={self.disk},format=qcow2,cache=unsafe",
+            "-drive", f"if=none,id=disk,file={self.disk},format={disk_format},cache=unsafe",
             "-device", f"virtio-blk-pci,drive=disk,bootindex={disk_place}",
             "-drive", f"if=none,id=cd,file={iso},format=raw,media=cdrom,readonly=on",
             "-device", f"ide-cd,drive=cd,bus=ide.0,bootindex={cd_place}",
             "-netdev", f"user,id=net,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:{PANEL_PORT}-:1500",
             "-device", "virtio-net-pci,netdev=net",
         ]
-        if answers:
+        if answers and medium == "usb":
+            command += [
+                "-drive", f"if=none,id=answers,file={answers},format=raw,readonly=on",
+                "-device", "qemu-xhci", "-device", "usb-storage,drive=answers,removable=on",
+            ]
+        elif answers:
             command += [
                 "-drive", f"if=none,id=answers,file={answers},format=raw,media=cdrom,readonly=on",
                 "-device", "ide-cd,drive=answers,bus=ide.1",
@@ -230,17 +236,19 @@ def wait_for(what, probe, limit, every=5):
     raise Failed(f"{what} did not happen within {limit} s")
 
 
-def answer_medium(work, password, public_key, products, version, ssh_password):
+def answer_medium(work, options, password, public_key):
+    version = options.version
     values = {
         "netcfg/get_hostname": "keel-iso",
         "passwd/root-password": password,
         "passwd/root-password-again": password,
-        "keel-setup/products": ", ".join(products.split(",")),
+        "keel-setup/products": ", ".join(options.products.split(",")),
         "keel-setup/version": version if version in ("stable", "beta") else "exact",
         "keel-setup/exact-version": "" if version in ("stable", "beta") else version,
         "keel-setup/ssh-key": public_key,
-        "keel-setup/ssh-password": "true" if ssh_password else "false",
+        "keel-setup/ssh-password": "true" if options.ssh_password else "false",
         "partman-auto/disk": "/dev/vda",
+        "grub-installer/bootdev": "/dev/vda",
     }
     lines = []
     for line in (ROOT / "deploy/iso/answers.example.cfg").read_text().splitlines():
@@ -252,7 +260,14 @@ def answer_medium(work, password, public_key, products, version, ssh_password):
         raise Failed(f"answers.example.cfg has no line for {', '.join(values)}")
     folder = work / "answers"
     folder.mkdir()
-    (folder / "answers.cfg").write_text("\n".join(lines) + "\n")
+    answers = folder / "answers.cfg"
+    answers.write_text("\n".join(lines) + "\n")
+    if options.medium == "usb":
+        medium = work / "answers.img"
+        subprocess.run(["truncate", "-s", "16M", medium], check=True)
+        subprocess.run(["mkfs.vfat", "-n", "KEELANSWERS", medium], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["mcopy", "-i", medium, answers, "::answers.cfg"], check=True)
+        return medium
     medium = work / "answers.iso"
     subprocess.run(["xorriso", "-as", "mkisofs", "-quiet", "-V", "KEELANSWERS", "-r", "-o", medium, folder], check=True)
     return medium
@@ -322,19 +337,44 @@ def refused_then_retried(machine, guest, checks):
     guest.run("sed -i /dl.globalart.hu/d /etc/hosts")
 
 
-def start_again(options, out, machine, guest, medium, checks):
-    guest.run("systemctl poweroff", check=False)
-    machine.process.wait(120)
-    before = hashlib.sha256(machine.disk.read_bytes()).hexdigest()
-    again = Machine(options.iso, options.firmware, out, options.memory, medium, machine.disk)
+def digest_of(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def spoken(serial):
+    text = serial.read_bytes().decode("utf-8", "replace")
+    return words(re.sub(r"\x1b(\[[0-9;?]*[A-Za-z]|[()][A-Z0-9])", " ", text))
+
+
+def leaves_the_disk_alone(options, out, disk, medium, checks, reason):
+    before = digest_of(disk)
+    machine = Machine(options.iso, options.firmware, out, options.memory, medium, options.medium, disk)
     try:
-        again.shots = machine.shots
-        time.sleep(150)
-        again.shot("answers-not-used")
+        time.sleep(BOOT_MENU_WAIT)
+        machine.press("down", "down", "ret")
+        wait_for("the note that the answers about the disk were not used",
+                 lambda: "answers about the disk were not used" in spoken(machine.serial), 420)
+        time.sleep(20)
+        said = spoken(machine.serial)
+        checks.check("the installer says that the disk is not empty and does not use the answers", reason in said, reason)
+        checks.check("the installer waits for the person", "Write the changes" not in said and "Installing the base system" not in said)
     finally:
-        again.stop()
-    checks.check("a second start of the ISO with the answers leaves the installed disk alone",
-                 before == hashlib.sha256(machine.disk.read_bytes()).hexdigest())
+        machine.stop()
+    checks.check("the disk is unchanged", before == digest_of(disk))
+
+
+def kept(options, out):
+    checks = Checks(out)
+    work = pathlib.Path(tempfile.mkdtemp(prefix="keel-iso-answers."))
+    try:
+        guest = Guest(work)
+        medium = answer_medium(work, options, secrets.token_hex(8), guest.public)
+        leaves_the_disk_alone(options, out, options.disk.resolve(), medium, checks, "vda is not empty")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if checks.failed():
+        raise Failed("\n".join(checks.failed()))
 
 
 def keep_logs(guest, out):
@@ -348,8 +388,8 @@ def install(options, out):
     work = pathlib.Path(tempfile.mkdtemp(prefix="keel-iso-answers."))
     guest = Guest(work)
     password = secrets.token_hex(8)
-    medium = answer_medium(work, password, guest.public, options.products, options.version, options.ssh_password)
-    machine = Machine(options.iso, options.firmware, out, options.memory, medium)
+    medium = answer_medium(work, options, password, guest.public)
+    machine = Machine(options.iso, options.firmware, out, options.memory, medium, options.medium)
     try:
         wait_for_debian(machine, guest)
         guest.copy_tools()
@@ -369,7 +409,7 @@ def install(options, out):
         checks.check("the machine booted from the expected firmware", facts["firmware"] == options.firmware, facts["firmware"])
         if options.firmware == "uefi":
             checks.check("Secure Boot is on", facts["secureboot"] == "1")
-        checks.check("the system partition is labelled keel-root", facts["label"] == "keel-root", facts["label"])
+        checks.check("no account can sign in but root", facts["accounts"] == "root", facts["accounts"])
         checks.check("no unit has failed", not facts["failed"].strip(), facts["failed"])
         checks.check("the release is installed", bool(facts["version"]), f"{facts['version']}; {facts['products']}")
 
@@ -381,6 +421,11 @@ def install(options, out):
         screen = words(guest.inside("screen"))
         checks.check("the console shows the address of the panel instead of the link", "Panel: https://10.0.2.15:1500/" in screen)
         machine.shot("administrator-exists")
+        guest.run("mv /var/lib/keel-setup/done /var/lib/keel-setup/started")
+        said = guest.run("keel-setup retry 2>&1", check=False)
+        guest.run("mv /var/lib/keel-setup/started /var/lib/keel-setup/done")
+        checks.check("retry removes nothing when Keel has an administrator",
+                     "has an administrator already; nothing was removed" in said and ready_status() == 200, said.splitlines()[-1] if said else "")
 
         boot = guest.run("cat /proc/sys/kernel/random/boot_id")
         guest.run("systemctl reboot", check=False)
@@ -396,7 +441,9 @@ def install(options, out):
         machine.shot("after-restart")
         keep_logs(guest, out)
         if options.again:
-            start_again(options, out, machine, guest, medium, checks)
+            guest.run("systemctl poweroff", check=False)
+            machine.process.wait(180)
+            leaves_the_disk_alone(options, out, machine.disk, medium, checks, "vda has partitions")
     except Exception:
         try:
             if machine.process.poll() is None:
@@ -469,7 +516,7 @@ def serial(options, out):
 
 def main():
     parser = argparse.ArgumentParser(description="Install Keel from the ISO in QEMU and look at the result")
-    parser.add_argument("case", choices=["install", "screens", "serial"])
+    parser.add_argument("case", choices=["install", "kept", "screens", "serial"])
     parser.add_argument("--iso", required=True, type=pathlib.Path)
     parser.add_argument("--out", required=True, type=pathlib.Path)
     parser.add_argument("--firmware", choices=["uefi", "bios"], default="uefi")
@@ -479,10 +526,12 @@ def main():
     parser.add_argument("--ssh-password", action="store_true")
     parser.add_argument("--refused", action="store_true")
     parser.add_argument("--again", action="store_true")
+    parser.add_argument("--medium", choices=["cd", "usb"], default="cd")
+    parser.add_argument("--disk", type=pathlib.Path)
     options = parser.parse_args()
     options.out.mkdir(parents=True, exist_ok=True)
     try:
-        {"install": install, "screens": screens, "serial": serial}[options.case](options, options.out.resolve())
+        {"install": install, "kept": kept, "screens": screens, "serial": serial}[options.case](options, options.out.resolve())
     except (Failed, subprocess.SubprocessError) as error:
         say(f"FAILED: {error}")
         sys.exit(1)

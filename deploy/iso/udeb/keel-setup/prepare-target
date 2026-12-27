@@ -37,14 +37,3 @@ if [ -e "$STATE_DIR/ssh-password" ]; then
 fi
 
 chroot "$ROOT" systemctl enable keel-setup.service keel-console.service
-
-device=$(awk '$2 == "/target" { print $1 }' /proc/mounts | tail -n 1)
-kind=$(awk '$2 == "/target" { print $3 }' /proc/mounts | tail -n 1)
-case $kind in
-  ext2|ext3|ext4)
-    if ! chroot "$ROOT" e2label "$device" keel-root; then
-      echo "the root file system $device was not labelled keel-root"
-    fi
-    ;;
-  *) echo "the root file system $device is $kind and is not labelled keel-root" ;;
-esac

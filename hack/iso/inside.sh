@@ -39,7 +39,7 @@ case ${1-} in
   facts)
     echo "encoding=$(cd / && runuser -u postgres -- psql -X -d keel -qAt -c 'SHOW server_encoding')"
     echo "permitrootlogin=$(sshd -T | sed -n 's/^permitrootlogin //p')"
-    echo "label=$(findmnt -no LABEL /)"
+    echo "accounts=$(awk -F: '$2 ~ /^\$/ { print $1 }' /etc/shadow | tr '\n' ' ' | sed 's/ $//')"
     echo "version=$("$keel" --version)"
     echo "products=$(cd / && runuser -u keel -- "$keel" product list | tr '\n' ';')"
     echo "failed=$(systemctl list-units --failed --no-legend --plain | awk '{ print $1 }' | tr '\n' ' ')"

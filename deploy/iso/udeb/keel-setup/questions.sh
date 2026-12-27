@@ -36,14 +36,18 @@ name_the_heads() {
     return
   fi
   heads_named=1
-  for channel in stable beta; do
+  db_progress START 0 2 keel-setup/looking
+  for head in stable:STABLE beta:BETA; do
+    channel=${head%:*}
     version=$(head_version "$channel") || version=""
     if ! printf '%s\n' "$version" | grep -qE "$VERSION_FORM"; then
       log "the newest version of the channel $channel is not known"
       version="(the release channel did not answer)"
     fi
-    db_subst keel-setup/version "$(echo "$channel" | tr '[:lower:]' '[:upper:]')" "$version"
+    db_subst keel-setup/version "${head#*:}" "$version"
+    db_progress STEP 1
   done
+  db_progress STOP
 }
 
 describe_access() {

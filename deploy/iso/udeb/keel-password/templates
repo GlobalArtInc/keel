@@ -1,0 +1,31 @@
+Template: debian-installer/keel-password/title
+Type: text
+Description: Set the password of root
+
+Template: keel-password/password
+Type: password
+Description: Password of root:
+ Root is the only account of this server. You need its password to sign in on
+ the console, also when the network does not work.
+ .
+ Whether the password works over SSH as well is asked later.
+
+Template: keel-password/again
+Type: password
+Description: The same password again:
+
+Template: keel-password/empty
+Type: error
+Description: The password is empty
+ Root needs a password. Without one nobody could sign in on the console of this
+ server.
+
+Template: keel-password/mismatch
+Type: error
+Description: The two passwords differ
+ Type the same password twice.
+
+Template: keel-password/unusable
+Type: error
+Description: This password cannot be used
+ Choose a password that does not start or end with a space.

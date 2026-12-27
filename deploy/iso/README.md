@@ -1,7 +1,7 @@
 # The installation ISO
 
 The ISO installs Debian 13 and then Keel on an empty server. It is the official netinst image of
-Debian with two more installer steps and another boot menu; the boot loader, the kernel and the
+Debian with four more installer steps and another boot menu; the boot loader, the kernel and the
 packages stay as Debian signed them, so Secure Boot works. Keel itself is not in the image: the
 installed server downloads the release you choose and verifies its signature.
 
@@ -42,14 +42,14 @@ text mode, or over the first serial port at 115200.
 
 1. The network, only when DHCP fails or there are several network cards.
 2. The name of the server.
-3. The password of root, twice. Do not leave it empty: Debian would then ask for a user with `sudo`
-   instead, and the console of Keel speaks to root.
+3. The password of root, twice. It cannot be empty, and no other account is made.
 4. The products: `panel`, `dns`, `containers`, `kube`. At least one.
 5. The version: the newest release, the newest test release, or a number typed by hand.
 6. The SSH key of root, or an `https://` address that returns it. It may stay empty.
 7. Whether root may sign in over SSH with the password. The answer is No unless you change it.
 8. The disk, on the screens of Debian: the way to partition, the disk, and the confirmation. Nothing
-   is written before the last one, `Write the changes to disks?`.
+   is written before the last one, `Write the changes to disks?`. On a BIOS server with several disks
+   Debian also asks which one gets the boot loader.
 
 The language is English, the keyboard is US and the time zone is UTC.
 
@@ -70,7 +70,8 @@ administrator exists.
   keel-setup retry --products panel --version 0.6.0
   ```
 
-  It removes what the unfinished installation left. It refuses when Keel is installed.
+  It repairs interrupted packages and removes what the unfinished installation left. It refuses when
+  Keel is installed, when Keel has an administrator, and when PostgreSQL cannot tell whether it has one.
 - **The link is needed again.** `keel-setup link` prints it, also as `ssh root@<server> keel-setup link`.
 - **The log.** `journalctl -u keel-setup`.
 
@@ -78,20 +79,25 @@ administrator exists.
 
 ## Without questions
 
-Attach a second medium with the label `KEELANSWERS` and a file `answers.cfg`: a CD image, or a stick
-with a FAT file system. The installer reads it before its first question. The file has the format of
-a Debian preseed, and any answer it does not have is asked as usual.
-[answers.example.cfg](answers.example.cfg) has every line needed.
+Attach a second medium with the label `KEELANSWERS` and a file `answers.cfg`: a CD image, or a USB
+stick with a FAT file system. A fixed disk with that label is refused. The installer reads the medium
+before its first question. The file has the format of a Debian preseed, and what it does not answer is
+asked as usual. [answers.example.cfg](answers.example.cfg) has every line needed; replace each
+`@EDIT-ME@`, a file that still has one is refused.
 
 ```sh
 mkdir answers && cp answers.example.cfg answers/answers.cfg
 xorriso -as mkisofs -V KEELANSWERS -r -o answers.iso answers
 ```
 
-**The file confirms the erasing of the disk it names, without a question.** Check
-`partman-auto/disk`. The answers are not used when a disk of the server already has a system partition
-that this ISO made, labelled `keel-root`; the installer says so and waits. The file holds the password
-of root, so do not leave the medium around. `passwd/root-password-crypted` takes a hash instead.
+**The answers write to empty disks only.** The lines about partitions, the boot loader, commands and the
+installer itself wait until the disks are found. They are used only when every disk of the server, other
+than the installation media, has no partitions and nothing in its first and last megabyte, and when
+`partman-auto/disk` names one of them. Otherwise the installer says which disk is not empty, drops these
+lines and asks how to partition. So a medium left in a server does not erase it at the next restart.
+
+On an empty server the file confirms the partitioning without a question. It holds the password of root,
+so do not leave the medium around. `passwd/root-password-crypted` takes a hash instead.
 
 ## Build and check
 

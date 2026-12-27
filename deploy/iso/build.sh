@@ -10,7 +10,7 @@ usage: deploy/iso/build.sh <out.iso> [--cache <dir>]
 
 Makes the installation ISO of Keel from the netinst image of Debian
 $DEBIAN_VERSION: the signature of the Debian checksums and the checksum of the
-image are verified, two installer steps and the preseed are appended to both
+image are verified, four installer steps and the preseed are appended to both
 initrds, and the boot menu is replaced. The boot loader, the kernel and the
 packages stay as Debian signed them. Needs curl, gpg, gpgv, xorriso, cpio, gzip
 and dpkg-deb.
@@ -86,7 +86,7 @@ make_udeb() {
 }
 
 make_initrd() {
-  local root=$work/keel-setup files file
+  local root=$work/keel-setup files file name
   install -d -m 0755 "$initrd/keel-iso"
   install -m 0644 "$here/preseed.cfg" "$initrd/preseed.cfg"
 
@@ -101,8 +101,10 @@ make_initrd() {
   install -D -m 0644 "$repository/deploy/install.sh" "$files/usr/local/lib/keel-setup/install.sh"
   find "$root" -type d -exec chmod 0755 {} +
 
-  make_udeb keel-answers
-  make_udeb keel-setup
+  install -D -m 0644 "$here/udeb/keel-answers/answers.sh" "$work/keel-answers/usr/lib/keel-setup/answers.sh"
+  for name in keel-answers keel-password keel-setup keel-disks; do
+    make_udeb "$name"
+  done
   (cd "$initrd" && find . -mindepth 1 | LC_ALL=C sort | cpio --quiet -o -H newc -R 0:0) | gzip -9n >"$work/keel.cpio.gz"
 }
 

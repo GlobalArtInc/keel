@@ -10,13 +10,14 @@ for tool in shellcheck python3; do
 done
 
 shellcheck -s dash -e SC1090,SC1091,SC2034,SC2154 \
-  deploy/iso/udeb/keel-answers/postinst \
-  deploy/iso/udeb/keel-setup/{postinst,questions.sh,boot-disk,finish,prepare-target}
+  deploy/iso/udeb/keel-{answers,password,setup,disks}/postinst \
+  deploy/iso/udeb/keel-answers/answers.sh \
+  deploy/iso/udeb/keel-setup/{questions.sh,boot-disk,finish,prepare-target}
 shellcheck -s bash -e SC1090,SC1091,SC2154 \
   deploy/iso/build.sh \
   deploy/iso/target/usr/local/sbin/keel-setup \
   deploy/iso/target/usr/local/lib/keel-setup/{common.sh,release,console} \
-  hack/check-iso.sh hack/iso/inside.sh
+  hack/check-iso.sh hack/iso/inside.sh hack/iso/lvm-disk.sh
 
 python3 - <<'EOF'
 import pathlib
@@ -26,7 +27,7 @@ import sys
 root = pathlib.Path("deploy/iso")
 problems = []
 
-for name in ("keel-answers", "keel-setup"):
+for name in ("keel-answers", "keel-password", "keel-setup", "keel-disks"):
     folder = root / "udeb" / name
     templates = {}
     for block in (folder / "templates").read_text().strip().split("\n\n"):
@@ -53,11 +54,17 @@ for needed in ("download() {", "verify_signed() {", "check_head_fresh() {", "jso
     if f"\n{needed}" not in installer:
         problems.append(f"deploy/install.sh has no {needed}, which the first start of the installed server uses")
 
-FORBIDDEN = ("partman/confirm", "partman-auto/disk", "partman-auto/method", "passwd/root-password", "partman-partitioning/confirm")
+FORBIDDEN = ("/confirm", "partman-auto/disk", "partman-auto/method", "passwd/root-password", "partman-lvm/", "partman-md/", "device_remove", "bootdev", "preseed/url", "_command")
+UNPACK = "d-i preseed/early_command string cd /keel-iso && udpkg --unpack keel-answers.udeb && udpkg --unpack keel-password.udeb && udpkg --unpack keel-setup.udeb && udpkg --unpack keel-disks.udeb\n"
 for path in (root / "preseed.cfg", *(root / "boot").iterdir()):
+    text = path.read_text().replace(UNPACK, "", 1)
     for word in FORBIDDEN:
-        if word in path.read_text():
-            problems.append(f"{path}: {word} answers for the person whether a disk is erased or how root signs in")
+        if word in text:
+            problems.append(f"{path}: {word} answers for the person whether a disk is erased or how root signs in, or runs a command")
+
+for script in (root / "udeb").glob("*/*"):
+    if re.search(r"\btr\b[^|]*\[:", script.read_text()):
+        problems.append(f"{script}: the tr of the installer has no character classes")
 
 for problem in problems:
     print(f"check-iso.sh: {problem}", file=sys.stderr)

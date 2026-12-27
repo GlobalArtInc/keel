@@ -16,7 +16,8 @@ Run as root.
 
   link     print the one-time link that creates the first administrator
   retry    remove what an unfinished installation left and install again, with
-           the same choice or with the one given here
+           the same choice or with the one given here; refuses when Keel has an
+           administrator or when that cannot be found out
   run      what keel-setup.service does: fetch the chosen release, verify its
            signature and run the install.sh it carries
 
@@ -35,6 +36,60 @@ stopped() {
   put state failed
   say "failed: $1: $2" >&2
   exit 1
+}
+
+refuse_the_host() {
+  stopped "checking the server" "/opt/keel, /etc/keel, /var/lib/keel or the user keel exists already and was not made by this installer; nothing was changed"
+}
+
+postgres_sql() {
+  (cd / && runuser -u postgres -- env -i PATH=/usr/bin:/bin psql -X -d "$1" -qAt -v ON_ERROR_STOP=1 -c "$2" 2>/dev/null)
+}
+
+administrators() {
+  local found schema waited=0
+  if ! command -v psql >/dev/null 2>&1 && [ ! -e /var/lib/postgresql ]; then
+    say none
+    return
+  fi
+  if ! postgres_sql postgres "SELECT 1" >/dev/null; then
+    if command -v pg_lsclusters >/dev/null 2>&1 && found=$(pg_lsclusters --no-header 2>/dev/null) && [ -z "$found" ]; then
+      say none
+      return
+    fi
+    systemctl start postgresql.service >/dev/null 2>&1 || true
+    until postgres_sql postgres "SELECT 1" >/dev/null; do
+      if [ "$waited" -ge 30 ]; then
+        say unknown
+        return
+      fi
+      sleep 1
+      waited=$((waited + 1))
+    done
+  fi
+  found=$(postgres_sql postgres "SELECT count(*) FROM pg_database WHERE datname = 'keel'") || found=""
+  if [ "$found" = 0 ]; then
+    say none
+    return
+  fi
+  if [ "$found" != 1 ] || ! schema=$(postgres_sql keel "SELECT quote_ident(n.nspname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'keel_principal' AND c.relkind = 'r'"); then
+    say unknown
+    return
+  fi
+  if [ -z "$schema" ]; then
+    say none
+    return
+  fi
+  if [ "$(wc -l <<<"$schema")" -ne 1 ]; then
+    say unknown
+    return
+  fi
+  found=$(postgres_sql keel "SELECT count(*) FROM $schema.keel_principal") || found=""
+  case $found in
+    0) say none ;;
+    ''|*[!0-9]*) say unknown ;;
+    *) say some ;;
+  esac
 }
 
 wait_and_say() {
@@ -133,6 +188,8 @@ run() {
     stopped "an earlier attempt" "the server was restarted in the middle of the installation"
   fi
 
+  clean || refuse_the_host
+
   trap 'stopped "$(shown step)" "line $LINENO of keel-setup failed"' ERR
   LANG=$(read_locale)
   export LANG
@@ -146,6 +203,7 @@ run() {
     put version "$(cat "$RELEASE/version")"
     put step "starting"
     put state installing
+    clean || refuse_the_host
     touch "$STATE/started"
     sync -f "$STATE/started"
     code=0
@@ -199,12 +257,18 @@ retry() {
   if [ "$(shown state)" = installing ] && [ "$(systemctl show -p ActiveState --value keel-setup.service)" = activating ]; then
     fail "the installation is running; see journalctl -fu keel-setup"
   fi
-  if administrator_exists; then
-    fail "Keel is running on this server and has an administrator; nothing was removed"
-  fi
   systemctl stop keel-setup.service
+  if [ ! -e "$STATE/started" ] && ! clean; then
+    fail "/opt/keel, /etc/keel, /var/lib/keel or the user keel exists and was not made by this installer; nothing was removed"
+  fi
+  DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null || fail "dpkg --configure -a failed, so no package can be installed; repair the packages and try again. Nothing was removed"
   if [ -e "$STATE/started" ] && ! clean; then
     [ -f "$RELEASE/deploy/uninstall.sh" ] || fail "$RELEASE/deploy/uninstall.sh is missing, so the unfinished installation cannot be removed"
+    case $(administrators) in
+      none) ;;
+      some) fail "Keel on this server has an administrator already; nothing was removed" ;;
+      *) fail "PostgreSQL does not say whether Keel has an administrator, so nothing was removed. See systemctl status postgresql; to remove everything yourself, run bash $RELEASE/deploy/uninstall.sh --purge" ;;
+    esac
     bash "$RELEASE/deploy/uninstall.sh" --purge --yes
   fi
   rm -f "$STATE/started" "$STATE/failure"
