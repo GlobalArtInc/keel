@@ -358,13 +358,20 @@ new address.
   would say that the server has no address.
 - Left out are the addresses no port is opened to the world on: loopback, link-local
   (`169.254.0.0/16`, `fe80::/10`), unspecified and multicast ones; `site_address`, where a port is
-  seen by the panel alone; and the bridges of the engine: `docker0`, `br-` with the first 12
-  characters of the number of a network of Docker, and the interface Podman names for a network. A
-  bridge is never left out for its name alone, because `br0` or `vmbr0` often has the address of the
-  server itself. For the same reason the interface of a network of Podman counts only when Podman
-  makes it: with `macvlan`, or a bridge in the mode `unmanaged`, it is one of the server.
+  seen by the panel alone; and the bridges of the engine: `docker0`, `docker_gwbridge`, the bridge a
+  network of Docker names in `com.docker.network.bridge.name` or, when it names none, `br-` with the
+  first 12 characters of its number, and the interface Podman names for a network. No other bridge is
+  left out for its name, because `br0` or `vmbr0` often has the address of the server itself. For the
+  same reason the interface of a network of Podman counts only when Podman makes it: with `macvlan`, or
+  a bridge in the mode `unmanaged`, it is one of the server.
 - The address is recorded with the container. When it goes from the server later, the engine cannot
   take the port there, and the container does not start until the port is closed to the world.
+- Therefore `update.start`, `recreate`, `change`, `update.revert` and `adopt` are refused with
+  `containers.failed.address_gone` before anything stops when a port open to the world would stand on
+  an address no interface of the server has, and the step that stops the container asks once more.
+  Only the ports of the new container are asked about, so closing or removing the very port that lost
+  its address goes through. When the interfaces cannot be read, such a change is refused too
+  (`containers.failed.addresses`).
 - Service ports are closed on every address: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432 and
   everything below 1024. Any other port is refused only when a listener is in its way.
 - A listener is in the way when it has the same number, the same protocol and an address the two
@@ -407,8 +414,18 @@ are in the file of the stack, and those of a container somebody else made are no
   as long as the rule is missing.
 - The engine cannot change the ports of a container there is, so every change is the operation
   `containers.change`: the container is made again with the same settings and does not answer for a few
-  seconds. If the new one does not come up, the former one returns with the ports it had, and the
-  operation ends as failed.
+  seconds. It is started even if it was stopped. If the new one does not come up, the former one returns
+  with the ports it had, and the operation ends as failed. `.edit` with the numbers the port already has
+  changes nothing and is refused on `serverPort` (`containers.container.port.error.same`).
+- One former version is kept for a return, and after a change of ports it is the container as it was
+  just before, with its former ports. The version kept until then goes away; the forms say so.
+- A return may therefore open a port to the internet that was closed since. The confirmation of
+  `containers.container.revert` comes from `containers.container.revert.preview`, which asks the agent
+  for the ports and warns when the previous version has a port away from loopback that the present one
+  has not, by address, number and protocol. The confirmation then sends `open: true`. Without it the
+  return is refused under the lock of the server with `containers.container.error.revert_opens` and the
+  addresses, so a caller of the API has to say it too. When the agent does not answer, the confirmation
+  does not open.
 - The panel takes the ports from the agent (`containers.get`) before the transaction and sends back the
   whole list with one port changed. What a caller sends in their place is refused, and so is a change
   when the container has been made again since (`containers.container.error.ports_changed`). When the
@@ -1128,16 +1145,19 @@ with its field renamed to the one of the form (`target` is `port`).
   not lead to the new number (`follow_closed`). A `leaving` one refuses until it has rested, unless the
   container keeps the port of the server the website leads to (`port_leaving`, or `still_leaving_off`
   while KeelPanel is off and the website is not known to be gone). Like the creation of a container, the
-  question may write a missing `gone_at` on a connection of its own, so whoever asks holds the row of the
-  server and no row of a publication.
-- `containers.container.revert` brings the previous version back with the ports it had, so it asks the
-  same as an apply: `may_change` with all those ports, then `may_take` for every TCP port at `127.0.0.1`,
-  under the lock of the server. The ports come from the agent (`containers.get`), which is asked before
-  the transaction; what a caller sends in their place is overwritten. When the agent does not answer, its
-  refusal is passed on and no operation is put. When it knows no previous version, or the container is not
-  the one it told of, the answer is `containers.container.error.ports_changed`; the operation compares the
-  container once more before the server is told to change it. The containers are read before the operation
-  is closed and again after it: between its end and the reading nobody can publish a port that is gone.
+  question may write a missing `gone_at` on a connection of its own, so whoever asks inside a transaction
+  holds the row of the server and no row of a publication. `containers.container.port.list` asks without
+  a transaction and holds nothing: its answer only draws the buttons, and the change asks again under the
+  lock.
+- `containers.container.revert` brings the previous version back with the ports it had, so once the
+  ports it opens are confirmed (section 9) it asks the same as an apply: `may_change` with all those
+  ports, then `may_take` for every TCP port at `127.0.0.1`, under the lock of the server. The ports come
+  from the agent (`containers.get`), which is asked before the transaction; what a caller sends in their
+  place is overwritten. When the agent does not answer, its refusal is passed on and no operation is
+  put. When it knows no previous version, or the container is not the one it told of, the answer is
+  `containers.container.error.ports_changed`; the operation compares the container once more before the
+  server is told to change it. The containers are read before the operation is closed and again after
+  it: between its end and the reading nobody can publish a port that is gone.
 - The functions `containers.container.port.*` ask the same way: `may_change` with the whole new list and
   `may_take` for a port that is new at `127.0.0.1`. A published port is therefore neither removed, nor
   opened to the internet, nor given another port inside (`port_published`); unpublish it first. It may
@@ -1263,7 +1283,8 @@ network included.
 `containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
 (section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual
 words and, for a published container, a warning with the domains and the option `unpublish`, which the
-confirmation always sends. A caller of the API sends it by itself.
+confirmation always sends. A caller of the API sends it by itself. `containers.container.revert` takes
+`open` in the same way, and `containers.container.revert.preview` fills its confirmation (section 9).
 
 The ports of a container are `containers.container.port.list`, `.get` (what the forms open with),
 `.add`, `.edit`, `.open`, `.close`, `.remove` and the choices `.addresses`. Reading the list needs
@@ -1291,7 +1312,8 @@ lock and the operation are those of the container.
 For a container Keel did not make the list shows the ports of the last reading and allows nothing. For
 one of its own it asks the agent, and answers the refusal of the agent when it is silent. A change is
 refused with `containers.container.port.error.in_stack` for a service of a stack, `.address` on
-`address`, `.repeated` when the container already has that port at that address, and
+`address`, `.repeated` when the container already has that port at that address, `.same` when an edit
+changes nothing, and
 `containers.failed.in_progress` while another operation on the container is under way.
 `containers.container.get` answers `canChangePorts`: whether the container has these functions at all.
 
