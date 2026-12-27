@@ -196,7 +196,7 @@ async fn a_wrong_file_is_refused_on_its_field_and_the_files_of_a_stack_stay() {
         wanted
     };
     let large = "я".repeat(FILE_LIMIT / 2) + "!";
-    let not_text = "\u{1}".repeat(FILE_LIMIT);
+    let not_text = "\u{1}".repeat(140 << 10);
     for (field, value, key) in [
         ("name", json!("etc/new"), ERROR_NAME),
         (
