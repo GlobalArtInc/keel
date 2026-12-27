@@ -1,9 +1,11 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::mem;
 
 use serde_json::Value;
 
-use crate::document::{self, Node, Rules};
+use crate::document::{self, CLOSES, Node, OPENS, Rules, is_break, marked};
 
 pub use crate::document::{Defect, Flaw};
 
@@ -23,14 +25,123 @@ const OBJECT: Rules = Rules {
     named: true,
 };
 
-pub fn read(text: &str) -> Result<Value, Flaw> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.len() <= TEXT_CAP
-        && let Some((place, _)) = text.char_indices().find(|(_, sign)| !is_plain(*sign))
-    {
-        return Err(Flaw::at(Defect::Unreadable, text, place));
+pub struct Document {
+    pub line: usize,
+    pub end_line: usize,
+    pub value: Value,
+}
+
+impl fmt::Debug for Document {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Document(lines {}-{})", self.line, self.end_line)
     }
-    let value = parsed(text)?;
+}
+
+pub fn read(text: &str) -> Result<Value, Flaw> {
+    single(plain(text)?, &Cell::new(VALUES_CAP))
+}
+
+pub fn read_many(text: &str) -> Result<Vec<Document>, Flaw> {
+    let values = Cell::new(VALUES_CAP);
+    parts(plain(text)?)?
+        .into_iter()
+        .map(|part| {
+            let value = single(part.text, &values).map_err(|flaw| Flaw {
+                line: (part.line + flaw.line - 1).min(part.end_line),
+                ..flaw
+            })?;
+            Ok(Document {
+                line: part.line,
+                end_line: part.end_line,
+                value,
+            })
+        })
+        .collect()
+}
+
+struct Part<'t> {
+    line: usize,
+    end_line: usize,
+    text: &'t str,
+}
+
+#[derive(Default)]
+struct Begun {
+    start: Option<(usize, usize)>,
+    filled: bool,
+}
+
+impl Begun {
+    fn take(&mut self, line: usize, place: usize, text: &str) {
+        if self.start.is_none() && !is_blank(text) {
+            self.start = Some((line, place));
+        }
+        self.filled |= !is_idle(text);
+    }
+
+    fn end(self, line: usize, place: usize, text: &str) -> Option<Part<'_>> {
+        self.start
+            .filter(|_| self.filled)
+            .map(|(first, start)| Part {
+                line: first,
+                end_line: line,
+                text: &text[start..place],
+            })
+    }
+}
+
+fn parts(text: &str) -> Result<Vec<Part<'_>>, Flaw> {
+    let mut parts = Vec::new();
+    let mut begun = Begun::default();
+    let (mut before, mut place) = (0, 0);
+    for whole in text.split_inclusive('\n') {
+        let line = whole.trim_end_matches(['\r', '\n']);
+        if let Some(rest) = marked(line, OPENS) {
+            parts.extend(mem::take(&mut begun).end(before, place, text));
+            if !is_idle(rest) {
+                begun.take(before + 1, place, rest);
+            }
+        } else if let Some(rest) = marked(line, CLOSES) {
+            if !is_idle(rest) {
+                return Err(Flaw::at(Defect::Unreadable, text, place));
+            }
+            parts.extend(mem::take(&mut begun).end(before, place, text));
+        } else {
+            begun.take(before + 1, place, line);
+        }
+        before += 1;
+        place += whole.len();
+    }
+    parts.extend(begun.end(before, place, text));
+    Ok(parts)
+}
+
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_break)
+        .map(|line| line.trim_matches([' ', '\t']))
+}
+
+fn is_blank(text: &str) -> bool {
+    lines(text).all(str::is_empty)
+}
+
+fn is_idle(text: &str) -> bool {
+    lines(text).all(|line| line.is_empty() || line.starts_with('#'))
+}
+
+fn plain(text: &str) -> Result<&str, Flaw> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.len() > TEXT_CAP {
+        return Err(Flaw::at(Defect::TooLarge, text, 0));
+    }
+    match text.char_indices().find(|(_, sign)| !is_plain(*sign)) {
+        Some((place, _)) => Err(Flaw::at(Defect::Unreadable, text, place)),
+        None => Ok(text),
+    }
+}
+
+fn single(text: &str, values: &Cell<usize>) -> Result<Value, Flaw> {
+    let value = parsed(text, values)?;
     match anchored_twice(text) {
         Some(place) if is_linked(text) => Err(Flaw::at(Defect::Unfolds, text, place)),
         _ => Ok(value),
@@ -66,8 +177,8 @@ fn weight(value: &Value) -> usize {
     }
 }
 
-fn parsed(text: &str) -> Result<Value, Flaw> {
-    match document::load(text, &OBJECT)? {
+fn parsed(text: &str, values: &Cell<usize>) -> Result<Value, Flaw> {
+    match document::load_within(text, &OBJECT, values)? {
         root @ Node::Map(_) => Ok(root.into_value()),
         _ => Err(Flaw::at(Defect::Shape, text, 0)),
     }
@@ -153,5 +264,5 @@ fn is_linked(text: &str) -> bool {
             if sign == '*' && starts { '@' } else { sign }
         })
         .collect();
-    unlinked != text && parsed(&unlinked).is_err()
+    unlinked != text && parsed(&unlinked, &Cell::new(VALUES_CAP)).is_err()
 }

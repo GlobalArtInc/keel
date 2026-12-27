@@ -11,8 +11,8 @@ use keel_kube_client::status::{self, Status};
 use keel_kube_client::yaml;
 use keel_kube_client::{
     Access, Authority, Client, Credential, Discovery, Ending, Error, FIELD_MANAGER, Kind, LogQuery,
-    Name, Namespace, Object, ObjectKind, Scope, SecretText, Server, Shell, Size, Subject,
-    TableQuery, Terminal, owners,
+    Name, Namespace, NewObject, Object, ObjectKind, Scope, SecretText, Server, Shell, Size,
+    Subject, TableQuery, Terminal, owners,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -329,21 +329,21 @@ fn owned(object: &Object, place: &str) -> Vec<String> {
     owners.into_iter().map(|owner| owner.name).collect()
 }
 
-fn planned(namespace: &str) -> Object {
-    Object::new(json!({
+fn planned(namespace: &str, suspend: &str) -> NewObject {
+    let object = json!({
         "apiVersion": "batch/v1",
         "kind": "CronJob",
         "metadata": { "name": "planned", "namespace": namespace },
         "spec": {
             "schedule": "0 3 * * *",
-            "suspend": true,
+            suspend: true,
             "jobTemplate": { "spec": { "template": { "spec": {
                 "restartPolicy": "Never",
                 "containers": [{ "name": "planned", "image": "registry.k8s.io/pause:3.10" }],
             } } } },
         },
-    }))
-    .unwrap()
+    });
+    NewObject::of(&Kind::CronJob.into(), object).unwrap()
 }
 
 async fn broken(client: &Client, kind: Kind) {
@@ -358,13 +358,14 @@ async fn broken(client: &Client, kind: Kind) {
     if kind == Kind::StatefulSet {
         spec["serviceName"] = json!("broken");
     }
-    let object = Object::new(json!({
+    let object = json!({
         "apiVersion": "apps/v1",
         "kind": kind.as_str(),
         "metadata": { "name": "broken", "namespace": "shop" },
         "spec": spec,
-    }));
-    client.create(&object.unwrap()).await.unwrap();
+    });
+    let object = NewObject::of(&kind.into(), object).unwrap();
+    client.create(&object).await.unwrap();
     let (shop, name) = (namespace("shop"), Name::parse("broken").unwrap());
     let mut seen = Status::Ready;
     for _ in 0..120 {
@@ -455,13 +456,31 @@ async fn work() {
     let late = client.apply(&typed).await;
     assert!(matches!(late, Err(Error::Conflict { .. })), "{late:?}");
 
-    client.dry_run_create(&planned("shop")).await.unwrap();
-    client.create(&planned("shop")).await.unwrap();
-    assert!(matches!(
-        client.create(&planned("shop")).await,
-        Err(Error::Conflict { .. })
-    ));
-    assert!(is_forbidden(&client.create(&planned("data")).await));
+    let mistyped = planned("shop", "suspended");
+    for refused in [
+        client.dry_run_create(&mistyped).await,
+        client.create(&mistyped).await,
+    ] {
+        assert!(
+            matches!(&refused, Err(Error::Invalid { text, .. }) if text.contains("spec.suspended")),
+            "{refused:?}"
+        );
+    }
+    let object = planned("shop", "suspend");
+    client.dry_run_create(&object).await.unwrap();
+    let taken = client.create(&object).await.unwrap();
+    assert!(!taken.uid.is_empty());
+    for repeated in [
+        client.dry_run_create(&object).await,
+        client.create(&object).await,
+    ] {
+        assert!(
+            matches!(repeated, Err(Error::Exists { .. })),
+            "{repeated:?}"
+        );
+    }
+    let foreign = planned("data", "suspend");
+    assert!(is_forbidden(&client.create(&foreign).await));
     for kind in [Kind::Deployment, Kind::StatefulSet, Kind::DaemonSet] {
         broken(&client, kind).await;
     }

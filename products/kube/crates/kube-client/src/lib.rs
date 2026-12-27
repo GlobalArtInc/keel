@@ -2,6 +2,7 @@ pub mod account;
 mod address;
 pub mod catalog;
 mod client;
+mod create;
 mod credential;
 mod definitions;
 mod discovery;
@@ -41,6 +42,7 @@ mod tests;
 
 pub use address::{Name, Namespace, ObjectKind, ObjectName, Pinned, Scope, Server};
 pub use client::{Access, Client, FIELD_MANAGER, Version};
+pub use create::{NewObject, Taken};
 pub use credential::{Credential, SecretBytes, SecretText};
 pub use definitions::{Definition, Definitions};
 pub use discovery::{Discovery, Found, Served};

@@ -77,28 +77,7 @@ impl Object {
     }
 
     fn read(kind: ObjectKind, api_version: &str, mut value: Value) -> Result<Self, Error> {
-        let text = |pointer: &str| value.pointer(pointer).and_then(Value::as_str);
-        if kind.is_secret() || text("/kind") != Some(kind.kind()) {
-            return Err(Error::invalid(
-                "kind",
-                "this kind of object is not supported",
-            ));
-        }
-        if text("/apiVersion") != Some(api_version) {
-            return Err(Error::invalid(
-                "apiVersion",
-                "this version of the kind is not supported",
-            ));
-        }
-        let namespace = text("/metadata/namespace")
-            .filter(|namespace| !namespace.is_empty())
-            .map(Namespace::parse)
-            .transpose()
-            .ok()
-            .filter(|namespace| namespace.is_some() == kind.is_namespaced())
-            .ok_or_else(|| Error::invalid("metadata.namespace", "the namespace is not valid"))?;
-        let name = ObjectName::parse(text("/metadata/name").unwrap_or_default())
-            .map_err(|_| Error::invalid("metadata.name", "the name is not valid"))?;
+        let (namespace, name) = seat(&kind, api_version, &value)?;
         let managed = value
             .get_mut("metadata")
             .and_then(Value::as_object_mut)
@@ -230,14 +209,6 @@ impl Client {
         self.replace(object, false).await
     }
 
-    pub async fn dry_run_create(&self, object: &Object) -> Result<Object, Error> {
-        self.add(object, true).await
-    }
-
-    pub async fn create(&self, object: &Object) -> Result<Object, Error> {
-        self.add(object, false).await
-    }
-
     async fn replace(&self, object: &Object, dry: bool) -> Result<Object, Error> {
         if object.resource_version().is_none() {
             return Err(Error::invalid(
@@ -246,35 +217,8 @@ impl Client {
             ));
         }
         let path = place(&object.kind, object.namespace.as_ref())?.name(&object.name);
-        self.write(object, Method::PUT, "update", path, dry).await
-    }
-
-    async fn add(&self, object: &Object, dry: bool) -> Result<Object, Error> {
-        if object.resource_version().is_some() {
-            return Err(Error::invalid(
-                "metadata.resourceVersion",
-                "a new object has no version yet",
-            ));
-        }
-        let path = place(&object.kind, object.namespace.as_ref())?;
-        self.write(object, Method::POST, "create", path, dry).await
-    }
-
-    async fn write(
-        &self,
-        object: &Object,
-        method: Method,
-        verb: &'static str,
-        path: Path,
-        dry: bool,
-    ) -> Result<Object, Error> {
-        let mut path = path
-            .query("fieldManager", FIELD_MANAGER)
-            .query("fieldValidation", "Strict");
-        if dry {
-            path = path.query("dryRun", "All");
-        }
-        let call = Call::new(method, verb, path).json(JSON, &object.value)?;
+        let call =
+            Call::new(Method::PUT, "update", written(path, dry)).json(JSON, &object.value)?;
         checked(
             self.wire.decode(&self.wire.answer(call).await?)?,
             &object.kind,
@@ -351,7 +295,48 @@ fn is_item(mark: &str, index: usize, item: &Value) -> bool {
     }
 }
 
-fn place(kind: &ObjectKind, namespace: Option<&Namespace>) -> Result<Path, Error> {
+pub(crate) fn written(path: Path, dry: bool) -> Path {
+    let path = path
+        .query("fieldManager", FIELD_MANAGER)
+        .query("fieldValidation", "Strict");
+    if dry {
+        path.query("dryRun", "All")
+    } else {
+        path
+    }
+}
+
+pub(crate) fn seat(
+    kind: &ObjectKind,
+    api_version: &str,
+    value: &Value,
+) -> Result<(Option<Namespace>, ObjectName), Error> {
+    let text = |pointer: &str| value.pointer(pointer).and_then(Value::as_str);
+    if kind.is_secret() || text("/kind") != Some(kind.kind()) {
+        return Err(Error::invalid(
+            "kind",
+            "this kind of object is not supported",
+        ));
+    }
+    if text("/apiVersion") != Some(api_version) {
+        return Err(Error::invalid(
+            "apiVersion",
+            "this version of the kind is not supported",
+        ));
+    }
+    let namespace = text("/metadata/namespace")
+        .filter(|namespace| !namespace.is_empty())
+        .map(Namespace::parse)
+        .transpose()
+        .ok()
+        .filter(|namespace| namespace.is_some() == kind.is_namespaced())
+        .ok_or_else(|| Error::invalid("metadata.namespace", "the namespace is not valid"))?;
+    let name = ObjectName::parse(text("/metadata/name").unwrap_or_default())
+        .map_err(|_| Error::invalid("metadata.name", "the name is not valid"))?;
+    Ok((namespace, name))
+}
+
+pub(crate) fn place(kind: &ObjectKind, namespace: Option<&Namespace>) -> Result<Path, Error> {
     if kind.is_secret() {
         return Err(Error::invalid(
             "kind",

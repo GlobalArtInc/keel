@@ -10,6 +10,9 @@ use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Number, Value};
 use zeroize::Zeroizing;
 
+pub(crate) const OPENS: &str = "---";
+pub(crate) const CLOSES: &str = "...";
+
 const FILE: Rules = Rules {
     text: 256 << 10,
     flows: 1024,
@@ -77,6 +80,10 @@ pub(crate) fn read(text: &str) -> Result<Fields, Fault> {
 }
 
 pub(crate) fn load(text: &str, rules: &Rules) -> Result<Node, Flaw> {
+    load_within(text, rules, &Cell::new(rules.values))
+}
+
+pub(crate) fn load_within(text: &str, rules: &Rules, values: &Cell<usize>) -> Result<Node, Flaw> {
     if text.len() > rules.text {
         return Err(Flaw::at(Defect::TooLarge, text, 0));
     }
@@ -93,7 +100,7 @@ pub(crate) fn load(text: &str, rules: &Rules) -> Result<Node, Flaw> {
     let ledger = Ledger {
         rules,
         bytes: Cell::new(text.len() * 2 + 64),
-        values: Cell::new(rules.values),
+        values,
         found: Cell::new(None),
     };
     let loader = Loader {
@@ -147,19 +154,15 @@ fn unplaced(text: &str) -> Flaw {
 }
 
 fn second_document(text: &str) -> usize {
-    let marked = |line: &str, mark: &str| {
-        line.strip_prefix(mark)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
-    };
     let (mut opened, mut closed) = (false, false);
     for (index, line) in text.lines().enumerate() {
         let plain = line.trim();
         if plain.is_empty() || plain.starts_with('#') {
             continue;
         }
-        if marked(line, "...") {
+        if marked(line, CLOSES).is_some() {
             closed = opened;
-        } else if closed || (opened && marked(line, "---")) {
+        } else if closed || (opened && marked(line, OPENS).is_some()) {
             return index + 1;
         } else {
             opened = true;
@@ -168,7 +171,12 @@ fn second_document(text: &str) -> usize {
     1
 }
 
-fn is_break(sign: char) -> bool {
+pub(crate) fn marked<'t>(line: &'t str, mark: &str) -> Option<&'t str> {
+    line.strip_prefix(mark)
+        .filter(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+}
+
+pub(crate) fn is_break(sign: char) -> bool {
     matches!(sign, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
@@ -238,7 +246,7 @@ impl Node {
 struct Ledger<'r> {
     rules: &'r Rules,
     bytes: Cell<usize>,
-    values: Cell<usize>,
+    values: &'r Cell<usize>,
     found: Cell<Option<Defect>>,
 }
 

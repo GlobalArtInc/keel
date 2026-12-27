@@ -302,6 +302,7 @@ fn failed(error: &Error) -> Failure {
         | Error::Unsent(_) => ("error", ""),
         Error::NotFound { text }
         | Error::Conflict { text }
+        | Error::Exists { text }
         | Error::Invalid { text, .. }
         | Error::Broken { text, .. } => ("error", text.as_str()),
     };
