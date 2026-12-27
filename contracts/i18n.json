@@ -30,7 +30,9 @@
         "keel.menu.logs",
         "keel.menu.tasks",
         "keel.shell.menu.all",
-        "task.menu.queue"
+        "task.menu.queue",
+        "backup.storage.done",
+        "backup.storage.error.held"
       ]
     },
     {
@@ -103,7 +105,17 @@
         "products/panel/crates/hosting-ssl/i18n": ["hosting.certificate"],
         "products/panel/crates/dns-peer/i18n": ["dns_peer"]
       },
-      "retired": ["import.plan.dns_off", "hosting.service.menu.server"]
+      "retired": [
+        "import.plan.dns_off",
+        "hosting.service.menu.server",
+        "hosting.backup.column.error",
+        "hosting.backup.error.gone",
+        "hosting.backup.schedule.column.schedule",
+        "hosting.backup.schedule.page.main",
+        "hosting.backup.state.active",
+        "hosting.backup.state.error",
+        "hosting.backup.state.pending"
+      ]
     }
   ]
 }
