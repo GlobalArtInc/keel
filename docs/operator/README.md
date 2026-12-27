@@ -654,9 +654,9 @@ The backup of the installation, `keel backup`, does not hold the PostgreSQL data
 ## A storage for copies
 
 Copies that lie only on this server are lost together with it. The panel can be connected to an S3
-storage in another place. In this release it only connects and checks the storage, and sends no copies
-to it yet, so keep copying the archives off the host yourself. The screen is not in the menu: open
-`/f/backup.storage.list` at the address of the panel as an administrator.
+storage in another place and sends the backups of sites there. The backups of the panel itself are not
+sent yet, so keep copying those archives off the host yourself. An
+administrator opens the storages from the menu, or at `/f/backup.storage.list` of the panel.
 
 Prepare at the provider of the storage:
 
@@ -687,9 +687,51 @@ connection" in the menu of a row shows each step and what is wrong with it. "Dis
 address and the keys and leaves the files in the bucket. After that only the password opens the
 encrypted copies there, so change it first if you forgot it.
 
+### Which sites are copied
+
+One rule covers all sites. An administrator sets it in "Backups", "Rules"; a site can have a rule of its
+own there. The same can be done with a command. This one makes a backup of every site at 3 at night,
+keeps the 3 newest on this server and the 14 newest in the storage; the `id` of the storage is in the
+answer of `keel ctl backup.storage.list`:
+
+```
+runuser -u keel -- keel ctl hosting.backup.rule.edit enabled=true schedule="0 3 * * *" keepLocal=3 keepRemote=14 storage=<id>
+```
+
+`keel ctl hosting.backup.rule.get` shows the rule. A site with a schedule of its own keeps its time and
+its number of copies on the server. With `keepLocal=0` a backup leaves this server as soon as it has
+arrived in the storage. While the storage does not answer, at most two extra backups of a site wait
+here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
+`keepRemote=0` nothing more is sent, and the copies in the storage stay. Backups made before the rule
+named the storage are not sent there. Turning the rule off deletes nothing; old backups go only after a
+new one was made. A smaller `keepRemote` counts from the first new backup that has arrived in the
+storage, a larger one at once.
+
+A backup that is only in the storage is restored and downloaded like any other: the panel fetches it by
+itself, and the question before a restore names its size. For a restore the disk with
+`/var/lib/keel-panel-transfer` needs room for two archives of this size and 1 GiB more, and the disk with
+`/var/lib/keel-panel-backups` for one archive and 1 GiB. With less the restore fails and the site stays as
+it was. Other backups and restores wait meanwhile.
+
+When the storage does not give the copy, the task of a restore that you started yourself as an
+administrator names the reason. A task that a client started says only that the copy could not be
+fetched, to you as well; the reason is then in the log of the panel:
+
+```
+journalctl -u keel | grep "could not be brought back from its storage"
+```
+
+Once a storage is disconnected, the panel knows its copies no more; fetch the file from the bucket then
+and open it as described below. A backup that the agent of this server did not sign, or signed with an
+earlier key of its own, can be downloaded from the storage, but not restored here.
+
+When a site is deleted, its copies stay in the storage for 30 days. When you disconnect the storage, the
+question names the rule and the sites that send copies there. They send none after that and keep at least
+one copy on this server.
+
 ### The password for the copies
 
-Once the panel sends copies, it encrypts them on this server first, unless you turn "Encrypt the
+The panel encrypts the copies on this server before it sends them, unless you turn "Encrypt the
 copies" off. Without encryption everyone with access to the bucket can read them. The password is set
 now, while you connect the storage. It has at least 12 characters and no space at the beginning or the
 end. Keep it somewhere else than on this server and confirm that you did.

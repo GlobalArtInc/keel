@@ -105,7 +105,7 @@ impl Client {
     }
 }
 
-fn is_tag(tag: &str) -> bool {
+pub(crate) fn is_tag(tag: &str) -> bool {
     (1..=TAG_CAP).contains(&tag.len())
         && tag
             .bytes()

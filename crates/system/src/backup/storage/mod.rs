@@ -11,6 +11,7 @@ mod password;
 mod probe;
 mod reason;
 mod seal;
+pub mod uses;
 
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::EntityTrait;

@@ -1,19 +1,24 @@
-use std::path::PathBuf;
+use std::collections::BTreeSet;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::chrono_tz::Tz;
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
-use keel::sdk::tokio;
+use keel_hosting_web::api::Sites;
+use keel_system::backup::api::Copies;
 
-use crate::config::BackupConfig;
-use crate::run::{self, APPLY, NOT_READY, Restored};
+use crate::back::{self, Found};
+use crate::run::{self, APPLY, Restored};
 use crate::{
-    CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, names, schedule,
+    CLASS, COPY_SETTLED, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rule,
+    schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
+pub(crate) const SITE_COPIES: &str = "hosting.backup.site.list";
 pub(crate) const SITES: &str = "hosting.backup.sites";
 pub(crate) const DUE: &str = "hosting.backup.due";
 
@@ -22,11 +27,17 @@ const RESTORE: &str = "hosting.backup.restore";
 const PREVIEW: &str = "hosting.backup.preview";
 const DELETE: &str = "hosting.backup.delete";
 const DOWNLOAD: &str = "hosting.backup.download";
-const RUN: &str = "hosting.backup.run";
+pub(crate) const RUN: &str = "hosting.backup.run";
 const SITE_LIST: &str = "hosting.site.list";
-const GONE: &str = "hosting.backup.error.gone";
+const SEND: &str = "hosting.backup.send";
+const WITHOUT_ARCHIVE: &str = "!available";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
+const FROM_HERE: &str = "hosting.backup.confirm.from_here";
+const FROM_STORAGE_MIB: &str = "hosting.backup.confirm.from_storage_mib";
+const FROM_STORAGE_GIB: &str = "hosting.backup.confirm.from_storage_gib";
+const MIB: u64 = 1 << 20;
+const GIB: u64 = 1 << 30;
 const CONTENT_TYPE: &str = "application/zstd";
 const CHOICES: u32 = 20;
 
@@ -51,6 +62,8 @@ struct SitePick {
 struct Batch {
     #[schemars(length(min = 1))]
     ids: Vec<Id>,
+    #[serde(default)]
+    everywhere: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -79,70 +92,119 @@ struct SiteChoice {
     domain: String,
 }
 
+fn created_at() -> Column {
+    Column::new("createdAt", ColumnType::Datetime).sortable()
+}
+
+fn stage() -> Column {
+    Column::new("stage", ColumnType::Status).map(listed::STAGE_TONES)
+}
+
+fn bytes() -> Column {
+    Column::new("bytes", ColumnType::Bytes).sortable()
+}
+
+fn places() -> Column {
+    Column::new("places", ColumnType::Tags)
+}
+
+fn reason() -> Column {
+    Column::new("reason", ColumnType::Text).message()
+}
+
+fn scheduled() -> Column {
+    Column::new("scheduled", ColumnType::Boolean)
+}
+
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<backup::Model>>(LIST)
+    let screen = List::new("hosting.backup.list.title")
+        .search(["domain"])
+        .column(
+            Column::new("domain", ColumnType::Text)
+                .icon_from("icon")
+                .sortable()
+                .primary(),
+        )
+        .column(created_at())
+        .column(stage())
+        .column(places())
+        .column(reason())
+        .column(bytes())
+        .column(scheduled())
+        .column(
+            Column::new("accountId", ColumnType::Text)
+                .level(Level::Reseller)
+                .filter_remote("keel.account.options"),
+        );
+    copies(LIST, screen, listed::Listing::ByDate)
+}
+
+pub(crate) fn site_list() -> FunctionDef {
+    let screen = List::new("hosting.backup.site.list.title")
+        .scope([listed::SCOPE_SITE])
+        .column(created_at().primary())
+        .column(stage())
+        .column(bytes())
+        .column(places())
+        .column(reason())
+        .column(scheduled());
+    copies(SITE_COPIES, screen, listed::Listing::OfASite)
+}
+
+fn copies(name: &str, screen: List, listing: listed::Listing) -> FunctionDef {
+    let screen = screen
+        .action(
+            Action::new("create", ActionRole::New)
+                .screen(CREATE)
+                .params([("site", "$screen.params.site")])
+                .icon("plus"),
+        )
+        .action(
+            Action::new("download", ActionRole::Download)
+                .function(DOWNLOAD)
+                .params([("id", "$id")])
+                .hidden_if(WITHOUT_ARCHIVE),
+        )
+        .action(
+            Action::new("restore", ActionRole::Button)
+                .function(RESTORE)
+                .params([("id", "$id")])
+                .icon("history")
+                .hidden_if(WITHOUT_ARCHIVE)
+                .confirm_with(ConfirmDetails {
+                    destructive: true,
+                    items: Some("domain".to_owned()),
+                    input: None,
+                    from: Some(PREVIEW.to_owned()),
+                }),
+        )
+        .action(
+            Action::new("send", ActionRole::Group)
+                .function(SEND)
+                .icon("upload")
+                .hidden_if("!sendable"),
+        )
+        .action(
+            Action::new("delete", ActionRole::Delete)
+                .function(DELETE)
+                .confirm_with(ConfirmDetails {
+                    destructive: true,
+                    items: Some("domain".to_owned()),
+                    input: Some(ConfirmInput::Count),
+                    from: Some(parting::PREVIEW.to_owned()),
+                }),
+        )
+        .action(Action::new("refresh", ActionRole::Refresh))
+        .row_actions(["download", "restore", "send", "delete"])
+        .empty("hosting.backup.empty", Some("create"))
+        .invalidate_on([OWN_CHANGES, COPY_SETTLED]);
+    function::<ListQuery, Page<listed::Listed>>(name)
         .kind(Kind::List)
         .access(Level::User, READ)
         .owned::<backup::Entity>()
-        .ui(List::new("hosting.backup.list.title")
-            .search(["domain"])
-            .column(Column::new("domain", ColumnType::Text).sortable().primary())
-            .column(Column::new("createdAt", ColumnType::Datetime).sortable())
-            .column(Column::new("bytes", ColumnType::Number).sortable())
-            .column(Column::new("scheduled", ColumnType::Boolean))
-            .column(
-                Column::new("state", ColumnType::Status)
-                    .map([
-                        (STATE_PENDING, Tone::Neutral),
-                        (STATE_ACTIVE, Tone::Success),
-                        (STATE_ERROR, Tone::Danger),
-                    ])
-                    .filter_options([STATE_PENDING, STATE_ACTIVE, STATE_ERROR]),
-            )
-            .column(Column::new("error", ColumnType::Text).message())
-            .column(
-                Column::new("accountId", ColumnType::Text)
-                    .level(Level::Reseller)
-                    .filter_remote("keel.account.options"),
-            )
-            .action(
-                Action::new("create", ActionRole::New)
-                    .screen(CREATE)
-                    .icon("plus"),
-            )
-            .action(
-                Action::new("download", ActionRole::Download)
-                    .function(DOWNLOAD)
-                    .params([("id", "$id")]),
-            )
-            .action(
-                Action::new("restore", ActionRole::Button)
-                    .function(RESTORE)
-                    .params([("id", "$id")])
-                    .icon("history")
-                    .confirm_with(ConfirmDetails {
-                        destructive: true,
-                        items: Some("domain".to_owned()),
-                        input: None,
-                        from: Some(PREVIEW.to_owned()),
-                    }),
-            )
-            .action(
-                Action::new("delete", ActionRole::Delete)
-                    .function(DELETE)
-                    .confirm_with(ConfirmDetails {
-                        destructive: true,
-                        items: Some("domain".to_owned()),
-                        input: Some(ConfirmInput::Count),
-                        ..ConfirmDetails::default()
-                    }),
-            )
-            .action(Action::new("refresh", ActionRole::Refresh))
-            .row_actions(["download", "restore", "delete"])
-            .empty("hosting.backup.empty", Some("create"))
-            .invalidate_on(["hosting.backup.*"]))
+        .ui(screen)
         .default_sort("createdAt", SortDir::Desc)
-        .source(entity_source::<backup::Entity>())
+        .source(listing)
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -193,27 +255,46 @@ pub(crate) fn preview() -> FunctionDef {
         .access(Level::User, MANAGE)
         .owned::<backup::Entity>()
         .handler(|call: Call<Pick>| async move {
-            let row = run::load(call.db(), &call.params().id).await?;
+            let row = run::finished(call.db(), &call.params().id).await?;
+            let coming = Found::of(&call, &row).await?.coming(&row)?;
             let texts = call.require::<dyn Texts>()?;
             let lang = &call.principal().lang;
-            Ok(previewed(row, |key| texts.text(lang, key, &Value::Null)))
+            let stored = coming.map(|coming| coming.bytes);
+            Ok(previewed(row, call.tz(), stored, |key, params| {
+                texts.text(lang, key, params)
+            }))
         })
 }
 
-fn previewed(row: backup::Model, say: impl Fn(&str) -> Option<String>) -> ConfirmPreview {
-    let mut keys = vec![RESTORES];
+fn previewed(
+    row: backup::Model,
+    tz: Tz,
+    stored: Option<u64>,
+    say: impl Fn(&str, &Value) -> Option<String>,
+) -> ConfirmPreview {
+    let mut said = vec![(RESTORES, Value::Null)];
     if !row.postgres.0.is_empty() {
-        keys.push(RESTORES_POSTGRES);
+        said.push((RESTORES_POSTGRES, Value::Null));
     }
-    let text: Vec<String> = keys
+    said.push(stored.map_or((FROM_HERE, Value::Null), from_storage));
+    let text: Vec<String> = said
         .into_iter()
-        .map(|key| say(key).unwrap_or_else(|| key.to_owned()))
+        .map(|(key, params)| say(key, &params).unwrap_or_else(|| key.to_owned()))
         .collect();
     ConfirmPreview {
         text: Some(text.join(" ")),
-        items: vec![row.domain],
+        items: vec![parting::dated(&row.domain, row.created_at, tz)],
         ..ConfirmPreview::default()
     }
+}
+
+fn from_storage(bytes: u64) -> (&'static str, Value) {
+    if bytes < GIB {
+        return (FROM_STORAGE_MIB, json!({ "size": bytes.div_ceil(MIB) }));
+    }
+    let tenths = bytes.saturating_mul(10).div_ceil(GIB);
+    let size = format!("{}.{}", tenths / 10, tenths % 10);
+    (FROM_STORAGE_GIB, json!({ "size": size }))
 }
 
 pub(crate) fn delete() -> FunctionDef {
@@ -223,11 +304,21 @@ pub(crate) fn delete() -> FunctionDef {
         .key("ids")
         .owned::<backup::Entity>()
         .handler(|call: Call<Batch>| async move {
-            let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let files = run::drop_backups(call.tx()?, backup::Column::Id.is_in(ids)).await?;
-            let deleted = u64::try_from(files.len()).unwrap_or(u64::MAX);
-            run::forget_after_commit(&call, files)?;
-            Ok(Deleted { deleted })
+            let params = call.params();
+            let ids: Vec<String> = params.ids.iter().map(ToString::to_string).collect();
+            let chosen = backup::Column::Id.is_in(ids);
+            let copies = call.require::<dyn Copies>()?;
+            let tx = call.tx()?;
+            let parted = if params.everywhere {
+                part::everywhere(tx, copies.as_ref(), chosen).await?
+            } else {
+                let now = call.require::<dyn Clock>()?.now();
+                part::here(tx, copies.as_ref(), now, chosen).await?
+            };
+            run::forget_after_commit(&call, parted.files)?;
+            Ok(Deleted {
+                deleted: parted.backups,
+            })
         })
 }
 
@@ -236,21 +327,16 @@ pub(crate) fn download() -> FunctionDef {
         .access(Level::User, READ)
         .owned::<backup::Entity>()
         .download(|call: Call<Pick>| async move {
-            let id = call.params().id;
-            let row = run::load(call.db(), &id).await?;
-            if row.state != STATE_ACTIVE {
-                return Err(KeelError::conflict(NOT_READY).param("id", id.to_string()));
-            }
-            let path = PathBuf::from(call.config::<BackupConfig>()?.archive_path(&row.file));
-            if tokio::fs::symlink_metadata(&path).await.is_err() {
-                return Err(KeelError::not_found(GONE).param("id", id.to_string()));
-            }
-            Ok(Download::file(
-                names::download_of(&row.domain, row.created_at),
-                CONTENT_TYPE,
-                path,
-            )
-            .into())
+            let row = run::finished(call.db(), &call.params().id).await?;
+            let name = names::download_of(&row.domain, row.created_at);
+            let download = match Found::of(&call, &row).await? {
+                Found::Here(path) => Download::file(name, CONTENT_TYPE, path),
+                Found::Stored { copy, .. } => {
+                    let opened = back::opened(&call, &row, copy).await?;
+                    Download::new(name, CONTENT_TYPE, opened.body).sized(opened.size)
+                }
+            };
+            Ok(download.into())
         })
 }
 
@@ -261,6 +347,12 @@ pub(crate) fn sites() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
+            if !query.values.is_empty() {
+                return sites_named(&call, &query.values).await;
+            }
+            if query.search.parse::<Id>().is_ok() {
+                return sites_named(&call, std::slice::from_ref(&query.search)).await;
+            }
             let limit = if query.limit == 0 {
                 CHOICES
             } else {
@@ -282,6 +374,22 @@ pub(crate) fn sites() -> FunctionDef {
                 total: None,
             })
         })
+}
+
+async fn sites_named(call: &Call<OptionsQuery>, ids: &[String]) -> Result<Choices> {
+    let standing = call
+        .require::<dyn Sites>()?
+        .standing_in(call.db(), call.account_scope())
+        .await?;
+    Ok(Choices {
+        data: standing
+            .into_iter()
+            .filter(|site| ids.contains(&site.id))
+            .map(|site| Choice::new(site.id, site.domain))
+            .collect(),
+        more: false,
+        total: None,
+    })
 }
 
 pub(crate) fn scheduled_run() -> FunctionDef {
@@ -315,11 +423,15 @@ pub(crate) fn due() -> FunctionDef {
                     "site backups whose tasks are over were still pending; their outcome could not be written"
                 );
             }
-            let due = schedule::Entity::find()
+            let is_rule_due = rule_came_due(tx, now).await?;
+            let mut due = schedule::Entity::find()
+                .filter(schedule::Column::Mode.eq(schedule::OWN))
                 .filter(schedule::Column::NextAt.lte(now))
-                .order_by_asc(schedule::Column::NextAt)
+                .order_by_asc(schedule::Column::Id)
+                .lock_exclusive()
                 .all(tx)
                 .await?;
+            due.sort_by_key(|row| row.next_at);
             let mut sites = Vec::with_capacity(due.len());
             for row in due {
                 let (_, next) = names::next_run(&row.schedule, now)?;
@@ -330,6 +442,9 @@ pub(crate) fn due() -> FunctionDef {
                     .exec(tx)
                     .await?;
                 sites.push(row.site_id);
+            }
+            if is_rule_due {
+                sites.extend(under_the_rule(&call, tx).await?);
             }
             if call.require::<dyn Components>()?.paused(DUE) {
                 tracing::info!(
@@ -345,7 +460,40 @@ pub(crate) fn due() -> FunctionDef {
         })
 }
 
-async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
+async fn rule_came_due(tx: &Db, now: DateTime<Utc>) -> Result<bool> {
+    let Some(rule) = rule::of_sites()
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .filter(|rule| rule.enabled && rule.next_at <= now)
+    else {
+        return Ok(false);
+    };
+    let (_, next) = names::next_run(&rule.schedule, now)?;
+    rule::Entity::update_many()
+        .col_expr(rule::Column::NextAt, Expr::value(next))
+        .col_expr(rule::Column::UpdatedAt, Expr::value(now))
+        .filter(rule::Column::Id.eq(rule.id.as_str()))
+        .exec(tx)
+        .await?;
+    Ok(true)
+}
+
+pub(crate) async fn under_the_rule<P>(call: &Call<P>, tx: &Db) -> Result<Vec<String>> {
+    let excepted: BTreeSet<String> = schedule::Entity::find()
+        .select_only()
+        .column(schedule::Column::SiteId)
+        .into_tuple::<String>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .collect();
+    let mut sites = call.require::<dyn Sites>()?.standing(tx).await?;
+    sites.retain(|site| !excepted.contains(site));
+    Ok(sites)
+}
+
+pub(crate) async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
     if sites.is_empty() || !run::databases_paused(call)? {
         return Ok(sites);
     }
@@ -375,26 +523,39 @@ async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
     Ok(ready)
 }
 
+pub(crate) fn run_of(site: &str, principal: Principal, request_id: &str) -> TaskSpec {
+    TaskSpec {
+        function: RUN.to_owned(),
+        params: json!({ "site": site }),
+        principal,
+        class: CLASS.to_owned(),
+        sequence: Vec::new(),
+        resumable: false,
+        request_id: Some(request_id.to_owned()),
+    }
+}
+
 fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
     if sites.is_empty() {
         return Ok(());
     }
     let runner = call.require::<dyn TaskRunner>()?;
     call.after_commit(move |ctx| async move {
+        let mut outcome = Ok(());
         for site in sites {
-            runner
-                .spawn(TaskSpec {
-                    function: RUN.to_owned(),
-                    params: json!({ "site": site }),
-                    principal: ctx.principal().clone(),
-                    class: CLASS.to_owned(),
-                    sequence: Vec::new(),
-                    resumable: false,
-                    request_id: Some(ctx.request_id().to_owned()),
-                })
-                .await?;
+            let spawned = runner
+                .spawn(run_of(&site, ctx.principal().clone(), ctx.request_id()))
+                .await;
+            if let Err(error) = spawned {
+                tracing::error!(
+                    site,
+                    error = %error,
+                    "the scheduled backup of a site could not be started; the other sites go on"
+                );
+                outcome = outcome.and(Err(error));
+            }
         }
-        Ok(())
+        outcome
     });
     Ok(())
 }
@@ -402,6 +563,7 @@ fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::STATE_ACTIVE;
 
     #[test]
     fn a_restore_is_asked_for_in_a_write_and_nothing_that_waits_for_the_host_holds_one() {
@@ -414,9 +576,9 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_names_the_rights_it_leaves_out_only_where_the_backup_holds_postgres() {
-        let now = keel::sdk::chrono::Utc::now();
-        let shown = |postgres: &[&str]| {
+    fn a_restore_names_the_rights_it_leaves_out_and_where_the_backup_comes_from() {
+        let now = DateTime::<Utc>::UNIX_EPOCH;
+        let shown = |postgres: &[&str], stored: Option<u64>| {
             let row = backup::Model {
                 id: "b1".to_owned(),
                 account_id: "a1".to_owned(),
@@ -430,17 +592,34 @@ mod tests {
                 scheduled: false,
                 state: STATE_ACTIVE.to_owned(),
                 error: None,
+                local: stored.is_none(),
+                digest: None,
+                tag: None,
+                storage_id: None,
+                keep_remote: None,
+                unsent: None,
                 created_at: now,
                 updated_at: now,
             };
-            previewed(row, |key| Some(format!("<{key}>")))
+            previewed(row, Tz::UTC, stored, |key, params| {
+                Some(format!("<{key}{}>", params["size"]))
+            })
         };
-        let plain = shown(&[]);
-        assert_eq!(plain.text, Some(format!("<{RESTORES}>")));
-        assert_eq!(plain.items, ["a.org"]);
+        let plain = shown(&[], None);
         assert_eq!(
-            shown(&["shop"]).text,
-            Some(format!("<{RESTORES}> <{RESTORES_POSTGRES}>"))
+            plain.text,
+            Some(format!("<{RESTORES}null> <{FROM_HERE}null>"))
+        );
+        assert_eq!(plain.items, ["a.org, 1970-01-01 00:00"]);
+        assert_eq!(
+            shown(&["shop"], Some(1)).text,
+            Some(format!(
+                "<{RESTORES}null> <{RESTORES_POSTGRES}null> <{FROM_STORAGE_MIB}1>"
+            ))
+        );
+        assert_eq!(
+            shown(&[], Some(GIB + 1)).text,
+            Some(format!("<{RESTORES}null> <{FROM_STORAGE_GIB}\"1.1\">"))
         );
     }
 }

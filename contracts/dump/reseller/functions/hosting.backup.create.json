@@ -78,17 +78,14 @@
       "state": {
         "type": "string"
       },
-      "error": {
-        "type": [
-          "string",
-          "null"
-        ]
-      },
-      "createdAt": {
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "local": {
+        "type": "boolean"
+      },
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }
@@ -103,6 +100,7 @@
       "mailboxes",
       "scheduled",
       "state",
+      "local",
       "createdAt",
       "updatedAt"
     ]

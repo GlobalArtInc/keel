@@ -3,8 +3,9 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::serde_json;
 use keel::sdk::system::ContextExt;
 use keel_host::api::{HostExecutor, Origin};
+use keel_system::backup::api::Copies;
 
-use crate::{PRODUCT, backup, run, schedule};
+use crate::{PRODUCT, backup, part, run, schedule};
 
 pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
     let now = ctx.require::<dyn Clock>()?.now();
@@ -20,16 +21,20 @@ pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
     let executor = ctx.require::<dyn HostExecutor>()?;
     ctx.spawn(async move {
         let host = executor.on(Origin::installation(PRODUCT, &started.to_string()));
-        match run::sweep_dumps(&host, &started).await {
-            Ok(0) => {}
-            Ok(files) => tracing::warn!(
-                files,
-                "removed the dumps that site backups and restores cut short by the last stop had left"
-            ),
-            Err(error) => tracing::error!(
-                error = %error,
-                "the dumps left by site backups and restores cut short by the last stop were not all removed; the next start tries again"
-            ),
+        for (root, run_of) in run::LEFT_BEHIND {
+            match run::sweep(&host, root, run_of, &started).await {
+                Ok(0) => {}
+                Ok(files) => tracing::warn!(
+                    root,
+                    files,
+                    "removed the files that site backups and restores cut short by the last stop had left"
+                ),
+                Err(error) => tracing::error!(
+                    root,
+                    error = %error,
+                    "the files left by site backups and restores cut short by the last stop were not all removed; the next start tries again"
+                ),
+            }
         }
     });
     Ok(())
@@ -39,19 +44,22 @@ pub(crate) fn contribution() -> AccountLifecycle {
     AccountLifecycle::new().on_delete(|call: Call<Id>| async move {
         let account = call.params().to_string();
         let tx = call.tx()?;
+        let copies = call.require::<dyn Copies>()?;
+        let now = call.require::<dyn Clock>()?.now();
+        let theirs = backup::Column::AccountId.eq(account.as_str());
+        let parted = part::with_the_site(tx, copies.as_ref(), now, theirs).await?;
         schedule::Entity::delete_many()
             .filter(schedule::Column::AccountId.eq(account.as_str()))
             .exec(tx)
             .await?;
-        let files = run::drop_backups(tx, backup::Column::AccountId.eq(account.as_str())).await?;
         if let Some(task) = call.task() {
             task.log(&format!(
                 "removed {} site backup(s) of account {account}",
-                files.len()
+                parted.backups
             ))
             .await?;
         }
-        run::forget_after_commit(&call, files)
+        run::forget_after_commit(&call, parted.files)
     })
 }
 
@@ -59,10 +67,13 @@ pub(crate) async fn forget_sites(call: Call<Value>) -> Result<()> {
     let ids: Vec<Id> = serde_json::from_value(call.params()["ids"].clone())?;
     let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
     let tx = call.tx()?;
+    let copies = call.require::<dyn Copies>()?;
+    let now = call.require::<dyn Clock>()?.now();
+    let theirs = backup::Column::SiteId.is_in(ids.clone());
+    let parted = part::with_the_site(tx, copies.as_ref(), now, theirs).await?;
     schedule::Entity::delete_many()
-        .filter(schedule::Column::SiteId.is_in(ids.clone()))
+        .filter(schedule::Column::SiteId.is_in(ids))
         .exec(tx)
         .await?;
-    let files = run::drop_backups(tx, backup::Column::SiteId.is_in(ids)).await?;
-    run::forget_after_commit(&call, files)
+    run::forget_after_commit(&call, parted.files)
 }

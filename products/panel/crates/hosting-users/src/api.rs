@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
@@ -69,6 +70,10 @@ pub trait HostingHomes: Send + Sync {
         path: &str,
         page: &StarterPage,
     ) -> Result<Prepared>;
+}
+
+pub trait HostingTransfer: Send + Sync {
+    fn path(&self, name: &str) -> Result<PathBuf>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

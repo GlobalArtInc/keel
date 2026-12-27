@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.8.0-rc.47",
+    "version": "0.8.0-rc.48",
     "api": 1
   },
   "products": [
@@ -182,26 +182,26 @@
         {
           "path": "panel/backup",
           "label": "hosting.backup.menu.backup",
-          "func": "hosting.backup.list",
+          "func": "hosting.backup.overview",
           "kind": "list",
           "icon": "archive",
           "order": 60,
           "children": [
             {
               "path": "panel/backup/backups",
-              "label": "hosting.backup.list.title",
-              "func": "hosting.backup.list",
+              "label": "hosting.backup.menu.copies",
+              "func": "hosting.backup.overview",
               "kind": "list",
               "icon": "archive",
               "order": 10
             },
             {
               "path": "panel/backup/backup-schedules",
-              "label": "hosting.backup.schedule.list.title",
+              "label": "hosting.backup.menu.schedules",
               "func": "hosting.backup.schedule.list",
               "kind": "list",
               "icon": "calendar",
-              "order": 20
+              "order": 40
             }
           ]
         },

@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use keel_sdk::chrono::{DateTime, Utc};
@@ -9,12 +9,17 @@ use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     Set,
 };
-use keel_sdk::system::{Installation, TaskRunner, TaskSpec};
+use keel_sdk::system::{Installation, SecretCipher, TaskRunner, TaskSpec};
 
 use super::entity::{ActiveModel, Column, Entity, Model};
+use super::fetch::{Fetched, fetched};
+use super::open::Opened;
+use super::pass::due_now;
+use super::read::Held;
 use super::room::Plan;
 use super::{CLEAN, DELETING, ERROR, QUEUED, SEND, SENDING, STORED};
 use crate::backup::storage::reason::parted;
+use crate::backup::storage::uses::StorageUse;
 use crate::backup::storage::{WORKS, entity as storage, missing};
 use crate::cron::api::owner;
 use crate::tasks::api::waiting;
@@ -126,6 +131,8 @@ pub trait Copies: Send + Sync {
 
     async fn of(&self, db: &Db, source: &str, ids: &[String]) -> Result<Vec<CopyView>>;
 
+    async fn hurry(&self, tx: &Db, source: &str, ids: &[String]) -> Result<usize>;
+
     async fn forget(&self, tx: &Db, source: &str, ids: &[String]) -> Result<()>;
 
     async fn release(
@@ -135,12 +142,24 @@ pub trait Copies: Send + Sync {
         ids: &[String],
         until: DateTime<Utc>,
     ) -> Result<()>;
+
+    async fn fetch(
+        &self,
+        db: &Db,
+        id: Id,
+        into: &Path,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<Fetched>;
+
+    async fn open(&self, db: &Db, id: Id) -> Result<Opened>;
 }
 
 pub(super) struct Parts {
     runner: Arc<dyn TaskRunner>,
     pub clock: Arc<dyn Clock>,
+    pub cipher: Arc<dyn SecretCipher>,
     pub instance: Option<Id>,
+    pub uses: Vec<StorageUse>,
 }
 
 #[derive(Default)]
@@ -164,7 +183,9 @@ pub(super) fn filled(ctx: &Context) -> Result<()> {
     let parts = Parts {
         runner: ctx.require::<dyn TaskRunner>()?,
         clock: ctx.require::<dyn Clock>()?,
+        cipher: ctx.require::<dyn SecretCipher>()?,
         instance: ctx.require::<Installation>()?.instance,
+        uses: ctx.contributions::<StorageUse>().cloned().collect(),
     };
     ctx.require::<Ledger>()?
         .parts
@@ -326,11 +347,39 @@ impl Copies for Ledger {
             .collect()
     }
 
+    async fn hurry(&self, tx: &Db, source: &str, ids: &[String]) -> Result<usize> {
+        let now = self.parts()?.clock.now();
+        let storages = holding(tx, source, ids).await?;
+        let held = storages.iter().map(|storage| storage.id.as_str());
+        let waiting: Vec<(String, String)> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(Column::StorageId)
+            .filter(Column::StorageId.is_in(held))
+            .filter(Column::Source.eq(source))
+            .filter(of_sources(ids))
+            .filter(Column::State.eq(QUEUED))
+            .order_by_asc(Column::Id)
+            .lock_exclusive()
+            .into_tuple()
+            .all(tx)
+            .await?;
+        let (copies, theirs): (Vec<String>, BTreeSet<String>) = waiting.into_iter().unzip();
+        let hurried = copies.len();
+        due_now(tx, copies, now).await?;
+        for storage in storages {
+            if theirs.contains(&storage.id) {
+                self.send(tx, &storage.id, storage.state != WORKS).await?;
+            }
+        }
+        Ok(hurried)
+    }
+
     async fn forget(&self, tx: &Db, source: &str, ids: &[String]) -> Result<()> {
         let now = self.parts()?.clock.now();
         for storage in holding(tx, source, ids).await? {
             let unwanted = Condition::all()
-                .add(Column::StorageId.eq(storage.as_str()))
+                .add(Column::StorageId.eq(storage.id.as_str()))
                 .add(Column::Source.eq(source))
                 .add(of_sources(ids))
                 .add(Column::State.ne(DELETING));
@@ -346,7 +395,7 @@ impl Copies for Ledger {
                 .exec(tx)
                 .await?;
             if marked.rows_affected > 0 {
-                self.clean(tx, &storage, false).await?;
+                self.clean(tx, &storage.id, false).await?;
             }
         }
         Ok(())
@@ -365,7 +414,7 @@ impl Copies for Ledger {
                 .col_expr(Column::ExpiresAt, Expr::value(until))
                 .col_expr(Column::AccountId, Expr::value(Option::<String>::None))
                 .col_expr(Column::UpdatedAt, Expr::value(now))
-                .filter(Column::StorageId.eq(storage.as_str()))
+                .filter(Column::StorageId.eq(storage.id.as_str()))
                 .filter(Column::Source.eq(source))
                 .filter(of_sources(ids))
                 .filter(Column::State.ne(DELETING))
@@ -374,9 +423,24 @@ impl Copies for Ledger {
         }
         Ok(())
     }
+
+    async fn fetch(
+        &self,
+        db: &Db,
+        id: Id,
+        into: &Path,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<Fetched> {
+        let held = Held::of(db, self.parts()?, id).await?;
+        fetched(held, into, stopped).await
+    }
+
+    async fn open(&self, db: &Db, id: Id) -> Result<Opened> {
+        Opened::of(Held::of(db, self.parts()?, id).await?).await
+    }
 }
 
-async fn holding(tx: &Db, source: &str, ids: &[String]) -> Result<Vec<String>> {
+async fn holding(tx: &Db, source: &str, ids: &[String]) -> Result<Vec<storage::Model>> {
     let storages: Vec<String> = Entity::find()
         .select_only()
         .column(Column::StorageId)
@@ -392,10 +456,7 @@ async fn holding(tx: &Db, source: &str, ids: &[String]) -> Result<Vec<String>> {
         .order_by_asc(storage::Column::Id)
         .lock(LockType::KeyShare)
         .all(tx)
-        .await?
-        .into_iter()
-        .map(|storage| storage.id)
-        .collect())
+        .await?)
 }
 
 fn of_sources(ids: &[String]) -> SimpleExpr {
@@ -444,7 +505,7 @@ fn unfit(field: &str) -> KeelError {
     KeelError::internal(ERROR_PARCEL).param("field", field)
 }
 
-fn unread(row: &Model, field: &str) -> KeelError {
+pub(super) fn unread(row: &Model, field: &str) -> KeelError {
     KeelError::internal(ERROR_ROW)
         .param("id", row.id.as_str())
         .param("field", field)

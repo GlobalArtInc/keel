@@ -1242,6 +1242,275 @@ therefore still bring back any old archive of this server that the agent vouched
 deleted site among them, and unpack its files, dumps and mail into another site of the same server.
 It cannot change what is in the archive.
 
+**One rule and its exceptions.** `hosting_backup_rule` holds one row for all sites: whether it is on,
+when it runs, how many copies stay on the server (0 to 30), how many in the storage (0 to 365) and
+which storage. Without a row, or with the rule off, only sites with a schedule of their own are backed
+up. A row of `hosting_backup_schedule` is an exception for one site. With `mode` `own` the site has its
+own time, and each of its numbers may be its own or, when it is `NULL`, that of the rule; the number on
+the server falls back to `keep`, which the client sets. With `mode` `off` the site is not backed up by
+schedule, and `next_at` of its row is in the year 9999. A backup by hand is still possible, both for
+such a site and while the rule is off: nothing is sent then, and the server keeps the number of the row
+or of the rule, but at least 7. An exception
+sends copies to a storage of its own only with a number of its own, and 0 copies on the server need a
+storage and at least 1 copy there. One function without side effects, `Plan::of`, makes the plan of a
+site out of the two rows. A backup reads the plan when it starts and keeps the storage in its row,
+together with the number of copies the plan wanted there (`keep_remote`).
+
+**On the way to the storage.** After an archive is made, the agent vouches for it, and the digest, the
+tag and the row of the copy are written in one transaction. The copy carries the domain, the names of
+the databases and mailboxes, the time and the tag, so it can be understood without the row of the
+backup. A failure here never harms the backup: it stays `active`, the reason is in `unsent`, which only
+an administrator sees, and the hourly job tries again. An archive without a recorded digest is not
+tried again.
+
+**Two counts.** The copies on the server and those in the storage are counted apart:
+
+| Where | What stays | What happens to the rest |
+|---|---|---|
+| server | the newest whole archives, as many as the plan says | removed when the copy arrived or has no storage to go to; kept while the copy is on its way, at most two of them |
+| storage | the newest copies that arrived, as many as the plan says now or `keep_remote` of the newest of them, whichever is more | removed through `Copies::forget`; when the plan sends nothing, nothing is removed |
+
+What is extra goes only after a new backup of the site succeeded. The hourly job just finishes the
+sending: while the plan of a site names a storage, it removes from the server the extra archives that
+arrived there and from the storage the extra copies. It never removes an archive that did not arrive,
+and without a storage in the plan it removes nothing. So a rule that is turned off or the mode `off`
+removes nothing by itself. A smaller number for the server removes from the server only what arrived in
+the storage.
+
+The number for the storage goes up at once and down only with a new copy. After it was made smaller, or
+a schedule with a larger number was deleted, the newest copy that arrived still carries the larger one,
+and the storage keeps that many. The first copy that was made under the smaller number and arrived
+brings it into force. When the newest copy that arrived has no number, because its backup was made
+while the plan named no storage, nothing is removed from the storage.
+
+An archive that is being sent now is not removed. It takes one of the two places of those on the way.
+When there are too many, those whose copy is in `error` go first, since such an archive is missing or
+damaged, and then the oldest that waits. So a storage that is down does not fill the disk. The problem
+`hosting.backup.problem.unsent` names the site until nothing waits any more.
+
+Counting never removes the newest whole copy of a site from its last place, whatever the numbers say.
+That also holds with 0 copies on the server when the agent refused to vouch for the newest archive.
+
+The plan and the places are read again before every file that is removed. The file goes before its row
+changes, and no transaction waits for the agent. Then the rows of the site are locked, the decision is
+made once more, and only a copy that is extra both times is removed from the storage. After a break in
+between the row still names an archive that is gone; it is settled with the next count that finds it
+extra. The row lives as long as one of the two places has the copy, `local` says whether the server
+does.
+
+**Back from the storage.** A restore and a download look for the archive on this server first. When it is
+not there, they take the copy of this backup in the state `stored`, also when the row still says `local`,
+because the file can be gone before the row changes. Only a file that was not found is missing; one that
+cannot be looked at for another reason counts as there, and the agent or the download says what is wrong
+with it. When there is no such copy either, or its storage was disconnected, `hosting.backup.preview`,
+`.restore` and `.download` refuse at once with `hosting.backup.error.not_here`, and no task is made.
+`Copies` does not look at rights, so it is asked only after the kernel has checked who owns the backup.
+The preview says where the copy is taken from, and its size when that is the storage.
+
+The task of a restore does everything first that can fail without the archive: the site, its user and the
+parts that are turned off. The copy needs the digest and the tag in the row, since the agent takes an
+archive from outside only with them; a row without them is refused with `hosting.backup.error.untagged`
+before anything is fetched, and such a backup can still be downloaded. The panel cannot check the tag,
+only the agent can, and it does so once the archive is here. So a copy that was signed with an earlier
+key of the agent is fetched as a whole and then refused with `host.error.policy`. `Copies::fetch` writes
+a file in the root `transfer` of the agent, at the path `HostingTransfer` of `hosting-users` gives out of
+`hosting.transfer_dir`. The file has the form of an archive, `keel-panel-<id>.tar.zst`, with a new id for
+every attempt, so an attempt never meets the file of the one before. The row of the backup, the site, its
+lists and the paused parts are read again after that, because the download can take hours: when the
+backup was deleted meanwhile, the restore ends and nothing of the site has changed. The file goes as soon
+as the agent has unpacked it, and after every refusal, every error, a cancelled task and a stop of the
+panel as well. What a crash leaves there goes at the next start, like the dumps: only files of exactly
+this form with an id from before the start, so the `keel-panel-upload-*` of the file manager stay.
+
+The journal of the task has a line before the copy is fetched and one after it, and no steps in between,
+since `fetch` does not report any. When the storage fails, the task names the reason only if an
+administrator started the restore. In a task of anyone else the error is
+`hosting.backup.error.unfetched`, without the name of the storage, its address or the reason, also when
+an administrator opens that task; the reason is in the log of the panel, `journalctl -u keel`, beside the
+id of the backup. A download tells the same to the same people. Only too little room on this server,
+`backup.copy.error.space`, reaches everyone as it is, since it says nothing about the storage and trying
+again does not help. A download gives the stream of `Copies::open` with its size.
+
+At most one copy comes back at a time, because the free space is counted for one. No lock of its own is
+needed for that: making a backup and restoring one are tasks of the one class `hosting.backup`, and only
+one task of a class runs at a time. So a long fetch also holds back the backups of the other sites. A
+download writes nothing to the disk and does not count.
+
+**Deleting.** `hosting.backup.delete` removes the archive on the server and cancels a copy that has not
+arrived; a backup whose copy arrived stays in the list with `local` false. With `everywhere` the copy in
+the storage and the row go as well. When a site or an account is deleted, its archives and rows go, and
+the copies that arrived stay in the storage for 30 days without their account. When a storage is
+disconnected, the rule and the exceptions that named it lose it in the same transaction: no copies are
+sent from then on, and 0 copies on the server become 1. The hourly job does the same when it finds the
+name of a storage that is not there any more. A backup that was not queued yet when the plan of its site
+stopped sending is not sent.
+
+Without `everywhere` a backup that is only in the storage is refused with
+`hosting.backup.error.only_there`, and nothing of the whole call is deleted.
+`hosting.backup.delete.preview` takes the same `ids` and answers how many of them are only on this
+server, how many only in the storage and how many in both, with `everywhere` as the option of the
+question. An administrator reads in every line the names of the storages of the copies it counts. When
+all of them are only in the storage, the option is `always`. When none of them is there, there is no
+option. The action `delete` of the list asks it.
+
+**The state of every site.** `hosting.backup.overview` has a row for every site the caller may see,
+also for one that was never backed up. The sites come from `Sites::standing_in` of `hosting-web`, which
+takes the account scope of the call, and the backups and the exceptions are read in the same scope. The
+number of queries does not depend on the number of sites. `state` is the first of these that holds:
+
+| `state` | When |
+|---|---|
+| `failed` | the last attempt ended with an error |
+| `unsent` | the plan names a storage, which was to get the newest ready backup, but the copy is in `error` or could not be handed over |
+| `waiting` | the plan names a storage, and the copy of the newest ready backup is queued after an error, or its storage does not work |
+| `running` | the last attempt is being made |
+| `sending` | the copy of the newest ready backup is being sent, or is queued without an error for a storage that works |
+| `off` | nothing backs the site up |
+| `first` | the rule or an exception backs the site up, and it has no ready backup yet |
+| `ok` | the rule or an exception backs the site up, and it has a ready backup |
+
+`lastAt`, `places` and `size` are those of the newest ready backup, one that is whole on the server or
+in the storage, and `copies` counts the ready ones, so a backup that lies nowhere is not counted. The
+rows come in the order of the table, only with `off` at the end, and then by domain. The filter of
+`state` takes `attention`, which is `failed`, `unsent` and `waiting`, `off`, any other state and `all`.
+The footer counts all sites the caller sees, whatever the filter: in order are `ok`, `running` and
+`sending`, and the sites in `first` are named apart when there are any. While the rule is off or
+missing and a site without an exception is `off`, an administrator gets a warning that opens
+`hosting.backup.rule.edit`.
+
+A copy that waits because its storage is down or full has no error of its own, so an administrator reads
+that the storage of that name is not available or is full. The state of the storage comes with its name
+from `choices`.
+
+A backup that no storage was ever to get is neither `unsent` nor `waiting`. When the plan of a site names
+no storage, none of its backups is, whatever became of their copies. The list follows the same rule.
+
+`hosting.backup.list` and `hosting.backup.site.list` have these fields in every row, made by the same
+code:
+
+| Field | What it says |
+|---|---|
+| `places` | where the backup lies |
+| `sending` | `queued`, `sending`, `waiting`, `failed`, or nothing when it arrived or is sent nowhere |
+| `stage` | the row in one word: `pending`, `failed`, `unsent`, `waiting`, `sending` or `ready` |
+| `reason` | why it is `failed`, `unsent` or `waiting` |
+| `sendable` | whether `hosting.backup.send` would take it: whole on this server, not arrived, its archive not found to be gone, and either queued already or of a site whose plan names a storage |
+| `available` | whether there is an archive to take: on this server and not found to be gone, or arrived in a storage; never for a `pending` or `failed` row |
+
+The real reason, the names of the storages and the field `error` are for administrators. Everybody else
+reads a general sentence and "Storage", since a reason can name a path of the server or a bucket.
+
+`hosting.backup.list` is every backup by date and reads no scope. `hosting.backup.site.list` is the
+backups of one site and is refused without `site` in its `scope`. Its answer has a `heading` with the
+domain, and a warning above the list when a copy of the site is `waiting` or `failed`, so that the
+backup is only on the server. The warning counts all backups of the site, not those of the page, and
+gives the reason of the newest `failed` one, or else of the newest `waiting` one. For a `failed` one an
+administrator also reads how to send it by hand. A copy that failed because the archive is gone from the
+server is `unsent`, but the warning leaves it out, since there is nothing left to send, and everybody
+else reads a sentence of its own. `unsent` of the row keeps the key `backup.copy.error.missing` when the
+archive was gone before the copy was queued.
+
+**The screens of the copies.** The entry of the copies in the menu opens `hosting.backup.overview`.
+A row of it names the site, a link to `hosting.backup.site.list` with `scope.site`, then `state`,
+`reason`, `lastAt`, `places`, `copies` and `size`; the icon comes from `icon` of the row. The filter of
+the state is pinned and offers `attention` and `off`. The toolbar makes a backup and opens the list by
+date, and the menu of a row opens the list of the site and the form of a backup filled with it. A
+caller who sees no site at all gets a notice instead of the table, which opens `hosting.site.create`
+when the caller may. Both lists show `stage` as their only column of the state, with `places` and
+`reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
+list by date names the site in every row; the list of a site has no column for it and begins with
+`createdAt`. They have the same actions. A row that is not `available` offers neither a download nor a
+restore, and "Send to the storage" stands for a row that is `sendable`, for an administrator alone.
+Before a restore or a deletion every chosen backup is named by its site and the time it was made. The
+overview and both lists are read again after `backup.copy.settled`, which says that the sending of a
+copy ended, well or not.
+
+**A site in the form of a backup.** A form asks `hosting.backup.sites` for the site it already holds
+by searching for its id. A search that is an id, and `values`, answer with those of the named sites
+that the caller sees.
+
+**Sending by hand.** `hosting.backup.send` is for administrators. It takes backups that are whole on this
+server and have not arrived:
+
+| The copy | What happens |
+|---|---|
+| queued or being sent | `Copies::hurry`: a queued one is tried at once, also when its storage does not work |
+| in `error` | it is queued again through `Copies::queue` and then tried at once in the same way |
+| none | the storage is written in the row, and `hosting.backup.tend` runs as a task to queue it, since only the agent can vouch for the archive |
+
+In the last two cases the storage is the one the plan of the site names now; without one the call is
+refused with `hosting.backup.error.plan_without_storage`. What is stored already or is not on this
+server is passed over, and when nothing is left the answer is `hosting.backup.error.nothing_to_send`.
+`sent` in the answer counts the copies this call queued or hurried. One that is being sent already is
+not counted, so the number may be 0.
+
+A copy that arrives is counted like any other, and the usual pass follows. `keep_remote` of the row stays
+as it is, but when the backup sent by hand is the newest one in the storage, its number comes into force,
+and the older copies over it are deleted. So the call first counts as if all it takes and all copies
+of the site that are queued or being sent had arrived, with the function that counts for the pass. When
+that would delete a copy of the last two cases at once, the whole call is refused with
+`hosting.backup.error.surplus`, and nothing is sent. The refusal names the site and the number that is in
+force in this count: that of the plan or that of the newest copy, whichever is larger. A copy that is queued already is never refused, because it goes without the call as
+well.
+
+**Running a rule now.** `hosting.backup.rules.run` is for administrators and takes `ids` of the list of
+rules: `sites` is every site without an exception, any other id is the site of that exception, also in
+the mode `off` or while the rule is off. An unknown id refuses the whole call. A site whose backup is
+already waiting in the queue or being made is left out, and so is a site with databases while they are
+turned off. The tasks are the same `hosting.backup.run` that the hourly job starts, and they are written
+in the transaction of the call. The rows of the rules are locked, so two calls at once do not take a site
+twice, with two exceptions: while the rule was never saved there is no row to lock, and a task of the
+hourly job can start next to the call. Then a site may be backed up once more than needed, which changes
+neither the schedule nor the number of copies that are kept. `started` is how many began, and `next_at`
+stays as it is. When none began, `notices` says so in the language of the caller. The list of the rules
+offers it as "Back up now": over the exceptions that are chosen, and
+in the menu of the row of the rule, which cannot be chosen. Both ask first.
+
+**The rules as a list.** `hosting.backup.rules` shows an administrator the rule in the first row, with
+the id `sites` and the number of sites without an exception, also when the rule is off or was never
+saved, and then every exception by domain. The numbers and the storage of an exception are those of
+`Plan::of`, so what it takes from the rule is shown with the value of the rule. A row of an exception in
+the mode `off` has no numbers, and `nextAt` is empty for everything that is off. The search looks at the
+name of the row. The screen shows
+`scope`, `when`, `keeps` and `nextAt`, the first three worded by the server: how many sites the rule
+covers or that it is turned off, or that a site has settings of its own or is not backed up; the time in
+words (`Pace` of `cron`); how many copies stay where. The row of the rule cannot be selected, and its
+own action opens `hosting.backup.rule.edit`. Above the rows stands a line saying that a new site comes
+under the rule at once, or, while the rule is off, the warning that opens it.
+
+**The screens.** The forms of the rule and of a schedule take the time from lists (`Timing` of `cron`);
+a call that gives only `schedule` works too. An optional number of these forms has no switch for
+unlimited. The mode `off` hides when the site is backed up and where its copies stay; what is hidden is
+not sent, so the row keeps it. In `hosting.backup.schedule.list` a row in the mode `off` says that the
+site is not backed up in place of its time, and its `nextAt` is empty. A new exception is filled from
+`hosting.backup.schedule.fresh`: for an administrator with what the rule of all sites does, for
+everybody else with every night and nothing about the rule. `.get` shows an administrator what acts for
+the site, not the empty places of the row; the number on the server is the recorded one, that of the row
+or else `keep`, also when it is 0 and a backup would keep more. A rule without a storage opens with 14
+copies to keep there. A schedule may leave the time out in the mode `off`: a new one keeps the time of
+every night, an old one keeps its own. The administrator sees `mode` and the three fields of the rule,
+everybody else `keep`; an `.edit` of an administrator that leaves `keep` out keeps the number the client
+set. In the menu the section of backups holds the copies, and for an administrator the rules and the
+storages, for everybody else the schedules.
+
+**Whose fields these are.** The rule (`hosting.backup.rule.get` and `hosting.backup.rule.edit`) and, in
+`hosting.backup.schedule.create` and `.edit`, the fields `mode`, `keepLocal`, `keepRemote` and `storage`
+belong to the administrator. A call of anybody else that gives one of them a value is refused, and no
+answer to anybody else carries `keepLocal`, `keepRemote` or `storage` of a schedule; `mode` is shown, so
+that a client sees that a site is not backed up. In `.edit` a field that is left out stays as it is, so
+`null` is refused as well; only `mode` knows no `null` and takes it as left out. `keepLocal` and
+`keepRemote` given as `null` are empty again, while `storage` given as `null` means "on the server only"
+and needs no `keepRemote`; a `storage` that is left out changes nothing in `.edit` and leaves the rule
+of all sites in force in `.create`. A `.create`, and an `.edit` of a row without its own, that send the
+storage and number the rule of all sites acts with keep neither, so the site follows the rule; a
+`keepLocal` equal to `keep` is not kept in the same way. In `.create` any other `null` is the same as a
+field that is left out, for everybody. A client changes the time and `keep` of its own schedule and
+leaves the other fields as they are. It can neither change a row in the mode `off` nor delete a row in
+which the administrator set something.
+
+The locks are taken in one order: the rows of `hosting_backup` by id, the storages by id, the rows of
+`backup_copy`, the rule, the exceptions by id.
+
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape
 nginx would read as a terminator and no `..`; a pool override takes process-manager settings and

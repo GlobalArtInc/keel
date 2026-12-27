@@ -224,7 +224,8 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
   into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
   and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
-  lower level and changes nothing about who may call its function. A node marked `.yielding()` is
+  lower level and `.until(Level::Reseller)` from the menu of a higher one; neither changes anything
+  about who may call its function. A node marked `.yielding()` is
   left out of the menu of a caller who is shown the same function by a node without the mark, so a
   screen that is placed a second time stands in one place; with no such node it is served as any
   other. A node of three segments,
@@ -424,7 +425,8 @@ r.contribute(
   of certificates orders nothing while it is paused, and an order that was already queued fails with
   `hosting.certificate.error.paused` and leaves the installed pair alone. When the web server is back,
   `hosting-web` runs the renewal at once, and that orders what came due and what failed that way. The
-  hourly job of backups moves a schedule that came due to its next run and takes no backup, so
+  hourly job of backups moves a rule and a schedule that came due to their next run, takes no backup
+  and neither sends nor removes copies, so
   nothing piles up for the moment the component is on again; a backup that was already queued ends.
 - `switch(keeps, services)` names the services that stop when the component is turned off and the
   sentence of the dialog that says what is kept. `pause(keeps)` is for a component that has no service
@@ -1496,6 +1498,13 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   is a `cron_run` row (`job`, `scheduled_at`, `started_at`, `finished_at`, `outcome` among
   `running`, `ok`, `failed`, `skipped`, `interrupted`, `error`). The setting `cron.overrides`, an
   object from job id to schedule at admin level, changes a job's schedule without a build.
+  `cron::api` also says a schedule in words and takes it from lists. `Pace` knows the
+  expressions for every hour, every 6 and 12 hours, a day, a week and a month at a whole hour
+  (the day of the month 1 to 28); any other one is `own`. `Pace::said` gives the words of an
+  expression, or the expression itself when it is `own`; words that name an hour say that it is
+  UTC. A form takes the fields `every`, `at`, `weekday`, `day` and `schedule` by flattening
+  `Timing`: with `every` given and not `own` the expression is built from the fields, otherwise
+  `schedule` is taken as it is.
   Functions, all admin-level and unowned: `cron.job.list` over the contributions joined with
   their last run, `cron.job.run { id }` starting a job now, `cron.run.list`; the menu node
   `monitor/schedule`. `cron.job.list` leaves out a job whose id belongs to a component that is
@@ -1642,8 +1651,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   table that does not carry the module's prefix (`dns_zone` for `dns`). The kernel
   provides `dyn Backups` as a platform service, so the module reaches the archive writer without
   depending on the kernel. The archive has one target, the local directory
-  `<data_dir>/backups/`. Copies of archives can be sent to storages in other places, see below, but
-  neither this module nor `hosting-backup` hands its archives over yet.
+  `<data_dir>/backups/`. Copies of archives can be sent to storages in other places, see below:
+  `hosting-backup` hands over the archives of sites, this module does not hand over its own yet.
 - The home page reads the last channel check from the table `update_check`, written by every
   check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
   newest version with a tone, `null` without an answer about the running version, time of the
@@ -1658,16 +1667,21 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   (a task that checks the archive and writes the restore request the next start consumes).
 - The module keeps the storages of copies in the tables `backup_storage` and `backup_storage_key`
   ([04-storage.md](04-storage.md#storages-of-copies)). All functions `backup.storage.*` are for the
-  level `admin` with the permission `backup.storage.manage`, and no menu node leads to their screens
-  yet. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
+  level `admin` with the permission `backup.storage.manage`. The menu node `system/backup-storages`
+  leads to the list and yields, so a product that places the list in a section of its own, as
+  `hosting-backup` does, shows it there only. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
   all copies are on this server, or names the first storage that is not available.
   `backup.storage.create` and `backup.storage.update` are the forms, `backup.storage.get` reads one
   for the form and never gives the secret key, `backup.storage.password` puts all keys of a storage
   under a new password, `backup.storage.key` hands over the file of the current key,
   `backup.storage.options` offers the storages to other forms, and `backup.storage.delete` with
-  `backup.storage.preview` disconnects them. `Held` answers in one place what stands on a storage.
-  Rules hold it back, and their number is zero until there is such a table. Copies do not: the
-  question before the deletion says how many stay in the bucket.
+  `backup.storage.preview` disconnects them. Nothing holds a storage back. The question before the
+  deletion says how many copies stay in the bucket and lists what sends copies there. A module that
+  names storages in its own tables tells that through the contribution `StorageUse` of the `api`, and
+  clears its rows in a `within` hook on `backup.storage.delete`, in the same transaction. The `api`
+  also gives it `choices`, the storages with their names and states, `held`, which locks storages so that they
+  cannot be disconnected before the transaction ends, and `leaving`, the lock for the hook. A foreign
+  key to `backup_storage` is not possible, since the table belongs to another module.
 - A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction
   may wait for it. So the three forms and the screen `backup.storage.check` are functions of the mode
   `read` that ask the storage first and then write through internal functions:
@@ -1678,13 +1692,19 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
 - The copies in the storages are in the table `backup_copy`
   ([04-storage.md](04-storage.md#sending-of-the-copies)). Another module reaches them through the
   service `Copies` in the `api`: `queue` hands an archive over (`Parcel`), `of` tells the states of
-  the copies of some archives, `forget` has them removed and `release` keeps them until an instant,
-  without their account. All four work on the connection or the transaction of the caller. The
-  functions `backup.copy.send`, `backup.copy.clean` and `backup.copy.pass` are internal. The first
-  two are tasks of the mode `read`, because no transaction may wait for the network. Before asking
-  for one the module looks with `waiting` in the `api` of `task` whether such a task has not started
-  yet. The module requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and
-  `notify` for the problem of a storage that is down or full.
+  the copies of some archives, `hurry` sends those that wait at once, `forget` has them removed and
+  `release` keeps them until an instant, without their account. All five work on the connection or the
+  transaction of the caller. `fetch`
+  puts a copy into a file on this server and `open` gives it as a stream of a known size for a
+  download; both only read the database, and the caller checks beforehand who may read the copy
+  ([04-storage.md](04-storage.md#reading-a-copy-back)). The functions `backup.copy.send`,
+  `backup.copy.clean`, `backup.copy.pass` and `backup.copy.told` are internal. The first two are tasks
+  of the mode `read`, because no transaction may wait for the network, so a sending tells its end
+  through the last one, which writes the event `backup.copy.settled` and a row of the audit. Before
+  asking for one of the two tasks the module looks with `waiting` in the `api` of `task` whether such
+  a task has not started yet. The module
+  requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and `notify` for
+  the problem of a storage that is down or full.
 - `StorageProbe` in the `api` of the module replaces the client in tests for the check of a storage,
   for the key files, and for the look at the newest copy when a storage moves. The copies always go
   through the client itself.
@@ -2090,7 +2110,7 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
 | `hosting-mail` | `hosting_mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
 | `hosting-ftp` | `hosting_ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
-| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user on the local MariaDB and on the PostgreSQL cluster the panel installed, and the mailboxes of the site's mail domain, with a schedule per site and retention |
+| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user on the local MariaDB and on the PostgreSQL cluster the panel installed, and the mailboxes of the site's mail domain; one rule for all sites in `hosting_backup_rule` with exceptions per site in `hosting_backup_schedule`, copies in a storage through `Copies` of `backup`, and separate numbers for the server and for the storage ([06-host.md](06-host.md)); the problem `hosting.backup.problem.unsent`. It requires `backup`, `cron`, `notify` and `task` |
 | `hosting-services` | `hosting_service` | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
@@ -2104,6 +2124,10 @@ there. The root is prepared for a new site, for an edit that changes `root` and 
 that is not `active`, which is its retry. On a site whose root is prepared a certificate, a
 suspension, a change of PHP or of the overrides never touches the files of the customer. A new root
 is at most 16 directories deep; a site that already has a deeper one keeps it.
+
+`HostingTransfer::path(name)` of `hosting-users` names a file in `hosting.transfer_dir`, the directory
+that is the root `transfer` of the agent. `hosting-backup` puts a copy that comes back from a storage
+there, so the directory is set in one place.
 
 A root that could not be prepared does not keep the pool and the server block from being written, so
 a certificate, its renewal and a suspension work on such a site. After them the row goes into `error`
@@ -2607,7 +2631,8 @@ backup names the databases of other servers it left out and why in its task, and
 database of that cluster that does not belong to `<name>_owner`, taken over from another role, or
 whose name the panel would not give. A restore names the same way each PostgreSQL database of the
 backup it leaves alone. A database that cannot be dumped, of either engine, fails the backup, whose
-row turns `error`; the older archives of the site are removed only after a backup that succeeded. The
+row turns `error`; the older archives of the site are removed only after a backup that succeeded, or once
+their copies have arrived in a storage. The
 databases of that cluster are kept apart from those of MariaDB in the row (`postgres`), in
 `manifest.json`, which also states the size of each, and in the archive (`postgresql/`), which a
 version without them skips. A restore puts a PostgreSQL database back as a whole, what was made in it

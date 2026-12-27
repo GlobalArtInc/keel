@@ -199,13 +199,19 @@ Turns the parameter schema and the `ui` block of a descriptor into an Angular re
 `phx-form-sheet`, `phx-form-section` and `phx-form-row` with phoenix fields: input, password with
 `generate`, select with remote options from a function, toggle, switcher, slider with `unlimited`,
 date, time, file, list field, code field, tags, transfer list, matrix, multiline text. The `control` value from `x-ui` is a closed enum and
-maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`, `beside`) are
+maps to a component; `x-ui` attributes (`control`, `placeholder`, `help`, `order`, `unlimited`, `clearable`, `beside`) are
 presentation only and may be ignored without breaking anything, while the `x-keel` attributes (`level`, `secret`,
 `once`, `check`, `options`) carry protocol semantics that the server enforces.
 
 An optional number is offered with the switch that sets it to unlimited, null; `x-ui.unlimited: false`
 says that the number is plain and the field draws no switch (the priority, weight and port of a
 record), and no value is an empty field, sent as null.
+
+`x-ui.clearable: true` asks for a cross that takes a chosen value back to null. It is drawn on a
+`select` of one that takes its options from a function, may be null and is not required; a choice
+from an `enum` has none. Without the attribute there is no cross, since on a form that edits, null
+may mean "leave as it is". The freeze refuses the attribute on a parameter that cannot be null or
+is required.
 
 `x-ui.beside: "<field>"` on a checkbox puts it on the row of the named one, to its right, the row
 wrapping when the boxes do not fit. The row has the label of the named field; the field that stands
@@ -832,6 +838,11 @@ being that of its confirmation key, filled with the string and number members of
 the key, or when the result lacks a member the text names, it is `keel.action.done` with the label of
 the action.
 
+A toolbar, row or group action of a list that calls a function says the same text, the prefix being
+that of the list and the action id that of the action, when the answer is not a task and carries no
+notice. Such an action has no words of its own for success: without the key, or when the result lacks
+a member the text names, it says nothing.
+
 A button of a `get` screen or a row action of a list that opens a screen looks up
 `<confirmation key>_known` of that screen, and hands it, in the state of that router navigation and
 never in the address, only the string and number members of its data, or of its row, that the text
@@ -1417,7 +1428,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `system/settings/general` and `system/settings/brand` of `settings`, `monitor/audit` of
   `audit`, `monitor/tasks` of `tasks`, `monitor/schedule` of `cron`, `monitor/problems`
   and `system/settings/channels` of `notify`, `system/settings/webhooks` of `webhooks`,
-  `system/settings/peers` of `peers`, `system/backups` of `backup`, `system/install/updates` and
+  `system/settings/peers` of `peers`, `system/backups` and `system/backup-storages` of `backup`,
+  `system/install/updates` and
   `system/install/plugins` of `update` and `plugins`. The
   three sections `access/users`, `system/settings` and
   `system/install` are declared by the kernel. The shell adds a

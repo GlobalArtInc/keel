@@ -166,7 +166,7 @@ async fn free(tx: &Db, which: Condition) -> Result<Vec<(String, i32)>> {
         .await?)
 }
 
-async fn due_now(tx: &Db, ids: Vec<String>, now: DateTime<Utc>) -> Result<u64> {
+pub(super) async fn due_now(tx: &Db, ids: Vec<String>, now: DateTime<Utc>) -> Result<u64> {
     let due = Entity::update_many()
         .col_expr(Column::State, Expr::value(QUEUED))
         .col_expr(Column::NextAt, Expr::value(now))

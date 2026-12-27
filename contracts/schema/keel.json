@@ -3717,6 +3717,9 @@
             "null"
           ]
         },
+        "clearable": {
+          "type": "boolean"
+        },
         "meter": {
           "type": [
             "string",

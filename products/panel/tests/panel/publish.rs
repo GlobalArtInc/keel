@@ -135,7 +135,7 @@ async fn gone(harness: &Harness, site: &Site) {
     .await;
 }
 
-async fn account_deleted(harness: &Harness) -> TaskState {
+pub(crate) async fn account_deleted(harness: &Harness) -> TaskState {
     let queued = harness
         .call(
             Who::Reseller,

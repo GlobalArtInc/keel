@@ -300,7 +300,9 @@ impl Menu<'_> {
     }
 
     fn entry(&self, node: &MenuNode, params: Params<'_>) -> Option<BootMenuItem> {
-        if node.min_level().is_some_and(|minimum| self.level < minimum) {
+        let below = node.min_level().is_some_and(|minimum| self.level < minimum);
+        let above = node.max_level().is_some_and(|maximum| self.level > maximum);
+        if below || above {
             return None;
         }
         let function = self.registry.function(node.func());
@@ -731,6 +733,46 @@ mod tests {
             .filter_map(|(name, divided)| divided.then_some(name))
             .collect();
         assert_eq!(admin, ["a", "c", "g"]);
+    }
+
+    fn capped_init(r: &mut Registrar) -> Result<()> {
+        r.function(reading("capped.own", Level::User))
+            .function(reading("capped.all", Level::User))
+            .menu(
+                MenuNode::new("system/own", "capped.own")
+                    .label("capped.menu.own")
+                    .order(1)
+                    .until(Level::Reseller),
+            )
+            .menu(
+                MenuNode::new("system/all", "capped.all")
+                    .label("capped.menu.all")
+                    .order(2),
+            )
+            .i18n(
+                "en",
+                r#"{ "capped": { "menu": { "own": "Own", "all": "All" } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(CAPPED, "capped", [], capped_init);
+
+    #[test]
+    fn a_node_until_a_level_is_shown_to_that_level_and_those_below_it() {
+        let shown = |level: Level| -> Vec<String> {
+            served(&CAPPED, level)
+                .into_iter()
+                .filter(|item| item.func.starts_with("capped."))
+                .map(|item| item.path)
+                .collect()
+        };
+        for level in [Level::User, Level::Reseller] {
+            assert_eq!(shown(level), ["system/own", "system/all"]);
+        }
+        for level in [Level::Admin, Level::Owner] {
+            assert_eq!(shown(level), ["system/all"]);
+        }
     }
 
     fn twins_init(r: &mut Registrar) -> Result<()> {

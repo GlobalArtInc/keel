@@ -123,6 +123,7 @@ async fn the_platform_menu_is_three_groups_cut_by_level_and_a_section_with_one_t
                         ]
                     ),
                     ("system/backups", &[]),
+                    ("system/backup-storages", &[]),
                     (
                         "system/install",
                         &[

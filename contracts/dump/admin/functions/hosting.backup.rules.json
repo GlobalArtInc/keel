@@ -1,0 +1,443 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.rules",
+  "module": "hosting_backup",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.read"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_HostingBackupRuleRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingBackupRuleRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "HostingBackupRuleRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/HostingBackupRuleKind"
+          },
+          "mode": {
+            "$ref": "#/$defs/HostingBackupRuleMode"
+          },
+          "sites": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "schedule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keepLocal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "keepRemote": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "storage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "when": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keeps": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nested": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "kind",
+          "mode",
+          "scope",
+          "nested"
+        ]
+      },
+      "HostingBackupRuleKind": {
+        "type": "string",
+        "enum": [
+          "rule",
+          "exception"
+        ]
+      },
+      "HostingBackupRuleMode": {
+        "type": "string",
+        "enum": [
+          "on",
+          "own",
+          "off"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.backup.rules.title",
+    "search": [
+      "subject"
+    ],
+    "columns": [
+      {
+        "key": "subject",
+        "type": "link",
+        "to": {
+          "screen": "hosting.backup.schedule.edit",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "kind",
+                "rule"
+              ]
+            },
+            "screen": "hosting.backup.rule.edit"
+          }
+        ],
+        "icon_from": "icon",
+        "nested_from": "nested"
+      },
+      {
+        "key": "scope",
+        "type": "text"
+      },
+      {
+        "key": "when",
+        "type": "text"
+      },
+      {
+        "key": "keeps",
+        "type": "text"
+      },
+      {
+        "key": "nextAt",
+        "type": "datetime"
+      }
+    ],
+    "actions": [
+      {
+        "id": "own",
+        "role": "new",
+        "screen": "hosting.backup.schedule.create",
+        "icon": "plus"
+      },
+      {
+        "id": "rule",
+        "role": "button",
+        "screen": "hosting.backup.rule.edit",
+        "icon": "pencil",
+        "hidden_if": {
+          "ne": [
+            "kind",
+            "rule"
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "hosting.backup.schedule.edit",
+        "default": true,
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "kind",
+            "exception"
+          ]
+        }
+      },
+      {
+        "id": "run",
+        "role": "group",
+        "function": "hosting.backup.rules.run",
+        "icon": "play",
+        "confirm": {
+          "items": "subject"
+        }
+      },
+      {
+        "id": "run_all",
+        "role": "group",
+        "function": "hosting.backup.rules.run",
+        "icon": "play",
+        "confirm": true,
+        "hidden_if": {
+          "ne": [
+            "kind",
+            "rule"
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "hosting.backup.schedule.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "subject"
+        },
+        "hidden_if": {
+          "ne": [
+            "kind",
+            "exception"
+          ]
+        }
+      }
+    ],
+    "row_actions": [
+      "rule",
+      "edit",
+      "run_all",
+      "run",
+      "delete"
+    ],
+    "invalidate_on": [
+      "hosting.backup.*"
+    ],
+    "fixed_if": {
+      "eq": [
+        "kind",
+        "rule"
+      ]
+    }
+  }
+}

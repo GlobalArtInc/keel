@@ -76,6 +76,7 @@ pub(super) fn with_panel(transfer: &Path) -> Builder {
         .module(&keel_system::notify::MODULE)
         .module(&keel_system::settings::MODULE)
         .module(&keel_system::stats::MODULE)
+        .module(&keel_system::backup::MODULE)
         .section("hosting", json!({ "transfer_dir": transfer }))
 }
 

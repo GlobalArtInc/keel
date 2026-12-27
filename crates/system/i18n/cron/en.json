@@ -37,6 +37,29 @@
     "menu": {
       "schedule": "Schedule"
     },
+    "pace": {
+      "day": "Every day at {at} UTC",
+      "error": {
+        "missing": "Fill this in"
+      },
+      "help": {
+        "at": "UTC, to the hour.",
+        "schedule": "Five fields: minute, hour, day of month, month, day of week. UTC; checked at the top of every hour."
+      },
+      "hour": "Every hour",
+      "month": "Every month on day {day} at {at} UTC",
+      "sixHours": "Every 6 hours",
+      "twelveHours": "Every 12 hours",
+      "week": {
+        "friday": "Every Friday at {at} UTC",
+        "monday": "Every Monday at {at} UTC",
+        "saturday": "Every Saturday at {at} UTC",
+        "sunday": "Every Sunday at {at} UTC",
+        "thursday": "Every Thursday at {at} UTC",
+        "tuesday": "Every Tuesday at {at} UTC",
+        "wednesday": "Every Wednesday at {at} UTC"
+      }
+    },
     "run": {
       "column": {
         "error": "Error",

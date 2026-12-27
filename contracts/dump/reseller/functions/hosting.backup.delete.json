@@ -19,6 +19,10 @@
           "$ref": "#/$defs/Id"
         },
         "minItems": 1
+      },
+      "everywhere": {
+        "type": "boolean",
+        "default": false
       }
     },
     "required": [

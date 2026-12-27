@@ -177,8 +177,14 @@ async fn the_home_page_offers_each_level_its_tiles_and_only_an_administrator_the
     harness.finish().await;
     let [admin, reseller, user]: [(Vec<String>, Vec<String>); 3] =
         seen.try_into().expect("three pages");
-    for tiles in [&admin.1, &reseller.1, &user.1] {
+    assert!(
+        admin.1.iter().any(|tile| tile == "backup.create"),
+        "{:?}",
+        admin.1
+    );
+    for (tiles, is_admin) in [(&admin.1, true), (&reseller.1, false), (&user.1, false)] {
         let mut tiles = tiles.clone();
+        tiles.retain(|tile| !is_admin || tile != "backup.create");
         tiles.sort();
         assert_eq!(
             tiles,

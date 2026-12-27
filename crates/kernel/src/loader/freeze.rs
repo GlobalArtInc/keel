@@ -296,6 +296,12 @@ pub enum FreezeProblem {
     CheckboxNotBoolean { function: String, field: String },
     #[error("function {function}: field {field} has {X_UI}.caption but not the checkbox control")]
     CaptionWithoutCheckbox { function: String, field: String },
+    #[error("function {function}: field {field} has {X_UI}.clearable, but {problem}")]
+    Clearable {
+        function: String,
+        field: String,
+        problem: &'static str,
+    },
     #[error("function {function}: field {field} names {target} in {X_UI}.beside, but {problem}")]
     Beside {
         function: String,
@@ -888,6 +894,36 @@ fn is_string(schema: &Value, defs: Option<&Value>, depth: usize) -> bool {
                     .filter(|branch| branch.get("type").and_then(Value::as_str) != Some("null"))
                     .peekable();
                 live.peek().is_some() && live.all(|branch| is_string(branch, defs, depth + 1))
+            })
+    })
+}
+
+fn admits_null(schema: &Value, defs: Option<&Value>, depth: usize) -> bool {
+    const DEPTH: usize = 8;
+    if depth > DEPTH {
+        return false;
+    }
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        return reference
+            .strip_prefix("#/$defs/")
+            .and_then(|name| defs.and_then(|defs| defs.get(name)))
+            .is_some_and(|target| admits_null(target, defs, depth + 1));
+    }
+    match schema.get("type") {
+        Some(Value::String(kind)) => return kind == "null",
+        Some(Value::Array(kinds)) => {
+            return kinds.iter().any(|kind| kind.as_str() == Some("null"));
+        }
+        _ => {}
+    }
+    ["anyOf", "oneOf"].iter().any(|combinator| {
+        schema
+            .get(*combinator)
+            .and_then(Value::as_array)
+            .is_some_and(|branches| {
+                branches
+                    .iter()
+                    .any(|branch| admits_null(branch, defs, depth + 1))
             })
     })
 }
@@ -2999,6 +3035,10 @@ impl References<'_> {
             .and_then(|schema| schema.get("properties"))
             .and_then(Value::as_object);
         let defs = params.as_object().and_then(|schema| schema.get("$defs"));
+        let required = params
+            .as_object()
+            .and_then(|schema| schema.get("required"))
+            .and_then(Value::as_array);
         for (field, schema) in properties.into_iter().flatten() {
             let property = schema;
             let Ok(schema) = Schema::try_from(schema.clone()) else {
@@ -3062,6 +3102,12 @@ impl References<'_> {
                 Err(error) => self.attrs(field, X_UI, error),
             }
             self.checkbox(field, &schema, property, defs);
+            let is_required = required.is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|name| name.as_str() == Some(field.as_str()))
+            });
+            self.clearable(field, &schema, property, defs, is_required);
         }
     }
 
@@ -3091,6 +3137,34 @@ impl References<'_> {
                 field: field.to_owned(),
             });
         }
+    }
+
+    fn clearable(
+        &mut self,
+        field: &str,
+        schema: &Schema,
+        property: &Value,
+        defs: Option<&Value>,
+        is_required: bool,
+    ) {
+        let Ok(Some(attrs)) = UiAttrs::of(schema) else {
+            return;
+        };
+        if !attrs.clearable {
+            return;
+        }
+        let problem = if !admits_null(property, defs, 0) {
+            "it cannot be null"
+        } else if is_required {
+            "it is required"
+        } else {
+            return;
+        };
+        self.problems.push(FreezeProblem::Clearable {
+            function: self.function.to_owned(),
+            field: field.to_owned(),
+            problem,
+        });
     }
 
     fn select_array(&mut self, field: &str, property: &Value, defs: Option<&Value>, options: bool) {
@@ -6893,6 +6967,13 @@ mod tests {
         loose: bool,
         #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "helping.crooked.caption" })))]
         crooked: String,
+        #[schemars(extend("x-ui" = json!({ "clearable": true })))]
+        taken_back: Option<String>,
+        #[serde(default)]
+        #[schemars(extend("x-ui" = json!({ "clearable": true })))]
+        never_empty: String,
+        #[schemars(extend("type" = ["string", "null"], "x-ui" = json!({ "clearable": true })))]
+        always_given: String,
     }
 
     #[derive(Deserialize, Serialize, JsonSchema)]
@@ -7048,6 +7129,23 @@ mod tests {
             helping_problems("crooked"),
             [
                 "function helping.item.edit: field crooked has the checkbox control but is not a boolean"
+            ]
+        );
+    }
+
+    #[test]
+    fn only_an_optional_field_that_takes_null_may_be_clearable() {
+        assert_eq!(helping_problems("taken_back"), Vec::<String>::new());
+        assert_eq!(
+            helping_problems("never_empty"),
+            [
+                "function helping.item.edit: field never_empty has x-ui.clearable, but it cannot be null"
+            ]
+        );
+        assert_eq!(
+            helping_problems("always_given"),
+            [
+                "function helping.item.edit: field always_given has x-ui.clearable, but it is required"
             ]
         );
     }

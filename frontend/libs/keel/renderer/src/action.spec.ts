@@ -840,6 +840,34 @@ describe('the action runner', () => {
     );
   });
 
+  it('a task started from a list whose primary column is a time is named by the action alone', async () => {
+    const accepted = ok({ task: { id: 'task-1' } });
+    const run = await runner(
+      new KeelMockClient({
+        boot: BOOT,
+        catalogue: { lang: 'en', messages: MESSAGES },
+        answers: { 'dns.zone.suspend': accepted },
+      }),
+    );
+    const follow = jest
+      .spyOn(TestBed.inject(KeelTasks), 'follow')
+      .mockReturnValue(new Promise<never>(() => undefined));
+    const timed: Descriptor = {
+      ...LIST,
+      ui: {
+        title: 'dns.zone.list',
+        columns: [{ key: 'createdAt', type: 'datetime', primary: true }],
+      },
+    };
+    const suspend: Action = { id: 'suspend', role: 'button', function: 'dns.zone.suspend' };
+    const rows: Row[] = [{ id: 'z1', createdAt: '2026-12-27T10:00:00Z' }];
+    await run.run({ descriptor: timed, action: suspend, rows });
+    expect(follow).toHaveBeenCalledWith(
+      { task: { id: 'task-1' } },
+      { title: 'Suspend', func: 'dns.zone.suspend' },
+    );
+  });
+
   it('the route /f/<func> of a kind: action descriptor runs the same runner with $id from the route parameters', async () => {
     const client = new KeelMockClient({
       boot: BOOT,
