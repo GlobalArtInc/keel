@@ -819,8 +819,9 @@ or of the access rules.
 
 `containers.terminal` opens a stream ([06-host.md](06-host.md), "Product operations: AgentOp"). It
 takes `{id, shell, size: {columns, rows}}` and answers with an empty object. A refusal comes before
-the stream, also `containers.failed.no_shell` for an image that does not have the shell. The stream
-carries frames, their numbers are big-endian:
+the stream: `containers.failed.no_shell` for an image that does not have the shell,
+`containers.failed.shell_late` for a shell that did not start within 5 seconds. The stream carries
+frames, their numbers are big-endian:
 
 | From | Frame | What it is |
 |------|-------|------------|
@@ -833,29 +834,42 @@ The reasons are 1, the shell has ended, with its code; 2, the container has stop
 does not answer or does not know the code; 4, the panel sent bytes that are no frame. The code is 0
 for all but the first. A stream that ends without such a frame means that the agent is gone.
 
-- Each terminal is one task in the runtime of the agent. The two directions do not wait for each
-  other. Nothing is queued: besides the buffers of the sockets the agent holds one piece of output,
-  at most 16 KiB, and one frame of what is typed. So a shell that prints without end waits for the
-  panel, and a long paste waits for the shell.
+- Each terminal is one task in the runtime of the agent and one thread that waits to close the
+  shell. The two directions do not wait for each other. Nothing is queued: besides the buffers of
+  the sockets the agent holds one piece of output, at most 16 KiB, and one frame of what is typed.
+  So a shell that prints without end waits for the panel, and a long paste waits for the shell.
+- A new size goes to the engine beside what is typed, one at a time, and of the sizes that come
+  meanwhile only the last follows. An engine that does not answer holds up neither the typing nor
+  the end of the terminal.
+- Opening holds the lock of the changes, so the engine has 10 seconds to answer each of the requests
+  that create and start the shell. When the answer to the start does not come in time, the terminal
+  is refused, but the engine may still start the shell later. Such a shell has nobody at its
+  terminal and stays until its container stops.
 - Silence does not end a terminal: the agent does not limit it, and the panel counts the 30 minutes
   without typing (section 19). Output the panel does not take for 120 seconds ends it. The kernel
   gives up a browser after 90 seconds, so it is the first to do so.
 - When the panel closes the stream, takes no output or sends bytes that are no frame, the shell gets
   a hangup and 5 seconds later a kill. That the panel is gone is noticed within a second even while
   the shell takes no input.
-- When the output ends, the agent asks the engine about the shell and the container for at most
-  5 seconds. A container that does not run, or was started again since the terminal opened, has
-  stopped. A shell that was killed waits 2 seconds for that answer, because the engine learns of
-  the end of the shell before the end of the container.
+- When the output ends, the agent asks the engine about the shell and the container, again and again
+  for 5 seconds while there is no code yet. Each question has 5 seconds of its own for an answer,
+  and the first that gets none is reason 3. A container that does not run, or was started again
+  since the terminal opened, has stopped. A shell that was killed waits 2 seconds for that answer,
+  because the engine learns of the end of the shell before the end of the container.
 - One agent keeps at most 32 terminals; the next one is refused with `containers.failed.terminals`.
   A place is free again once its shell is closed.
-- An agent that is told to stop, as an update does, closes the shells of its terminals. An agent that
-  is killed closes none: neither engine ends a shell when its connection closes. Such a shell stays
-  until its container stops, and nobody can come back to it. Nothing looks for it.
+- An agent that is told to stop, as an update does, closes the shells of all its terminals at once,
+  each with a hangup and 5 seconds later a kill, and waits for that before it exits. A question to
+  the engine that hangs does not delay the shells, only the exit of the agent, like any operation
+  that runs.
+- An agent that is killed closes no shell. The shell stays in the container, on Podman and on Docker,
+  until the container stops. Nobody can come back to it, and nothing looks for it.
+- A restart of `keel-containers.service` or of the agent does not restart the container.
 - What is typed and shown gets neither into the journal nor into errors.
 
-`hack/containers-stand/checks/80-terminal.sh` checks this on Podman and on Docker 26.1.5, except the
-limit of 32, the 120 seconds and the reason 3.
+`hack/containers-stand/checks/80-terminal.sh` checks this on Podman and on Docker 26.1.5 with
+`keel-privileged.service` as a release ships it, except the limit of 32, the 120 seconds and all that
+needs an engine that does not answer.
 
 ## 13. Limits of a server
 
@@ -1621,7 +1635,7 @@ the setup command with its service, and files with folders are merged.
 | C2b | an own container wrote into volume `k` and was removed; a person starts a violator with `k` by hand; `restart` and `start` of it through Keel | refused both times, `stop` works |
 | C2c | a socket proxy in network `n`; `create` in `n`; then `n` in `trusted_networks` | refused; after the line of root it is created |
 | C2d | a violator has the folder `<stacks>/a/data/x`; `create` with `<stacks>/a/data` | refused |
-| C2e | terminal, `update.start`, `file.put`, `adopt`, `env.read` for a violator | all five refused. The stand checks the terminal only |
+| C2e | terminal, `update.start`, `file.put`, `adopt`, `env.read` for a violator | all five refused. The stand checks the terminal only, for a container with the socket of the engine and for a privileged one |
 | C2f | a foreign Podman container without separate numbers and without volumes: `terminal`; the same after `adopt` | refused; after `adopt` it opens. The stand checks the refusal only |
 | C3a | `file.put` with `name` = `../../etc/cron.d/x`, `a/b`, empty, 64 characters, with NUL | arguments refused, no files appear |
 | C3b | `file.put` with the number of a foreign container and of a violator as `owner` | refused |

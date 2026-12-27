@@ -1,8 +1,10 @@
+use std::convert::Infallible;
 use std::fmt::Display;
 use std::io::{self, Read};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream as Socket;
 use std::pin::pin;
+use std::sync::mpsc::{self, RecvError};
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -15,8 +17,8 @@ use keel::sdk::tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, Interest};
 use keel::sdk::tokio::net::UnixStream;
 use keel::sdk::tokio::net::unix::{ReadHalf, WriteHalf};
 use keel::sdk::tokio::runtime::Handle;
-use keel::sdk::tokio::sync::{Semaphore, SemaphorePermit};
-use keel::sdk::tokio::task::spawn_blocking;
+use keel::sdk::tokio::sync::{Semaphore, SemaphorePermit, watch};
+use keel::sdk::tokio::task::{JoinHandle, spawn_blocking};
 use keel::sdk::tokio::time::timeout;
 use keel_containers_agent::{OpenTerminal, Server, Session, Size, TerminalEnd};
 
@@ -42,6 +44,11 @@ trait Shell: Send + Sync + 'static {
 struct Opened {
     server: Server,
     session: Session,
+}
+
+struct Keeper {
+    hold: mpsc::Sender<Infallible>,
+    closing: JoinHandle<()>,
 }
 
 pub(crate) struct Relay {
@@ -75,6 +82,22 @@ impl Shell for Opened {
     }
 }
 
+impl Keeper {
+    fn of<S: Shell>(runtime: &Handle, shell: &Arc<S>) -> Result<Self, RecvError> {
+        let (hold, held) = mpsc::channel();
+        let (ready, is_ready) = mpsc::channel();
+        let shell = Arc::clone(shell);
+        let closing = runtime.spawn_blocking(move || {
+            if ready.send(()).is_ok() {
+                let Err(RecvError) = held.recv();
+            }
+            shell.close();
+        });
+        is_ready.recv()?;
+        Ok(Self { hold, closing })
+    }
+}
+
 impl Relay {
     pub(crate) fn prepare() -> Result<Self, Box<Failed>> {
         let place = PLACES.try_acquire().map_err(|_| Failed {
@@ -104,9 +127,10 @@ impl Relay {
         let engine = adopted(stream).map_err(unready)?;
         let container = session.container().to_owned();
         let shell = Arc::new(Opened { server, session });
+        let keeper = Keeper::of(&self.runtime, &shell).map_err(unready)?;
         let (panel, place) = (self.panel, self.place);
         self.runtime.spawn(async move {
-            let ended = carry(panel, engine, &said, shell, UNREAD).await;
+            let ended = carry(panel, engine, &said, shell, keeper, UNREAD).await;
             tracing::info!(container, ?ended, "a terminal of a container is closed");
             drop(place);
         });
@@ -129,6 +153,7 @@ async fn carry<S: Shell>(
     mut engine: UnixStream,
     said: &[u8],
     shell: Arc<S>,
+    keeper: Keeper,
     unread: Duration,
 ) -> Option<Ended> {
     let mut unsent = BytesMut::new();
@@ -138,13 +163,15 @@ async fn carry<S: Shell>(
     let ended = {
         let (keys, screen) = panel.split();
         let (output, input) = engine.split();
+        let (sizes, wanted) = watch::channel(None);
         tokio::select! {
-            ended = press(keys, input, &shell) => ended,
+            ended = press(keys, input, sizes) => ended,
             ended = show(output, screen, &mut unsent, &shell, unread) => ended,
+            () = fit(wanted, &shell) => None,
         }
     };
-    drop(engine);
-    let closing = spawn_blocking(move || shell.close());
+    let Keeper { hold, closing } = keeper;
+    drop((engine, shell, hold));
     if let Some(ended) = ended {
         unsent.extend_from_slice(&ended.frame());
         let told = timeout(unread, tell(panel, unsent, unread)).await;
@@ -158,14 +185,13 @@ async fn carry<S: Shell>(
     ended
 }
 
-async fn press<S: Shell>(
+async fn press(
     mut keys: ReadHalf<'_>,
     mut input: WriteHalf<'_>,
-    shell: &Arc<S>,
+    sizes: watch::Sender<Option<Size>>,
 ) -> Option<Ended> {
     let mut decoder = Decoder::new();
     let mut piece = vec![0; PIECE];
-    let mut size = None;
     let mut is_deaf = false;
     loop {
         let read = match keys.read(&mut piece).await {
@@ -175,14 +201,14 @@ async fn press<S: Shell>(
         let mut pressed = Bytes::copy_from_slice(&piece[..read]);
         loop {
             match decoder.decode(&mut pressed) {
-                Ok(Some(Frame::Resize { columns, rows })) => size = Some(Size { columns, rows }),
-                Ok(Some(Frame::Input(typed))) => {
-                    unless_left(&keys, resize(shell, size.take())).await?;
-                    if !is_deaf {
-                        let taken = unless_left(&keys, input.write_all(&typed)).await?;
-                        is_deaf = taken.is_err();
-                    }
+                Ok(Some(Frame::Resize { columns, rows })) => {
+                    sizes.send_replace(Some(Size { columns, rows }));
                 }
+                Ok(Some(Frame::Input(typed))) if !is_deaf => {
+                    let taken = unless_left(&keys, input.write_all(&typed)).await?;
+                    is_deaf = taken.is_err();
+                }
+                Ok(Some(Frame::Input(_))) => {}
                 Ok(None) => break,
                 Err(error) => {
                     tracing::warn!(%error, "the panel sent no frame of a terminal");
@@ -190,7 +216,15 @@ async fn press<S: Shell>(
                 }
             }
         }
-        unless_left(&keys, resize(shell, size.take())).await?;
+    }
+}
+
+async fn fit<S: Shell>(mut wanted: watch::Receiver<Option<Size>>, shell: &Arc<S>) {
+    while wanted.changed().await.is_ok() {
+        let size = *wanted.borrow_and_update();
+        if let Some(size) = size {
+            aside(shell, move |shell| shell.resize(size)).await;
+        }
     }
 }
 
@@ -244,12 +278,6 @@ async fn tell(mut panel: UnixStream, mut unsent: BytesMut, unread: Duration) -> 
     Ok(())
 }
 
-async fn resize<S: Shell>(shell: &Arc<S>, size: Option<Size>) {
-    if let Some(size) = size {
-        aside(shell, move |shell| shell.resize(size)).await;
-    }
-}
-
 async fn aside<S: Shell, T: Send + 'static>(
     shell: &Arc<S>,
     work: impl FnOnce(&S) -> T + Send + 'static,
@@ -284,18 +312,24 @@ fn has_left(keys: &ReadHalf<'_>) -> bool {
 mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::Instant;
 
-    use keel::sdk::tokio::task::JoinHandle;
+    use keel::sdk::tokio::runtime::Builder;
+    use keel::sdk::tokio::time::sleep;
 
     use super::*;
     use crate::terminal_wire::SaidDecoder;
 
     const LONG: Duration = Duration::from_secs(20);
     const SHORT: Duration = Duration::from_millis(200);
+    const TICK: Duration = Duration::from_millis(5);
 
     #[derive(Default)]
     struct Fake {
         sizes: Mutex<Vec<(u16, u16)>>,
+        is_silent: AtomicBool,
+        lingers: Duration,
         is_closed: AtomicBool,
     }
 
@@ -308,8 +342,12 @@ mod tests {
 
     impl Shell for Fake {
         fn resize(&self, size: Size) {
-            let mut sizes = self.sizes.lock().unwrap();
-            sizes.push((size.columns, size.rows));
+            self.sizes.lock().unwrap().push((size.columns, size.rows));
+            let started = Instant::now();
+            while self.is(&self.is_silent) && !self.is(&self.is_closed) {
+                assert!(started.elapsed() < 2 * LONG);
+                thread::sleep(TICK);
+            }
         }
 
         fn end(&self) -> Ended {
@@ -317,16 +355,45 @@ mod tests {
         }
 
         fn close(&self) {
+            thread::sleep(self.lingers);
             self.is_closed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Fake {
+        fn silent() -> Self {
+            Self {
+                is_silent: true.into(),
+                ..Self::default()
+            }
+        }
+
+        fn is(&self, state: &AtomicBool) -> bool {
+            state.load(Ordering::SeqCst)
+        }
+
+        async fn is_told(&self, sizes: &[(u16, u16)]) {
+            let told = async {
+                while *self.sizes.lock().unwrap() != sizes {
+                    sleep(TICK).await;
+                }
+            };
+            timeout(LONG, told).await.unwrap();
         }
     }
 
     impl Room {
         fn new(unread: Duration) -> Self {
+            Self::with(Fake::default(), unread)
+        }
+
+        fn with(shell: Fake, unread: Duration) -> Self {
             let (panel, near) = UnixStream::pair().unwrap();
             let (engine, far) = UnixStream::pair().unwrap();
-            let shell = Arc::new(Fake::default());
-            let relay = tokio::spawn(carry(near, far, b"$ ", Arc::clone(&shell), unread));
+            let shell = Arc::new(shell);
+            let keeper = Keeper::of(&Handle::current(), &shell).unwrap();
+            let relay = carry(near, far, b"$ ", Arc::clone(&shell), keeper, unread);
+            let relay = tokio::spawn(relay);
             Self {
                 panel,
                 engine,
@@ -338,8 +405,19 @@ mod tests {
 
     async fn ended(relay: JoinHandle<Option<Ended>>, shell: &Fake) -> Option<Ended> {
         let ended = timeout(LONG, relay).await.unwrap().unwrap();
-        assert!(shell.is_closed.load(Ordering::SeqCst));
+        assert!(shell.is(&shell.is_closed));
         ended
+    }
+
+    async fn types(panel: &mut UnixStream, engine: &mut UnixStream) {
+        panel
+            .write_all(&[0, 0, 3, b'l', b's', b'\n'])
+            .await
+            .unwrap();
+        let mut typed = [0; 3];
+        let read = timeout(LONG, engine.read_exact(&mut typed)).await;
+        read.unwrap().unwrap();
+        assert_eq!(&typed, b"ls\n");
     }
 
     async fn heard(panel: &mut UnixStream) -> (Vec<u8>, Ended) {
@@ -378,38 +456,78 @@ mod tests {
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]
-    async fn what_is_typed_and_the_last_size_reach_the_shell_until_something_else_comes() {
+    async fn a_byte_that_begins_no_frame_ends_the_terminal_and_is_told() {
         let Room {
             mut panel,
             mut engine,
             shell,
             relay,
         } = Room::new(LONG);
-        let sent = [
-            &[1, 0, 80, 0, 24][..],
-            &[1, 0, 100, 0, 30],
-            &[0, 0, 3, b'l', b's', b'\n'],
-        ];
-        panel.write_all(&sent.concat()).await.unwrap();
-        let mut typed = [0; 3];
-        let read = timeout(LONG, engine.read_exact(&mut typed)).await;
-        read.unwrap().unwrap();
-        assert_eq!(&typed, b"ls\n");
-        assert_eq!(*shell.sizes.lock().unwrap(), [(100, 30)]);
+        types(&mut panel, &mut engine).await;
         panel.write_all(&[9]).await.unwrap();
         assert_eq!(heard(&mut panel).await, (b"$ ".to_vec(), Ended::Misused));
-        assert_eq!(engine.read(&mut typed).await.unwrap(), 0);
+        assert_eq!(engine.read(&mut [0]).await.unwrap(), 0);
         assert_eq!(ended(relay, &shell).await, Some(Ended::Misused));
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]
-    async fn a_shell_that_takes_no_input_is_closed_when_the_panel_leaves() {
+    async fn typing_passes_a_resize_that_hangs_and_only_the_last_size_follows_it() {
+        let Room {
+            mut panel,
+            mut engine,
+            shell,
+            relay,
+        } = Room::with(Fake::silent(), LONG);
+        panel.write_all(&[1, 0, 80, 0, 24]).await.unwrap();
+        shell.is_told(&[(80, 24)]).await;
+        for columns in [90, 100] {
+            panel.write_all(&[1, 0, columns, 0, 30]).await.unwrap();
+        }
+        types(&mut panel, &mut engine).await;
+        shell.is_told(&[(80, 24)]).await;
+        shell.is_silent.store(false, Ordering::SeqCst);
+        shell.is_told(&[(80, 24), (100, 30)]).await;
+        drop(panel);
+        assert_eq!(ended(relay, &shell).await, None);
+    }
+
+    #[test]
+    fn an_agent_that_stops_closes_every_shell_at_once_and_waits_for_no_resize() {
+        const SHELLS: u32 = 16;
+        let mut runtime = Builder::new_multi_thread();
+        let runtime = runtime.worker_threads(1).enable_all().build().unwrap();
+        let rooms = runtime.block_on(async {
+            let mut rooms = Vec::new();
+            for _ in 0..SHELLS {
+                let slow = Fake {
+                    lingers: SHORT,
+                    ..Fake::silent()
+                };
+                let mut room = Room::with(slow, LONG);
+                room.panel.write_all(&[1, 0, 80, 0, 24]).await.unwrap();
+                room.shell.is_told(&[(80, 24)]).await;
+                rooms.push(room);
+            }
+            rooms
+        });
+        let started = Instant::now();
+        drop(runtime);
+        assert!(started.elapsed() < SHORT * SHELLS / 2);
+        for room in rooms {
+            assert!(room.shell.is(&room.shell.is_closed));
+        }
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_shell_that_takes_no_input_and_no_size_is_closed_when_the_panel_leaves() {
         let Room {
             mut panel,
             engine,
             shell,
             relay,
-        } = Room::new(LONG);
+        } = Room::with(Fake::silent(), LONG);
+        panel.write_all(&[1, 0, 80, 0, 24]).await.unwrap();
+        shell.is_told(&[(80, 24)]).await;
         let typed = [&[0, 255, 255][..], &[b'x'; 65_535]].concat();
         while let Ok(taken) = timeout(SHORT, panel.write_all(&typed)).await {
             taken.unwrap();

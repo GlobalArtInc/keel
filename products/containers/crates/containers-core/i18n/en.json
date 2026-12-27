@@ -496,6 +496,7 @@
       "registry_address": "The address of the registry {registry} was not found",
       "server_state": "It could not be found out whether the server is shutting down, so nothing was started. Try again in a minute.",
       "settings_file": "A settings file of the container is missing or was changed outside Keel",
+      "shell_late": "The shell did not start in time. Try again.",
       "site_users": "The user numbers of the sites have changed, and the settings of containers still have {from} to {to}. Run on the server as root: {command}",
       "started_elsewhere": "Something outside Keel started the container",
       "state": "The host agent could not read or write its records of containers",
