@@ -925,8 +925,8 @@ with its field renamed to the one of the form (`target` is `port`).
 - Deleting a container, whoever made or changed it, is refused while its name on that server is
   published. The module of containers asks through the trait `Publications` and knows nothing of
   websites. Creating a publication and deleting a container both lock the row of the server first, so
-  neither passes the other. The order of locks is server, publication, website. The deletion of a
-  website in KeelPanel keeps to it: a `within` hook runs before the handler, so it takes the
+  neither passes the other. The order of locks is server, publication, website, zone. The deletion of
+  a website in KeelPanel keeps to it: a `within` hook runs before the handler, so it takes the
   publication before the handler takes the website.
 - Unpublishing does not delete the row. It becomes `leaving`, and `gone_at` is written when KeelPanel
   deletes the row of the website, which it does after nginx has let the port go. A website that is
@@ -940,6 +940,14 @@ with its field renamed to the one of the form (`target` is `port`).
 - A `leaving` row is not a publication: the list shows its port as an ordinary one, and the port can be
   published again, on the same row, once the website is gone. Until then `create` and `edit` answer
   `containers.publication.error.port_leaving` on `port`.
+- The section DNS of the form adds the record of the domain to a zone KeelDNS has on this server. The
+  administrator types the IPv4 or the IPv6 address, at least one of them; Keel does not guess it, since
+  the server may stand behind NAT. The rules are those of `hosting.site.publish`
+  ([07-ecosystem.md](07-ecosystem.md)): the longest zone of the account of the hosting user, no
+  overwriting, one refusal for no zone and for a zone of another account, and nothing published when
+  the record is refused. The aliases get no record, and unpublishing leaves the record. The section is
+  shown when `dnsOffered` of `.defaults` says so: KeelDNS is enabled on this server and its component
+  is on, and the caller may add records. With DNS on another server there is no section.
 - A website deleted by a person goes the same way. The removal of the account touches its rows only
   after the account itself is deleted, when no module holds a website of it: they become `leaving` with
   `gone_at`. A removal that fails leaves them as they were.
@@ -956,11 +964,13 @@ a token is looked at for ordinary functions, so the local side does it itself be
 written:
 
 - A token needs a mask for the function of KeelPanel too: `hosting.site.publish`, `.retarget` or
-  `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`.
+  `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`. The record needs a
+  mask for `dns.record.create` besides.
 - While the component Web server is off, publishing and moving are refused with
-  `keel.error.component_off`. Unpublishing is allowed: the website goes to `removing`, and KeelPanel
-  repeats the deletion of its files until it succeeds. A server where nginx is not installed is not
-  told apart: the website is made and its row says that it does not work.
+  `keel.error.component_off`, and so is publishing with a record while the component of KeelDNS is
+  off. Unpublishing is allowed: the website goes to `removing`, and KeelPanel repeats the deletion of
+  its files until it succeeds. A server where nginx is not installed is not told apart: the website is
+  made and its row says that it does not work.
 
 ## 19. Modules, tables, functions, permissions
 

@@ -8,6 +8,7 @@
       },
       "aliases": "Aliases",
       "caption": {
+        "dns_record": "Add the DNS record",
         "lets_encrypt": "Request a Let's Encrypt certificate"
       },
       "certificate": {
@@ -32,12 +33,14 @@
         "submit": "Publish",
         "title": "Publish"
       },
+      "dnsRecord": "DNS record",
       "domain": "Domain",
       "edit": {
         "title": "Published port"
       },
       "empty": "The container opens no TCP ports",
       "error": {
+        "address": "Enter an IPv4 or an IPv6 address",
         "answer": "KeelPanel answered in a way this version does not understand",
         "changed": "{name} was changed outside Keel, so it cannot be published here",
         "foreign": "{name} was not created by Keel, so it cannot be published here",
@@ -60,11 +63,16 @@
       },
       "hint": {
         "aliases": "Names that open the same app",
+        "dns_record": "It goes to the zone of this domain in KeelDNS. Aliases get no record. The record stays when the port is unpublished",
         "domain": "Its DNS record has to lead to this server",
+        "ip": "The public address visitors reach this server at",
+        "ip6": "Leave it empty if the server has no public IPv6 address",
         "lets_encrypt": "It is issued after the DNS record leads to this server. Until then the site opens without HTTPS",
         "no_user": "There is no hosting user yet. Create one in KeelPanel first",
         "user": "The website belongs to this user and counts in the limit of its account"
       },
+      "ip": "IPv4",
+      "ip6": "IPv6",
       "letsEncrypt": "Certificate",
       "list": {
         "title": "Published ports"
@@ -81,6 +89,7 @@
         "suspended": "The website is suspended together with its account"
       },
       "page": {
+        "dns": "DNS",
         "hosting": "Hosting",
         "port": "Port",
         "website": "Website"
