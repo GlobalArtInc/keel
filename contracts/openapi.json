@@ -13330,6 +13330,10 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64
+                  },
+                  "open": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
@@ -13353,7 +13357,7 @@
                       "const": true
                     },
                     "data": {
-                      "title": "ContainersAccepted",
+                      "title": "ContainersStackApplied",
                       "type": "object",
                       "properties": {
                         "task": {
@@ -13367,13 +13371,20 @@
                         },
                         "server": {
                           "type": "string"
+                        },
+                        "opens": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackOpen"
+                          }
                         }
                       },
                       "required": [
                         "task",
                         "operation",
                         "name",
-                        "server"
+                        "server",
+                        "opens"
                       ]
                     },
                     "meta": {
@@ -13550,6 +13561,12 @@
                             "$ref": "#/components/schemas/ContainersStackWebsite"
                           }
                         },
+                        "opens": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackOpen"
+                          }
+                        },
                         "unrecorded": {
                           "type": "boolean"
                         }
@@ -13565,6 +13582,7 @@
                         "folders",
                         "changesUnknown",
                         "websites",
+                        "opens",
                         "unrecorded"
                       ]
                     },
@@ -66639,6 +66657,12 @@
               "$ref": "#/components/schemas/ContainersStackWebsite"
             }
           },
+          "opens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackOpen"
+            }
+          },
           "unrecorded": {
             "type": "boolean"
           }
@@ -66654,6 +66678,7 @@
           "folders",
           "changesUnknown",
           "websites",
+          "opens",
           "unrecorded"
         ]
       },
@@ -66845,6 +66870,43 @@
           "key",
           "line",
           "column"
+        ]
+      },
+      "ContainersStackOpen": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "target": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "container",
+          "address",
+          "port",
+          "target",
+          "protocol"
         ]
       },
       "ContainersStackOperation": {

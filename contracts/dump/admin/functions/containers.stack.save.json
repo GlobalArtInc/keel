@@ -220,6 +220,12 @@
               "$ref": "#/$defs/ContainersStackWebsite"
             }
           },
+          "opens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersStackOpen"
+            }
+          },
           "unrecorded": {
             "type": "boolean"
           }
@@ -235,6 +241,7 @@
           "folders",
           "changesUnknown",
           "websites",
+          "opens",
           "unrecorded"
         ]
       },
@@ -533,6 +540,43 @@
           "domain",
           "from",
           "to"
+        ]
+      },
+      "ContainersStackOpen": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "target": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "container",
+          "address",
+          "port",
+          "target",
+          "protocol"
         ]
       }
     }

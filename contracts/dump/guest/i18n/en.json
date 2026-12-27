@@ -2523,6 +2523,7 @@
         },
         "empty": "No stacks yet",
         "error": {
+          "address": "The server has no address {address}. A port can be opened at: {addresses}",
           "applied": "The stack {name} was already applied. Remove it with the Remove button",
           "changed": "The stack {name} was saved in another window. Open it again",
           "exists": "The server already has a stack {name}",
@@ -2532,8 +2533,10 @@
           "missing": "Give the value",
           "moved": "The server is chosen when the stack is made",
           "name": "Use up to 63 lowercase letters, digits, dots, dashes and underscores",
+          "no_address": "The server has no address {address}, nor any other one a port can be opened at",
           "not_applicable": "The stack {name} cannot be applied yet. Look at what is in the way",
           "nothing_to_do": "There is nothing to do for the stack {name}",
+          "opens": "Applying {name} opens ports to the internet: {address}. Confirm that they may be opened",
           "plan_changed": "Something changed on the server after you looked at the stack {name}. Look again",
           "port_moves": "The port {port} moves from {from} to {to}, and both cannot hold it at once. Apply the stack without this port first, then add it to {to}",
           "reader": "The file could not be read. Try again",
@@ -2559,7 +2562,7 @@
           "other_name": "The file names the stack {given}, but it is saved as {name}. Make the names equal",
           "port_auto": "Say which port of the server opens port {port}, for example 127.0.0.1:8080:{port}",
           "port_closed": "Port {port} belongs to the server itself. Take another one, for example {instead}",
-          "port_outside": "Port {port} cannot be opened at {address} yet. Write 127.0.0.1 or leave the address out",
+          "port_outside": "Port {port} cannot be opened at {address}. Write one exact address of the server, or leave the address out to keep the port closed to others",
           "repeated_key": "This name is already given on line {first}",
           "required_variable": "A required variable has no value",
           "secret_place": "A secret in {field} would be visible to everyone who sees the container. Pass it in a variable or a file",
@@ -2587,6 +2590,7 @@
             "moved": "The server changed. Look again",
             "nothing": "There is nothing to apply",
             "one": "Apply 1 change",
+            "opens": "Opens to the internet: {address}. Anyone can connect there",
             "text": "This changes {server}.",
             "title": "Apply {name}"
           },
@@ -2621,7 +2625,7 @@
           "file": {
             "changes": "Only changes",
             "mode": "View of the file",
-            "new_hint": "Ports are open only to the server itself. After the stack is applied, a port can be published on a domain through KeelPanel.",
+            "new_hint": "Ports are open only to the server itself. After the stack is applied, a port can be published on a domain through KeelPanel. To open one to the internet, write the address of the server in front of it: 203.0.113.10:8443:443.",
             "title": "compose.yaml",
             "whole": "Whole file"
           },
@@ -2670,6 +2674,10 @@
               "recreate": "Network {name} is recreated",
               "remove": "Network {name} is removed",
               "unneeded": "Network {name}"
+            },
+            "open": {
+              "text": "Anyone can connect there. The firewall of the server does not stop it, and Keel adds no certificate or password",
+              "title": "{service} opens to the internet at {address}"
             },
             "unneeded": "No longer used. It stays on the server",
             "volume": {

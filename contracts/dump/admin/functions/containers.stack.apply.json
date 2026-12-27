@@ -26,6 +26,10 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 64
+      },
+      "open": {
+        "type": "boolean",
+        "default": false
       }
     },
     "required": [
@@ -35,7 +39,7 @@
     ]
   },
   "result": {
-    "title": "ContainersAccepted",
+    "title": "ContainersStackApplied",
     "type": "object",
     "properties": {
       "task": {
@@ -49,13 +53,20 @@
       },
       "server": {
         "type": "string"
+      },
+      "opens": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackOpen"
+        }
       }
     },
     "required": [
       "task",
       "operation",
       "name",
-      "server"
+      "server",
+      "opens"
     ],
     "$defs": {
       "TaskLink": {
@@ -74,6 +85,43 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "ContainersStackOpen": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "target": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "container",
+          "address",
+          "port",
+          "target",
+          "protocol"
+        ]
       }
     }
   }
