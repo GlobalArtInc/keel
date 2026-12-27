@@ -1755,13 +1755,19 @@
         "variables": "Variables",
         "view": {
           "address": {
+            "actions": "Actions",
             "address": "Address",
+            "certificateFailed": "The certificate could not be issued",
+            "certificateNone": "No certificate",
+            "certificatePending": "The certificate is being issued",
+            "certificateUntil": "Certificate until {date}",
             "inside": "Port inside",
             "internet": "The whole internet",
             "open": "Open to",
             "panel": "The panel",
             "server": "This server only",
-            "title": "Address"
+            "title": "Address",
+            "unread": "The domains could not be read: {reason}"
           },
           "health": {
             "checks": "Checks",

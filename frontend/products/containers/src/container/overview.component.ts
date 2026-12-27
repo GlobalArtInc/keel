@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import { ContainersAddressComponent } from './address.component';
 import { ContainersCardComponent } from './card.component';
 import {
   HEALTH_TONES,
@@ -9,8 +10,8 @@ import {
   share,
   shortDigest,
   type ContainerPage,
-  type PortView,
 } from './container';
+import { TABLE_STYLES } from './table.styles';
 
 const COUNTING = '…';
 
@@ -27,10 +28,11 @@ interface Fact {
 
 @Component({
   selector: 'keel-containers-overview',
-  imports: [ContainersCardComponent],
+  imports: [ContainersAddressComponent, ContainersCardComponent],
   template: `
     <div class="columns">
       <div class="column">
+        <keel-containers-address [page]="page()" />
         @if (meters().length || policies().length) {
           <keel-containers-card class="limits" [heading]="t(keys.limits)">
             @for (meter of meters(); track meter.label) {
@@ -54,30 +56,6 @@ interface Fact {
                 }
               </dl>
             }
-          </keel-containers-card>
-        }
-        @if (page().ports.length) {
-          <keel-containers-card class="address" [heading]="t(keys.address)">
-            <table>
-              <thead>
-                <tr>
-                  <th>{{ t(keys.addressColumn) }}</th>
-                  <th>{{ t(keys.inside) }}</th>
-                  <th>{{ t(keys.openTo) }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (port of page().ports; track $index) {
-                  <tr>
-                    <td>{{ socketOf(port) }}</td>
-                    <td>{{ port.containerPort }}</td>
-                    <td class="reach">
-                      {{ port.reach ? t('containers.container.view.address.' + port.reach) : '' }}
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
           </keel-containers-card>
         }
         @if (page().volumes.length) {
@@ -188,123 +166,101 @@ interface Fact {
       </div>
     </div>
   `,
-  styles: `
-    :host {
-      display: block;
-      container: containers-overview / inline-size;
-    }
-    .columns {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-      align-items: start;
-    }
-    .column {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      min-width: 0;
-    }
-    strong {
-      font-weight: 600;
-    }
-    .muted {
-      color: var(--phx-ink-muted);
-    }
-    .mono {
-      font-family: var(--phx-font-mono);
-    }
-    .value {
-      white-space: pre-wrap;
-    }
-    .meter-head {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 4px 12px;
-      margin-bottom: 4px;
-    }
-    .meter {
-      height: 6px;
-      overflow: hidden;
-      background-color: var(--phx-line);
-      border-radius: var(--phx-radius-full);
-    }
-    .meter i {
-      display: block;
-      height: 100%;
-      background-color: var(--phx-accent-text);
-    }
-    .facts {
-      display: grid;
-      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-      margin: 0;
-    }
-    .facts dt,
-    .facts dd {
-      margin: 0;
-      padding: 10px 12px 10px 0;
-      border-bottom: 1px solid var(--phx-line);
-    }
-    .facts dt {
-      color: var(--phx-ink-muted);
-    }
-    .facts dt:last-of-type,
-    .facts dd:last-of-type {
-      border-bottom: 0;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font: var(--phx-text-14);
-      color: var(--phx-ink);
-    }
-    th,
-    td {
-      padding: 10px 12px 10px 0;
-      text-align: left;
-      vertical-align: top;
-      border-bottom: 1px solid var(--phx-line);
-      overflow-wrap: anywhere;
-    }
-    tbody tr:last-child td {
-      border-bottom: 0;
-    }
-    th:last-child,
-    td:last-child {
-      padding-right: 0;
-    }
-    th {
-      font-weight: 400;
-      color: var(--phx-ink-muted);
-    }
-    .number {
-      text-align: right;
-    }
-    .state::before {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      margin-right: 8px;
-      content: '';
-      background-color: var(--phx-ink-muted);
-      border-radius: var(--phx-radius-full);
-    }
-    .state[data-tone='success']::before {
-      background-color: var(--phx-success);
-    }
-    .state[data-tone='warning']::before {
-      background-color: var(--phx-warning);
-    }
-    .state[data-tone='danger']::before {
-      background-color: var(--phx-danger);
-    }
-    @container containers-overview (max-width: 760px) {
-      .columns {
-        grid-template-columns: minmax(0, 1fr);
+  styles: [
+    TABLE_STYLES,
+    `
+      :host {
+        display: block;
+        container: containers-overview / inline-size;
       }
-    }
-  `,
+      .columns {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+        align-items: start;
+      }
+      .column {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        min-width: 0;
+      }
+      strong {
+        font-weight: 600;
+      }
+      .muted {
+        color: var(--phx-ink-muted);
+      }
+      .mono {
+        font-family: var(--phx-font-mono);
+      }
+      .value {
+        white-space: pre-wrap;
+      }
+      .meter-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+        margin-bottom: 4px;
+      }
+      .meter {
+        height: 6px;
+        overflow: hidden;
+        background-color: var(--phx-line);
+        border-radius: var(--phx-radius-full);
+      }
+      .meter i {
+        display: block;
+        height: 100%;
+        background-color: var(--phx-accent-text);
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        margin: 0;
+      }
+      .facts dt,
+      .facts dd {
+        margin: 0;
+        padding: 10px 12px 10px 0;
+        border-bottom: 1px solid var(--phx-line);
+      }
+      .facts dt {
+        color: var(--phx-ink-muted);
+      }
+      .facts dt:last-of-type,
+      .facts dd:last-of-type {
+        border-bottom: 0;
+      }
+      .number {
+        text-align: right;
+      }
+      .state::before {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin-right: 8px;
+        content: '';
+        background-color: var(--phx-ink-muted);
+        border-radius: var(--phx-radius-full);
+      }
+      .state[data-tone='success']::before {
+        background-color: var(--phx-success);
+      }
+      .state[data-tone='warning']::before {
+        background-color: var(--phx-warning);
+      }
+      .state[data-tone='danger']::before {
+        background-color: var(--phx-danger);
+      }
+      @container containers-overview (max-width: 760px) {
+        .columns {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContainersOverviewComponent {
@@ -386,11 +342,6 @@ export class ContainersOverviewComponent {
       ? result
       : this.t(`containers.container.view.health.${result}`);
   });
-
-  protected socketOf({ address, serverPort }: PortView): string {
-    const host = address.includes(':') ? `[${address}]` : address;
-    return host ? `${host}:${serverPort}` : `${serverPort}`;
-  }
 
   protected size(value: number): string {
     return bytes(value, this.dates.locale());
