@@ -1,19 +1,46 @@
 import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { By } from '@angular/platform-browser';
+import { Router, provideRouter } from '@angular/router';
 import { KeelClient, KeelEvents, KeelRestart } from '@globalart/keel/client';
 import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelNavigation, KeelTasks } from '@globalart/keel/renderer';
-import { KeelMockClient, readDump } from '@globalart/keel/testing';
+import {
+  KeelMockClient,
+  errorEnvelope,
+  pageEnvelope,
+  readDump,
+  type CannedAnswer,
+} from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { Subject } from 'rxjs';
-import { CONTAINER_GET, CONTAINER_LOGS, type ContainerPage } from './container';
+import { ContainersAddressComponent } from './address.component';
+import {
+  CONTAINER_GET,
+  CONTAINER_LOGS,
+  PUBLICATION_LIST,
+  type ContainerPage,
+  type PublicationRow,
+} from './container';
 import { ContainersContainerComponent } from './container.component';
-import { FOREIGN, HEALTHY, SILENT, VIOLATOR } from './container.fixtures';
+import {
+  FOREIGN,
+  HEALTHY,
+  HOSTING_OFF_ROWS,
+  PENDING_ROW,
+  PUBLICATION_DESCRIPTOR,
+  PUBLISHED_ROW,
+  SHOP,
+  SILENT,
+  UNPUBLISHED_ROW,
+  VIOLATOR,
+  WAITING_ROW,
+} from './container.fixtures';
 import { RECONNECT_MIN_MS } from './follow-log';
 
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
 const STOP = 'containers.container.stop';
+const UNPUBLISH = 'containers.publication.delete';
 const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop-api', server: 'app-1' };
 
 function ok(data: unknown): Envelope {
@@ -27,25 +54,47 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(page: ContainerPage, confirmed = true, later: ContainerPage[] = []) {
+interface Published {
+  list: CannedAnswer;
+}
+
+interface CertificateCase {
+  change: Partial<PublicationRow>;
+  text: string;
+  warned: boolean;
+}
+
+async function render(
+  page: ContainerPage,
+  confirmed = true,
+  later: ContainerPage[] = [],
+  publications: Published | null = null,
+) {
   const described = readDump(DUMP, 'admin').descriptors.filter((entry) =>
     entry.name.startsWith('containers.container.'),
   );
   const logs = { ...described[0], name: CONTAINER_LOGS, ui: null };
   const client = new KeelMockClient({
-    answers: { [CONTAINER_GET]: [page, ...later].map(ok), [STOP]: ok(TASK) },
-    descriptors: [...described, logs],
+    answers: {
+      [CONTAINER_GET]: [page, ...later].map(ok),
+      [STOP]: ok(TASK),
+      [UNPUBLISH]: ok({}),
+      ...(publications && { [PUBLICATION_LIST]: publications.list }),
+    },
+    descriptors: [...described, logs, ...(publications ? [PUBLICATION_DESCRIPTOR] : [])],
   });
+  const events = new Subject<KeelEvent>();
+  const screen = jest.fn(() => Promise.resolve(true));
   const follow = jest.fn(() => Promise.resolve(ok({})));
   TestBed.configureTestingModule({
     providers: [
       providePhoenixIcons(),
-      provideRouter([]),
+      provideRouter([{ path: '**', children: [] }]),
       { provide: KeelClient, useValue: client },
-      { provide: KeelEvents, useValue: { dataInvalidate$: new Subject<KeelEvent>() } },
+      { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
       { provide: KeelTasks, useValue: { follow } },
-      { provide: KeelNavigation, useValue: { leave: jest.fn() } },
+      { provide: KeelNavigation, useValue: { leave: jest.fn(), screen } },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } },
     ],
   });
@@ -62,7 +111,25 @@ async function render(page: ContainerPage, confirmed = true, later: ContainerPag
     [...element.querySelectorAll('.buttons button')].map((button) =>
       button.getAttribute('data-action'),
     );
-  return { client, confirm, follow, fixture, element, find, offered };
+  return { client, confirm, events, follow, screen, fixture, element, find, offered };
+}
+
+function renderShop(list: CannedAnswer, later: ContainerPage[] = []) {
+  return render(SHOP, true, later, { list });
+}
+
+function portRow(element: HTMLElement, port: string): HTMLElement {
+  const row = element.querySelector<HTMLElement>(`.address tr[data-port="${port}"]`);
+  if (row === null) {
+    throw new Error(`the card has no row of ${port}`);
+  }
+  return row;
+}
+
+function menuItem(action: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    `.cdk-overlay-container phx-dropdown-item[data-action="${action}"]`,
+  );
 }
 
 async function openLog(first: ContainerPage = HEALTHY, later: ContainerPage[] = []) {
@@ -296,5 +363,172 @@ describe('the page of a container', () => {
       'keel.log.level.all',
       'keel.log.level.error',
     ]);
+  });
+
+  it('keeps the card of addresses as it was without the function of publications', async () => {
+    const { element, find } = await render(SHOP);
+    expect(element.querySelectorAll('.address th')).toHaveLength(3);
+    expect(find('.address button[data-action]')).toBeNull();
+    expect(find('.address .unread')).toBeNull();
+  });
+
+  it('keeps the card as it was when the person may not read publications', async () => {
+    const refused = errorEnvelope({ code: 'forbidden', key: 'keel.error.forbidden' });
+    const { element, find } = await renderShop(refused);
+    expect(element.querySelectorAll('.address th')).toHaveLength(3);
+    expect(find('.address .unread')).toBeNull();
+  });
+
+  it('links a published port to its domain and offers to publish the other one', async () => {
+    const { client, element } = await renderShop(pageEnvelope([PUBLISHED_ROW, UNPUBLISHED_ROW]));
+    expect(client.callsOf(PUBLICATION_LIST).map((call) => call.params)).toEqual([
+      { page: 1, pageSize: 200, scope: { container: SHOP.id } },
+    ]);
+
+    const published = portRow(element, '8080/tcp');
+    const link = published.querySelector('a.domain');
+    expect(link?.getAttribute('href')).toBe('https://api.example.com');
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')).toBe('noopener');
+    expect(published.textContent).toContain('containers.container.view.address.certificateUntil');
+    expect(published.querySelector('[data-action="publish"]')).toBeNull();
+    expect(published.querySelector('button.more')).not.toBeNull();
+
+    const other = portRow(element, '9090/tcp');
+    expect(other.textContent).toContain('containers.container.view.address.server');
+    expect(other.querySelector('[data-action="publish"]')).not.toBeNull();
+    expect(other.querySelector('button.more')).toBeNull();
+  });
+
+  it('says what is wrong with a certificate and lets the note of the site replace it', async () => {
+    const prefix = 'containers.container.view.address';
+    const cases: CertificateCase[] = [
+      { change: PENDING_ROW, text: `${prefix}.certificatePending`, warned: false },
+      { change: { certificate: 'none' }, text: `${prefix}.certificateNone`, warned: false },
+      { change: { certificate: 'failed' }, text: `${prefix}.certificateFailed`, warned: true },
+      { change: { note: 'The site is not served' }, text: 'The site is not served', warned: true },
+    ];
+    for (const { change, text, warned } of cases) {
+      TestBed.resetTestingModule();
+      const { element } = await renderShop(pageEnvelope([{ ...PUBLISHED_ROW, ...change }]));
+      const detail = portRow(element, '8080/tcp').querySelector('.detail');
+      expect(detail?.textContent?.trim()).toBe(text);
+      expect(detail?.classList.contains('warned')).toBe(warned);
+    }
+  });
+
+  it('shows a domain that cannot be opened as text without buttons', async () => {
+    const { element, find } = await renderShop(pageEnvelope(HOSTING_OFF_ROWS));
+    expect(find('.address span.domain')?.textContent).toContain('api.example.com');
+    expect(element.querySelector('.address a, .address button[data-action]')).toBeNull();
+    expect(find('.address button.more')).toBeNull();
+  });
+
+  it('adds a last row for a publication whose port is gone', async () => {
+    const { element } = await renderShop(pageEnvelope([WAITING_ROW, PUBLISHED_ROW]));
+    const rows = [...element.querySelectorAll('.address tbody tr')];
+    expect(rows).toHaveLength(3);
+    const cells = [...rows[2].querySelectorAll('td')].map((cell) => cell.textContent?.trim());
+    expect(cells.slice(0, 2)).toEqual(['—', '3000/tcp']);
+    expect(cells[2]).toContain('admin.example.com');
+    expect(cells[2]).toContain('Waits for port 3000/tcp');
+  });
+
+  it('keeps the ports when publications cannot be read and reads them again on demand', async () => {
+    const failed = errorEnvelope({ code: 'unavailable', key: 'keel.error.unavailable' });
+    const { element, find, fixture } = await renderShop([failed, pageEnvelope([PUBLISHED_ROW])]);
+    expect(element.querySelectorAll('.address tbody tr')).toHaveLength(2);
+    expect(find('.address .unread')?.textContent).toContain(
+      'containers.container.view.address.unread',
+    );
+
+    find('.address .unread button')?.click();
+    await settle(fixture);
+    expect(find('.address a.domain')).not.toBeNull();
+    expect(find('.address .unread')).toBeNull();
+  });
+
+  it('reads publications again with the page and after events of the site', async () => {
+    const { client, events, fixture } = await renderShop(pageEnvelope([]), [{ ...SHOP }]);
+    fixture.componentInstance.load();
+    await settle(fixture);
+    expect(client.callsOf(PUBLICATION_LIST)).toHaveLength(2);
+
+    events.next({ type: 'hosting.certificate.issued' } as KeelEvent);
+    await new Promise((done) => setTimeout(done, 300));
+    await settle(fixture);
+    expect(client.callsOf(PUBLICATION_LIST)).toHaveLength(3);
+  });
+
+  it('reads publications again when the person comes back to the page', async () => {
+    const { client, fixture } = await renderShop(pageEnvelope([]));
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/f/containers.publication.create');
+    await router.navigateByUrl('/');
+    await settle(fixture);
+    expect(client.callsOf(PUBLICATION_LIST)).toHaveLength(2);
+  });
+
+  it('never shows the late answer of an earlier read', async () => {
+    const { client, element, fixture } = await renderShop(pageEnvelope([]));
+    const answers = [new Subject<Envelope>(), new Subject<Envelope>()];
+    let asked = 0;
+    const call = client.call.bind(client);
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation((func, params, options) =>
+        func === PUBLICATION_LIST
+          ? (answers[asked++].asObservable() as never)
+          : call(func, params, options),
+      );
+    const card: ContainersAddressComponent = fixture.debugElement.query(
+      By.directive(ContainersAddressComponent),
+    ).componentInstance;
+    card.load();
+    await settle(fixture);
+    card.load();
+    await settle(fixture);
+
+    answers[1].next(pageEnvelope([{ ...PUBLISHED_ROW, domain: 'new.example.com' }]));
+    await settle(fixture);
+    answers[0].next(pageEnvelope([{ ...PUBLISHED_ROW, domain: 'old.example.com' }]));
+    await settle(fixture);
+    expect(portRow(element, '8080/tcp').textContent).toContain('new.example.com');
+  });
+
+  it('opens the form of a publication with the container and the port', async () => {
+    const { element, screen } = await renderShop(pageEnvelope([PUBLISHED_ROW, UNPUBLISHED_ROW]));
+    portRow(element, '9090/tcp').querySelector<HTMLElement>('[data-action="publish"]')?.click();
+    expect(screen).toHaveBeenCalledWith({
+      screen: 'containers.publication.create',
+      params: { container: SHOP.id, port: '9090/tcp' },
+    });
+  });
+
+  it('unpublishes after the confirmation and reads publications again', async () => {
+    const { client, confirm, element, fixture } = await renderShop(pageEnvelope([PUBLISHED_ROW]));
+    portRow(element, '8080/tcp').querySelector<HTMLElement>('button.more')?.click();
+    await settle(fixture);
+    menuItem('unpublish')?.click();
+    await settle(fixture);
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(client.callsOf(UNPUBLISH).map((entry) => entry.params)).toEqual([{ id: 'pub_1' }]);
+    expect(client.callsOf(PUBLICATION_LIST)).toHaveLength(2);
+  });
+
+  it('holds the buttons of the card while an action runs', async () => {
+    const { confirm, element, fixture } = await renderShop(
+      pageEnvelope([PUBLISHED_ROW, UNPUBLISHED_ROW]),
+    );
+    confirm.mockReturnValue({ afterClosed: new Promise(() => undefined) } as never);
+    portRow(element, '8080/tcp').querySelector<HTMLElement>('button.more')?.click();
+    await settle(fixture);
+    menuItem('unpublish')?.click();
+    await settle(fixture);
+
+    const buttons = [...element.querySelectorAll('.address .tools button')];
+    expect(buttons).toHaveLength(2);
+    expect(buttons.every((button) => button.hasAttribute('disabled'))).toBe(true);
   });
 });
