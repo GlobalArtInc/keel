@@ -23,7 +23,6 @@ const NAMESPACES: &str = "namespaces";
 const ONLY: &str = "only";
 const EXCEPT: &str = "except";
 pub(crate) const READS_CAP: usize = 100;
-const OF_ADMISSION: [&str; 2] = ["denied the request", "denied request"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -292,19 +291,7 @@ pub(crate) fn withheld(row: &cluster::Model) -> &'static str {
 
 pub(crate) fn is_withheld(error: &Error) -> bool {
     match error {
-        Error::Forbidden { verb, .. } => is_withheld_for(error, slice::from_ref(verb)),
-        _ => false,
-    }
-}
-
-pub(crate) fn is_withheld_for(error: &Error, verbs: &[&str]) -> bool {
-    match error {
-        Error::Forbidden { text, .. } => {
-            verbs
-                .iter()
-                .any(|verb| text.contains(&format!("cannot {verb} resource")))
-                && !OF_ADMISSION.iter().any(|words| text.contains(words))
-        }
+        Error::Forbidden { verb, .. } => error.is_withheld_for(slice::from_ref(verb)),
         _ => false,
     }
 }
@@ -467,7 +454,7 @@ mod tests {
             ),
         ] {
             let error = forbidden(text);
-            let is_missing = is_withheld_for(&error, &["create", "get"]);
+            let is_missing = error.is_withheld_for(&["create", "get"]);
             assert_eq!(is_missing, expected, "{text}");
         }
         let own = cluster::Model {

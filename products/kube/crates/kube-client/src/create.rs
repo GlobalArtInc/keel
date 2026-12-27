@@ -21,6 +21,18 @@ const WARNING_CAP: usize = 300;
 const TOLD_BY_THE_SERVER: &str = "299";
 const DATA: &str = "data";
 const STRING_DATA: &str = "stringData";
+const TYPE: &str = "type";
+const IMMUTABLE: &str = "immutable";
+const METADATA: &str = "metadata";
+const FIELDS: [&str; 7] = [
+    "apiVersion",
+    "kind",
+    METADATA,
+    DATA,
+    STRING_DATA,
+    TYPE,
+    IMMUTABLE,
+];
 const PADS: usize = 2;
 
 static SECRET: ObjectKind = ObjectKind::new("", "v1", "secrets", "Secret", true);
@@ -40,6 +52,7 @@ enum Body {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretFlaw {
     Body,
+    Unknown { paths: Vec<String> },
     Type { path: String, wanted: &'static str },
     Encoding { path: String },
 }
@@ -102,13 +115,12 @@ impl NewObject {
         let is_secret = document.text(&["apiVersion"]) == Some(SECRET.version())
             && document.text(&["kind"]) == Some(SECRET.kind());
         let name = document
-            .text(&["metadata", "name"])
+            .text(&[METADATA, "name"])
             .and_then(|name| ObjectName::parse(name).ok())
-            .filter(|_| is_secret && !document.holds(&["metadata", "resourceVersion"]))
+            .filter(|_| is_secret && !document.holds(&[METADATA, "resourceVersion"]))
             .ok_or(SecretFlaw::Body)?;
-        values(document.root.entry(DATA), DATA, is_base64)?;
-        values(document.root.entry(STRING_DATA), STRING_DATA, |_| true)?;
-        let Some(metadata) = document.root.entry_mut("metadata") else {
+        looked_at(&document.root)?;
+        let Some(metadata) = document.root.entry_mut(METADATA) else {
             return Err(SecretFlaw::Body);
         };
         let owner = ownership::marked_in(metadata);
@@ -155,6 +167,35 @@ impl NewObject {
             && answer.metadata.name == self.name.as_str()
             && namespace == self.namespace.as_ref().map(Namespace::as_str)
     }
+}
+
+fn looked_at(root: &Node) -> Result<(), SecretFlaw> {
+    let Node::Map(fields) = root else {
+        return Err(SecretFlaw::Body);
+    };
+    let unknown = fields.keys().filter(|key| !FIELDS.contains(&key.as_str()));
+    let paths: Vec<String> = unknown.cloned().collect();
+    if !paths.is_empty() {
+        return Err(SecretFlaw::Unknown { paths });
+    }
+    let is_text = |node: &Node| matches!(node, Node::Null | Node::Text(_));
+    let is_flag = |node: &Node| matches!(node, Node::Null | Node::Flag(_));
+    for (key, wanted, is_met) in [
+        (TYPE, "string", root.entry(TYPE).is_none_or(is_text)),
+        (IMMUTABLE, "bool", root.entry(IMMUTABLE).is_none_or(is_flag)),
+    ] {
+        if !is_met {
+            let path = key.to_owned();
+            return Err(SecretFlaw::Type { path, wanted });
+        }
+    }
+    values(root.entry(DATA), DATA, is_base64)?;
+    values(root.entry(STRING_DATA), STRING_DATA, |_| true)?;
+    for part in ["labels", "annotations"] {
+        let path = format!("{METADATA}.{part}");
+        values(root.at(&[METADATA, part]), &path, |_| true)?;
+    }
+    Ok(())
 }
 
 fn values(part: Option<&Node>, at: &str, is_fit: impl Fn(&str) -> bool) -> Result<(), SecretFlaw> {

@@ -862,7 +862,7 @@ The answer says of each object what became of it:
 | `exists` | the cluster has such an object, and it is left as it is; the answer leads to it |
 | `refused` | the cluster or the text itself speaks against it, with the path of the field |
 | `closed` | Keel does not create it here, and the cluster is not asked about it |
-| `unchecked` | the cluster did not answer about it within the 60 seconds the whole text has, or answered 429 or 5xx, and then its words are shown |
+| `unchecked` | the cluster did not answer about it within the 60 seconds the whole text has, or answered 429 or 5xx, and then its words are shown, except about a Secret |
 | `created` | it is written |
 | `unsent` | an object before it was not created, or the 60 seconds ran out, so this one was not sent |
 | `lost` | it was sent and the answer never came: it may be there |
@@ -881,29 +881,44 @@ of the cluster is read again before each write, and a change of it stops the cre
 
 **A Secret** also needs `kube.secret.read` of the person, because `exists` would otherwise tell the
 names of Secrets to someone who may not see them; without it the object is closed with
-`create_unseen`. Its values are held apart from those of other objects. The text is copied once, the
-values read from it go straight into the body of the request, and both are erased when the call is
-over, with every buffer in between; only its name, labels, type and the mark of its manager are
-copied out, and of the answer only the name and the `uid` are read. Past that border nothing is ours
-to erase: the parameters of the call in the kernel, the buffers of the YAML reader, and those of HTTP
-and TLS on the way to the cluster. The words of the cluster about a Secret never leave the client,
-since they can repeat a value: a refusal is told by its status, warnings by one phrase that there
-were some. So Keel looks itself at what people get wrong most often: a value of `data` or
-`stringData` that is not a text, and one of `data` that is not base64, are refused with the path of
-the key before the cluster is asked.
+`create_unseen`. For the same reason `kube.object.changed` about a Secret says the cluster and the
+kind and leaves `objects` empty. The lists read their rows again after it; an open page of a Secret
+does not.
+
+Its values are held apart from those of other objects. The panel makes one copy of the text, and a
+second when the text uses the same anchor name twice; the texts read from it go straight into the
+body of the request. All of these are erased when they are no longer needed, and so is the answer of
+the cluster, of which only `apiVersion`, `kind`, `metadata.name`, `metadata.namespace` and
+`metadata.uid` are read. The name, the namespace, the type, the labels and the mark of the manager
+are copied out. An object whose kind looks like a misspelt Secret, such as `Secrets` or `secret`, is
+held the same way until the cluster turns out to know that kind. Not erased are the names of the
+keys, a number written where a text belongs, the working buffers of the readers of YAML and of JSON,
+the parameters of the call in the kernel, and the buffers of HTTP and TLS on the way to the cluster.
+
+The words of the cluster about a Secret never leave the client, since they can repeat a value. Two of
+its answers are recognized there and go on as fixed phrases: a webhook that takes no dry run, and a
+right the account does not have, which is told like for other objects. Any other `403` is told as a
+quota or an admission rule, `404` as a missing namespace and `429` as an overloaded cluster; of the
+other refusals and of warnings the person learns that there were some and that the words are not
+shown. So Keel looks itself at what people get wrong most often and refuses it with the path before
+the cluster is asked: a field other than `apiVersion`, `kind`, `metadata`, `data`, `stringData`,
+`type` and `immutable`; a `type` that is not a text and an `immutable` that is not true or false; a
+value of `data`, `stringData`, the labels or the annotations that is not a text; and a value of
+`data` that is not base64.
 
 Some texts are created only with `agreed`, which the server compares with what it finds in that same
 call. It asks for it when a pod or a template of pods anywhere in the text has `privileged`,
 `hostPID`, `hostIPC`, `hostNetwork`, `hostProcess`, a `hostPath` or the capabilities `ALL` or
 `SYS_ADMIN`; when a PersistentVolume names a folder of a node (`hostPath`, `local`); for a Role, a
 ClusterRole and their bindings; for a Secret of the type `kubernetes.io/service-account-token`, which
-asks the cluster for a key of a service account that does not expire; for every object of
-`admissionregistration.k8s.io`, since a webhook is given what is written to the cluster, Secrets
-among it, and like a policy can change or refuse it; for an APIService with a `spec.service` and a
-CustomResourceDefinition whose `spec.conversion.strategy` is `Webhook`, since both hand the objects
-of their kinds to another service; and when the object carries a mark of Flux or Argo CD. Keel warns
-and does not forbid: what may run is for the cluster to decide, with Pod Security or a policy, or
-else no agent of the nodes could be installed.
+asks the cluster for a key of a service account that does not expire, or
+`bootstrap.kubernetes.io/token`, which in `kube-system` is a key that lets a node join; for every
+object of `admissionregistration.k8s.io`, since a webhook is given what is written to the cluster,
+Secrets among it, and like a policy can change or refuse it; for an APIService with a `spec.service`
+and a CustomResourceDefinition whose `spec.conversion.strategy` is `Webhook`, since both hand the
+objects of their kinds to another service; and when the object carries a mark of Flux or Argo CD.
+Keel warns and does not forbid: what may run is for the cluster to decide, with Pod Security or a
+policy, or else no agent of the nodes could be installed.
 
 This is a guard against a text pasted without reading and not a limit of `work`. Whoever may create a
 Deployment can give its pods any Secret and any service account of the namespace, also when the switch
@@ -920,7 +935,8 @@ The actions themselves do not ask about the rights again. When the cluster refus
 the account has no right to it (`cannot <verb> resource`), the answer has the same words,
 `kube.object.action.waiting` or `kube.object.action.foreign`; for a workload only
 `kube.object.action.waiting`, with an account of Keel. A `403` of a quota or of admission (`denied
-the request`) keeps the words of the cluster, even when they speak of a right.
+the request`) keeps the words of the cluster, even when they speak of a right; about a Secret it does
+not.
 
 ## 7. Flux and Argo CD
 

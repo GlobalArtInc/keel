@@ -187,10 +187,12 @@ pub(crate) fn unagreed(owner: &Owner) -> KeelError {
 pub(crate) async fn announce(actor: &Actor, objects: &[&ObjectAddress]) {
     let mut changed: BTreeMap<(String, &str), Vec<String>> = BTreeMap::new();
     for address in objects {
-        changed
+        let named = changed
             .entry((address.cluster.to_string(), known(address)))
-            .or_default()
-            .push(address.to_string());
+            .or_default();
+        if !address.kind.is_secret() {
+            named.push(address.to_string());
+        }
     }
     for ((cluster, kind), objects) in changed {
         actor.lanes.sheets.forget(&cluster, kind);

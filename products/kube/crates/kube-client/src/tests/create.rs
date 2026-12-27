@@ -230,6 +230,8 @@ fn a_value_that_a_secret_cannot_hold_is_named_by_its_key() {
     let unpacked = Some(SecretFlaw::Encoding {
         path: "data.key".to_owned(),
     });
+    let paths = ["binaryData", "stringdata"].map(str::to_owned).to_vec();
+    let unknown = Some(SecretFlaw::Unknown { paths });
     for (part, flaw) in [
         ("data: { key: 'YQ==' }", None),
         (r#"data: { key: "Y\r\nQ==" }"#, None),
@@ -243,9 +245,19 @@ fn a_value_that_a_secret_cannot_hold_is_named_by_its_key() {
         ("data: { key: 1234 }", mistyped("data.key", "string")),
         ("stringData: { key: }", mistyped("stringData.key", "string")),
         ("stringData: [a]", mistyped("stringData", "object")),
+        ("type:\nimmutable: true", None),
+        ("type: 7", mistyped("type", "string")),
+        ("immutable: 'yes'", mistyped("immutable", "bool")),
+        ("stringdata: {}\nbinaryData: {}", unknown),
     ] {
         let head = "apiVersion: v1\nkind: Secret\nmetadata: { name: db }\n";
         assert_eq!(secret(&format!("{head}{part}")).err(), flaw, "{part}");
+    }
+    for part in ["labels", "annotations"] {
+        let own = format!("{part}: {{ team: true }}");
+        let text = format!("apiVersion: v1\nkind: Secret\nmetadata: {{ name: db, {own} }}\n");
+        let path = format!("metadata.{part}.team");
+        assert_eq!(secret(&text).err(), mistyped(&path, "string"), "{part}");
     }
     for head in [
         "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: db }",
@@ -263,21 +275,29 @@ async fn a_refusal_about_a_secret_keeps_its_status_and_none_of_its_words() {
     let told = json!({ "message": VALUE, "details": { "causes": causes } });
     let there = json!({ "message": VALUE, "reason": "AlreadyExists" });
     let hook = json!({ "message": "admission webhook \"a\" does not support dry run" });
-    for (status, body, is_unrehearsed) in [
-        (400, hook, true),
-        (400, told.clone(), false),
-        (403, told.clone(), false),
-        (409, there, false),
-        (422, told.clone(), false),
-        (503, told, false),
+    let right = format!("User \"{VALUE}\" cannot create resource \"secrets\" in API group");
+    let rule = format!("admission webhook \"a\" denied the request: {right}");
+    let [right, rule] = [right, rule].map(|text| json!({ "message": text }));
+    for (status, body, meaning) in [
+        (400, hook, "unrehearsed"),
+        (400, told.clone(), ""),
+        (403, right, "withheld"),
+        (403, rule, ""),
+        (403, told.clone(), ""),
+        (409, there, ""),
+        (422, told.clone(), ""),
+        (503, told, ""),
     ] {
-        let cluster = Cluster::start(move |_| Reply::Json(status, body.clone()));
+        let answer = body.clone();
+        let cluster = Cluster::start(move |_| Reply::Json(status, answer.clone()));
         let text = "apiVersion: v1\nkind: Secret\nmetadata: { name: db }\n";
         let (object, _) = secret(text).unwrap();
         let error = cluster.client().create(&object).await.unwrap_err();
         assert_eq!(error.status(), Some(status));
         assert_eq!(matches!(error, Error::Exists { .. }), status == 409);
-        assert_eq!(error.is_unrehearsed(), is_unrehearsed, "{status}");
+        assert_eq!(error.is_unrehearsed(), meaning == "unrehearsed", "{body}");
+        let is_withheld = error.is_withheld_for(&["create"]);
+        assert_eq!(is_withheld, meaning == "withheld", "{body}");
         assert!(!format!("{error:?}").contains(VALUE), "{error:?}");
     }
 }

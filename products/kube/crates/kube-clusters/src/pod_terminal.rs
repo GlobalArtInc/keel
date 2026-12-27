@@ -6,7 +6,6 @@ use keel::sdk::tokio::time::Instant;
 use keel::types::ErrorCode;
 use keel_kube_client::{Container, ContainerState, Error, Name, Shell, Size};
 
-use crate::access::is_withheld_for;
 use crate::api::Clusters;
 use crate::log_tail::{CONTAINER, ERROR_CONTAINER, NAME_MAX, Voice};
 use crate::object_facts::{self, POD};
@@ -141,7 +140,7 @@ fn unopened(voice: &Voice, reason: &str) -> KeelError {
 fn unlet(error: &Error, is_own: bool, voice: &Voice) -> KeelError {
     let refused = |text: &str| KeelError::unavailable(ERROR_REFUSED).param("text", said(text));
     match error.cause() {
-        Error::Forbidden { .. } if is_withheld_for(error, &VERBS) => {
+        Error::Forbidden { .. } if error.is_withheld_for(&VERBS) => {
             KeelError::unavailable(if is_own {
                 ERROR_RIGHT
             } else {

@@ -9,7 +9,7 @@ use crate::live::flushed;
 use crate::object_create::{
     CHECK, CREATE, START, asked, cluster, is_dry, is_of, map, object, parts, sent, told,
 };
-use crate::object_yaml::{address, key, writes};
+use crate::object_yaml::{address, announced, key, writes};
 use crate::objects::words;
 use crate::secrets::{Captured, VALUE, repeats, tables_holding};
 use crate::support::{PRODUCTION, attach, booted, data, execute, planted, seeded};
@@ -97,6 +97,7 @@ async fn a_value_the_cluster_would_not_take_is_named_by_its_key_and_not_sent() {
     open(&harness, &fake, "full", HERE).await;
     let unpacked = "This value is not base64. Put plain text under stringData";
     let mistyped = "This field takes a value of the type string";
+    let unknown = "The cluster does not know this field";
     for (part, path, why) in [
         (json!({ "data": { "key": VALUE } }), "data.key", unpacked),
         (json!({ "data": { "key": 1234 } }), "data.key", mistyped),
@@ -104,6 +105,11 @@ async fn a_value_the_cluster_would_not_take_is_named_by_its_key_and_not_sent() {
             json!({ "stringData": { "key": true } }),
             "stringData.key",
             mistyped,
+        ),
+        (
+            json!({ "stringdata": { "key": VALUE } }),
+            "stringdata",
+            unknown,
         ),
     ] {
         let reply = asked(&harness, CREATE, &secret("wrong", &part), false).await;
@@ -174,11 +180,20 @@ fn telling(seen: &Seen) -> Option<Answer> {
         kept["metadata"]["uid"] = json!("u-odd");
         return Some(Answer::Warned(201, kept, vec![said]));
     }
-    let status = [("bad", 422), ("barred", 403), ("busy", 503)]
-        .into_iter()
-        .find_map(|(name, status)| is_of(seen, name).then_some(status))?;
     let causes = json!([{ "field": "data.packed", "message": said }]);
     let body = json!({ "message": said, "details": { "causes": causes } });
+    if is_of(seen, "turned") && !is_dry(seen) {
+        return Some(Answer::Warned(422, body, vec![said]));
+    }
+    if is_of(seen, "unlet") {
+        let right = "User \"keel\" cannot create resource \"secrets\" in API group \"\"";
+        let message = format!("{right}: {said}");
+        return Some(Answer::Json(403, json!({ "message": message })));
+    }
+    let answers = [("bad", 422), ("barred", 403), ("busy", 503), ("full", 429)];
+    let status = answers
+        .into_iter()
+        .find_map(|(name, status)| is_of(seen, name).then_some(status))?;
     Some(Answer::Json(status, body))
 }
 
@@ -197,23 +212,33 @@ async fn a_value_of_a_secret_is_in_no_answer_audit_table_or_log() {
     open(&harness, &fake, "full", HERE).await;
 
     let unspoken = "Its words are not shown, because they can repeat a value";
-    let forbidden = words(&harness, "kube.cluster.error.forbidden", &json!({}));
-    let lost = words(&harness, "kube.object.create.error.lost", &json!({}));
-    let refused = |why: &str| json!(format!("The cluster refused: {why}"));
-    let unchecked = json!(format!("The cluster did not check this object: {unspoken}"));
+    let forbidden = format!("The cluster forbade it: a quota or an admission rule. {unspoken}");
+    let [unlet, lost] = ["action.foreign", "create.error.lost"]
+        .map(|key| words(&harness, &format!("kube.object.{key}"), &json!({})));
+    let refused = json!(format!("The cluster refused: {unspoken}"));
+    let unchecked = |why: &str| json!(format!("The cluster did not check this object: {why}"));
+    let overloaded = "The cluster is overloaded. Try again in a moment";
     let warned =
         json!(["The cluster gave warnings. They are not shown, because they can repeat a value"]);
     for (name, check, create, reason, warnings) in [
         ("odd", "ready", "created", Value::Null, warned),
-        ("bad", "refused", "refused", refused(unspoken), json!([])),
+        ("bad", "refused", "refused", refused, json!([])),
+        ("barred", "refused", "refused", json!(forbidden), json!([])),
+        ("unlet", "refused", "refused", json!(unlet), json!([])),
         (
-            "barred",
-            "refused",
-            "refused",
-            refused(&forbidden),
+            "busy",
+            "unchecked",
+            "unchecked",
+            unchecked(unspoken),
             json!([]),
         ),
-        ("busy", "unchecked", "unchecked", unchecked, json!([])),
+        (
+            "full",
+            "unchecked",
+            "unchecked",
+            unchecked(overloaded),
+            json!([]),
+        ),
         ("lost", "ready", "lost", json!(lost), json!([])),
     ] {
         for (function, outcome) in [(CHECK, check), (CREATE, create)] {
@@ -229,13 +254,25 @@ async fn a_value_of_a_secret_is_in_no_answer_audit_table_or_log() {
         }
     }
 
+    let text = [holding("turned"), map("next")].join("---\n");
+    let reply = asked(&harness, CREATE, &text, false).await;
+    assert_eq!(parts(&reply, "outcome"), ["refused", "unsent"]);
+    assert_eq!(parts(&reply, "reasons")[0], json!([]));
+    assert!(!repeats(&data(&reply).to_string()));
+    let nameless = json!({ "cluster": PRODUCTION, "kind": "secret", "objects": [] });
+    assert_eq!(announced(&harness).await, vec![nameless; 2]);
+
     flushed(&harness).await;
     let trail = format!(
         "SELECT concat_ws(' ', params_redacted::text) FROM audit_call WHERE function = '{CREATE}'"
     );
     let audited = harness.database().rows(&trail).await;
-    assert_eq!(audited.len(), 5, "{audited:?}");
+    assert_eq!(audited.len(), 8, "{audited:?}");
     assert!(audited.iter().all(|row| !row.contains("password")));
+    let turned = "SELECT concat_ws(' ', status, error_key) FROM audit_call
+                  WHERE params_redacted->>'name' = 'turned'";
+    let turned = harness.database().rows(turned).await;
+    assert_eq!(turned, ["failed kube.workload.error.refused"]);
     let log = captured.text();
     assert!(log.contains("the capture of this test is live"));
     assert!(!repeats(&log));

@@ -58,6 +58,7 @@ const ERROR_ABSENT: &str = "kube.object.create.error.absent";
 const ERROR_CHANGED: &str = "kube.object.create.error.changed";
 const ERROR_DEFINITION: &str = "kube.object.create.error.definition";
 const ERROR_EXISTS: &str = "kube.object.create.error.exists";
+const ERROR_FORBIDDEN: &str = "kube.object.create.error.forbidden";
 const ERROR_HOME: &str = "kube.object.create.error.home";
 const ERROR_INTERNAL: &str = "keel.error.internal";
 const ERROR_LATE: &str = "kube.object.create.error.late";
@@ -76,6 +77,8 @@ const ERROR_UNCHECKED: &str = "kube.object.create.error.unchecked";
 const ERROR_UNSENT: &str = "kube.object.create.error.unsent";
 const ERROR_VERSION: &str = "kube.object.create.error.version";
 const ERROR_WHOLE: &str = "kube.object.create.error.whole";
+const OVERLOADED: &str = "kube.object.create.overloaded";
+const TOO_MANY: u16 = 429;
 const UNKNOWN_FIELD: &str = "kube.object.create.unknown_field";
 const UNSPOKEN: &str = "kube.object.create.unspoken";
 const WARNED: &str = "kube.object.create.warned";
@@ -616,7 +619,7 @@ impl Desk {
             Err(error) if error.is_unrehearsed() => End::of(Fate::Later),
             Err(error) => match error.cause() {
                 Error::Broken {
-                    status: Some(429 | 500..=599),
+                    status: Some(TOO_MANY | 500..=599),
                     text,
                 } => self.unable(seated, &error, text),
                 _ if is_unanswered(&error) => End::unchecked(&self.actor, &fault(&error)),
@@ -665,7 +668,10 @@ impl Desk {
         let refused =
             |key: &str| KeelError::conflict(ERROR_REFUSED).param(REASON, self.actor.words(key));
         let Some(sent) = seated.object.value().map(without_keys) else {
-            return refused(&unspoken(error));
+            return match error.cause() {
+                Error::Forbidden { .. } => KeelError::conflict(ERROR_FORBIDDEN),
+                _ => refused(&unspoken(error)),
+            };
         };
         let told = match error.cause() {
             Error::Conflict { text } | Error::Broken { text, .. } => Some(denied(text, &sent)),
@@ -972,6 +978,10 @@ fn workload(address: &ObjectAddress) -> Option<WorkloadKind> {
 
 fn unspoken(error: &Error) -> String {
     match error.cause() {
+        Error::Broken {
+            status: Some(TOO_MANY),
+            ..
+        } => OVERLOADED.to_owned(),
         Error::Conflict { .. } | Error::Invalid { .. } | Error::Broken { .. } => {
             UNSPOKEN.to_owned()
         }

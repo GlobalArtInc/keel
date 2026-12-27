@@ -10,6 +10,8 @@ const EXISTS: &str = "AlreadyExists";
 const LEFT_OUT: &str = "the words of the cluster are left out";
 const REHEARSED_BY: &str = "admission webhook ";
 const NOT_REHEARSED: &str = "does not support dry run";
+const CREATE: &str = "create";
+const OF_ADMISSION: [&str; 2] = ["denied the request", "denied request"];
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -128,6 +130,13 @@ impl Error {
         }
     }
 
+    pub fn is_withheld_for(&self, verbs: &[&str]) -> bool {
+        match self {
+            Self::Forbidden { text, .. } => is_withheld(text, verbs),
+            _ => false,
+        }
+    }
+
     pub(crate) fn unsent(self) -> Self {
         match self.outcome() {
             Outcome::NotSent => self,
@@ -143,12 +152,12 @@ impl Error {
                 verb,
                 resource,
                 namespace,
-                ..
+                text: said,
             } => Self::Forbidden {
                 verb,
                 resource,
                 namespace,
-                text,
+                text: left_out(&said),
             },
             Self::NotFound { .. } => Self::NotFound { text },
             Self::Conflict { .. } => Self::Conflict { text },
@@ -210,9 +219,20 @@ fn is_unrehearsed(text: &str) -> bool {
     text.starts_with(REHEARSED_BY) && text.ends_with(NOT_REHEARSED)
 }
 
+fn is_withheld(text: &str, verbs: &[&str]) -> bool {
+    verbs.iter().any(|verb| text.contains(&withheld(verb)))
+        && !OF_ADMISSION.iter().any(|words| text.contains(words))
+}
+
+fn withheld(verb: &str) -> String {
+    format!("cannot {verb} resource")
+}
+
 pub(crate) fn left_out(text: &str) -> String {
     if is_unrehearsed(text) {
         format!("{REHEARSED_BY}{NOT_REHEARSED}")
+    } else if is_withheld(text, &[CREATE]) {
+        withheld(CREATE)
     } else {
         LEFT_OUT.to_owned()
     }

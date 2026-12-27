@@ -11,7 +11,7 @@ use crate::namespace_facts::NAMESPACE;
 use crate::object_place::Making;
 use crate::object_risks::{self, Risk};
 use crate::workload_page::label;
-use crate::workload_refusal::ERROR_TYPE;
+use crate::workload_refusal::{ERROR_TYPE, ERROR_UNKNOWN, REASONS_CAP};
 use crate::workload_yaml::{LAST_APPLIED, LAST_APPLIED_SHOWN, TEXT, flawed};
 
 pub(crate) const OBJECTS_MAX: usize = 50;
@@ -162,12 +162,18 @@ impl Draft {
         kind: &ObjectKind,
         namespace: Option<&Namespace>,
     ) -> Result<(NewObject, Option<Owner>)> {
-        let mut value = match (mem::replace(&mut self.body, Body::Taken), namespace) {
-            (Body::Open(value), _) => value,
-            (Body::Sealed(document), Some(namespace)) => {
+        let mut value = match mem::replace(&mut self.body, Body::Taken) {
+            Body::Open(value) => value,
+            Body::Sealed(document) if self.making().is_secret() => {
+                let namespace = namespace.ok_or_else(misshapen)?;
                 return NewObject::secret(document, namespace).map_err(unfit);
             }
-            (Body::Sealed(_), None) | (Body::Taken, _) => return Err(misshapen()),
+            Body::Sealed(document) => {
+                let value = document.into_value();
+                self.risks = object_risks::of(&self.group, None, &value);
+                value
+            }
+            Body::Taken => return Err(misshapen()),
         };
         if let (Some(namespace), Some(metadata)) = (
             namespace,
@@ -191,7 +197,12 @@ fn is_list(kind: &str, document: &yaml::Document) -> bool {
 }
 
 fn may_hold_secrets(kind: &str, document: &yaml::Document) -> bool {
-    kind.is_empty() || is_secret(kind) || is_list(kind, document)
+    kind.is_empty() || resembles_a_secret(kind) || is_list(kind, document)
+}
+
+fn resembles_a_secret(kind: &str) -> bool {
+    let kind = kind.trim();
+    is_secret(kind) || is_secret(kind.strip_suffix(['s', 'S']).unwrap_or(kind))
 }
 
 fn misshapen() -> KeelError {
@@ -201,6 +212,14 @@ fn misshapen() -> KeelError {
 fn unfit(flaw: SecretFlaw) -> KeelError {
     match flaw {
         SecretFlaw::Body => misshapen(),
+        SecretFlaw::Unknown { paths } => {
+            let paths: Vec<String> = paths
+                .iter()
+                .take(REASONS_CAP)
+                .map(|path| label(path))
+                .collect();
+            KeelError::validation(ERROR_UNKNOWN).param("path", paths.join(", "))
+        }
         SecretFlaw::Type { path, wanted } => KeelError::validation(ERROR_TYPE)
             .param("path", label(&path))
             .param("type", wanted),
@@ -317,6 +336,40 @@ metadata: { name: three }
             let text = json!({ "metadata": { "namespace": namespace } }).to_string();
             assert_eq!(drafts(&text)[0].namespace.as_deref(), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn what_may_be_a_misspelt_secret_stays_sealed_until_the_cluster_knows_its_kind() {
+        let one = |api: &str, kind: &str| {
+            let spec = json!({ "hostPID": true });
+            let text = json!({
+                "apiVersion": api, "kind": kind, "metadata": { "name": "one" }, "spec": spec,
+            });
+            drafts(&text.to_string()).remove(0)
+        };
+        for (api, kind, is_sealed) in [
+            ("v1", "Secret", true),
+            ("v1", "Secrets", true),
+            ("v1", "sECRET", true),
+            ("v1", "Secret ", true),
+            ("core/v1", "secrets", true),
+            ("example.com/v1", "SecretStore", false),
+            ("v1", "ConfigMap", false),
+        ] {
+            let body = one(api, kind).body;
+            assert_eq!(matches!(body, Body::Sealed(_)), is_sealed, "{api} {kind:?}");
+        }
+
+        let kind = ObjectKind::new("example.com", "v1", "secrets", "Secrets", true);
+        let shop = Namespace::parse("shop").expect("a namespace");
+        let mut draft = one("example.com/v1", "Secrets");
+        assert!(draft.risks.is_empty());
+        let (object, _) = draft.take(&kind, Some(&shop)).expect("an object");
+        assert_eq!(
+            object.value().map(|own| &own["spec"]),
+            Some(&json!({ "hostPID": true }))
+        );
+        assert_eq!(draft.risks.len(), 1);
     }
 
     #[test]
