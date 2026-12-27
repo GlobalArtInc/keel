@@ -107,13 +107,7 @@ async function found(root: HTMLElement, selector: string): Promise<HTMLElement> 
 }
 
 export const DeletePublished: Story = {
-  ...shown(HEALTHY, [], [], REMOVE_PUBLISHED),
-  globals: { viewport: { value: 'phone' } },
-  parameters: {
-    viewport: {
-      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
-    },
-  },
+  ...shown(HEALTHY, [], [PUBLISHED_ROW], REMOVE_PUBLISHED),
   play: async ({ canvasElement }) => {
     (await found(canvasElement, '[data-action="remove"]')).click();
     await found(canvasElement.ownerDocument.body, '[role="dialog"]');
