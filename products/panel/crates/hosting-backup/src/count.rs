@@ -179,6 +179,34 @@ fn weigh<'a>(newest_first: &[Held<'a>], plan: &Plan, moment: Moment) -> Verdict<
     verdict
 }
 
+pub(crate) async fn surplus(
+    db: &Db,
+    copies: &dyn Copies,
+    site: &str,
+    arriving: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    let seen = Seen::now(db, copies, site).await?;
+    let nothing = BTreeSet::new();
+    let held = seen.held(&nothing);
+    Ok(surplus_among(held, &seen.plan, arriving))
+}
+
+fn surplus_among(
+    mut held: Vec<Held<'_>>,
+    plan: &Plan,
+    arriving: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    for row in held.iter_mut().filter(|row| arriving.contains(row.id)) {
+        row.away = Away::Stored;
+    }
+    let extra = weigh(&held, plan, Moment::Hour).copies;
+    arriving
+        .iter()
+        .filter(|id| extra.contains(id.as_str()))
+        .cloned()
+        .collect()
+}
+
 fn agreed(before: &Verdict<'_>, now: &Verdict<'_>) -> BTreeSet<String> {
     before
         .copies
@@ -443,6 +471,24 @@ mod tests {
                 let verdict = weigh(&backups(rows), &plan(1, Some(keep)), moment);
                 assert_eq!(said(verdict.copies), expected, "{rows} {keep} {moment:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_copy_sent_by_hand_is_surplus_when_the_rule_would_delete_it_on_arrival() {
+        let table = [
+            ("a:-stored/2 b:-stored/2 c:failed", 2, "c", ""),
+            ("a:-stored/2 b:-stored/2 c:failed", 3, "c", "c"),
+            ("a:-stored/2 b:failed c:-stored", 2, "b", "b"),
+            ("a:failed/1 b:-stored/3 c:-stored/3", 1, "a", "a"),
+            ("a:here b:here", 1, "a b", "a b"),
+            ("a:here/1 b:here/1 c:queued", 1, "a b c", "a"),
+        ];
+        for (rows, keep, sent, wanted) in table {
+            let arriving: BTreeSet<String> = sent.split(' ').map(str::to_owned).collect();
+            let found = surplus_among(backups(rows), &plan(1, Some(keep)), &arriving);
+            let left: Vec<&str> = sent.split(' ').filter(|id| !found.contains(*id)).collect();
+            assert_eq!(left.join(" "), wanted, "{rows} {keep}");
         }
     }
 

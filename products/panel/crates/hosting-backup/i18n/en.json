@@ -16,8 +16,8 @@
         "copies": "Copies",
         "createdAt": "Taken",
         "domain": "Site",
-        "error": "Error",
         "lastAt": "Last backup",
+        "reason": "Reason",
         "scheduled": "Scheduled",
         "state": "State"
       },
@@ -68,16 +68,21 @@
         "interrupted": "The panel stopped while this backup was being made; make it again",
         "not_here": "Backup {id} is neither on this server nor in a storage any more, so it can be neither downloaded nor restored. Choose another backup",
         "not_ready": "Backup {id} has not completed",
-        "nothing_to_send": "There is nothing to send: these copies are in the storage already, on their way to it, or not on this server",
-        "only_there": "The backup of {site} is only in the storage. Delete it from the storage too, or leave it out",
+        "nothing_to_send": "There is nothing to send: these copies are in the storage already or not on this server",
+        "only_there": "The backup of {site} is only in the storage. Tick “Delete from the storage too”, or leave it out",
         "plan_without_storage": "The copies of {site} are sent to no storage. Choose a storage in the rule for all sites or in the exception of this site first",
         "site": "The site is not one of yours",
         "site_gone": "The site {site} of the backup is gone",
         "site_row": "The site {site} could not be read",
+        "surplus": "The rule would delete this copy of {site} as soon as it arrives: it keeps {count} in the storage. Raise this number first",
         "unfetched": "Backup {id} could not be read from the storage. Try again later; if that does not help, tell the administrator of the server",
         "untagged": "Backup {id} is only in the storage, and nothing proves that this server made it, so it cannot be restored here. It can still be downloaded"
       },
       "list": {
+        "heading": "Backups of {domain}",
+        "only_here": "The backup of {date} is only on the server",
+        "only_here_many": "Backups that are only on the server: {count}",
+        "send_by_hand": "{why}. Choose the backup and press “Send to the storage”.",
         "title": "Site backups"
       },
       "menu": {
@@ -91,6 +96,7 @@
         },
         "title": "Backups",
         "total": "Sites: {all}. In order: {well}, need attention: {attention}, not backed up: {off}",
+        "total_first": "Sites: {all}. In order: {well}, need attention: {attention}, not backed up yet: {first}, not backed up: {off}",
         "total_off": "Sites: {all}, none of them is backed up"
       },
       "page": {
@@ -105,7 +111,10 @@
       },
       "reason": {
         "failed": "The backup could not be made",
-        "unsent": "The copy did not reach the storage and is only on this server"
+        "storage_down": "The storage “{storage}” is not available",
+        "storage_full": "The storage “{storage}” is full",
+        "unsent": "The copy did not reach the storage and is only on this server",
+        "waiting": "The copy waits to be sent and is only on this server for now"
       },
       "restore": {
         "title": "Restore a site"
@@ -164,13 +173,15 @@
         "active": "Ready",
         "attention": "Need attention",
         "error": "Error",
-        "failed": "Not made",
+        "failed": "Failed",
+        "first": "Not backed up yet",
         "off": "Not backed up",
         "ok": "In order",
         "pending": "In progress",
         "running": "Being made",
         "sending": "Being sent",
-        "unsent": "Not sent"
+        "unsent": "Not sent",
+        "waiting": "Waits to be sent"
       },
       "tend": {
         "title": "Sending site backups to the storage"

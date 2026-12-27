@@ -9,15 +9,17 @@ use keel_system::cron::api::owner;
 
 use crate::away::{SOURCE, parcel};
 use crate::config::BackupConfig;
+use crate::count::surplus;
 use crate::ops::Vouched;
-use crate::plan::Plan;
+use crate::plan::{Plan, Remote};
 use crate::run::SITE_ROW;
-use crate::seat::{Attempt, Kept};
+use crate::seat::{Attempt, Kept, Remedy};
 use crate::tend::TEND;
 use crate::{MANAGE, backup, rule, schedule};
 
 const SEND: &str = "hosting.backup.send";
 const NOTHING: &str = "hosting.backup.error.nothing_to_send";
+const SURPLUS: &str = "hosting.backup.error.surplus";
 const NO_STORAGE: &str = "hosting.backup.error.plan_without_storage";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -35,7 +37,7 @@ struct Asked {
     sent: usize,
 }
 
-async fn planned(tx: &Db, rows: &[backup::Model]) -> Result<BTreeMap<String, String>> {
+async fn planned(tx: &Db, rows: &[backup::Model]) -> Result<BTreeMap<String, Remote>> {
     let sites: BTreeSet<&str> = rows.iter().map(|row| row.site_id.as_str()).collect();
     let rule = rule::of_sites().one(tx).await?;
     let exceptions = schedule::Entity::find()
@@ -46,8 +48,8 @@ async fn planned(tx: &Db, rows: &[backup::Model]) -> Result<BTreeMap<String, Str
         .into_iter()
         .filter_map(|site| {
             let own = exceptions.iter().find(|own| own.site_id == site);
-            let storage = Plan::of(rule.as_ref(), own).storage()?;
-            Some((site.to_owned(), storage))
+            let remote = Plan::of(rule.as_ref(), own).remote?;
+            Some((site.to_owned(), remote))
         })
         .collect())
 }
@@ -56,13 +58,13 @@ async fn standing(
     tx: &Db,
     copies: &dyn Copies,
     ids: &[String],
-    planned: &BTreeMap<String, String>,
+    planned: &BTreeMap<String, Remote>,
 ) -> Result<BTreeSet<String>> {
     let known = copies.of(tx, SOURCE, ids).await?;
     let storages: BTreeSet<String> = known
         .into_iter()
         .map(|copy| copy.storage_id)
-        .chain(planned.values().cloned())
+        .chain(planned.values().map(|remote| remote.storage.clone()))
         .collect();
     let storages: Vec<String> = storages.into_iter().collect();
     let standing = held(tx, &storages).await?;
@@ -87,12 +89,36 @@ async fn tend_soon<P>(call: &Call<P>) -> Result<()> {
                 params: json!({}),
                 principal: owner(),
                 class: TEND.to_owned(),
+                sequence: Vec::new(),
                 resumable: false,
                 request_id: Some(call.request_id().to_owned()),
             },
         )
         .await?;
     call.after_commit(move |_| async move { runner.wake(task).await });
+    Ok(())
+}
+
+type Fresh<'a> = (&'a backup::Model, &'a Remote, Remedy);
+
+async fn refuse_surplus(
+    tx: &Db,
+    copies: &dyn Copies,
+    fresh: &[Fresh<'_>],
+    arriving: &BTreeSet<String>,
+) -> Result<()> {
+    let sites: BTreeSet<&str> = fresh
+        .iter()
+        .map(|(row, _, _)| row.site_id.as_str())
+        .collect();
+    for site in sites {
+        let extra = surplus(tx, copies, site, arriving).await?;
+        if let Some((row, remote, _)) = fresh.iter().find(|(row, _, _)| extra.contains(&row.id)) {
+            return Err(KeelError::conflict(SURPLUS)
+                .param("site", row.domain.as_str())
+                .param("count", remote.keep));
+        }
+    }
     Ok(())
 }
 
@@ -111,31 +137,44 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
     let planned = planned(tx, &rows).await?;
     let standing = standing(tx, copies.as_ref(), &ids, &planned).await?;
     let kept = Kept::of(tx, copies.as_ref(), &ids).await?;
-    let mut asked = Asked { sent: 0 };
+    let mut arriving = BTreeSet::new();
+    let mut on_the_way = Vec::new();
+    let mut fresh = Vec::new();
     let mut is_tended = false;
     for row in &rows {
         let attempt = Attempt::of(row);
-        let seat = kept.seat(&attempt);
-        if !seat.may_be_sent() {
+        let Some(remedy) = kept.seat(&attempt).remedy() else {
+            continue;
+        };
+        arriving.insert(row.id.clone());
+        if remedy == Remedy::Hurry {
+            on_the_way.push(row.id.clone());
             continue;
         }
-        let storage = planned
+        is_tended |= remedy == Remedy::Tend;
+        let remote = planned
             .get(&row.site_id)
-            .filter(|storage| standing.contains(*storage))
+            .filter(|remote| standing.contains(&remote.storage))
             .ok_or_else(|| KeelError::conflict(NO_STORAGE).param("site", row.domain.as_str()))?;
-        if seat.has_a_copy() {
+        fresh.push((row, remote, remedy));
+    }
+    if arriving.is_empty() {
+        return Err(KeelError::conflict(NOTHING));
+    }
+    refuse_surplus(tx, copies.as_ref(), &fresh, &arriving).await?;
+    copies.hurry(tx, SOURCE, &on_the_way).await?;
+    for (row, remote, remedy) in fresh {
+        if remedy == Remedy::Queue {
             let vouched = vouched(row)
                 .ok_or_else(|| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))?;
             let path = PathBuf::from(config.archive_path(&row.file));
             copies
-                .queue(tx, storage, parcel(row, &vouched, path)?)
+                .queue(tx, &remote.storage, parcel(row, &vouched, path)?)
                 .await?;
-        } else {
-            is_tended = true;
         }
         backup::Entity::update_many()
             .set(backup::ActiveModel {
-                storage_id: Set(Some(storage.to_owned())),
+                storage_id: Set(Some(remote.storage.clone())),
                 unsent: Set(None),
                 updated_at: Set(now),
                 ..Default::default()
@@ -143,15 +182,13 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
             .filter(backup::Column::Id.eq(row.id.as_str()))
             .exec(tx)
             .await?;
-        asked.sent += 1;
-    }
-    if asked.sent == 0 {
-        return Err(KeelError::conflict(NOTHING));
     }
     if is_tended {
         tend_soon(call).await?;
     }
-    Ok(asked)
+    Ok(Asked {
+        sent: arriving.len(),
+    })
 }
 
 pub(crate) fn send() -> FunctionDef {

@@ -1,5 +1,6 @@
 use keel::prelude::*;
 use keel::types::ErrorCode;
+use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::backup::{DOMAIN, created, hosted};
@@ -13,10 +14,18 @@ const OVERVIEW: &str = "hosting.backup.overview";
 const LIST: &str = "hosting.backup.list";
 const SEND: &str = "hosting.backup.send";
 const RULES: &str = "hosting.backup.rules";
+const RULE_EDIT: &str = "hosting.backup.rule.edit";
+const RULES_RUN: &str = "hosting.backup.rules.run";
 const DELETE_PREVIEW: &str = "hosting.backup.delete.preview";
+const ATTIC: &str = "01K5ZCM3RJ5X0V0H2Q9W8E7R6T";
 const COPIES: &str = "SELECT source_id || ' ' || state FROM backup_copy ORDER BY created_at, id";
 const FAILED: &str =
     "UPDATE backup_copy SET state = 'error', attempts = 1, error = 'backup.copy.error.missing'";
+
+async fn second_storage(harness: &Harness) {
+    let connected = CONNECTED.replace(STORAGE, ATTIC).replace("Cellar", "Attic");
+    execute(harness, &connected).await;
+}
 
 async fn seen(harness: &Harness, who: Who, function: &str, query: Value) -> Value {
     let reply = harness.call(who, function, query).await;
@@ -52,13 +61,52 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
     execute(&harness, CONNECTED).await;
     ruled(&harness, 5, 5).await;
     let id = taken(&harness, &site_id).await;
+    let by_site = json!({ "scope": { "site": site_id } });
+    let down = "The storage “Cellar” is not available";
+    let waits = "The copy waits to be sent and is only on this server for now";
+    let only_here = "The backup of 2026-09-26 02:30 is only on the server";
+    for (who, reason) in [(Who::Admin, down), (Who::A1, waits)] {
+        let page = seen(&harness, who, OVERVIEW, json!({})).await;
+        let row = &page["data"][0];
+        assert_eq!(
+            json!([row["state"], row["reason"]]),
+            json!(["waiting", reason])
+        );
+        let page = seen(&harness, who, LIST, by_site.clone()).await;
+        let row = &page["data"][0];
+        assert_eq!(
+            json!([row["stage"], row["sending"], row["reason"]]),
+            json!(["waiting", "waiting", reason])
+        );
+        assert_eq!(page["heading"], format!("Backups of {DOMAIN}"));
+        assert_eq!(
+            page["notice"],
+            json!({ "tone": "warning", "title": only_here, "text": reason })
+        );
+    }
+    execute(&harness, "UPDATE backup_storage SET state = 'full'").await;
+    let page = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
+    assert_eq!(page["data"][0]["reason"], "The storage “Cellar” is full");
+    execute(&harness, "UPDATE backup_storage SET state = 'works'").await;
+    let page = seen(&harness, Who::Admin, LIST, by_site.clone()).await;
+    let row = &page["data"][0];
+    assert_eq!(
+        json!([row["stage"], row["sending"], row["reason"], page["notice"]]),
+        json!(["sending", "queued", null, null])
+    );
+    execute(&harness, "UPDATE backup_storage SET state = 'down'").await;
     execute(&harness, FAILED).await;
+    let page = seen(&harness, Who::Admin, LIST, by_site.clone()).await;
+    assert_eq!(
+        page["notice"]["text"],
+        "The archive is no longer on this server. Choose the backup and press “Send to the storage”."
+    );
 
     let whole = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
     assert_eq!(domains(&whole), [DOMAIN, "blog.example.org"]);
     assert_eq!(
         whole["footer"],
-        "Sites: 2. In order: 1, need attention: 1, not backed up: 0"
+        "Sites: 2. In order: 0, need attention: 1, not backed up yet: 1, not backed up: 0"
     );
     assert_eq!(whole["notice"], Value::Null);
     let row = &whole["data"][0];
@@ -75,7 +123,7 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
     let row = &whole["data"][1];
     assert_eq!(
         json!([row["state"], row["lastAt"], row["copies"], row["size"]]),
-        json!(["ok", null, 0, null])
+        json!(["first", null, 0, null])
     );
 
     let general = "The copy did not reach the storage and is only on this server";
@@ -83,11 +131,18 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
         let page = seen(&harness, who, OVERVIEW, json!({})).await;
         assert_eq!(page["total"], 2);
         assert_eq!(page["data"][0]["reason"], general);
-        let page = seen(&harness, who, LIST, json!({ "scope": { "site": site_id } })).await;
+        let page = seen(&harness, who, LIST, by_site.clone()).await;
+        assert_eq!(page["notice"]["text"], general);
         let row = &page["data"][0];
         assert_eq!(
-            json!([row["id"], row["sending"], row["places"], row["reason"]]),
-            json!([id, "failed", ["Server"], general])
+            json!([
+                row["id"],
+                row["stage"],
+                row["sending"],
+                row["places"],
+                row["reason"]
+            ]),
+            json!([id, "unsent", "failed", ["Server"], general])
         );
         assert_eq!(row.get("storageId"), None);
     }
@@ -98,8 +153,12 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
             json!([0, null]),
             "{who:?}"
         );
-        let page = seen(&harness, who, LIST, json!({ "scope": { "site": site_id } })).await;
-        assert_eq!(page["total"], 0, "{who:?}");
+        let page = seen(&harness, who, LIST, by_site.clone()).await;
+        assert_eq!(
+            json!([page["total"], page["heading"], page["notice"]]),
+            json!([0, null, null]),
+            "{who:?}"
+        );
     }
 
     arrived(&harness, &id).await;
@@ -116,7 +175,14 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
     }
     let elsewhere = json!({ "scope": { "site": other } });
     let elsewhere = seen(&harness, Who::Admin, LIST, elsewhere).await;
-    assert_eq!(elsewhere["total"], 0);
+    assert_eq!(
+        json!([
+            elsewhere["total"],
+            elsewhere["heading"],
+            elsewhere["notice"]
+        ]),
+        json!([0, "Backups of blog.example.org", null])
+    );
     harness.finish().await;
 }
 
@@ -132,8 +198,27 @@ async fn the_overview_is_searched_sorted_and_narrowed_to_what_needs_attention() 
     ruled(&harness, 5, 0).await;
     taken(&harness, &site_id).await;
     let last = taken(&harness, &site_id).await;
-    let failed = format!("UPDATE hosting_backup SET state = 'error' WHERE id = '{last}'");
+    let interrupted = "hosting.backup.error.interrupted";
+    let failed = format!(
+        "UPDATE hosting_backup SET state = 'error', error = '{interrupted}' WHERE id = '{last}'"
+    );
     execute(&harness, &failed).await;
+    let told = "The panel stopped while this backup was being made; make it again";
+    let general = "The backup could not be made";
+    for (who, error, reason) in [
+        (Who::Admin, Some(json!(interrupted)), told),
+        (Who::Reseller, None, general),
+        (Who::A1, None, general),
+    ] {
+        let page = seen(&harness, who, LIST, json!({})).await;
+        let row = &page["data"][0];
+        assert_eq!(row.get("error"), error.as_ref(), "{who:?}");
+        assert_eq!(
+            json!([row["stage"], row["reason"], page.get("heading")]),
+            json!(["failed", reason, null]),
+            "{who:?}"
+        );
+    }
 
     let sorted = |key: &str, dir: &str| json!({ "sort": { "key": key, "dir": dir } });
     for (query, shown) in [
@@ -161,7 +246,8 @@ async fn the_overview_is_searched_sorted_and_narrowed_to_what_needs_attention() 
         let page = seen(&harness, Who::A1, OVERVIEW, query.clone()).await;
         assert_eq!(domains(&page), shown, "{query}");
         assert_eq!(
-            page["footer"], "Sites: 3. In order: 1, need attention: 1, not backed up: 1",
+            page["footer"],
+            "Sites: 3. In order: 0, need attention: 1, not backed up yet: 1, not backed up: 1",
             "{query}"
         );
     }
@@ -195,7 +281,15 @@ async fn a_copy_that_did_not_arrive_is_sent_at_once_to_the_storage_of_its_rule()
         rows(&harness, COPIES).await == queued
     })
     .await;
-    assert_eq!(refusal(Who::Admin).await, conflict("nothing_to_send"));
+    let sent = harness.call(Who::Admin, SEND, ids.clone()).await;
+    assert_eq!(data(&sent)["sent"], 1);
+    let tried =
+        "SELECT concat_ws(' ', state, attempts, split_part(error, ' ', 2)) FROM backup_copy";
+    eventually(
+        "the storage is tried at once although it is down",
+        async || rows(&harness, tried).await == ["queued 1 backup.storage.error.sealed"],
+    )
+    .await;
 
     execute(&harness, FAILED).await;
     let sent = harness.call(Who::Admin, SEND, ids.clone()).await;
@@ -203,6 +297,100 @@ async fn a_copy_that_did_not_arrive_is_sent_at_once_to_the_storage_of_its_rule()
     assert_eq!(rows(&harness, COPIES).await, queued);
     arrived(&harness, &id).await;
     assert_eq!(refusal(Who::Admin).await, conflict("nothing_to_send"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_copy_the_rule_would_delete_is_not_sent_and_another_storage_takes_one_that_failed() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+    second_storage(&harness).await;
+    ruled(&harness, 5, 1).await;
+    let old = taken(&harness, &site_id).await;
+    let new = taken(&harness, &site_id).await;
+    arrived(&harness, &new).await;
+    execute(&harness, &format!("{FAILED} WHERE source_id = '{old}'")).await;
+    let ids = json!({ "ids": [old] });
+    let kept = "SELECT source_id || ' ' || s.name || ' ' || c.state FROM backup_copy c JOIN backup_storage s ON s.id = c.storage_id ORDER BY s.name, c.created_at, c.id";
+
+    let reply = harness.call(Who::Admin, SEND, ids.clone()).await;
+    let error = reply.error().expect("a surplus copy is refused");
+    assert_eq!(error.key, "hosting.backup.error.surplus");
+    assert_eq!(
+        json!([error.params["site"], error.params["count"]]),
+        json!([DOMAIN, 1])
+    );
+    let before = [
+        format!("{old} Cellar error"),
+        format!("{new} Cellar stored"),
+    ];
+    assert_eq!(rows(&harness, kept).await, before);
+
+    let moved = json!({
+        "enabled": true,
+        "schedule": "0 3 * * *",
+        "keepLocal": 5,
+        "keepRemote": 2,
+        "storage": ATTIC,
+    });
+    data(&harness.call(Who::Admin, RULE_EDIT, moved).await);
+    let sent = harness.call(Who::Admin, SEND, ids).await;
+    assert_eq!(data(&sent)["sent"], 1);
+    let [error, stored] = before;
+    let after = [format!("{old} Attic queued"), error, stored];
+    assert_eq!(rows(&harness, kept).await, after);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_sites_of_a_rule_are_backed_up_at_once_and_none_of_them_twice() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (common, _) = hosted(&harness, &site).await;
+    let off = neighbour(&harness, "off.example.org").await;
+    let never = json!({ "site": off, "schedule": "0 3 * * *", "mode": "off" });
+    let never = harness.call(Who::Admin, SCHEDULE_CREATE, never).await;
+    let never = data(&never)["id"].clone();
+    ruled(&harness, 5, 0).await;
+    let next = "SELECT next_at::text FROM hosting_backup_rule UNION ALL SELECT next_at::text FROM hosting_backup_schedule ORDER BY 1";
+    let planned = rows(&harness, next).await;
+    let drain = harness
+        .registry()
+        .services()
+        .get::<Drain>()
+        .expect("the tasks module provides the drain");
+    drain.quiesce(Id::generate()).await.expect("pauses");
+
+    let run = async |ids: Value| {
+        let reply = harness
+            .call(Who::Admin, RULES_RUN, json!({ "ids": ids }))
+            .await;
+        data(&reply)["started"].clone()
+    };
+    assert_eq!(run(json!(["sites"])).await, 1);
+    assert_eq!(run(json!(["sites", never])).await, 1);
+    assert_eq!(run(json!(["sites", never])).await, 0);
+    assert_eq!(rows(&harness, next).await, planned);
+    drain.resume().expect("goes on");
+    let made = "SELECT site_id FROM hosting_backup WHERE state = 'active' ORDER BY 1";
+    let mut both = [common, off];
+    both.sort();
+    eventually("both sites are backed up", async || {
+        rows(&harness, made).await == both
+    })
+    .await;
+    execute(&harness, "UPDATE hosting_backup SET state = 'pending'").await;
+    assert_eq!(run(json!(["sites", never])).await, 0);
+
+    let sites = json!({ "ids": ["sites"] });
+    let (code, _) = refused(&harness, Who::A1, RULES_RUN, sites).await;
+    assert_eq!(code, ErrorCode::Forbidden);
+    let unknown = json!({ "ids": ["sites", "unknown"] });
+    let refusal = refused(&harness, Who::Admin, RULES_RUN, unknown).await;
+    let missing = "hosting.backup.schedule.error.id".to_owned();
+    assert_eq!(refusal, (ErrorCode::NotFound, missing));
     harness.finish().await;
 }
 
@@ -222,6 +410,9 @@ async fn the_question_before_a_deletion_says_what_is_left_and_where() {
         .call(Who::A1, DELETE, json!({ "ids": [away] }))
         .await;
     assert_eq!(data(&deleted)["deleted"], 1);
+    second_storage(&harness).await;
+    let moved = format!("UPDATE backup_copy SET storage_id = '{ATTIC}' WHERE source_id = '{away}'");
+    execute(&harness, &moved).await;
     let asked = async |who: Who, ids: Value| {
         seen(&harness, who, DELETE_PREVIEW, json!({ "ids": ids })).await
     };
@@ -229,12 +420,15 @@ async fn the_question_before_a_deletion_says_what_is_left_and_where() {
     let whole = asked(Who::Admin, json!([away, both, here])).await;
     assert_eq!(
         whole["text"],
-        "Only on this server, deleted for good: 1. Deleted from this server, stays in the storage “Cellar”: 1. Only in the storage “Cellar”, so tick the box or leave it out: 1."
+        "Only on this server, deleted for good: 1. Deleted from this server, stays in the storage “Cellar”: 1. Only in the storage “Attic”, so tick the box or leave it out: 1."
     );
     assert_eq!(whole["items"].as_array().map(Vec::len), Some(3));
     let option = &whole["option"];
     assert_eq!(option["param"], "everywhere");
-    assert_eq!(option["label"], "Delete from the storage “Cellar” too");
+    assert_eq!(
+        option["label"],
+        "Delete from the storage “Attic, Cellar” too"
+    );
     assert_eq!(option.get("always"), None);
 
     let only_there = asked(Who::A1, json!([away])).await;
@@ -243,7 +437,7 @@ async fn the_question_before_a_deletion_says_what_is_left_and_where() {
         "Only in the storage, deleted there for good: 1."
     );
     assert_eq!(only_there["option"]["always"], true);
-    assert!(!only_there.to_string().contains("Cellar"), "{only_there}");
+    assert!(!only_there.to_string().contains("Attic"), "{only_there}");
     let only_here = asked(Who::A1, json!([here])).await;
     assert_eq!(only_here.get("option"), None);
     let foreign = json!({ "ids": [here] });
@@ -317,6 +511,11 @@ async fn the_rules_are_the_one_for_all_sites_and_then_the_exceptions() {
                 "nextAt": "2026-09-26T05:00:00Z",
             },
         ])
+    );
+    let found = seen(&harness, Who::Admin, RULES, json!({ "search": "SHOP" })).await;
+    assert_eq!(
+        json!([found["total"], found["data"][0]["id"]]),
+        json!([1, own])
     );
     let (code, _) = refused(&harness, Who::A1, RULES, json!({})).await;
     assert_eq!(code, ErrorCode::Forbidden);

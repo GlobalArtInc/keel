@@ -1,11 +1,47 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
-use crate::backup;
-use crate::seat::{Attempt, Kept, Sending, Voice};
+use crate::seat::{Attempt, Kept, Passage, Seat, Voice, WHEN};
+use crate::{STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup};
 
 pub(crate) const SCOPE_SITE: &str = "site";
+const HEADING: &str = "hosting.backup.list.heading";
+const ONLY_HERE: &str = "hosting.backup.list.only_here";
+const ONLY_HERE_MANY: &str = "hosting.backup.list.only_here_many";
+const SEND_BY_HAND: &str = "hosting.backup.list.send_by_hand";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupStage",
+    rename_all = "lowercase"
+)]
+enum Stage {
+    Pending,
+    Failed,
+    Unsent,
+    Waiting,
+    Sending,
+    Ready,
+}
+
+impl Stage {
+    fn of(seat: Seat<'_>) -> Self {
+        match seat.attempt.state.as_str() {
+            STATE_PENDING => Self::Pending,
+            STATE_ERROR => Self::Failed,
+            _ => match seat.passage() {
+                Some(Passage::Failed) => Self::Unsent,
+                Some(Passage::Waiting) => Self::Waiting,
+                Some(Passage::Queued | Passage::Sending) => Self::Sending,
+                None => Self::Ready,
+            },
+        }
+    }
+}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -17,30 +53,115 @@ pub(crate) const SCOPE_SITE: &str = "site";
 pub(crate) struct Listed {
     #[serde(flatten)]
     row: backup::Model,
+    stage: Stage,
     places: Vec<String>,
-    sending: Option<Sending>,
+    sending: Option<Passage>,
     reason: Option<String>,
 }
 
 pub(crate) struct Listing;
+
+impl Listing {
+    async fn domain_of(
+        call: &Call<ListQuery>,
+        site: &str,
+        shown: &[backup::Model],
+    ) -> Result<Option<String>> {
+        let standing = call
+            .require::<dyn Sites>()?
+            .standing_in(call.db(), call.account_scope())
+            .await?;
+        Ok(standing
+            .into_iter()
+            .find(|standing| standing.id == site)
+            .map(|standing| standing.domain)
+            .or_else(|| shown.first().map(|row| row.domain.clone())))
+    }
+
+    async fn only_here(
+        call: &Call<ListQuery>,
+        voice: &Voice,
+        site: &str,
+    ) -> Result<Option<Notice>> {
+        let newest_first = call
+            .account_scope()
+            .apply(backup::Entity::find())
+            .select_only()
+            .columns(Attempt::COLUMNS)
+            .filter(backup::Column::SiteId.eq(site))
+            .filter(backup::Column::State.eq(STATE_ACTIVE))
+            .filter(backup::Column::Local.eq(true))
+            .order_by_desc(backup::Column::CreatedAt)
+            .order_by_desc(backup::Column::Id)
+            .into_model::<Attempt>()
+            .all(call.db())
+            .await?;
+        let ids: Vec<String> = newest_first.iter().map(|one| one.id.clone()).collect();
+        let copies = call.require::<dyn Copies>()?;
+        let kept = Kept::of(call.db(), copies.as_ref(), &ids).await?;
+        let left: Vec<(Seat<'_>, Passage)> = newest_first
+            .iter()
+            .map(|one| kept.seat(one))
+            .filter_map(|seat| Some((seat, seat.passage()?)))
+            .filter(|(_, passage)| matches!(passage, Passage::Failed | Passage::Waiting))
+            .collect();
+        let worst = left
+            .iter()
+            .find(|(_, passage)| *passage == Passage::Failed)
+            .or_else(|| left.first());
+        let Some((worst, passage)) = worst else {
+            return Ok(None);
+        };
+        let title = if left.len() == 1 {
+            let at = worst.attempt.created_at.with_timezone(&call.tz());
+            voice.say(ONLY_HERE, json!({ "date": at.format(WHEN).to_string() }))
+        } else {
+            voice.say(ONLY_HERE_MANY, json!({ "count": left.len() }))
+        };
+        let notice = Notice::new(title).tone(NoticeTone::Warning);
+        let Some(why) = voice.reason(*worst) else {
+            return Ok(Some(notice));
+        };
+        let is_up_to_the_reader = *passage == Passage::Failed && voice.is_of_an_administrator();
+        Ok(Some(notice.text(if is_up_to_the_reader {
+            voice.say(SEND_BY_HAND, json!({ "why": why }))
+        } else {
+            why
+        })))
+    }
+}
 
 #[async_trait]
 impl ListSource for Listing {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let site = match call.params().scope.get(SCOPE_SITE) {
+            Some(given) => Some(
+                given
+                    .as_str()
+                    .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?,
+            ),
+            None => None,
+        };
         let mut select = call.account_scope().apply(backup::Entity::find());
-        if let Some(given) = call.params().scope.get(SCOPE_SITE) {
-            let site = given
-                .as_str()
-                .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
+        if let Some(site) = site {
             select = select.filter(backup::Column::SiteId.eq(site));
         }
         let page = fetch_page(select, call, spec).await?;
+        let voice = Voice::of(call).await?;
+        let (heading, notice) = match site {
+            Some(site) => (
+                Self::domain_of(call, site, &page.data)
+                    .await?
+                    .map(|domain| voice.say(HEADING, json!({ "domain": domain }))),
+                Self::only_here(call, &voice, site).await?.map(Box::new),
+            ),
+            None => (page.heading, page.notice),
+        };
         let ids: Vec<String> = page.data.iter().map(|row| row.id.clone()).collect();
         let copies = call.require::<dyn Copies>()?;
         let kept = Kept::of(call.db(), copies.as_ref(), &ids).await?;
-        let voice = Voice::of(call).await?;
         let data = page
             .data
             .into_iter()
@@ -48,8 +169,9 @@ impl ListSource for Listing {
                 let attempt = Attempt::of(&row);
                 let seat = kept.seat(&attempt);
                 Listed {
+                    stage: Stage::of(seat),
                     places: voice.places(seat),
-                    sending: seat.sending(),
+                    sending: seat.passage(),
                     reason: voice.reason(seat),
                     row,
                 }
@@ -59,10 +181,10 @@ impl ListSource for Listing {
             data,
             total: page.total,
             totals: page.totals,
-            heading: page.heading,
+            heading,
             notes: page.notes,
             footer: page.footer,
-            notice: page.notice,
+            notice,
             columns: page.columns,
         })
     }

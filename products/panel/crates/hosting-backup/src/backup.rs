@@ -38,6 +38,7 @@ pub struct Model {
     pub mailboxes: Names,
     pub scheduled: bool,
     pub state: String,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     pub error: Option<String>,
     pub local: bool,
     #[serde(skip)]

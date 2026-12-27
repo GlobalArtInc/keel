@@ -11,11 +11,12 @@ use keel_system::backup::api::Copies;
 
 use crate::plan::Plan;
 use crate::rules::EDIT;
-use crate::seat::{Attempt, Kept, Seat, Sending, Voice};
+use crate::seat::{Attempt, Kept, Passage, Seat, Voice};
 use crate::{READ, STATE_ERROR, STATE_PENDING, backup, rule, schedule};
 
 const OVERVIEW: &str = "hosting.backup.overview";
 const TOTAL: &str = "hosting.backup.overview.total";
+const TOTAL_FIRST: &str = "hosting.backup.overview.total_first";
 const TOTAL_OFF: &str = "hosting.backup.overview.total_off";
 const NOTICE_TITLE: &str = "hosting.backup.overview.notice.title";
 const NOTICE_TEXT: &str = "hosting.backup.overview.notice.text";
@@ -37,18 +38,22 @@ const ATTENTION: &str = "attention";
 enum Standing {
     Failed,
     Unsent,
+    Waiting,
     Running,
     Sending,
+    First,
     Ok,
     Off,
 }
 
 impl Standing {
-    const EVERY: [Self; 6] = [
+    const EVERY: [Self; 8] = [
         Self::Failed,
         Self::Unsent,
+        Self::Waiting,
         Self::Running,
         Self::Sending,
+        Self::First,
         Self::Ok,
         Self::Off,
     ];
@@ -57,15 +62,17 @@ impl Standing {
         match self {
             Self::Failed => "failed",
             Self::Unsent => "unsent",
+            Self::Waiting => "waiting",
             Self::Running => "running",
             Self::Sending => "sending",
+            Self::First => "first",
             Self::Ok => "ok",
             Self::Off => "off",
         }
     }
 
     const fn needs_attention(self) -> bool {
-        matches!(self, Self::Failed | Self::Unsent)
+        matches!(self, Self::Failed | Self::Unsent | Self::Waiting)
     }
 
     fn is_called(self, name: &str) -> bool {
@@ -135,45 +142,51 @@ struct Judged<'a> {
 fn judged<'a>(newest_first: &'a [Attempt], kept: &'a Kept, cover: Cover) -> Judged<'a> {
     let latest = newest_first.first();
     let is_latest = |state: &str| latest.is_some_and(|latest| latest.state == state);
-    let ready = newest_first
+    let newest = newest_first
         .iter()
-        .position(|one| kept.seat(one).is_ready())
-        .and_then(|at| newest_first.get(at..))
-        .unwrap_or_default();
-    let newest = ready.first().map(|one| kept.seat(one));
-    let sending = newest.and_then(Seat::sending);
+        .map(|one| kept.seat(one))
+        .find(|seat| seat.is_ready());
+    let passage = newest.and_then(Seat::passage);
     let state = if is_latest(STATE_ERROR) {
         Standing::Failed
-    } else if cover.is_sent && sending == Some(Sending::Failed) {
+    } else if cover.is_sent && passage == Some(Passage::Failed) {
         Standing::Unsent
+    } else if cover.is_sent && passage == Some(Passage::Waiting) {
+        Standing::Waiting
     } else if is_latest(STATE_PENDING) {
         Standing::Running
-    } else if matches!(sending, Some(Sending::Waiting | Sending::Sending)) {
+    } else if matches!(passage, Some(Passage::Queued | Passage::Sending)) {
         Standing::Sending
-    } else if cover.is_copied {
-        Standing::Ok
-    } else {
+    } else if !cover.is_copied {
         Standing::Off
+    } else if newest.is_none() {
+        Standing::First
+    } else {
+        Standing::Ok
     };
     Judged {
         state,
         newest,
         troubled: match state {
             Standing::Failed => latest.map(|latest| kept.seat(latest)),
-            Standing::Unsent => newest,
+            Standing::Unsent | Standing::Waiting => newest,
             _ => None,
         },
-        copies: ready.iter().filter(|one| one.is_made()).count(),
+        copies: newest_first
+            .iter()
+            .filter(|one| kept.seat(one).is_ready())
+            .count(),
     }
 }
 
-fn may_be_the_newest(newest_first: &[Attempt]) -> Vec<String> {
+fn known_by_copies(newest_first: &[Attempt]) -> Vec<String> {
+    let mut is_newest_here_met = false;
     let mut ids = Vec::new();
     for one in newest_first.iter().filter(|one| one.is_made()) {
-        ids.push(one.id.clone());
-        if one.local {
-            break;
+        if !one.local || !is_newest_here_met {
+            ids.push(one.id.clone());
         }
+        is_newest_here_met |= one.local;
     }
     ids
 }
@@ -219,17 +232,19 @@ fn told(voice: &Voice, rows: &[Row]) -> Option<String> {
     }
     let that_are = |are: fn(Standing) -> bool| rows.iter().filter(|row| are(row.state)).count();
     let off = that_are(|state| state == Standing::Off);
+    let first = that_are(|state| state == Standing::First);
     if off == rows.len() {
         return Some(voice.say(TOTAL_OFF, json!({ "all": off })));
     }
     let attention = that_are(Standing::needs_attention);
     let numbers = json!({
         "all": rows.len(),
-        "well": rows.len() - off - attention,
+        "well": rows.len() - off - first - attention,
         "attention": attention,
+        "first": first,
         "off": off,
     });
-    Some(voice.say(TOTAL, numbers))
+    Some(voice.say(if first > 0 { TOTAL_FIRST } else { TOTAL }, numbers))
 }
 
 fn warning(voice: &Voice) -> Notice {
@@ -284,12 +299,12 @@ impl ListSource for Overview {
             .map(|own| (own.site_id.clone(), own))
             .collect();
         let attempts = Self::attempts(call).await?;
-        let newest: Vec<String> = attempts
+        let doubtful: Vec<String> = attempts
             .values()
-            .flat_map(|of_site| may_be_the_newest(of_site))
+            .flat_map(|of_site| known_by_copies(of_site))
             .collect();
         let copies = call.require::<dyn Copies>()?;
-        let kept = Kept::of(db, copies.as_ref(), &newest).await?;
+        let kept = Kept::of(db, copies.as_ref(), &doubtful).await?;
         let mut rows: Vec<Row> = sites
             .into_iter()
             .map(|site| {
@@ -356,8 +371,10 @@ pub(crate) fn overview() -> FunctionDef {
                     .map([
                         (Standing::Failed.as_str(), Tone::Danger),
                         (Standing::Unsent.as_str(), Tone::Warning),
+                        (Standing::Waiting.as_str(), Tone::Warning),
                         (Standing::Running.as_str(), Tone::Info),
                         (Standing::Sending.as_str(), Tone::Info),
+                        (Standing::First.as_str(), Tone::Neutral),
                         (Standing::Ok.as_str(), Tone::Success),
                         (Standing::Off.as_str(), Tone::Neutral),
                     ])
@@ -371,28 +388,42 @@ pub(crate) fn overview() -> FunctionDef {
 
 #[cfg(test)]
 mod tests {
-    use keel_system::backup::api::{CopyFault, CopyState, CopyView};
+    use keel_system::backup::api::{CopyFault, CopyState, CopyView, StorageChoice, StorageState};
 
     use super::*;
     use crate::STATE_ACTIVE;
 
-    type Shown = (
-        &'static str,
-        bool,
-        Option<&'static str>,
-        Option<(CopyState, bool)>,
-    );
+    const WORKING: &str = "main";
+    const SILENT: &str = "second";
+
+    type Sent = (CopyState, bool, &'static str);
+    type Shown = (&'static str, bool, Option<&'static str>, Option<Sent>);
+
+    const fn sent(state: CopyState, has_a_fault: bool, storage: &'static str) -> Shown {
+        (
+            STATE_ACTIVE,
+            true,
+            None,
+            Some((state, has_a_fault, storage)),
+        )
+    }
 
     const LOST: Shown = (STATE_ERROR, true, None, None);
     const MAKING: Shown = (STATE_PENDING, true, None, None);
     const HERE: Shown = (STATE_ACTIVE, true, None, None);
     const REFUSED: Shown = (STATE_ACTIVE, true, Some("refused"), None);
-    const QUEUED: Shown = (STATE_ACTIVE, true, None, Some((CopyState::Queued, false)));
-    const DELAYED: Shown = (STATE_ACTIVE, true, None, Some((CopyState::Queued, true)));
-    const GOING: Shown = (STATE_ACTIVE, true, None, Some((CopyState::Sending, true)));
-    const STUCK: Shown = (STATE_ACTIVE, true, None, Some((CopyState::Error, true)));
-    const STORED: Shown = (STATE_ACTIVE, true, None, Some((CopyState::Stored, true)));
-    const AWAY: Shown = (STATE_ACTIVE, false, None, Some((CopyState::Stored, false)));
+    const QUEUED: Shown = sent(CopyState::Queued, false, WORKING);
+    const HELD: Shown = sent(CopyState::Queued, false, SILENT);
+    const DELAYED: Shown = sent(CopyState::Queued, true, WORKING);
+    const GOING: Shown = sent(CopyState::Sending, true, WORKING);
+    const STUCK: Shown = sent(CopyState::Error, true, WORKING);
+    const STORED: Shown = sent(CopyState::Stored, true, WORKING);
+    const AWAY: Shown = (
+        STATE_ACTIVE,
+        false,
+        None,
+        Some((CopyState::Stored, false, WORKING)),
+    );
     const NOWHERE: Shown = (STATE_ACTIVE, false, None, None);
 
     const SENT: Cover = Cover {
@@ -408,11 +439,21 @@ mod tests {
         is_sent: false,
     };
 
-    fn copy_of(source: &str, state: CopyState, has_a_fault: bool) -> CopyView {
+    fn storages() -> Vec<StorageChoice> {
+        [(WORKING, StorageState::Works), (SILENT, StorageState::Down)]
+            .map(|(id, state)| StorageChoice {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                state,
+            })
+            .into()
+    }
+
+    fn copy_of(source: &str, (state, has_a_fault, storage): Sent) -> CopyView {
         CopyView {
             id: Id::generate(),
             source_id: source.to_owned(),
-            storage_id: "main".to_owned(),
+            storage_id: storage.to_owned(),
             state,
             error: has_a_fault.then(|| CopyFault {
                 key: "refused".to_owned(),
@@ -427,22 +468,27 @@ mod tests {
 
     #[test]
     fn a_site_stands_by_its_last_attempt_then_by_its_newest_backup_then_by_its_rule() {
-        let table: [(&[Shown], Cover, Standing, Option<usize>, usize); 19] = [
-            (&[], COPIED, Standing::Ok, None, 0),
+        let table: [(&[Shown], Cover, Standing, Option<usize>, usize); 24] = [
+            (&[], COPIED, Standing::First, None, 0),
             (&[], NOT_COPIED, Standing::Off, None, 0),
             (&[LOST], NOT_COPIED, Standing::Failed, None, 0),
             (&[LOST, STUCK], SENT, Standing::Failed, Some(1), 1),
             (&[HERE, LOST], COPIED, Standing::Ok, Some(0), 1),
+            (&[MAKING], COPIED, Standing::Running, None, 0),
             (&[MAKING, LOST, HERE], COPIED, Standing::Running, Some(2), 1),
             (&[MAKING, STUCK], SENT, Standing::Unsent, Some(1), 1),
+            (&[MAKING, DELAYED], SENT, Standing::Waiting, Some(1), 1),
             (&[MAKING, QUEUED], SENT, Standing::Running, Some(1), 1),
             (&[REFUSED, STORED], SENT, Standing::Unsent, Some(0), 2),
             (&[REFUSED], COPIED, Standing::Ok, Some(0), 1),
-            (&[DELAYED], SENT, Standing::Unsent, Some(0), 1),
+            (&[DELAYED], SENT, Standing::Waiting, Some(0), 1),
+            (&[HELD], SENT, Standing::Waiting, Some(0), 1),
+            (&[HELD], COPIED, Standing::Ok, Some(0), 1),
             (&[QUEUED], SENT, Standing::Sending, Some(0), 1),
             (&[GOING], SENT, Standing::Sending, Some(0), 1),
             (&[STORED, STUCK], SENT, Standing::Ok, Some(0), 2),
-            (&[AWAY, AWAY], SENT, Standing::Ok, Some(0), 2),
+            (&[AWAY, NOWHERE, AWAY], SENT, Standing::Ok, Some(0), 2),
+            (&[NOWHERE], SENT, Standing::First, None, 0),
             (&[NOWHERE, HERE], SENT, Standing::Ok, Some(1), 1),
             (&[HERE], SENT, Standing::Ok, Some(0), 1),
             (&[HERE], NOT_COPIED, Standing::Off, Some(0), 1),
@@ -453,8 +499,8 @@ mod tests {
             let mut copies = Vec::new();
             for (at, (state, local, unsent, copy)) in shown.iter().enumerate() {
                 let id = at.to_string();
-                if let Some((state, has_a_fault)) = copy {
-                    copies.push(copy_of(&id, *state, *has_a_fault));
+                if let Some(copy) = copy {
+                    copies.push(copy_of(&id, *copy));
                 }
                 attempts.push(Attempt {
                     id,
@@ -468,7 +514,9 @@ mod tests {
                     created_at: DateTime::<Utc>::UNIX_EPOCH,
                 });
             }
-            let kept = Kept::among(copies);
+            let known = known_by_copies(&attempts);
+            copies.retain(|copy| known.contains(&copy.source_id));
+            let kept = Kept::among(copies, storages());
             let judged = judged(&attempts, &kept, cover);
             let found = judged.newest.map(|seat| seat.attempt.id.clone());
             assert_eq!(

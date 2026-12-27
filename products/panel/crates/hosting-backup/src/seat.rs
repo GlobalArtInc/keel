@@ -5,7 +5,7 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::FromQueryResult;
 use keel::sdk::system::Texts;
-use keel_system::backup::api::{Copies, CopyState, CopyView, choices};
+use keel_system::backup::api::{Copies, CopyState, CopyView, StorageChoice, StorageState, choices};
 
 use crate::away::{Away, SOURCE};
 use crate::{STATE_ACTIVE, STATE_ERROR, backup};
@@ -14,6 +14,10 @@ const HERE: &str = "hosting.backup.place.here";
 const STORAGE: &str = "hosting.backup.place.storage";
 const NOT_MADE: &str = "hosting.backup.reason.failed";
 const NOT_SENT: &str = "hosting.backup.reason.unsent";
+const NOT_YET_SENT: &str = "hosting.backup.reason.waiting";
+const STORAGE_DOWN: &str = "hosting.backup.reason.storage_down";
+const STORAGE_FULL: &str = "hosting.backup.reason.storage_full";
+pub(crate) const WHEN: &str = "%Y-%m-%d %H:%M";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -22,10 +26,18 @@ const NOT_SENT: &str = "hosting.backup.reason.unsent";
     rename = "HostingBackupSending",
     rename_all = "lowercase"
 )]
-pub(crate) enum Sending {
-    Waiting,
+pub(crate) enum Passage {
+    Queued,
     Sending,
+    Waiting,
     Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Remedy {
+    Hurry,
+    Queue,
+    Tend,
 }
 
 #[derive(Clone, Debug, FromQueryResult)]
@@ -73,34 +85,45 @@ impl Attempt {
     }
 }
 
-pub(crate) struct Kept(BTreeMap<String, Vec<CopyView>>);
+pub(crate) struct Kept {
+    copies: BTreeMap<String, Vec<CopyView>>,
+    storages: BTreeMap<String, StorageChoice>,
+}
 
 impl Kept {
     pub(crate) async fn of(db: &Db, copies: &dyn Copies, ids: &[String]) -> Result<Self> {
         if ids.is_empty() {
-            return Ok(Self(BTreeMap::new()));
+            return Ok(Self::among(Vec::new(), Vec::new()));
         }
-        Ok(Self::among(copies.of(db, SOURCE, ids).await?))
+        let copies = copies.of(db, SOURCE, ids).await?;
+        Ok(Self::among(copies, choices(db).await?))
     }
 
-    pub(crate) fn among(copies: Vec<CopyView>) -> Self {
+    pub(crate) fn among(copies: Vec<CopyView>, storages: Vec<StorageChoice>) -> Self {
         let mut kept: BTreeMap<String, Vec<CopyView>> = BTreeMap::new();
         for copy in copies {
             if Away::of(copy.state).is_some() {
                 kept.entry(copy.source_id.clone()).or_default().push(copy);
             }
         }
-        Self(kept)
+        Self {
+            copies: kept,
+            storages: storages
+                .into_iter()
+                .map(|storage| (storage.id.clone(), storage))
+                .collect(),
+        }
     }
 
     pub(crate) fn seat<'a>(&'a self, attempt: &'a Attempt) -> Seat<'a> {
         Seat {
             attempt,
             copies: self
-                .0
+                .copies
                 .get(&attempt.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
+            storages: &self.storages,
         }
     }
 }
@@ -109,6 +132,7 @@ impl Kept {
 pub(crate) struct Seat<'a> {
     pub(crate) attempt: &'a Attempt,
     copies: &'a [CopyView],
+    storages: &'a BTreeMap<String, StorageChoice>,
 }
 
 struct Trouble<'a> {
@@ -131,40 +155,55 @@ impl<'a> Seat<'a> {
         self.attempt.is_made() && (self.attempt.local || self.is_stored())
     }
 
-    pub(crate) fn has_a_copy(self) -> bool {
-        !self.copies.is_empty()
-    }
-
-    pub(crate) fn sending(self) -> Option<Sending> {
-        if !self.attempt.is_made() || !self.attempt.local {
+    pub(crate) fn passage(self) -> Option<Passage> {
+        if !self.is_whole_here() {
             return None;
         }
         let Some(copy) = self.furthest() else {
             return match (&self.attempt.unsent, &self.attempt.storage_id) {
-                (Some(_), _) => Some(Sending::Failed),
-                (None, Some(_)) => Some(Sending::Waiting),
+                (Some(_), _) => Some(Passage::Failed),
+                (None, Some(storage)) => self.in_line(storage),
                 (None, None) => None,
             };
         };
         match copy.state {
             CopyState::Stored | CopyState::Deleting => None,
-            CopyState::Sending => Some(Sending::Sending),
-            CopyState::Queued if copy.error.is_none() => Some(Sending::Waiting),
-            CopyState::Queued | CopyState::Error => Some(Sending::Failed),
+            CopyState::Sending => Some(Passage::Sending),
+            CopyState::Error => Some(Passage::Failed),
+            CopyState::Queued if copy.error.is_some() => Some(Passage::Waiting),
+            CopyState::Queued => self.in_line(&copy.storage_id),
         }
     }
 
-    pub(crate) fn may_be_sent(self) -> bool {
-        self.attempt.is_made()
-            && self.attempt.local
-            && match self.furthest() {
-                Some(copy) => copy.state == CopyState::Error,
-                None => self.attempt.unsent.is_some() || self.attempt.storage_id.is_none(),
-            }
+    pub(crate) fn remedy(self) -> Option<Remedy> {
+        if !self.is_whole_here() {
+            return None;
+        }
+        let Some(copy) = self.furthest() else {
+            return Some(Remedy::Tend);
+        };
+        match copy.state {
+            CopyState::Stored | CopyState::Deleting => None,
+            CopyState::Queued | CopyState::Sending => Some(Remedy::Hurry),
+            CopyState::Error => Some(Remedy::Queue),
+        }
+    }
+
+    fn is_whole_here(self) -> bool {
+        self.attempt.is_made() && self.attempt.local
+    }
+
+    fn in_line(self, storage: &str) -> Option<Passage> {
+        Some(match self.storages.get(storage)?.state {
+            StorageState::Works => Passage::Queued,
+            StorageState::Down | StorageState::Full => Passage::Waiting,
+        })
     }
 
     fn furthest(self) -> Option<&'a CopyView> {
-        self.copies.iter().max_by_key(|copy| Away::of(copy.state))
+        self.copies
+            .iter()
+            .max_by_key(|copy| (Away::of(copy.state), copy.error.is_none()))
     }
 
     fn trouble(self) -> Option<Trouble<'a>> {
@@ -175,10 +214,21 @@ impl<'a> Seat<'a> {
                 told: error.map(|error| (error, Value::Null)),
             });
         }
-        if self.sending() != Some(Sending::Failed) {
-            return None;
+        match self.passage()? {
+            Passage::Queued | Passage::Sending => None,
+            Passage::Waiting => Some(Trouble {
+                general: NOT_YET_SENT,
+                told: self.fault().or_else(|| self.obstacle()),
+            }),
+            Passage::Failed => Some(Trouble {
+                general: NOT_SENT,
+                told: self.fault(),
+            }),
         }
-        let told = match self.furthest() {
+    }
+
+    fn fault(self) -> Option<(&'a str, Value)> {
+        match self.furthest() {
             Some(copy) => copy
                 .error
                 .as_ref()
@@ -187,11 +237,21 @@ impl<'a> Seat<'a> {
                 let unsent = self.attempt.unsent.as_deref();
                 unsent.map(|unsent| (unsent, Value::Null))
             }
+        }
+    }
+
+    fn obstacle(self) -> Option<(&'a str, Value)> {
+        let storage = match self.furthest() {
+            Some(copy) => &copy.storage_id,
+            None => self.attempt.storage_id.as_ref()?,
         };
-        Some(Trouble {
-            general: NOT_SENT,
-            told,
-        })
+        let storage = self.storages.get(storage)?;
+        let key = match storage.state {
+            StorageState::Works => return None,
+            StorageState::Down => STORAGE_DOWN,
+            StorageState::Full => STORAGE_FULL,
+        };
+        Some((key, json!({ "storage": storage.name })))
     }
 }
 
