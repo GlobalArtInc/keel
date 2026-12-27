@@ -8,6 +8,7 @@ use crate::away::{SOURCE, settled};
 use crate::backup;
 
 const KEPT_AFTER_A_SITE: Duration = Duration::days(30);
+const ONLY_THERE: &str = "hosting.backup.error.only_there";
 
 pub(crate) struct Parted {
     pub(crate) backups: u64,
@@ -70,8 +71,10 @@ pub(crate) async fn here(
     now: DateTime<Utc>,
     filter: impl IntoCondition,
 ) -> Result<Parted> {
-    let mut rows = locked(tx, filter).await?;
-    rows.retain(|row| row.local);
+    let rows = locked(tx, filter).await?;
+    if let Some(row) = rows.iter().find(|row| !row.local) {
+        return Err(KeelError::conflict(ONLY_THERE).param("site", row.domain.as_str()));
+    }
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
     let places = settled(tx, copies, &ids).await?;
     let (stored, unsent): (Vec<String>, Vec<String>) =

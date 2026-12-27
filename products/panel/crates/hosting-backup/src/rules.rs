@@ -12,8 +12,8 @@ use crate::names::{self, SCHEDULE_MAX};
 use crate::{KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, rule, schedule};
 
 const GET: &str = "hosting.backup.rule.get";
-const EDIT: &str = "hosting.backup.rule.edit";
-const ALL_SITES: &str = "hosting.backup.rule.sites";
+pub(crate) const EDIT: &str = "hosting.backup.rule.edit";
+pub(crate) const ALL_SITES: &str = "hosting.backup.rule.sites";
 const NO_PLACE: &str = "hosting.backup.rule.error.no_place";
 const NO_NUMBER: &str = "hosting.backup.rule.error.no_number";
 const NO_STORAGE: &str = "hosting.backup.rule.error.no_storage";
@@ -51,17 +51,17 @@ struct RuleEdit {
     rename = "HostingBackupRule",
     rename_all = "camelCase"
 )]
-struct RuleView {
-    enabled: bool,
-    schedule: String,
-    keep_local: i32,
-    keep_remote: i32,
-    storage: Option<String>,
-    next_at: Option<DateTime<Utc>>,
+pub(crate) struct RuleView {
+    pub(crate) enabled: bool,
+    pub(crate) schedule: String,
+    pub(crate) keep_local: i32,
+    pub(crate) keep_remote: i32,
+    pub(crate) storage: Option<String>,
+    pub(crate) next_at: Option<DateTime<Utc>>,
 }
 
 impl RuleView {
-    fn of(row: Option<rule::Model>) -> Self {
+    pub(crate) fn of(row: Option<rule::Model>) -> Self {
         match row {
             Some(row) => Self {
                 enabled: row.enabled,

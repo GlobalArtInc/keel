@@ -10,26 +10,26 @@ use crate::publish::account_deleted;
 use crate::remote::execute;
 use crate::support::{Site, data, eventually, rows, run_job};
 
-const STORAGE: &str = "01K5ZCM3RJ5X0V0H2Q9W8E7R6S";
-const CONNECTED: &str = "INSERT INTO backup_storage (id, name, endpoint, bucket, prefix, region, access_key, secret_sealed, state, checked_at, created_at, updated_at) VALUES ('01K5ZCM3RJ5X0V0H2Q9W8E7R6S', 'Cellar', 'https://storage.example.com', 'copies', 'panel/', 'test-1', 'login', 'sealed', 'down', now(), now(), now())";
+pub(crate) const STORAGE: &str = "01K5ZCM3RJ5X0V0H2Q9W8E7R6S";
+pub(crate) const CONNECTED: &str = "INSERT INTO backup_storage (id, name, endpoint, bucket, prefix, region, access_key, secret_sealed, state, checked_at, created_at, updated_at) VALUES ('01K5ZCM3RJ5X0V0H2Q9W8E7R6S', 'Cellar', 'https://storage.example.com', 'copies', 'panel/', 'test-1', 'login', 'sealed', 'down', now(), now(), now())";
 const COPIES: &str = "SELECT source_id || ' ' || state FROM backup_copy ORDER BY created_at, id";
 const UNBOUND: &str = "SELECT (account_id IS NULL)::text || ' ' || to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM backup_copy WHERE state = 'stored'";
 const KEPT: &str = "SELECT id || ' ' || local::text FROM hosting_backup ORDER BY created_at, id";
 const RULE_EDIT: &str = "hosting.backup.rule.edit";
-const SCHEDULE_CREATE: &str = "hosting.backup.schedule.create";
+pub(crate) const SCHEDULE_CREATE: &str = "hosting.backup.schedule.create";
 const SCHEDULE_EDIT: &str = "hosting.backup.schedule.edit";
 const SCHEDULE_DELETE: &str = "hosting.backup.schedule.delete";
-const DELETE: &str = "hosting.backup.delete";
+pub(crate) const DELETE: &str = "hosting.backup.delete";
 
-fn instant(at: &str) -> DateTime<Utc> {
+pub(crate) fn instant(at: &str) -> DateTime<Utc> {
     at.parse().expect("an instant")
 }
 
-async fn started(site: &Site) -> Harness {
+pub(crate) async fn started(site: &Site) -> Harness {
     panel(site, Some(instant("2026-09-26T02:30:00Z"))).await
 }
 
-async fn ruled(harness: &Harness, keep_local: u32, keep_remote: u32) {
+pub(crate) async fn ruled(harness: &Harness, keep_local: u32, keep_remote: u32) {
     let storage = (keep_remote > 0).then_some(STORAGE);
     let rule = json!({
         "enabled": true,
@@ -42,21 +42,21 @@ async fn ruled(harness: &Harness, keep_local: u32, keep_remote: u32) {
     assert_eq!(data(&reply)["storage"], json!(storage));
 }
 
-async fn taken(harness: &Harness, site: &str) -> String {
+pub(crate) async fn taken(harness: &Harness, site: &str) -> String {
     let backup = backed_up(harness, site).await;
     assert_eq!(backup["state"], "active", "{backup}");
     harness.clock().advance(Duration::minutes(1));
     backup["id"].as_str().expect("an id").to_owned()
 }
 
-async fn arrived(harness: &Harness, backup: &str) {
+pub(crate) async fn arrived(harness: &Harness, backup: &str) {
     let sql = format!(
         "UPDATE backup_copy SET state = 'stored', attempts = 1, stored_at = now() WHERE source_id = '{backup}'"
     );
     execute(harness, &sql).await;
 }
 
-async fn refused(
+pub(crate) async fn refused(
     harness: &Harness,
     who: Who,
     function: &str,
@@ -67,7 +67,7 @@ async fn refused(
     (error.code, error.key.clone())
 }
 
-async fn neighbour(harness: &Harness, domain: &str) -> String {
+pub(crate) async fn neighbour(harness: &Harness, domain: &str) -> String {
     let user = rows(harness, "SELECT id FROM hosting_user").await.remove(0);
     let site = json!({ "user": user, "domain": domain, "root": domain });
     let id = created(harness, "hosting.site.create", site).await;
@@ -357,7 +357,11 @@ async fn a_backup_is_deleted_here_or_everywhere_and_a_deleted_site_leaves_its_co
         let away = "hosting.backup.error.not_here".to_owned();
         assert_eq!(refusal, (ErrorCode::Conflict, away), "{function}");
     }
-    assert_eq!(deleted(json!({ "ids": [one] })).await, 0);
+    let only_there = "hosting.backup.error.only_there".to_owned();
+    for ids in [json!([one]), json!([one, three])] {
+        let refusal = refused(&harness, Who::A1, DELETE, json!({ "ids": ids })).await;
+        assert_eq!(refusal, (ErrorCode::Conflict, only_there.clone()));
+    }
     assert_eq!(
         deleted(json!({ "ids": [one], "everywhere": true })).await,
         1

@@ -1,0 +1,141 @@
+use std::collections::BTreeSet;
+
+use keel::prelude::*;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel_system::backup::api::Copies;
+
+use crate::seat::{Attempt, Kept, Voice};
+use crate::{MANAGE, backup};
+
+const PREVIEW: &str = "hosting.backup.delete.preview";
+const EVERYWHERE: &str = "everywhere";
+const HERE: &str = "hosting.backup.deleting.here";
+const HINT: &str = "hosting.backup.deleting.hint";
+const ALL: &str = "hosting.backup.deleting.all";
+const BOTH: Words = Words {
+    plain: "hosting.backup.deleting.both",
+    named: "hosting.backup.deleting.both_named",
+};
+const THERE: Words = Words {
+    plain: "hosting.backup.deleting.there",
+    named: "hosting.backup.deleting.there_named",
+};
+const ONLY_THERE: Words = Words {
+    plain: "hosting.backup.deleting.only_there",
+    named: "hosting.backup.deleting.only_there_named",
+};
+const OPTION: Words = Words {
+    plain: "hosting.backup.deleting.option",
+    named: "hosting.backup.deleting.option_named",
+};
+const WHEN: &str = "%Y-%m-%d %H:%M";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Batch {
+    #[schemars(length(min = 1))]
+    ids: Vec<Id>,
+}
+
+struct Words {
+    plain: &'static str,
+    named: &'static str,
+}
+
+impl Words {
+    fn told(&self, voice: &Voice, count: usize, storages: &str) -> String {
+        let key = if storages.is_empty() {
+            self.plain
+        } else {
+            self.named
+        };
+        voice.say(key, json!({ "count": count, "storage": storages }))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Tally {
+    here: usize,
+    there: usize,
+    both: usize,
+}
+
+fn previewed(voice: &Voice, tally: Tally, storages: &str, items: Vec<String>) -> ConfirmPreview {
+    let Tally { here, there, both } = tally;
+    let is_only_there = here + both == 0;
+    let mut lines = Vec::new();
+    if here > 0 {
+        lines.push(voice.say(HERE, json!({ "count": here })));
+    }
+    if both > 0 {
+        lines.push(BOTH.told(voice, both, storages));
+    }
+    if there > 0 {
+        let words = if is_only_there { ONLY_THERE } else { THERE };
+        lines.push(words.told(voice, there, storages));
+    }
+    let option = (there + both > 0).then(|| ConfirmOption {
+        param: EVERYWHERE.to_owned(),
+        label: OPTION.told(voice, there + both, storages),
+        hint: Some(voice.say(HINT, Value::Null)),
+        always: is_only_there,
+        content: ConfirmContent {
+            text: Some(voice.say(ALL, json!({ "count": here + there + both }))),
+            items: items.clone(),
+            ..ConfirmContent::default()
+        },
+    });
+    ConfirmPreview {
+        text: Some(lines.join(" ")),
+        items,
+        option,
+        ..ConfirmPreview::default()
+    }
+}
+
+pub(crate) fn preview() -> FunctionDef {
+    function::<Batch, ConfirmPreview>(PREVIEW)
+        .kind(Kind::Get)
+        .access(Level::User, MANAGE)
+        .key("ids")
+        .owned::<backup::Entity>()
+        .handler(|call: Call<Batch>| async move {
+            let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
+            let db = call.db();
+            let rows = backup::Entity::find()
+                .filter(backup::Column::Id.is_in(&ids))
+                .order_by_asc(backup::Column::Domain)
+                .order_by_desc(backup::Column::CreatedAt)
+                .all(db)
+                .await?;
+            let copies = call.require::<dyn Copies>()?;
+            let kept = Kept::of(db, copies.as_ref(), &ids).await?;
+            let voice = Voice::of(&call).await?;
+            let mut tally = Tally::default();
+            let mut storages = BTreeSet::new();
+            for row in &rows {
+                let attempt = Attempt::of(row);
+                let seat = kept.seat(&attempt);
+                let names = seat
+                    .stored()
+                    .filter_map(|copy| voice.name_of(&copy.storage_id));
+                storages.extend(names);
+                match (row.local, seat.is_stored()) {
+                    (true, false) => tally.here += 1,
+                    (true, true) => tally.both += 1,
+                    (false, _) => tally.there += 1,
+                }
+            }
+            let tz = call.tz();
+            let items = rows
+                .iter()
+                .map(|row| {
+                    let at = row.created_at.with_timezone(&tz).format(WHEN);
+                    format!("{}, {at}", row.domain)
+                })
+                .collect();
+            let storages: Vec<&str> = storages.into_iter().collect();
+            Ok(previewed(&voice, tally, &storages.join(", "), items))
+        })
+}
