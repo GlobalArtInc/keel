@@ -493,7 +493,8 @@
     ],
     "invalidate_on": [
       "hosting.database.server.*",
-      "hosting.database.postgresql.*"
+      "hosting.database.postgresql.*",
+      "hosting.database.mariadb.*"
     ]
   }
 }

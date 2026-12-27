@@ -99,12 +99,13 @@ call requests a restart), and a direct write of `keel_kv.products` under the
 first, in M0; the socket path and the restart came with the operator plane of M4. Any bundle the
 binary carries may be enabled: there are no editions and no license keys. The restart is a
 distinguished exit status: the switch queues the internal task `keel.restart`, which drains the
-task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/` and then
-makes the kernel exit with status `75`; `keel.service` carries `RestartForceExitStatus=75` and
-`SuccessExitStatus=75`, so the service manager starts it again and the journal does not count
-the exit as a failure. A restart requested before the running process started is answered as
-already applied, and a second request while one is pending is a conflict; without a task runner
-in the composition the function still answers `restart: true` and the change takes effect at the
+task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/`, removes the
+others by the rule of the pre-update dump and then makes the kernel exit with status `75`;
+`keel.service` carries `RestartForceExitStatus=75` and `SuccessExitStatus=75`, so the service
+manager starts it again and the journal does not count the exit as a failure. A restart requested
+before the running process started is answered as already applied, and a second request while one
+is pending is a conflict; without a task runner in the composition the function still answers
+`restart: true` and the change takes effect at the
 next start. `product list` prints every bundle the binary carries as
 `<id>\t<enabled|disabled>\t<version>`, and an enabled id the binary does not carry as
 `not carried by this binary`; `serve` refuses to start in that state, naming the id and the
@@ -148,7 +149,7 @@ One installation per host; nothing is namespaced by product:
 | `/var/lib/keel/secret.key`  | AES-GCM key for `Secret` values, mode 0600, generated at first start |
 | `/var/lib/keel/instance.id` | instance identity                                                 |
 | `/var/lib/keel/tls/`        | self-signed or operator-supplied certificate and key              |
-| `/var/lib/keel/backups/`    | backup archives and the pre-update dump                           |
+| `/var/lib/keel/backups/`    | backup archives and the pre-update and pre-restart dumps          |
 | `/var/lib/keel/plugins/`    | installed plugins                                                 |
 | `/var/lib/keel/tasks/`      | task logs and output files, `<id>.log` and `<id>.out` per task    |
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
@@ -325,20 +326,24 @@ rules are described in [06-host.md](06-host.md).
 `install.sh --product <id>[,<id>]` refuses a host that already has an installation and refuses a
 container (see above), then performs, in order:
 
-1. Verification of the Ed25519 signature of the release manifest.
-2. Postgres from the distribution's packages if no server is present; otherwise nothing is
+1. With `panel` among the products, `apt-get update` and a check that the candidate of
+   `dovecot-core` is 2.4 or newer. A host whose sources offer an older one, as Debian 12 and
+   Ubuntu 24.04 do, or none at all is refused before anything is installed; `dns` alone
+   installs there.
+2. Verification of the Ed25519 signature of the release manifest.
+3. Postgres from the distribution's packages if no server is present; otherwise nothing is
    installed.
-3. The Postgres role `keel` and the database `keel`.
-4. The unix user and group `keel`, including the uid range the host agent is allowed to manage
+4. The Postgres role `keel` and the database `keel`.
+5. The unix user and group `keel`, including the uid range the host agent is allowed to manage
    ([06-host.md](06-host.md)): the first block of 65536 uids from 100000 upwards that no account
    and no subordinate range of `/etc/subuid` or `/etc/subgid` touches, written into
    `/etc/keel/agent.yaml` as `policy.uid_range: { from, to }` together with the section of every
    first-party product from the `deploy/agent.yaml` the release carries.
-5. The directories listed above.
-6. The systemd units.
-7. Nothing for TLS: the binary generates the self-signed pair itself at first start, and the
+6. The directories listed above.
+7. The systemd units.
+8. Nothing for TLS: the binary generates the self-signed pair itself at first start, and the
    installer reads its fingerprint from the journal and prints it.
-8. `keel product enable <id>` for each requested product, run as `keel` against the fresh
+9. `keel product enable <id>` for each requested product, run as `keel` against the fresh
    database before the first start; the kernel migrations run there.
 
 On first start the kernel generates `secret.key`, `instance.id` and the instance's Ed25519 key,
@@ -726,8 +731,18 @@ An update runs in two halves separated by the privilege boundary:
    the database: `COPY … TO STDOUT` over its own connection into
    `backups/pre-update-<version>-<instant>/`, one file per base table of the schema, loaded or
    orphaned, so the unprivileged process does not need to invoke `pg_dump`. This dump is taken
-   before every update. Draining stops the task worker from starting a queued job and lets running
-   jobs see the cancellation at their next checkpoint; a refused update lifts the drain at once.
+   before every update. Once the manifest of a dump is written, the same unprivileged process
+   flushes the dump to the disk and removes the others of its kind, `pre-update` and `pre-restart`
+   each on its own, so that they do not grow with every update: the newest dump of the version just
+   updated from stays, that is the one just written, and the newest one of each of the two highest
+   of the other versions. When the flush fails nothing is removed. A dump without a manifest was
+   cut short; it takes no place and goes when it is older than the one just written. Only a
+   directory whose whole name is that of a dump is touched, never through a symbolic link, and a
+   failed removal is a warning in the journal that stops neither the update nor the restart. The
+   log of the task names what was removed; the path in the log of an old task, and in `update_run`,
+   may name a dump that is gone. Draining stops the task worker from starting a queued job and lets
+   running jobs see the cancellation at their next checkpoint; a refused update lifts the drain at
+   once.
    After a written request the kernel looks every two seconds for the outcome the root side leaves
    (step 4): a failure lifts the drain at once and is written into the row of `update_run`
    (`failed_at`, `error`), a success keeps it for the restart, five minutes from it at least, and

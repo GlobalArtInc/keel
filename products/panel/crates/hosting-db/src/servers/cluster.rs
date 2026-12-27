@@ -252,7 +252,7 @@ impl Keeper {
         let now = self.clock.now();
         Ok(server::ActiveModel {
             id: Set(Id::generate().to_string()),
-            name: Set(free_name(tx).await?),
+            name: Set(free_name(tx, NAME).await?),
             kind: Set(place.kind.as_str().to_owned()),
             via: Set(VIA_NETWORK.to_owned()),
             host: Set(Some(place.host.clone())),
@@ -359,18 +359,18 @@ async fn to_the_end<T: Send + 'static>(
         .map_err(|broken| KeelError::internal(ERROR_BROKEN).source(broken))?
 }
 
-async fn free_name(tx: &Db) -> Result<String> {
+pub(super) async fn free_name(tx: &Db, wanted: &str) -> Result<String> {
     let taken: Vec<String> = server::Entity::find()
-        .filter(server::Column::Name.starts_with(NAME))
+        .filter(server::Column::Name.starts_with(wanted))
         .all(tx)
         .await?
         .into_iter()
         .map(|row| row.name)
         .collect();
-    let mut name = NAME.to_owned();
+    let mut name = wanted.to_owned();
     let mut next = 2;
     while taken.contains(&name) {
-        name = format!("{NAME} {next}");
+        name = format!("{wanted} {next}");
         next += 1;
     }
     Ok(name)

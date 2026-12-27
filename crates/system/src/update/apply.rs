@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use keel_sdk::TaskHandle;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::JsonSchema;
 use keel_sdk::serde::Serialize;
+use keel_sdk::system::Backups;
 use keel_sdk::types::ScreenResult;
 use semver::Version;
 
@@ -204,6 +206,9 @@ async fn requested(
         dumped.dir.display()
     ))
     .await?;
+    if let Err(error) = prune_dumps(call, task, &dumped.dir).await {
+        tracing::warn!(error = %error, "the older dumps are not cleaned up");
+    }
     task.progress(2, Some(STEPS), Some(PROGRESS_REQUEST))
         .await?;
     let principal = call.principal();
@@ -257,6 +262,19 @@ async fn requested(
         run,
         asked_at,
     })
+}
+
+async fn prune_dumps(call: &Call<Nothing>, task: &TaskHandle, written: &Path) -> Result<()> {
+    let removed = call.require::<dyn Backups>()?.prune_dumps(written).await?;
+    if !removed.is_empty() {
+        task.log(&format!(
+            "removed {} older dump(s): {}",
+            removed.len(),
+            removed.join(", ")
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn apply_target(site: &Site, db: &Db) -> Result<Version> {

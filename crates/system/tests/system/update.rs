@@ -610,6 +610,10 @@ async fn apply_drains_dumps_every_loaded_table_and_writes_the_request_with_the_p
     channel.version(RUNNING, "0.0.1", 1);
     let harness = boot(&channel).await;
     let drain = drain(&harness);
+    let older = format!("pre-update-{RUNNING}-20200101T000000Z");
+    let older_dir = harness.data_dir().join(BACKUPS_DIRECTORY).join(&older);
+    std::fs::create_dir_all(&older_dir).expect("an older dump");
+    std::fs::write(older_dir.join(DUMP_MANIFEST), "{}").expect("its manifest");
 
     let slow = task_of(&harness.call(Who::Admin, SLOW, json!({})).await);
     let quick = task_of(&harness.call(Who::Admin, QUICK, json!({})).await);
@@ -709,6 +713,11 @@ async fn apply_drains_dumps_every_loaded_table_and_writes_the_request_with_the_p
     let log = detail["logTail"].to_string();
     assert!(log.contains("the root unit takes over"), "{log}");
     assert!(log.contains("the task queue is drained"), "{log}");
+    assert!(
+        log.contains(&format!("removed 1 older dump(s): {older}")),
+        "{log}"
+    );
+    assert!(!older_dir.exists());
 
     let checked = harness.call(Who::Admin, CHECK, json!({})).await;
     assert_eq!(data(&checked)["previous"], Value::Null);

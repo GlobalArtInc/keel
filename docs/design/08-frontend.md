@@ -710,7 +710,8 @@ applied parameters are not written to the route. The home screen is a page title
 screen. A `stat` tile shows its number with the unit (`keel.shell.home.unit.<unit>`), its note
 and a sparkline the shell draws as a small SVG of its own from the points of `stats.series`, since `phx-chart`
 has axes and grid lines and no sparkline form; a missing series leaves the number alone and the
-sparkline goes on a narrow screen. A card is a `phx-widget-card` with a `phx-skeleton` of its final
+sparkline goes on a narrow screen. On a tile that is short of width the sparkline shrinks first, so the
+words beside the number are not broken inside. A card is a `phx-widget-card` with a `phx-skeleton` of its final
 height while it loads and its own error with a retry when its call fails, so one card never takes
 the page down: a `props` card shows the rows of a `get` on `phx-prop-list` with the toolbar actions
 of the function as buttons, a `list` card the first rows of the list renderer in its compact mode

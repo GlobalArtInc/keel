@@ -221,7 +221,8 @@
             "options": "hosting.database.server.options"
           },
           "x-ui": {
-            "help": "hosting.database.hint.server"
+            "help": "hosting.database.hint.server",
+            "helpFrom": "serverHint"
           }
         },
         "access": {
@@ -2365,7 +2366,8 @@
       ],
       "invalidate_on": [
         "hosting.database.server.*",
-        "hosting.database.postgresql.*"
+        "hosting.database.postgresql.*",
+        "hosting.database.mariadb.*"
       ]
     }
   },
@@ -2872,6 +2874,9 @@
           "default": "local",
           "x-keel": {
             "options": "hosting.database.server.options"
+          },
+          "x-ui": {
+            "helpFrom": "serverHint"
           }
         },
         "password": {

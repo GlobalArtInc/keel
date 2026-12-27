@@ -8123,7 +8123,7 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   musl release with its size check on a push to `dev` or `main`, and `release.yml` compares the
   dictionaries with the translation projects and publishes an annotated `keel-v*` tag to the release
   channel.
-- A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*` or `ci/*`, runs the
+- A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*`, `ci/*` or `test/*`, runs the
   workflow `Task check` over what the branch changed; CI does not run on a pull request into the
   accumulating branches `containers` and `kube`, whose whole set runs once, on the pull request of
   such a branch into `dev`. While a branch has an open pull request into `dev`, the Rust,

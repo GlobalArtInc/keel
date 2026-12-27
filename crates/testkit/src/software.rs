@@ -45,6 +45,7 @@ const MARIADB_LISTENS: &str = "mariadb-listens";
 const MARIADB_BREAKS: &str = "mariadb-breaks";
 const MARIADB_WAKES: &str = "mariadb-wakes";
 const MARIADB_SLEEPS: &str = "mariadb-sleeps";
+const MENDED: &str = "mended";
 const MARIADB_STARTED_WITH: &str = "mariadb-started-with";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
@@ -54,13 +55,14 @@ const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
   exit 100
 fi
 "#;
-const APT_GET: &str = r#"verb=$1; mode=real; names=
+const APT_GET: &str = r#"verb=$1; mode=real; names=; anew=
 shift
 while [ $# -gt 0 ]; do
   case $1 in
     -o) shift ;;
     --simulate) mode=plan ;;
     --print-uris) mode=size ;;
+    --reinstall) anew=1 ;;
     -*) ;;
     *) names="$names $1" ;;
   esac
@@ -70,8 +72,15 @@ done
 if [ "$verb" = install ]; then
   for name in $names; do case $name in php-*) names="$names php8.4-${name#php-}" ;; postgresql) names="$names postgresql-$(cat ROOT/postgres-release)" ;; esac; done
 fi
+stands() {
+  awk -F'\t' -v name="$1" -v state="$2" '$1 == name && $2 ~ state { found = 1 } END { exit !found }' ROOT/packages
+}
+skipped() {
+  [ "$verb" = install ] && [ -z "$anew" ] && stands "$1" '^.H' && echo "$1 is already the newest version."
+}
 if [ $mode = plan ]; then
   for name in $names; do
+    skipped "$name" && continue
     case $name in mariadb-*) version=1:11.8.9+ds-0+deb13u1 ;; *) version=1 ;; esac
     if [ "$verb" = remove ]; then echo "Remv $name [$version]"; else echo "Inst $name ($version Debian:13 [all])"; fi
   done
@@ -79,11 +88,20 @@ if [ $mode = plan ]; then
   exit 0
 fi
 if [ $mode = size ]; then cat ROOT/sizes; exit 0; fi
+if [ -f ROOT/mended ]; then
+  awk -F'\t' -v OFS='\t' -v name="$(cat ROOT/mended)" '$1 == name { $2 = "ii " } { print }' ROOT/packages > ROOT/packages.new
+  mv ROOT/packages.new ROOT/packages
+  rm ROOT/mended
+  echo "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgr)" >&2
+  exit 100
+fi
 LOCKED
 cp ROOT/left ROOT/units/php8.4-fpm.service
 cp ROOT/left-file ROOT/files/php8.4-fpm.service
 if [ -f ROOT/refused ]; then cat ROOT/refused >&2; exit 100; fi
 for name in $names; do
+  skipped "$name" && continue
+  if [ -n "$anew" ] && stands "$name" '^.[UF] '; then echo "E: Internal Error, No file name for $name" >&2; exit 100; fi
   echo "$verb $name"
   awk -F'\t' -v name="$name" '$1 != name' ROOT/packages > ROOT/packages.new
   [ "$verb" = install ] && printf '%s\tii \t%s\n' "$name" 8.4.29-1~deb13u1 >> ROOT/packages.new
@@ -436,6 +454,10 @@ impl SoftwareHost {
 
     pub fn stays_busy(&self, attempts: u32) -> io::Result<()> {
         self.set(BUSY, &attempts.to_string())
+    }
+
+    pub fn another_program_mends(&self, package: &str) -> io::Result<()> {
+        self.set(MENDED, package)
     }
 
     pub fn refuses(&self, stderr: &str) -> io::Result<()> {

@@ -401,7 +401,7 @@ async fn a_plan_written_before_an_operation_could_wait_for_ports_is_carried_out(
     agent.answers(MAKE, running());
     agent.answers(WAIT, running());
     let steps = [pull(), create("web")];
-    crate::data(&harness, APPLY, asked("former", &steps)).await;
+    crate::data(&harness, APPLY, asked("earlier", &steps)).await;
     asked_again(&agent, WAIT).await;
     let database = stopped_halfway(harness).await;
     let former =
@@ -411,7 +411,7 @@ async fn a_plan_written_before_an_operation_could_wait_for_ports_is_carried_out(
     agent.answers(WAIT, made('9'));
     let harness = agent.boot_on_of(database, on_trial()).await;
     ended(&harness, APPLY, "done").await;
-    assert_eq!(end_of("former").made, services(&[("web", '9')]));
+    assert_eq!(end_of("earlier").made, services(&[("web", '9')]));
     harness.finish().await;
 }
 

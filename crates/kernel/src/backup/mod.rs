@@ -4,6 +4,7 @@ mod files;
 mod manifest;
 mod prechange;
 mod restore;
+mod retention;
 mod seal;
 mod service;
 mod sources;
@@ -56,6 +57,8 @@ pub enum BackupError {
     Archive { path: PathBuf, reason: String },
     #[error("{path} exists already; a backup never overwrites an archive")]
     Exists { path: PathBuf },
+    #[error("{path} is not a finished dump of the database: {reason}")]
+    Dump { path: PathBuf, reason: &'static str },
     #[error("the archive entry {entry:?} is refused: {reason}")]
     Entry { entry: String, reason: &'static str },
     #[error("the database refused {step}: {source}")]

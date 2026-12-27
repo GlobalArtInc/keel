@@ -261,10 +261,15 @@ async fn an_installation_over_an_interrupted_removal_treats_the_server_as_one_th
     let site = Site::standing().await;
     site.server.mariadb_listens("0.0.0.0").unwrap();
     site.server
-        .package("mariadb-server", "rF ", VERSION)
+        .package("mariadb-server", "rH ", VERSION)
         .unwrap();
     site.server.unit(UNIT, "inactive").unwrap();
     site.server.left_mark("mariadb.removing").unwrap();
+    let flag = site.server.system(&format!("{DATA}/debian-12.3.flag"));
+    fs::create_dir_all(site.server.system(DATA)).unwrap();
+    fs::write(&flag, "").unwrap();
+    assert_eq!(key(site.install().await), "host.error.foreign");
+    fs::remove_file(&flag).unwrap();
     site.server.also_plans("Remv nginx [1]\n").unwrap();
     assert_eq!(key(site.install().await), "host.error.conflict");
     assert_eq!(site.changes(), Vec::<String>::new());
@@ -277,10 +282,27 @@ async fn an_installation_over_an_interrupted_removal_treats_the_server_as_one_th
     assert_eq!(site.presence().await, SoftwarePresence::Installed);
     let changes = site.changes();
     assert!(
-        !changes.iter().any(|call| call.contains("able --now")),
+        changes.len() == 1 && changes[0].ends_with(" --reinstall mariadb-server"),
         "{changes:?}"
     );
     assert!(!site.server.system("etc/mysql").exists());
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_package_another_program_repaired_meanwhile_is_not_unpacked_again() {
+    let site = Site::standing().await;
+    site.server
+        .package("mariadb-server", "rH ", VERSION)
+        .unwrap();
+    site.server.unit(UNIT, "inactive").unwrap();
+    site.server.left_mark("mariadb.removing").unwrap();
+    site.server.another_program_mends("mariadb-server").unwrap();
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.unit(), "active");
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    let changes = site.changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
     site.harness.finish().await;
 }
 

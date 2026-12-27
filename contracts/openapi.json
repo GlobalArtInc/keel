@@ -7138,7 +7138,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "ContainersOne",
+                "title": "ContainersContainerRevert",
                 "type": "object",
                 "properties": {
                   "id": {
@@ -10665,6 +10665,12 @@
                         "changesUnknown": {
                           "type": "boolean"
                         },
+                        "websites": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackWebsite"
+                          }
+                        },
                         "unrecorded": {
                           "type": "boolean"
                         }
@@ -10679,6 +10685,7 @@
                         "notes",
                         "folders",
                         "changesUnknown",
+                        "websites",
                         "unrecorded"
                       ]
                     },
@@ -11183,13 +11190,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "ContainersStackPick",
+                "title": "ContainersStackRemove",
                 "type": "object",
                 "properties": {
                   "id": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64
+                  },
+                  "unpublish": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
@@ -11232,6 +11243,124 @@
                         "operation",
                         "name",
                         "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.stack.remove.preview": {
+      "post": {
+        "operationId": "containers.stack.remove.preview",
+        "tags": [
+          "containers_stack"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.stack.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersStackPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
                       ]
                     },
                     "meta": {
@@ -20904,7 +21033,8 @@
                       "options": "hosting.database.server.options"
                     },
                     "x-ui": {
-                      "help": "hosting.database.hint.server"
+                      "help": "hosting.database.hint.server",
+                      "helpFrom": "serverHint"
                     }
                   },
                   "access": {
@@ -21165,6 +21295,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "serverHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       }
                     },
@@ -21367,6 +21503,360 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.mariadb.defaults": {
+      "post": {
+        "operationId": "hosting.database.mariadb.defaults",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "MariadbDefaults",
+                      "type": "object",
+                      "properties": {
+                        "php": {
+                          "type": "boolean"
+                        },
+                        "phpOffered": {
+                          "type": "boolean"
+                        },
+                        "phpHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "php",
+                        "phpOffered"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.mariadb.install": {
+      "post": {
+        "operationId": "hosting.database.mariadb.install",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MariadbInstall",
+                "type": "object",
+                "properties": {
+                  "php": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "hosting.database.mariadb.caption.php",
+                      "helpFrom": "phpHint"
+                    }
+                  },
+                  "phpOffered": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "TaskRef",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        }
+                      },
+                      "required": [
+                        "task"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.mariadb.removal": {
+      "post": {
+        "operationId": "hosting.database.mariadb.removal",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MariadbRemoval",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.mariadb.remove": {
+      "post": {
+        "operationId": "hosting.database.mariadb.remove",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MariadbPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "TaskRef",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        }
+                      },
+                      "required": [
+                        "task"
                       ]
                     },
                     "meta": {
@@ -23816,6 +24306,9 @@
                     "default": "local",
                     "x-keel": {
                       "options": "hosting.database.server.options"
+                    },
+                    "x-ui": {
+                      "helpFrom": "serverHint"
                     }
                   },
                   "password": {
@@ -62681,8 +63174,17 @@
           "container": {
             "type": "string"
           },
+          "containerName": {
+            "type": "string"
+          },
           "port": {
             "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "publication": {
             "type": [
@@ -62744,6 +63246,7 @@
         "required": [
           "id",
           "container",
+          "containerName",
           "port",
           "canPublish",
           "canEdit",
@@ -63023,6 +63526,12 @@
           "changesUnknown": {
             "type": "boolean"
           },
+          "websites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackWebsite"
+            }
+          },
           "unrecorded": {
             "type": "boolean"
           }
@@ -63037,6 +63546,7 @@
           "notes",
           "folders",
           "changesUnknown",
+          "websites",
           "unrecorded"
         ]
       },
@@ -63433,6 +63943,35 @@
         "required": [
           "name",
           "secret"
+        ]
+      },
+      "ContainersStackWebsite": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "to": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "service",
+          "domain",
+          "from",
+          "to"
         ]
       },
       "ContainersVolumeRow": {

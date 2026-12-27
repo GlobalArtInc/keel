@@ -328,6 +328,15 @@
             "when": {
               "eq": [
                 "openScreen",
+                "hosting.database.mariadb.install"
+              ]
+            },
+            "screen": "hosting.database.mariadb.install"
+          },
+          {
+            "when": {
+              "eq": [
+                "openScreen",
                 "hosting.database.postgresql.install"
               ]
             },
@@ -403,6 +412,40 @@
       {
         "id": "install",
         "role": "button",
+        "screen": "hosting.database.mariadb.install",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "ne": [
+                "openScreen",
+                "hosting.database.mariadb.install"
+              ]
+            },
+            {
+              "and": [
+                {
+                  "ne": [
+                    "state",
+                    "absent"
+                  ]
+                },
+                {
+                  "ne": [
+                    "state",
+                    "partial"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "install_2",
+        "role": "button",
         "screen": "hosting.database.postgresql.install",
         "params": {
           "id": "$screen.params.id"
@@ -432,10 +475,37 @@
               ]
             }
           ]
-        }
+        },
+        "label": "keel.component.action.install"
       },
       {
         "id": "remove",
+        "role": "button",
+        "function": "hosting.database.mariadb.remove",
+        "params": {
+          "id": "$removeId"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name",
+          "from": "hosting.database.mariadb.removal"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "empty": "removeId"
+            },
+            {
+              "ne": [
+                "removeWith",
+                "hosting.database.mariadb.remove"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "remove_2",
         "role": "button",
         "function": "hosting.database.postgresql.remove",
         "params": {
@@ -447,8 +517,19 @@
           "from": "keel.component.removal"
         },
         "hidden_if": {
-          "empty": "removeId"
-        }
+          "or": [
+            {
+              "empty": "removeId"
+            },
+            {
+              "ne": [
+                "removeWith",
+                "hosting.database.postgresql.remove"
+              ]
+            }
+          ]
+        },
+        "label": "keel.component.action.remove"
       }
     ],
     "row_actions": [
@@ -456,7 +537,9 @@
       "off",
       "modules",
       "install",
-      "remove"
+      "install_2",
+      "remove",
+      "remove_2"
     ],
     "empty": {
       "title": "keel.component.empty"

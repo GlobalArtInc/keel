@@ -10,13 +10,17 @@
   },
   "key": "id",
   "params": {
-    "title": "ContainersStackPick",
+    "title": "ContainersStackRemove",
     "type": "object",
     "properties": {
       "id": {
         "type": "string",
         "minLength": 1,
         "maxLength": 64
+      },
+      "unpublish": {
+        "type": "boolean",
+        "default": false
       }
     },
     "required": [

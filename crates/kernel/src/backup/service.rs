@@ -14,7 +14,9 @@ use keel_types::Id;
 use super::prechange::{self, PreChange};
 use super::restore::Request;
 use super::seal::{Passphrase, SealedKey};
-use super::{BackupError, ERROR_NOT_STARTED, archive, dump, files, manifest, seal, sources};
+use super::{
+    BackupError, ERROR_NOT_STARTED, archive, dump, files, manifest, retention, seal, sources,
+};
 use crate::clock::Clock;
 use crate::instance::{INSTANCE_ID_FILE, SECRET_KEY_FILE};
 use crate::loader::Graph;
@@ -364,6 +366,16 @@ impl Backups for Handle {
             requested_by: requested_by.to_owned(),
         };
         Ok(request.write(site.data_dir())?)
+    }
+
+    async fn prune_dumps(&self, written: &Path) -> SdkResult<Vec<String>> {
+        let (site, _) = self.attached()?;
+        let backups = site.directory();
+        let written = written.to_owned();
+        let removed = tokio::task::spawn_blocking(move || retention::prune(&backups, &written))
+            .await
+            .map_err(|error| KeelError::internal(super::ERROR_FAILED).source(error))??;
+        Ok(removed)
     }
 }
 
