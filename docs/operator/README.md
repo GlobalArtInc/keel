@@ -42,16 +42,18 @@ with `==>`; a failure names the step and exits with a non-zero status. At the en
 things: the https address of the panel, the fingerprint of the generated certificate and a
 one-time setup link.
 
-By default the service listens on `127.0.0.1:1500`. From another machine, forward the port:
+By default the service listens on `0.0.0.0:1500`, every address of the server, so open the setup
+link the installer printed. The browser warns once about the self-signed certificate: compare its
+fingerprint with the one the installer printed. The setup link creates the first administrator and
+signs them in. Close port 1500 to networks you do not trust with a firewall, or pass
+`--listen 127.0.0.1:1500` to the installer and, from another machine, forward the port:
 
 ```
 ssh -L 1500:127.0.0.1:1500 root@<host>
 ```
 
-then open the setup link with `localhost` as its host. The browser warns once about the
-self-signed certificate: compare its fingerprint with the one the installer printed. The setup
-link creates the first administrator and signs them in. To listen on another address, pass
-`--listen <address>:<port>` to the installer.
+then open the setup link with `localhost` as its host. To listen on one address alone, pass
+`--listen <address>:<port>`; the generated certificate then names that address.
 
 Check that everything runs:
 

@@ -86,8 +86,8 @@ machine, run as root from a checkout of the repository.
 
 "install" is meant for a clean Debian 13 machine. It installs the tools of
 its own proofs, ${PROOF_TOOLS[*]}, and runs deploy/install.sh --product panel
---binary <archive> --yes, which installs the packages of panel from the
-distribution. It then finds each of ${PANEL_PACKAGES[*]}
+--listen 127.0.0.1:1500 --binary <archive> --yes, which installs the packages
+of panel from the distribution. It then finds each of ${PANEL_PACKAGES[*]}
 installed; ${PANEL_UNITS[*]} and the php-fpm unit enabled and
 running; $WWW, the certificate root $CERTS readable by root alone, the
 challenge root $CHALLENGES, the dump root $DUMPS, the site backup root
@@ -256,7 +256,7 @@ install_keel() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PROOF_TOOLS[@]}"
   local log
   log=$(mktemp)
-  if ! bash deploy/install.sh --product panel --binary "$archive" --yes 2>&1 | tee "$log"; then
+  if ! bash deploy/install.sh --product panel --listen 127.0.0.1:1500 --binary "$archive" --yes 2>&1 | tee "$log"; then
     fail "deploy/install.sh failed; its output is in $log"
   fi
   check "$UNIT is active" systemctl is-active --quiet "$UNIT"

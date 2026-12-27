@@ -14,7 +14,8 @@ usage() {
   cat <<EOF
 usage: hack/product-vm.sh <product id> [<function of the product>]
 
-Proves the product switch on a running installation made by deploy/install.sh,
+Proves the product switch on a running installation made by deploy/install.sh
+with --listen 127.0.0.1:1500 or another address its certificate names,
 run as root on the virtual machine with the product enabled. As the user keel
 it runs "keel product disable <id>" over the control socket, waits for
 $UNIT to exit with status $EXIT_STATUS and to be started again by the service
