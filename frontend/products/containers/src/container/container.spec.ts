@@ -400,6 +400,28 @@ describe('the page of a container', () => {
     expect(other.querySelector('button.more')).toBeNull();
   });
 
+  it('shows the domain at the loopback address and the other address as it is', async () => {
+    const page: ContainerPage = {
+      ...SHOP,
+      ports: [
+        { address: '203.0.113.10', serverPort: 8080, containerPort: '8080/tcp', reach: 'internet' },
+        { address: '127.0.0.1', serverPort: 8080, containerPort: '8080/tcp', reach: 'server' },
+      ],
+    };
+    const { element } = await render(page, true, [], { list: pageEnvelope([PUBLISHED_ROW]) });
+    const [outside, loopback] = [
+      ...element.querySelectorAll<HTMLElement>('.address tr[data-port="8080/tcp"]'),
+    ];
+    expect(outside.textContent).toContain('containers.container.view.address.internet');
+    expect(outside.querySelector('a.domain')).toBeNull();
+    expect(outside.querySelector('button')).toBeNull();
+    expect(loopback.querySelector('a.domain')?.getAttribute('href')).toBe(
+      'https://api.example.com',
+    );
+    expect(loopback.querySelector('[data-action="publish"]')).toBeNull();
+    expect(loopback.querySelector('button.more')).not.toBeNull();
+  });
+
   it('says what is wrong with a certificate and lets the note of the site replace it', async () => {
     const prefix = 'containers.container.view.address';
     const cases: CertificateCase[] = [

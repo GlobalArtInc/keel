@@ -226,12 +226,6 @@ export const PUBLICATION_DESCRIPTOR: Descriptor = {
   },
 };
 
-export const PUBLICATION_WORDS = {
-  containers: {
-    publication: { action: { publish: 'Publish', edit: 'Change', unpublish: 'Unpublish' } },
-  },
-};
-
 export const LOG_LINES: LogLine[] = [
   { at: '2026-12-25T17:38:40Z', level: 'info', text: 'POST /v1/orders 201 79 ms order=48212' },
   { at: '2026-12-25T17:38:46Z', level: 'info', text: 'GET /v1/products 200 12 ms' },
