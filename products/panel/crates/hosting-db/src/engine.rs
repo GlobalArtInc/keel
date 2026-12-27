@@ -12,7 +12,7 @@ use keel_host::api::{
 };
 
 use crate::PRODUCT;
-use crate::component::{ID, MARIADB};
+use crate::component::{ID, MARIADB, turned_off};
 use crate::postgresql::POSTGRESQL;
 use crate::servers::say;
 
@@ -281,13 +281,20 @@ pub(crate) fn spoken<P>(call: &Call<P>, key: &str, params: Value) -> Result<Stri
     Ok(say(texts.as_ref(), &call.principal().lang, key, params))
 }
 
-pub(crate) fn refuse_off<P>(call: &Call<P>, error: &str) -> Result<()> {
+pub(crate) async fn refuse_off<P>(
+    call: &Call<P>,
+    db: &Db,
+    program: &str,
+    error: &str,
+) -> Result<()> {
     let components = call.require::<dyn Components>()?;
-    if components.shown(ID) && !components.paused(ID) {
-        Ok(())
-    } else {
-        Err(KeelError::conflict(error))
+    if !components.shown(ID)
+        || components.paused(ID)
+        || turned_off(components.as_ref(), db, program).await?
+    {
+        return Err(KeelError::conflict(error));
     }
+    Ok(())
 }
 
 fn found<'a>(software: &'a SoftwareList, id: &str) -> Option<&'a SoftwareProgram> {

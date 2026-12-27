@@ -269,7 +269,7 @@ mod privileged {
             + if cfg!(feature = "dns") { 5 } else { 0 }
             + if cfg!(feature = "panel") { 6 } else { 0 };
         let operations = 1
-            + if cfg!(feature = "panel") { 2 } else { 0 }
+            + if cfg!(feature = "panel") { 3 } else { 0 }
             + if cfg!(feature = "containers") { 36 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),

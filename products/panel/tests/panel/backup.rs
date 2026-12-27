@@ -9,6 +9,7 @@ use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::serde_json;
 use keel::types::{ErrorCode, Scope, Via};
 use keel::{ExitCode, Runtime};
+use keel_host::api::{HostExecutor, Origin};
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Harness, Reply, Who, tokio};
 use tar::{Archive, EntryType};
@@ -361,6 +362,63 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
         "{:?}",
         leftovers(&site, "dumps")
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_agent_takes_its_own_archive_back_from_the_transfer_root_and_no_other() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, root) = hosted(&harness, &site).await;
+    let backup = backed_up(&harness, &site_id).await;
+    let id = backup["id"].as_str().expect("the backup id").to_owned();
+    let local = archive(&site, &id);
+    let name = local
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+
+    let executor = harness
+        .registry()
+        .services()
+        .get::<dyn HostExecutor>()
+        .expect("the host module provides the executor");
+    let host = executor.on(Origin::installation("panel", "an-archive-from-outside"));
+    let vouched: Value = host
+        .op("hosting.backup.vouch", &json!({ "archive": name }))
+        .await
+        .expect("the agent vouches for its archive");
+    assert_eq!(vouched["bytes"], backup["bytes"]);
+
+    let returned = site.path("transfer").join(&name);
+    fs::rename(&local, &returned).expect("the archive leaves the server and comes back");
+    let sealed = local.with_file_name(format!(".{name}.sha256"));
+    fs::remove_file(sealed).expect("the digest beside it is gone");
+    fs::write(root.join("index.php"), "defaced").expect("a changed index");
+    let index = || fs::read_to_string(root.join("index.php")).expect("the index");
+    let mut asked = json!({
+        "archive": name,
+        "domain": DOMAIN,
+        "home": "keel-panel-shop",
+        "root": "public",
+        "outside": { "digest": vouched["digest"], "tag": vouched["digest"] },
+    });
+    let refused = host
+        .long_op::<_, Value>("hosting.backup.unpack", &asked)
+        .await
+        .expect_err("a tag of another making is refused");
+    assert_eq!(refused.key(), "host.error.policy");
+    assert_eq!(index(), "defaced");
+
+    asked["outside"]["tag"] = vouched["tag"].clone();
+    let unpacked: Value = host
+        .long_op("hosting.backup.unpack", &asked)
+        .await
+        .expect("the agent knows its archive");
+    assert_eq!(unpacked["files"], 5, "{unpacked}");
+    assert_eq!(index(), "<?php echo 'shop';");
+    assert!(leftovers(&site, "backups").is_empty());
     harness.finish().await;
 }
 

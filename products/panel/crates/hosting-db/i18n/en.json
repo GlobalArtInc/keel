@@ -98,6 +98,12 @@
           "create_lost": "New databases and database users cannot be created on this server",
           "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first, or turn off Databases as a whole",
           "keeps": "The data and settings of MariaDB are kept. Databases on other servers and the database of the panel keep working."
+        },
+        "postgresql": {
+          "choice_lost": "PostgreSQL leaves the list of database servers until it is turned on",
+          "create_lost": "New databases and database users cannot be created on this server",
+          "in_use": "PostgreSQL still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first, or turn off Databases as a whole",
+          "keeps": "The data and settings of PostgreSQL are kept. Databases on other servers and the database of the panel keep working."
         }
       },
       "error": {
@@ -258,10 +264,10 @@
           "no_task": "PostgreSQL is installed and removed by a task only",
           "not_allowed": "The policy of the host agent does not let the panel install PostgreSQL. Add {add} to {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
           "not_ours": "{name} was not installed by the panel; delete it from the list instead",
-          "off": "Databases is turned off. Turn it on in Components, then install PostgreSQL",
+          "off": "Turn on Databases and PostgreSQL in Components first",
           "panel_port": "Port {port} belongs to the database of the panel; choose another one",
           "port_taken": "Another program already listens on port {port}; choose another one",
-          "remove_off": "Databases is turned off, so PostgreSQL was not removed. Turn it on in Components, then remove PostgreSQL",
+          "remove_off": "Databases or PostgreSQL is turned off, so PostgreSQL was not removed. Turn on both in Components, then remove PostgreSQL",
           "replaced": "PostgreSQL on this server was created anew, while the panel keeps {databases} database(s) and {logins} login(s) of the former one; delete them first, then install again",
           "socket": "The host agent named {socket} as the socket of PostgreSQL, which is not an absolute path",
           "unknown": "The host agent does not know how to install PostgreSQL; update the panel"

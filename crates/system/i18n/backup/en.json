@@ -44,6 +44,159 @@
     },
     "shortcut": {
       "create": "Back up the panel"
+    },
+    "storage": {
+      "accessKey": "Access key (Key ID)",
+      "action": {
+        "check": "Check the connection",
+        "create": "Connect a storage",
+        "delete": "Disconnect",
+        "edit": "Edit",
+        "refresh": "Check again"
+      },
+      "addressing": "Address of the bucket",
+      "addressing.auto": "Find out",
+      "addressing.path": "Path",
+      "addressing.subdomain": "Subdomain",
+      "bucket": "Bucket",
+      "check": {
+        "empty": "Nothing was checked",
+        "heading": "Connection check: {name}",
+        "left": "A trial file may have stayed in {place}. It is a few bytes long and can be deleted by hand.",
+        "title": "Connection check"
+      },
+      "column": {
+        "copies": "Copies",
+        "detail": "Details",
+        "error": "Reason",
+        "name": "Name",
+        "place": "Where",
+        "result": "Result",
+        "sentAt": "Last write",
+        "state": "State",
+        "step": "What was checked",
+        "used": "Used"
+      },
+      "confirm": {
+        "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are."
+      },
+      "create": {
+        "title": "Connect a storage"
+      },
+      "done": {
+        "delete": "The trial file is deleted",
+        "key": "Accepted, region {region}",
+        "parts": "A large file can be sent in parts",
+        "read": "The same file was read back",
+        "write": "A trial file is written"
+      },
+      "empty": "The copies are only on this server. If it breaks, they are lost too: connect an S3 storage in another place",
+      "endpoint": "Address",
+      "error": {
+        "access": "The access key is empty, too long or holds signs that keys do not have",
+        "access_key": "The storage does not know this access key",
+        "addressing": "An address without a name cannot have subdomains. Choose Path",
+        "archive": "From an archive class a file is given back only after hours, so a copy could not be restored at once. Choose another class, for example GLACIER_IR",
+        "bucket": "This is not the name of a bucket: 3 to 63 lowercase letters, digits, dots and hyphens",
+        "certificate": "The certificate of the storage is not trusted. The storage needs a certificate from a known authority for exactly this address",
+        "changed": "Someone changed this storage in the meantime. Open it again and repeat your change",
+        "class": "This is not the name of a storage class: capital letters, digits and underscores, 32 at most",
+        "clock": "The clocks of this server and of the storage differ too much. Set the time of the server",
+        "clock_times": "The clocks differ too much: this server has {here}, the storage has {there}. Set the time of the server",
+        "denied": "The key is accepted but has too few rights: it needs {right}. A storage of copies needs the rights to list, write, read and delete",
+        "endpoint": "This is not an address of a storage. Give a name such as s3.example.com, without a login and without anything after a question mark",
+        "exists": "There is already a storage named {name}",
+        "folder": "This is not a folder in a bucket: names separated by single slashes, without dots alone",
+        "forbidden": "This address is not allowed: it belongs to the insides of a server or a cloud, not to a storage",
+        "handshake": "No secure connection to the storage comes about. Check the address and the port",
+        "held": "The storage {name} is in use: copies {copies}, rules {rules}. Delete the copies and change the rules first",
+        "mismatch": "The storage gave back something else than was written",
+        "name": "Give the storage a name",
+        "no_bucket": "There is no bucket {bucket} in the storage. Check the name or create the bucket at your provider",
+        "no_delete": "The key may not delete. Copies are sent, but old ones will not be deleted and the space will run out. Give the key the right {right}",
+        "no_room": "The storage has no room left",
+        "not_storage": "Something else than an S3 storage answers at this address",
+        "other_class": "The storage does not know this class, or does not give a file of this class back at once",
+        "other_region": "The bucket is in the region {region}. Give this region or leave the field empty",
+        "plain": "Without encryption only a storage in your own network can be reached. Use https",
+        "refused": "The storage refused with the status {status}",
+        "refused_code": "The storage refused with the status {status}, code {code}",
+        "region": "This is not the name of a region",
+        "retype": "Enter the secret key again: a kept one is not sent to another address, bucket or access key",
+        "sealed": "What is kept about this storage cannot be read. Open the storage and enter the secret key again",
+        "secret": "The secret key is empty, too long or holds signs that keys do not have",
+        "secret_key": "The secret key does not fit this access key",
+        "slow": "The storage did not answer in time",
+        "trust": "This server has no list of trusted certificates. Install the package ca-certificates",
+        "undeleted": "The trial file could not be deleted. Copies are sent, but old ones may stay and use up the space",
+        "unexpected": "The storage gave an answer a storage does not give",
+        "unknown": "This name has no address. Check how it is written",
+        "unreachable": "The storage does not answer",
+        "wrong_region": "The bucket is in another region. Leave the field empty and the panel will look for it"
+      },
+      "folder": "Folder in the bucket",
+      "help": {
+        "addressing": "The panel tries both ways and remembers the one that works.",
+        "endpoint": "Any S3 compatible storage, over https. Without encryption only inside your own network.",
+        "folder": "Empty means the root of the bucket. Every server gets a folder of its own inside.",
+        "kept": "Leave it empty to keep the present one.",
+        "limit": "When the space is over, new copies stay on the server and the panel tells you. It does not delete old ones beyond the rules.",
+        "name": "The storage is seen under this name in the rules and at the copies.",
+        "region": "Leave it empty: the panel finds the region out during the check.",
+        "secret_key": "It is kept sealed and is never shown again.",
+        "storage_class": "As the storage calls it, for example STANDARD_IA. Empty means the usual one. Archive classes, where a file takes hours to come back, do not fit."
+      },
+      "limitGib": "Limit for this server, GiB",
+      "list": {
+        "title": "Storages of copies"
+      },
+      "local": "This server",
+      "name": "Name",
+      "notice": {
+        "alone": {
+          "open": "Connect a storage",
+          "text": "If the server breaks, the copies are lost with it. Connect an S3 storage in another place.",
+          "title": "All copies are on this same server"
+        },
+        "down": {
+          "open": "Check the settings",
+          "title": "The storage {name} is not available"
+        }
+      },
+      "page": {
+        "connection": "Connection",
+        "keeping": "How to keep"
+      },
+      "placeholder": {
+        "kept": "unchanged"
+      },
+      "region": "Region",
+      "result": {
+        "failed": "Does not work",
+        "ok": "Works",
+        "skipped": "Not checked"
+      },
+      "secretKey": "Secret key",
+      "state": {
+        "down": "Not available",
+        "full": "Full",
+        "works": "Works"
+      },
+      "step": {
+        "address": "Address and secure connection",
+        "delete": "Deleting",
+        "key": "Access key",
+        "list": "List of files in the bucket",
+        "parts": "Sending in parts",
+        "read": "Reading",
+        "write": "Writing"
+      },
+      "storageClass": "Storage class",
+      "submit": "Check and connect",
+      "submit_edit": "Check and save",
+      "update": {
+        "title": "Settings of the storage"
+      }
     }
   }
 }

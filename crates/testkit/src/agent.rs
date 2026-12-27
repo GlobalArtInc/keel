@@ -114,6 +114,18 @@ impl AgentScope for Scope<'_, '_> {
     fn timeout(&self, tool: &str) -> Duration {
         self.0.timeout(tool)
     }
+
+    fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
+        self.0
+            .authenticate(purpose, bytes)
+            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+    }
+
+    fn is_authentic(&self, purpose: &str, bytes: &[u8], tag: &[u8]) -> Result<bool, AgentOpError> {
+        self.0
+            .is_authentic(purpose, bytes, tag)
+            .map_err(|failure| AgentOpError::new(failure.key(), failure.detail()))
+    }
 }
 
 fn operation(op: AgentOp) -> Operation {

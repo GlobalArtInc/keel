@@ -516,9 +516,13 @@ loads the dumps. The agent records the SHA-256 of every dump and archive it writ
 `.<name>.sha256` beside it, owned by root with mode 0600, which no operation of the catalogue can
 name: a dump that changed after `mariadb-dump` wrote it is not packed, an archive that changed after
 the pack is not unpacked, and `import` loads only a dump in `dumps` that the unpack wrote as root
-with its digest intact. The `mariadb` entry of `exec_allow` carries `--sandbox`, and the agent adds
-it when an entry lacks it, so the client refuses the shell and file commands of a dump. A schedule per site is five cron fields in UTC checked at the top of every hour
-by the job `hosting.backup.scheduled`, and each finished backup keeps the newest archives of the
+with its digest intact. An archive that leaves the server goes with a tag from
+`hosting.backup.vouch`, made with the key of the agent in `/var/lib/keel-agent`, a directory of root
+with mode 0700 that the agent makes at the first such request; when the archive comes back through
+the root `transfer`, the agent unpacks it only with that tag. The key is in no backup of the panel.
+The `mariadb` entry of `exec_allow` carries `--sandbox`, and the agent adds it when an entry lacks
+it, so the client refuses the shell and file commands of a dump. A schedule per site is five cron
+fields in UTC checked at the top of every hour by the job `hosting.backup.scheduled`, and each finished backup keeps the newest archives of the
 site, seven or the count of its schedule. Deleting a site or its account removes its archives. The
 archive root is `hosting_backup.archives_dir` of `config.yaml`; `hack/panel-vm.sh backup` proves a
 backup, a restore and the retention on a machine. The archives stay on this host: a remote target
@@ -855,13 +859,14 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /run/keel, the user keel, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /run/keel, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
 Both ask for confirmation unless `--yes` is passed. Without `--purge` nothing in Postgres is
-touched. On a server prepared by `keel containers setup` both also stop the containers of keel and
-remove `keel-containers.service`, `keel-podman.service`, `keel-containers.slice` and, last, the
+touched, and the key of the agent in `/var/lib/keel-agent` stays; with it the key is gone, and a new
+installation does not take back the site archives the old one signed. On a server prepared by
+`keel containers setup` both also stop the containers of keel and remove `keel-containers.service`, `keel-podman.service`, `keel-containers.slice` and, last, the
 nftables table `keel_containers`; the containers, their images, volumes and `/var/lib/keel-containers`
 stay, and the script prints what removes them. `/etc/containers/containers.conf.d/10-keel.conf` stays
 too: it names the port of the name server of Podman, and the containers left on the server find each

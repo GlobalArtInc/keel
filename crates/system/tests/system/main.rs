@@ -57,6 +57,8 @@ mod auth_totp;
 mod backup;
 #[cfg(feature = "backup")]
 mod backup_alone;
+#[cfg(feature = "backup")]
+mod backup_storages;
 #[cfg(all(
     feature = "cron",
     feature = "notify",
