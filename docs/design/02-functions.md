@@ -816,9 +816,10 @@ Per function, declared on the definition:
 | `default_sort`    | Sort applied when the query carries none.                                                      |
 | `batch_threshold` | A group-edit or batch call with more ids than this is not executed inline: it becomes a task with progress and log, one call and one transaction per chunk, after the ownership guard admitted every id. The same member on `keel.export` is its row threshold: an export of more rows becomes a task whose result carries a `download` ([10-contracts.md](10-contracts.md)). Without a `TaskRunner` in the composition the threshold is inert and the batch runs inline. |
 
-Globally: the body limit on a request, a platform constant of 1 MiB rather than a configuration
-key, whose one exception is the multipart body of an `upload`, bounded by the sum of its file
-fields' `maxBytes` plus 64 KiB for the `params` part; and `SSE_MAX_CLIENTS`, a platform constant
+Globally: the body limit on a request, a platform constant rather than a configuration key, 1 MiB for
+a caller with a credential and for an `Endpoint`, 32 KiB for the call of a guest, the multipart body
+of an `upload` being bounded by the sum of its file fields' `maxBytes` plus 64 KiB for the `params`
+part instead; and `SSE_MAX_CLIENTS`, a platform constant
 of 4 concurrent event streams per credential, and as many function streams beside them, so a log
 tab never evicts the shell's event stream ([10-contracts.md](10-contracts.md)). A global limit
 on the streams of the whole installation is not built; the per-credential cap bounds what one

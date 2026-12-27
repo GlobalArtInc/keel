@@ -330,8 +330,17 @@ section 3 gives it. A chosen right is `true` only when every place has it; one t
 is `true` when any place still has it. `null` means that it was not asked or not answered, never yes
 or no, and `unread` then names `rights`. A right is not asked in more than 20 namespaces, and one
 page asks at most 200 questions: `change` comes first, then `secrets`, then `terminal`, then `see`,
-and what does not fit is `null`. Former rights in a namespace that is no longer chosen are not
-looked for.
+then the two below, and what does not fit is `null`.
+
+Two more fields look past the choice, because a narrower access leaves the earlier bindings in the
+cluster until the removal command is run. `everything` asks for `*` on `*` in the whole cluster,
+unless `full` was chosen there; `elsewhere` asks in the whole cluster to `patch` Deployments, or to
+`list` them at `view`, and only when namespaces were chosen. Where there is nothing to ask the field
+is `null` and `unread` does not name it. A right that is left is shown on the card as not chosen but
+still allowed, also of an account from a kubeconfig file. Two kinds of former rights are not looked
+for: those given in one namespace that is no longer chosen, and `*` on `*` in the chosen ones when
+their level went from `full` to `work`. The latter show only in the rows of Secrets and of the
+terminal, while those switches are off.
 
 **Lists of other kinds** are read as the table the cluster itself makes, with the metadata of each
 object and nothing else of it. Cells are found by the name of their column. Pages hold 500 objects; a

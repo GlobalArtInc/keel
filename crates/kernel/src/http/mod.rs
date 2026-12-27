@@ -6,15 +6,18 @@ mod call;
 mod cookie;
 mod descriptors;
 mod events;
+mod gate;
 mod home;
 mod i18n;
 mod instance;
 mod lines;
 mod live;
+mod opening;
 mod pipe;
 mod proxy;
 mod raw;
 mod reply;
+mod seats;
 
 use std::future::Future;
 use std::io;
@@ -29,8 +32,9 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use axum::serve::ListenerExt;
 use axum::{Router, middleware};
-use axum_server::accept::NoDelayAcceptor;
-use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
+use axum_server::Server;
+use axum_server::tls_rustls::RustlsConfig;
+use hyper_util::rt::TokioTimer;
 use ipnet::IpNet;
 use keel_sdk::KeelError;
 use keel_types::Principal;
@@ -47,8 +51,11 @@ use crate::registry::Registry;
 use crate::tls::TlsMaterial;
 
 use events::{SSE_KEEP_ALIVE, Streams};
+use gate::Gate;
 use live::Live;
+use opening::Prefaced;
 use pipe::Pipes;
+use seats::Seats;
 
 pub use assets::Frontend;
 pub use auth::{GUEST_LOGIN, ON_BEHALF_OF, ON_BEHALF_REFUSED, SESSION_COOKIE, guest};
@@ -67,13 +74,24 @@ pub(crate) use reply::acceptable_request_id;
 
 pub(crate) const API_PREFIX: &str = "/api/v1";
 pub const BODY_LIMIT: usize = 1024 * 1024;
+pub const GUEST_BODY_LIMIT: usize = 32 * 1024;
+pub const GUEST_BODY_PATIENCE: Duration = Duration::from_secs(10);
 pub const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const PIPE_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
+const GUEST_CALLS: usize = 1024;
+const GUEST_CALLS_PER_ADDRESS: usize = 16;
+const GUEST_DELIVERIES: usize = 16;
+const GUEST_DELIVERIES_PER_ADDRESS: usize = 4;
+const CONNECTION_WINDOW: u32 = 4 * 1024 * 1024;
+const CONNECTION_STREAMS: u32 = 100;
+const CONNECTION_IDLE: Duration = Duration::from_secs(150);
+const CONNECTION_PING: Duration = Duration::from_secs(60);
+const CONNECTION_PONG: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
     pub body_limit: usize,
+    pub guest_patience: Duration,
     pub frontend: Option<Frontend>,
     pub sse_replay_window: u64,
     pub sse_keep_alive: Duration,
@@ -86,6 +104,7 @@ impl Default for HttpOptions {
     fn default() -> Self {
         Self {
             body_limit: BODY_LIMIT,
+            guest_patience: GUEST_BODY_PATIENCE,
             frontend: None,
             sse_replay_window: SSE_REPLAY_WINDOW,
             sse_keep_alive: SSE_KEEP_ALIVE,
@@ -183,6 +202,8 @@ pub(crate) struct Shared {
     streams: Arc<Streams>,
     tails: Arc<Streams>,
     pipes: Arc<Pipes>,
+    guest_calls: Seats,
+    guest_deliveries: Seats,
 }
 
 pub struct Served {
@@ -212,6 +233,8 @@ impl Http {
                 streams,
                 tails,
                 pipes,
+                guest_calls: Seats::shrinking(GUEST_CALLS, GUEST_CALLS_PER_ADDRESS),
+                guest_deliveries: Seats::new(GUEST_DELIVERIES, GUEST_DELIVERIES_PER_ADDRESS),
             }),
         }
     }
@@ -310,17 +333,11 @@ impl Http {
         let addr = listener.local_addr().map_err(HttpError::LocalAddr)?;
         let listener = listener.into_std().map_err(HttpError::LocalAddr)?;
         let handle = axum_server::Handle::new();
-        let mut server = axum_server::from_tcp_rustls(listener, RustlsConfig::from_config(config))
+        let config = RustlsConfig::from_config(config);
+        let gate = Gate::new(&self.state.options.trusted_proxies);
+        let server = secured(listener, config, gate, CONNECTION_IDLE)
             .map_err(HttpError::Serve)?
-            .map(prompt_tls)
             .handle(handle.clone());
-        server
-            .http_builder()
-            .http2()
-            // https://www.rfc-editor.org/rfc/rfc8441#section-3
-            .enable_connect_protocol()
-            // https://www.rfc-editor.org/rfc/rfc9113#section-6.9.2
-            .initial_connection_window_size(CONNECTION_WINDOW);
         let service = self
             .router()
             .into_make_service_with_connect_info::<SocketAddr>();
@@ -376,8 +393,30 @@ fn prompt(stream: &mut TcpStream) {
     }
 }
 
-fn prompt_tls(acceptor: RustlsAcceptor) -> RustlsAcceptor<NoDelayAcceptor> {
-    acceptor.acceptor(NoDelayAcceptor::new())
+fn secured(
+    listener: std::net::TcpListener,
+    config: RustlsConfig,
+    gate: Gate,
+    idle: Duration,
+) -> io::Result<Server<SocketAddr, Prefaced>> {
+    let mut server = axum_server::from_tcp_rustls(listener, config)?
+        .map(|acceptor| Prefaced(acceptor.acceptor(gate)));
+    let builder = server.http_builder();
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(idle);
+    builder
+        .http2()
+        .timer(TokioTimer::new())
+        .keep_alive_interval(CONNECTION_PING)
+        .keep_alive_timeout(CONNECTION_PONG)
+        .max_concurrent_streams(CONNECTION_STREAMS)
+        // https://www.rfc-editor.org/rfc/rfc8441#section-3
+        .enable_connect_protocol()
+        // https://www.rfc-editor.org/rfc/rfc9113#section-6.9.2
+        .initial_connection_window_size(CONNECTION_WINDOW);
+    Ok(server)
 }
 
 impl Shared {
@@ -437,6 +476,7 @@ async fn fallback(State(state): State<Arc<Shared>>, request: Request) -> Respons
 mod tests {
     use axum::serve::Listener;
     use axum_server::accept::Accept;
+    use axum_server::tls_rustls::RustlsAcceptor;
 
     use super::*;
     use crate::tls::{Names, install_provider};
@@ -456,7 +496,7 @@ mod tests {
         let addr = listener.local_addr().expect("its address");
         let pair = TlsMaterial::generate(&Names::for_host(None, addr)).expect("a pair");
         let config = RustlsConfig::from_config(pair.server_config().expect("a config"));
-        let acceptor = prompt_tls(RustlsAcceptor::new(config));
+        let acceptor = RustlsAcceptor::new(config).acceptor(Gate::new(&[]));
         let trusted = reqwest::Certificate::from_pem(pair.certificate_pem().as_bytes());
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -471,6 +511,6 @@ mod tests {
             answer = client.get(format!("https://{addr}/")).send() => panic!("{answer:?}"),
             (stream, ()) = accepted => stream,
         };
-        assert!(secure.get_ref().0.nodelay().expect("the option"));
+        assert!(secure.get_ref().0.stream.nodelay().expect("the option"));
     }
 }

@@ -16,6 +16,7 @@ import { KubeClusterComponent } from './cluster.component';
 import {
   DENIED,
   EMPTY_LOAD,
+  EXTRA_RIGHTS,
   FULL,
   FUNCTIONS,
   HEALTHY,
@@ -107,6 +108,8 @@ export const NoMeasurements: Story = shown(FULL, EMPTY_LOAD);
 export const RightsWaiting: Story = shown(WAITING);
 
 export const RightsLeftOver: Story = shown(LEFTOVER);
+
+export const ExtraRights: Story = shown(EXTRA_RIGHTS);
 
 export const KubeconfigWithoutRight: Story = shown(REFUSED_FILE);
 
