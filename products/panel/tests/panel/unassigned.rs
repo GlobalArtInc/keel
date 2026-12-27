@@ -47,7 +47,7 @@ async fn taking_over_writes_nothing_on_the_server_and_refuses_name_by_name() {
     let alice = create(&harness, Who::A1, "alice").await;
     state_becomes(&harness, &alice, "active").await;
     let recorder = Recorder::new(postgres().port).await;
-    let server = server_of(&harness, scene.server("prod1-postgres", recorder.port)).await;
+    let server = server_of(&harness, scene.server("main-postgres", recorder.port)).await;
     assert!(
         !recorder.take().is_empty(),
         "the recorder sees the statements of the client"
@@ -430,7 +430,7 @@ async fn a_suspended_account_takes_over_databases_without_their_logins_only() {
     let kept = scene.database(&harness, "kept", "").await;
     let alice = create(&harness, Who::A1, "alice").await;
     state_becomes(&harness, &alice, "active").await;
-    let server = server_of(&harness, scene.server("prod1-postgres", postgres().port)).await;
+    let server = server_of(&harness, scene.server("main-postgres", postgres().port)).await;
     let a1 = harness.fixtures().accounts.a1;
     scene
         .run(
