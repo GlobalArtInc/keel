@@ -1,0 +1,293 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel_containers_core::api::{Subject, subject};
+
+use crate::api::{
+    Certificate, Condition, Deed, Look, Place, SITE_PENDING, SITE_SUSPENDED, SITE_TROUBLE, Websites,
+};
+use crate::asker::Asker;
+use crate::change::{CREATE, DELETE, EDIT, is_local};
+use crate::entity::{ACTIVE, ERROR, WAITING, publication};
+use crate::keeper::confirmed_gone;
+use crate::{MANAGE, READ, port};
+
+const LIST: &str = "containers.publication.list";
+const SCOPE: &str = "container";
+const NOTE_CHANGED: &str = "containers.publication.note.changed";
+const NOTE_NAME_TAKEN: &str = "containers.publication.note.name_taken";
+const NOTE_PORT_GONE: &str = "containers.publication.note.port_gone";
+const NOTE_PORT_MOVED: &str = "containers.publication.note.port_moved";
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersPublicationRow",
+    rename_all = "camelCase"
+)]
+struct Listed {
+    id: String,
+    container: String,
+    port: String,
+    publication: Option<String>,
+    domain: Option<String>,
+    url: Option<String>,
+    state: Option<String>,
+    note: Option<String>,
+    certificate: Option<Certificate>,
+    certificate_until: Option<DateTime<Utc>>,
+    can_publish: bool,
+    can_edit: bool,
+    can_unpublish: bool,
+}
+
+struct Rights {
+    open: BTreeSet<u16>,
+    can_edit: bool,
+    can_unpublish: bool,
+}
+
+struct Publications;
+
+#[async_trait]
+impl ListSource for Publications {
+    type Row = Listed;
+
+    async fn fetch(&self, call: &Call<ListQuery>, _: &ListSpec) -> Result<Page<Listed>> {
+        let query = call.params();
+        if let Some(filter) = query.filters.first() {
+            return Err(KeelError::validation("keel.error.list.not_filterable")
+                .field("filters[0].key")
+                .param("field", filter.key.as_str()));
+        }
+        let id = query.scope.get(SCOPE).and_then(Value::as_str);
+        let id = id.ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
+        let found = subject(call, id).await?;
+        let websites = call.require::<dyn Websites>()?;
+        let asker = Asker::of(call)?;
+        let rows = publication::Entity::find()
+            .filter(publication::Column::ServerId.eq(found.server.as_str()))
+            .filter(publication::Column::Container.eq(found.name.as_str()))
+            .all(call.db())
+            .await?;
+        let gone = confirmed_gone(websites.as_ref(), &asker, &rows).await?;
+        let (leaving, rows): (Vec<_>, Vec<_>) =
+            rows.into_iter().partition(publication::Model::is_leaving);
+        let places: Vec<Place> = rows
+            .iter()
+            .map(|row| Place {
+                site: row.site_id.clone(),
+                domain: row.domain.clone(),
+            })
+            .collect();
+        let mut looks = websites.look(&asker, &places).await?;
+        let is_local = is_local(call, &found).await?;
+        let mut open = port::open(websites.as_ref(), &asker, is_local, &found).await?;
+        for row in leaving.iter().filter(|row| !gone.contains(&row.site_id)) {
+            open.remove(&port::number(row.port));
+        }
+        let can_edit = !open.is_empty()
+            && asker.may_call(EDIT, MANAGE)
+            && websites.may(&asker, Deed::Retarget);
+        if !asker.may_call(CREATE, MANAGE) {
+            open.clear();
+        }
+        let rights = Rights {
+            open,
+            can_edit,
+            can_unpublish: asker.may_call(DELETE, MANAGE) && websites.may(&asker, Deed::Unpublish),
+        };
+        let listed = listed(&found, rows, &mut looks, &rights, &|key, params| {
+            asker.say(key, params)
+        });
+        let total = listed.len() as u64;
+        let size = query.page_size as usize;
+        let start = (query.page as usize - 1).saturating_mul(size);
+        Ok(Page::new(
+            listed.into_iter().skip(start).take(size).collect(),
+            total,
+        ))
+    }
+}
+
+fn listed(
+    found: &Subject,
+    rows: Vec<publication::Model>,
+    looks: &mut HashMap<String, Look>,
+    rights: &Rights,
+    say: &(dyn Fn(&str, Value) -> String + Send + Sync),
+) -> Vec<Listed> {
+    let ports = port::tcp(found);
+    let mut published: BTreeMap<u16, publication::Model> = rows
+        .into_iter()
+        .map(|row| (port::number(row.port), row))
+        .collect();
+    let mut listed = Vec::new();
+    for (port, target) in &ports {
+        listed.push(match published.remove(port) {
+            Some(row) => {
+                let look = looks.remove(&row.site_id);
+                let waits = waits(found, &row, Some(target.as_deref()), say);
+                shown(found, row, look, waits, rights, say)
+            }
+            None => Listed {
+                can_publish: rights.open.contains(port),
+                ..bare(found, *port)
+            },
+        });
+    }
+    for row in published.into_values() {
+        let look = looks.remove(&row.site_id);
+        let waits = waits(found, &row, None, say);
+        listed.push(shown(found, row, look, waits, rights, say));
+    }
+    listed
+}
+
+fn bare(found: &Subject, port: u16) -> Listed {
+    let port = port::shown(port);
+    Listed {
+        id: format!("{}:{port}", found.id),
+        container: found.id.clone(),
+        port,
+        publication: None,
+        domain: None,
+        url: None,
+        state: None,
+        note: None,
+        certificate: None,
+        certificate_until: None,
+        can_publish: false,
+        can_edit: false,
+        can_unpublish: false,
+    }
+}
+
+fn waits(
+    found: &Subject,
+    row: &publication::Model,
+    target: Option<Option<&str>>,
+    say: &(dyn Fn(&str, Value) -> String + Send + Sync),
+) -> Option<String> {
+    let port = port::shown(port::number(row.port));
+    if !found.stands_alone {
+        let key = if found.is_changed {
+            NOTE_CHANGED
+        } else {
+            NOTE_NAME_TAKEN
+        };
+        let on_server = row.target.rsplit(':').next();
+        return Some(say(key, json!({ "name": found.name, "port": on_server })));
+    }
+    match target {
+        None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),
+        Some(target) if target != Some(row.target.as_str()) => {
+            Some(say(NOTE_PORT_MOVED, json!({ "port": port })))
+        }
+        Some(_) => None,
+    }
+}
+
+fn shown(
+    found: &Subject,
+    row: publication::Model,
+    look: Option<Look>,
+    waits: Option<String>,
+    rights: &Rights,
+    say: &(dyn Fn(&str, Value) -> String + Send + Sync),
+) -> Listed {
+    let condition = look.as_ref().map(|look| look.condition);
+    let (state, note) = match (waits, condition) {
+        (Some(note), _) => (WAITING, Some(note)),
+        (None, None) => (row.state.as_str(), None),
+        (None, Some(Condition::Serving)) => (ACTIVE, None),
+        (None, Some(Condition::Pending)) => (ACTIVE, Some(say(SITE_PENDING, json!({})))),
+        (None, Some(Condition::Suspended)) => (WAITING, Some(say(SITE_SUSPENDED, json!({})))),
+        (None, Some(Condition::Failed)) => (ERROR, Some(say(SITE_TROUBLE, json!({})))),
+    };
+    let state = Some(state.to_owned());
+    let listed = Listed {
+        publication: Some(row.id),
+        domain: Some(row.domain),
+        state,
+        note,
+        can_edit: rights.can_edit,
+        can_unpublish: rights.can_unpublish,
+        ..bare(found, port::number(row.port))
+    };
+    match look {
+        Some(look) => Listed {
+            url: Some(look.url),
+            certificate: Some(look.certificate),
+            certificate_until: look.certificate_until,
+            note: listed.note.or(look.certificate_reason),
+            ..listed
+        },
+        None => listed,
+    }
+}
+
+pub(crate) fn list() -> FunctionDef {
+    function::<ListQuery, Page<Listed>>(LIST)
+        .kind(Kind::List)
+        .access(Level::Admin, READ)
+        .unowned()
+        .ui(List::new("containers.publication.list.title")
+            .scope([SCOPE])
+            .column(Column::new("port", ColumnType::Text).primary())
+            .column(
+                Column::new("domain", ColumnType::Text)
+                    .empty_text("containers.publication.not_published"),
+            )
+            .column(Column::new("state", ColumnType::Status).map([
+                (ACTIVE, Tone::Success),
+                (WAITING, Tone::Warning),
+                (ERROR, Tone::Danger),
+            ]))
+            .column(Column::new("note", ColumnType::Text).message())
+            .column(Column::new("certificate", ColumnType::Status).map([
+                ("none", Tone::Neutral),
+                ("pending", Tone::Info),
+                ("issued", Tone::Success),
+                ("failed", Tone::Warning),
+            ]))
+            .column(Column::new("certificateUntil", ColumnType::Datetime))
+            .action(
+                Action::new("publish", ActionRole::Button)
+                    .screen(CREATE)
+                    .params([("container", "$container"), ("port", "$port")])
+                    .icon("globe")
+                    .hidden_if("!canPublish"),
+            )
+            .action(
+                Action::new("edit", ActionRole::Edit)
+                    .screen(EDIT)
+                    .params([("id", "$publication")])
+                    .icon("pencil")
+                    .hidden_if("!canEdit"),
+            )
+            .action(
+                Action::new("unpublish", ActionRole::Button)
+                    .function(DELETE)
+                    .params([("id", "$publication")])
+                    .icon("unlink")
+                    .hidden_if("!canUnpublish")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some("domain".to_owned()),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .row_actions(["publish", "edit", "unpublish"])
+            .empty("containers.publication.empty", None)
+            .invalidate_on([
+                "containers.publication.*",
+                "containers.container.*",
+                "hosting.site.*",
+                "hosting.certificate.*",
+            ]))
+        .source(Publications)
+}

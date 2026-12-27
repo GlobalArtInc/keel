@@ -18,6 +18,7 @@ mod poll;
 mod read;
 mod registry;
 mod store;
+mod subject;
 mod text;
 mod volume;
 mod wire;
@@ -61,6 +62,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn Texts>()
         .require::<dyn Caller>()
         .require::<dyn HostExecutor>()
+        .require::<dyn api::Publications>()
         .require::<dyn SecretCipher>()
         .require::<dyn Servers>()
         .require::<dyn TaskRunner>()

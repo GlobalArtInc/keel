@@ -11,6 +11,8 @@ pub(crate) fn containers() -> ComponentDef {
         "containers.image",
         "containers.volume",
         "containers.network",
+        "containers.publication",
+        "containers_publication",
         "containers.server",
         "containers_server",
     ])

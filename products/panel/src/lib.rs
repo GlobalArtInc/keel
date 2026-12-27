@@ -31,6 +31,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         to: "dns",
         local: &keel_dns_local::MODULE,
         remote: &keel_dns_peer::MODULE,
+        remote_needs_peer: true,
     }],
     menu: &[MenuGroup {
         id: "panel",

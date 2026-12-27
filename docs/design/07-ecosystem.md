@@ -943,7 +943,8 @@ disable dns` on an installation whose `panel` bridges to it locally is refused u
 passes `--switch-remote`, which accepts that hosting DNS operations go to a peer: over the control
 socket `keel.product.disable` takes `switchRemote` and otherwise answers `conflict` with
 `keel.product.error.bridged`, and on a stopped service the facade refuses with
-`ProductsError::Bridged` inside `Error::Products`.
+`ProductsError::Bridged` inside `Error::Products`. Only a bridge with `remote_needs_peer` asks for
+that consent; the bridge of `containers` to `panel` has a remote side that waits for no neighbour.
 
 **The neighbour.** `dns-peer` finds its neighbour on every call through the hidden
 `PeerLinks::offering(product, db)`, which `peers` answers, when it provides it, with the oldest

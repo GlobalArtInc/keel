@@ -105,6 +105,7 @@ static FRONT_BUNDLE: ProductManifest = ProductManifest {
         to: "bare",
         local: &FRONT_LOCAL,
         remote: &FRONT_REMOTE,
+        remote_needs_peer: true,
     }],
     menu: &[],
     levels: LevelLabels {

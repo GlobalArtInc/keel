@@ -220,13 +220,19 @@
       "variables": "Переменные",
       "view": {
         "address": {
+          "actions": "Действия",
           "address": "Адрес",
+          "certificateFailed": "Сертификат не удалось выпустить",
+          "certificateNone": "Без сертификата",
+          "certificatePending": "Сертификат выпускается",
+          "certificateUntil": "Сертификат до {date}",
           "inside": "Порт внутри",
           "internet": "Всему интернету",
           "open": "Кому открыт",
           "panel": "Панели",
           "server": "Только этому серверу",
-          "title": "Адрес"
+          "title": "Адрес",
+          "unread": "Не удалось прочитать домены: {reason}"
         },
         "health": {
           "checks": "Проверяет",

@@ -5,11 +5,24 @@ import type { CallError } from '@globalart/keel/meta';
 export const CONTAINER_GET = 'containers.container.get';
 export const CONTAINER_LIST = 'containers.container.list';
 export const CONTAINER_LOGS = 'containers.container.logs';
+export const PUBLICATION_LIST = 'containers.publication.list';
+export const PUBLICATION_PAGE = 200;
+
+export const PUBLICATION_ACTIONS = [
+  { id: 'publish', allowed: 'canPublish' },
+  { id: 'edit', allowed: 'canEdit' },
+  { id: 'unpublish', allowed: 'canUnpublish' },
+] as const;
 
 export const ACTION_IDS = ['restart', 'start', 'stop', 'update', 'revert', 'remove'] as const;
 export const REMOVE_ACTION = 'remove';
 
 export const EVENT_MASKS: readonly string[] = ['containers.container.*'];
+export const PUBLICATION_MASKS: readonly string[] = [
+  'containers.publication.*',
+  'hosting.site.*',
+  'hosting.certificate.*',
+];
 
 const VIEW = 'containers.container.view';
 
@@ -37,6 +50,12 @@ export const KEYS = {
   addressColumn: `${VIEW}.address.address`,
   inside: `${VIEW}.address.inside`,
   openTo: `${VIEW}.address.open`,
+  addressActions: `${VIEW}.address.actions`,
+  certificateUntil: `${VIEW}.address.certificateUntil`,
+  certificatePending: `${VIEW}.address.certificatePending`,
+  certificateNone: `${VIEW}.address.certificateNone`,
+  certificateFailed: `${VIEW}.address.certificateFailed`,
+  publicationsUnread: `${VIEW}.address.unread`,
   image: `${VIEW}.image.title`,
   imageName: `${VIEW}.image.name`,
   tag: `${VIEW}.image.tag`,
@@ -92,6 +111,22 @@ export interface PortView {
   serverPort: number;
   containerPort: string;
   reach: 'internet' | 'panel' | 'server' | null;
+}
+
+export interface PublicationRow {
+  id: string;
+  container: string;
+  port: string;
+  publication: string | null;
+  domain: string | null;
+  url: string | null;
+  state: 'active' | 'waiting' | 'error' | null;
+  note: string | null;
+  certificate: 'none' | 'pending' | 'issued' | 'failed' | null;
+  certificateUntil: string | null;
+  canPublish: boolean;
+  canEdit: boolean;
+  canUnpublish: boolean;
 }
 
 export interface HealthView {

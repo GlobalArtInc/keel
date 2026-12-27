@@ -17,6 +17,7 @@ use crate::support::{
 const PUBLISH: &str = "hosting.site.publish";
 const RETARGET: &str = "hosting.site.retarget";
 const UNPUBLISH: &str = "hosting.site.unpublish";
+const ADMITTED: &str = "hosting.site.admitted";
 const EDIT: &str = "hosting.site.edit";
 const LIST: &str = "hosting.site.list";
 const DOMAIN: &str = "app.example.net";
@@ -296,6 +297,7 @@ async fn neither_a_person_nor_a_token_publishes_moves_or_withdraws_a_site() {
             json!({ "id": id, "origin": ORIGIN, "target": "http://127.0.0.1:4000" }),
         ),
         (UNPUBLISH, json!({ "id": id, "origin": ORIGIN })),
+        (ADMITTED, json!({ "targets": [TARGET] })),
     ] {
         for principal in [
             harness.principal(Who::A1),
@@ -482,6 +484,27 @@ async fn a_site_is_published_only_to_a_near_address_for_a_user_of_the_account_an
         over.error().expect("the second site").code,
         ErrorCode::LimitExceeded
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_module_asks_which_addresses_a_site_may_forward_to_before_it_publishes() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let asked = json!({ "targets": [
+        TARGET,
+        "http://127.0.0.1:3306",
+        "http://0.0.0.0:3000",
+        "http://127.0.0.1:80",
+        "http://127.0.0.1:8080",
+    ] });
+    let reply = module(&harness, ADMITTED, asked).await;
+    assert_eq!(
+        data(&reply)["targets"],
+        json!([TARGET, "http://127.0.0.1:8080"])
+    );
+    let many = module(&harness, ADMITTED, json!({ "targets": vec![TARGET; 101] })).await;
+    assert_eq!(only_field(&many).path, "targets");
     harness.finish().await;
 }
 

@@ -62,10 +62,11 @@ static TRIAL: ModuleDef = ModuleDef {
     },
 };
 
-static MODULES: [&ModuleDef; 3] = [
+static MODULES: [&ModuleDef; 4] = [
     &keel_host::MODULE,
     &keel_containers_servers::MODULE,
     &keel_containers_core::MODULE,
+    &keel_containers_publish::MODULE,
 ];
 
 static WITHOUT_STACKS: LazyLock<ProductManifest> = LazyLock::new(|| ProductManifest {

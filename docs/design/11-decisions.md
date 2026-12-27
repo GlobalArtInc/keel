@@ -200,7 +200,8 @@ disabled while another product bridges to it leaves the bridge on its remote sid
 Mitigation: modules of disabled products are never loaded; the module isolation rules, supervised
 tasks and the systemd watchdog; the restart after `keel product enable` runs the same drain and
 logical dump as an update; orphaned tables and ledgers on disable; `keel product disable`
-refusing while a bridge points at the product unless `--switch-remote` is given; a CI soak run
+refusing while a bridge whose remote side needs a neighbour points at the product unless
+`--switch-remote` is given; a CI soak run
 per enabled set. See [05-modules.md](05-modules.md) and [07-ecosystem.md](07-ecosystem.md).
 
 ### Release train coupling

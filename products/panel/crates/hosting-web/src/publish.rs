@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::{
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
 use crate::functions::{
-    DELETE, MANAGE, NewSite, SITE_ID, USER, apply_after_commit, ask, has_zone, place, ready,
+    DELETE, MANAGE, NewSite, READ, SITE_ID, USER, apply_after_commit, ask, has_zone, place, ready,
     staying, zones,
 };
 use crate::host::{Files, Turn, lacks_root};
@@ -16,6 +16,8 @@ use crate::{LIMIT, limit, site};
 const PUBLISH: &str = "hosting.site.publish";
 const RETARGET: &str = "hosting.site.retarget";
 const UNPUBLISH: &str = "hosting.site.unpublish";
+const ADMITTED: &str = "hosting.site.admitted";
+const TARGETS_MAX: usize = 100;
 const PUBLISHER: &str = "hosting.site.error.publisher";
 const ORIGIN_MAX: usize = 128;
 const ORIGIN_PATTERN: &str = r"^[a-z][a-z0-9_]*:[A-Za-z0-9._-]+$";
@@ -60,6 +62,14 @@ struct SiteUnpublish {
     id: Id,
     #[schemars(length(min = 3, max = ORIGIN_MAX), pattern(ORIGIN_PATTERN))]
     origin: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Targets {
+    #[schemars(length(max = TARGETS_MAX), inner(length(max = TARGET_MAX)))]
+    targets: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -205,6 +215,25 @@ pub(crate) fn unpublish() -> FunctionDef {
             call.invoke(DELETE, json!({ "ids": [row.id] })).await?;
             Ok(Unpublished {
                 state: site::STATE_REMOVING,
+            })
+        })
+}
+
+pub(crate) fn admitted() -> FunctionDef {
+    function::<Targets, Targets>(ADMITTED)
+        .kind(Kind::Get)
+        .access(Level::User, READ)
+        .unowned()
+        .internal()
+        .handler(|call: Call<Targets>| async move {
+            Ok(Targets {
+                targets: call
+                    .params()
+                    .targets
+                    .iter()
+                    .filter(|target| Target::parse(target).is_ok())
+                    .cloned()
+                    .collect(),
             })
         })
 }

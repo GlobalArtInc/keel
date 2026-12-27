@@ -1,0 +1,52 @@
+{
+  "keel": 1,
+  "name": "containers.publication.get",
+  "module": "containers_publication",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.publication.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersPublicationPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ContainersPublication",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "port": {
+        "type": "string"
+      },
+      "domain": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "port",
+      "domain"
+    ]
+  }
+}
