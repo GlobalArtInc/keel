@@ -24,7 +24,7 @@ use super::describe::{Origin, described, name_of};
 use super::entity::{ActiveModel, Column, Entity};
 use super::room::{Taken, locked, noted, shortage, take};
 use super::service::Ledger;
-use super::{DELETING, ERROR, QUEUED, SEND, SENDING, STORED, begin, brief, commit, later};
+use super::{DELETING, ERROR, QUEUED, SEND, SENDING, STORED, begin, brief, commit, halt, later};
 use crate::backup::storage::check::{examined, state_after};
 use crate::backup::storage::files::{Present, lay, turn};
 use crate::backup::storage::given::Reached;
@@ -176,9 +176,7 @@ async fn sending(call: &Call<Due>) -> Result<Sent> {
     let mut sent = 0;
     let mut failed = None;
     loop {
-        if let Some(task) = call.task().filter(|task| task.is_cancelled()) {
-            return Err(task.cancelled());
-        }
+        halt(call)?;
         let Some(taken) = take(call.db(), &ledger, &due.storage, due.again).await? else {
             break;
         };
@@ -217,7 +215,7 @@ async fn looked_at(call: &Call<Due>) -> Result<()> {
     }
     let looked = tokio::select! {
         biased;
-        cancelled = cancelled(call.task()) => return Err(cancelled),
+        stopped = stopped(call) => return Err(stopped),
         looked = examined(call, call.principal().clone(), &storage) => looked?,
     };
     let state = match looked.reason() {
@@ -228,10 +226,10 @@ async fn looked_at(call: &Call<Due>) -> Result<()> {
     Ok(())
 }
 
-async fn cancelled(task: Option<&TaskHandle>) -> KeelError {
+async fn stopped(call: &Call<Due>) -> KeelError {
     loop {
-        if let Some(task) = task.filter(|task| task.is_cancelled()) {
-            return task.cancelled();
+        if let Err(stopped) = halt(call) {
+            return stopped;
         }
         sleep(GLANCE).await;
     }
@@ -470,7 +468,7 @@ impl Shipment<'_> {
 
     fn is_stopped(&self) -> bool {
         self.is_gone.load(Ordering::Relaxed)
-            || self.call.task().is_some_and(TaskHandle::is_cancelled)
+            || self.call.task().is_some_and(TaskHandle::is_stopping)
     }
 
     async fn halted(&self) {

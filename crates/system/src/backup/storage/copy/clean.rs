@@ -8,7 +8,7 @@ use super::describe::name_of;
 use super::entity::{Column, Entity};
 use super::room::{locked, within};
 use super::service::Ledger;
-use super::{CLEAN, DELETING, ERROR, QUEUED, begin, brief, commit};
+use super::{CLEAN, DELETING, ERROR, QUEUED, begin, brief, commit, halt};
 use crate::backup::storage::given::Reached;
 use crate::backup::storage::reason::Reason;
 use crate::backup::storage::{ID_MAX, MANAGE};
@@ -213,13 +213,6 @@ pub(super) fn or_left(cut: Result<(), Fault>, object: &str) -> Result<(), Fault>
             Ok(())
         }
         cut => cut,
-    }
-}
-
-fn halt(call: &Call<Left>) -> Result<()> {
-    match call.task() {
-        Some(task) if task.is_cancelled() => Err(task.cancelled()),
-        _ => Ok(()),
     }
 }
 

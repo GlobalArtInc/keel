@@ -91,6 +91,15 @@ async fn commit(tx: Db) -> Result<()> {
     Ok(transaction.commit().await?)
 }
 
+fn halt<P>(call: &Call<P>) -> Result<()> {
+    if let Some(task) = call.task()
+        && let Some(stop) = task.stop()
+    {
+        return Err(task.stopped(stop));
+    }
+    Ok(())
+}
+
 async fn brief<T>(work: impl Future<Output = Result<T, Fault>>) -> Result<T, Fault> {
     timeout(PATIENCE, work).await.unwrap_or(Err(Fault::Slow))
 }

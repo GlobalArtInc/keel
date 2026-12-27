@@ -21,6 +21,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel_sdk::serde_json;
 use keel_sdk::system::{Caller, CallerOptions, SecretCipher, TaskRunner};
+use keel_sdk::types::TaskState;
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{
     Checked, Copies, CopyKind, Fault, Keys, Parcel, Place, StorageProbe, Style,
@@ -632,6 +633,8 @@ fn a_sending_cut_off_in_the_middle_is_aborted_after_the_start_and_goes_again() {
                 database.rows(STATES).await,
                 ["first|queued|backup.copy.error.stopped"]
             );
+            let ended = format!("SELECT state FROM task_job WHERE function = '{SEND}'");
+            assert_eq!(database.rows(&ended).await, ["interrupted"]);
             assert_eq!(lock(&shelf.uploads).len(), 1);
             if is_crash {
                 let left = "UPDATE backup_copy SET state = 'sending', error = NULL";
@@ -914,7 +917,8 @@ fn a_removal_never_waits_for_what_is_not_there_or_cannot_be_cancelled() {
         stand
             .until(STATES, &["third|queued|backup.copy.error.stopped"])
             .await;
-        drain.wait(task).await.expect("the task ends");
+        let ended = drain.wait(task).await.expect("the task ends");
+        assert_eq!(ended, TaskState::Cancelled);
         stand.forget("third").await;
         stand.until("SELECT id FROM backup_copy", &[]).await;
         assert_eq!(lock(&stand.shelf.uploads).len(), 1);

@@ -230,6 +230,7 @@ impl Ledger {
             params: json!({ "storage": storage, more: is_more }),
             principal: owner(),
             class,
+            sequence: Vec::new(),
             resumable: false,
             request_id: None,
         };
