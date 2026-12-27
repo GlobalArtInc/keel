@@ -927,19 +927,42 @@ fn every_end_of_a_sending_is_told_once_and_to_the_account_of_the_copy() {
         };
         stand.queue(sent).await.expect("is queued");
         stand.until(STATES, &["first|stored"]).await;
+
+        stand.shelf.holds(true);
+        let unwanted = parcel(stand.harness.data_dir(), "unwanted", &noise(LONG));
+        stand.queue(unwanted).await.expect("is queued");
+        stand.until(BEGUN, &["true"]).await;
+        stand.forget("unwanted").await;
+        stand.until(STATES, &["first|stored"]).await;
+        stand.shelf.holds(false);
+
         stand.shelf.refuses(Some(Errand::Copy));
         stand.queue_all(&["second"]).await;
         stand.until(STORAGE, &["full"]).await;
-        let drained = stand.service::<Drain>().drain().await;
-        drained.expect("the tasks end");
-        let members = "id kind source sourceId state storageId";
-        assert_eq!(
-            stand.rows(SETTLED).await,
-            [
-                format!("{account}|first|stored|{members}"),
-                format!("second|queued|{members}"),
-            ]
-        );
+        let drain = stand.service::<Drain>();
+        drain.drain().await.expect("the tasks end");
+        let members = "id kind source sourceId state";
+        let mut told = vec![
+            format!("{account}|first|stored|{members}"),
+            format!("second|queued|{members}"),
+        ];
+        assert_eq!(stand.rows(SETTLED).await, told);
+
+        stand.shelf.refuses(None);
+        stand.run("UPDATE backup_storage SET limit_bytes = 1").await;
+        told.push(format!("second|queued|{members}"));
+        let full = "second|queued|backup.storage.error.full";
+        let next = "SELECT next_at::text FROM backup_copy WHERE state = 'queued'";
+        let mut planned = stand.rows(next).await;
+        for _ in 0..2 {
+            stand.harness.clock().advance(Span::minutes(59));
+            stand.pass(false).await;
+            drain.drain().await.expect("the tasks end");
+            assert_eq!(stand.rows(STATES).await, ["first|stored", full]);
+            let before = mem::replace(&mut planned, stand.rows(next).await);
+            assert_ne!(planned, before);
+            assert_eq!(stand.rows(SETTLED).await, told);
+        }
         stand.harness.finish().await;
     });
 }

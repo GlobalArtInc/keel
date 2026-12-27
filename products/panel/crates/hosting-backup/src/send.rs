@@ -129,7 +129,7 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
     let kept = Kept::of(tx, copies.as_ref(), &ids).await?;
     let mut chosen = BTreeSet::new();
     let mut fresh = Vec::new();
-    let mut is_tended = false;
+    let mut tended = 0;
     for row in &rows {
         let attempt = Attempt::of(row);
         let Some(remedy) = kept.seat(&attempt).remedy() else {
@@ -139,7 +139,7 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
         if remedy == Remedy::Hurry {
             continue;
         }
-        is_tended |= remedy == Remedy::Tend;
+        tended += usize::from(remedy == Remedy::Tend);
         let storage = planned
             .get(&row.site_id)
             .filter(|storage| standing.contains(*storage))
@@ -171,11 +171,13 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
             .await?;
     }
     let chosen: Vec<String> = chosen.into_iter().collect();
-    copies.hurry(tx, SOURCE, &chosen).await?;
-    if is_tended {
+    let hurried = copies.hurry(tx, SOURCE, &chosen).await?;
+    if tended > 0 {
         tend_soon(call).await?;
     }
-    Ok(Asked { sent: chosen.len() })
+    Ok(Asked {
+        sent: hurried + tended,
+    })
 }
 
 pub(crate) fn send() -> FunctionDef {

@@ -31,7 +31,6 @@ struct Settled<'a> {
     source: &'a str,
     source_id: &'a str,
     kind: &'a str,
-    storage_id: &'a str,
     state: &'a str,
 }
 
@@ -63,7 +62,6 @@ pub(super) fn told() -> FunctionDef {
                 source: &row.source,
                 source_id: &row.source_id,
                 kind: &row.kind,
-                storage_id: &row.storage_id,
                 state,
             };
             call.emit_about(EVENT_SETTLED, subject, &settled)?;

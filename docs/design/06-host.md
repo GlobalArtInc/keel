@@ -1441,6 +1441,8 @@ server and have not arrived:
 In the last two cases the storage is the one the plan of the site names now; without one the call is
 refused with `hosting.backup.error.plan_without_storage`. What is stored already or is not on this
 server is passed over, and when nothing is left the answer is `hosting.backup.error.nothing_to_send`.
+`sent` in the answer counts the copies this call queued or hurried. One that is being sent already is
+not counted, so the number may be 0.
 
 A copy that arrives is counted like any other, and the usual pass follows. `keep_remote` of the row stays
 as it is, but when the backup sent by hand is the newest one in the storage, its number comes into force,

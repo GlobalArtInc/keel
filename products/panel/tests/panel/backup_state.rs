@@ -444,6 +444,9 @@ async fn a_copy_that_did_not_arrive_is_sent_at_once_to_the_storage_of_its_rule()
         rows(&harness, tried).await == ["queued 2 backup.storage.error.sealed"]
     })
     .await;
+    execute(&harness, "UPDATE backup_copy SET state = 'sending'").await;
+    let sent = harness.call(Who::Admin, SEND, ids.clone()).await;
+    assert_eq!(data(&sent)["sent"], 0);
     arrived(&harness, &id).await;
     assert_eq!(sendable().await, false);
     assert_eq!(refusal(Who::Admin).await, conflict("nothing_to_send"));
@@ -525,7 +528,7 @@ async fn the_sites_of_a_rule_are_backed_up_at_once_and_none_of_them_twice() {
     let one = json!({ "started": 1, "notices": [] });
     let none = json!({
         "started": 0,
-        "notices": ["No new copies started: they are already being made or wait in the queue"],
+        "notices": ["No new copies started: there is nothing to copy, or the copies are already being made"],
     });
     assert_eq!(run(json!(["sites"])).await, one);
     assert_eq!(run(json!(["sites", never])).await, one);
