@@ -129,7 +129,7 @@
       "at.22:00": "22:00",
       "at.23:00": "23:00",
       "caption": {
-        "customerData": "Add the MariaDB databases and the mail of this server"
+        "customerData": "Add the data of the customers, such as databases and mail"
       },
       "customerData": "Data of customers",
       "day": "Day of the month",
@@ -160,7 +160,7 @@
       "every.twelveHours": "Every 12 hours",
       "every.week": "Every week",
       "help": {
-        "customerData": "The backups of the sites already hold them. With them a copy of the panel grows many times.",
+        "customerData": "Where this server has sites, their backups already hold it. With it a copy of the panel grows many times.",
         "storage": "Only a storage with a password: the copy holds the keys and the settings of the whole panel."
       },
       "hint": {
