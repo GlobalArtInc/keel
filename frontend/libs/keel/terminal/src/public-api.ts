@@ -5,4 +5,4 @@ export type { KeelPipeOpener, KeelTerminalSize } from './pipe-duplex';
 export { KEEL_TERMINAL_ENGINE, loadTerminalEngine } from './engine';
 export type { KeelTerminalEngine, KeelTerminalLoader } from './engine';
 
-export const KEEL_TERMINAL_VERSION = '0.8.0-rc.47';
+export const KEEL_TERMINAL_VERSION = '0.8.0-rc.48';
