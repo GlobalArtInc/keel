@@ -119,13 +119,6 @@
       "create": {
         "title": "Connect a storage"
       },
-      "done": {
-        "delete": "The trial file is deleted",
-        "key": "Accepted, region {region}",
-        "parts": "A large file can be sent in parts",
-        "read": "The same file was read back",
-        "write": "A trial file is written"
-      },
       "empty": "The copies are only on this server. If it breaks, they are lost too: connect an S3 storage in another place",
       "encrypt": "Encrypt the copies",
       "endpoint": "Address",
@@ -223,6 +216,13 @@
         "connection": "Connection",
         "keeping": "How to keep",
         "password": "Password for the copies"
+      },
+      "passed": {
+        "delete": "The trial file is deleted",
+        "key": "Accepted, region {region}",
+        "parts": "A large file can be sent in parts",
+        "read": "The same file was read back",
+        "write": "A trial file is written"
       },
       "password": "Password",
       "password.caption.saved": "I keep the new password somewhere else than on this server",

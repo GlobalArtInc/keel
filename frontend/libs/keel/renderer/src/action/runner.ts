@@ -375,7 +375,9 @@ export class KeelActionRunner {
     if (rows.length > 1) {
       return `${label}: ${rows.length}`;
     }
-    const column = request.descriptor.ui?.columns?.find((candidate) => candidate.primary === true);
+    const column = request.descriptor.ui?.columns?.find(
+      (candidate) => candidate.primary === true && candidate.type !== 'datetime',
+    );
     if (rows.length === 0 || column === undefined) {
       return label;
     }

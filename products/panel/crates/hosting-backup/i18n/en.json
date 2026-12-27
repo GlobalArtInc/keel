@@ -237,7 +237,7 @@
           "sites": "Sites: {count}"
         },
         "title": "Backup rules",
-        "none_started": "No new copies started: they are already being made or wait in the queue"
+        "none_started": "No new copies started: there is nothing to copy, or the copies are already being made"
       },
       "run": {
         "title": "Site backup"
