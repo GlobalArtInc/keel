@@ -10,12 +10,23 @@ const PHP_COMMON: &str = "php-common";
 const APACHE_PHP: &str = "libapache2-mod-php";
 const EMBED_HEAD: &str = "libphp";
 const EMBED_TAIL: &str = "-embed";
+const MARIADB_FAMILY: [&str; 2] = ["mariadb-", "libmariadb"];
+const MARIADB_PROVIDERS: &str = "mariadb-plugin-provider-";
+const MARIADB_VERSIONED: &str = "mariadb-server-";
+const MYSQL_SERVERS: [&str; 5] = [
+    "mysql-server",
+    "mysql-community-server",
+    "mysql-cluster-community-server",
+    "percona-server-server",
+    "percona-xtradb-cluster-server",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Packages,
     Php,
     Cluster,
+    Mariadb,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -111,9 +122,9 @@ pub(crate) static PROGRAMS: [Program; 8] = [
         packages: &["mariadb-server", "mariadb-client"],
         versioned_by: "mariadb-server",
         services: &["mariadb"],
-        kind: Kind::Packages,
-        installable: false,
-        removable: false,
+        kind: Kind::Mariadb,
+        installable: true,
+        removable: true,
         modules: &[],
     },
     Program {
@@ -193,6 +204,16 @@ impl Program {
                 }
                 presence => presence,
             },
+            Kind::Mariadb => {
+                let whole = |package: &&str| inventory.state(package) == Some(Held::Whole);
+                if inventory.state(self.versioned_by).is_none() {
+                    Presence::Absent
+                } else if !inventory.mariadb_unfinished && self.packages.iter().all(whole) {
+                    Presence::Installed
+                } else {
+                    Presence::Partial
+                }
+            }
             Kind::Packages => presence_of(
                 &self
                     .packages
@@ -220,7 +241,7 @@ impl Program {
             Kind::Php => inventory
                 .php_version()
                 .and_then(|version| inventory.version(&fpm(&version))),
-            Kind::Packages | Kind::Cluster => inventory.version(self.versioned_by),
+            Kind::Packages | Kind::Cluster | Kind::Mariadb => inventory.version(self.versioned_by),
         }
     }
 
@@ -231,7 +252,7 @@ impl Program {
                 .iter()
                 .map(|version| fpm(version))
                 .collect(),
-            Kind::Packages | Kind::Cluster => self
+            Kind::Packages | Kind::Cluster | Kind::Mariadb => self
                 .services
                 .iter()
                 .map(|service| (*service).to_owned())
@@ -263,13 +284,22 @@ impl Program {
         if self.packages.contains(&package) || package == self.versioned_by {
             return true;
         }
-        self.kind == Kind::Php
-            && (package == PHP_COMMON
-                || self
-                    .modules
-                    .iter()
-                    .any(|module| module.shared && package == shared_name(module))
-                || versioned_php(package))
+        match self.kind {
+            Kind::Php => {
+                package == PHP_COMMON
+                    || self
+                        .modules
+                        .iter()
+                        .any(|module| module.shared && package == shared_name(module))
+                    || versioned_php(package)
+            }
+            Kind::Mariadb => MARIADB_FAMILY.iter().any(|head| package.starts_with(head)),
+            Kind::Packages | Kind::Cluster => false,
+        }
+    }
+
+    pub(crate) fn leaves_with(&self, package: &str) -> bool {
+        self.kind == Kind::Mariadb && package.starts_with(MARIADB_PROVIDERS)
     }
 }
 
@@ -320,6 +350,13 @@ fn presence_of(states: &[Option<Held>]) -> Presence {
     }
 }
 
+fn other_mysql(package: &str) -> bool {
+    MYSQL_SERVERS.iter().any(|head| package.starts_with(head))
+        || package
+            .strip_prefix(MARIADB_VERSIONED)
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 fn versioned_php(package: &str) -> bool {
     if let Some(version) = package.strip_prefix(APACHE_PHP) {
         return is_version(version);
@@ -356,6 +393,7 @@ pub(crate) enum Held {
 pub(crate) struct Inventory {
     packages: BTreeMap<String, (Held, String)>,
     cluster: Presence,
+    mariadb_unfinished: bool,
 }
 
 impl Inventory {
@@ -385,12 +423,25 @@ impl Inventory {
         Self {
             packages,
             cluster: Presence::Absent,
+            mariadb_unfinished: false,
         }
     }
 
     pub(crate) fn with_cluster(mut self, cluster: Presence) -> Self {
         self.cluster = cluster;
         self
+    }
+
+    pub(crate) fn with_mariadb_unfinished(mut self, unfinished: bool) -> Self {
+        self.mariadb_unfinished = unfinished;
+        self
+    }
+
+    pub(crate) fn other_mysql(&self) -> Option<&str> {
+        self.packages
+            .keys()
+            .map(String::as_str)
+            .find(|package| other_mysql(package))
     }
 
     pub(crate) fn state(&self, package: &str) -> Option<Held> {
@@ -489,6 +540,51 @@ mod tests {
         ] {
             let inventory = Inventory::parse(packages).with_cluster(cluster);
             assert_eq!(postgresql.presence(&inventory), presence);
+        }
+    }
+
+    #[test]
+    fn mariadb_is_there_with_a_whole_server_and_no_unfinished_work_and_never_by_its_client() {
+        let mariadb = program("mariadb").unwrap();
+        let client = "mariadb-client\tii \t1:11.8.3\n";
+        let server = "mariadb-server\tii \t1:11.8.3\n";
+        let both = [client, server].concat();
+        let broken = [client, "mariadb-server\tiF \t1:11.8.3\n"].concat();
+        for (packages, unfinished, presence) in [
+            ("", false, Presence::Absent),
+            (client, true, Presence::Absent),
+            (server, false, Presence::Partial),
+            (both.as_str(), false, Presence::Installed),
+            (both.as_str(), true, Presence::Partial),
+            (broken.as_str(), false, Presence::Partial),
+        ] {
+            let inventory = Inventory::parse(packages).with_mariadb_unfinished(unfinished);
+            assert_eq!(mariadb.presence(&inventory), presence, "{packages}");
+        }
+    }
+
+    #[test]
+    fn another_mysql_server_is_told_from_the_packages_of_mariadb() {
+        let found = |package: &str| {
+            Inventory::parse(&format!("{package}\tii \t1\n"))
+                .other_mysql()
+                .is_some()
+        };
+        for other in [
+            "mysql-server-8.0",
+            "mariadb-server-10.6",
+            "mysql-community-server",
+        ] {
+            assert!(found(other), "{other}");
+        }
+        for own in [
+            "mariadb-server",
+            "mariadb-server-core",
+            "default-mysql-server",
+            "mysql-common",
+            "php8.4-mysql",
+        ] {
+            assert!(!found(own), "{own}");
         }
     }
 

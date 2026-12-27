@@ -1,0 +1,302 @@
+use std::fs;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::sync::Arc;
+
+use keel_host::api::{Host, HostExecutor, Origin, SoftwareFailure, SoftwarePresence};
+use keel_testkit::{Harness, SoftwareHost};
+
+const UNIT: &str = "mariadb.service";
+const SETTINGS: &str = "etc/mysql/mariadb.conf.d/70-keel-panel.cnf";
+const LOCAL_ONLY: &str = "[mysqld]\nbind-address = 127.0.0.1\n";
+const DATA: &str = "var/lib/mysql";
+const VERSION: &str = "1:11.8.3-0+deb13u1";
+const LISTENER: &str = "   0: 00000000:0CEA 00000000:0000 0A 00000000:00000000\n";
+const CHANGES: [&str; 5] = [
+    "apt-get install",
+    "apt-get remove",
+    "systemctl enable",
+    "systemctl disable",
+    "systemctl stop",
+];
+
+struct Site {
+    server: SoftwareHost,
+    harness: Harness,
+    executor: Arc<dyn HostExecutor>,
+    _dir: tempfile::TempDir,
+}
+
+impl Site {
+    async fn new() -> Self {
+        Self::under("services: [mariadb]").await
+    }
+
+    async fn under(services: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let server = SoftwareHost::new(dir.path()).unwrap();
+        let policy = format!(
+            "policy:\n  products: {{ probe: {{}} }}\n  software: {{ allow: [mariadb] }}\n  exec_allow: [{{ {} }}]\n  {services}\n  tools: {{ {} }}\n",
+            server.mariadb_client(),
+            server.tools()
+        );
+        let harness = Harness::new()
+            .module(&keel_host::MODULE)
+            .agent(&policy)
+            .boot()
+            .await;
+        let executor = harness
+            .registry()
+            .services()
+            .get::<dyn HostExecutor>()
+            .expect("the host module provides the executor");
+        Self {
+            server,
+            harness,
+            executor,
+            _dir: dir,
+        }
+    }
+
+    async fn standing() -> Self {
+        let site = Self::new().await;
+        for package in ["mariadb-server", "mariadb-client"] {
+            site.server.package(package, "ii ", VERSION).unwrap();
+        }
+        site.server.unit(UNIT, "active").unwrap();
+        site.server.unit_file(UNIT, "enabled").unwrap();
+        site
+    }
+
+    fn host(&self) -> Host<'_> {
+        self.executor.on(Origin::installation("probe", "req-maria"))
+    }
+
+    async fn install(&self) -> Option<SoftwareFailure> {
+        let job = self.host().software().install("mariadb", &[]).await;
+        self.end(&job.unwrap()).await
+    }
+
+    async fn remove(&self) -> Option<SoftwareFailure> {
+        let job = self.host().software().remove("mariadb", &[]).await;
+        self.end(&job.unwrap()).await
+    }
+
+    async fn end(&self, job: &str) -> Option<SoftwareFailure> {
+        self.server.run_job().unwrap();
+        self.host().software().progress(job, 0).await.unwrap().error
+    }
+
+    async fn presence(&self) -> SoftwarePresence {
+        let list = self.host().software().list().await.unwrap();
+        let mut programs = list.programs.into_iter();
+        let program = programs.find(|one| one.id == "mariadb").unwrap();
+        assert!(program.installable && program.removable && program.allowed);
+        program.state
+    }
+
+    fn changes(&self) -> Vec<String> {
+        let calls = self.server.calls().unwrap();
+        calls
+            .into_iter()
+            .filter(|call| CHANGES.iter().any(|change| call.starts_with(change)))
+            .filter(|call| !call.contains("--simulate") && !call.contains("--print-uris"))
+            .collect()
+    }
+
+    fn unit(&self) -> String {
+        self.server.unit_state(UNIT).unwrap()
+    }
+}
+
+fn key(failure: Option<SoftwareFailure>) -> String {
+    failure.expect("the job names its error").key
+}
+
+#[tokio::test]
+async fn an_installation_closes_the_server_before_it_starts_and_a_removal_keeps_the_data() {
+    let site = Site::new().await;
+    assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.server.mariadb_started_with().unwrap(), LOCAL_ONLY);
+    let settings = site.server.system(SETTINGS);
+    assert_eq!(fs::metadata(&settings).unwrap().mode() & 0o7777, 0o644);
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    let changes = site.changes();
+    let [apt, enable] = changes.as_slice() else {
+        panic!("{changes:?}");
+    };
+    assert!(
+        apt.contains(" --no-install-recommends --no-remove ")
+            && apt.ends_with(" mariadb-server mariadb-client"),
+        "{apt}"
+    );
+    assert_eq!(enable, "systemctl enable --now mariadb.service");
+
+    let own = format!("{LOCAL_ONLY}max_connections = 50\n");
+    fs::write(&settings, &own).unwrap();
+    let table = site.server.system(&format!("{DATA}/ibdata1"));
+    fs::write(&table, "data").unwrap();
+    site.server
+        .also_plans("Remv mariadb-plugin-provider-lz4 [1]\n")
+        .unwrap();
+    assert_eq!(site.remove().await, None);
+    site.server.also_plans("").unwrap();
+    assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    let changes = site.changes();
+    let removed = &changes[2];
+    assert!(
+        removed.starts_with("apt-get remove ")
+            && removed.contains(" APT::Get::Purge=false ")
+            && removed.ends_with(" APT::Get::AutomaticRemove=false mariadb-server"),
+        "{removed}"
+    );
+    assert!(table.exists());
+
+    assert_eq!(site.install().await, None);
+    assert_eq!(fs::read_to_string(&settings).unwrap(), own);
+    assert!(table.exists());
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_installation_leaves_a_server_that_was_there_before_as_it_is() {
+    let site = Site::standing().await;
+    site.server.mariadb_listens("0.0.0.0").unwrap();
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.changes(), Vec::<String>::new());
+    assert!(!site.server.system("etc/mysql").exists());
+    assert_eq!(site.unit(), "active");
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_stands_in_the_way_of_an_installation_is_refused_before_anything_changes() {
+    let site = Site::new().await;
+    let data = site.server.system(DATA);
+    fs::create_dir_all(site.server.system("var/lib")).unwrap();
+    let elsewhere = site.server.system("srv");
+    fs::create_dir(&elsewhere).unwrap();
+    symlink(&elsewhere, &data).unwrap();
+    assert_eq!(key(site.install().await), "host.error.foreign");
+    fs::remove_file(&data).unwrap();
+    fs::create_dir(&data).unwrap();
+    assert_eq!(key(site.install().await), "host.error.foreign");
+    fs::remove_dir(&data).unwrap();
+
+    site.server.listeners(LISTENER).unwrap();
+    assert_eq!(key(site.install().await), "host.error.port");
+    fs::remove_file(site.server.system("proc/net/tcp")).unwrap();
+    assert_eq!(key(site.install().await), "host.error.io");
+    site.server.listeners("").unwrap();
+
+    site.server
+        .package("mysql-server-8.0", "ii ", "8.0.46-1")
+        .unwrap();
+    assert_eq!(key(site.install().await), "host.error.foreign");
+    assert_eq!(site.changes(), Vec::<String>::new());
+    assert!(!site.server.system("etc/mysql").exists());
+    assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    site.harness.finish().await;
+
+    let closed = Site::under("services: [nginx]").await;
+    assert_eq!(key(closed.install().await), "host.error.policy");
+    assert_eq!(closed.changes(), Vec::<String>::new());
+    closed.harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_installation_cut_short_is_partial_until_a_repeat_has_asked_the_server() {
+    let site = Site::new().await;
+    site.server.mariadb_installation_breaks().unwrap();
+    assert_eq!(key(site.install().await), "host.error.exec_failed");
+    assert_eq!(site.presence().await, SoftwarePresence::Partial);
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.server.mariadb_started_with().unwrap(), LOCAL_ONLY);
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    site.harness.finish().await;
+
+    let killed = Site::standing().await;
+    killed.server.left_mark("mariadb.installing").unwrap();
+    assert_eq!(killed.presence().await, SoftwarePresence::Partial);
+    assert_eq!(killed.install().await, None);
+    assert_eq!(
+        killed.changes(),
+        ["systemctl enable --now mariadb.service".to_owned()]
+    );
+    assert_eq!(killed.presence().await, SoftwarePresence::Installed);
+    killed.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_new_server_that_answers_the_network_is_stopped_and_stays_unfinished() {
+    let site = Site::new().await;
+    site.server.mariadb_listens("0.0.0.0").unwrap();
+    let failure = site.install().await.expect("the server is open");
+    assert_eq!(failure.key, "host.error.foreign");
+    assert!(
+        failure.detail.contains("it listens on 0.0.0.0"),
+        "{}",
+        failure.detail
+    );
+    assert_eq!(site.unit(), "inactive");
+    let changes = site.changes();
+    assert_eq!(
+        changes.last().map(String::as_str),
+        Some("systemctl disable --now mariadb.service")
+    );
+    assert_eq!(site.presence().await, SoftwarePresence::Partial);
+    site.server.mariadb_listens("127.0.0.1").unwrap();
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.unit(), "active");
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_that_is_used_or_cannot_say_so_is_not_removed() {
+    let site = Site::standing().await;
+    for (row, name) in [
+        (("database", "shop", ""), "the database shop"),
+        (("user", "shop", "%"), "the user shop@%"),
+    ] {
+        site.server.mariadb_holds(&[row]).unwrap();
+        let failure = site.remove().await.expect("the server is used");
+        assert_eq!(failure.key, "host.error.held");
+        assert!(failure.detail.contains(name), "{}", failure.detail);
+    }
+    site.server.mariadb_holds(&[]).unwrap();
+    site.server
+        .also_plans("Remv default-mysql-server [1]\n")
+        .unwrap();
+    let failure = site.remove().await.expect("another package goes with it");
+    assert_eq!(failure.key, "host.error.conflict");
+    assert!(
+        failure.detail.contains("default-mysql-server"),
+        "{}",
+        failure.detail
+    );
+    site.server.also_plans("").unwrap();
+    assert_eq!(site.unit(), "active");
+    site.server.unit(UNIT, "inactive").unwrap();
+    assert_eq!(key(site.remove().await), "host.error.stopped");
+    assert_eq!(site.changes(), Vec::<String>::new());
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_removal_cut_short_is_finished_without_asking_a_server_that_is_already_down() {
+    let site = Site::standing().await;
+    site.server
+        .package("mariadb-server", "rF ", VERSION)
+        .unwrap();
+    site.server.unit(UNIT, "inactive").unwrap();
+    assert_eq!(key(site.remove().await), "host.error.stopped");
+    site.server.left_mark("mariadb.removing").unwrap();
+    assert_eq!(site.presence().await, SoftwarePresence::Partial);
+    assert_eq!(site.remove().await, None);
+    assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    site.harness.finish().await;
+}

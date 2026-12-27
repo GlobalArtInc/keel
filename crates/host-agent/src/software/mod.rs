@@ -145,7 +145,13 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
             (Presence::Foreign, Some(postgres::foreign(&reason).detail))
         }
     };
-    let inventory = inventory(policy)?.with_cluster(cluster);
+    let unfinished = match Store::open(&policy.tools().software_dir)? {
+        Some(store) => worker::mariadb_unfinished(&store)?,
+        None => false,
+    };
+    let inventory = inventory(policy)?
+        .with_cluster(cluster)
+        .with_mariadb_unfinished(unfinished);
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
         .iter()
