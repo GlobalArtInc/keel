@@ -1,3 +1,6 @@
+import type { ConfirmPreview } from '@globalart/keel/meta';
+import stacks from '../../../../../products/containers/crates/containers-stacks/i18n/en.json';
+import type { PublicationRow } from '../container/container';
 import type { Checked, StackDetail, StackPlan } from './stack';
 
 export const FILE = [
@@ -109,6 +112,7 @@ export const CLEAN: Checked = {
       reasons: [],
     },
   ],
+  websites: [],
   changesUnknown: false,
   unrecorded: false,
 };
@@ -137,4 +141,112 @@ export const MISSING: Checked = {
   applicable: false,
   changes: null,
   missingVariables: ['PAYMENT_KEY'],
+};
+
+const PORTS_FILE = [
+  'name: shop',
+  'services:',
+  '  web:',
+  '    image: nginx:1.29.4',
+  '    ports:',
+  '      - "8090:80"',
+  '  api:',
+  '    image: registry.example.com/shop/api:2.14.0',
+  '    ports:',
+  '      - "8000:8080"',
+  '',
+].join('\n');
+
+export const SHOP_WITH_PORTS: StackDetail = {
+  ...SHOP,
+  file: PORTS_FILE,
+  appliedFile: PORTS_FILE.replace('8090', '8080'),
+};
+
+export const WEB_ADDRESS: PublicationRow = {
+  id: 'C2:80/tcp',
+  container: 'C2',
+  port: '80/tcp',
+  address: '127.0.0.1:8080',
+  publication: 'pub_1',
+  domain: 'shop.example.com',
+  url: 'https://shop.example.com',
+  state: 'active',
+  note: null,
+  certificate: 'issued',
+  certificateUntil: '2027-03-27T12:00:00Z',
+  canPublish: false,
+  canEdit: true,
+  canUnpublish: true,
+};
+
+export const API_ADDRESS: PublicationRow = {
+  id: 'C1:8080/tcp',
+  container: 'C1',
+  port: '8080/tcp',
+  address: '127.0.0.1:8000',
+  publication: null,
+  domain: null,
+  url: null,
+  state: null,
+  note: null,
+  certificate: null,
+  certificateUntil: null,
+  canPublish: true,
+  canEdit: false,
+  canUnpublish: false,
+};
+
+export const LONG_ADDRESS: PublicationRow = {
+  ...WEB_ADDRESS,
+  domain: 'preview-of-the-autumn-collection.storefront.shop.example.com',
+  url: 'https://preview-of-the-autumn-collection.storefront.shop.example.com',
+};
+
+export const MOVED: Checked = {
+  ...CLEAN,
+  websites: [{ service: 'web', domain: 'shop.example.com', from: 8080, to: 8090 }],
+  changes: [
+    {
+      thing: 'container',
+      action: 'recreate',
+      name: 'shop-web',
+      service: 'web',
+      why: null,
+      reasons: [
+        {
+          field: 'ports',
+          name: '80/tcp',
+          was: '127.0.0.1:8080',
+          now: '127.0.0.1:8090',
+          hidden: false,
+          line: 6,
+        },
+      ],
+    },
+    ...(CLEAN.changes?.filter((change) => change.action === 'keep') ?? []),
+  ],
+};
+
+const REMOVING_ON = stacks.containers.stack.confirm.remove_published.replace(
+  '{domain}',
+  'admin.example.com, shop.example.com',
+);
+
+export const REMOVE_PLAIN: ConfirmPreview = {
+  banner: null,
+  items: [],
+  option: null,
+};
+
+export const REMOVE_PUBLISHED: ConfirmPreview = {
+  banner: REMOVING_ON,
+  banner_status: 'warning',
+  items: [],
+  option: {
+    param: 'unpublish',
+    label: REMOVING_ON,
+    always: true,
+    content: { items: [] },
+  },
 };

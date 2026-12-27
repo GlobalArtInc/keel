@@ -1,9 +1,10 @@
+import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents } from '@globalart/keel/client';
+import { KeelClient, KeelEvents, KeelRestart } from '@globalart/keel/client';
 import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelNavigation, KeelTasks } from '@globalart/keel/renderer';
-import { KeelMockClient } from '@globalart/keel/testing';
+import { KeelMockClient, pageEnvelope, readDump } from '@globalart/keel/testing';
 import {
   PhxConfirmService,
   PhxToastService,
@@ -11,6 +12,7 @@ import {
   type PhxConfirmOptions,
 } from '@globalart/phoenix-ui';
 import { Subject } from 'rxjs';
+import { PUBLICATION_LIST, type PublicationRow } from '../container/container';
 import {
   CHECK_DELAY_MS,
   SERVER_OPTIONS,
@@ -20,6 +22,7 @@ import {
   STACK_GET,
   STACK_PLAN,
   STACK_REMOVE,
+  STACK_REMOVE_PREVIEW,
   STACK_SAVE,
   changeItems,
   draftOf,
@@ -28,8 +31,22 @@ import {
   type StackDetail,
 } from './stack';
 import { ContainersStackComponent } from './stack.component';
-import { CLEAN, FILE, MISSING, PLAN, REFUSED, SHOP, SHOP_WITH_ENV } from './stack.fixtures';
+import {
+  API_ADDRESS,
+  CLEAN,
+  FILE,
+  MISSING,
+  MOVED,
+  PLAN,
+  REFUSED,
+  REMOVE_PLAIN,
+  REMOVE_PUBLISHED,
+  SHOP,
+  SHOP_WITH_ENV,
+  WEB_ADDRESS,
+} from './stack.fixtures';
 
+const DUMP = resolve(__dirname, '../../../../../contracts/dump');
 const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop', server: 'app-1' };
 const SAVED = { id: SHOP.id, revision: 4, checked: CLEAN };
 
@@ -53,16 +70,24 @@ interface Options {
   answers?: Record<string, Envelope | Envelope[]>;
   params?: Record<string, unknown>;
   confirmed?: boolean;
+  rows?: PublicationRow[];
 }
 
 async function render(options: Options = {}) {
+  const { rows } = options;
+  const listed = rows
+    ? readDump(DUMP, 'admin').descriptors.filter((entry) => entry.name === PUBLICATION_LIST)
+    : [];
   const client = new KeelMockClient({
+    descriptors: listed,
     answers: {
+      ...(rows && { [PUBLICATION_LIST]: pageEnvelope(rows) }),
       [STACK_GET]: ok(SHOP),
       [STACK_PLAN]: ok(PLAN),
       [STACK_CHECK]: ok(CLEAN),
       [STACK_SAVE]: ok(SAVED),
       [STACK_APPLY]: ok(TASK),
+      [STACK_REMOVE_PREVIEW]: ok(REMOVE_PLAIN),
       ...options.answers,
     },
   });
@@ -80,6 +105,7 @@ async function render(options: Options = {}) {
       provideRouter([]),
       { provide: KeelClient, useValue: client },
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
+      { provide: KeelRestart, useValue: { expect: jest.fn() } },
       { provide: KeelTasks, useValue: { follow } },
       { provide: KeelNavigation, useValue: navigation },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: options.params ?? { id: SHOP.id } } },
@@ -386,14 +412,89 @@ describe('the screen of a stack', () => {
   });
 
   it('removes an applied stack only with its name typed', async () => {
-    const { asked, paramsOf, press, navigation } = await render({
+    const { asked, open, paramsOf, press, navigation } = await render({
       answers: { [STACK_REMOVE]: ok(TASK) },
     });
     await press('.buttons .remove');
+    expect(open).not.toHaveBeenCalledWith(expect.objectContaining({ banner: expect.anything() }));
     expect(asked(0).input?.expected).toBe('shop');
     expect(asked(0).items).toHaveLength(4);
     expect(paramsOf(STACK_REMOVE)).toEqual([{ id: SHOP.id }]);
     expect(navigation.leave).toHaveBeenCalled();
+  });
+
+  it('removes a published stack together with its websites', async () => {
+    const { open, paramsOf, press } = await render({
+      answers: { [STACK_REMOVE_PREVIEW]: ok(REMOVE_PUBLISHED), [STACK_REMOVE]: ok(TASK) },
+    });
+    await press('.buttons .remove');
+    expect(paramsOf(STACK_REMOVE_PREVIEW)).toEqual([{ id: SHOP.id }]);
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        banner: expect.stringContaining('admin.example.com, shop.example.com'),
+        bannerStatus: 'warning',
+      }),
+    );
+    expect(paramsOf(STACK_REMOVE)).toEqual([{ id: SHOP.id, unpublish: true }]);
+  });
+
+  it('opens no confirmation of a removal when its preview fails', async () => {
+    const { open, paramsOf, press } = await render({
+      answers: { [STACK_REMOVE_PREVIEW]: failed('keel.error.unavailable') },
+    });
+    const danger = jest.spyOn(TestBed.inject(PhxToastService), 'danger');
+    await press('.buttons .remove');
+    expect(danger).toHaveBeenCalledWith('keel.error.unavailable', expect.anything());
+    expect(open).not.toHaveBeenCalled();
+    expect(paramsOf(STACK_REMOVE)).toEqual([]);
+  });
+
+  it('lists the domains of the services and says which website follows a new port', async () => {
+    const { element, find, open, paramsOf, press } = await render({
+      rows: [API_ADDRESS, WEB_ADDRESS],
+      answers: { [STACK_PLAN]: ok({ ...PLAN, checked: MOVED }) },
+    });
+    expect(paramsOf(PUBLICATION_LIST)).toEqual([
+      { page: 1, pageSize: 200, scope: { server: 'S1', project: 'shop' } },
+    ]);
+    const web = find('.addresses tr[data-row="C2:80/tcp"]');
+    expect(web?.textContent).toContain('web');
+    expect(web?.textContent).toContain('80/tcp');
+    expect(web?.querySelector('a.domain')?.getAttribute('href')).toBe('https://shop.example.com');
+    expect(web?.textContent).toContain('containers.container.view.address.certificateUntil');
+    expect(find('.addresses tr[data-row="C1:8080/tcp"] .reach')?.textContent).toContain(
+      'containers.container.view.address.server',
+    );
+    expect(element.textContent).toContain('screen.item.website.follows');
+    await press('.apply');
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [
+          expect.stringContaining('item.container.recreate'),
+          expect.stringContaining('item.website.follows'),
+          expect.stringContaining('item.keep'),
+          expect.stringContaining('item.volumes_stay'),
+        ],
+      }),
+    );
+  });
+
+  it('opens the form of a publication with the container and the port of the row', async () => {
+    const { navigation, press } = await render({ rows: [API_ADDRESS] });
+    await press('.addresses tr[data-row="C1:8080/tcp"] [data-action="publish"]');
+    expect(navigation.screen).toHaveBeenCalledWith({
+      screen: 'containers.publication.create',
+      params: { container: 'C1', port: '8080/tcp' },
+    });
+  });
+
+  it('shows another address as it is and no card without rows', async () => {
+    const outside = { ...API_ADDRESS, address: '203.0.113.10:8000', canPublish: false };
+    const shown = await render({ rows: [outside] });
+    expect(shown.find('.addresses .reach')?.textContent).toContain('203.0.113.10:8000');
+    TestBed.resetTestingModule();
+    const empty = await render({ rows: [] });
+    expect(empty.find('.addresses')).toBeNull();
   });
 
   it('deletes a draft, and discards typed text back to the saved one', async () => {

@@ -183,6 +183,10 @@
         "title": "Stack"
       },
       "screen": {
+        "addresses": {
+          "service": "Service",
+          "title": "Addresses"
+        },
         "apply": {
           "button": "Apply",
           "many": "Apply {count} changes",
@@ -281,6 +285,10 @@
             "unneeded": "Volume {name}"
           },
           "volumes_stay": "Volumes stay",
+          "website": {
+            "follows": "{domain} follows {service}",
+            "text": "The website passes requests to port {to}"
+          },
           "why": {
             "again": "The last apply did not finish it",
             "apart": "Changed on its own page, not in this file"
