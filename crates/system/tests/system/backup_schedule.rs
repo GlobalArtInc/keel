@@ -433,6 +433,32 @@ fn the_form_reads_the_pace_and_suggests_numbers_and_a_storage() {
 }
 
 #[test]
+fn the_form_names_the_command_for_a_new_server_beside_the_storage() {
+    limited(async || {
+        let stand = standing(json!({})).await;
+        let harness = &stand.harness;
+        let edit = harness
+            .http()
+            .await
+            .get(Who::Admin, &format!("/api/v1/functions/{EDIT}"))
+            .await
+            .json();
+        let pages = edit["ui"]["pages"].as_array().expect("pages");
+        let keeping = pages
+            .iter()
+            .find(|page| page["id"] == "keeping")
+            .expect("keeping");
+        let note = &keeping["note_after"][0];
+        assert_eq!(note["text"], json!("backup.schedule.note.return"));
+        assert_eq!(
+            note["command"],
+            json!("runuser -u keel -- keel backup fetch")
+        );
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
 fn the_notice_of_the_list_tells_what_the_schedule_does() {
     limited(async || {
         let stand = standing(sealing()).await;

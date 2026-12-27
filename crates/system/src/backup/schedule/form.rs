@@ -19,6 +19,8 @@ const KEEP_REMOTE_SUGGESTED: i32 = 30;
 const SHOWN_WITH_A_STORAGE: &str = "storage";
 const NO_SEALED_STORAGE: &str = "backup.schedule.hint.no_storage";
 const PANEL_COPIES: &str = "backup.schedule.panel";
+const NOTE_RETURN: &str = "backup.schedule.note.return";
+const RETURN_COMMAND: &str = "runuser -u keel -- keel backup fetch";
 pub(super) const EXPRESSION: &str = "backup.schedule.error.expression";
 const NO_PLACE: &str = "backup.schedule.error.no_place";
 const NO_NUMBER: &str = "backup.schedule.error.no_number";
@@ -167,7 +169,10 @@ fn screen() -> Form {
             .read(GET)
             .page("when", when)
             .page("what", ["customerData"])
-            .page("keeping", ["keepLocal", "storage", "keepRemote"]),
+            .page("keeping", ["keepLocal", "storage", "keepRemote"])
+            .note_after(NOTE_RETURN)
+            .note_command(RETURN_COMMAND)
+            .note_if(SHOWN_WITH_A_STORAGE),
     )
     .field("keepRemote")
     .show_if(SHOWN_WITH_A_STORAGE)

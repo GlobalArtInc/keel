@@ -180,6 +180,9 @@
       },
       "keepLocal": "Copies kept on the server",
       "keepRemote": "Copies kept in the storage",
+      "note": {
+        "return": "On a new server install Keel and run this command as root: it asks for the address of the storage, its keys and the password, fetches the newest copy of the panel and tells how to bring it back. The old server has to be turned off by then."
+      },
       "notice": {
         "both": "{when}. Copies kept on this server: {local}, in the storage “{storage}”: {remote}.",
         "failed": "The last scheduled copy of the panel did not end well",

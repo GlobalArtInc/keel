@@ -774,7 +774,8 @@ age -d -i keel-copies-<id>.age copy.age > copy
 The panel can take a copy of itself at a set time and send it to a storage with a password. It is set
 on the screen Settings, Panel backups, behind the button Schedule. The list there says above the copies
 what the schedule does, warns when it is off or its last copy failed, and names why a copy did not reach
-the storage. The same from the command line, as root:
+the storage. When a storage is chosen, the form also shows the command that brings the copy back on a
+new server, see [When the server is gone](#when-the-server-is-gone). The same from the command line, as root:
 
 ```
 runuser -u keel -- keel ctl backup.schedule.edit enabled=true schedule='0 2 * * *' keepLocal=3 storage=<id> keepRemote=30
