@@ -11,6 +11,10 @@ root boundary in [../docs/design/06-host.md](../docs/design/06-host.md).
 
 - A clean Debian 12 or newer, or Ubuntu 24.04 or newer, booted with systemd, not a container.
   A host that already carries `/opt/keel` or `/var/lib/keel` is refused.
+- KeelPanel needs Debian 13 or newer, because it needs dovecot 2.4; KeelDNS installs on Debian 12
+  and Ubuntu 24.04 and newer as well. With `panel` among the products the installer runs
+  `apt-get update` once the run is confirmed and refuses a host whose package sources offer an
+  older `dovecot-core`, before it installs anything.
 - Root.
 - `x86_64`: the channel publishes `keel-<ver>-x86_64-linux-musl.tar.zst` alone. Another
   architecture takes a build of its own through `--binary`.

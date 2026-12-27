@@ -325,20 +325,24 @@ rules are described in [06-host.md](06-host.md).
 `install.sh --product <id>[,<id>]` refuses a host that already has an installation and refuses a
 container (see above), then performs, in order:
 
-1. Verification of the Ed25519 signature of the release manifest.
-2. Postgres from the distribution's packages if no server is present; otherwise nothing is
+1. With `panel` among the products, `apt-get update` and a check that the candidate of
+   `dovecot-core` is 2.4 or newer. A host whose sources offer an older one, as Debian 12 and
+   Ubuntu 24.04 do, or none at all is refused before anything is installed; `dns` alone
+   installs there.
+2. Verification of the Ed25519 signature of the release manifest.
+3. Postgres from the distribution's packages if no server is present; otherwise nothing is
    installed.
-3. The Postgres role `keel` and the database `keel`.
-4. The unix user and group `keel`, including the uid range the host agent is allowed to manage
+4. The Postgres role `keel` and the database `keel`.
+5. The unix user and group `keel`, including the uid range the host agent is allowed to manage
    ([06-host.md](06-host.md)): the first block of 65536 uids from 100000 upwards that no account
    and no subordinate range of `/etc/subuid` or `/etc/subgid` touches, written into
    `/etc/keel/agent.yaml` as `policy.uid_range: { from, to }` together with the section of every
    first-party product from the `deploy/agent.yaml` the release carries.
-5. The directories listed above.
-6. The systemd units.
-7. Nothing for TLS: the binary generates the self-signed pair itself at first start, and the
+6. The directories listed above.
+7. The systemd units.
+8. Nothing for TLS: the binary generates the self-signed pair itself at first start, and the
    installer reads its fingerprint from the journal and prints it.
-8. `keel product enable <id>` for each requested product, run as `keel` against the fresh
+9. `keel product enable <id>` for each requested product, run as `keel` against the fresh
    database before the first start; the kernel migrations run there.
 
 On first start the kernel generates `secret.key`, `instance.id` and the instance's Ed25519 key,
