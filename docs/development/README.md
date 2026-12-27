@@ -35,10 +35,26 @@ integrations/
 
 ## Building and running
 
-The checks below are the ones CI runs; run them before pushing. CI runs them as parallel jobs, and
-the job `ci` is green only when every other job passed or was skipped by design. A push to `dev`
-runs all of them; a pull request leaves out the job `rehearsal` and runs the job `system` over the
-single modules alone. `main` only takes a `dev` commit that passed, so CI does not run there again. Every job that compiles `bin/keel` builds the shell first, since
+The checks below are the ones CI runs; run them before pushing. CI runs them as parallel jobs. The
+first, `scope`, always runs `hack/ci-scope.py --self-test`, `hack/check-vocabulary.sh --self-test`,
+`hack/check-vocabulary.sh` and `hack/check-docs.sh`, and decides which of the other jobs run: a push
+to `dev` runs all of them, a pull request only those its files can break. `hack/ci-scope.py <base>`
+prints that decision. A file inside a crate counts for the crate and for every crate that depends on
+it, a change of `Cargo.lock` is followed from the changed packages up to the crates of the
+workspace, and a change of the root `Cargo.toml` that reaches further than its members and workspace
+dependencies runs everything. The tables at the head of the script say what the files outside the
+crates count for, and a path they do not know runs everything, so a test, spec or script that starts
+to read a file of another crate or directory needs a row there unless its job already follows that
+file. The job `ci` is green only when `scope` passed and every other job passed or was skipped
+because the change does not need it. A pull request also leaves out the job `rehearsal` and runs the
+job `system` over the single modules alone. Two things are left to the push to `dev`: a change of
+the frontend alone does not run the tests and proofs of the binary that read its sources or the
+built shell, and a change of the documents alone does not run the operator blocks
+`hack/check-docs.sh` runs against the binary. A push to a task branch that has an open pull request
+into `dev` leaves the Rust, frontend, storage and containers agent jobs of the workflow `Task check`
+to CI. `main` only takes a `dev` commit that passed, so CI does not run there again.
+
+Every job that compiles `bin/keel` builds the shell first, since
 `cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`; the tests,
 `hack/prove-binary.sh`, `hack/conformance.sh`, `hack/descriptors.sh`, `hack/e2e.sh` and
 `hack/peers-e2e.sh` use the Postgres superuser connection in `KEEL_TEST_DATABASE_URL`, from which
@@ -189,6 +205,8 @@ commands. The job `lint` ends with `cargo-semver-checks` against the facade crat
 `tasks,backup`, the seven modules of M3 without each of `auth`, `settings`, `audit` and `tasks` in
 turn, and the nested prefixes `auth,settings,audit,tasks`, `…,cron` and `…,cron,notify`, against
 Postgres and the mail catcher;
+one job runs a group of sets one after another, runs them all even when one fails and names the
+failed ones at the end; a pull request has five such groups and a push to `dev` five more;
 every integration test of the crate is a module of the one test binary `tests/system/main.rs`, gated
 with `#[cfg(feature = ...)]` on the modules it needs, so a test is skipped when they are off. The
 job `rehearsal` proves that the `dns` module crates build and pass their tests when `bin/keel` takes
@@ -196,7 +214,9 @@ them from a git revision instead of the workspace, and that a module crate reach
 workspace path is refused. On a push to `dev` or `main` the Build workflow
 builds the musl release of the binary with the frontend, measures it with `hack/check-size.sh` against the cap in
 `hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
-refreshed the dictionaries when the translation token is present; `release.yml` publishes an
+refreshed the dictionaries when the translation token is present. On a push to `main` it also compiles the
+workspace into the build cache `task`, the one the jobs of `Task check` restore and never write,
+since a branch reads only its own caches and those of `main`. `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
 `publish-npm.yml` publishes `@globalart/keel` to Astrum on a `keel-v*` tag or by hand, stamped with
 the binary's version. One job installs and builds as the reader; a second one installs nothing,
