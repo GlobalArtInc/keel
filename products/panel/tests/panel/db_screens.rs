@@ -266,9 +266,12 @@ async fn the_forms_offer_the_logins_and_databases_of_the_chosen_owner_and_server
     let got = harness.call(Who::A1, USER_GET, json!({ "id": mine })).await;
     assert_eq!(
         data(&got)["identity"],
-        "Login hp_alice_app on This server, owner hp_alice. These do not change."
+        "Login hp_alice_app on MariaDB on this server, owner hp_alice. These do not change."
     );
-    assert_eq!(data(&got)["reach"], "Databases of hp_alice on This server.");
+    assert_eq!(
+        data(&got)["reach"],
+        "Databases of hp_alice on MariaDB on this server."
+    );
     harness.finish().await;
 }
 
