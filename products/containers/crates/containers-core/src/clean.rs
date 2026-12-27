@@ -17,6 +17,10 @@ use crate::words::NO_WORDS;
 
 const TEXT: usize = 4096;
 const PARAM: usize = 1000;
+const PARAMS: usize = 32;
+const DEEPEST: usize = 16;
+const SEARCHED: usize = 20_000;
+const PIECE: usize = 64;
 const NAME_BYTES: usize = 2048;
 const ID_BYTES: usize = 512;
 const LIST: usize = 20_000;
@@ -54,18 +58,8 @@ const OF_THE_HOST: [&str; 24] = [
     "host.error.validate_failed",
 ];
 const LABELS: [&str; 12] = [
-    "keel.brand",
-    "keel.createdAt",
-    "keel.id",
-    "keel.kind",
-    "keel.lang",
-    "keel.login",
-    "keel.name",
-    "keel.role",
-    "keel.state",
-    "keel.title",
-    "keel.type",
-    "keel.updatedAt",
+    "Created", "Id", "Keel", "Kind", "Language", "Login", "Name", "Role", "State", "Title", "Type",
+    "Updated",
 ];
 const COMMAND: &str = "command";
 const COMMANDS: [&str; 3] = [
@@ -90,11 +84,13 @@ pub(crate) struct Losses {
     dropped: BTreeMap<&'static str, usize>,
     unknown: Option<String>,
     unknowns: usize,
+    is_spent: bool,
 }
 
 pub(crate) struct Sieve<'a> {
     texts: &'a dyn Texts,
     losses: Losses,
+    left: usize,
     longest: usize,
     copied: usize,
 }
@@ -104,6 +100,7 @@ impl<'a> Sieve<'a> {
         Self {
             texts,
             losses: Losses::default(),
+            left: SEARCHED,
             longest: 0,
             copied: 0,
         }
@@ -246,7 +243,10 @@ impl<'a> Sieve<'a> {
     }
 
     fn reason(&mut self, key: &mut String, params: &mut Map<String, Value>) {
-        if let Some(unknown) = weigh(key, params, self.texts) {
+        let extra = tidied(params);
+        self.lost("parameters of a reason", extra);
+        if let Some(unknown) = weigh(key, params, self.texts, &mut self.left) {
+            self.losses.is_spent = self.left == 0;
             self.losses.unknowns += 1;
             self.losses.unknown.get_or_insert(unknown);
         }
@@ -275,8 +275,12 @@ impl<'a> Sieve<'a> {
 
     fn cut<T>(&mut self, what: &'static str, list: &mut Vec<T>, most: usize) {
         let extra = list.len().saturating_sub(most);
+        list.truncate(most);
+        self.lost(what, extra);
+    }
+
+    fn lost(&mut self, what: &'static str, extra: usize) {
         if extra > 0 {
-            list.truncate(most);
             *self.losses.dropped.entry(what).or_default() += extra;
         }
     }
@@ -296,6 +300,7 @@ impl Losses {
                 server,
                 unknown,
                 count = self.unknowns,
+                is_spent = self.is_spent,
                 "the agent gave reasons with a key, a command or a text the panel does not take"
             );
         }
@@ -316,9 +321,12 @@ pub(crate) fn detail(detail: &mut ContainerDetail, texts: &dyn Texts, server: &s
 }
 
 pub(crate) fn weighed(key: &mut String, params: &mut Map<String, Value>, texts: &dyn Texts) {
-    if let Some(unknown) = weigh(key, params, texts) {
+    let extra = tidied(params);
+    let mut left = SEARCHED;
+    if let Some(unknown) = weigh(key, params, texts, &mut left) {
         tracing::warn!(
             unknown,
+            extra,
             "the agent refused with a key, a command or a text the panel does not take"
         );
     }
@@ -328,21 +336,33 @@ pub(crate) fn is_known(key: &str) -> bool {
     KNOWN.contains(key)
 }
 
-fn weigh(key: &mut String, params: &mut Map<String, Value>, texts: &dyn Texts) -> Option<String> {
-    *params = mem::take(params)
+fn tidied(params: &mut Map<String, Value>) -> usize {
+    let mut given = mem::take(params)
         .into_iter()
-        .filter(|(_, value)| !value.is_array() && !value.is_object())
+        .filter(|(_, value)| !value.is_array() && !value.is_object());
+    *params = given
+        .by_ref()
+        .take(PARAMS)
         .map(|(name, value)| match value {
             Value::String(text) => (line(&name), Value::String(line(&text))),
             other => (line(&name), other),
         })
         .collect();
+    given.count()
+}
+
+fn weigh(
+    key: &mut String,
+    params: &mut Map<String, Value>,
+    texts: &dyn Texts,
+    left: &mut usize,
+) -> Option<String> {
     let unknown = if is_known(key) {
         params
             .get(COMMAND)
             .filter(|command| !COMMANDS.iter().any(|known| *command == known))
             .map(Value::to_string)
-            .or_else(|| borrowed_in(params, texts))
+            .or_else(|| borrowed_in(params, texts, left))
     } else {
         Some(line(key))
     };
@@ -352,7 +372,7 @@ fn weigh(key: &mut String, params: &mut Map<String, Value>, texts: &dyn Texts) -
             .take_while(|one| is_of_a_key(*one))
             .take(PARAM)
             .collect();
-        let named = if is_borrowed(&named, texts) {
+        let named = if is_borrowed(&named, texts, left) {
             UNSAID.to_owned()
         } else {
             named
@@ -363,30 +383,35 @@ fn weigh(key: &mut String, params: &mut Map<String, Value>, texts: &dyn Texts) -
     unknown
 }
 
-fn borrowed_in(params: &Map<String, Value>, texts: &dyn Texts) -> Option<String> {
+fn borrowed_in(params: &Map<String, Value>, texts: &dyn Texts, left: &mut usize) -> Option<String> {
     params
         .iter()
         .filter(|(name, _)| *name != COMMAND)
         .filter_map(|(_, value)| value.as_str())
-        .find(|text| is_borrowed(text, texts))
+        .find(|text| is_borrowed(text, texts, left))
         .map(str::to_owned)
 }
 
-fn is_borrowed(text: &str, texts: &dyn Texts) -> bool {
+fn is_borrowed(text: &str, texts: &dyn Texts, left: &mut usize) -> bool {
     let text = text.trim_end_matches('.');
     if is_known(text) {
         return false;
     }
+    let parts = text.split('.').count();
+    if parts > DEEPEST {
+        return false;
+    }
+    let cost = parts * (1 + text.len() / PIECE);
+    if cost > *left {
+        *left = 0;
+        return true;
+    }
+    *left -= cost;
     let none = json!({});
-    let said = |key: &str| texts.text(LANG, key, &none);
     iter::once(text.to_owned())
         .chain(shared_keys(text))
-        .filter_map(|key| said(&key))
-        .any(|found| {
-            !LABELS
-                .iter()
-                .any(|label| said(label).as_ref() == Some(&found))
-        })
+        .filter_map(|key| texts.text(LANG, &key, &none))
+        .any(|found| !LABELS.contains(&found.as_str()))
 }
 
 fn gather(place: String, words: &Value, keys: &mut BTreeSet<String>) {
@@ -544,11 +569,60 @@ mod tests {
     fn the_labels_of_the_kernel_are_bare_words() {
         let kernel = include_str!("../../../../../crates/kernel/i18n/en.json");
         let words: Value = serde_json::from_str(kernel).expect("a dictionary");
+        let found: BTreeSet<&str> = words["keel"]
+            .as_object()
+            .expect("the shared words")
+            .values()
+            .filter_map(Value::as_str)
+            .collect();
         for label in LABELS {
-            let found = words.pointer(&format!("/{}", label.replace('.', "/")));
-            let found = found.and_then(Value::as_str).expect(label);
-            assert!(found.chars().all(char::is_alphanumeric), "{label}: {found}");
+            assert!(found.contains(label), "{label}");
+            assert!(label.chars().all(char::is_alphanumeric), "{label}");
         }
+    }
+
+    #[test]
+    fn a_text_deeper_than_any_key_is_not_searched() {
+        let mut keys = BTreeSet::new();
+        for text in [
+            include_str!("../../../../../crates/kernel/i18n/en.json"),
+            include_str!("../i18n/en.json"),
+        ] {
+            let words: Value = serde_json::from_str(text).expect("a dictionary");
+            gather(String::new(), &words, &mut keys);
+        }
+        let deepest = keys.iter().map(|key| key.split('.').count()).max();
+        assert!(deepest.is_some_and(|deepest| deepest + 3 <= DEEPEST));
+
+        let params = json!({ "reason": format!("{}b", "a.".repeat(400)) });
+        assert_eq!(said(POLICY, params.clone()), (POLICY.to_owned(), params));
+        let borrowed = json!({ "reason": "x.component.error.carries_panel" });
+        assert_eq!(said(POLICY, borrowed).0, NO_WORDS);
+    }
+
+    #[test]
+    fn the_reasons_of_a_snapshot_are_searched_up_to_a_limit() {
+        let mut sieve = Sieve {
+            left: 4,
+            ..Sieve::new(&Kernel)
+        };
+        let mut told = |params: Value| {
+            let mut key = POLICY.to_owned();
+            let mut params = params.as_object().expect("the parameters").clone();
+            sieve.reason(&mut key, &mut params);
+            (key, params.len())
+        };
+        let many: Map<String, Value> = (0..PARAMS + 8).map(|n| (n.to_string(), json!(n))).collect();
+        assert_eq!(told(Value::Object(many)), (POLICY.to_owned(), PARAMS));
+        let dotted = json!({ "reason": "10.0.5" });
+        assert_eq!(told(dotted.clone()).0, POLICY);
+        assert_eq!(told(dotted).0, NO_WORDS);
+        assert_eq!(told(json!({})).0, POLICY);
+        assert!(sieve.losses.is_spent);
+        assert_eq!(
+            sieve.losses.dropped,
+            BTreeMap::from([("parameters of a reason", 8)])
+        );
     }
 
     #[test]

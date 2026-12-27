@@ -1020,8 +1020,9 @@ compares it with the one on the screen before confirming the server.
   the `host.error.*` keys an agent gives. Its parameters are short and on one line, and none of them
   may lead the kernel to a sentence outside that list; only a bare label such as Name may be found.
   A command to run as root is told only when the panel knows it word for word. A reason that breaks
-  this is told without words. Descriptions, settings files, logs and terminals are shown as they
-  came, as the text of a program.
+  this is told without words. So are the reasons of a snapshot past the limit on how much text of
+  them is searched. Descriptions, settings files, logs and terminals are shown as they came, as the
+  text of a program.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is
