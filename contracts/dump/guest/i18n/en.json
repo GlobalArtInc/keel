@@ -7987,7 +7987,7 @@
             "title": "No sites yet"
           },
           "notice": {
-            "open": "Turn on the rule",
+            "open": "Set up the rule",
             "text": "Turn on the rule “All sites”: every site will be backed up on schedule, and new sites come under it by themselves.",
             "title": "Sites are not backed up"
           },
