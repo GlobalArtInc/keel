@@ -335,6 +335,7 @@
       "drifted": "The container was changed outside Keel and no longer matches its description",
       "driver": "The driver {driver} is not allowed",
       "engine_restart": "The engine cannot be restarted because of the container {container}: {denied}",
+      "file_secret": "The file {file} is secret. Its content is not shown and it cannot be made open",
       "in_stack": "The container belongs to the stack {stack}. Change its ports and files in the file of the stack.",
       "in_use": "The container {container} uses it",
       "neighbour_container": "The container is joined with {resource}, which breaks the policy",

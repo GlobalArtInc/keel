@@ -74,7 +74,7 @@ pub struct Edit {
 pub struct EditedFile {
     pub name: FileName,
     pub target: ContainerPath,
-    pub content: FileText,
+    pub content: Option<FileText>,
     #[serde(default)]
     pub secret: bool,
 }
@@ -370,10 +370,11 @@ impl Server {
             return Err(Refused::new("containers.denied.no_target"));
         }
         let secret = request.files.iter().flatten().filter(|file| file.secret);
+        let contents = secret.filter_map(|file| file.content.as_ref());
         let given = Given {
             spec: None,
-            secrets: secret.fold(Secrets::default(), |secrets, file| {
-                secrets.and(file.content.as_str())
+            secrets: contents.fold(Secrets::default(), |secrets, content| {
+                secrets.and(content.as_str())
             }),
         };
         self.carry_out(Change::Edit, &request.op, request, &given, |held| {
@@ -694,8 +695,12 @@ impl Server {
             let files = &old.made.files;
             return self.replace(held, old, &spec, files, &request.op, Change::Edit);
         };
+        let contents = self.contents_of(files, old.made)?;
         let replaced = self
-            .put_aside(&held.guard, &owner, files)
+            .store
+            .files()
+            .put_aside(&held.guard, &owner, &contents, 0)
+            .map_err(Refused::from)
             .and_then(|files| self.replace(held, old, &spec, &files, &request.op, Change::Edit));
         if replaced.is_err() {
             self.drop_leftovers(&held.guard, old.entry.number);
@@ -703,18 +708,26 @@ impl Server {
         replaced
     }
 
-    fn put_aside(
+    fn contents_of<'a>(
         &self,
-        guard: &Guard<'_>,
-        owner: &Owner,
-        files: &[EditedFile],
-    ) -> Result<Vec<HeldFile>, Refused> {
-        let new = files.iter().map(|file| {
-            let content = Content::new(file.content.as_str())?;
+        files: &'a [EditedFile],
+        old: &Made,
+    ) -> Result<Vec<(&'a FileName, Content, bool)>, Refused> {
+        let each = files.iter().enumerate().map(|(place, file)| {
+            if old.hides(&file.name) && !file.secret {
+                return Err(Refused::of_secret_file(&file.name));
+            }
+            let content = match (&file.content, old.file(&file.name)) {
+                (Some(content), _) => Content::new(content.as_str())?,
+                (None, Some(kept)) => self.store.files().content(kept)?,
+                (None, None) => {
+                    let field = format!("files[{place}].name");
+                    return Err(Refused::of_missing_file(&file.name, &field));
+                }
+            };
             Ok((&file.name, content, file.secret))
         });
-        let new = new.collect::<Result<Vec<_>, Error>>()?;
-        Ok(self.store.files().put_aside(guard, owner, &new, 0)?)
+        each.collect()
     }
 
     fn drop_leftovers(&self, guard: &Guard<'_>, number: Number) {

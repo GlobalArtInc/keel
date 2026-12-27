@@ -69,9 +69,9 @@ pub use programs::{Answer, Program, ProgramError, Programs};
 pub use pull::{Credentials, ImagePull};
 pub use ranges::Ranges;
 pub use reads::{
-    Addresses, BrokenView, ContainerView, Detail, EngineView, EnvValue, FileView, ImageView,
-    Listed, NetworkView, One, OperationView, PortView, RecordView, SampleView, Samples, UsageView,
-    VolumeView,
+    Addresses, BrokenView, ContainerView, Detail, EngineView, EnvValue, FileContent, FileRead,
+    FileView, ImageView, Listed, NetworkView, One, OperationView, PortView, RecordView, SampleView,
+    Samples, UsageView, VolumeView,
 };
 pub use refused::Refused;
 pub use secrets::Secrets;

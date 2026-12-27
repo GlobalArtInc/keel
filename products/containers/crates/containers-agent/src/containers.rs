@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use keel_containers_rules::kind::Record;
-use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, OperationId};
+use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, FileName, OperationId};
 use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
@@ -117,6 +117,17 @@ pub struct ContainerRecord {
 pub struct Numbered {
     pub number: Number,
     pub container: ContainerRecord,
+}
+
+impl Made {
+    pub(crate) fn file(&self, name: &FileName) -> Option<&HeldFile> {
+        self.files.iter().find(|file| file.name == *name)
+    }
+
+    pub(crate) fn hides(&self, name: &FileName) -> bool {
+        let is_kept_secret = self.file(name).is_some_and(|file| file.secret);
+        is_kept_secret || self.spec.secrets.iter().any(|file| file.name == *name)
+    }
 }
 
 impl ContainerRecord {

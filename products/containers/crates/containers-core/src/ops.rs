@@ -8,9 +8,9 @@ use keel::sdk::schemars::{Schema, SchemaGenerator, json_schema};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use keel_containers_agent::{
-    Adopt, Create, Edit, EngineRestart, FilePut, FileRemove, FolderCreate, ImagePull, ImageRemove,
-    LogsRequest, Machine, NetworkCreate, NetworkRemove, One, OperationView, Outcome, Paths,
-    Recreate, Refused, Remove, Samples, Server, Start, Stop, UpdateRevert, UpdateStart,
+    Adopt, Create, Edit, EngineRestart, FilePut, FileRead, FileRemove, FolderCreate, ImagePull,
+    ImageRemove, LogsRequest, Machine, NetworkCreate, NetworkRemove, One, OperationView, Outcome,
+    Paths, Recreate, Refused, Remove, Samples, Server, Start, Stop, UpdateRevert, UpdateStart,
     VolumeCreate, VolumeRemove,
 };
 use keel_containers_rules::names::{Digest, OperationId};
@@ -37,6 +37,7 @@ pub(crate) const NETWORK_LIST: &str = "containers.network.list";
 pub(crate) const ADDRESSES: &str = "containers.addresses";
 pub(crate) const NETWORK_CREATE: &str = "containers.network.create";
 pub(crate) const NETWORK_REMOVE: &str = "containers.network.remove";
+pub(crate) const FILE_READ: &str = "containers.file.read";
 pub(crate) const FOLDER_CREATE: &str = "containers.folder.create";
 pub(crate) const ENGINE_RESTART: &str = "containers.engine.restart";
 pub(crate) const PROBLEMS: &str = "containers.problems";
@@ -197,6 +198,9 @@ pub(crate) fn all() -> Vec<AgentOp> {
         }),
         op(NETWORK_REMOVE, |server, asked: &NetworkRemove| {
             server.network_remove(asked)
+        }),
+        op(FILE_READ, |server, asked: &FileRead| {
+            server.file_read(asked)
         }),
         op("containers.file.put", |server, asked: &FilePut| {
             server.file_put(asked)
