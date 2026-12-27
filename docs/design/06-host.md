@@ -1248,7 +1248,9 @@ which storage. Without a row, or with the rule off, only sites with a schedule o
 up. A row of `hosting_backup_schedule` is an exception for one site. With `mode` `own` the site has its
 own time, and each of its numbers may be its own or, when it is `NULL`, that of the rule; the number on
 the server falls back to `keep`, which the client sets. With `mode` `off` the site is not backed up by
-schedule, and its copies are left alone. `next_at` of such a row is in the year 9999. An exception
+schedule, and `next_at` of its row is in the year 9999. A backup by hand is still possible, both for
+such a site and while the rule is off: nothing is sent then, and the server keeps the number of the row
+or of the rule, but at least 7. An exception
 sends copies to a storage of its own only with a number of its own, and 0 copies on the server need a
 storage and at least 1 copy there. One function without side effects, `Plan::of`, makes the plan of a
 site out of the two rows. A backup reads the plan when it starts and keeps the storage in its row.
@@ -1260,32 +1262,53 @@ backup. A failure here never harms the backup: it stays `active`, the reason is 
 an administrator sees, and the hourly job tries again. An archive without a recorded digest is not
 tried again.
 
-**Two counts.** The copies on the server and those in the storage are counted apart, after every backup
-that succeeded and, for sites with a storage, in the hourly job:
+**Two counts.** The copies on the server and those in the storage are counted apart:
 
 | Where | What stays | What happens to the rest |
 |---|---|---|
-| server | the newest archives, as many as the plan says | removed when the copy arrived or has no storage to go to; kept while the copy is on its way, at most two of them |
-| storage | the newest copies that arrived, as many as the plan says | removed through `Copies::forget`; with 0 copies or with the rule off nothing is removed |
+| server | the newest whole archives, as many as the plan says | removed when the copy arrived or has no storage to go to; kept while the copy is on its way, at most two of them |
+| storage | the newest copies that arrived, as many as the plan says | removed through `Copies::forget`; when the plan sends nothing, nothing is removed |
 
-When a third archive waits, the oldest of the waiting ones is removed, so that a storage that is down
-does not fill the disk, and the problem `hosting.backup.problem.unsent` names the site until nothing
-waits any more. A copy in `error` counts as no copy. The last whole copy of a site is never removed by
-counting, whatever the numbers say. The file goes before its row changes: a break in between leaves a
-row whose archive is removed once more in the next hour. The row lives as long as one of the two places
-has the copy, `local` says whether the server does.
+What is extra goes only after a new backup of the site succeeded. The hourly job just finishes the
+sending: while the plan of a site names a storage, it removes from the server the extra archives that
+arrived there and from the storage the extra copies. It never removes an archive that did not arrive,
+and without a storage in the plan it removes nothing. So a rule that is turned off or the mode `off`
+removes nothing by itself, and a smaller number or a deleted schedule removes only what arrived in the
+storage.
+
+An archive that is being sent now is not removed. It takes one of the two places of those on the way.
+When there are too many, those whose copy is in `error` go first, since such an archive is missing or
+damaged, and then the oldest that waits. So a storage that is down does not fill the disk. The problem
+`hosting.backup.problem.unsent` names the site until nothing waits any more.
+
+Counting never removes the newest whole copy of a site from its last place, whatever the numbers say.
+That also holds with 0 copies on the server when the agent refused to vouch for the newest archive.
+
+The plan and the places are read again before every file that is removed. The file goes before its row
+changes, and no transaction waits for the agent. Then the rows of the site are locked, the decision is
+made once more, and only a copy that is extra both times is removed from the storage. After a break in
+between the row still names an archive that is gone; it is settled with the next count that finds it
+extra. The row lives as long as one of the two places has the copy, `local` says whether the server
+does.
+
+A backup that is only in the storage cannot be restored or downloaded yet. `hosting.backup.preview`,
+`.restore` and `.download` refuse it at once with `hosting.backup.error.not_here`.
 
 **Deleting.** `hosting.backup.delete` removes the archive on the server and cancels a copy that has not
 arrived; a backup whose copy arrived stays in the list with `local` false. With `everywhere` the copy in
 the storage and the row go as well. When a site or an account is deleted, its archives and rows go, and
 the copies that arrived stay in the storage for 30 days without their account. When a storage is
 disconnected, the rule and the exceptions that named it lose it in the same transaction: no copies are
-sent from then on, and 0 copies on the server become 1.
+sent from then on, and 0 copies on the server become 1. The hourly job does the same when it finds the
+name of a storage that is not there any more. A backup that was not queued yet when the plan of its site
+stopped sending is not sent.
 
 **Whose fields these are.** The rule (`hosting.backup.rule.get` and `hosting.backup.rule.edit`) and, in
 `hosting.backup.schedule.create` and `.edit`, the fields `mode`, `keepLocal`, `keepRemote` and `storage`
-belong to the administrator. A call of anybody else with one of these fields is refused, `null`
-included. A client changes the time and `keep` of its own schedule and leaves the other fields as they
+belong to the administrator. A call of anybody else that gives one of them a value is refused. In
+`.edit` a field that is left out stays as it is and `null` makes it that of the rule again, so `null` is
+refused as well; only `mode` knows no `null` and takes it as left out. In `.create` `null` is the same as
+a field that is left out, for everybody. A client changes the time and `keep` of its own schedule and leaves the other fields as they
 are. It can neither change a row in the mode `off` nor delete a row in which the administrator set
 something.
 

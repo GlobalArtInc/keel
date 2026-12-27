@@ -879,8 +879,9 @@ storages does the same.
 The job `hosting.backup.scheduled`, at the start of every hour, first starts the backups that came due,
 for the rule of all sites and for the exceptions with a time of their own. It then runs
 `hosting.backup.tend`: backups that did not get into the queue of their storage are offered again, a
-backup whose storage was disconnected stops waiting for it, and the copies of every site with a storage
-are counted. Sites without a storage are counted only after a backup, as before. An earlier version
+backup whose storage was disconnected stops waiting for it, and what arrived in the storage and is extra
+is removed. Any other archive is removed only after a new backup of its site. A site whose backup could
+not be started is named in the log, and the others are started all the same. An earlier version
 started after a rollback knows neither the rule nor the storage: it backs up the sites with a schedule of
 their own, keeps `keep` archives of each and 7 of the others, and counts a backup that is only in the
 storage among them; the copies in the storage stay. A copy whose backup the earlier version deleted has

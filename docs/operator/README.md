@@ -701,7 +701,13 @@ runuser -u keel -- keel ctl hosting.backup.rule.edit enabled=true schedule="0 3 
 its number of copies on the server. With `keepLocal=0` a backup leaves this server as soon as it has
 arrived in the storage. While the storage does not answer, at most two extra backups of a site wait
 here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
-`keepRemote=0` nothing more is sent, and the copies in the storage stay.
+`keepRemote=0` nothing more is sent, and the copies in the storage stay. Backups made before the rule
+named the storage are not sent there. Turning the rule off deletes nothing; old backups go only after a
+new one was made.
+
+A backup that is only in the storage cannot be restored or downloaded from the panel yet. This comes in a
+later release. Until then keep at least one copy on this server, or fetch the file from the bucket and
+open it as described below.
 
 When a site is deleted, its copies stay in the storage for 30 days. When you disconnect the storage, the
 question names the rule and the sites that send copies there. They send none after that and keep at least

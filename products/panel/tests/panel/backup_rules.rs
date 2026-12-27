@@ -2,16 +2,18 @@ use std::fs;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, TaskState};
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::backup::{DOMAIN, SCHEDULED_JOB, archive, backed_up, created, hosted, panel, state_is};
+use crate::publish::account_deleted;
 use crate::remote::execute;
 use crate::support::{Site, data, eventually, rows, run_job};
 
 const STORAGE: &str = "01K5ZCM3RJ5X0V0H2Q9W8E7R6S";
 const CONNECTED: &str = "INSERT INTO backup_storage (id, name, endpoint, bucket, prefix, region, access_key, secret_sealed, state, checked_at, created_at, updated_at) VALUES ('01K5ZCM3RJ5X0V0H2Q9W8E7R6S', 'Cellar', 'https://storage.example.com', 'copies', 'panel/', 'test-1', 'login', 'sealed', 'down', now(), now(), now())";
 const COPIES: &str = "SELECT source_id || ' ' || state FROM backup_copy ORDER BY created_at, id";
+const UNBOUND: &str = "SELECT (account_id IS NULL)::text || ' ' || to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM backup_copy WHERE state = 'stored'";
 const KEPT: &str = "SELECT id || ' ' || local::text FROM hosting_backup ORDER BY created_at, id";
 const RULE_EDIT: &str = "hosting.backup.rule.edit";
 const SCHEDULE_CREATE: &str = "hosting.backup.schedule.create";
@@ -87,15 +89,21 @@ async fn the_rule_backs_up_the_sites_without_an_exception_and_a_rule_turned_off_
     ruled(&harness, 2, 0).await;
     let ran = "SELECT params_json->>'site' FROM task_job WHERE function = 'hosting.backup.run' ORDER BY created_at, id";
 
+    let next = "SELECT to_char(next_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24') FROM (SELECT next_at FROM hosting_backup_rule UNION ALL SELECT next_at FROM hosting_backup_schedule) AS planned ORDER BY 1";
+    let never = "9999-01-01 00";
+
     run_job(&harness, SCHEDULED_JOB).await;
-    assert!(rows(&harness, ran).await.is_empty());
+    let planned = ["2026-09-26 03", "2026-09-26 05", never];
+    assert_eq!(rows(&harness, next).await, planned);
 
     harness.clock().set(instant("2026-09-26T03:00:00Z"));
     run_job(&harness, SCHEDULED_JOB).await;
-    assert_eq!(rows(&harness, ran).await, [common.clone()]);
-    let next =
-        "SELECT to_char(next_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI') FROM hosting_backup_rule";
-    assert_eq!(rows(&harness, next).await, ["09-27 03:00"]);
+    eventually("the site without an exception is backed up", async || {
+        rows(&harness, ran).await == [common.clone()]
+    })
+    .await;
+    let planned = ["2026-09-26 05", "2026-09-27 03", never];
+    assert_eq!(rows(&harness, next).await, planned);
 
     let paused =
         json!({ "enabled": false, "schedule": "0 3 * * *", "keepLocal": 2, "keepRemote": 0 });
@@ -103,7 +111,12 @@ async fn the_rule_backs_up_the_sites_without_an_exception_and_a_rule_turned_off_
     assert_eq!(data(&paused)["nextAt"], Value::Null);
     harness.clock().set(instant("2026-09-27T03:00:00Z"));
     run_job(&harness, SCHEDULED_JOB).await;
-    assert_eq!(rows(&harness, ran).await, [common, own]);
+    eventually("the site with a time of its own is backed up", async || {
+        rows(&harness, ran).await == [common.clone(), own.clone()]
+    })
+    .await;
+    let planned = ["2026-09-27 03", "2026-09-27 05", never];
+    assert_eq!(rows(&harness, next).await, planned);
     harness.finish().await;
 }
 
@@ -141,6 +154,7 @@ async fn a_backup_its_storage_cannot_take_stays_whole_and_is_offered_again_every
     let same = "SELECT (b.digest = c.digest)::text || ' ' || (b.tag = c.details->>'tag')::text || ' ' || (c.details->>'domain') FROM hosting_backup b JOIN backup_copy c ON c.source_id = b.id";
     assert_eq!(rows(&harness, same).await, [format!("true true {DOMAIN}")]);
 
+    ruled(&harness, 0, 5).await;
     execute(&harness, refuse).await;
     let second = taken(&harness, &site_id).await;
     execute(&harness, relent).await;
@@ -149,6 +163,7 @@ async fn a_backup_its_storage_cannot_take_stays_whole_and_is_offered_again_every
     for _ in 0..2 {
         run_job(&harness, SCHEDULED_JOB).await;
         assert_eq!(told(&second).await, "active false true true 0");
+        assert!(archive(&site, &second).exists());
     }
     harness.finish().await;
 }
@@ -210,6 +225,62 @@ async fn archives_leave_the_server_once_they_are_stored_and_a_storage_that_is_do
 }
 
 #[tokio::test]
+async fn a_rule_turned_off_stops_the_sending_and_removes_nothing() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 5, 5).await;
+    let one = taken(&harness, &site_id).await;
+    let two = taken(&harness, &site_id).await;
+    let three = taken(&harness, &site_id).await;
+    arrived(&harness, &one).await;
+    for sql in [
+        format!("DELETE FROM backup_copy WHERE source_id = '{three}'"),
+        format!("UPDATE hosting_backup SET digest = NULL, tag = NULL WHERE id = '{three}'"),
+    ] {
+        execute(&harness, &sql).await;
+    }
+    let off = json!({ "enabled": false, "schedule": "0 3 * * *", "keepLocal": 1, "keepRemote": 1, "storage": STORAGE });
+    data(&harness.call(Who::Admin, RULE_EDIT, off).await);
+    run_job(&harness, SCHEDULED_JOB).await;
+    let four = taken(&harness, &site_id).await;
+    let all = [&one, &two, &three, &four].map(|id| format!("{id} true"));
+    assert_eq!(rows(&harness, KEPT).await, all);
+    for id in [&one, &two, &three, &four] {
+        assert!(archive(&site, id).exists(), "{id}");
+    }
+    assert_eq!(
+        rows(&harness, COPIES).await,
+        [format!("{one} stored"), format!("{two} queued")]
+    );
+    let sent = "SELECT id FROM hosting_backup WHERE storage_id IS NOT NULL ORDER BY created_at, id";
+    assert_eq!(rows(&harness, sent).await, [one, two]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_deleted_account_leaves_the_copies_that_arrived_for_a_month() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 5, 5).await;
+    let one = taken(&harness, &site_id).await;
+    let two = taken(&harness, &site_id).await;
+    arrived(&harness, &one).await;
+    assert_eq!(account_deleted(&harness).await, TaskState::Done);
+    eventually("the archives of the account leave the server", async || {
+        !archive(&site, &one).exists() && !archive(&site, &two).exists()
+    })
+    .await;
+    assert!(rows(&harness, KEPT).await.is_empty());
+    assert_eq!(rows(&harness, COPIES).await, [format!("{one} stored")]);
+    assert_eq!(rows(&harness, UNBOUND).await, ["true 2026-10-26"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_backup_is_deleted_here_or_everywhere_and_a_deleted_site_leaves_its_copies_for_a_month() {
     let site = Site::new();
     let harness = started(&site).await;
@@ -240,6 +311,11 @@ async fn a_backup_is_deleted_here_or_everywhere_and_a_deleted_site_leaves_its_co
         [format!("{one} stored"), format!("{three} stored")]
     );
 
+    for function in ["hosting.backup.preview", "hosting.backup.restore"] {
+        let refusal = refused(&harness, Who::A1, function, json!({ "id": one })).await;
+        let away = "hosting.backup.error.not_here".to_owned();
+        assert_eq!(refusal, (ErrorCode::Conflict, away), "{function}");
+    }
     assert_eq!(deleted(json!({ "ids": [one] })).await, 0);
     assert_eq!(
         deleted(json!({ "ids": [one], "everywhere": true })).await,
@@ -258,10 +334,7 @@ async fn a_backup_is_deleted_here_or_everywhere_and_a_deleted_site_leaves_its_co
     })
     .await;
     assert!(rows(&harness, KEPT).await.is_empty());
-    let unbound = format!(
-        "SELECT state || ' ' || (account_id IS NULL)::text || ' ' || to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM backup_copy WHERE source_id = '{three}'"
-    );
-    assert_eq!(rows(&harness, &unbound).await, ["stored true 2026-10-26"]);
+    assert_eq!(rows(&harness, UNBOUND).await, ["true 2026-10-26"]);
     harness.finish().await;
 }
 
@@ -314,6 +387,12 @@ async fn a_storage_that_is_disconnected_leaves_the_rule_and_its_exceptions_with_
         error.fields[0].key.as_deref(),
         Some("hosting.backup.rule.error.storage_gone")
     );
+
+    let missed =
+        "UPDATE hosting_backup_rule SET keep_local = 0, keep_remote = 5, storage_id = 'gone'";
+    execute(&harness, missed).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(rows(&harness, numbers).await, ["1 0 -", "1 0 -"]);
     harness.finish().await;
 }
 
