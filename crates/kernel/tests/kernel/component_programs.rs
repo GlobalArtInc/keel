@@ -243,7 +243,7 @@ impl Depot {
     }
 
     fn asked(&self) -> Vec<(ServiceTarget, Vec<String>)> {
-        self.engines.state().asked.drain(..).collect()
+        std::mem::take(&mut self.engines.state().asked)
     }
 }
 
