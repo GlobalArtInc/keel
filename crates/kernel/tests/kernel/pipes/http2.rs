@@ -20,14 +20,9 @@ struct Panel {
 }
 
 impl Panel {
-    async fn start(harness: &Harness, trusted: &[&str]) -> Self {
+    async fn start(harness: &Harness, options: HttpOptions) -> Self {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let material = TlsMaterial::generate(&Names::for_host(Some(SITE), addr)).expect("a pair");
-        let nets = trusted.iter().map(|net| net.parse().expect("a net"));
-        let options = HttpOptions {
-            trusted_proxies: nets.collect(),
-            ..HttpOptions::default()
-        };
         let http = Http::new(harness.db().clone(), harness.readiness().clone(), options);
         let dispatcher = harness.dispatcher().clone();
         http.attach(dispatcher).expect("the kernel attaches once");
@@ -97,7 +92,7 @@ async fn a_stream_over_http2_carries_every_byte_and_its_end_leaves_its_neighbour
     let harness = Harness::new().module(&DESK).boot().await;
     let first = card_of(&harness, Who::A1).await;
     let second = card_of(&harness, Who::A1).await;
-    let panel = Panel::start(&harness, &[]).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
     let (mut pipe, mut machine) = panel.opened(first, "h2-first").await;
     let (mut other, mut neighbour) = panel.opened(second, "h2-second").await;
     assert_eq!(pipe.protocol(), Some(PIPE_PROTOCOL));
@@ -114,10 +109,58 @@ async fn a_stream_over_http2_carries_every_byte_and_its_end_leaves_its_neighbour
 }
 
 #[keel_testkit::tokio::test]
+async fn keys_a_machine_does_not_read_yet_are_kept_and_leave_the_connection_to_the_others() {
+    const KEYS: usize = 3000;
+    let harness = Harness::new().module(&DESK).boot().await;
+    let first = card_of(&harness, Who::A1).await;
+    let second = card_of(&harness, Who::A1).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
+    let (mut pipe, mut machine) = panel.opened(first, "h2-keys").await;
+    let (mut other, mut neighbour) = panel.opened(second, "h2-keys-beside").await;
+    let mut typed = vec![b'='; FRAME];
+    pipe.send(&typed).await;
+    for key in (b'a'..=b'z').cycle().take(KEYS) {
+        pipe.send(&[key]).await;
+        typed.push(key);
+    }
+
+    echoes(&mut other, &mut neighbour).await;
+    let health = format!("{ORIGIN}/healthz");
+    let health = panel.http.request(Method::GET, &health, &[], None).await;
+    assert_eq!(health.status, 200);
+    let mut taken = vec![0; typed.len()];
+    let taking = machine.read_exact(&mut taken);
+    let taking = tokio::time::timeout(SOON, taking).await;
+    taking.expect("in time").expect("the input");
+    assert!(taken == typed, "the input differs");
+    pipe.close().await;
+    ends(first, "h2-keys", "left", 0, FRAME + KEYS).await;
+    other.close().await;
+    ends(second, "h2-keys-beside", "left", MEGABYTE, MEGABYTE).await;
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_stream_over_http2_that_holds_too_much_input_fails_without_its_neighbour() {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let first = card_of(&harness, Who::A1).await;
+    let second = card_of(&harness, Who::A1).await;
+    let panel = Panel::start(&harness, with_pipes(tight())).await;
+    let (mut pipe, _machine) = panel.opened(first, "h2-overrun").await;
+    let (mut other, mut neighbour) = panel.opened(second, "h2-overrun-beside").await;
+
+    overruns(&mut pipe, first, "h2-overrun").await;
+    echoes(&mut other, &mut neighbour).await;
+    other.close().await;
+    ends(second, "h2-overrun-beside", "left", MEGABYTE, MEGABYTE).await;
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
 async fn a_handshake_over_http2_is_refused_for_all_that_refuses_one_over_http1() {
     let harness = Harness::new().module(&DESK).module(&WARDEN).boot().await;
     let card = card_of(&harness, Who::A1).await;
-    let panel = Panel::start(&harness, &[]).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
     let cookie = session_of(&harness, Who::A1, "h2-refused");
     let holder = ("cookie", cookie.as_str());
     let own = ("origin", ORIGIN);
@@ -164,11 +207,16 @@ async fn an_origin_over_http2_is_held_against_the_forwarded_host_of_a_trusted_pr
     let harness = Harness::new().module(&DESK).module(&WARDEN).boot().await;
     let card = card_of(&harness, Who::A1).await;
     let url = format!("{UPSTREAM}{PIPE_PATH}");
-    for (order, trusted, own, foreign) in [
-        ("h2-trusted", vec!["127.0.0.0/8"], ORIGIN, UPSTREAM),
+    let loopback = "127.0.0.0/8".parse().expect("a net");
+    for (order, trusted_proxies, own, foreign) in [
+        ("h2-trusted", vec![loopback], ORIGIN, UPSTREAM),
         ("h2-untrusted", vec![], UPSTREAM, ORIGIN),
     ] {
-        let panel = Panel::start(&harness, &trusted).await;
+        let options = HttpOptions {
+            trusted_proxies,
+            ..HttpOptions::default()
+        };
+        let panel = Panel::start(&harness, options).await;
         let cookie = session_of(&harness, Who::A1, order);
         let holder = ("cookie", cookie.as_str());
         let forwarded = ("x-forwarded-host", SITE);
@@ -194,7 +242,7 @@ async fn a_server_that_stops_ends_a_stream_over_http2_as_one_over_http1_and_as_s
     let harness = Harness::new().module(&DESK).boot().await;
     let told = card_of(&harness, Who::A1).await;
     let mute = card_of(&harness, Who::A1).await;
-    let panel = Panel::start(&harness, &[]).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
     let (mut pipe, _machine) = panel.opened(told, "h2-stop-told").await;
     let (unread, _idle) = panel.opened(mute, "h2-stop-mute").await;
 
@@ -217,7 +265,7 @@ async fn a_server_that_stops_ends_a_stream_over_http2_as_one_over_http1_and_as_s
 async fn neither_the_ticket_nor_the_bytes_of_a_stream_over_http2_reach_a_log() {
     let harness = Harness::new().module(&DESK).boot().await;
     let card = card_of(&harness, Who::A1).await;
-    let panel = Panel::start(&harness, &[]).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
     let (journal, logging) = journalled("trace");
     let offered = async {
         let offered = panel.offer(card, "h2-hushed", BEARER).await;

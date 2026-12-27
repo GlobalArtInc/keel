@@ -557,8 +557,11 @@ answered by the call.
   one frame. A text frame, a longer message or a frame that breaks the protocol of WebSocket ends
   the stream as `misused`, and nothing of it reaches the module. Frames keep no boundaries: bytes
   may arrive cut otherwise than they were sent.
-- Nothing is queued in either direction: the next piece is read once the last one is written, so a
-  slow client slows the machine down and a slow machine slows the input down, neither the other.
+- Output is not queued: the next piece is read once the last one is written, so a slow client slows
+  the machine down. Input is read as it comes, so that a machine that does not read it holds up
+  nobody else on a connection they share. At most 1 MiB of it waits for the machine, in the order it
+  came; more ends that one stream as `failed`. What waits when the client leaves is still given to
+  the machine for up to 2 seconds.
 - A stream that takes no more input is still read for up to 2 seconds, so the last output of a
   machine that is going off reaches the client and the stream ends as `done`; one that does not end
   by then ends as `failed`.
@@ -593,11 +596,10 @@ An open stream outlives neither the rights it was opened with nor the server:
   answers it without the page. A client that sends neither a frame nor an answer for 90 seconds is
   gone, `silent`. A ping queues behind the output already sent, so a client too slow to take that
   output within the time may be closed as `silent` under a machine that never stops writing, though
-  it is still there. The time is counted only while the server waits for the client, so a machine
-  that does not read its input costs nobody the screen. A connection that breaks meanwhile is found
-  by a ping that cannot be sent and ends as `left`: within a ping or two when the system of the
-  client answers that it is closed, and when the network is simply gone, once the operating system
-  gives up repeating what it sent, about a quarter of an hour on Linux.
+  it is still there. The client is heard whether or not the machine reads its input, so such a
+  machine costs nobody the screen. A connection that breaks ends the stream as `left`, within a ping
+  or two at the latest when the system of the client answers that it is closed; when the network is
+  simply gone, the stream ends as `silent`.
 - A stream is closed as `limit` after 8 hours, whatever goes on in it.
 - A process that stops closes every stream as `draining`, and those that wait for their ticket as
   `unclaimed`, and waits up to 5 seconds for the clients to be told and for the ends to be
@@ -621,7 +623,7 @@ WebSocket closes with where it has one, are:
 | `done` | 1000 | the stream ended by itself | offers to connect again |
 | `left` | — | the client closed the stream or disappeared | — |
 | `silent` | 1011 | the client said nothing for 90 seconds | connects again |
-| `failed` | 1011 | reading or writing the stream failed, or the rights could not be checked | connects again |
+| `failed` | 1011 | reading or writing the stream failed, more than 1 MiB of input waited for the machine, or the rights could not be checked | connects again |
 | `draining` | 1012 | the process is stopping | connects again |
 | `misused` | 1003 | a text frame, a message above 64 KiB, or a frame that breaks the protocol | does not connect again |
 | `expired` | 4001 | the session, the right or the ownership is gone | does not connect again |
