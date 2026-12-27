@@ -57,6 +57,7 @@ const TOKEN: &str = "token-battery-of-the-shop";
 const ARGS: &str = "SELECT args::text FROM containers_operation";
 const LEFT: &str = "SELECT coalesce(applying_sealed, '-') FROM containers_stack";
 const STATES: &str = "SELECT state FROM containers_operation";
+const NUMBERS: &str = "SELECT id || ' ' || engine_id FROM containers_container";
 const APPLIED: &str = "SELECT after::text FROM audit_call WHERE function = 'containers.stack.apply' AND status = 'committed'";
 const FILE: &str = "services:
   web:
@@ -129,7 +130,7 @@ impl Shop {
         shop
     }
 
-    async fn save(&mut self, file: &str) {
+    async fn save(&mut self, file: &str) -> Value {
         let server = rows(&self.harness, PANEL_SERVER).await.remove(0);
         let is_new = self.revision == 0;
         let given = json!({
@@ -145,6 +146,7 @@ impl Shop {
             .expect("an id")
             .clone_into(&mut self.id);
         self.revision = saved["revision"].as_i64().expect("a revision");
+        saved
     }
 
     fn pick(&self) -> Value {
@@ -509,8 +511,7 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
         })
     };
     let mut shop = Shop::saved(&web_at("'8080:80'")).await;
-    let closed = shop.plan().await;
-    assert_eq!(closed["checked"]["opens"], json!([]));
+    assert_eq!(shop.plan().await["checked"]["opens"], json!([]));
     assert!(shop.agent.asked(OP_ADDRESSES).is_empty());
 
     let here = json!({ "addresses": ["203.0.113.10", "2001:db8::10"] });
@@ -523,14 +524,9 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
     ]);
     assert_eq!(shop.plan().await["checked"]["opens"], both);
     let mut asked = shop.asked().await;
-    let mut stale = asked.clone();
-    stale["plan"] = closed["plan"].clone();
-    stale["open"] = json!(true);
-    let key = shop.refused(APPLY, stale).await;
-    assert_eq!(key, "containers.stack.error.plan_changed");
     let unsaid = error(&shop.harness, APPLY, asked.clone()).await;
     assert_eq!(unsaid.key, "containers.stack.error.opens");
-    let places = json!("203.0.113.10:8080, [2001:db8::10]:8081");
+    let places = json!("203.0.113.10:8080, [2001:db8::10]:8081/udp");
     assert_eq!(unsaid.params["address"], places);
     assert!(rows(&shop.harness, STATES).await.is_empty());
 
@@ -555,16 +551,31 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
         web
     };
     shop.sees(vec![up('1', true, "203.0.113.10")]).await;
-    shop.save(&open.replace("nginx:1.29", "nginx:1.30")).await;
-    let renewed = shop.plan().await;
-    let action = &renewed["checked"]["changes"][0]["action"];
-    assert_eq!(*action, json!("recreate"));
-    assert_eq!(renewed["checked"]["opens"], json!([]));
     shop.save(&open.replace(":8080:80", ":8080:81")).await;
     assert_eq!(
         shop.plan().await["checked"]["opens"],
         json!([opens("203.0.113.10", 8080, 81, "tcp")])
     );
+    shop.save(&open.replace("nginx:1.29", "nginx:1.30")).await;
+    let renewed = shop.plan().await;
+    let action = &renewed["checked"]["changes"][0]["action"];
+    assert_eq!(*action, json!("recreate"));
+    assert_eq!(renewed["checked"]["opens"], json!([]));
+
+    let mut stale = shop.asked().await;
+    stale["open"] = json!(true);
+    let numbers = rows(&shop.harness, NUMBERS).await;
+    let operations = rows(&shop.harness, STATES).await;
+    shop.sees(vec![up('1', false, "203.0.113.10")]).await;
+    let mut halted = shop.plan().await;
+    assert_eq!(halted["checked"]["opens"], both);
+    halted["checked"]["opens"] = json!([]);
+    assert_eq!(halted["checked"], renewed["checked"]);
+    assert_eq!(halted["revision"], renewed["revision"]);
+    assert_eq!(rows(&shop.harness, NUMBERS).await, numbers);
+    let key = shop.refused(APPLY, stale).await;
+    assert_eq!(key, "containers.stack.error.plan_changed");
+    assert_eq!(rows(&shop.harness, STATES).await, operations);
 
     shop.save(&open).await;
     assert_eq!(shop.shown().await["appliedFile"], json!(open));
@@ -584,9 +595,6 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
 #[tokio::test]
 async fn an_address_the_server_does_not_have_leaves_the_text_saved_and_without_a_plan() {
     let mut shop = Shop::saved(&web_at("'127.0.0.1:8080:80'")).await;
-    let nothing = json!({ "addresses": [] });
-    shop.agent.answers(OP_ADDRESSES, Answer::Gives(nothing));
-    shop.save(&web_at("'203.0.113.11:8080:80'")).await;
     let unread = json!({ "message": "the interfaces are not read" });
     for (answer, key, params) in [
         (
@@ -606,13 +614,13 @@ async fn an_address_the_server_does_not_have_leaves_the_text_saved_and_without_a
         ),
     ] {
         shop.agent.answers(OP_ADDRESSES, answer);
+        let saved = shop.save(&web_at("'203.0.113.11:8080:80'")).await;
         let plan = shop.plan().await;
         assert_eq!(plan["plan"], Value::Null);
-        assert_eq!(plan["revision"], json!(shop.revision));
-        assert_eq!(
-            plan["checked"]["blocked"],
-            json!([{ "key": key, "params": params }])
-        );
+        assert_eq!(plan["revision"], saved["revision"]);
+        let blocked = json!([{ "key": key, "params": params }]);
+        assert_eq!(saved["checked"]["blocked"], blocked);
+        assert_eq!(plan["checked"]["blocked"], blocked);
     }
     shop.harness.finish().await;
 }

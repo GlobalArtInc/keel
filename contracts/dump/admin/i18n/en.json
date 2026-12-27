@@ -2523,7 +2523,7 @@
         },
         "empty": "No stacks yet",
         "error": {
-          "address": "The server has no address {address}. A port can be opened at: {addresses}",
+          "address": "A port cannot be opened at {address}. It can be opened at: {addresses}",
           "applied": "The stack {name} was already applied. Remove it with the Remove button",
           "changed": "The stack {name} was saved in another window. Open it again",
           "exists": "The server already has a stack {name}",
@@ -2533,7 +2533,7 @@
           "missing": "Give the value",
           "moved": "The server is chosen when the stack is made",
           "name": "Use up to 63 lowercase letters, digits, dots, dashes and underscores",
-          "no_address": "The server has no address {address}, nor any other one a port can be opened at",
+          "no_address": "A port cannot be opened at {address}, and the server has no other address for it",
           "not_applicable": "The stack {name} cannot be applied yet. Look at what is in the way",
           "nothing_to_do": "There is nothing to do for the stack {name}",
           "opens": "Applying {name} opens ports to the internet: {address}. Confirm that they may be opened",

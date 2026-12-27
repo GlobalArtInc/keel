@@ -462,8 +462,11 @@ export function spotOf(path: string): Spot {
   return { list: list as 'variables' | 'files', index: Number(index), part: part ?? 'name' };
 }
 
+export type ChangeTone = 'warning';
+
 export interface ChangeItem {
   icon: PhxIconName;
+  tone?: ChangeTone;
   title: string;
   text: string | null;
 }
@@ -530,6 +533,7 @@ export function openAddress({ address, port, protocol }: StackOpen): string {
 function openItemOf(open: StackOpen, t: Translate): ChangeItem {
   return {
     icon: 'triangle-alert',
+    tone: 'warning',
     title: t(`${ITEM}.open.title`, { service: open.service, address: openAddress(open) }),
     text: t(`${ITEM}.open.text`),
   };

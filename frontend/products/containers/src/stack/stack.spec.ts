@@ -545,6 +545,7 @@ describe('the screen of a stack', () => {
       'en',
     );
     expect(items[0].title).toContain('[2001:db8::10]:8443/udp');
+    expect(items[0].tone).toBe('warning');
   });
 
   it('opens the form of a publication with the container and the port of the row', async () => {

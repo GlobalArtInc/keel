@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use keel::prelude::*;
 use keel::types::ErrorCode;
 use keel_containers_core::api::{HostPort, server_addresses};
-use keel_containers_rules::ports::Port;
+use keel_containers_rules::ports::{Port, Protocol};
 use keel_containers_servers::api::Server;
 
 use crate::check::Looked;
@@ -43,11 +43,17 @@ pub(crate) fn opens(ready: &Ready) -> Vec<OpenRow> {
 
 pub(crate) fn places(opens: &[OpenRow]) -> String {
     let places = opens.iter();
-    let places: BTreeSet<SocketAddr> = places
-        .map(|one| SocketAddr::new(one.address, one.port))
+    let places: BTreeSet<(SocketAddr, &str)> = places
+        .map(|one| (SocketAddr::new(one.address, one.port), one.protocol))
         .collect();
-    let places: Vec<String> = places.iter().map(SocketAddr::to_string).collect();
-    places.join(", ")
+    let places = places.into_iter().map(|(place, protocol)| {
+        if protocol == Protocol::Udp.as_str() {
+            format!("{place}/{protocol}")
+        } else {
+            place.to_string()
+        }
+    });
+    places.collect::<Vec<_>>().join(", ")
 }
 
 pub(crate) async fn nowhere<P>(
@@ -98,4 +104,28 @@ fn is_same(open: &HostPort, address: IpAddr, port: &Port) -> bool {
     stands.is_ok_and(|stands| stands.to_canonical() == address.to_canonical())
         && open.server_port == wanted.server_port
         && open.container_port == wanted.container_port
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_protocol_of_a_place_is_named_and_always_in_the_same_order() {
+        let row = |address: &str, protocol: &'static str| OpenRow {
+            service: "dns".to_owned(),
+            container: "shop-dns".to_owned(),
+            address: address.parse().expect("an address"),
+            port: 5353,
+            target: 5353,
+            protocol,
+        };
+        let told = places(&[
+            row("2001:db8::10", "udp"),
+            row("203.0.113.10", "udp"),
+            row("203.0.113.10", "tcp"),
+        ]);
+        let wanted = "203.0.113.10:5353, 203.0.113.10:5353/udp, [2001:db8::10]:5353/udp";
+        assert_eq!(told, wanted);
+    }
 }

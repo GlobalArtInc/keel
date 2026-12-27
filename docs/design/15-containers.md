@@ -1057,7 +1057,8 @@ of that service has the same port open now, by all four of its parts, as the las
 found it. So another image does not ask again about a port that is open, while another number inside
 does. The container is looked at and not the applied text, because after an apply that failed half way
 the text still names a port the container no longer opens, and going back to that text would open it
-without a question. A stopped container opens nothing, so its ports are asked about again.
+without a question. A stopped container opens nothing, so its ports are asked about again when it is
+made again. Starting it as it is asks nothing: its ports were agreed to when it was made.
 
 Applying with a list that is not empty needs `open: true`; without it the apply is refused with
 `containers.stack.error.opens`, which names the addresses, and nothing begins. The list is part of the
