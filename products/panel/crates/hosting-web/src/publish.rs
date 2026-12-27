@@ -101,7 +101,11 @@ pub(crate) fn publish(turn: Turn) -> FunctionDef {
                 let domain = names::host_name(&params.domain, "domain")?;
                 let aliases = names::aliases(&domain, &params.aliases)?;
                 let root = names::chosen_root(&domain, None)?;
-                let addresses = record::addresses(params.ip.as_deref(), params.ip6.as_deref())?;
+                let addresses = record::addresses(
+                    params.ip.as_deref(),
+                    params.ip6.as_deref(),
+                    params.dns_zone,
+                )?;
                 let account = call.resolve_account(Some(params.account)).await?;
                 limit::serialise(tx, &account.to_string()).await?;
                 let before = published(tx, account, &domain, &params.origin).await?;

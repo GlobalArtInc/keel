@@ -36,7 +36,8 @@ pub struct HeldZone {
 pub enum Placed {
     Here,
     NoZone,
-    Taken { kind: String, value: String },
+    Taken { kind: String },
+    Delegated { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

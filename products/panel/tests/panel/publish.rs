@@ -32,6 +32,7 @@ const STUCK: &str = "SELECT params_json->>'domain' FROM notify_problem WHERE cle
 const RECORDS: &str = "SELECT z.name || ' ' || r.name || ' ' || r.type || ' ' || r.value FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id ORDER BY 1";
 const NO_ZONE: &str = "hosting.site.error.no_zone";
 const RECORD_TAKEN: &str = "hosting.site.error.record_taken";
+const DELEGATED: &str = "hosting.site.error.delegated";
 const REFUSE_ONCE: &str = "
 CREATE SEQUENCE attempts;
 CREATE FUNCTION refuse_once() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1057,7 +1058,14 @@ async fn a_published_site_gets_its_records_once_in_the_longest_zone_of_its_accou
     zone(&harness, Who::A1, "example.net").await;
     let nested = zone(&harness, Who::A1, "apps.example.net").await;
     record(&harness, &nested, "A", "@", "192.0.2.1").await;
+    record(&harness, &nested, "NS", "@", "ns1.example.net").await;
     record(&harness, &nested, "TXT", "shop", "\"kept\"").await;
+    let before = rows(&harness, RECORDS).await;
+    let bare = another(&harness, "www.example.net").await;
+    assert_eq!(rows(&harness, RECORDS).await, before);
+    let again = module(&harness, PUBLISH, reached(&harness, "www.example.net")).await;
+    assert_eq!(data(&again)["id"], json!(bare));
+    assert_eq!(rows(&harness, RECORDS).await.len(), before.len() + 2);
     for (who, domain) in [
         (Who::A1, "shop.apps.example.net"),
         (Who::Admin, "Apps.Example.net"),
@@ -1074,6 +1082,7 @@ async fn a_published_site_gets_its_records_once_in_the_longest_zone_of_its_accou
         [
             "apps.example.net @ A 192.0.2.1",
             "apps.example.net @ AAAA 2001:db8::1",
+            "apps.example.net @ NS ns1.example.net",
             "apps.example.net shop A 192.0.2.1",
             "apps.example.net shop AAAA 2001:db8::1",
             "apps.example.net shop TXT \"kept\"",
@@ -1095,6 +1104,7 @@ async fn a_record_that_cannot_be_added_is_refused_on_the_domain_and_leaves_no_si
     record(&harness, &own, "A", "old", "192.0.2.9").await;
     record(&harness, &own, "AAAA", "six", "2001:db8::9").await;
     record(&harness, &own, "CNAME", "link", "example.net").await;
+    record(&harness, &own, "NS", "sub", "ns1.example.net").await;
     let before = rows(&harness, RECORDS).await;
     for who in [Who::A1, Who::Admin] {
         for domain in [
@@ -1108,10 +1118,10 @@ async fn a_record_that_cannot_be_added_is_refused_on_the_domain_and_leaves_no_si
             assert_eq!(field.key.as_deref(), Some(NO_ZONE), "{domain}");
         }
     }
-    for (domain, kind, value) in [
-        ("old.own.example", "A", "192.0.2.9"),
-        ("six.own.example", "AAAA", "2001:db8::9"),
-        ("link.own.example", "CNAME", "example.net"),
+    for (domain, kind) in [
+        ("old.own.example", "A"),
+        ("six.own.example", "AAAA"),
+        ("link.own.example", "CNAME"),
     ] {
         let refused = module(&harness, PUBLISH, reached(&harness, domain)).await;
         let field = only_field(&refused);
@@ -1119,8 +1129,24 @@ async fn a_record_that_cannot_be_added_is_refused_on_the_domain_and_leaves_no_si
         assert_eq!(field.key.as_deref(), Some(RECORD_TAKEN), "{domain}");
         assert_eq!(field.params["name"], json!(domain));
         assert_eq!(field.params["type"], json!(kind));
-        assert_eq!(field.params["value"], json!(value));
+        assert!(!field.params.contains_key("value"), "{field:?}");
     }
+    for domain in ["app.sub.own.example", "sub.own.example"] {
+        let refused = module(&harness, PUBLISH, reached(&harness, domain)).await;
+        let field = only_field(&refused);
+        assert_eq!(field.path, "domain", "{domain}");
+        assert_eq!(field.key.as_deref(), Some(DELEGATED), "{domain}");
+        assert_eq!(field.params["name"], json!("sub.own.example"));
+    }
+    let both = with(reached(&harness, "new.example"), "dnsZone", json!(true));
+    let refused = module(&harness, PUBLISH, both).await;
+    let field = only_field(&refused);
+    assert_eq!(field.path, "dnsZone");
+    assert_eq!(
+        field.key.as_deref(),
+        Some("hosting.site.error.zone_and_address")
+    );
+    assert_eq!(count(&harness, "dns_zone").await, "3");
     assert_eq!(rows(&harness, RECORDS).await, before);
     assert_eq!(count(&harness, "hosting_site").await, "0");
     harness.finish().await;

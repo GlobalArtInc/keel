@@ -63,7 +63,7 @@
       },
       "hint": {
         "aliases": "Names that open the same app",
-        "dns_record": "It goes to the zone of this domain in KeelDNS. Aliases get no record. The record stays when the port is unpublished",
+        "dns_record": "It goes to the zone of this domain in KeelDNS. The zone has to belong to the account of the hosting user. Aliases get no record. The record stays when the port is unpublished",
         "domain": "Its DNS record has to lead to this server",
         "ip": "The public address visitors reach this server at",
         "ip6": "Leave it empty if the server has no public IPv6 address",

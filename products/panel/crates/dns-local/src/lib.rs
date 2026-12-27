@@ -16,6 +16,7 @@ const APEX: &str = "@";
 const A: &str = "A";
 const AAAA: &str = "AAAA";
 const CNAME: &str = "CNAME";
+const NS: &str = "NS";
 const ZONE_LIST: &str = "/f/dns.zone.list";
 const PAGE: u32 = 100;
 const WHOLE_PAGE: u32 = 200;
@@ -112,7 +113,10 @@ impl DnsProvider for Local {
         let Some(name) = owner_name(&site.name, &zone.name) else {
             return Ok(Placed::NoZone);
         };
-        let before = records_at(invoke, zone, name).await?;
+        if let Some(delegated) = delegated(invoke, zone, name).await? {
+            return Ok(delegated);
+        }
+        let before = records_at(invoke, zone, &[name], &[A, AAAA, CNAME]).await?;
         if let Some(taken) = another(&before, addresses) {
             return Ok(taken);
         }
@@ -145,7 +149,10 @@ impl DnsProvider for Local {
                 Err(error) => return Err(moved(error, |_| SITE_DOMAIN)),
             }
         }
-        let after = records_at(invoke, zone, name).await?;
+        if let Some(delegated) = delegated(invoke, zone, name).await? {
+            return Ok(delegated);
+        }
+        let after = records_at(invoke, zone, &[name], &[A, AAAA, CNAME]).await?;
         Ok(another(&after, addresses).unwrap_or(Placed::Here))
     }
 
@@ -213,6 +220,7 @@ struct Records {
 struct Record {
     #[serde(rename = "type")]
     kind: String,
+    name: String,
     value: String,
 }
 
@@ -233,15 +241,36 @@ fn kind_of(address: &IpAddr) -> &'static str {
     }
 }
 
-async fn records_at(invoke: &Invoke<'_>, zone: &HeldZone, name: &str) -> Result<Vec<Record>> {
+async fn delegated(invoke: &Invoke<'_>, zone: &HeldZone, name: &str) -> Result<Option<Placed>> {
+    if name == APEX {
+        return Ok(None);
+    }
+    let cuts = records_at(invoke, zone, &enclosing(name), &[NS]).await?;
+    Ok(highest(&cuts).map(|cut| Placed::Delegated {
+        name: format!("{cut}.{}", zone.name),
+    }))
+}
+
+fn highest(cuts: &[Record]) -> Option<&str> {
+    cuts.iter()
+        .map(|record| record.name.as_str())
+        .min_by_key(|name| name.len())
+}
+
+async fn records_at(
+    invoke: &Invoke<'_>,
+    zone: &HeldZone,
+    names: &[&str],
+    kinds: &[&str],
+) -> Result<Vec<Record>> {
     let page = invoke(
         RECORD_LIST,
         json!({
             "scope": { "zone_id": zone.id },
             "pageSize": WHOLE_PAGE,
             "filters": [
-                { "key": "name", "value": name },
-                { "key": "type", "value": [A, AAAA, CNAME] },
+                { "key": "name", "value": names },
+                { "key": "type", "value": kinds },
             ],
         }),
     )
@@ -259,7 +288,6 @@ fn another(records: &[Record], addresses: &[IpAddr]) -> Option<Placed> {
         })
         .map(|record| Placed::Taken {
             kind: record.kind.clone(),
-            value: record.value.clone(),
         })
 }
 
@@ -386,6 +414,7 @@ mod tests {
     fn only_the_wanted_addresses_may_stand_at_the_name() {
         let record = |kind: &str, value: &str| Record {
             kind: kind.to_owned(),
+            name: "shop".to_owned(),
             value: value.to_owned(),
         };
         let wanted: [IpAddr; 2] = [
@@ -405,7 +434,6 @@ mod tests {
                 another(&taken, &wanted),
                 Some(Placed::Taken {
                     kind: kind.to_owned(),
-                    value: value.to_owned(),
                 })
             );
         }

@@ -1085,16 +1085,21 @@ refuses for a published site shows as the DNS error of the site after the commit
 **The record of a published site.** `hosting.site.publish` with `ip`, `ip6` or both adds an A and an
 AAAA record for `domain`, not for the aliases, to a zone that is there already. The caller names the
 addresses: those of the interfaces are wrong behind NAT, and the root of the zone may lead elsewhere.
+Together with `dnsZone`, which asks for a new zone, they are refused:
+`hosting.site.error.zone_and_address` on `dnsZone`.
 
 - `holding` answers the longest zone of the site's account that holds the name by whole labels, the
   name of the zone itself included. When any zone around the name belongs to another account there is
   none, and the refusal, `hosting.site.error.no_zone` on `domain`, is the same as for no zone at all.
 - `add_addresses` looks at the A, AAAA and CNAME records of the name. An address that stands already
   is left alone. Any other address or a CNAME is never overwritten and gives
-  `hosting.site.error.record_taken` on `domain` with the `type` and `value` of that record. What is
-  missing is added by `dns.record.create`, with its checks, its limit, the serial of the zone and its
-  event. That call locks the zone, and the name is read once more after it, so a record written in
-  between is seen too.
+  `hosting.site.error.record_taken` on `domain` with the `type` of that record; its value is not
+  told, since the token may have no mask for `dns.record.list`. An NS record at the name or at a
+  parent of it below the root of the zone gives `hosting.site.error.delegated` with the delegated
+  name: a record added there would not be served. What is missing is added by `dns.record.create`,
+  with its checks, its limit, the serial of the zone and its event. That call locks the zone, and
+  the addresses and the delegation are read once more after it, so a record written in between is
+  seen too.
 - The site and its records commit in one transaction, the records before the certificate is asked
   for, and an error of one leaves neither. The zone is locked after the site, and nothing in `dns`
   reaches for a site. A repeat adds what is missing. Withdrawing the site leaves the records, as it

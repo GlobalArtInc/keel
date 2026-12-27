@@ -940,14 +940,15 @@ with its field renamed to the one of the form (`target` is `port`).
 - A `leaving` row is not a publication: the list shows its port as an ordinary one, and the port can be
   published again, on the same row, once the website is gone. Until then `create` and `edit` answer
   `containers.publication.error.port_leaving` on `port`.
-- The section DNS of the form adds the record of the domain to a zone KeelDNS has on this server. The
-  administrator types the IPv4 or the IPv6 address, at least one of them; Keel does not guess it, since
-  the server may stand behind NAT. The rules are those of `hosting.site.publish`
+- The section DNS of the form adds the record of the domain to a zone KeelDNS has on this server.
+  The administrator types the IPv4 or the IPv6 address, at least one of them; Keel does not guess
+  it, since the server may stand behind NAT. The rules are those of `hosting.site.publish`
   ([07-ecosystem.md](07-ecosystem.md)): the longest zone of the account of the hosting user, no
-  overwriting, one refusal for no zone and for a zone of another account, and nothing published when
-  the record is refused. The aliases get no record, and unpublishing leaves the record. The section is
-  shown when `dnsOffered` of `.defaults` says so: KeelDNS is enabled on this server and its component
-  is on, and the caller may add records. With DNS on another server there is no section.
+  overwriting, no record under a name delegated by an NS record, one refusal for no zone and for a
+  zone of another account, and nothing published when the record is refused. The aliases get no
+  record, and unpublishing leaves the record. The section is shown when `dnsOffered` of `.defaults`
+  says so: KeelDNS is enabled on this server and its component is on, and the caller may add
+  records. With DNS on another server there is no section.
 - A website deleted by a person goes the same way. The removal of the account touches its rows only
   after the account itself is deleted, when no module holds a website of it: they become `leaving` with
   `gone_at`. A removal that fails leaves them as they were.

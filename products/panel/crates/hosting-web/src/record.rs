@@ -8,14 +8,24 @@ use crate::functions::{zone_of, zones};
 
 const NO_ZONE: &str = "hosting.site.error.no_zone";
 const RECORD_TAKEN: &str = "hosting.site.error.record_taken";
+const DELEGATED: &str = "hosting.site.error.delegated";
+const ZONE_AND_ADDRESS: &str = "hosting.site.error.zone_and_address";
 const DOMAIN: &str = "domain";
+const DNS_ZONE: &str = "dnsZone";
 
 pub(crate) struct Record {
     zone: HeldZone,
     addresses: Vec<IpAddr>,
 }
 
-pub(crate) fn addresses(ip: Option<&str>, ip6: Option<&str>) -> Result<Vec<IpAddr>> {
+pub(crate) fn addresses(
+    ip: Option<&str>,
+    ip6: Option<&str>,
+    new_zone: bool,
+) -> Result<Vec<IpAddr>> {
+    if new_zone && (ip.is_some() || ip6.is_some()) {
+        return Err(KeelError::validation(ZONE_AND_ADDRESS).field(DNS_ZONE));
+    }
     let ip = ip
         .map(|text| {
             text.parse::<Ipv4Addr>()
@@ -81,11 +91,13 @@ pub(crate) async fn add<P: Send + Sync>(
     match placed {
         Placed::Here => Ok(()),
         Placed::NoZone => Err(no_zone(domain)),
-        Placed::Taken { kind, value } => Err(KeelError::conflict(RECORD_TAKEN)
+        Placed::Taken { kind } => Err(KeelError::conflict(RECORD_TAKEN)
             .field(DOMAIN)
             .param("name", domain)
-            .param("type", kind)
-            .param("value", value)),
+            .param("type", kind)),
+        Placed::Delegated { name } => Err(KeelError::conflict(DELEGATED)
+            .field(DOMAIN)
+            .param("name", name)),
     }
 }
 
