@@ -16,6 +16,12 @@ pub(crate) const BUSY: &str = "dbclient.error.busy";
 pub(crate) const CLIENT_HOST: &str = "dbclient.error.client_host";
 pub(crate) const CONNECT: &str = "dbclient.error.connect";
 pub(crate) const DENIED: &str = "dbclient.error.denied";
+pub(crate) const DUMP_FAILED: &str = "dbclient.error.dump_failed";
+pub(crate) const DUMP_PROGRAM: &str = "dbclient.error.dump_program";
+pub(crate) const DUMP_SPACE: &str = "dbclient.error.dump_space";
+pub(crate) const DUMP_STOPPED: &str = "dbclient.error.dump_stopped";
+pub(crate) const DUMP_TIMEOUT: &str = "dbclient.error.dump_timeout";
+pub(crate) const DUMP_VERSION: &str = "dbclient.error.dump_version";
 pub(crate) const ENVIRONMENT: &str = "dbclient.error.environment";
 pub(crate) const EXISTS: &str = "dbclient.error.exists";
 pub(crate) const HOST: &str = "dbclient.error.host";
@@ -30,6 +36,7 @@ pub(crate) const PASSWORD: &str = "dbclient.error.password";
 pub(crate) const PUBLIC_ADDRESS: &str = "dbclient.error.public_address";
 pub(crate) const RESERVED: &str = "dbclient.error.reserved";
 pub(crate) const RIGHTS_LEFT: &str = "dbclient.error.rights_left";
+pub(crate) const ROW_SECURITY: &str = "dbclient.error.row_security";
 pub(crate) const SERVER: &str = "dbclient.error.server";
 pub(crate) const TIMEOUT: &str = "dbclient.error.timeout";
 pub(crate) const TLS: &str = "dbclient.error.tls";
@@ -66,11 +73,12 @@ pub(crate) fn detail(error: &KeelError) -> String {
 
 fn code(key: &str) -> ErrorCode {
     match key {
-        NAME | HOST | CLIENT_HOST | PASSWORD | UNSUPPORTED => ErrorCode::Validation,
-        DENIED | RESERVED | OWNER | PUBLIC_ADDRESS => ErrorCode::Forbidden,
+        NAME | HOST | CLIENT_HOST | PASSWORD | UNSUPPORTED | DUMP_VERSION => ErrorCode::Validation,
+        DENIED | RESERVED | OWNER | PUBLIC_ADDRESS | ROW_SECURITY => ErrorCode::Forbidden,
         EXISTS | BUSY | OWNS | RIGHTS_LEFT | MIXED => ErrorCode::Conflict,
         NOT_FOUND => ErrorCode::NotFound,
-        CONNECT | LOST | AUTH | TLS | TIMEOUT | ENVIRONMENT => ErrorCode::Unavailable,
+        CONNECT | LOST | AUTH | TLS | TIMEOUT | ENVIRONMENT | DUMP_PROGRAM | DUMP_SPACE
+        | DUMP_STOPPED | DUMP_TIMEOUT => ErrorCode::Unavailable,
         _ => ErrorCode::Internal,
     }
 }

@@ -115,16 +115,30 @@ pub(crate) fn refuse_public(host: &str, addresses: &[IpAddr]) -> Result<()> {
     }
 }
 
-pub(crate) async fn targets(server: &Server) -> Result<Vec<String>> {
+pub(crate) fn server_key(server: &Server) -> Result<String> {
+    Ok(format!(
+        "{:?}|{}|{}",
+        server.kind,
+        key_of(&server.host)?,
+        server.port
+    ))
+}
+
+pub(crate) async fn checked(server: &Server) -> Result<(String, Vec<IpAddr>)> {
     let host = host_of(&server.host)?;
     let addresses = resolve(&host, server.port).await?;
     refuse_forbidden(&host, &addresses)?;
+    if server.tls == Tls::Off {
+        refuse_public(&host, &addresses)?;
+    }
+    Ok((host, addresses))
+}
+
+pub(crate) async fn targets(server: &Server) -> Result<Vec<String>> {
+    let (host, addresses) = checked(server).await?;
     match &server.tls {
         Tls::Verify { .. } => Ok(vec![host]),
-        Tls::Off => {
-            refuse_public(&host, &addresses)?;
-            Ok(addresses.into_iter().map(|ip| ip.to_string()).collect())
-        }
+        Tls::Off => Ok(addresses.into_iter().map(|ip| ip.to_string()).collect()),
     }
 }
 
