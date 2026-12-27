@@ -9,7 +9,7 @@ import { KeelSparklineComponent } from './sparkline.component';
   template: `
     @let reading = stat();
     @if (error() !== null) {
-      <div class="text">
+      <div class="text failed">
         <span class="label" role="alert">{{ title() }}: {{ error() }}</span>
         <button phxButton type="button" data-action="retry" (click)="retry.emit()">
           {{ retryLabel() }}
@@ -38,7 +38,7 @@ import { KeelSparklineComponent } from './sparkline.component';
   styles: `
     :host {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 120px;
+      grid-template-columns: minmax(min-content, 1fr) minmax(0, 120px);
       gap: 12px;
       align-items: end;
       min-height: 76px;
@@ -64,11 +64,17 @@ import { KeelSparklineComponent } from './sparkline.component';
     .label {
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
     }
     .note {
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
+      overflow-wrap: break-word;
+    }
+    .failed {
+      grid-column: 1 / -1;
+    }
+    .failed .label {
       overflow-wrap: anywhere;
     }
     .spark {
