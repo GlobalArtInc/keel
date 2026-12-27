@@ -616,8 +616,28 @@ PostgreSQL was supported restore as before.
 A site whose directory is missing on the server, for example after a move to a new one, is not backed
 up at all, its databases and mail included: the backup is listed as failed and the older ones stay.
 Restoring a backup of the site brings the directory back; for a site that never had files, create the
-directory. A directory that is there but empty is backed up, and files in it that belong to another
-user of the system are left out.
+directory. A directory that is there but empty is backed up.
+
+A backup takes only the files that belong to the user of the site. Files of another user of the system,
+for example of root after a site was moved with `rsync`, are left out, and so are messages in its
+mailboxes that do not belong to the user of the mail. The backup is then "Incomplete": the list says how
+many files are missing and names the first one, and the site needs attention. When not one file of the
+site belongs to its user, no backup is made at all and it is listed as failed. An incomplete backup can be
+restored, only without these files. The newest full backup stays beside the incomplete ones, one more
+than the rule keeps, until the next full one is made.
+
+Give the files of a site back to its user and back the site up again:
+
+```
+chown -R <user>: <directory>
+```
+
+A message, a path that begins with `Maildir`, goes back to `vmail` instead;
+`find /var/lib/keel-panel-mail ! -user vmail` lists such messages with their mailboxes.
+
+A file with a second name somewhere else on the disk changes its owner there too. Before `chown` list
+such files with `find <directory> -type f ! -user <user> -links +1`, and delete those that do not belong
+to the site.
 
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the
@@ -711,9 +731,9 @@ runuser -u keel -- keel ctl hosting.backup.rule.edit enabled=true schedule="0 3 
 ```
 
 `keel ctl hosting.backup.rule.get` shows the rule. A site with a schedule of its own keeps its time and
-its number of copies on the server. With `keepLocal=0` a backup leaves this server as soon as it has
-arrived in the storage. While the storage does not answer, at most two extra backups of a site wait
-here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
+its number of copies on the server. With `keepLocal=0` a backup leaves this server within an hour after
+it has arrived in the storage. While the storage does not answer, at most two extra backups of a site
+wait here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
 `keepRemote=0` nothing more is sent, and the copies in the storage stay. Backups made before the rule
 named the storage are not sent there. Turning the rule off deletes nothing; old backups go only after a
 new one was made. A smaller `keepRemote` counts from the first new backup that has arrived in the

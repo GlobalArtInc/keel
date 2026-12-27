@@ -8,11 +8,13 @@ use keel::sdk::system::Texts;
 use keel_system::backup::api::{Copies, CopyState, CopyView, StorageChoice, StorageState, choices};
 
 use crate::away::{ARCHIVE_GONE, Away, SOURCE};
+use crate::ops::UNFIT;
 use crate::{STATE_ACTIVE, STATE_ERROR, backup};
 
 const HERE: &str = "hosting.backup.place.here";
 const STORAGE: &str = "hosting.backup.place.storage";
 const NOT_MADE: &str = "hosting.backup.reason.failed";
+const INCOMPLETE: &str = "hosting.backup.reason.incomplete";
 const NOT_SENT: &str = "hosting.backup.reason.unsent";
 const NO_FILE: &str = "hosting.backup.reason.missing";
 const NOT_YET_SENT: &str = "hosting.backup.reason.waiting";
@@ -51,11 +53,13 @@ pub(crate) struct Attempt {
     pub(crate) storage_id: Option<String>,
     pub(crate) unsent: Option<String>,
     pub(crate) bytes: Option<i64>,
+    pub(crate) left_out: Option<i64>,
+    pub(crate) left_out_first: Option<String>,
     pub(crate) created_at: DateTime<Utc>,
 }
 
 impl Attempt {
-    pub(crate) const COLUMNS: [backup::Column; 9] = [
+    pub(crate) const COLUMNS: [backup::Column; 11] = [
         backup::Column::Id,
         backup::Column::SiteId,
         backup::Column::State,
@@ -64,6 +68,8 @@ impl Attempt {
         backup::Column::StorageId,
         backup::Column::Unsent,
         backup::Column::Bytes,
+        backup::Column::LeftOut,
+        backup::Column::LeftOutFirst,
         backup::Column::CreatedAt,
     ];
 
@@ -77,6 +83,8 @@ impl Attempt {
             storage_id: row.storage_id.clone(),
             unsent: row.unsent.clone(),
             bytes: row.bytes,
+            left_out: row.left_out,
+            left_out_first: row.left_out_first.clone(),
             created_at: row.created_at,
         }
     }
@@ -139,7 +147,7 @@ pub(crate) struct Seat<'a> {
 }
 
 struct Trouble<'a> {
-    general: &'static str,
+    general: (&'a str, Value),
     told: Option<(&'a str, Value)>,
 }
 
@@ -156,6 +164,10 @@ impl<'a> Seat<'a> {
 
     pub(crate) fn is_ready(self) -> bool {
         self.attempt.is_made() && (self.attempt.local || self.is_stored())
+    }
+
+    pub(crate) fn is_incomplete(self) -> bool {
+        self.attempt.is_made() && backup::has_left_out(self.attempt.left_out)
     }
 
     pub(crate) fn when_meant(self, is_meant_for_a_storage: bool) -> Self {
@@ -234,26 +246,46 @@ impl<'a> Seat<'a> {
     fn trouble(self) -> Option<Trouble<'a>> {
         if self.attempt.state == STATE_ERROR {
             let error = self.attempt.error.as_deref();
+            let for_everyone = error.filter(|error| UNFIT.contains(error));
             return Some(Trouble {
-                general: NOT_MADE,
+                general: (for_everyone.unwrap_or(NOT_MADE), Value::Null),
                 told: error.map(|error| (error, Value::Null)),
             });
         }
-        match self.passage()? {
-            Passage::Queued | Passage::Sending => None,
-            Passage::Waiting => Some(Trouble {
-                general: NOT_YET_SENT,
+        match self.passage() {
+            None => self.shortage(),
+            Some(Passage::Queued | Passage::Sending) => None,
+            Some(Passage::Waiting) => Some(Trouble {
+                general: (NOT_YET_SENT, Value::Null),
                 told: self.fault().or_else(|| self.obstacle()),
             }),
-            Passage::Failed => Some(Trouble {
-                general: if self.is_archive_gone() {
+            Some(Passage::Failed) => {
+                let general = if self.is_archive_gone() {
                     NO_FILE
                 } else {
                     NOT_SENT
-                },
-                told: self.fault(),
-            }),
+                };
+                Some(Trouble {
+                    general: (general, Value::Null),
+                    told: self.fault(),
+                })
+            }
         }
+    }
+
+    fn shortage(self) -> Option<Trouble<'a>> {
+        let Attempt {
+            left_out,
+            left_out_first,
+            ..
+        } = self.attempt;
+        self.is_incomplete().then(|| Trouble {
+            general: (
+                INCOMPLETE,
+                json!({ "count": left_out, "first": left_out_first }),
+            ),
+            told: None,
+        })
     }
 
     fn fault(self) -> Option<(&'a str, Value)> {
@@ -335,9 +367,8 @@ impl Voice {
 
     pub(crate) fn reason(&self, seat: Seat<'_>) -> Option<String> {
         let trouble = seat.trouble()?;
-        Some(match trouble.told {
-            Some((key, params)) if self.is_of_an_administrator() => self.say(key, params),
-            _ => self.say(trouble.general, Value::Null),
-        })
+        let told = trouble.told.filter(|_| self.is_of_an_administrator());
+        let (key, params) = told.unwrap_or(trouble.general);
+        Some(self.say(key, params))
     }
 }

@@ -16,6 +16,7 @@ use crate::seal::Hashing;
 const PERMISSIONS: u32 = 0o777;
 const RESTORED: u32 = 0o775;
 const LINK_MODE: u32 = 0o777;
+const SHOWN_MAX: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Placement {
@@ -46,6 +47,58 @@ impl Placement {
             mode,
         })
     }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Packed {
+    pub(crate) entries: u64,
+    pub(crate) files: u64,
+    pub(crate) left_out: u64,
+    left_out_first: Option<PathBuf>,
+}
+
+impl Packed {
+    fn add(&mut self, name: &OsStr, below: Self) {
+        self.entries += below.entries;
+        self.files += below.files;
+        self.left_out += below.left_out;
+        if self.left_out_first.is_none() {
+            let first = below.left_out_first;
+            self.left_out_first = first.map(|first| Path::new(name).join(first));
+        }
+    }
+
+    pub(crate) fn left_out_first(&self) -> Option<String> {
+        self.left_out_first.as_deref().map(shown)
+    }
+}
+
+fn shown(path: &Path) -> String {
+    let mut shown = String::new();
+    for sign in path.to_string_lossy().chars() {
+        let sign = if is_unprintable(sign) {
+            char::REPLACEMENT_CHARACTER
+        } else {
+            sign
+        };
+        if shown.len() + sign.len_utf8() > SHOWN_MAX {
+            break;
+        }
+        shown.push(sign);
+    }
+    shown
+}
+
+fn is_unprintable(sign: char) -> bool {
+    sign.is_control()
+        || matches!(
+            sign,
+            '\u{61c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+        )
 }
 
 fn directory() -> OFlags {
@@ -155,8 +208,8 @@ pub(crate) fn pack<W: Write>(
     dir: &OwnedFd,
     prefix: &Path,
     owner: u32,
-) -> io::Result<u64> {
-    let mut packed = 0;
+) -> io::Result<Packed> {
+    let mut packed = Packed::default();
     for name in listing(dir)? {
         let path = prefix.join(&name);
         let Some(stat) = lookup(dir, &name)? else {
@@ -172,7 +225,9 @@ pub(crate) fn pack<W: Write>(
                 let meta = child.metadata()?;
                 let mut header = header(EntryType::Directory, &meta, 0);
                 builder.append_data(&mut header, &path, io::empty())?;
-                packed += 1 + pack(builder, &OwnedFd::from(child), &path, owner)?;
+                packed.entries += 1;
+                let below = pack(builder, &OwnedFd::from(child), &path, owner)?;
+                packed.add(&name, below);
             }
             FileType::RegularFile => {
                 let Some(file) = opened(at::openat(dir, &name, reading(), Mode::empty()))? else {
@@ -180,14 +235,22 @@ pub(crate) fn pack<W: Write>(
                 };
                 let file = File::from(file);
                 let meta = file.metadata()?;
-                if !meta.is_file() || meta.uid() != owner {
+                if !meta.is_file() {
+                    continue;
+                }
+                if meta.uid() != owner {
+                    packed.left_out += 1;
+                    packed
+                        .left_out_first
+                        .get_or_insert_with(|| PathBuf::from(&name));
                     continue;
                 }
                 let size = meta.len();
                 let mut header = header(EntryType::Regular, &meta, size);
                 let exact = file.take(size).chain(io::repeat(0)).take(size);
                 builder.append_data(&mut header, &path, exact)?;
-                packed += 1;
+                packed.entries += 1;
+                packed.files += 1;
             }
             FileType::Symlink => {
                 let Some(target) = opened(at::readlinkat(dir, &name, Vec::new()))? else {
@@ -202,7 +265,7 @@ pub(crate) fn pack<W: Write>(
                 header.set_gid(0);
                 header.set_size(0);
                 builder.append_link(&mut header, &path, &target)?;
-                packed += 1;
+                packed.entries += 1;
             }
             _ => {}
         }
@@ -367,6 +430,7 @@ fn header(kind: EntryType, meta: &Metadata, size: u64) -> Header {
 mod tests {
     use std::fs;
     use std::os::unix::fs::symlink;
+    use std::os::unix::net::UnixListener;
 
     use tar::Archive;
 
@@ -567,6 +631,38 @@ mod tests {
             b"secret".to_vec()
         )));
         assert!(owned.iter().any(|(path, _, _)| path == "files/index.html"));
+    }
+
+    #[test]
+    fn the_files_of_another_owner_are_counted_and_the_first_on_the_way_is_named() {
+        let site = tempfile::tempdir().unwrap();
+        fs::create_dir(site.path().join("css")).unwrap();
+        fs::write(site.path().join("css/site.css"), "body {}").unwrap();
+        fs::write(site.path().join("index.html"), "<h1>a</h1>").unwrap();
+        symlink("index.html", site.path().join("home.html")).unwrap();
+        let _socket = UnixListener::bind(site.path().join("app.sock")).unwrap();
+        let dir = open_dir(site.path()).unwrap();
+        let own = uid(site.path());
+        let counted = |owner: u32| {
+            let mut builder = Builder::new(Vec::new());
+            let packed = pack(&mut builder, &dir, Path::new("files"), owner).unwrap();
+            let first = packed.left_out_first();
+            (packed.entries, packed.files, packed.left_out, first)
+        };
+        assert_eq!(counted(own), (4, 2, 0, None));
+        let first = Some("css/site.css".to_owned());
+        assert_eq!(counted(own.wrapping_add(1)), (2, 0, 2, first));
+    }
+
+    #[test]
+    fn a_path_is_shown_without_what_cannot_be_printed_and_no_longer_than_its_limit() {
+        let odd = OsStr::from_bytes(b"a\nb\x1b[0m\xff\xe2\x80\xaegpj.txt");
+        assert_eq!(
+            shown(Path::new(odd)),
+            "a\u{fffd}b\u{fffd}[0m\u{fffd}\u{fffd}gpj.txt"
+        );
+        assert_eq!(shown(Path::new(&"я".repeat(200))), "я".repeat(128));
+        assert_eq!(shown(Path::new(&"€".repeat(200))), "€".repeat(85));
     }
 
     #[test]

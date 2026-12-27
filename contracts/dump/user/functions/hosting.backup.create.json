@@ -88,6 +88,19 @@
       "createdAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "leftOutFirst": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "leftOut": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
       }
     },
     "required": [

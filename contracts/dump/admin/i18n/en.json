@@ -7914,6 +7914,7 @@
           "from_here": "The backup is on this server.",
           "from_storage_gib": "The backup is not on this server any more: it is fetched from the storage first, {size} GiB. This can take a while.",
           "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
+          "incomplete": "This backup is incomplete: files of another user of the system are not in it ({count}) and do not come back.",
           "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
           "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
           "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
@@ -7955,12 +7956,13 @@
           "site": "The site is not one of yours",
           "site_gone": "The site {site} of the backup is gone",
           "site_row": "The site {site} could not be read",
+          "strangers": "All files of the site belong to another user of the system, so no backup was made. Make the user of the site their owner and back the site up again",
           "surplus": "The rule would delete this copy of {site} as soon as it arrives: it keeps {count} in the storage. Raise this number first",
           "unfetched": "Backup {id} could not be read from the storage. Try again later; if that does not help, tell the administrator of the server",
           "untagged": "Backup {id} is only in the storage, and nothing proves that this server made it, so it cannot be restored here. It can still be downloaded"
         },
         "help": {
-          "keepLocal": "Zero: removed from the server as soon as it is sent.",
+          "keepLocal": "Zero: removed from the server within an hour after it is sent.",
           "keepRemote": "Extra ones are removed only after a new copy succeeded.",
           "storage": "Empty: the copies stay on the server only."
         },
@@ -8008,6 +8010,7 @@
         },
         "reason": {
           "failed": "The backup could not be made",
+          "incomplete": "Files of another user of the system are not in the backup: {count}, for example {first}. Make the user of the site their owner (vmail for letters) or ask the administrator of the server, then back the site up again",
           "missing": "The file of this backup is no longer on the server, and it never reached the storage",
           "storage_down": "The storage “{storage}” is not available",
           "storage_full": "The storage “{storage}” is full",
@@ -8207,6 +8210,7 @@
         "site.scheduled.false": "By hand",
         "site.scheduled.true": "By a rule",
         "site.stage.failed": "Failed",
+        "site.stage.incomplete": "Incomplete",
         "site.stage.pending": "Being made",
         "site.stage.ready": "Ready",
         "site.stage.sending": "Being sent",
@@ -8214,6 +8218,7 @@
         "site.stage.waiting": "Waits to be sent",
         "stage": {
           "failed": "Failed",
+          "incomplete": "Incomplete",
           "pending": "Being made",
           "ready": "Ready",
           "sending": "Being sent",
@@ -8224,6 +8229,7 @@
           "attention": "Need attention",
           "failed": "Failed",
           "first": "Not backed up yet",
+          "incomplete": "Incomplete",
           "off": "Not backed up",
           "ok": "In order",
           "running": "Being made",

@@ -1222,6 +1222,14 @@ it the agent looks at the free space of the disk the copy is on, and answers `ho
 when less than 1 GiB is left to ordinary users: the copy is gone, and nothing of the home, the dumps
 or the mail has changed.
 
+The regular files of another owner that stay out are counted: `pack` answers `leftOut`, the number of
+such files of the site and of its mail, and `leftOutFirst`, the path of the first of them from the root
+of the site or of the mailbox, cut to 256 bytes and with everything that cannot be printed replaced. A
+file that went away during the walk, a socket and a device are not counted, and an agent that does not
+count sends neither field. A site of which not one regular file went in while some stayed out is
+refused with `hosting.backup.error.strangers` and leaves no file, for the same reason as one without its
+document root; its mail has no say in that.
+
 An archive that left the server comes back without the digest beside it, and `keel` cannot say
 which archive is the agent's: the dumps of MariaDB inside are loaded with full rights over the
 server, so a `keel` that was taken over would bring an archive of its own. The agent therefore signs
@@ -1293,6 +1301,11 @@ damaged, and then the oldest that waits. So a storage that is down does not fill
 
 Counting never removes the newest whole copy of a site from its last place, whatever the numbers say.
 That also holds with 0 copies on the server when the agent refused to vouch for the newest archive.
+
+A backup with a `left_out` above 0 is incomplete. While every newer copy is incomplete, the newest full
+one is kept in the same way, on the server or in the storage, wherever it lies, so at most one more copy
+stays than without this. It goes by the usual count once a newer full copy stands. `left_out` is `NULL`
+in the rows of an older agent, and such a copy counts as full. What a person deletes is deleted.
 
 The plan and the places are read again before every file that is removed. The file goes before its row
 changes, and no transaction waits for the agent. Then the rows of the site are locked, the decision is
@@ -1368,6 +1381,7 @@ number of queries does not depend on the number of sites. `state` is the first o
 | `waiting` | the plan names a storage, and the copy of the newest ready backup is queued after an error, or its storage does not work |
 | `running` | the last attempt is being made |
 | `sending` | the copy of the newest ready backup is being sent, or is queued without an error for a storage that works |
+| `incomplete` | files of another user of the system did not get into the newest ready backup |
 | `off` | nothing backs the site up |
 | `first` | the rule or an exception backs the site up, and it has no ready backup yet |
 | `ok` | the rule or an exception backs the site up, and it has a ready backup |
@@ -1375,7 +1389,8 @@ number of queries does not depend on the number of sites. `state` is the first o
 `lastAt`, `places` and `size` are those of the newest ready backup, one that is whole on the server or
 in the storage, and `copies` counts the ready ones, so a backup that lies nowhere is not counted. The
 rows come in the order of the table, only with `off` at the end, and then by domain. The filter of
-`state` takes `attention`, which is `failed`, `unsent` and `waiting`, `off`, any other state and `all`.
+`state` takes `attention`, which is `failed`, `unsent`, `waiting` and `incomplete`, `off`, any other
+state and `all`.
 The footer counts all sites the caller sees, whatever the filter: in order are `ok`, `running` and
 `sending`, and the sites in `first` are named apart when there are any. While the rule is off or
 missing and a site without an exception is `off`, an administrator gets a warning that opens
@@ -1395,13 +1410,17 @@ code:
 |---|---|
 | `places` | where the backup lies |
 | `sending` | `queued`, `sending`, `waiting`, `failed`, or nothing when it arrived or is sent nowhere |
-| `stage` | the row in one word: `pending`, `failed`, `unsent`, `waiting`, `sending` or `ready` |
-| `reason` | why it is `failed`, `unsent` or `waiting` |
+| `stage` | the row in one word: `pending`, `failed`, `unsent`, `waiting`, `sending`, `incomplete` or `ready` |
+| `reason` | why it is `failed`, `unsent`, `waiting` or `incomplete` |
 | `sendable` | whether `hosting.backup.send` would take it: whole on this server, not arrived, its archive not found to be gone, and either queued already or of a site whose plan names a storage |
 | `available` | whether there is an archive to take: on this server and not found to be gone, or arrived in a storage; never for a `pending` or `failed` row |
 
 The real reason, the names of the storages and the field `error` are for administrators. Everybody else
-reads a general sentence and "Storage", since a reason can name a path of the server or a bucket.
+reads a general sentence and "Storage", since a reason can name a path of the server or a bucket. Three
+reasons everybody reads in full, since the customer can put them right and they name nothing outside the
+site: `hosting.backup.error.no_root`, `hosting.backup.error.strangers` and that of an `incomplete` row,
+which has the number of the files and the first of them. The question before a restore of an incomplete
+backup says so too.
 
 `hosting.backup.list` is every backup by date and reads no scope. `hosting.backup.site.list` is the
 backups of one site and is refused without `site` in its `scope`. Its answer has a `heading` with the

@@ -126,17 +126,19 @@ export class RemoteOptions {
     }
     this.asked.add(value);
     this.lookups.push(
-      this.client.call<Choices>(this.func, optionsQuery(value, this.scope)).subscribe({
-        next: (envelope) => {
-          const found = envelope.ok
-            ? envelope.data.data.find((choice) => choice.value === value)
-            : undefined;
-          if (found !== undefined) {
-            this.picked.update((picked) => [...picked, found]);
-          }
-        },
-        error: () => undefined,
-      }),
+      this.client
+        .call<Choices>(this.func, { ...optionsQuery(value, this.scope), values: [value] })
+        .subscribe({
+          next: (envelope) => {
+            const found = envelope.ok
+              ? envelope.data.data.find((choice) => choice.value === value)
+              : undefined;
+            if (found !== undefined) {
+              this.picked.update((picked) => [...picked, found]);
+            }
+          },
+          error: () => undefined,
+        }),
     );
   }
 
