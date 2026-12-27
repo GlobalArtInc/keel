@@ -1,5 +1,5 @@
 use std::fs;
-use std::net::IpAddr;
+use std::net::{IpAddr, TcpListener};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -77,13 +77,18 @@ impl Live {
     }
 
     fn finish(&self, number: u32, begun: Result<Progress, Refused>) -> ContainerId {
+        match self.end(number, begun) {
+            Outcome::Done(done) => done.id.unwrap(),
+            Outcome::Failed(failure) => panic!("{failure:?}"),
+        }
+    }
+
+    fn end(&self, number: u32, begun: Result<Progress, Refused>) -> Outcome {
         let started = Instant::now();
         let mut progress = begun.unwrap();
         while started.elapsed() < PATIENCE {
-            match progress {
-                Progress::Finished(Outcome::Done(done)) => return done.id.unwrap(),
-                Progress::Finished(Outcome::Failed(failure)) => panic!("{failure:?}"),
-                Progress::Going { .. } | Progress::Waiting { .. } => {}
+            if let Progress::Finished(outcome) = progress {
+                return outcome;
             }
             thread::sleep(Duration::from_millis(500));
             progress = self.server.advance(&op(number), SystemTime::now()).unwrap();
@@ -143,6 +148,64 @@ fn spec(name: &str, digest: &str, script: &str) -> Value {
         "memory": 64 << 20,
         "restart": "always",
     })
+}
+
+fn port(number: u16) -> Value {
+    json!({ "server_port": number, "container_port": number - 18_000, "protocol": "tcp" })
+}
+
+fn conf(content: &str) -> Value {
+    json!([{ "name": "app.conf", "target": "/etc/app.conf", "content": content }])
+}
+
+fn the_ports_and_files_of_a_container_are_changed(live: &Live) {
+    let server = &live.server;
+    let told = |id: &ContainerId| {
+        let script = "echo \"$PASSWORD\"; cat /etc/app.conf";
+        let said = live.cli(&["exec", id.as_str(), "sh", "-c", script]);
+        (live.cli(&["port", id.as_str()]), said)
+    };
+    let mut wanted = spec("kiosk", &live.digest("3.20"), "exec sleep 900");
+    wanted["health"]["test"] = json!(["CMD", "grep", "-q", "good", "/etc/app.conf"]);
+    wanted["variables"] = json!([{ "name": "PASSWORD", "value": SECRET, "secret": true }]);
+    wanted["networks"] = json!([{ "name": "shop" }]);
+    wanted["ports"] = json!([port(18080)]);
+    wanted["files"] = json!([{ "name": "app.conf", "target": "/etc/app.conf" }]);
+    let files = json!([{ "name": "app.conf", "content": "good one" }]);
+    let request = json!({ "op": op(30), "spec": wanted, "files": files, "start": true });
+    let first = server.create(&asked(request)).unwrap().id.unwrap();
+    assert_eq!(told(&first).1, format!("{SECRET}\ngood one"));
+
+    let another = TcpListener::bind(("127.0.0.1", 18090)).unwrap();
+    let busy = json!({ "op": op(31), "id": first, "ports": [port(18090)] });
+    let refused = server.change(&asked(busy)).unwrap_err();
+    assert_eq!(refused.refusals()[0].key, "containers.refusal.port_taken");
+    assert_eq!(live.running(), [first.as_str()]);
+    drop(another);
+
+    let edit = json!({
+        "op": op(32), "id": first, "ports": [port(18080), port(18081)], "files": conf("good two"),
+    });
+    let second = live.finish(32, server.change(&asked(edit)));
+    assert_eq!(live.running(), [second.as_str()]);
+    let after = told(&second);
+    for place in ["127.0.0.1:18080", "127.0.0.1:18081"] {
+        assert!(after.0.contains(place), "{}", after.0);
+    }
+    assert_eq!(after.1, format!("{SECRET}\ngood two"));
+
+    let broken = json!({
+        "op": op(33), "id": second, "ports": [port(18082)], "files": conf("broken"),
+    });
+    let Outcome::Failed(failure) = live.end(33, server.change(&asked(broken))) else {
+        panic!("a container that is not healthy has taken the place of a healthy one");
+    };
+    assert_eq!(failure.key(), "containers.failed.unhealthy");
+    assert_eq!(live.running(), [second.as_str()]);
+    assert_eq!(told(&second), after);
+    let remove = json!({ "op": op(34), "container": Which::Id(second) });
+    server.remove(&asked(remove)).unwrap();
+    assert!(server.list().unwrap().containers.is_empty());
 }
 
 #[test]
@@ -232,6 +295,8 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
         server.volume_remove(&asked(remove)).unwrap();
         assert!(live.volume(name).is_none());
     }
+
+    the_ports_and_files_of_a_container_are_changed(&live);
 
     let mut wanted = spec("waiting", &live.digest("3.20"), "exec sleep 900");
     wanted["networks"] = json!([{ "name": "shop" }]);
