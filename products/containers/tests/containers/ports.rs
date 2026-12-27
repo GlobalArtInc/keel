@@ -242,8 +242,11 @@ async fn a_port_is_opened_only_on_an_address_of_the_server_and_closed_again() {
     nothing_is_ordered(&harness, &agent).await;
     let offered = data(&harness, ADDRESSES, json!({ "scope": { "id": line } })).await;
     let offered = offered["data"].as_array().expect("the choices").iter();
-    let offered: Vec<&Value> = offered.map(|choice| &choice["value"]).collect();
+    let (offered, labels): (Vec<&Value>, Vec<&Value>) = offered
+        .map(|choice| (&choice["value"], &choice["label"]))
+        .unzip();
     assert_eq!(offered, [PUBLIC, PRIVATE]);
+    assert_eq!(labels, ["192.0.2.1:8082", "10.0.0.5:8082"]);
 
     let opened = [PORTS[0], (PUBLIC, 8082, 81), PORTS[2]];
     makes(&agent, 'c', &opened);

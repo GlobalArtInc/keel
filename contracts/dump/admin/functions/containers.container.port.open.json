@@ -86,7 +86,8 @@
           "address"
         ],
         "note": {
-          "text": "containers.container.port.note.open"
+          "text": "containers.container.port.note.open",
+          "tone": "warning"
         }
       }
     ],

@@ -146,8 +146,8 @@ export const Change: Story = {
 
 const ADDRESSES: Choices = {
   data: [
-    { value: '203.0.113.10', label: '203.0.113.10' },
-    { value: '10.20.0.21', label: '10.20.0.21' },
+    { value: '203.0.113.10', label: '203.0.113.10:9090' },
+    { value: '10.20.0.21', label: '10.20.0.21:9090' },
   ],
   more: false,
 };

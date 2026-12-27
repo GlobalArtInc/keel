@@ -8,7 +8,7 @@ use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::timeout;
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, NoteTone};
 use keel_containers_rules::ports::{Port, Protocol, is_closed};
 use keel_containers_servers::api::{Fault, Server, Servers};
 use keel_host::api::{HostExecutor, Origin};
@@ -263,6 +263,18 @@ async fn changeable<P>(call: &Call<P>, id: &str) -> Result<container::Model> {
 
 fn parted(id: &str) -> Result<(&str, &str)> {
     id.split_once('/').ok_or_else(|| changed_meanwhile(id))
+}
+
+fn number_of(line: &str) -> Option<u16> {
+    let (place, _) = line.split_once('/')?;
+    place.parse::<SocketAddr>().ok().map(|place| place.port())
+}
+
+fn label_of(address: IpAddr, number: Option<u16>) -> String {
+    match number {
+        Some(number) => SocketAddr::new(address, number).to_string(),
+        None => address.to_string(),
+    }
 }
 
 fn line_of(port: &HostPort) -> String {
@@ -661,7 +673,8 @@ fn open() -> FunctionDef {
             .read(GET)
             .submit("containers.container.port.open.submit")
             .page(PAGE, [FIELD_ADDRESS])
-            .note(NOTE_OPEN))
+            .note(NOTE_OPEN)
+            .note_tone(NoteTone::Warning))
         .audit_result()
         .handler(|call: Call<Opening>| async move {
             let asked = call.params();
@@ -728,13 +741,14 @@ fn addresses() -> FunctionDef {
             let query = call.params();
             let mut data = Vec::new();
             if let Some(id) = query.scope.get(FIELD_ID).and_then(Value::as_str) {
-                let (container, _) = parted(id)?;
+                let (container, line) = parted(id)?;
+                let number = number_of(line);
                 let row = stored(call.db(), container).await?;
                 let found = addresses_of(&call, &row).await?;
-                let found = found.iter().map(IpAddr::to_string);
                 data = found
-                    .filter(|address| address.contains(query.search.trim()))
-                    .map(|address| Choice::new(address.clone(), address))
+                    .iter()
+                    .map(|address| Choice::new(address.to_string(), label_of(*address, number)))
+                    .filter(|choice| choice.label.contains(query.search.trim()))
                     .collect();
             }
             Ok(Choices {
