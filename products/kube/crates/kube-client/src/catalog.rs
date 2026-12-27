@@ -66,7 +66,7 @@ pub static KINDS: &[Entry] = &[
     placed("job", "Job", BATCH, V1, "jobs", Work),
     placed("cron_job", "CronJob", BATCH, V1, "cronjobs", Work),
     placed("config_map", "ConfigMap", CORE, V1, "configmaps", Work),
-    placed("secret", "Secret", CORE, V1, "secrets", Never),
+    placed("secret", "Secret", CORE, V1, "secrets", Full),
     placed(
         "autoscaler",
         "HorizontalPodAutoscaler",

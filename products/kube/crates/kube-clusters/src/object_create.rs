@@ -12,7 +12,7 @@ use keel_kube_client::catalog::{self, Change};
 use keel_kube_client::ownership::Owner;
 use keel_kube_client::{
     Client, Discovery, Error, Kind as WorkloadKind, Namespace, NewObject, ObjectKind, ObjectName,
-    Outcome,
+    Outcome, SecretText,
 };
 
 use crate::access::is_withheld;
@@ -31,6 +31,7 @@ use crate::object_place::{
 use crate::object_risks::Risk;
 use crate::poll::Poller;
 use crate::samples;
+use crate::secrets;
 use crate::showing::{self, Showing};
 use crate::workload_actions::{
     AGAIN, ANSWER, Actor, ERROR_REFUSED, Lane, Lanes, REASON, STATUS, manager,
@@ -47,8 +48,6 @@ const NAMESPACE_PARAM: &str = "namespace";
 const NAMESPACE_MAX: usize = 63;
 const KIND_MAX: usize = 253;
 const WARNING_CUT: usize = 300;
-const REHEARSED_BY: &str = "admission webhook ";
-const NOT_REHEARSED: &str = "does not support dry run";
 const NO_NAMESPACE: &str = "namespaces \"";
 const PATH: &str = "path";
 const PATH_API: &str = "apiVersion";
@@ -78,6 +77,8 @@ const ERROR_UNSENT: &str = "kube.object.create.error.unsent";
 const ERROR_VERSION: &str = "kube.object.create.error.version";
 const ERROR_WHOLE: &str = "kube.object.create.error.whole";
 const UNKNOWN_FIELD: &str = "kube.object.create.unknown_field";
+const UNSPOKEN: &str = "kube.object.create.unspoken";
+const WARNED: &str = "kube.object.create.warned";
 const WRONG_TYPE: &str = "kube.object.create.wrong_type";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -347,7 +348,8 @@ struct Desk {
     gate: Gate,
     cluster: Id,
     home: Option<Namespace>,
-    text: Secret,
+    text: Arc<SecretText>,
+    sees_secrets: bool,
 }
 
 impl Desk {
@@ -368,14 +370,15 @@ impl Desk {
             actor: Actor::of(call, lanes)?,
             cluster,
             home,
-            text: text.clone(),
+            text: Arc::new(SecretText::new(text.expose())),
+            sees_secrets: secrets::are_seen_by(call)?,
         })
     }
 
     async fn checked(&self, function: &str, until: Instant) -> Result<Checked> {
         self.actor.may_write(function)?;
-        let text = self.text.clone();
-        let drafts = aside(move || object_draft::read(text.expose())).await?;
+        let text = Arc::clone(&self.text);
+        let drafts = aside(move || object_draft::read(text.whole())).await?;
         let promised = Promised::by(&drafts);
         let is_foreign = |draft: &Draft| {
             let making = draft.making();
@@ -452,11 +455,14 @@ impl Desk {
             return Err(End::wrong(ERROR_NO_KIND, PATH_KIND));
         }
         let making = draft.making();
-        self.gate.creates(making, Spot::Open).map_err(End::closed)?;
+        admitted(&self.gate, making, self.sees_secrets).map_err(End::closed)?;
         let (kind, declared) = match making {
             Making::Known(entry) => {
-                let kind = ObjectKind::of(entry, &draft.version)
-                    .map_err(|_| End::wrong(ERROR_VERSION, PATH_API))?;
+                let version = draft.version.as_str();
+                let kind = ObjectKind::of(entry, version)
+                    .ok()
+                    .filter(|_| !making.is_secret() || entry.versions.contains(&version))
+                    .ok_or_else(|| End::wrong(ERROR_VERSION, PATH_API))?;
                 (kind, None)
             }
             Making::Custom | Making::Unknown | Making::Any => {
@@ -604,10 +610,10 @@ impl Desk {
         }
         match within(until, client.dry_run_create(&seated.object)).await {
             Ok(taken) => End {
-                warnings: warned(&taken.warnings, seated),
+                warnings: self.warned(&taken.warnings, seated),
                 ..End::of(Fate::Ready)
             },
-            Err(error) if is_unrehearsed(&error) => End::of(Fate::Later),
+            Err(error) if error.is_unrehearsed() => End::of(Fate::Later),
             Err(error) => match error.cause() {
                 Error::Broken {
                     status: Some(429 | 500..=599),
@@ -620,10 +626,11 @@ impl Desk {
     }
 
     fn unable(&self, seated: &Seated, error: &Error, text: &str) -> End {
-        let said = match text.trim() {
-            "" => json!(self.actor.words(&fault(error))),
-            text => {
-                let told = denied(text, &without_keys(seated.object.value()));
+        let said = match (seated.object.value(), text.trim()) {
+            (None, _) => json!(self.actor.words(&unspoken(error))),
+            (_, "") => json!(self.actor.words(&fault(error))),
+            (Some(sent), text) => {
+                let told = denied(text, &without_keys(sent));
                 told.params().get(REASON).cloned().unwrap_or_default()
             }
         };
@@ -641,7 +648,7 @@ impl Desk {
                 let exists = KeelError::conflict(ERROR_EXISTS).param("object", shown(address));
                 End::because(Fate::Exists, exists)
             }
-            Error::NotFound { text } if text.contains(NO_NAMESPACE) => {
+            Error::NotFound { text } if address.kind.is_secret() || text.contains(NO_NAMESPACE) => {
                 End::wrong(ERROR_NO_NAMESPACE, PATH_NAMESPACE)
             }
             Error::NotFound { .. } => End::wrong(ERROR_VERSION, PATH_API),
@@ -655,14 +662,16 @@ impl Desk {
     }
 
     fn told(&self, seated: &Seated, error: &Error) -> KeelError {
-        let sent = without_keys(seated.object.value());
+        let refused =
+            |key: &str| KeelError::conflict(ERROR_REFUSED).param(REASON, self.actor.words(key));
+        let Some(sent) = seated.object.value().map(without_keys) else {
+            return refused(&unspoken(error));
+        };
         let told = match error.cause() {
             Error::Conflict { text } | Error::Broken { text, .. } => Some(denied(text, &sent)),
             _ => workload_refusal::refused(error, &sent),
         };
-        let generic =
-            || KeelError::conflict(ERROR_REFUSED).param(REASON, self.actor.words(&fault(error)));
-        let told = told.unwrap_or_else(generic);
+        let told = told.unwrap_or_else(|| refused(&fault(error)));
         if told.key() != workload_refusal::ERROR_REFUSED {
             return told;
         }
@@ -673,7 +682,24 @@ impl Desk {
             })
     }
 
+    fn warned(&self, warnings: &[String], seated: &Seated) -> Vec<String> {
+        if warnings.is_empty() {
+            return Vec::new();
+        }
+        let Some(sent) = seated.object.value().map(without_keys) else {
+            return vec![self.actor.words(WARNED)];
+        };
+        warnings
+            .iter()
+            .map(|warning| hushed(warning, &sent, WARNING_CUT))
+            .filter(|warning| !warning.is_empty())
+            .collect()
+    }
+
     async fn opening(&self, address: &ObjectAddress) -> Option<Opening> {
+        if address.kind.is_secret() {
+            return Some(Opening::secret(address));
+        }
         if !self.gate.opens(address) {
             return None;
         }
@@ -757,7 +783,7 @@ impl Desk {
             .unwrap_or(Err(Error::Timeout { sent: true }));
         match answered {
             Ok(taken) => End {
-                warnings: warned(&taken.warnings, seated),
+                warnings: self.warned(&taken.warnings, seated),
                 uid: Some(taken.uid),
                 ..End::of(Fate::Created)
             },
@@ -944,27 +970,21 @@ fn workload(address: &ObjectAddress) -> Option<WorkloadKind> {
     }
 }
 
-fn warned(warnings: &[String], seated: &Seated) -> Vec<String> {
-    if warnings.is_empty() {
-        return Vec::new();
+fn unspoken(error: &Error) -> String {
+    match error.cause() {
+        Error::Conflict { .. } | Error::Invalid { .. } | Error::Broken { .. } => {
+            UNSPOKEN.to_owned()
+        }
+        _ => fault(error),
     }
-    let sent = without_keys(seated.object.value());
-    warnings
-        .iter()
-        .map(|warning| hushed(warning, &sent, WARNING_CUT))
-        .filter(|warning| !warning.is_empty())
-        .collect()
 }
 
-fn is_unrehearsed(error: &Error) -> bool {
-    match error.cause() {
-        Error::Invalid {
-            status: Some(400),
-            text,
-            ..
-        } => text.starts_with(REHEARSED_BY) && text.ends_with(NOT_REHEARSED),
-        _ => false,
+fn admitted(gate: &Gate, making: Making, sees_secrets: bool) -> Result<(), Refusal> {
+    gate.creates(making, Spot::Open)?;
+    if making.is_secret() && !sees_secrets {
+        return Err(Refusal::CreateUnseen);
     }
+    Ok(())
 }
 
 fn is_unanswered(error: &Error) -> bool {
@@ -990,13 +1010,14 @@ async fn beginning(
     db: &Db,
     gate: &Gate,
     kind: Option<&AddressKind>,
+    sees_secrets: bool,
 ) -> Result<Beginning> {
     let making = match kind {
         None => Making::Any,
         Some(AddressKind::Known(entry)) => Making::Known(entry),
         Some(AddressKind::Custom(_)) => Making::Custom,
     };
-    if let Err(refusal) = gate.creates(making, Spot::Open) {
+    if let Err(refusal) = admitted(gate, making, sees_secrets) {
         return Ok(Beginning::closed(refusal));
     }
     let text = match kind {
@@ -1076,7 +1097,15 @@ fn start() -> FunctionDef {
             };
             let gate = Gate::read(call.db(), params.cluster).await?;
             let clusters = call.require::<dyn Clusters>()?;
-            let begun = beginning(clusters.as_ref(), call.db(), &gate, kind.as_ref()).await?;
+            let sees_secrets = secrets::are_seen_by(&call)?;
+            let begun = beginning(
+                clusters.as_ref(),
+                call.db(),
+                &gate,
+                kind.as_ref(),
+                sees_secrets,
+            )
+            .await?;
             let texts = call.require::<dyn Texts>()?;
             let lang = call.principal().lang.as_str();
             let one = |names: &BTreeSet<Namespace>| match names.len() {

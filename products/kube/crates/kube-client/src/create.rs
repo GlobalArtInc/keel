@@ -1,24 +1,62 @@
 use std::fmt;
 
+use bytes::Bytes;
 use reqwest::Method;
 use reqwest::header::{HeaderMap, WARNING};
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::address::{self, Namespace, ObjectKind, ObjectName};
+use crate::address::{self, Namespace, ObjectKind, ObjectName, Path};
 use crate::client::{Call, Client, JSON, Wire};
-use crate::error::Error;
+use crate::document::Node;
+use crate::erased::Erased;
+use crate::error::{Error, left_out};
 use crate::objects::{place, seat, written};
+use crate::ownership::{self, Owner};
 use crate::text::clean;
+use crate::yaml::Document;
 
 const WARNINGS_CAP: usize = 10;
 const WARNING_CAP: usize = 300;
 const TOLD_BY_THE_SERVER: &str = "299";
+const DATA: &str = "data";
+const STRING_DATA: &str = "stringData";
+const PADS: usize = 2;
+
+static SECRET: ObjectKind = ObjectKind::new("", "v1", "secrets", "Secret", true);
 
 pub struct NewObject {
     kind: ObjectKind,
     namespace: Option<Namespace>,
     name: ObjectName,
-    value: Value,
+    body: Body,
+}
+
+enum Body {
+    Open(Value),
+    Sealed(Bytes),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SecretFlaw {
+    Body,
+    Type { path: String, wanted: &'static str },
+    Encoding { path: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Added {
+    api_version: String,
+    kind: String,
+    metadata: AddedMeta,
+}
+
+#[derive(Deserialize)]
+struct AddedMeta {
+    name: String,
+    namespace: Option<String>,
+    uid: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,8 +91,37 @@ impl NewObject {
             kind: kind.clone(),
             namespace,
             name,
-            value,
+            body: Body::Open(value),
         })
+    }
+
+    pub fn secret(
+        mut document: Document,
+        namespace: &Namespace,
+    ) -> Result<(Self, Option<Owner>), SecretFlaw> {
+        let is_secret = document.text(&["apiVersion"]) == Some(SECRET.version())
+            && document.text(&["kind"]) == Some(SECRET.kind());
+        let name = document
+            .text(&["metadata", "name"])
+            .and_then(|name| ObjectName::parse(name).ok())
+            .filter(|_| is_secret && !document.holds(&["metadata", "resourceVersion"]))
+            .ok_or(SecretFlaw::Body)?;
+        values(document.root.entry(DATA), DATA, is_base64)?;
+        values(document.root.entry(STRING_DATA), STRING_DATA, |_| true)?;
+        let Some(metadata) = document.root.entry_mut("metadata") else {
+            return Err(SecretFlaw::Body);
+        };
+        let owner = ownership::marked_in(metadata);
+        metadata.set("namespace", namespace.as_str());
+        let mut body = Erased::default();
+        serde_json::to_writer(&mut body, &document.root).map_err(|_| SecretFlaw::Body)?;
+        let object = Self {
+            kind: SECRET.clone(),
+            namespace: Some(namespace.clone()),
+            name,
+            body: Body::Sealed(body.into_bytes()),
+        };
+        Ok((object, owner))
     }
 
     pub fn kind(&self) -> &ObjectKind {
@@ -69,14 +136,54 @@ impl NewObject {
         &self.name
     }
 
-    pub fn value(&self) -> &Value {
-        &self.value
+    pub fn value(&self) -> Option<&Value> {
+        match &self.body {
+            Body::Open(value) => Some(value),
+            Body::Sealed(_) => None,
+        }
     }
 
     fn is_at(&self, answer: &Value) -> bool {
         seat(&self.kind, &self.kind.api_version(), answer)
             .is_ok_and(|(namespace, name)| namespace == self.namespace && name == self.name)
     }
+
+    fn is_added(&self, answer: &Added) -> bool {
+        let namespace = answer.metadata.namespace.as_deref();
+        answer.api_version == self.kind.api_version()
+            && answer.kind == self.kind.kind()
+            && answer.metadata.name == self.name.as_str()
+            && namespace == self.namespace.as_ref().map(Namespace::as_str)
+    }
+}
+
+fn values(part: Option<&Node>, at: &str, is_fit: impl Fn(&str) -> bool) -> Result<(), SecretFlaw> {
+    let mistyped = |path: String, wanted| Err(SecretFlaw::Type { path, wanted });
+    let fields = match part {
+        None | Some(Node::Null) => return Ok(()),
+        Some(Node::Map(fields)) => fields,
+        Some(_) => return mistyped(at.to_owned(), "object"),
+    };
+    for (key, value) in fields {
+        let path = || format!("{at}.{key}");
+        match value.text() {
+            None => return mistyped(path(), "string"),
+            Some(text) if !is_fit(text) => return Err(SecretFlaw::Encoding { path: path() }),
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_base64(text: &str) -> bool {
+    let signs = || text.bytes().filter(|sign| !matches!(sign, b'\r' | b'\n'));
+    let bare = signs().take_while(|sign| *sign != b'=').count();
+    let pads = signs().count() - bare;
+    let is_of_it = |sign: u8| sign.is_ascii_alphanumeric() || matches!(sign, b'+' | b'/');
+    (bare + pads).is_multiple_of(4)
+        && pads <= PADS
+        && signs().take(bare).all(is_of_it)
+        && signs().skip(bare).all(|sign| sign == b'=')
 }
 
 impl Client {
@@ -89,12 +196,19 @@ impl Client {
     }
 
     async fn add(&self, object: &NewObject, dry: bool) -> Result<Taken, Error> {
+        match &object.body {
+            Body::Open(value) => self.add_open(object, value, dry).await,
+            Body::Sealed(body) => self.add_sealed(object, body, dry).await,
+        }
+    }
+
+    async fn add_open(&self, object: &NewObject, value: &Value, dry: bool) -> Result<Taken, Error> {
         let path = written(place(&object.kind, object.namespace.as_ref())?, dry);
-        let call = Call::new(Method::POST, "create", path).json(JSON, &object.value)?;
+        let call = Call::new(Method::POST, "create", path).json(JSON, value)?;
         let (headers, body) = self.wire.headed(call).await?;
         let answer: Value = self.wire.decode(&body)?;
         if !object.is_at(&answer) {
-            return Err(Error::broken("the cluster answered with another object"));
+            return Err(another());
         }
         let uid = answer.pointer("/metadata/uid").and_then(Value::as_str);
         Ok(Taken {
@@ -102,6 +216,30 @@ impl Client {
             warnings: warnings(&self.wire, &headers),
         })
     }
+
+    async fn add_sealed(
+        &self,
+        object: &NewObject,
+        body: &Bytes,
+        dry: bool,
+    ) -> Result<Taken, Error> {
+        let path = written(Path::of(&object.kind, object.namespace.as_ref()), dry);
+        let call = Call::new(Method::POST, "create", path).sealed(body.clone());
+        let (headers, body) = self.wire.headed(call).await?;
+        let answer: Added = self.wire.decode(&body)?;
+        if !object.is_added(&answer) {
+            return Err(another());
+        }
+        let is_warned = headers.contains_key(WARNING);
+        Ok(Taken {
+            uid: address::uid(answer.metadata.uid),
+            warnings: is_warned.then(|| left_out("")).into_iter().collect(),
+        })
+    }
+}
+
+fn another() -> Error {
+    Error::broken("the cluster answered with another object")
 }
 
 fn warnings(wire: &Wire, headers: &HeaderMap) -> Vec<String> {

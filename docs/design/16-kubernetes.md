@@ -149,8 +149,8 @@ workloads do not depend on it.
 `Everything` account, which the cluster would let read them, Keel does not ask. With the switch on
 the account may `get` and `list` Secrets: a person with `kube.secret.read` sees which there are and
 the names of their keys, and a value takes `kube.secret.reveal` (section 5). Helm releases depend on
-the same switch. There is no narrower right for names alone: `list` on Secrets returns their
-contents.
+the same switch, and so does the creation of a Secret from YAML at the level `full` (section 6).
+There is no narrower right for names alone: `list` on Secrets returns their contents.
 
 **The terminal of a pod** has a switch of its own, "Let Keel open a terminal in pods", `terminal` of
 `kube_cluster`. It is off unless the administrator turns it on, also in every cluster connected
@@ -246,7 +246,10 @@ description of the whole API, and the binary is limited in size.
   control characters, and neither `.` nor `..`.
 - An object of any kind is deleted only with the `uid` that was shown, so a new object with the same
   name stays, and what it owns goes in the background. Reading,
-  writing and deleting objects this way refuses Secrets before anything is sent.
+  writing and deleting objects this way refuses Secrets before anything is sent. A Secret is read and
+  created by calls of its own, which leave out the words of the cluster in an error or a warning.
+- A buffer with the answer of the cluster or with the body of a new Secret that has to grow moves to a
+  larger one and erases the old.
 - What a cluster serves is read from `/apis` in one summed answer, and only resources with `get` and
   `list` are kept. A cluster that answers with the bare list of its groups has custom kinds that are
   not known (`Discovery::Unknown`), which is not the same as having none: a manifest made then would
@@ -624,9 +627,9 @@ address of the pod, the container, the shell and the window, and `keel.pipe.clos
 of bytes. What is typed and what the shell answers is written nowhere: not to the audit, not to the
 log, not to an error. The log of the panel gets the address of the pod and the reason of the end.
 
-**Secrets** have three functions of their own in `secrets.rs`, and nothing else shows them. The menu
-entry is always there; with the switch of section 3 off each of the three answers `secrets_off`
-before anything is sent to the cluster.
+**Secrets** have three functions of their own in `secrets.rs`, and nothing else shows them; they are
+created from YAML with the other objects (section 6). The menu entry is always there; with the switch
+of section 3 off each of the three answers `secrets_off` before anything is sent to the cluster.
 
 `kube.secret.list` is a list like the others, without a deletion. A cluster that refuses tables gives
 names without types and numbers of keys.
@@ -833,10 +836,10 @@ cluster refuses an action, the person reads its words, and the audit holds only 
 answer.
 
 **New objects are created from YAML.** The button stands above the lists of what a person writes: the
-kinds `work` and `full` may change, the custom kinds and all workloads. Secrets, nodes, pods, replica
-sets, events, endpoints, leases, resource slices, webhook configurations and the objects of Flux and
-KEDA have none, and nobody without the permission `kube.object.create` sees it. Two functions open and
-check the text and a third creates, all with that permission:
+kinds `work` and `full` may change, Secrets among them, the custom kinds and all workloads. Nodes,
+pods, replica sets, events, endpoints, leases, resource slices, webhook configurations and the
+objects of Flux and KEDA have none, and nobody without the permission `kube.object.create` sees it.
+Two functions open and check the text and a third creates, all with that permission:
 
 | Function | Does |
 |----------|------|
@@ -871,20 +874,36 @@ leaves.
 
 `Gate::creates` decides what is closed, before the cluster is asked: `view` creates nothing, `work`
 creates the kinds it may change, `full` the others and the custom kinds. Objects of the whole cluster
-need `full` in the whole cluster. The namespace `keel-access` and everything in it, a Secret and a
-kind without an address in Keel are closed at any level. The access of the cluster is read again
-before each write, and a change of it stops the creation.
+need `full` in the whole cluster. A Secret needs `full` and the switch of section 3, and
+`secrets_off` says that the switch is missing. The namespace `keel-access` and everything in it and a
+kind without an address in Keel, a `Secret` of another group too, are closed at any level. The access
+of the cluster is read again before each write, and a change of it stops the creation.
+
+**A Secret** also needs `kube.secret.read` of the person, because `exists` would otherwise tell the
+names of Secrets to someone who may not see them; without it the object is closed with
+`create_unseen`. Its values are held apart from those of other objects. The text is copied once, the
+values read from it go straight into the body of the request, and both are erased when the call is
+over, with every buffer in between; only its name, labels, type and the mark of its manager are
+copied out, and of the answer only the name and the `uid` are read. Past that border nothing is ours
+to erase: the parameters of the call in the kernel, the buffers of the YAML reader, and those of HTTP
+and TLS on the way to the cluster. The words of the cluster about a Secret never leave the client,
+since they can repeat a value: a refusal is told by its status, warnings by one phrase that there
+were some. So Keel looks itself at what people get wrong most often: a value of `data` or
+`stringData` that is not a text, and one of `data` that is not base64, are refused with the path of
+the key before the cluster is asked.
 
 Some texts are created only with `agreed`, which the server compares with what it finds in that same
 call. It asks for it when a pod or a template of pods anywhere in the text has `privileged`,
 `hostPID`, `hostIPC`, `hostNetwork`, `hostProcess`, a `hostPath` or the capabilities `ALL` or
 `SYS_ADMIN`; when a PersistentVolume names a folder of a node (`hostPath`, `local`); for a Role, a
-ClusterRole and their bindings; for every object of `admissionregistration.k8s.io`, since a webhook is
-given what is written to the cluster, Secrets among it, and like a policy can change or refuse it; for
-an APIService with a `spec.service` and a CustomResourceDefinition whose `spec.conversion.strategy` is
-`Webhook`, since both hand the objects of their kinds to another service; and when the object carries
-a mark of Flux or Argo CD. Keel warns and does not forbid: what may run is for the cluster to decide,
-with Pod Security or a policy, or else no agent of the nodes could be installed.
+ClusterRole and their bindings; for a Secret of the type `kubernetes.io/service-account-token`, which
+asks the cluster for a key of a service account that does not expire; for every object of
+`admissionregistration.k8s.io`, since a webhook is given what is written to the cluster, Secrets
+among it, and like a policy can change or refuse it; for an APIService with a `spec.service` and a
+CustomResourceDefinition whose `spec.conversion.strategy` is `Webhook`, since both hand the objects
+of their kinds to another service; and when the object carries a mark of Flux or Argo CD. Keel warns
+and does not forbid: what may run is for the cluster to decide, with Pod Security or a policy, or
+else no agent of the nodes could be installed.
 
 This is a guard against a text pasted without reading and not a limit of `work`. Whoever may create a
 Deployment can give its pods any Secret and any service account of the namespace, also when the switch
@@ -1293,4 +1312,5 @@ The creation from YAML is proven there with the levels `work` and `full`: the sa
 left alone when the text is sent again, a mistyped field keeps the whole text from being created, a
 warning of Pod Security reaches the person and a privileged pod waits for the consent, a quota stops a
 text in the middle, and a namespace, an object in it and a custom object come from one text. The
-values of the text are in no table and in no log.
+values of the text are in no table and in no log. A Secret is refused at `work` and with the switch
+off, and at `full` with it on the sample and one with `data` come to the cluster with their values.

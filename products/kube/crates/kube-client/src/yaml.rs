@@ -4,6 +4,7 @@ use std::fmt;
 use std::mem;
 
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::document::{self, CLOSES, Node, OPENS, Rules, is_break, marked, may_start};
 
@@ -29,7 +30,31 @@ const OBJECT: Rules = Rules {
 pub struct Document {
     pub line: usize,
     pub end_line: usize,
-    pub value: Value,
+    pub(crate) root: Node,
+}
+
+impl Document {
+    pub fn text(&self, path: &[&str]) -> Option<&str> {
+        self.root.at(path)?.text()
+    }
+
+    pub fn holds(&self, path: &[&str]) -> bool {
+        self.root
+            .at(path)
+            .is_some_and(|node| !matches!(node, Node::Null))
+    }
+
+    pub fn is_list(&self, path: &[&str]) -> bool {
+        matches!(self.root.at(path), Some(Node::List(_)))
+    }
+
+    pub fn remove(&mut self, path: &[&str]) -> bool {
+        self.root.remove(path)
+    }
+
+    pub fn into_value(self) -> Value {
+        self.root.into_value()
+    }
 }
 
 impl fmt::Debug for Document {
@@ -39,7 +64,7 @@ impl fmt::Debug for Document {
 }
 
 pub fn read(text: &str) -> Result<Value, Flaw> {
-    single(plain(text)?, &Cell::new(VALUES_CAP))
+    single(plain(text)?, &Cell::new(VALUES_CAP)).map(Node::into_value)
 }
 
 pub fn read_many(text: &str) -> Result<Vec<Document>, Flaw> {
@@ -47,14 +72,14 @@ pub fn read_many(text: &str) -> Result<Vec<Document>, Flaw> {
     parts(plain(text)?)?
         .into_iter()
         .map(|part| {
-            let value = single(part.text, &values).map_err(|flaw| Flaw {
+            let root = single(part.text, &values).map_err(|flaw| Flaw {
                 line: (part.line + flaw.line - 1).min(part.end_line),
                 ..flaw
             })?;
             Ok(Document {
                 line: part.line,
                 end_line: part.end_line,
-                value,
+                root,
             })
         })
         .collect()
@@ -141,11 +166,11 @@ fn plain(text: &str) -> Result<&str, Flaw> {
     }
 }
 
-fn single(text: &str, values: &Cell<usize>) -> Result<Value, Flaw> {
-    let value = parsed(text, values)?;
+fn single(text: &str, values: &Cell<usize>) -> Result<Node, Flaw> {
+    let root = parsed(text, values)?;
     match anchored_twice(text) {
         Some(place) if is_linked(text) => Err(Flaw::at(Defect::Unfolds, text, place)),
-        _ => Ok(value),
+        _ => Ok(root),
     }
 }
 
@@ -178,9 +203,9 @@ fn weight(value: &Value) -> usize {
     }
 }
 
-fn parsed(text: &str, values: &Cell<usize>) -> Result<Value, Flaw> {
+fn parsed(text: &str, values: &Cell<usize>) -> Result<Node, Flaw> {
     match document::load_within(text, &OBJECT, values)? {
-        root @ Node::Map(_) => Ok(root.into_value()),
+        root @ Node::Map(_) => Ok(root),
         _ => Err(Flaw::at(Defect::Shape, text, 0)),
     }
 }
@@ -254,12 +279,10 @@ fn anchored_twice(text: &str) -> Option<usize> {
 
 fn is_linked(text: &str) -> bool {
     let mut before = ' ';
-    let unlinked: String = text
-        .chars()
-        .map(|sign| {
-            let starts = may_start(mem::replace(&mut before, sign));
-            if sign == '*' && starts { '@' } else { sign }
-        })
-        .collect();
-    unlinked != text && parsed(&unlinked, &Cell::new(VALUES_CAP)).is_err()
+    let mut unlinked = Zeroizing::new(String::with_capacity(text.len()));
+    unlinked.extend(text.chars().map(|sign| {
+        let starts = may_start(mem::replace(&mut before, sign));
+        if sign == '*' && starts { '@' } else { sign }
+    }));
+    unlinked.as_str() != text && parsed(&unlinked, &Cell::new(VALUES_CAP)).is_err()
 }

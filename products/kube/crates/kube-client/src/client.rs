@@ -5,6 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use reqwest::dns::{self, Addrs, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap};
@@ -19,7 +20,8 @@ use zeroize::Zeroizing;
 
 use crate::address::{Namespace, ObjectName, Path, Pinned, Resource, Scope, Server};
 use crate::credential::{Bearer, Credential};
-use crate::error::{Error, clip, refused};
+use crate::erased::Erased;
+use crate::error::{Error, clip, left_out, refused};
 use crate::model::Page;
 use crate::pages::{HEAVY_PAGE, MARK_CAP, METADATA, METADATA_KIND, PAGE, Placed, Tries};
 use crate::tls::{self, Authority, Certificate, Names};
@@ -283,7 +285,8 @@ pub(crate) struct Call {
     path: Path,
     accept: &'static str,
     headers: HeaderMap,
-    content: Option<(&'static str, Vec<u8>)>,
+    content: Option<(&'static str, Bytes)>,
+    is_wordless: bool,
 }
 
 impl Call {
@@ -295,6 +298,7 @@ impl Call {
             accept: JSON,
             headers: HeaderMap::new(),
             content: None,
+            is_wordless: false,
         }
     }
 
@@ -311,8 +315,14 @@ impl Call {
     pub(crate) fn json(mut self, kind: &'static str, body: &Value) -> Result<Self, Error> {
         let body = serde_json::to_vec(body)
             .map_err(|_| Error::invalid("body", "the request cannot be written as JSON"))?;
-        self.content = Some((kind, body));
+        self.content = Some((kind, body.into()));
         Ok(self)
+    }
+
+    pub(crate) fn sealed(mut self, body: Bytes) -> Self {
+        self.content = Some((JSON, body));
+        self.is_wordless = true;
+        self
     }
 }
 
@@ -396,7 +406,7 @@ impl Wire {
     }
 
     pub(crate) async fn accepted(&self, call: Call, patience: Duration) -> Result<Response, Error> {
-        let asked = call.path.asked(call.verb);
+        let (asked, is_wordless) = (call.path.asked(call.verb), call.is_wordless);
         let response = self.sent(call, Instant::now() + patience).await?;
         let status = response.status();
         if status.is_success() {
@@ -405,7 +415,11 @@ impl Wire {
         let body = self
             .refusal(response, Instant::now() + self.limits.answer)
             .await;
-        Err(refused(status, &body, asked, |text| self.say(text)))
+        Err(if is_wordless {
+            refused(status, &body, asked, left_out).wordless()
+        } else {
+            refused(status, &body, asked, |text| self.say(text))
+        })
     }
 
     pub(crate) async fn sent(&self, call: Call, until: Instant) -> Result<Response, Error> {
@@ -475,14 +489,14 @@ impl Wire {
         if announced > cap {
             return Err(Error::TooLarge);
         }
-        let mut body = Zeroizing::new(Vec::with_capacity(announced));
+        let mut body = Erased::with_capacity(announced);
         while let Some(chunk) = response.chunk().await.map_err(|error| self.torn(&error))? {
             if body.len() + chunk.len() > cap {
                 return Err(Error::TooLarge);
             }
-            body.extend_from_slice(&chunk);
+            body.push(&chunk);
         }
-        Ok(body)
+        Ok(body.into_inner())
     }
 
     pub(crate) async fn list<T: DeserializeOwned + Placed>(

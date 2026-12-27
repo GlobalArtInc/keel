@@ -135,7 +135,7 @@ export interface Refusal {
     | 'create_full'
     | 'create_unknown'
     | 'create_own'
-    | 'create_secret';
+    | 'create_unseen';
   title: string;
   text: string;
 }

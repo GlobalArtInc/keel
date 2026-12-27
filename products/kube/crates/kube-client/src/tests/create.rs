@@ -1,10 +1,15 @@
 use serde_json::{Value, json};
 
 use super::server::{Cluster, Reply, TOKEN};
-use crate::address::ObjectKind;
+use crate::address::{Namespace, ObjectKind};
 use crate::catalog::by_id;
-use crate::create::NewObject;
+use crate::create::{NewObject, SecretFlaw};
 use crate::error::{Error, Outcome};
+use crate::ownership::Owner;
+use crate::yaml::read_many;
+
+const VALUE: &str = "words-of-the-owner";
+const UNSAID: &str = "the words of the cluster are left out";
 
 fn settings() -> Value {
     json!({
@@ -145,5 +150,134 @@ async fn an_answer_that_is_lost_or_about_another_object_is_not_a_refusal() {
         let error = cluster.client().create(&object).await.unwrap_err();
         assert_eq!(error.outcome(), Outcome::Lost, "{error:?}");
         assert_eq!(cluster.seen().len(), 1);
+    }
+}
+
+fn secret(text: &str) -> Result<(NewObject, Option<Owner>), SecretFlaw> {
+    let mut document = read_many(text).unwrap().pop().unwrap();
+    document.remove(&["metadata", "uid"]);
+    document.remove(&["metadata", "annotations", "applied"]);
+    NewObject::secret(document, &Namespace::parse("shop").unwrap())
+}
+
+#[tokio::test]
+async fn a_secret_is_sent_as_it_was_read_and_its_answer_is_not_repeated() {
+    let text = r#"
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db
+  uid: old
+  labels:
+    kustomize.toolkit.fluxcd.io/name: apps
+  annotations:
+    note: 'a "b" \ é'
+    applied: words-of-the-owner
+type: Opaque
+immutable: true
+data:
+  empty: ''
+  password: |
+    d29yZHMt
+    b2YtdGhlLW93bmVy
+stringData:
+  greeting: |
+    hello
+      there
+"#;
+    let (object, owner) = secret(text).unwrap();
+    assert_eq!(owner.unwrap().name, "apps");
+    assert_eq!(object.value(), None);
+    assert_eq!(format!("{object:?}"), "NewObject(Secret shop/\"db\")");
+
+    let warning = [format!("299 - \"{VALUE} is weak\"")];
+    let cluster = Cluster::start(move |seen| {
+        let mut made = seen.json();
+        made["metadata"]["uid"] = json!("u-db");
+        answered(&warning, &made.to_string())
+    });
+    let taken = cluster.client().create(&object).await.unwrap();
+    assert_eq!(
+        (taken.uid.as_str(), taken.warnings),
+        ("u-db", vec![UNSAID.to_owned()])
+    );
+    let sent = cluster.seen().pop().unwrap();
+    let path = "/api/v1/namespaces/shop/secrets?";
+    assert!(sent.target.starts_with(path), "{}", sent.target);
+    let expected = json!({
+        "apiVersion": "v1",
+        "data": { "empty": "", "password": "d29yZHMt\nb2YtdGhlLW93bmVy\n" },
+        "immutable": true,
+        "kind": "Secret",
+        "metadata": {
+            "annotations": { "note": r#"a "b" \ é"# },
+            "labels": { "kustomize.toolkit.fluxcd.io/name": "apps" },
+            "name": "db",
+            "namespace": "shop",
+        },
+        "stringData": { "greeting": "hello\n  there\n" },
+        "type": "Opaque",
+    });
+    assert_eq!(sent.body, expected.to_string());
+}
+
+#[test]
+fn a_value_that_a_secret_cannot_hold_is_named_by_its_key() {
+    let mistyped = |path: &str, wanted| {
+        let path = path.to_owned();
+        Some(SecretFlaw::Type { path, wanted })
+    };
+    let unpacked = Some(SecretFlaw::Encoding {
+        path: "data.key".to_owned(),
+    });
+    for (part, flaw) in [
+        ("data: { key: 'YQ==' }", None),
+        (r#"data: { key: "Y\r\nQ==" }"#, None),
+        ("data:", None),
+        ("stringData: { key: 'not base64' }", None),
+        ("data: { key: 'YQ' }", unpacked.clone()),
+        ("data: { key: 'YQ=a' }", unpacked.clone()),
+        ("data: { key: 'Y===' }", unpacked.clone()),
+        ("data: { key: 'YQ-_' }", unpacked.clone()),
+        ("data: { key: 'Y Q=' }", unpacked),
+        ("data: { key: 1234 }", mistyped("data.key", "string")),
+        ("stringData: { key: }", mistyped("stringData.key", "string")),
+        ("stringData: [a]", mistyped("stringData", "object")),
+    ] {
+        let head = "apiVersion: v1\nkind: Secret\nmetadata: { name: db }\n";
+        assert_eq!(secret(&format!("{head}{part}")).err(), flaw, "{part}");
+    }
+    for head in [
+        "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: db }",
+        "apiVersion: v2\nkind: Secret\nmetadata: { name: db }",
+        "apiVersion: v1\nkind: Secret\nmetadata: { name: '' }",
+        "apiVersion: v1\nkind: Secret\nmetadata: { name: db, resourceVersion: '4' }",
+    ] {
+        assert_eq!(secret(head).err(), Some(SecretFlaw::Body), "{head}");
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_about_a_secret_keeps_its_status_and_none_of_its_words() {
+    let causes = json!([{ "field": VALUE, "message": VALUE }]);
+    let told = json!({ "message": VALUE, "details": { "causes": causes } });
+    let there = json!({ "message": VALUE, "reason": "AlreadyExists" });
+    let hook = json!({ "message": "admission webhook \"a\" does not support dry run" });
+    for (status, body, is_unrehearsed) in [
+        (400, hook, true),
+        (400, told.clone(), false),
+        (403, told.clone(), false),
+        (409, there, false),
+        (422, told.clone(), false),
+        (503, told, false),
+    ] {
+        let cluster = Cluster::start(move |_| Reply::Json(status, body.clone()));
+        let text = "apiVersion: v1\nkind: Secret\nmetadata: { name: db }\n";
+        let (object, _) = secret(text).unwrap();
+        let error = cluster.client().create(&object).await.unwrap_err();
+        assert_eq!(error.status(), Some(status));
+        assert_eq!(matches!(error, Error::Exists { .. }), status == 409);
+        assert_eq!(error.is_unrehearsed(), is_unrehearsed, "{status}");
+        assert!(!format!("{error:?}").contains(VALUE), "{error:?}");
     }
 }

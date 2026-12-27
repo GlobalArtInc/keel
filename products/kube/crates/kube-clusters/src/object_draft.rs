@@ -4,30 +4,41 @@ use std::mem;
 use keel::prelude::*;
 use keel_kube_client::account::CustomKind;
 use keel_kube_client::ownership::Owner;
-use keel_kube_client::{Namespace, NewObject, Object, ObjectKind, catalog, yaml};
+use keel_kube_client::{Namespace, NewObject, Object, ObjectKind, SecretFlaw, catalog, yaml};
 
 use crate::custom_kinds::is_secret;
 use crate::namespace_facts::NAMESPACE;
 use crate::object_place::Making;
 use crate::object_risks::{self, Risk};
+use crate::workload_page::label;
+use crate::workload_refusal::ERROR_TYPE;
 use crate::workload_yaml::{LAST_APPLIED, LAST_APPLIED_SHOWN, TEXT, flawed};
 
 pub(crate) const OBJECTS_MAX: usize = 50;
 const ERROR_EMPTY: &str = "kube.object.create.error.empty";
 const ERROR_MANY: &str = "kube.object.create.error.many";
 const ERROR_BODY: &str = "kube.object.create.error.body";
+const ERROR_BASE64: &str = "kube.object.create.error.base64";
 const ANY_PLURAL: &str = "objects";
 const LIST: &str = "List";
 const DEFINITION: &str = "definition";
 const STATUS: &str = "status";
-const OF_THE_CLUSTER: [(&str, &str); 7] = [
-    ("uid", "metadata.uid"),
-    ("resourceVersion", "metadata.resourceVersion"),
-    ("generation", "metadata.generation"),
-    ("creationTimestamp", "metadata.creationTimestamp"),
-    ("managedFields", "metadata.managedFields"),
-    ("selfLink", "metadata.selfLink"),
-    ("ownerReferences", "metadata.ownerReferences"),
+const METADATA: &str = "metadata";
+const NAMED: [&str; 2] = [METADATA, "name"];
+const PLACED: [&str; 2] = [METADATA, "namespace"];
+const OF_THE_CLUSTER: [(&[&str], &str); 9] = [
+    (&[STATUS], STATUS),
+    (&[METADATA, "uid"], "metadata.uid"),
+    (&[METADATA, "resourceVersion"], "metadata.resourceVersion"),
+    (&[METADATA, "generation"], "metadata.generation"),
+    (
+        &[METADATA, "creationTimestamp"],
+        "metadata.creationTimestamp",
+    ),
+    (&[METADATA, "managedFields"], "metadata.managedFields"),
+    (&[METADATA, "selfLink"], "metadata.selfLink"),
+    (&[METADATA, "ownerReferences"], "metadata.ownerReferences"),
+    (&[METADATA, "annotations", LAST_APPLIED], LAST_APPLIED_SHOWN),
 ];
 
 pub(crate) type KindName = (String, String);
@@ -42,7 +53,13 @@ pub(crate) struct Draft {
     pub name: Option<String>,
     pub left_out: Vec<&'static str>,
     pub risks: BTreeSet<Risk>,
-    value: Value,
+    body: Body,
+}
+
+enum Body {
+    Open(Value),
+    Sealed(yaml::Document),
+    Taken,
 }
 
 pub(crate) fn read(text: &str) -> Result<Vec<Draft>> {
@@ -61,33 +78,41 @@ pub(crate) fn read(text: &str) -> Result<Vec<Draft>> {
 }
 
 impl Draft {
-    fn of(document: yaml::Document) -> Self {
-        let mut value = document.value;
-        let text = |pointer: &str| {
-            let text = value.pointer(pointer).and_then(Value::as_str);
-            text.filter(|text| !text.is_empty()).map(str::to_owned)
+    fn of(mut document: yaml::Document) -> Self {
+        let text = |path: &[&str]| {
+            let text = document.text(path).filter(|text| !text.is_empty());
+            text.map(str::to_owned)
         };
-        let misread = || match value.pointer("/metadata/namespace") {
-            None | Some(Value::Null | Value::String(_)) => None,
-            Some(_) => Some(String::new()),
-        };
-        let namespace = text("/metadata/namespace").or_else(misread);
-        let name = text("/metadata/name");
-        let kind = text("/kind").unwrap_or_default();
-        let api = text("/apiVersion").unwrap_or_default();
+        let is_misread = document.text(&PLACED).is_none() && document.holds(&PLACED);
+        let namespace = text(&PLACED).or_else(|| is_misread.then(String::new));
+        let name = text(&NAMED);
+        let kind = text(&["kind"]).unwrap_or_default();
+        let api = text(&["apiVersion"]).unwrap_or_default();
         let (group, version) = api.split_once('/').unwrap_or(("", api.as_str()));
-        let left_out = without_the_cluster(&mut value);
+        let left_out = without_the_cluster(&mut document);
+        let (line, end_line) = (document.line, document.end_line);
+        let entry = catalog::by_kind(group, &kind);
+        let (risks, body) = if may_hold_secrets(&kind, &document) {
+            let head = json!({ "type": document.text(&["type"]) });
+            (
+                object_risks::of(group, entry, &head),
+                Body::Sealed(document),
+            )
+        } else {
+            let value = document.into_value();
+            (object_risks::of(group, entry, &value), Body::Open(value))
+        };
         Self {
-            line: document.line,
-            end_line: document.end_line,
-            risks: object_risks::of(group, catalog::by_kind(group, &kind), &value),
+            line,
+            end_line,
+            risks,
             group: group.to_owned(),
             version: version.to_owned(),
             kind,
             namespace,
             name,
             left_out,
-            value,
+            body,
         }
     }
 
@@ -108,7 +133,10 @@ impl Draft {
     }
 
     pub(crate) fn is_list(&self) -> bool {
-        self.kind == LIST || (self.kind.ends_with(LIST) && self.value["items"].is_array())
+        match &self.body {
+            Body::Sealed(document) => is_list(&self.kind, document),
+            Body::Open(_) | Body::Taken => false,
+        }
     }
 
     pub(crate) fn new_namespace(&self) -> Option<&str> {
@@ -116,7 +144,10 @@ impl Draft {
     }
 
     pub(crate) fn defines(&self) -> Option<KindName> {
-        let text = |pointer: &str| self.value.pointer(pointer)?.as_str().map(str::to_owned);
+        let Body::Open(value) = &self.body else {
+            return None;
+        };
+        let text = |pointer: &str| value.pointer(pointer)?.as_str().map(str::to_owned);
         self.is(DEFINITION)
             .then(|| Some((text("/spec/group")?, text("/spec/names/kind")?)))
             .flatten()
@@ -131,11 +162,16 @@ impl Draft {
         kind: &ObjectKind,
         namespace: Option<&Namespace>,
     ) -> Result<(NewObject, Option<Owner>)> {
-        let misshapen = |_| KeelError::validation(ERROR_BODY).param("path", "metadata");
-        let mut value = mem::take(&mut self.value);
+        let mut value = match (mem::replace(&mut self.body, Body::Taken), namespace) {
+            (Body::Open(value), _) => value,
+            (Body::Sealed(document), Some(namespace)) => {
+                return NewObject::secret(document, namespace).map_err(unfit);
+            }
+            (Body::Sealed(_), None) | (Body::Taken, _) => return Err(misshapen()),
+        };
         if let (Some(namespace), Some(metadata)) = (
             namespace,
-            value.get_mut("metadata").and_then(Value::as_object_mut),
+            value.get_mut(METADATA).and_then(Value::as_object_mut),
         ) {
             metadata.insert("namespace".to_owned(), json!(namespace.as_str()));
         }
@@ -144,35 +180,42 @@ impl Draft {
             "kind": value["kind"],
             "metadata": value["metadata"],
         });
-        let owner = Object::of(kind, head).map_err(misshapen)?.marked();
-        let object = NewObject::of(kind, value).map_err(misshapen)?;
+        let owner = Object::of(kind, head).map_err(|_| misshapen())?.marked();
+        let object = NewObject::of(kind, value).map_err(|_| misshapen())?;
         Ok((object, owner))
     }
 }
 
-fn without_the_cluster(value: &mut Value) -> Vec<&'static str> {
-    let mut left_out = Vec::new();
-    let Some(fields) = value.as_object_mut() else {
-        return left_out;
-    };
-    if fields.shift_remove(STATUS).is_some() {
-        left_out.push(STATUS);
-    }
-    let Some(metadata) = fields.get_mut("metadata").and_then(Value::as_object_mut) else {
-        return left_out;
-    };
-    for (key, path) in OF_THE_CLUSTER {
-        if metadata.shift_remove(key).is_some() {
-            left_out.push(path);
+fn is_list(kind: &str, document: &yaml::Document) -> bool {
+    kind == LIST || (kind.ends_with(LIST) && document.is_list(&["items"]))
+}
+
+fn may_hold_secrets(kind: &str, document: &yaml::Document) -> bool {
+    kind.is_empty() || is_secret(kind) || is_list(kind, document)
+}
+
+fn misshapen() -> KeelError {
+    KeelError::validation(ERROR_BODY).param("path", METADATA)
+}
+
+fn unfit(flaw: SecretFlaw) -> KeelError {
+    match flaw {
+        SecretFlaw::Body => misshapen(),
+        SecretFlaw::Type { path, wanted } => KeelError::validation(ERROR_TYPE)
+            .param("path", label(&path))
+            .param("type", wanted),
+        SecretFlaw::Encoding { path } => {
+            KeelError::validation(ERROR_BASE64).param("path", label(&path))
         }
     }
-    let annotations = metadata
-        .get_mut("annotations")
-        .and_then(Value::as_object_mut);
-    if annotations.is_some_and(|own| own.shift_remove(LAST_APPLIED).is_some()) {
-        left_out.push(LAST_APPLIED_SHOWN);
-    }
-    left_out
+}
+
+fn without_the_cluster(document: &mut yaml::Document) -> Vec<&'static str> {
+    OF_THE_CLUSTER
+        .into_iter()
+        .filter(|(path, _)| document.remove(path))
+        .map(|(_, shown)| shown)
+        .collect()
 }
 
 #[cfg(test)]
@@ -245,10 +288,7 @@ metadata: { name: three }
             })
             .to_string(),
         );
-        let mut expected = vec![STATUS];
-        expected.extend(OF_THE_CLUSTER.map(|(_, path)| path));
-        expected.push(LAST_APPLIED_SHOWN);
-        assert_eq!(drafts[0].left_out, expected);
+        assert_eq!(drafts[0].left_out, OF_THE_CLUSTER.map(|(_, path)| path));
 
         let kind = ObjectKind::of(catalog::by_id("deployment").expect("a kind"), "v1");
         let shop = Namespace::parse("shop").expect("a namespace");
@@ -257,11 +297,11 @@ metadata: { name: three }
         assert_eq!(owner, None);
         assert_eq!(
             object.value(),
-            &json!({
+            Some(&json!({
                 "apiVersion": "apps/v1", "kind": "Deployment",
                 "metadata": { "name": "web", "annotations": { "team": "shop" }, "namespace": "shop" },
                 "spec": { "replicas": 1 },
-            })
+            }))
         );
     }
 

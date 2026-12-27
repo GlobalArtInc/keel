@@ -7,6 +7,7 @@ mod credential;
 mod definitions;
 mod discovery;
 mod document;
+mod erased;
 mod error;
 mod events;
 mod exec;
@@ -42,7 +43,7 @@ mod tests;
 
 pub use address::{Name, Namespace, ObjectKind, ObjectName, Pinned, Scope, Server};
 pub use client::{Access, Client, FIELD_MANAGER, Version};
-pub use create::{NewObject, Taken};
+pub use create::{NewObject, SecretFlaw, Taken};
 pub use credential::{Credential, SecretBytes, SecretText};
 pub use definitions::{Definition, Definitions};
 pub use discovery::{Discovery, Found, Served};

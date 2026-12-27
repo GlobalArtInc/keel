@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use crate::address::{Namespace, ObjectName, group_of, is_group, is_kind, uid};
+use crate::document::Node;
 use crate::error::Error;
 use crate::model::{Kind, Meta, Workload};
 use crate::objects::Object;
@@ -301,6 +302,18 @@ pub(crate) fn marked(
     annotations: &BTreeMap<String, String>,
 ) -> Option<Owner> {
     tracked(labels, annotations.get(ARGO_TRACKING).map(String::as_str))
+}
+
+pub(crate) fn marked_in(metadata: &Node) -> Option<Owner> {
+    let labels = match metadata.entry("labels") {
+        Some(Node::Map(labels)) => labels
+            .iter()
+            .filter_map(|(key, value)| Some((key.clone(), value.text()?.to_owned())))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    let tracking = metadata.at(&["annotations", ARGO_TRACKING]);
+    tracked(&labels, tracking.and_then(Node::text))
 }
 
 pub(crate) fn tracked(labels: &BTreeMap<String, String>, tracking: Option<&str>) -> Option<Owner> {

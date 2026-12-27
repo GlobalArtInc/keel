@@ -5,7 +5,7 @@ use keel_kube_client::catalog::Entry;
 use crate::workload_yaml::written;
 
 const NAME: &str = "my-object";
-const SAMPLES: [(&str, &str); 22] = [
+const SAMPLES: [(&str, &str); 23] = [
     ("autoscaler", include_str!("samples/autoscaler.yaml")),
     ("config_map", include_str!("samples/config_map.yaml")),
     ("cron_job", include_str!("samples/cron_job.yaml")),
@@ -27,6 +27,7 @@ const SAMPLES: [(&str, &str); 22] = [
     ),
     ("role", include_str!("samples/role.yaml")),
     ("role_binding", include_str!("samples/role_binding.yaml")),
+    ("secret", include_str!("samples/secret.yaml")),
     ("service", include_str!("samples/service.yaml")),
     (
         "service_account",

@@ -1,5 +1,6 @@
 use reqwest::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use zeroize::Zeroizing;
 
 use crate::tls::CertificateFault;
 
@@ -7,6 +8,8 @@ const TEXT_CAP: usize = 500;
 const CAUSE_CAP: usize = 100;
 const EXISTS: &str = "AlreadyExists";
 const LEFT_OUT: &str = "the words of the cluster are left out";
+const REHEARSED_BY: &str = "admission webhook ";
+const NOT_REHEARSED: &str = "does not support dry run";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -114,6 +117,17 @@ impl Error {
         }
     }
 
+    pub fn is_unrehearsed(&self) -> bool {
+        match self.cause() {
+            Self::Invalid {
+                status: Some(400),
+                text,
+                ..
+            } => is_unrehearsed(text),
+            _ => false,
+        }
+    }
+
     pub(crate) fn unsent(self) -> Self {
         match self.outcome() {
             Outcome::NotSent => self,
@@ -141,11 +155,12 @@ impl Error {
             Self::Exists { .. } => Self::Exists { text },
             Self::Invalid {
                 status: Some(status),
+                text: said,
                 ..
             } => Self::Invalid {
                 status: Some(status),
                 fields: Vec::new(),
-                text,
+                text: left_out(&said),
             },
             Self::Broken {
                 status: Some(status),
@@ -191,6 +206,18 @@ fn place(namespace: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
+fn is_unrehearsed(text: &str) -> bool {
+    text.starts_with(REHEARSED_BY) && text.ends_with(NOT_REHEARSED)
+}
+
+pub(crate) fn left_out(text: &str) -> String {
+    if is_unrehearsed(text) {
+        format!("{REHEARSED_BY}{NOT_REHEARSED}")
+    } else {
+        LEFT_OUT.to_owned()
+    }
+}
+
 pub(crate) fn clip(text: &str) -> String {
     text.trim()
         .chars()
@@ -205,10 +232,18 @@ pub(crate) struct Asked {
     pub namespace: Option<String>,
 }
 
+struct Said(Zeroizing<String>);
+
+impl<'de> Deserialize<'de> for Said {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        String::deserialize(from).map(|text| Self(Zeroizing::new(text)))
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Refusal {
-    message: Option<String>,
+    message: Option<Said>,
     reason: Option<String>,
     details: Option<Details>,
 }
@@ -222,8 +257,8 @@ struct Details {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Cause {
-    message: Option<String>,
-    field: Option<String>,
+    message: Option<Said>,
+    field: Option<Said>,
 }
 
 pub(crate) fn refused(
@@ -240,11 +275,13 @@ pub(crate) fn refused(
         };
     }
     let refusal: Refusal = serde_json::from_slice(body).unwrap_or_else(|_| Refusal {
-        message: Some(String::from_utf8_lossy(body).into_owned()),
+        message: Some(Said(Zeroizing::new(
+            String::from_utf8_lossy(body).into_owned(),
+        ))),
         reason: None,
         details: None,
     });
-    let say = |text: &Option<String>| say(text.as_deref().unwrap_or_default());
+    let say = |said: &Option<Said>| say(said.as_ref().map_or("", |said| said.0.as_str()));
     let text = say(&refusal.message);
     let causes = refusal
         .details
@@ -276,7 +313,7 @@ pub(crate) fn refused(
     }
 }
 
-fn fields(causes: &[Cause], say: impl Fn(&Option<String>) -> String) -> Vec<Field> {
+fn fields(causes: &[Cause], say: impl Fn(&Option<Said>) -> String) -> Vec<Field> {
     causes
         .iter()
         .take(CAUSE_CAP)

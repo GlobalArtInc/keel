@@ -5,8 +5,8 @@ use std::mem;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde::Deserializer;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use serde::{Deserializer, Serialize, Serializer};
 use serde_json::{Number, Value};
 use zeroize::Zeroizing;
 
@@ -263,6 +263,32 @@ impl Node {
         }
     }
 
+    pub(crate) fn entry_mut(&mut self, key: &str) -> Option<&mut Node> {
+        match self {
+            Self::Map(fields) => fields.get_mut(key),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set(&mut self, key: &str, text: &str) {
+        if let Self::Map(fields) = self {
+            let text = Zeroizing::new(text.to_owned());
+            fields.insert(key.to_owned(), Self::Text(text));
+        }
+    }
+
+    pub(crate) fn at(&self, path: &[&str]) -> Option<&Node> {
+        path.iter().try_fold(self, |node, key| node.entry(key))
+    }
+
+    pub(crate) fn remove(&mut self, path: &[&str]) -> bool {
+        match (self, path) {
+            (Self::Map(fields), [key]) => fields.remove(*key).is_some(),
+            (node, [key, rest @ ..]) => node.entry_mut(key).is_some_and(|node| node.remove(rest)),
+            (_, []) => false,
+        }
+    }
+
     pub(crate) fn is_unset(&self) -> bool {
         match self {
             Self::Null | Self::Flag(false) => true,
@@ -284,6 +310,19 @@ impl Node {
                     .map(|(key, value)| (key, value.into_value()))
                     .collect(),
             ),
+        }
+    }
+}
+
+impl Serialize for Node {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Null => to.serialize_unit(),
+            Self::Flag(flag) => to.serialize_bool(*flag),
+            Self::Text(text) => to.serialize_str(text),
+            Self::Number(number) => number.serialize(to),
+            Self::List(list) => to.collect_seq(list),
+            Self::Map(fields) => to.collect_map(fields),
         }
     }
 }

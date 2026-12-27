@@ -280,8 +280,16 @@ impl Opening {
     }
 
     pub(crate) fn object(address: &ObjectAddress) -> Self {
+        Self::of(crate::object_page::GET, address)
+    }
+
+    pub(crate) fn secret(address: &ObjectAddress) -> Self {
+        Self::of(crate::secrets::GET, address)
+    }
+
+    fn of(screen: &'static str, address: &ObjectAddress) -> Self {
         Self {
-            screen: crate::object_page::GET,
+            screen,
             params: BTreeMap::from([
                 ("id", address.to_string()),
                 (CLUSTER_PARAM, address.cluster.to_string()),

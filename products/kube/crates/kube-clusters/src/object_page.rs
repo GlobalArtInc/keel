@@ -439,7 +439,7 @@ impl<'c> Viewer<'c> {
         })
     }
 
-    fn stop(&self, function: &str, permission: &str) -> Option<&'static str> {
+    pub(crate) fn stop(&self, function: &str, permission: &str) -> Option<&'static str> {
         let may = self.catalogue.holds(self.principal, permission)
             && self.principal.scope.admits(function);
         (!may).then_some(REASON_RIGHT)

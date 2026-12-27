@@ -1175,6 +1175,7 @@
       "create": {
         "error": {
           "absent": "This cluster does not know such a kind. The program that adds it may not be installed",
+          "base64": "This value is not base64. Put plain text under stringData",
           "body": "{path} is not written the way the cluster keeps it",
           "changed": "The access to the cluster changed in the meantime. This object was not sent",
           "definition": "This kind is defined in the same text. Create the definition first, then the object",
@@ -1240,6 +1241,7 @@
         "submit": "Create",
         "title": "Create from YAML",
         "unknown_field": "The cluster does not know this field",
+        "unspoken": "Its words are not shown, because they can repeat a value",
         "view": {
           "allCreated": "All {count} objects are created.",
           "blocked": "{count} of {total} objects cannot be created.",
@@ -1307,6 +1309,7 @@
           "unnamed": "Object",
           "yaml": "YAML"
         },
+        "warned": "The cluster gave warnings. They are not shown, because they can repeat a value",
         "warns": "The cluster warns: {text}",
         "wrong_type": "This field takes a value of the type {type}"
       },
@@ -1386,13 +1389,13 @@
           "text": "The account of Keel lives in it, so nothing is created there",
           "title": "This is the namespace of Keel itself"
         },
-        "create_secret": {
-          "text": "Remove the Secret from the text. The rest can be created",
-          "title": "Secrets are not created here yet"
-        },
         "create_unknown": {
           "text": "Keel has no page for objects of this kind, so it does not create them either",
           "title": "Keel does not create such objects"
+        },
+        "create_unseen": {
+          "text": "You may not see Secrets, so you cannot create them either",
+          "title": "Secrets are closed to you"
         },
         "create_view_only": {
           "text": "Keel is connected without the right to change anything. The level of access is chosen in the settings of the cluster",
@@ -1951,6 +1954,7 @@
     },
     "secret": {
       "action": {
+        "create": "Create from YAML",
         "open": "Open"
       },
       "column": {

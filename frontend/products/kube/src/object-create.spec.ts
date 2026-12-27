@@ -15,6 +15,7 @@ import {
   CREATE_CHECK,
   CREATE_START,
   blockedBanner,
+  objectItem,
   restOf,
   type Outcome,
 } from './object-create/create';
@@ -394,5 +395,13 @@ describe('the screen that creates objects from YAML', () => {
     await store.clear();
     expect(store.editor.value).toBe(SAMPLE);
     expect(store.unsaved()).toBe(false);
+  });
+
+  it('repeats a warning of the cluster as its words and a phrase about a Secret as it is', () => {
+    const notes = ['ConfigMap', 'Secret'].map((kind) => {
+      const warned = object(kind, 'a', 'ready', { warnings: ['odd'] });
+      return objectItem(warned, (key) => key).notes[0]?.text;
+    });
+    expect(notes).toEqual(['kube.object.create.warns', 'odd']);
   });
 });
