@@ -4,10 +4,12 @@ on:
   push:
     branches: ['**']
     paths:
+      - 'crates/dbclient/**'
       - 'crates/host-agent/**'
       - '.github/workflows/live-postgresql.yml'
   pull_request:
     paths:
+      - 'crates/dbclient/**'
       - 'crates/host-agent/**'
       - '.github/workflows/live-postgresql.yml'
 
@@ -61,3 +63,71 @@ jobs:
           test "$(id -u)" -ne 0
           cargo test --package keel-host-agent --lib a_live_cluster -- --ignored | tee "$RUNNER_TEMP/live.log"
           grep -qE '(^|[^0-9])[1-9][0-9]* passed' "$RUNNER_TEMP/live.log"
+
+  remote:
+    name: dumps of another server on PostgreSQL ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['14', '17']
+    env:
+      VERSION: ${{ matrix.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: task
+
+      - name: Leave pg_dump of this version alone on the host
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes --no-install-recommends "postgresql-client-$VERSION"
+          sudo find /usr/lib/postgresql -mindepth 1 -maxdepth 1 ! -name "$VERSION" -exec rm -rf {} +
+          test "$(ls /usr/lib/postgresql)" = "$VERSION"
+          "/usr/lib/postgresql/$VERSION/bin/pg_dump" --version
+
+      - name: Start PostgreSQL with TLS
+        run: |
+          tls="$RUNNER_TEMP/tls"
+          mkdir "$tls"
+          cd "$tls"
+          for authority in ca other; do
+            openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=keel test $authority" \
+              -keyout "$authority.key" -out "$authority.pem"
+          done
+          openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr
+          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 \
+            -extfile <(echo subjectAltName=DNS:localhost) -out server.pem
+          image="mirror.gcr.io/library/postgres:$VERSION"
+          docker pull --quiet "$image"
+          sudo chown "$(docker run --rm --entrypoint id "$image" -u postgres)" server.key
+          docker run --detach --name postgres --publish 127.0.0.1:55432:5432 --volume "$tls:/tls:ro" \
+            --env POSTGRES_USER=keel --env POSTGRES_PASSWORD=keel --env POSTGRES_DB=postgres "$image" \
+            -c ssl=on -c ssl_cert_file=/tls/server.pem -c ssl_key_file=/tls/server.key
+          for _ in $(seq 1 30); do
+            if "/usr/lib/postgresql/$VERSION/bin/pg_isready" -h 127.0.0.1 -p 55432; then exit 0; fi
+            sleep 2
+          done
+          docker logs postgres
+          exit 1
+
+      - name: Test
+        env:
+          KEEL_TEST_DATABASE_URL: postgres://keel:keel@127.0.0.1:55432/postgres
+          KEEL_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/${{ matrix.version }}/bin
+          KEEL_TEST_TLS_DIR: ${{ runner.temp }}/tls
+          KEEL_TEST_TLS_POSTGRES_URL: postgres://keel:keel@localhost:55432/postgres
+        run: |
+          cargo test --no-fail-fast --package keel-dbclient --lib --test postgres -- --ignored \
+            | tee "$RUNNER_TEMP/remote.log"
+          test "$(grep -cE '^test result: ok\. [1-9]' "$RUNNER_TEMP/remote.log")" -eq 2

@@ -18,7 +18,7 @@ const NETWORK_FOREIGN: &str = "containers.container.error.network_foreign";
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersStackMessage")]
 pub(crate) struct Message {
-    key: &'static str,
+    key: String,
     params: Map<String, Value>,
 }
 
@@ -29,9 +29,16 @@ pub(crate) struct Sight {
 }
 
 impl Message {
-    fn plain(key: &'static str) -> Self {
+    pub(crate) fn of(error: &KeelError) -> Self {
         Self {
-            key,
+            key: error.key().to_owned(),
+            params: error.params().clone(),
+        }
+    }
+
+    fn plain(key: &str) -> Self {
+        Self {
+            key: key.to_owned(),
             params: Map::new(),
         }
     }
@@ -44,14 +51,14 @@ impl Message {
         ];
         let params = params.map(|(name, value)| (name.to_owned(), json!(value)));
         Self {
-            key: PORT_MOVES,
+            key: PORT_MOVES.to_owned(),
             params: params.into_iter().collect(),
         }
     }
 
-    fn about(key: &'static str, name: &str) -> Self {
+    fn about(key: &str, name: &str) -> Self {
         Self {
-            key,
+            key: key.to_owned(),
             params: Map::from_iter([("name".to_owned(), json!(name))]),
         }
     }

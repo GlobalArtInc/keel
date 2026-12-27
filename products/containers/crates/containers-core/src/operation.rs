@@ -28,6 +28,7 @@ use crate::entity::{Names, container, operation};
 use crate::jobs::{BUSY, OTHER};
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
+use crate::ports;
 use crate::read::ask;
 use crate::registry::login::{Access, credentials};
 use crate::text::say;
@@ -470,9 +471,12 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             close(&voice, closing).await?;
             return Err(reason.error());
         }
-        if row.op == ops::REMOVE {
-            wait_for_ports(call, &voice, clock.as_ref(), &row).await?;
-        }
+        let awaited = match row.op.as_str() {
+            ops::REMOVE => vec![row.name.clone()],
+            stack::OP => stack::awaits(&row)?,
+            _ => Vec::new(),
+        };
+        wait_for_ports(call, &voice, clock.as_ref(), &row, &awaited).await?;
         row.args = match addressed(db, &row).await? {
             Ok(args) => args,
             Err(reason) => {
@@ -572,7 +576,8 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             ]),
         }
     });
-    if trail.is_some() {
+    let has_other_ports = [ops::CHANGE, ops::UPDATE_REVERT].contains(&row.op.as_str());
+    if trail.is_some() || has_other_ports {
         read_again(poller, db, &server, &voice).await;
     }
     let closing = Closing {
@@ -639,14 +644,13 @@ async fn wait_for_ports(
     voice: &Voice,
     clock: &dyn Clock,
     row: &operation::Model,
+    containers: &[String],
 ) -> Result<()> {
     let publications = call.require::<dyn Publications>()?;
     let since = clock.now();
     let mut told: Option<String> = None;
     loop {
-        let freed = publications
-            .free(call.db(), &row.server_id, &row.name)
-            .await;
+        let freed = all_free(publications.as_ref(), call.db(), &row.server_id, containers).await;
         if freed.is_err() || told.is_some() {
             halted(call, voice, row).await?;
         }
@@ -667,11 +671,26 @@ async fn wait_for_ports(
             progress(task, 0, None, UNPUBLISHING).await;
         }
         if told.as_deref() != Some(error.key()) {
-            tracing::info!(operation = row.id, %error, "a container waits for its ports to be let go");
+            tracing::info!(operation = row.id, %error, "an operation waits for the ports to be let go");
             told = Some(error.key().to_owned());
         }
         sleep(TICK).await;
     }
+}
+
+async fn all_free(
+    publications: &dyn Publications,
+    db: &Db,
+    server: &str,
+    containers: &[String],
+) -> Result<()> {
+    let mut first = None;
+    for container in containers {
+        if let Err(error) = publications.free(db, server, container).await {
+            first.get_or_insert(error);
+        }
+    }
+    first.map_or(Ok(()), Err)
 }
 
 async fn progress(task: &TaskHandle, done: u64, total: Option<u64>, words: &str) {
@@ -705,7 +724,12 @@ async fn addressed(db: &Db, row: &operation::Model) -> Result<std::result::Resul
     };
     let asked = args.as_object_mut().and_then(|args| args.remove(ASKED));
     if asked.is_some_and(|asked| !is_still(&asked, &found)) {
-        return Ok(Err(refused(RECREATED)));
+        let key = if row.op == ops::REMOVE {
+            RECREATED
+        } else {
+            ports::CHANGED
+        };
+        return Ok(Err(refused(key)));
     }
     let which = match (&found.engine_id, found.number) {
         (Some(id), _) => Some(("id", json!(id))),
@@ -793,6 +817,15 @@ impl Courier<'_> {
             ops::CREATE => self.create(row, left).await,
             ops::UPDATE_REVERT => {
                 let args = json!({ "op": row.id, "id": row.args["id"] });
+                Ok(self.change(&errand_of(row, args)).await)
+            }
+            ops::CHANGE => {
+                let args = json!({
+                    "op": row.id,
+                    "id": row.args["id"],
+                    "ports": row.args["ports"],
+                    "files": row.args["files"],
+                });
                 Ok(self.change(&errand_of(row, args)).await)
             }
             _ => {

@@ -27,6 +27,7 @@ pub struct World {
     pub volumes: BTreeMap<String, Value>,
     pub networks: BTreeMap<String, String>,
     pub network_labels: BTreeMap<String, Value>,
+    pub network_details: BTreeMap<String, Map<String, Value>>,
     pub calls: Vec<String>,
     pub reads: Vec<String>,
     pub lost: Option<&'static str>,
@@ -249,10 +250,14 @@ impl World {
             ("GET", ["libpod", "networks", "json"]) => {
                 let networks = self.networks.iter().map(|(name, id)| {
                     let labels = self.network_labels.get(id);
-                    json!({
+                    let mut network = json!({
                         "id": id, "name": name, "driver": "bridge", "labels": labels,
                         "dns_enabled": !self.without_names,
-                    })
+                    });
+                    let details = self.network_details.get(name).cloned();
+                    let fields = network.as_object_mut().unwrap();
+                    fields.extend(details.unwrap_or_default());
+                    network
                 });
                 (200, networks.collect())
             }
@@ -348,10 +353,14 @@ impl World {
             ("GET", ["networks"]) => {
                 let networks = self.networks.iter().map(|(name, id)| {
                     let labels = self.network_labels.get(id);
-                    json!({
+                    let mut network = json!({
                         "Id": id, "Name": name, "Driver": "bridge", "Internal": false,
                         "Labels": labels,
-                    })
+                    });
+                    let details = self.network_details.get(name).cloned();
+                    let fields = network.as_object_mut().unwrap();
+                    fields.extend(details.unwrap_or_default());
+                    network
                 });
                 (200, networks.collect())
             }

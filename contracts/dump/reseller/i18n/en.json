@@ -1570,6 +1570,7 @@
           "remove_published": "Published on {domain}. What is published there is deleted from KeelPanel too, together with its certificates, FTP accounts and backups. The container is deleted about a minute later.",
           "restart": "The container stops and starts again. It does not answer for a short time.",
           "revert": "The previous version starts instead of the present one. It does not answer while it is being replaced. Volumes and folders stay as they are now: a rollback does not bring their data back.",
+          "revert_opens": "Opens to the internet again: {address}. Anyone can connect there",
           "stop": "The container stops and stays stopped until it is started again.",
           "update": "The newest image with the same tag is downloaded and the container is made again with the same settings. It does not answer while it is being replaced. If the new version does not come up, the previous one returns by itself. What the new version changes in volumes and folders is not undone."
         },
@@ -1601,8 +1602,10 @@
           "operation": "There is no operation {id}",
           "other": "The server refused for a reason without a description: {key}",
           "port_inside": "Enter the port inside the container",
+          "ports_changed": "{name} was changed meanwhile. Open its page again and repeat",
           "recreated": "While the deletion waited, {name} was created again outside Keel. The new container was not deleted. If it is not needed either, delete it too.",
           "repeated": "{name} is given twice",
+          "revert_opens": "The previous version of {name} is open to the internet at {address}. Confirm that it may be opened again",
           "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
           "server": "The server is no longer in the list",
           "stack_no_values": "The panel no longer keeps the variables and files of this stack. Apply it again",
@@ -1719,6 +1722,27 @@
           "title": "The state of containers has changed"
         },
         "port": "Port inside",
+        "port.action.add": "Add a port",
+        "port.action.close": "Close to the internet",
+        "port.action.edit": "Change the port",
+        "port.action.open": "Open to the internet",
+        "port.action.remove": "Remove the port",
+        "port.address": "Address of the server",
+        "port.column.address": "Address of the server",
+        "port.column.port": "Port inside",
+        "port.column.serverPort": "Port on the server",
+        "port.confirm.close": "The port stays open to this server only. The container is made again and started, even if it is stopped now, and does not answer for a few seconds",
+        "port.confirm.remove": "Nobody reaches the app through this port any more. The container is made again and started, even if it is stopped now, and does not answer for a few seconds",
+        "port.error.address": "The server has no such address. Choose one from the list",
+        "port.error.in_stack": "{name} belongs to a stack. Its ports are in the file of the stack",
+        "port.error.repeated": "The container already has port {port} at this address",
+        "port.error.same": "The port is already set this way",
+        "port.list.title": "Ports",
+        "port.note.open": "Anyone can connect to this address and port. The firewall of the server does not stop them, and Keel adds neither a certificate nor a password. The container is made again and started, even if it is stopped now, and does not answer for a few seconds",
+        "port.note.remade": "The container is made again with the same settings and started, even if it is stopped now. It does not answer for a few seconds. If it does not come up, the present one returns with its ports. The version kept for a return is replaced by the present one",
+        "port.open.submit": "Open the port",
+        "port.port": "Port inside",
+        "port.serverPort": "Port on the server",
         "progress": {
           "check": "Checking that the new container works",
           "create": "Creating the new container",
@@ -1769,6 +1793,7 @@
             "certificateUntil": "Certificate until {date}",
             "inside": "Port inside",
             "internet": "The whole internet",
+            "none": "The container opens no ports",
             "open": "Open to",
             "panel": "The panel",
             "server": "This server only",
@@ -1871,6 +1896,8 @@
       },
       "failed": {
         "address_changed": "The container opens a port on the address {address}, and it is no longer the address of the server for the panel. The port stays closed until the container is made again.",
+        "address_gone": "The server no longer has the address {address}. Close this port or choose another address first",
+        "addresses": "The addresses of the server could not be read",
         "auto_remove": "The engine deletes the container {container} as soon as it stops, so it cannot be taken under management. Start it without the option --rm and try again.",
         "broken_off": "The action broke off on the server. Look at the list to see how it ended.",
         "broken_record": "The record of the container on the server is damaged",
@@ -2198,7 +2225,7 @@
       },
       "publication": {
         "action": {
-          "edit": "Change",
+          "edit": "Lead the domain to another port",
           "publish": "Publish",
           "unpublish": "Unpublish"
         },
@@ -2239,22 +2266,24 @@
           "address": "Enter an IPv4 or an IPv6 address",
           "answer": "KeelPanel answered in a way this version does not understand",
           "changed": "{name} was changed outside Keel, so it cannot be published here",
+          "follow_closed": "{domain} leads to {name}, and a website may not lead to port {to} of the server. Choose another port, or unpublish first",
+          "follow_off": "{domain} leads to {name} and can follow it to another port only while KeelPanel and its component Web server are on. Turn them on, or keep the port",
           "foreign": "{name} was not created by Keel, so it cannot be published here",
           "gone": "There is no container {name} any more. Unpublish the website or create the container again",
           "hosting_off": "KeelPanel is off on this server. Turn it on to publish containers on a domain",
-          "in_stack": "{name} belongs to a stack. Containers of stacks cannot be published yet",
           "leaving": "{name} is being deleted",
           "not_started": "Publishing has not started yet. Try again in a moment",
           "port_address": "Port {port} is not open at 127.0.0.1 of the server, so a website cannot reach it",
           "port_leaving": "Port {port} is still being unpublished from {domain}. Try again in a minute. If that does not help, look at the website in KeelPanel",
           "port_missing": "The container has no port {port}",
+          "port_published": "{domain} leads to port {port} of {name}. Unpublish it first, or keep the port",
           "port_tcp": "{port} is not a TCP port such as 8080/tcp",
           "published": "Port {port} is already published on {domain}. Unpublish it first",
           "remote": "{name} runs on another server. Only containers of this server can be published",
           "server_port_rests": "{domain} led to port {port} of the server until recently, and its last requests may still come there. Choose another port or try again in 10 minutes. If that does not help, look at the website in KeelPanel",
           "server_port_rests_off": "{domain} led to port {port} of the server, and while KeelPanel is off it is not known whether the website let the port go. Choose another port, or turn KeelPanel on and try again in 10 minutes",
           "server_port_taken": "{domain} leads to port {port} of the server. Choose another port",
-          "still_leaving": "{domain} still leads to {name}, so the container is kept. Look at the website in KeelPanel to see why it is not deleted, then delete the container again",
+          "still_leaving": "{domain} still leads to {name}, so nothing is deleted. Look at the website in KeelPanel to see why it is not deleted, then try again",
           "still_leaving_off": "{domain} is still being unpublished from {name}, and KeelPanel is off. Turn KeelPanel on and try again in a minute",
           "unpublish_first": "{name} is published on {domain}. Confirm that what is published there is deleted too, or unpublish first",
           "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",
@@ -2431,6 +2460,9 @@
         "component": {
           "title": "Stacks"
         },
+        "confirm": {
+          "remove_published": "Published on {domain}. What is published there is deleted from KeelPanel too, together with its certificates, FTP accounts and backups. The stack is removed about a minute later."
+        },
         "empty": "No stacks yet",
         "error": {
           "applied": "The stack {name} was already applied. Remove it with the Remove button",
@@ -2487,6 +2519,10 @@
           "title": "Stack"
         },
         "screen": {
+          "addresses": {
+            "service": "Service",
+            "title": "Addresses"
+          },
           "apply": {
             "button": "Apply",
             "many": "Apply {count} changes",
@@ -2527,7 +2563,7 @@
           "file": {
             "changes": "Only changes",
             "mode": "View of the file",
-            "new_hint": "Ports are open only to the server itself. A domain for a stack cannot be set up yet.",
+            "new_hint": "Ports are open only to the server itself. After the stack is applied, a port can be published on a domain through KeelPanel.",
             "title": "compose.yaml",
             "whole": "Whole file"
           },
@@ -2585,6 +2621,10 @@
               "unneeded": "Volume {name}"
             },
             "volumes_stay": "Volumes stay",
+            "website": {
+              "follows": "{domain} follows {service}",
+              "text": "The website passes requests to port {to}"
+            },
             "why": {
               "again": "The last apply did not finish it",
               "apart": "Changed on its own page, not in this file"
@@ -2736,6 +2776,12 @@
         "client_host": "The client address of the login is not acceptable: {detail}",
         "connect": "The database server cannot be reached: {detail}",
         "denied": "The login of the panel on the database server lacks the rights for this: {detail}",
+        "dump_failed": "pg_dump did not copy the database: {detail}",
+        "dump_program": "This host has no pg_dump to copy the database with: {detail}",
+        "dump_space": "This host has no room for the copy of the database: {detail}",
+        "dump_stopped": "The copy of the database was stopped: {detail}",
+        "dump_timeout": "The copy of the database did not finish in the time it gets: {detail}",
+        "dump_version": "The database server is newer than pg_dump on this host: {detail}",
         "environment": "The environment of the panel would change connections to database servers: {detail}",
         "exists": "This already exists on the database server: {detail}",
         "host": "The address of the database server is not acceptable: {detail}",
@@ -2750,6 +2796,7 @@
         "public_address": "Without TLS the panel connects only to private and loopback addresses: {detail}",
         "reserved": "The panel never changes this object on the database server: {detail}",
         "rights_left": "The login still holds rights the panel did not give: {detail}",
+        "row_security": "Row-level security hides rows of the database from the login of the panel, so a copy would not be whole: {detail}",
         "server": "The database server refused the request: {detail}",
         "timeout": "The database server did not answer in time: {detail}",
         "tls": "The TLS connection to the database server failed: {detail}",
@@ -7850,13 +7897,18 @@
           "create": "Connect a storage",
           "delete": "Disconnect",
           "edit": "Edit",
+          "key": "Download the key file",
+          "password": "Change the password",
           "refresh": "Check again"
         },
         "addressing": "Address of the bucket",
-        "addressing.auto": "Find out",
+        "addressing.auto": "Automatic",
         "addressing.path": "Path",
         "addressing.subdomain": "Subdomain",
         "bucket": "Bucket",
+        "caption": {
+          "saved": "I keep the password somewhere else than on this server"
+        },
         "check": {
           "empty": "Nothing was checked",
           "heading": "Connection check: {name}",
@@ -7870,13 +7922,15 @@
           "name": "Name",
           "place": "Where",
           "result": "Result",
+          "seal": "Password",
           "sentAt": "Last write",
           "state": "State",
           "step": "What was checked",
           "used": "Used"
         },
         "confirm": {
-          "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are."
+          "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are.",
+          "keyed": "The panel forgets the key of the copies too: after that only the password opens the encrypted copies. If you forgot it, change the password first."
         },
         "create": {
           "title": "Connect a storage"
@@ -7889,6 +7943,7 @@
           "write": "A trial file is written"
         },
         "empty": "The copies are only on this server. If it breaks, they are lost too: connect an S3 storage in another place",
+        "encrypt": "Encrypt the copies",
         "endpoint": "Address",
         "error": {
           "access": "The access key is empty, too long or holds signs that keys do not have",
@@ -7902,20 +7957,25 @@
           "clock": "The clocks of this server and of the storage differ too much. Set the time of the server",
           "clock_times": "The clocks differ too much: this server has {here}, the storage has {there}. Set the time of the server",
           "denied": "The key is accepted but has too few rights: it needs {right}. A storage of copies needs the rights to list, write, read and delete",
+          "edges": "Remove the space at the beginning or the end of the password: it is easily lost when the password is written down",
           "endpoint": "This is not an address of a storage. Give a name such as s3.example.com, without a login and without anything after a question mark",
           "exists": "There is already a storage named {name}",
           "folder": "This is not a folder in a bucket: names separated by single slashes, without dots alone",
           "forbidden": "This address is not allowed: it belongs to the insides of a server or a cloud, not to a storage",
           "handshake": "No secure connection to the storage comes about. Check the address and the port",
           "held": "The storage {name} is in use: copies {copies}, rules {rules}. Delete the copies and change the rules first",
+          "key_sealed": "The kept key of the copies cannot be read. Choose that strangers learned the password: a new key is made, and the earlier copies open with the earlier password",
+          "keyed": "This storage already has a password, and it is not changed here. Use the action Change the password",
           "mismatch": "The storage gave back something else than was written",
           "name": "Give the storage a name",
           "no_bucket": "There is no bucket {bucket} in the storage. Check the name or create the bucket at your provider",
           "no_delete": "The key may not delete. Copies are sent, but old ones will not be deleted and the space will run out. Give the key the right {right}",
+          "no_key": "This storage has no password yet. Turn on the encryption of the copies in its settings",
           "no_room": "The storage has no room left",
           "not_storage": "Something else than an S3 storage answers at this address",
           "other_class": "The storage does not know this class, or does not give a file of this class back at once",
           "other_region": "The bucket is in the region {region}. Give this region or leave the field empty",
+          "password": "The password needs at least 12 characters, on one line and within 1024 bytes",
           "plain": "Without encryption only a storage in your own network can be reached. Use https",
           "refused": "The storage refused with the status {status}",
           "refused_code": "The storage refused with the status {status}, code {code}",
@@ -7930,16 +7990,20 @@
           "unexpected": "The storage gave an answer a storage does not give",
           "unknown": "This name has no address. Check how it is written",
           "unreachable": "The storage does not answer",
+          "unrestored": "The password was not changed, and the earlier key file could not be put back either. Keep both passwords and change it again once the storage answers",
+          "unsaved": "Keep the password somewhere else than on this server and tick the box: without it the copies cannot be opened",
           "wrong_region": "The bucket is in another region. Leave the field empty and the panel will look for it"
         },
         "folder": "Folder in the bucket",
         "help": {
           "addressing": "The panel tries both ways and remembers the one that works.",
+          "encrypt": "The copies are encrypted on this server before they are sent. Without the password the storage shows neither files nor the names of sites and databases.",
           "endpoint": "Any S3 compatible storage, over https. Without encryption only inside your own network.",
           "folder": "Empty means the root of the bucket. Every server gets a folder of its own inside.",
           "kept": "Leave it empty to keep the present one.",
           "limit": "When the space is over, new copies stay on the server and the panel tells you. It does not delete old ones beyond the rules.",
           "name": "The storage is seen under this name in the rules and at the copies.",
+          "password": "At least 12 characters.",
           "region": "Leave it empty: the panel finds the region out during the check.",
           "secret_key": "It is kept sealed and is never shown again.",
           "storage_class": "As the storage calls it, for example STANDARD_IA. Empty means the usual one. Archive classes, where a file takes hours to come back, do not fit."
@@ -7949,7 +8013,14 @@
           "title": "Storages of copies"
         },
         "local": "This server",
+        "mode": "Why you change it",
+        "mode.change": "Just change it",
+        "mode.leaked": "Strangers learned it",
         "name": "Name",
+        "note": {
+          "open": "Without a password everyone with access to the bucket can read the copies: they hold the files of the sites, the databases and the mail. The copy of the panel itself is not sent to such a storage.",
+          "password": "Without this password nobody can open the copies: not you, not the storage, not the developers of Keel. This server opens them by itself, but asks for the password after a reinstall. Keep it where it outlives the server."
+        },
         "notice": {
           "alone": {
             "open": "Connect a storage",
@@ -7963,8 +8034,15 @@
         },
         "page": {
           "connection": "Connection",
-          "keeping": "How to keep"
+          "keeping": "How to keep",
+          "password": "Password for the copies"
         },
+        "password": "Password",
+        "password.caption.saved": "I keep the new password somewhere else than on this server",
+        "password.note.change": "All earlier copies open with the new password, nothing is sent again.",
+        "password.note.leaked": "New copies go with a new key. You open the earlier ones with the new password too, but a stranger may have kept the old key file: with access to the bucket he can read them until they go by the rules of keeping or you delete them yourself.",
+        "password.submit": "Change the password",
+        "password.title": "Change the password",
         "placeholder": {
           "kept": "unchanged"
         },
@@ -7973,6 +8051,12 @@
           "failed": "Does not work",
           "ok": "Works",
           "skipped": "Not checked"
+        },
+        "saved": "Password kept",
+        "seal": {
+          "local": "Not needed",
+          "off": "None",
+          "on": "Set"
         },
         "secretKey": "Secret key",
         "state": {

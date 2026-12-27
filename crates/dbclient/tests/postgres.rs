@@ -14,6 +14,9 @@ use keel_sdk::prelude::*;
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{Connection, Executor};
 
+#[path = "postgres/dump.rs"]
+mod dump;
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 const VARIABLE: &str = "KEEL_TEST_DATABASE_URL";
@@ -114,15 +117,15 @@ impl Cluster {
     }
 }
 
-fn client() -> Arc<dyn DbClient> {
+fn provided<T: ?Sized + Send + Sync + 'static>() -> Arc<T> {
     let mut registrar = Registrar::new(MODULE.id);
     (MODULE.init)(&mut registrar).expect("init registers");
     registrar
         .into_registrations()
         .expect("the registrations are valid")
         .provides
-        .get::<dyn DbClient>()
-        .expect("the module provides the client")
+        .get::<T>()
+        .expect("the module provides the service")
 }
 
 fn prefix() -> String {
@@ -173,7 +176,7 @@ where
         },
         admin,
         prefix: prefix.clone(),
-        client: client(),
+        client: provided::<dyn DbClient>(),
     };
     let outcome = AssertUnwindSafe(test(cluster)).catch_unwind().await;
     let leftovers = clean(&mut connection, &prefix).await;

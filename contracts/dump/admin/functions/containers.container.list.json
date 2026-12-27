@@ -449,7 +449,9 @@
         "params": {
           "id": "$id"
         },
-        "confirm": true,
+        "confirm": {
+          "from": "containers.container.revert.preview"
+        },
         "hidden_if": {
           "not": {
             "truthy": "canRevert"

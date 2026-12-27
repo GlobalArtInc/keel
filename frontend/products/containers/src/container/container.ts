@@ -7,6 +7,10 @@ export const CONTAINER_LIST = 'containers.container.list';
 export const CONTAINER_LOGS = 'containers.container.logs';
 export const PUBLICATION_LIST = 'containers.publication.list';
 export const PUBLICATION_PAGE = 200;
+export const PORT_LIST = 'containers.container.port.list';
+export const PORT_ADD = 'add';
+export const PORT_CHANGES: readonly string[] = ['edit', 'open', 'close'];
+export const PORT_REMOVAL: readonly string[] = ['remove'];
 
 export const PUBLICATION_ACTIONS = [
   { id: 'publish', allowed: 'canPublish' },
@@ -56,6 +60,7 @@ export const KEYS = {
   certificateNone: `${VIEW}.address.certificateNone`,
   certificateFailed: `${VIEW}.address.certificateFailed`,
   publicationsUnread: `${VIEW}.address.unread`,
+  noPorts: `${VIEW}.address.none`,
   image: `${VIEW}.image.title`,
   imageName: `${VIEW}.image.name`,
   tag: `${VIEW}.image.tag`,
@@ -116,7 +121,9 @@ export interface PortView {
 export interface PublicationRow {
   id: string;
   container: string;
+  containerName: string;
   port: string;
+  address: string | null;
   publication: string | null;
   domain: string | null;
   url: string | null;
@@ -127,6 +134,18 @@ export interface PublicationRow {
   canPublish: boolean;
   canEdit: boolean;
   canUnpublish: boolean;
+}
+
+export interface PortRow {
+  id: string;
+  container: string;
+  address: string;
+  serverPort: number;
+  port: string;
+  canChange: boolean;
+  canRemove: boolean;
+  canOpen: boolean;
+  canClose: boolean;
 }
 
 export interface HealthView {
@@ -163,6 +182,7 @@ export interface ContainerPage {
   canRemove: boolean;
   canUpdate: boolean;
   canRevert: boolean;
+  canChangePorts: boolean;
   image: {
     name: string;
     tag: string | null;

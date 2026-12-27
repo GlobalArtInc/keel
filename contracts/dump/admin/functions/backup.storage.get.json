@@ -62,6 +62,12 @@
           "string",
           "null"
         ]
+      },
+      "encrypt": {
+        "type": "boolean"
+      },
+      "keyed": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -72,7 +78,9 @@
       "folder",
       "accessKey",
       "region",
-      "addressing"
+      "addressing",
+      "encrypt",
+      "keyed"
     ],
     "$defs": {
       "BackupStorageAddressing": {

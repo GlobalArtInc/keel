@@ -110,7 +110,7 @@ impl Reason {
         words.say(self.key, Value::Object(self.params))
     }
 
-    fn error(&self) -> KeelError {
+    pub(super) fn error(&self) -> KeelError {
         self.params
             .iter()
             .fold(KeelError::validation(self.key), |error, (name, value)| {

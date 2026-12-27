@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::serde_json::{self, Map};
@@ -234,6 +235,12 @@ pub(crate) struct Network {
     pub(crate) driver: String,
     pub(crate) is_ours: bool,
     pub(crate) used_by: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Addresses {
+    pub(crate) addresses: Vec<IpAddr>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,0 +1,346 @@
+{
+  "keel": 1,
+  "name": "containers.container.port.list",
+  "module": "containers",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.container.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ContainersPortRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersPortRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ContainersPortRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "serverPort": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "port": {
+            "type": "string"
+          },
+          "canChange": {
+            "type": "boolean"
+          },
+          "canRemove": {
+            "type": "boolean"
+          },
+          "canOpen": {
+            "type": "boolean"
+          },
+          "canClose": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "container",
+          "address",
+          "serverPort",
+          "port",
+          "canChange",
+          "canRemove",
+          "canOpen",
+          "canClose"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.container.port.list.title",
+    "scope": [
+      "container"
+    ],
+    "columns": [
+      {
+        "key": "port",
+        "type": "text",
+        "primary": true
+      },
+      {
+        "key": "serverPort",
+        "type": "text"
+      },
+      {
+        "key": "address",
+        "type": "text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "add",
+        "role": "button",
+        "screen": "containers.container.port.add",
+        "icon": "plus",
+        "params": {
+          "id": "$screen.params.container"
+        }
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "containers.container.port.edit",
+        "icon": "pencil",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canChange"
+          }
+        }
+      },
+      {
+        "id": "open",
+        "role": "button",
+        "screen": "containers.container.port.open",
+        "icon": "globe",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canOpen"
+          }
+        }
+      },
+      {
+        "id": "close",
+        "role": "button",
+        "function": "containers.container.port.close",
+        "icon": "lock",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "not": {
+            "truthy": "canClose"
+          }
+        }
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.container.port.remove",
+        "icon": "trash-2",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "port"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "open",
+      "close",
+      "remove"
+    ],
+    "invalidate_on": [
+      "containers.container.*",
+      "containers.publication.*"
+    ]
+  }
+}

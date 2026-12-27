@@ -64,6 +64,14 @@ impl Attempt {
     pub(crate) fn left_no_trace(&self) -> bool {
         self.marked && !self.begun
     }
+
+    pub(crate) fn keeps_the_mark(&self, refused: &KeelError) -> bool {
+        match refused.key() {
+            INTERRUPTED_KEY => true,
+            CANCELLED_KEY => !self.left_no_trace(),
+            _ => false,
+        }
+    }
 }
 
 pub(crate) struct Program {
@@ -170,7 +178,10 @@ impl PhpModule {
         } else {
             Ok(())
         };
-        if wanted && added.is_err() {
+        let failed = added
+            .as_ref()
+            .is_err_and(|refused| refused.key() != INTERRUPTED_KEY);
+        if wanted && failed {
             task.log(&spoken(call, self.failed, json!({}))?).await?;
         }
         added
@@ -215,7 +226,7 @@ pub(crate) fn as_seen(seen: SoftwarePresence, now: SoftwarePresence, begun: bool
     now == seen || now == SoftwarePresence::Absent || (begun && now == SoftwarePresence::Partial)
 }
 
-pub(crate) fn is_stop(error: &KeelError) -> bool {
+fn is_stop(error: &KeelError) -> bool {
     matches!(error.key(), CANCELLED_KEY | INTERRUPTED_KEY)
 }
 
@@ -392,6 +403,28 @@ mod tests {
         absent["state"] = json!("absent");
         for php in [module(true, true), module(false, false), absent, json!({})] {
             assert!(MODULE.lacking(&software(json!({}), php)).is_none());
+        }
+    }
+
+    #[test]
+    fn an_interrupted_removal_keeps_its_mark_and_a_cancelled_one_only_after_it_began() {
+        let kept = |begun: bool, key: &'static str| {
+            let attempt = Attempt {
+                marked: true,
+                begun,
+            };
+            attempt.keeps_the_mark(&KeelError::conflict(key))
+        };
+        for (key, before, after) in [
+            (INTERRUPTED_KEY, true, true),
+            (CANCELLED_KEY, false, true),
+            (HOST_FRAME, false, false),
+        ] {
+            assert_eq!(
+                (kept(false, key), kept(true, key)),
+                (before, after),
+                "{key}"
+            );
         }
     }
 

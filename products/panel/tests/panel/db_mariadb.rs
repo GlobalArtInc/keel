@@ -108,10 +108,10 @@ impl Fake {
         });
     }
 
-    fn lets_go(&self) {
+    fn lets_go(&self, state: &'static str) {
         let mut machine = self.machine();
         machine.holds = false;
-        machine.state = "absent";
+        machine.state = state;
         for job in machine.jobs.values_mut() {
             job["state"] = json!("done");
         }
@@ -170,6 +170,7 @@ impl Machine {
             "list" => Ok(self.software()),
             "progress" => {
                 let job = args["job"].as_str().unwrap_or_default();
+                self.calls.push(format!("progress {job}"));
                 self.jobs.get(job).cloned().ok_or("host.error.not_found")
             }
             _ => Ok(self.change(op, args["program"].as_str().unwrap_or_default())),
@@ -256,6 +257,26 @@ async fn ended(harness: &Harness, reply: &Reply) -> String {
     })
     .await;
     rows(harness, &sql).await.concat()
+}
+
+async fn cut_by_a_drain(harness: &Harness, removal: &Reply) {
+    let task = data(removal)["task"]["id"].as_str().expect("a task");
+    let state = format!("SELECT state FROM task_job WHERE id = '{task}'");
+    let becomes = async |wanted: &str| {
+        eventually(&format!("the removal is {wanted}"), async || {
+            rows(harness, &state).await == [wanted]
+        })
+        .await;
+    };
+    let drain = harness.registry().services().get::<Drain>();
+    let drain = drain.expect("the tasks module provides the drain");
+    let quiesced = drain.quiesce(Id::generate()).await.expect("a quiet panel");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    becomes("interrupted").await;
+    let marked = format!("This server mariadb agent error {LEAVING}");
+    assert_eq!(rows(harness, STORED).await, [marked]);
+    drain.resume().expect("the runner is up");
+    becomes("running").await;
 }
 
 async fn asked(harness: &Harness, function: &str, params: Value) -> String {
@@ -517,33 +538,45 @@ async fn a_removal_cut_by_a_drain_keeps_its_mark_and_ends_once_after_it() {
     let reply = harness
         .call(Who::Admin, REMOVE, json!({ "id": "local" }))
         .await;
-    let task = data(&reply)["task"]["id"].as_str().expect("a task");
-    let state = format!("SELECT state FROM task_job WHERE id = '{task}'");
-    let becomes = async |wanted: &str| {
-        eventually(&format!("the removal is {wanted}"), async || {
-            rows(&harness, &state).await == [wanted]
-        })
-        .await;
-    };
     eventually("the agent is asked to remove MariaDB", async || {
         fake.calls("remove mariadb") == 1
     })
     .await;
-
-    let drain = harness.registry().services().get::<Drain>();
-    let drain = drain.expect("the tasks module provides the drain");
-    let quiesced = drain.quiesce(Id::generate()).await.expect("a quiet panel");
-    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
-    becomes("interrupted").await;
-    let marked = format!("This server mariadb agent error {LEAVING}");
-    assert_eq!(rows(&harness, STORED).await, [marked]);
-
-    drain.resume().expect("the runner is up");
-    becomes("running").await;
-    fake.lets_go();
+    cut_by_a_drain(&harness, &reply).await;
+    fake.lets_go("absent");
     assert_eq!(ended(&harness, &reply).await, "done");
     assert!(rows(&harness, STORED).await.is_empty());
     assert_eq!(fake.calls("remove mariadb"), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_removal_cut_by_a_drain_before_it_began_goes_on_after_it_and_its_mark_stops_no_other() {
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    let fake = Fake::before(&harness, "installed");
+    fake.machine().holds = true;
+    fake.machine().change("install", "php");
+    let local = json!({ "id": "local" });
+    let reply = harness.call(Who::Admin, REMOVE, local.clone()).await;
+    eventually("the removal waits for the earlier job", async || {
+        fake.calls("progress job-0") > 0
+    })
+    .await;
+    cut_by_a_drain(&harness, &reply).await;
+    assert_eq!(fake.calls("remove mariadb"), 0);
+    fake.lets_go("installed");
+    assert_eq!(ended(&harness, &reply).await, "done");
+    assert!(rows(&harness, STORED).await.is_empty());
+    assert_eq!(fake.calls("remove mariadb"), 1);
+
+    assert_eq!(asked(&harness, INSTALL, json!({})).await, "done");
+    let left = format!(
+        "UPDATE hosting_database_server SET state = 'error', error = '{LEAVING}' WHERE id = 'local' RETURNING id"
+    );
+    assert_eq!(rows(&harness, &left).await, ["local"]);
+    assert_eq!(asked(&harness, REMOVE, local).await, "done");
+    assert!(rows(&harness, STORED).await.is_empty());
     harness.finish().await;
 }
 

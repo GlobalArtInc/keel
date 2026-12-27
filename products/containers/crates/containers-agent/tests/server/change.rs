@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::mpsc::channel;
 use std::time::SystemTime;
 
-use keel_containers_agent::{Edit, FILE_LIMIT, Outcome, Refused, Server};
+use keel_containers_agent::{Edit, FILE_LIMIT, Interface, Outcome, Refused, Server};
 use keel_containers_rules::names::ContainerId;
 use serde_json::{Value, json};
 
@@ -80,6 +80,14 @@ pub(super) fn change(
     what["id"] = json!(id);
     let request: Edit = asked(what);
     finish(server, &op(number), server.change(&request))
+}
+
+fn stands_at(room: &Room, addresses: &[&str]) {
+    let found = addresses.iter().map(|address| Interface {
+        name: "eth0".to_owned(),
+        address: address.parse().unwrap(),
+    });
+    *room.ports.interfaces.lock().unwrap() = Some(found.collect());
 }
 
 fn recreate(
@@ -255,6 +263,7 @@ fn a_listener_beside_the_old_port_stops_a_change_only_when_it_is_in_the_way() {
 #[test]
 fn a_port_moves_to_another_address_and_back() {
     let room = shop();
+    stands_at(&room, &["192.0.2.10"]);
     let server = room.server();
     let mut current = standing(&server);
     let addresses = ["127.0.0.1", "192.0.2.10", "127.0.0.1"];
@@ -269,6 +278,38 @@ fn a_port_moves_to_another_address_and_back() {
         assert_eq!(bindings["80/tcp"][0]["HostIp"], pair[1]);
     }
     only_running(&room);
+}
+
+#[test]
+fn a_port_on_an_address_the_server_has_lost_is_closed_before_anything_else_changes() {
+    let room = shop();
+    let server = room.server();
+    let first = standing(&server);
+    let mut open = port(18080);
+    open["address"] = json!("192.0.2.10");
+    stands_at(&room, &["192.0.2.10"]);
+    let what = json!({ "ports": [open] });
+    let old = new_id(change(&server, 2, &first, what).unwrap());
+    room.fake.calls();
+
+    let more = json!({ "ports": [open, port(18081)] });
+    *room.ports.interfaces.lock().unwrap() = None;
+    let unread = change(&server, 3, &old, more.clone());
+    assert_eq!(key(unread), "failed.addresses");
+    stands_at(&room, &["192.0.2.11"]);
+    let refused = change(&server, 4, &old, more).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.address_gone");
+    assert_eq!(refused.params()["address"], "192.0.2.10");
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), NEW);
+
+    let closed = json!({ "ports": [port(18080)] });
+    let new = new_id(change(&server, 5, &old, closed).unwrap());
+    room.fake.calls();
+    let revert = json!({ "op": op(6), "id": new });
+    let revert = server.update_revert(&asked(revert));
+    assert_eq!(key(revert), "failed.address_gone");
+    assert!(room.fake.calls().is_empty());
 }
 
 #[test]

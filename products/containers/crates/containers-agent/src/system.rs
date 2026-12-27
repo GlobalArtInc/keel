@@ -9,8 +9,18 @@ pub struct BusyPorts {
     pub listening: Vec<Taken>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interface {
+    pub name: String,
+    pub address: IpAddr,
+}
+
 pub trait System: Send + Sync {
     fn addresses_of(&self, host: &str) -> Result<Vec<IpAddr>, String>;
+
+    fn interfaces(&self) -> Result<Vec<Interface>, String> {
+        Err("nobody reads the interfaces of the server".to_owned())
+    }
 
     fn busy_ports(&self) -> Result<BusyPorts, String>;
 

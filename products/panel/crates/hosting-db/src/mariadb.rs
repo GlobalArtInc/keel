@@ -7,8 +7,8 @@ use keel_host::api::{
 
 use crate::component::MARIADB;
 use crate::engine::{
-    self, Attempt, CLASS, PhpModule, Program, SEEN, Underway, as_seen, finish_running, is_stop,
-    origin, queued, running_task, shown_release, spoken,
+    self, Attempt, CLASS, PhpModule, Program, SEEN, Underway, as_seen, finish_running, origin,
+    queued, running_task, shown_release, spoken,
 };
 use crate::host::{begin, commit};
 use crate::server::{self, LOCAL};
@@ -309,7 +309,7 @@ pub(crate) fn dismantle() -> FunctionDef {
             if row {
                 match &removed {
                     Ok(()) => LocalRow::drop_left(db).await?,
-                    Err(refused) if is_stop(refused) && !attempt.left_no_trace() => {}
+                    Err(refused) if attempt.keeps_the_mark(refused) => {}
                     Err(_) => stays(&local, db, &host, &attempt).await,
                 }
             }

@@ -9,8 +9,8 @@ use keel_host::api::{
 };
 
 use crate::engine::{
-    Attempt, CLASS, PhpModule, Program, SEEN, Underway, as_seen, finish_running, is_stop, origin,
-    queued, refuse_off, running_task, shown_release, spoken,
+    Attempt, CLASS, PhpModule, Program, SEEN, Underway, as_seen, finish_running, origin, queued,
+    refuse_off, running_task, shown_release, spoken,
 };
 use crate::host::{begin, commit};
 use crate::server;
@@ -335,7 +335,7 @@ pub(crate) fn dismantle() -> FunctionDef {
             if let Some(row) = row {
                 match &removed {
                     Ok(()) => keeper.drop_row(db, row).await?,
-                    Err(refused) if is_stop(refused) && !attempt.left_no_trace() => {}
+                    Err(refused) if attempt.keeps_the_mark(refused) => {}
                     Err(_) => stays(&keeper, &call, &host, row, &attempt).await,
                 }
             }

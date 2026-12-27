@@ -63,7 +63,8 @@
           "containers.stack"
         ],
         "products/containers/crates/containers-publish/i18n": ["containers.publication"]
-      }
+      },
+      "retired": ["containers.publication.error.in_stack"]
     },
     {
       "name": "keel-dns",

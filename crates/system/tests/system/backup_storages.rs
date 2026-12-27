@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use keel_sdk::prelude::*;
@@ -8,7 +8,8 @@ use keel_sdk::types::{ErrorCode, Scope};
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{Checked, Fault, Keys, Place, Step, StorageProbe, Style};
 use keel_system::backup::storage::{
-    CHANGED, CHECK, CHECKED, CONNECTED, CREATE, DELETE, GET, LIST, OPTIONS, PREVIEW, UPDATE,
+    CHANGED, CHECK, CHECKED, CONNECTED, CREATE, DELETE, GET, KEY, LIST, OPTIONS, PASSWORD, PREVIEW,
+    REKEYED, UPDATE,
 };
 use keel_testkit::{Harness, Who, tokio};
 use tokio::sync::Semaphore;
@@ -19,7 +20,7 @@ const REGION: &str = "eu-central-1";
 const HELD: &str = "held";
 const PAUSE: Duration = Duration::from_millis(20);
 
-static WATCH: LazyLock<Arc<Watch>> = LazyLock::new(Arc::default);
+pub static WATCH: LazyLock<Arc<Watch>> = LazyLock::new(Arc::default);
 static GATE: Semaphore = Semaphore::const_new(0);
 
 static WATCHER: ModuleDef = ModuleDef {
@@ -36,10 +37,27 @@ static WATCHER: ModuleDef = ModuleDef {
 };
 
 #[derive(Default)]
-struct Watch {
+pub struct Watch {
     faults: Mutex<BTreeMap<String, (Step, Fault)>>,
     asked: Mutex<Vec<String>>,
     events: Mutex<Vec<AuditEvent>>,
+    pub files: Mutex<BTreeMap<String, Vec<u8>>>,
+    pub puts: Mutex<Vec<String>>,
+    pub refusals: Mutex<BTreeMap<String, Refusals>>,
+}
+
+pub struct Refusals {
+    pub after: usize,
+    pub times: usize,
+    pub fault: Fault,
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn object(place: &Place, name: &str) -> String {
+    format!("{}/{}/{name}", place.bucket(), place.prefix())
 }
 
 impl AuditSink for Watch {
@@ -83,9 +101,41 @@ impl StorageProbe for Watch {
             style: Style::Host,
         }
     }
+
+    async fn head(&self, place: &Place, _: &Keys, name: &str) -> Result<Option<u64>, Fault> {
+        if let Some((_, fault)) = lock(&self.faults).get(place.bucket()) {
+            return Err(fault.clone());
+        }
+        let files = lock(&self.files);
+        Ok(files
+            .get(&object(place, name))
+            .map(|file| file.len() as u64))
+    }
+
+    async fn put(
+        &self,
+        place: &Place,
+        _: &Keys,
+        _: Option<&str>,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(), Fault> {
+        let object = object(place, name);
+        lock(&self.puts).push(object.clone());
+        if let Some(refusals) = lock(&self.refusals).get_mut(place.bucket()) {
+            if refusals.after > 0 {
+                refusals.after -= 1;
+            } else if refusals.times > 0 {
+                refusals.times -= 1;
+                return Err(refusals.fault.clone());
+            }
+        }
+        lock(&self.files).insert(object, bytes.to_vec());
+        Ok(())
+    }
 }
 
-fn breaks(bucket: &str, fault: Option<(Step, Fault)>) {
+pub fn breaks(bucket: &str, fault: Option<(Step, Fault)>) {
     let mut faults = WATCH.faults.lock().unwrap_or_else(PoisonError::into_inner);
     match fault {
         Some(fault) => faults.insert(bucket.to_owned(), fault),
@@ -93,7 +143,7 @@ fn breaks(bucket: &str, fault: Option<(Step, Fault)>) {
     };
 }
 
-fn asked(bucket: &str) -> Vec<String> {
+pub fn asked(bucket: &str) -> Vec<String> {
     let asked = WATCH.asked.lock().unwrap_or_else(PoisonError::into_inner);
     asked
         .iter()
@@ -102,7 +152,7 @@ fn asked(bucket: &str) -> Vec<String> {
         .collect()
 }
 
-async fn boot() -> Harness {
+pub async fn boot() -> Harness {
     Harness::new()
         .module(&keel_system::tasks::MODULE)
         .module(&MODULE)
@@ -111,51 +161,54 @@ async fn boot() -> Harness {
         .await
 }
 
-fn given(bucket: &str) -> Value {
+pub fn given(bucket: &str) -> Value {
     json!({
         "name": bucket, "endpoint": "s3.example.com", "bucket": bucket, "folder": "/server1/",
-        "accessKey": ACCESS, "secretKey": SECRET, "limitGib": 1024,
+        "accessKey": ACCESS, "secretKey": SECRET, "limitGib": 1024, "encrypt": false,
     })
 }
 
-fn with(mut params: Value, changes: Value) -> Value {
+pub fn with(mut params: Value, changes: Value) -> Value {
     for (name, value) in changes.as_object().expect("an object") {
         params[name] = value.clone();
     }
     params
 }
 
-fn kept(id: &Value, bucket: &str) -> Value {
+pub fn kept(id: &Value, bucket: &str) -> Value {
     with(
         given(bucket),
         json!({ "id": id, "secretKey": null, "region": REGION, "addressing": "subdomain" }),
     )
 }
 
-async fn data(harness: &Harness, func: &str, params: Value) -> Value {
+pub async fn data(harness: &Harness, func: &str, params: Value) -> Value {
     let reply = harness.call(Who::Admin, func, params).await;
     assert!(reply.error().is_none(), "{func}: {:?}", reply.error());
     reply.data().expect("data").clone()
 }
 
-async fn refused(harness: &Harness, func: &str, params: Value) -> (String, String) {
+pub async fn refused(harness: &Harness, func: &str, params: Value) -> (String, String) {
+    let password = params["password"].as_str().unwrap_or(SECRET).to_owned();
     let reply = harness.call(Who::Admin, func, params).await;
     let error = reply
         .error()
         .unwrap_or_else(|| panic!("{func} answered {:?}", reply.data()));
     let said = format!("{error:?}");
-    assert!(!said.contains(SECRET), "{said}");
+    for secret in [SECRET, password.as_str()] {
+        assert!(!said.contains(secret), "{said}");
+    }
     match error.fields.as_slice() {
         [field] => (field.path.clone(), field.key.clone().unwrap_or_default()),
         _ => (String::new(), error.key.clone()),
     }
 }
 
-fn at(field: &str, key: &str) -> (String, String) {
+pub fn at(field: &str, key: &str) -> (String, String) {
     (field.to_owned(), format!("backup.storage.error.{key}"))
 }
 
-async fn journaled(is_wanted: impl Fn(&AuditEvent) -> bool) -> AuditEvent {
+pub async fn journaled(is_wanted: impl Fn(&AuditEvent) -> bool) -> AuditEvent {
     for _ in 0..200 {
         let found = WATCH
             .events
@@ -179,7 +232,7 @@ async fn sealed(harness: &Harness) -> Vec<String> {
         .await
 }
 
-async fn stored(harness: &Harness) -> Vec<String> {
+pub async fn stored(harness: &Harness) -> Vec<String> {
     harness
         .database()
         .rows("SELECT concat_ws('|', name, endpoint, bucket, prefix, region, style, storage_class, access_key, limit_bytes, state, error) FROM backup_storage ORDER BY name")
@@ -551,7 +604,9 @@ async fn only_an_administrator_who_may_write_reaches_a_storage() {
     let bucket = "read-copies";
     let created = data(&harness, CREATE, given(bucket)).await;
     for who in [Who::Reseller, Who::A1] {
-        for func in [LIST, GET, CREATE, UPDATE, CHECK, PREVIEW, DELETE, OPTIONS] {
+        for func in [
+            LIST, GET, CREATE, UPDATE, CHECK, PREVIEW, DELETE, OPTIONS, PASSWORD, KEY,
+        ] {
             let reply = harness.call(who, func, json!({})).await;
             let error = reply.error().expect("a refusal");
             assert_eq!(error.code, ErrorCode::Forbidden, "{func}: {error:?}");
@@ -560,14 +615,16 @@ async fn only_an_administrator_who_may_write_reaches_a_storage() {
     let before = stored(&harness).await;
     let kept_row = json!({
         "name": "Forged", "endpoint": "https://s3.example.net/", "bucket": bucket, "prefix": "",
-        "accessKey": ACCESS, "secretKey": SECRET,
+        "accessKey": ACCESS, "secretKey": SECRET, "encrypt": false,
         "proof": { "region": REGION, "style": "path" },
     });
     let seen = json!({ "id": created["id"], "seen": "2026-12-27T10:00:00Z" });
     let outcome = json!({ "state": "down", "region": REGION, "style": "path" });
+    let key = json!({ "key": { "keyId": "forged", "identity": "forged", "file": "" } });
     for (func, params) in [
         (CONNECTED, kept_row.clone()),
         (CHANGED, with(kept_row, seen.clone())),
+        (REKEYED, with(key, seen.clone())),
         (CHECKED, with(outcome, seen)),
     ] {
         assert_eq!(
@@ -585,6 +642,11 @@ async fn only_an_administrator_who_may_write_reaches_a_storage() {
             with(kept(&created["id"], bucket), json!({ "name": "Other" })),
         ),
         (CHECK, json!({ "scope": { "storage": created["id"] } })),
+        (
+            PASSWORD,
+            json!({ "id": created["id"], "password": "a password unread", "saved": true }),
+        ),
+        (KEY, json!({ "id": created["id"] })),
     ] {
         let reply = harness.call_as_principal(&reader, func, params).await;
         let error = reply.error().expect("a refusal");
