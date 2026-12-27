@@ -12,6 +12,8 @@ on:
       - 'crates/keel/**'
       - 'products/containers/src/**'
       - 'products/containers/crates/containers-agent/**'
+      - 'products/containers/crates/containers-core/src/ops.rs'
+      - 'products/containers/crates/containers-core/src/terminal_*.rs'
       - 'products/containers/crates/containers-engine/**'
       - 'products/containers/crates/containers-rules/**'
   workflow_dispatch:

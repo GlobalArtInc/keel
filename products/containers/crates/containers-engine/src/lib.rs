@@ -32,6 +32,6 @@ pub use images::{
 pub use logs::{LogLine, LogQuery, LogStream, Logs};
 pub use networks::{Network, NetworkMember, Networks};
 pub use pull::Progress;
-pub use terminal::{Terminal, TerminalReader, TerminalWriter};
+pub use terminal::Terminal;
 pub use volumes::{Volume, Volumes};
 pub use wire::Timeouts;

@@ -21,6 +21,8 @@ mod read;
 mod registry;
 mod store;
 mod subject;
+mod terminal_relay;
+mod terminal_wire;
 mod text;
 mod volume;
 mod wire;

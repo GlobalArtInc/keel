@@ -164,6 +164,10 @@ impl Wire {
         &self.stream
     }
 
+    pub(crate) fn into_parts(self) -> (Vec<u8>, UnixStream) {
+        (self.buffer[self.start..self.end].to_vec(), self.stream)
+    }
+
     pub(crate) fn listener(&self) -> Result<Option<u32>, Error> {
         listener_of(&self.stream)
             .map_err(|_| Error::unread("the system does not tell who listens on the socket"))

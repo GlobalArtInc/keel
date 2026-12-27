@@ -48,6 +48,16 @@ verdict() {
   fi
 }
 
+eventually() {
+  local seconds=$1
+  shift
+  local deadline=$((SECONDS + seconds))
+  until "$@"; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 1
+  done
+}
+
 require() {
   local cmd
   for cmd in "$@"; do

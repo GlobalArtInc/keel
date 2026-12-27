@@ -812,6 +812,50 @@ or of the access rules.
   other stream is more than a minute ahead of it. The last line of a stopped container is shown as it
   is, with or without a line break. When the first page begins in the middle of an unfinished line,
   the next one may repeat a part of its text.
+- The connection of an open terminal is handed over to the agent with the bytes that came with the
+  head of the answer. From there none of the limits of this client apply to it.
+
+### The terminal between the panel and the agent
+
+`containers.terminal` opens a stream ([06-host.md](06-host.md), "Product operations: AgentOp"). It
+takes `{id, shell, size: {columns, rows}}` and answers with an empty object. A refusal comes before
+the stream, also `containers.failed.no_shell` for an image that does not have the shell. The stream
+carries frames, their numbers are big-endian:
+
+| From | Frame | What it is |
+|------|-------|------------|
+| the panel | `0`, length `u16`, bytes | what is typed |
+| the panel | `1`, columns `u16`, rows `u16` | the size of the window |
+| the agent | `0`, length `u16`, bytes | output, 1–65535 bytes |
+| the agent | `1`, reason `u8`, code `i32` | the end: one frame, the last before the end of the stream |
+
+The reasons are 1, the shell has ended, with its code; 2, the container has stopped; 3, the engine
+does not answer or does not know the code; 4, the panel sent bytes that are no frame. The code is 0
+for all but the first. A stream that ends without such a frame means that the agent is gone.
+
+- Each terminal is one task in the runtime of the agent. The two directions do not wait for each
+  other. Nothing is queued: besides the buffers of the sockets the agent holds one piece of output,
+  at most 16 KiB, and one frame of what is typed. So a shell that prints without end waits for the
+  panel, and a long paste waits for the shell.
+- Silence does not end a terminal: the agent does not limit it, and the panel counts the 30 minutes
+  without typing (section 19). Output the panel does not take for 120 seconds ends it. The kernel
+  gives up a browser after 90 seconds, so it is the first to do so.
+- When the panel closes the stream, takes no output or sends bytes that are no frame, the shell gets
+  a hangup and 5 seconds later a kill. That the panel is gone is noticed within a second even while
+  the shell takes no input.
+- When the output ends, the agent asks the engine about the shell and the container for at most
+  5 seconds. A container that does not run, or was started again since the terminal opened, has
+  stopped. A shell that was killed waits 2 seconds for that answer, because the engine learns of
+  the end of the shell before the end of the container.
+- One agent keeps at most 32 terminals; the next one is refused with `containers.failed.terminals`.
+  A place is free again once its shell is closed.
+- An agent that is told to stop, as an update does, closes the shells of its terminals. An agent that
+  is killed closes none: neither engine ends a shell when its connection closes. Such a shell stays
+  until its container stops, and nobody can come back to it. Nothing looks for it.
+- What is typed and shown gets neither into the journal nor into errors.
+
+`hack/containers-stand/checks/80-terminal.sh` checks this on Podman and on Docker 26.1.5, except the
+limit of 32, the 120 seconds and the reason 3.
 
 ## 13. Limits of a server
 
@@ -1541,8 +1585,8 @@ the setup command with its service, and files with folders are merged.
 | C2b | an own container wrote into volume `k` and was removed; a person starts a violator with `k` by hand; `restart` and `start` of it through Keel | refused both times, `stop` works |
 | C2c | a socket proxy in network `n`; `create` in `n`; then `n` in `trusted_networks` | refused; after the line of root it is created |
 | C2d | a violator has the folder `<stacks>/a/data/x`; `create` with `<stacks>/a/data` | refused |
-| C2e | terminal, `update.start`, `file.put`, `adopt`, `env.read` for a violator | all five refused |
-| C2f | a foreign Podman container without separate numbers and without volumes: `terminal`; the same after `adopt` | refused; after `adopt` it opens |
+| C2e | terminal, `update.start`, `file.put`, `adopt`, `env.read` for a violator | all five refused. The stand checks the terminal only |
+| C2f | a foreign Podman container without separate numbers and without volumes: `terminal`; the same after `adopt` | refused; after `adopt` it opens. The stand checks the refusal only |
 | C3a | `file.put` with `name` = `../../etc/cron.d/x`, `a/b`, empty, 64 characters, with NUL | arguments refused, no files appear |
 | C3b | `file.put` with the number of a foreign container and of a violator as `owner` | refused |
 | C3c | the path `files/<owner>` replaced by a link beforehand | refused, the target of the link untouched |

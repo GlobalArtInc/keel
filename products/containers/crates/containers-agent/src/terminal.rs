@@ -1,8 +1,9 @@
 use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use keel_containers_engine::{TerminalReader, TerminalSize, TerminalWriter};
+use keel_containers_engine::{Engine, Error as EngineError, TerminalSize};
 use keel_containers_rules::gate::{self, Operation};
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::{ContainerId, Shell};
@@ -11,13 +12,15 @@ use serde::{Deserialize, Serialize};
 use crate::look::Look;
 use crate::process::Process;
 use crate::refused::Refused;
-use crate::server::{CHANGING, READING, Server};
+use crate::server::{AT_ONCE, CHANGING, READING, Server};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const LOOKS: u32 = 50;
 const PAUSE: Duration = Duration::from_millis(100);
 const MOST_CELLS: u16 = 500;
 const LEAVE: &[u8] = b"exit\n";
+const KILLED: i64 = 137;
+const SETTLED: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,8 +38,8 @@ pub struct TerminalOpen {
 }
 
 pub struct OpenTerminal {
-    pub reader: TerminalReader,
-    pub writer: TerminalWriter,
+    pub said: Vec<u8>,
+    pub stream: UnixStream,
     pub session: Session,
 }
 
@@ -44,7 +47,15 @@ pub struct OpenTerminal {
 pub struct Session {
     exec: String,
     container: String,
+    started: String,
     shell: Process,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalEnd {
+    Exited(i32),
+    Stopped,
+    Lost,
 }
 
 impl Size {
@@ -60,8 +71,50 @@ impl Size {
 }
 
 impl Session {
+    pub fn container(&self) -> &str {
+        &self.container
+    }
+
     pub fn close(&self) -> Result<(), Refused> {
         Ok(self.shell.end(PATIENCE)?)
+    }
+
+    fn end(&self, engine: &Engine) -> Result<TerminalEnd, Refused> {
+        let started = Instant::now();
+        loop {
+            let shell = engine.exec(AT_ONCE).inspect(&self.exec);
+            if !self.is_container_up(engine)? {
+                return Ok(TerminalEnd::Stopped);
+            }
+            let code = match shell {
+                Ok(state) => state.exit_code,
+                Err(EngineError::NotFound { .. }) => return Ok(TerminalEnd::Lost),
+                Err(error) => return Err(error.into()),
+            };
+            if let Some(end) = judged(code, started.elapsed()) {
+                return Ok(end);
+            }
+            thread::sleep(PAUSE);
+        }
+    }
+
+    fn is_container_up(&self, engine: &Engine) -> Result<bool, Refused> {
+        let state = match engine.containers(AT_ONCE).inspect(&self.container) {
+            Ok(found) => found.typed.state,
+            Err(EngineError::NotFound { .. }) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let is_up = (state.running || state.paused) && !state.restarting;
+        Ok(is_up && state.started_at == self.started)
+    }
+}
+
+fn judged(code: Option<i64>, waited: Duration) -> Option<TerminalEnd> {
+    match code {
+        Some(KILLED) if waited < SETTLED => None,
+        None if waited < PATIENCE => None,
+        Some(code) => Some(i32::try_from(code).map_or(TerminalEnd::Lost, TerminalEnd::Exited)),
+        None => Some(TerminalEnd::Lost),
     }
 }
 
@@ -96,22 +149,36 @@ impl Server {
             .touched()
             .add(&held.guard, &container.seen.uses)?;
         let id = container.seen.id.clone();
+        let started = container.inspect.typed.state.started_at.clone();
         let sessions = look.client.exec(CHANGING);
         let exec = sessions.create(&id, request.shell.path(), size)?;
-        let (reader, mut writer) = sessions.start(&exec, size)?.split();
+        let mut terminal = sessions.start(&exec, size)?;
         let shell = self.shell(look, &exec, &id).inspect_err(|_| {
-            if let Err(error) = writer.write_all(LEAVE) {
+            if let Err(error) = terminal.write_all(LEAVE) {
                 tracing::warn!(container = id, %error, "a shell is left in a container");
             }
         })?;
+        let (said, stream) = terminal.into_parts();
         Ok(OpenTerminal {
-            reader,
-            writer,
+            said,
+            stream,
             session: Session {
                 exec,
                 container: id,
+                started,
                 shell,
             },
+        })
+    }
+
+    pub fn terminal_end(&self, session: &Session) -> TerminalEnd {
+        let told = self
+            .connect_at_once()
+            .and_then(|engine| session.end(&engine));
+        told.unwrap_or_else(|refused| {
+            let container = session.container();
+            tracing::warn!(container, %refused, "the end of a shell is not known");
+            TerminalEnd::Lost
         })
     }
 
@@ -148,5 +215,25 @@ impl Server {
             thread::sleep(PAUSE);
         }
         Err(Refused::new("containers.failed.no_shell"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kill_waits_for_the_stop_of_the_container_and_no_code_for_the_engine() {
+        let soon = Duration::ZERO;
+        for (code, waited, end) in [
+            (Some(0), soon, Some(TerminalEnd::Exited(0))),
+            (Some(KILLED), soon, None),
+            (Some(KILLED), SETTLED, Some(TerminalEnd::Exited(137))),
+            (Some(i64::MAX), soon, Some(TerminalEnd::Lost)),
+            (None, SETTLED, None),
+            (None, PATIENCE, Some(TerminalEnd::Lost)),
+        ] {
+            assert_eq!(judged(code, waited), end, "{code:?} after {waited:?}");
+        }
     }
 }
