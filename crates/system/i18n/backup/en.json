@@ -88,6 +88,9 @@
       "request": "Writing the restore request"
     },
     "restore": {
+      "apply": {
+        "title": "Restore a backup"
+      },
       "error": {
         "covered": "Another file with the name of this copy is in the backup directory, and it is not overwritten. Move it away and try again",
         "unplaced": "The copy from the storage could not be put into the backup directory. The journal of the panel names the reason"
@@ -117,6 +120,9 @@
       "progress": {
         "keep": "Going through the older copies",
         "place": "Writing the archive down"
+      },
+      "take": {
+        "title": "Copy of the panel on the schedule"
       }
     },
     "shortcut": {
