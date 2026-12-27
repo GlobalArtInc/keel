@@ -16,6 +16,7 @@ mod pipe;
 mod proxy;
 mod raw;
 mod reply;
+mod seats;
 
 use std::future::Future;
 use std::io;
@@ -39,7 +40,7 @@ use keel_types::Principal;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::json;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -52,6 +53,7 @@ use events::{SSE_KEEP_ALIVE, Streams};
 use gate::Gate;
 use live::Live;
 use pipe::Pipes;
+use seats::Seats;
 
 pub use assets::Frontend;
 pub use auth::{GUEST_LOGIN, ON_BEHALF_OF, ON_BEHALF_REFUSED, SESSION_COOKIE, guest};
@@ -72,9 +74,12 @@ pub(crate) const API_PREFIX: &str = "/api/v1";
 pub const BODY_LIMIT: usize = 1024 * 1024;
 pub const GUEST_BODY_LIMIT: usize = 32 * 1024;
 pub const GUEST_BODY_PATIENCE: Duration = Duration::from_secs(10);
-pub const GUEST_BODIES: usize = 16;
 pub const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const PIPE_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+const GUEST_CALLS: usize = 1024;
+const GUEST_CALLS_PER_ADDRESS: usize = 16;
+const GUEST_DELIVERIES: usize = 16;
+const GUEST_DELIVERIES_PER_ADDRESS: usize = 4;
 const CONNECTION_WINDOW: u32 = 4 * 1024 * 1024;
 const CONNECTION_STREAMS: u32 = 100;
 const CONNECTION_IDLE: Duration = Duration::from_secs(75);
@@ -195,7 +200,8 @@ pub(crate) struct Shared {
     streams: Arc<Streams>,
     tails: Arc<Streams>,
     pipes: Arc<Pipes>,
-    guest_bodies: Semaphore,
+    guest_calls: Seats,
+    guest_deliveries: Seats,
 }
 
 pub struct Served {
@@ -225,7 +231,8 @@ impl Http {
                 streams,
                 tails,
                 pipes,
-                guest_bodies: Semaphore::new(GUEST_BODIES),
+                guest_calls: Seats::shrinking(GUEST_CALLS, GUEST_CALLS_PER_ADDRESS),
+                guest_deliveries: Seats::new(GUEST_DELIVERIES, GUEST_DELIVERIES_PER_ADDRESS),
             }),
         }
     }

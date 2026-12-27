@@ -15,12 +15,12 @@ use futures::StreamExt;
 use keel_sdk::multipart::{PARAMS_LIMIT, PARAMS_PART};
 use keel_sdk::system::{Endpoint, EndpointMethod, EndpointRequest};
 use keel_sdk::{Download, KeelError};
-use keel_types::{ErrorCode, FieldError, FileAttrs, Kind, Level, Principal};
+use keel_types::{ErrorCode, FieldError, FileAttrs, Kind, Level};
 use serde_json::{Map, Value};
 
 use super::Shared;
 use super::auth::{self, Caller};
-use super::call::{body, from_query, in_time, options, read, respond};
+use super::call::{as_guest, body, from_query, options, read, respond};
 use super::events::KEEP_ALIVE_FLOOR;
 use super::lines::{self, Tail};
 use super::live::Live;
@@ -75,7 +75,7 @@ pub(super) async fn post(
         let pairs = Query::<Vec<(String, String)>>::try_from_uri(request.uri())
             .map(|Query(pairs)| pairs)
             .unwrap_or_default();
-        return match received(&state, &caller.principal, request.into_body()).await {
+        return match received(&state, &caller, request.into_body()).await {
             Ok(body) => answer(endpoint, caller, &headers, pairs, body.to_vec()).await,
             Err(error) => reply::error(error, &caller.request_id),
         };
@@ -100,16 +100,13 @@ pub(super) async fn post(
     serve(&state, &live, function, caller, &headers, params).await
 }
 
-async fn received(state: &Shared, principal: &Principal, body: Body) -> Result<Bytes, KeelError> {
+async fn received(state: &Shared, caller: &Caller, body: Body) -> Result<Bytes, KeelError> {
     let reading = read(body, state.options.body_limit);
-    if principal.level != Level::Guest {
+    if caller.principal.level != Level::Guest {
         return reading.await;
     }
-    let _place = state
-        .guest_bodies
-        .try_acquire()
-        .map_err(|full| KeelError::unavailable("keel.error.unavailable").source(full))?;
-    in_time(state.options.guest_patience, reading).await
+    let patience = state.options.guest_patience;
+    as_guest(&state.guest_deliveries, caller.client.ip, patience, reading).await
 }
 
 fn endpoint<'a>(

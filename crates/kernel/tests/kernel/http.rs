@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::future::pending;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use axum::http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, HOST, IF_NONE_MATCH, ORIGIN,
 };
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use futures::future::join_all;
 use futures::stream;
 use keel_kernel::dispatcher::{CallOptions, Dispatcher};
 use keel_kernel::http::{
@@ -30,6 +32,7 @@ use keel_types::{ChartType, ErrorCode, Scope, Via};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 use tower::ServiceExt;
 
 const ROOT: &str = "00000000000000000000000000";
@@ -1285,6 +1288,48 @@ async fn a_guest_has_less_room_and_less_time_for_a_body_than_a_signed_in_caller(
     let late = bench.send(guest().body(silent).expect("a request")).await;
     assert_eq!(late.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(late.key(), "keel.error.timeout");
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_proxied_client_has_sixteen_guest_bodies_read_at_once_and_leaves_room_for_another() {
+    let bench = bench_with(
+        Composition::new().module(&PROBE),
+        HttpOptions {
+            trusted_proxies: vec!["127.0.0.0/8".parse().expect("a net")],
+            ..HttpOptions::default()
+        },
+    )
+    .await;
+    let from = |client: &str, body: Body| {
+        let request = Request::post("/api/v1/call/probe.ping").header(FORWARDED_FOR, client);
+        bench.send(connected(request.body(body).expect("a request")))
+    };
+    let (reading, mut begun) = mpsc::unbounded_channel();
+    let silent = || {
+        let reading = reading.clone();
+        Body::from_stream(stream::once(async move {
+            reading.send(()).expect("the test listens");
+            pending::<io::Result<Vec<u8>>>().await
+        }))
+    };
+    let held = join_all((0..16).map(|_| from("203.0.113.9", silent())));
+    let meanwhile = async {
+        for _ in 0..16 {
+            begun.recv().await.expect("a body is being read");
+        }
+        let refused = from("203.0.113.9", Body::empty()).await;
+        assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(refused.key(), "keel.error.unavailable");
+        let taken = from("203.0.113.10", Body::empty()).await;
+        assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    };
+    tokio::select! {
+        answers = held => panic!("{} silent bodies were answered", answers.len()),
+        () = meanwhile => {}
+    }
+    let again = from("203.0.113.9", Body::empty()).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
     bench.finish().await;
 }
 

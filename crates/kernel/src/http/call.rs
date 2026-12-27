@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use super::cookie;
 use super::live::Live;
 use super::pipe;
 use super::reply::{self, IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION};
+use super::seats::Seats;
 use super::{GUEST_BODY_LIMIT, Shared};
 use crate::dispatcher::{
     CallOptions, Reply, download_route_error, stream_route_error, upload_route_error,
@@ -45,8 +47,9 @@ pub(super) async fn post(
     if let Some(error) = raw_only(&live, &func) {
         return reply::error(error, &request_id);
     }
+    let address = client.ip;
     let options = options(request.headers(), &request_id, client, zone);
-    let params = match params(&state, &principal, request).await {
+    let params = match params(&state, &principal, address, request).await {
         Ok(params) => params,
         Err(error) => return reply::error(error, &request_id),
     };
@@ -132,6 +135,7 @@ pub(super) fn options(
 async fn params(
     state: &Shared,
     principal: &Principal,
+    address: Option<IpAddr>,
     request: Request,
 ) -> Result<Value, KeelError> {
     let limit = state.options.body_limit;
@@ -139,13 +143,19 @@ async fn params(
         return body(request, limit).await;
     }
     let reading = body(request, limit.min(GUEST_BODY_LIMIT));
-    in_time(state.options.guest_patience, reading).await
+    let patience = state.options.guest_patience;
+    as_guest(&state.guest_calls, address, patience, reading).await
 }
 
-pub(super) async fn in_time<T>(
+pub(super) async fn as_guest<T>(
+    seats: &Seats,
+    address: Option<IpAddr>,
     patience: Duration,
     reading: impl Future<Output = Result<T, KeelError>>,
 ) -> Result<T, KeelError> {
+    let _seat = seats
+        .seat(address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)))
+        .ok_or_else(|| KeelError::unavailable("keel.error.unavailable"))?;
     timeout(patience, reading)
         .await
         .unwrap_or_else(|late| Err(KeelError::unavailable("keel.error.timeout").source(late)))

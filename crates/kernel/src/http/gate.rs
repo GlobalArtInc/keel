@@ -1,10 +1,7 @@
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::future::{Ready, ready};
 use std::io::{self, IoSlice};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use axum_server::accept::Accept;
@@ -14,30 +11,15 @@ use tokio::net::TcpStream;
 
 use super::prompt;
 use super::proxy::is_trusted;
+use super::seats::{Seat, Seats};
 
 const TOTAL: usize = 512;
 const PER_ADDRESS: usize = 64;
-const SHARE: usize = 8;
-const NETWORK: u128 = u128::MAX << 64;
 
 #[derive(Clone, Debug)]
 pub(super) struct Gate {
     trusted: Arc<[IpNet]>,
-    seats: Arc<Mutex<Seats>>,
-}
-
-#[derive(Debug)]
-struct Seats {
-    total: usize,
-    per_address: usize,
-    taken: usize,
-    held: HashMap<IpAddr, usize>,
-}
-
-#[derive(Debug)]
-struct Seat {
-    seats: Arc<Mutex<Seats>>,
-    place: IpAddr,
+    seats: Seats,
 }
 
 #[derive(Debug)]
@@ -48,13 +30,13 @@ pub(super) struct Held {
 
 impl Gate {
     pub(super) fn new(trusted: &[IpNet]) -> Self {
-        Self::over(trusted, Seats::default())
+        Self::over(trusted, Seats::shrinking(TOTAL, PER_ADDRESS))
     }
 
     fn over(trusted: &[IpNet], seats: Seats) -> Self {
         Self {
             trusted: trusted.into(),
-            seats: Arc::new(Mutex::new(seats)),
+            seats,
         }
     }
 
@@ -63,21 +45,13 @@ impl Gate {
         let seat = if is_trusted(Some(peer), &self.trusted) {
             None
         } else {
-            let seat = self.seat(peer);
+            let seat = self.seats.seat(peer);
             Some(seat.ok_or_else(|| io::Error::other(format!("no place is left for {peer}")))?)
         };
         prompt(&mut stream);
         Ok(Held {
             stream,
             _seat: seat,
-        })
-    }
-
-    fn seat(&self, peer: IpAddr) -> Option<Seat> {
-        let place = place(peer);
-        locked(&self.seats).take(place).then(|| Seat {
-            seats: self.seats.clone(),
-            place,
         })
     }
 }
@@ -92,56 +66,6 @@ impl<S> Accept<TcpStream, S> for Gate {
             |error| tracing::debug!(%error, "a connection is closed before its handshake"),
         );
         ready(entered.map(|held| (held, service)))
-    }
-}
-
-impl Default for Seats {
-    fn default() -> Self {
-        Self {
-            total: TOTAL,
-            per_address: PER_ADDRESS,
-            taken: 0,
-            held: HashMap::new(),
-        }
-    }
-}
-
-impl Seats {
-    fn take(&mut self, place: IpAddr) -> bool {
-        let counted = !place.is_loopback();
-        let free = self.total.saturating_sub(self.taken);
-        let limit = if counted {
-            self.per_address.min((free / SHARE).max(1))
-        } else {
-            self.per_address
-        };
-        let held = self.held.get(&place).copied().unwrap_or_default();
-        if held >= limit || (counted && free == 0) {
-            return false;
-        }
-        self.held.insert(place, held + 1);
-        self.taken += usize::from(counted);
-        true
-    }
-
-    fn leave(&mut self, place: IpAddr) {
-        let Entry::Occupied(mut held) = self.held.entry(place) else {
-            return;
-        };
-        if *held.get() > 1 {
-            *held.get_mut() -= 1;
-        } else {
-            held.remove();
-        }
-        if !place.is_loopback() {
-            self.taken = self.taken.saturating_sub(1);
-        }
-    }
-}
-
-impl Drop for Seat {
-    fn drop(&mut self) {
-        locked(&self.seats).leave(self.place);
     }
 }
 
@@ -185,21 +109,9 @@ impl AsyncWrite for Held {
     }
 }
 
-fn locked(seats: &Mutex<Seats>) -> MutexGuard<'_, Seats> {
-    seats.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn place(peer: IpAddr) -> IpAddr {
-    match peer.to_canonical() {
-        peer if peer.is_loopback() => IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(peer) => IpAddr::V6(Ipv6Addr::from_bits(peer.to_bits() & NETWORK)),
-        peer => peer,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
+    use std::net::{Ipv4Addr, SocketAddr};
     use std::time::Duration;
 
     use axum::Router;
@@ -226,57 +138,8 @@ mod tests {
     const SLOW: Duration = Duration::from_millis(300);
     const SOON: Duration = Duration::from_secs(10);
 
-    fn ip(text: &str) -> IpAddr {
-        text.parse().expect("an address")
-    }
-
     fn narrow(trusted: &[IpNet]) -> Gate {
-        let seats = Seats {
-            per_address: 1,
-            ..Seats::default()
-        };
-        Gate::over(trusted, seats)
-    }
-
-    fn all(gate: &Gate, peer: IpAddr) -> Vec<Seat> {
-        std::iter::from_fn(|| gate.seat(peer)).collect()
-    }
-
-    #[test]
-    fn the_share_of_an_address_shrinks_and_a_newcomer_enters_until_the_last_place() {
-        let gate = Gate::new(&[]);
-        let held: Vec<Vec<Seat>> = (0..=u8::MAX)
-            .map(|last| all(&gate, IpAddr::from([203, 0, 113, last])))
-            .take_while(|seats| !seats.is_empty())
-            .collect();
-        let shares: Vec<usize> = held.iter().map(Vec::len).collect();
-        assert_eq!(shares.iter().sum::<usize>(), TOTAL, "{shares:?}");
-        assert_eq!(shares[0], 57, "{shares:?}");
-        assert!(shares.is_sorted_by(|one, next| one >= next), "{shares:?}");
-        assert_eq!(shares.last(), Some(&1), "{shares:?}");
-
-        let newcomer = ip("198.51.100.7");
-        assert!(gate.seat(newcomer).is_none(), "every place is taken");
-        let mut near = all(&gate, ip("127.0.0.1"));
-        assert_eq!(near.len(), PER_ADDRESS);
-        assert!(gate.seat(ip("::1")).is_none(), "loopback is one address");
-        near.pop();
-        assert!(gate.seat(ip("::1")).is_some(), "its place is free again");
-        drop(held);
-        assert_eq!(all(&gate, newcomer).len(), 57);
-        assert_eq!(locked(&gate.seats).taken, 0);
-        assert_eq!(locked(&gate.seats).held.len(), 1, "only loopback is left");
-    }
-
-    #[test]
-    fn a_network_of_ipv6_and_a_mapped_ipv4_address_are_one_address() {
-        let gate = narrow(&[]);
-        let _network = gate.seat(ip("2001:db8:0:1::1")).expect("a place");
-        assert!(gate.seat(ip("2001:db8:0:1:ffff::2")).is_none());
-        assert!(gate.seat(ip("2001:db8:0:2::1")).is_some());
-        let _mapped = gate.seat(ip("::ffff:203.0.113.5")).expect("a place");
-        assert!(gate.seat(ip("203.0.113.5")).is_none());
-        assert!(gate.seat(ip("203.0.113.6")).is_some());
+        Gate::over(trusted, Seats::shrinking(TOTAL, 1))
     }
 
     async fn knock(gate: &Gate, listener: &TcpListener) -> (TcpStream, io::Result<Held>) {

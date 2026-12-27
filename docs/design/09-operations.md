@@ -526,6 +526,11 @@ proxy brings everybody through a few addresses. A reverse proxy therefore has to
 all its visitors share the places of one address, and what its clients may open is for the proxy to
 bound.
 
+The bodies of guests, the callers without a credential, have places of their own, held while a body is
+being read and counted in the same way by the address of the client, which behind a trusted proxy is
+the one the proxy names: 1024 for calls, at most 16 of them for an address, and 16 for endpoints, at
+most 4 of them for an address ([10-contracts.md](10-contracts.md)).
+
 A connection nobody speaks on is closed: after 10 seconds without a finished TLS handshake, after 75
 seconds without the whole head of an HTTP/1.1 request, counted from the handshake or from the end of
 the answer before, which is also how long an idle connection is kept, and over HTTP/2, where a ping
