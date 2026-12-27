@@ -1,5 +1,5 @@
 import { inject, provideAppInitializer, type EnvironmentProviders } from '@angular/core';
-import { KeelClient, KeelDescriptors } from '@globalart/keel/client';
+import { KeelClient } from '@globalart/keel/client';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
 import { mergeMessages, okEnvelope, pageEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
@@ -19,7 +19,6 @@ import {
   HOSTING_OFF_ROWS,
   LOG_LINES,
   PENDING_ROW,
-  PUBLICATION_DESCRIPTOR,
   PUBLISHED_ROW,
   SHOP,
   SILENT,
@@ -35,10 +34,6 @@ const meta: Meta<ContainersContainerComponent> = {
 
 export default meta;
 type Story = StoryObj<ContainersContainerComponent>;
-
-const DESCRIBED = provideAppInitializer(() => {
-  inject(KeelDescriptors).take([PUBLICATION_DESCRIPTOR]);
-});
 
 function shown(
   page: ContainerPage,
@@ -72,7 +67,7 @@ export const SilentServer: Story = shown(SILENT);
 const UNSTACKED: ContainerPage = { ...SHOP, project: null };
 
 function publications(...rows: PublicationRow[]): Story {
-  return shown(UNSTACKED, [DESCRIBED], rows);
+  return shown(UNSTACKED, [], rows);
 }
 
 export const Published: Story = publications(PUBLISHED_ROW, UNPUBLISHED_ROW);
