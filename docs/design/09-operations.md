@@ -850,15 +850,20 @@ and the schema versions of the modules. It contains:
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup
 inspect <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose
-archive is offered for download. This local target is the only one: an S3 storage can be connected
-and checked ([04-storage.md](04-storage.md#storages-of-copies)), but no backup is sent to it yet.
-The per-site backups of
-`panel` are archives of their own in the agent's root `backups`, taken and restored by
-`hosting-backup` as tasks of that module ([06-host.md](06-host.md)); the installation backup
-carries the module's two tables like every other table and none of the site archives, and its
-sources `hosting_database.dumps` and `hosting_mail.maildirs` read their configuration from
-`BackupDir` and reach the host agent through the attach hook, so `keel backup` carries them
-without starting any module.
+archive is offered for download. This local target is the only one so far: the panel can send copies
+of archives to an S3 storage ([04-storage.md](04-storage.md#sending-of-the-copies)), but no archive
+is handed over to it yet. The per-site backups of `panel` are archives of their own in the agent's
+root `backups`, taken and restored by `hosting-backup` as tasks of that module
+([06-host.md](06-host.md)); the installation backup carries the module's two tables like every other
+table and none of the site archives, and its sources `hosting_database.dumps` and
+`hosting_mail.maildirs` read their configuration from `BackupDir` and reach the host agent through
+the attach hook, so `keel backup` carries them without starting any module.
+
+Copies in the storages are looked after without anybody's help. At the start the panel takes up again
+what the last process was sending and cancels the uploads it left. The job `backup.copy.hourly`, at
+minute 23, tries again what failed or found no room, and removes what expired. The job
+`backup.copy.daily`, at 03:47, does the same and cancels unfinished uploads nobody has a record of. A
+storage that is down or full stands among the problems of the panel until it works again.
 
 While `mariadb` is `inactive` or still stopping (`deactivating`), and it does not start with the
 server or its component is turned off, `hosting_database.dumps` leaves the databases of this server
