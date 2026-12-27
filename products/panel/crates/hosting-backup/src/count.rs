@@ -1,8 +1,11 @@
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
+use keel::sdk::sea_orm::{
+    ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set,
+};
 use keel::sdk::system::Caller;
 use keel_host::api::Host;
 use keel_system::backup::api::Copies;
@@ -14,6 +17,12 @@ use crate::{STATE_ACTIVE, backup, run};
 
 pub(crate) const PROBLEM: &str = "hosting.backup.problem.unsent";
 const UNSENT_MAX: usize = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Moment {
+    NewBackup,
+    Hour,
+}
 
 pub(crate) struct Counted {
     pub(crate) removed: usize,
@@ -34,177 +43,264 @@ struct Verdict<'a> {
     copies: BTreeSet<&'a str>,
 }
 
+struct Seen {
+    newest_first: Vec<backup::Model>,
+    places: Places,
+    plan: Plan,
+}
+
+#[derive(Default)]
+struct Cleared {
+    removed: BTreeSet<String>,
+    unsent: Option<backup::Model>,
+}
+
 impl Held<'_> {
     fn is_whole_here(&self) -> bool {
         self.is_local && self.away != Away::Failed
     }
+
+    fn is_there(&self) -> bool {
+        self.away == Away::Stored
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.is_local && matches!(self.away, Away::Failed | Away::Queued | Away::Sending)
+    }
 }
 
-fn weigh<'a>(newest_first: &[Held<'a>], plan: &Plan) -> Verdict<'a> {
-    let mut verdict = Verdict::default();
-    let Plan::Kept { local, remote } = plan else {
-        return verdict;
-    };
-    let mut held_back = 0;
-    for row in newest_first.iter().filter(|row| row.is_local).skip(*local) {
-        match row.away {
-            Away::Stored | Away::Nowhere => {
-                verdict.archives.insert(row.id);
-            }
-            Away::Waiting | Away::Failed if held_back < UNSENT_MAX => held_back += 1,
-            Away::Waiting | Away::Failed => {
-                verdict.archives.insert(row.id);
-                verdict.unsent.insert(row.id);
-            }
-        }
+impl Seen {
+    async fn now(db: &Db, copies: &dyn Copies, site: &str) -> Result<Self> {
+        let rows = of_site(site).all(db).await?;
+        let places = Places::of(&copies.of(db, SOURCE, &ids_of(&rows)).await?);
+        Self::of(db, site, rows, places).await
     }
-    if let Some(remote) = remote {
-        let stored = newest_first.iter().filter(|row| row.away == Away::Stored);
+
+    async fn locked(tx: &Db, copies: &dyn Copies, site: &str) -> Result<Self> {
+        let rows = of_site(site)
+            .order_by_asc(backup::Column::Id)
+            .lock_exclusive()
+            .all(tx)
+            .await?;
+        let places = settled(tx, copies, &ids_of(&rows)).await?;
+        Self::of(tx, site, rows, places).await
+    }
+
+    async fn of(db: &Db, site: &str, mut rows: Vec<backup::Model>, places: Places) -> Result<Self> {
+        rows.retain(|row| row.state == STATE_ACTIVE);
+        rows.sort_by_cached_key(|row| Reverse((row.created_at, row.id.clone())));
+        Ok(Self {
+            newest_first: rows,
+            places,
+            plan: Plan::of_site(db, site).await?,
+        })
+    }
+
+    fn held(&self, removed: &BTreeSet<String>) -> Vec<Held<'_>> {
+        self.newest_first
+            .iter()
+            .map(|row| Held {
+                id: &row.id,
+                is_local: row.local && !removed.contains(&row.id),
+                away: self.places.of_backup(row),
+            })
+            .collect()
+    }
+
+    fn oldest_extra(
+        &self,
+        moment: Moment,
+        removed: &BTreeSet<String>,
+        tried: &BTreeSet<String>,
+    ) -> Option<(backup::Model, bool)> {
+        let held = self.held(removed);
+        let verdict = weigh(&held, &self.plan, moment);
+        let row =
+            self.newest_first.iter().rev().find(|row| {
+                verdict.archives.contains(row.id.as_str()) && !tried.contains(&row.id)
+            })?;
+        Some((row.clone(), verdict.unsent.contains(row.id.as_str())))
+    }
+}
+
+fn of_site(site: &str) -> Select<backup::Entity> {
+    backup::Entity::find().filter(backup::Column::SiteId.eq(site))
+}
+
+fn ids_of(rows: &[backup::Model]) -> Vec<String> {
+    rows.iter().map(|row| row.id.clone()).collect()
+}
+
+fn weigh<'a>(newest_first: &[Held<'a>], plan: &Plan, moment: Moment) -> Verdict<'a> {
+    let mut verdict = Verdict::default();
+    if moment == Moment::Hour && plan.remote.is_none() {
+        return verdict;
+    }
+    let here = newest_first.iter().filter(|row| row.is_local);
+    let (whole, broken): (Vec<&Held<'a>>, Vec<&Held<'a>>) =
+        here.partition(|row| row.is_whole_here());
+    let extra = whole.get(plan.local..).unwrap_or_default();
+    let that_are = |away: Away| extra.iter().filter(move |row| row.away == away);
+    verdict
+        .archives
+        .extend(that_are(Away::Stored).map(|row| row.id));
+    if moment == Moment::NewBackup {
+        let room = UNSENT_MAX.saturating_sub(that_are(Away::Sending).count());
+        verdict.unsent = that_are(Away::Queued)
+            .chain(&broken)
+            .skip(room)
+            .map(|row| row.id)
+            .collect();
+        verdict
+            .archives
+            .extend(that_are(Away::Nowhere).map(|row| row.id));
+        verdict.archives.extend(&verdict.unsent);
+    }
+    if let Some(remote) = &plan.remote {
+        let stored = newest_first.iter().filter(|row| row.is_there());
         verdict.copies = stored.skip(remote.keep).map(|row| row.id).collect();
     }
-    let stays = newest_first.iter().any(|row| {
-        (row.is_whole_here() && !verdict.archives.contains(row.id))
-            || (row.away == Away::Stored && !verdict.copies.contains(row.id))
-    });
-    if !stays && let Some(last) = newest_first.iter().find(|row| row.is_whole_here()) {
-        verdict.archives.remove(last.id);
-        verdict.unsent.remove(last.id);
+    let newest = newest_first
+        .iter()
+        .find(|row| row.is_whole_here() || row.is_there());
+    if let Some(newest) = newest {
+        if newest.is_there() {
+            verdict.copies.remove(newest.id);
+        } else {
+            verdict.archives.remove(newest.id);
+            verdict.unsent.remove(newest.id);
+        }
     }
     verdict
 }
 
-pub(crate) async fn count<P>(call: &Call<P>, host: &Host<'_>, site: &str) -> Result<Counted> {
+fn agreed(before: &Verdict<'_>, now: &Verdict<'_>) -> BTreeSet<String> {
+    before
+        .copies
+        .intersection(&now.copies)
+        .map(|id| (*id).to_owned())
+        .collect()
+}
+
+pub(crate) async fn count<P>(
+    call: &Call<P>,
+    host: &Host<'_>,
+    site: &str,
+    moment: Moment,
+) -> Result<Counted> {
     let db = call.db();
     let copies = call.require::<dyn Copies>()?;
-    let plan = Plan::of_site(db, site).await?;
-    let rows = backup::Entity::find()
-        .filter(backup::Column::SiteId.eq(site))
-        .filter(backup::Column::State.eq(STATE_ACTIVE))
-        .order_by_desc(backup::Column::CreatedAt)
-        .order_by_desc(backup::Column::Id)
-        .all(db)
-        .await?;
-    let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let places = Places::of(&copies.of(db, SOURCE, &ids).await?);
-    let held: Vec<Held<'_>> = rows
-        .iter()
-        .map(|row| Held {
-            id: &row.id,
-            is_local: row.local,
-            away: places.of_backup(row),
-        })
-        .collect();
-    let verdict = weigh(&held, &plan);
-    let mut outcome = Ok(());
-    let mut removed = BTreeSet::new();
-    for row in &rows {
-        if !verdict.archives.contains(row.id.as_str()) {
-            continue;
-        }
-        match run::remove_archives(host, std::slice::from_ref(&row.file)).await {
-            Ok(()) => {
-                removed.insert(row.id.as_str());
-            }
-            Err(error) => outcome = outcome.and(Err(error)),
-        }
-    }
-    let homeless = held
-        .iter()
-        .filter(|row| !row.is_local && row.away != Away::Stored)
-        .map(|row| row.id);
-    let touched: BTreeSet<&str> = homeless
-        .chain(removed.iter().copied())
-        .chain(verdict.copies.iter().copied())
-        .collect();
-    if !touched.is_empty() {
+    let mut cleared = Cleared::default();
+    let outcome = clear(db, copies.as_ref(), host, site, moment, &mut cleared).await;
+    let seen = Seen::now(db, copies.as_ref(), site).await?;
+    let held = seen.held(&cleared.removed);
+    let verdict = weigh(&held, &seen.plan, moment);
+    let has_homeless = held.iter().any(|row| !row.is_local && !row.is_there());
+    if has_homeless || !cleared.removed.is_empty() || !verdict.copies.is_empty() {
         let now = call.require::<dyn Clock>()?.now();
-        write_down(
-            db,
-            copies.as_ref(),
-            now,
-            &touched,
-            &removed,
-            &verdict.copies,
-        )
-        .await?;
+        let settling = Settling {
+            site,
+            moment,
+            removed: &cleared.removed,
+            before: &verdict,
+        };
+        settling.write_down(db, copies.as_ref(), now).await?;
     }
-    if let Some(row) = rows
-        .iter()
-        .find(|row| verdict.unsent.contains(row.id.as_str()) && removed.contains(row.id.as_str()))
-    {
+    if let Some(row) = &cleared.unsent {
         raise(call, row).await;
     }
     outcome?;
     Ok(Counted {
-        removed: removed.len(),
-        is_waiting: held.iter().any(|row| {
-            row.is_local
-                && matches!(row.away, Away::Waiting | Away::Failed)
-                && !removed.contains(row.id)
-        }),
+        removed: cleared.removed.len(),
+        is_waiting: held.iter().any(Held::is_waiting),
     })
 }
 
-async fn write_down(
+async fn clear(
     db: &Db,
     copies: &dyn Copies,
-    now: DateTime<Utc>,
-    touched: &BTreeSet<&str>,
-    removed: &BTreeSet<&str>,
-    surplus: &BTreeSet<&str>,
+    host: &Host<'_>,
+    site: &str,
+    moment: Moment,
+    cleared: &mut Cleared,
 ) -> Result<()> {
-    let tx = begin(db).await?;
-    let rows = backup::Entity::find()
-        .filter(backup::Column::Id.is_in(touched.iter().copied()))
-        .order_by_asc(backup::Column::Id)
-        .lock_exclusive()
-        .all(&tx)
-        .await?;
-    let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let places = settled(&tx, copies, &ids).await?;
-    let mut gone = Vec::new();
-    let mut only_there = Vec::new();
-    let mut only_here = Vec::new();
-    for row in rows {
-        let is_here = row.local && !removed.contains(row.id.as_str());
-        let is_surplus = surplus.contains(row.id.as_str());
-        let is_there = places.is_stored(&row.id) && !is_surplus;
-        match (is_here, is_there) {
-            (false, false) => gone.push(row.id),
-            (false, true) => only_there.push(row.id),
-            (true, false) if is_surplus => only_here.push(row.id),
-            (true, _) => {}
+    let mut tried = BTreeSet::new();
+    let mut outcome = Ok(());
+    loop {
+        let seen = Seen::now(db, copies, site).await?;
+        let Some((row, is_unsent)) = seen.oldest_extra(moment, &cleared.removed, &tried) else {
+            return outcome;
+        };
+        tried.insert(row.id.clone());
+        match run::remove_archives(host, std::slice::from_ref(&row.file)).await {
+            Ok(()) => {
+                cleared.removed.insert(row.id.clone());
+                if is_unsent {
+                    cleared.unsent.get_or_insert(row);
+                }
+            }
+            Err(error) => outcome = outcome.and(Err(error)),
         }
     }
-    let unwanted: Vec<String> = gone.iter().chain(&only_here).cloned().collect();
-    copies.forget(&tx, SOURCE, &unwanted).await?;
-    if !gone.is_empty() {
-        backup::Entity::delete_many()
-            .filter(backup::Column::Id.is_in(gone))
-            .exec(&tx)
-            .await?;
-    }
-    let moved = backup::ActiveModel {
-        local: Set(false),
-        updated_at: Set(now),
-        ..Default::default()
-    };
-    let kept_here = backup::ActiveModel {
-        storage_id: Set(None),
-        updated_at: Set(now),
-        ..Default::default()
-    };
-    for (change, ids) in [(moved, only_there), (kept_here, only_here)] {
-        if ids.is_empty() {
-            continue;
+}
+
+struct Settling<'a> {
+    site: &'a str,
+    moment: Moment,
+    removed: &'a BTreeSet<String>,
+    before: &'a Verdict<'a>,
+}
+
+impl Settling<'_> {
+    async fn write_down(self, db: &Db, copies: &dyn Copies, now: DateTime<Utc>) -> Result<()> {
+        let tx = begin(db).await?;
+        let seen = Seen::locked(&tx, copies, self.site).await?;
+        let held = seen.held(self.removed);
+        let surplus = agreed(self.before, &weigh(&held, &seen.plan, self.moment));
+        let mut gone = Vec::new();
+        let mut only_there = Vec::new();
+        let mut only_here = Vec::new();
+        for row in &held {
+            let is_surplus = surplus.contains(row.id);
+            match (row.is_local, row.is_there() && !is_surplus) {
+                (false, false) => gone.push(row.id.to_owned()),
+                (false, true) if self.removed.contains(row.id) => {
+                    only_there.push(row.id.to_owned());
+                }
+                (true, false) if is_surplus => only_here.push(row.id.to_owned()),
+                _ => {}
+            }
         }
-        backup::Entity::update_many()
-            .set(change)
-            .filter(backup::Column::Id.is_in(ids))
-            .exec(&tx)
-            .await?;
+        let unwanted: Vec<String> = gone.iter().chain(&only_here).cloned().collect();
+        copies.forget(&tx, SOURCE, &unwanted).await?;
+        if !gone.is_empty() {
+            backup::Entity::delete_many()
+                .filter(backup::Column::Id.is_in(gone))
+                .exec(&tx)
+                .await?;
+        }
+        let moved = backup::ActiveModel {
+            local: Set(false),
+            updated_at: Set(now),
+            ..Default::default()
+        };
+        let kept_here = backup::ActiveModel {
+            storage_id: Set(None),
+            updated_at: Set(now),
+            ..Default::default()
+        };
+        for (change, ids) in [(moved, only_there), (kept_here, only_here)] {
+            if ids.is_empty() {
+                continue;
+            }
+            backup::Entity::update_many()
+                .set(change)
+                .filter(backup::Column::Id.is_in(ids))
+                .exec(&tx)
+                .await?;
+        }
+        commit(tx).await
     }
-    commit(tx).await
 }
 
 async fn raise<P>(call: &Call<P>, row: &backup::Model) {
@@ -230,7 +326,7 @@ mod tests {
     use crate::plan::Remote;
 
     fn plan(local: usize, keep: Option<usize>) -> Plan {
-        Plan::Kept {
+        Plan {
             local,
             remote: keep.map(|keep| Remote {
                 storage: "main".to_owned(),
@@ -239,55 +335,106 @@ mod tests {
         }
     }
 
-    fn weighed(rows: &str, plan: &Plan) -> [String; 3] {
-        let ids: Vec<String> = (0..rows.split_whitespace().count())
-            .map(|index| index.to_string())
-            .collect();
-        let held: Vec<Held<'_>> = rows
-            .split_whitespace()
-            .zip(&ids)
-            .map(|(row, id)| Held {
-                id,
-                is_local: row.starts_with('+'),
-                away: match &row[1..] {
-                    "stored" => Away::Stored,
-                    "waits" => Away::Waiting,
-                    "failed" => Away::Failed,
-                    _ => Away::Nowhere,
-                },
+    fn backups(rows: &str) -> Vec<Held<'_>> {
+        rows.split_whitespace()
+            .map(|row| {
+                let (id, away) = row.split_once(':').expect("an id and a place");
+                Held {
+                    id,
+                    is_local: !away.starts_with('-'),
+                    away: match away.trim_start_matches('-') {
+                        "here" => Away::Nowhere,
+                        "failed" => Away::Failed,
+                        "queued" => Away::Queued,
+                        "sending" => Away::Sending,
+                        "stored" => Away::Stored,
+                        other => panic!("{other} is no place"),
+                    },
+                }
             })
-            .collect();
-        let verdict = weigh(&held, plan);
-        [verdict.archives, verdict.unsent, verdict.copies]
-            .map(|ids| ids.into_iter().collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    fn said(ids: BTreeSet<&str>) -> String {
+        ids.into_iter().collect::<Vec<_>>().join(" ")
     }
 
     #[test]
-    fn the_server_and_the_storage_are_counted_apart_and_the_last_whole_copy_stays() {
+    fn a_new_backup_removes_what_is_extra_here_and_there_and_never_the_newest_whole_copy() {
         let table = [
-            ("+here +here +here", plan(2, None), ["2", "", ""]),
+            ("a:here b:here c:here", plan(2, None), ["c", "", ""]),
             (
-                "+stored +stored +stored",
+                "a:stored b:stored c:stored",
                 plan(1, Some(2)),
-                ["1 2", "", "2"],
+                ["b c", "", "c"],
             ),
-            ("+waits +stored", plan(0, Some(7)), ["1", "", ""]),
-            ("+waits -stored", plan(0, Some(7)), ["", "", ""]),
+            ("a:queued b:stored", plan(0, Some(7)), ["b", "", ""]),
+            ("a:queued b:-stored", plan(0, Some(7)), ["", "", ""]),
             (
-                "+waits +waits +waits +waits +waits",
+                "a:queued b:queued c:queued d:queued e:queued",
                 plan(1, Some(7)),
-                ["3 4", "3 4", ""],
+                ["d e", "d e", ""],
             ),
-            ("+failed +waits +waits", plan(0, Some(7)), ["2", "2", ""]),
-            ("+here -stored -stored", plan(1, None), ["", "", ""]),
-            ("-stored -stored", plan(1, Some(1)), ["", "", "1"]),
-            ("+here +here", plan(0, Some(1)), ["1", "", ""]),
-            ("+failed +here", plan(1, Some(1)), ["", "", ""]),
-            ("+failed +failed +waits", plan(0, Some(1)), ["", "", ""]),
-            ("+stored +stored", Plan::Untouched, ["", "", ""]),
+            (
+                "a:queued b:queued c:sending",
+                plan(0, Some(7)),
+                ["b", "b", ""],
+            ),
+            (
+                "a:sending b:sending c:sending",
+                plan(0, Some(7)),
+                ["", "", ""],
+            ),
+            (
+                "a:failed b:queued c:queued",
+                plan(0, Some(7)),
+                ["a", "a", ""],
+            ),
+            ("a:failed b:here c:here", plan(2, Some(7)), ["", "", ""]),
+            ("a:here b:queued", plan(0, Some(7)), ["", "", ""]),
+            ("a:here b:here", plan(0, Some(7)), ["b", "", ""]),
+            ("a:here b:-stored c:-stored", plan(1, None), ["", "", ""]),
+            ("a:-stored b:-stored", plan(1, Some(1)), ["", "", "b"]),
         ];
         for (rows, plan, expected) in table {
-            assert_eq!(weighed(rows, &plan), expected, "{rows} {plan:?}");
+            let verdict = weigh(&backups(rows), &plan, Moment::NewBackup);
+            let found = [verdict.archives, verdict.unsent, verdict.copies].map(said);
+            assert_eq!(found, expected, "{rows} {plan:?}");
+        }
+    }
+
+    #[test]
+    fn the_hourly_pass_finishes_what_was_sent_and_removes_nothing_else() {
+        let rows = "a:queued b:stored c:here d:queued e:failed f:sending g:stored h:-stored";
+        let table = [
+            (plan(1, Some(2)), ["b g", "", "h"]),
+            (plan(3, Some(3)), ["g", "", ""]),
+            (plan(1, None), ["", "", ""]),
+        ];
+        for (plan, expected) in table {
+            let verdict = weigh(&backups(rows), &plan, Moment::Hour);
+            let found = [verdict.archives, verdict.unsent, verdict.copies].map(said);
+            assert_eq!(found, expected, "{plan:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_is_forgotten_only_when_it_is_still_extra_under_the_lock() {
+        let plan = plan(0, Some(1));
+        let before = backups("b:-stored a:-stored");
+        let before = weigh(&before, &plan, Moment::Hour);
+        for (rows, forgotten) in [
+            ("b:-stored a:-stored", vec!["a"]),
+            ("a:-stored", vec![]),
+            ("c:-stored b:-stored a:-stored", vec!["a"]),
+        ] {
+            let now = backups(rows);
+            let now = weigh(&now, &plan, Moment::Hour);
+            assert_eq!(
+                agreed(&before, &now).into_iter().collect::<Vec<_>>(),
+                forgotten,
+                "{rows}"
+            );
         }
     }
 }

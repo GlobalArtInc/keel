@@ -201,6 +201,7 @@ pub(crate) fn preview() -> FunctionDef {
         .owned::<backup::Entity>()
         .handler(|call: Call<Pick>| async move {
             let row = run::load(call.db(), &call.params().id).await?;
+            run::refuse_away(&row)?;
             let texts = call.require::<dyn Texts>()?;
             let lang = &call.principal().lang;
             Ok(previewed(row, |key| texts.text(lang, key, &Value::Null)))
@@ -258,6 +259,7 @@ pub(crate) fn download() -> FunctionDef {
             if row.state != STATE_ACTIVE {
                 return Err(KeelError::conflict(NOT_READY).param("id", id.to_string()));
             }
+            run::refuse_away(&row)?;
             let path = PathBuf::from(call.config::<BackupConfig>()?.archive_path(&row.file));
             if tokio::fs::symlink_metadata(&path).await.is_err() {
                 return Err(KeelError::not_found(GONE).param("id", id.to_string()));
@@ -438,8 +440,9 @@ fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
     }
     let runner = call.require::<dyn TaskRunner>()?;
     call.after_commit(move |ctx| async move {
+        let mut outcome = Ok(());
         for site in sites {
-            runner
+            let spawned = runner
                 .spawn(TaskSpec {
                     function: RUN.to_owned(),
                     params: json!({ "site": site }),
@@ -448,9 +451,17 @@ fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
                     resumable: false,
                     request_id: Some(ctx.request_id().to_owned()),
                 })
-                .await?;
+                .await;
+            if let Err(error) = spawned {
+                tracing::error!(
+                    site,
+                    error = %error,
+                    "the scheduled backup of a site could not be started; the other sites go on"
+                );
+                outcome = outcome.and(Err(error));
+            }
         }
-        Ok(())
+        outcome
     });
     Ok(())
 }

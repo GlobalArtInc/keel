@@ -10,12 +10,9 @@ pub(crate) struct Remote {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Plan {
-    Untouched,
-    Kept {
-        local: usize,
-        remote: Option<Remote>,
-    },
+pub(crate) struct Plan {
+    pub(crate) local: usize,
+    pub(crate) remote: Option<Remote>,
 }
 
 impl Remote {
@@ -30,24 +27,24 @@ impl Remote {
 
 impl Plan {
     pub(crate) fn of(rule: Option<&rule::Model>, exception: Option<&schedule::Model>) -> Self {
-        let rule = rule.filter(|rule| rule.enabled);
-        let ruled = rule.and_then(|rule| Remote::of(rule.storage_id.as_deref(), rule.keep_remote));
-        let (local, remote) = match exception {
-            Some(site) if site.is_off() => return Self::Untouched,
-            Some(site) => {
+        let ruled = rule
+            .filter(|rule| rule.enabled)
+            .and_then(|rule| Remote::of(rule.storage_id.as_deref(), rule.keep_remote));
+        let (local, remote) = match (exception, rule) {
+            (Some(site), _) if site.is_off() => (own(site).max(KEEP_DEFAULT), None),
+            (Some(site), _) => {
                 let remote = match site.keep_remote {
                     Some(keep) => Remote::of(site.storage_id.as_deref(), keep),
                     None => ruled,
                 };
-                (counted(site.keep_local.unwrap_or(site.keep)), remote)
+                (own(site), remote)
             }
-            None => (
-                rule.map_or(KEEP_DEFAULT, |rule| counted(rule.keep_local)),
-                ruled,
-            ),
+            (None, Some(rule)) if rule.enabled => (counted(rule.keep_local), ruled),
+            (None, Some(rule)) => (counted(rule.keep_local).max(KEEP_DEFAULT), None),
+            (None, None) => (KEEP_DEFAULT, None),
         };
         let least = usize::from(remote.is_none());
-        Self::Kept {
+        Self {
             local: local.max(least),
             remote,
         }
@@ -63,14 +60,12 @@ impl Plan {
     }
 
     pub(crate) fn storage(self) -> Option<String> {
-        match self {
-            Self::Kept {
-                remote: Some(remote),
-                ..
-            } => Some(remote.storage),
-            Self::Kept { remote: None, .. } | Self::Untouched => None,
-        }
+        self.remote.map(|remote| remote.storage)
     }
+}
+
+fn own(site: &schedule::Model) -> usize {
+    counted(site.keep_local.unwrap_or(site.keep))
 }
 
 fn counted(keep: i32) -> usize {
@@ -121,7 +116,7 @@ mod tests {
     }
 
     fn kept(local: usize, remote: Option<(&str, usize)>) -> Plan {
-        Plan::Kept {
+        Plan {
             local,
             remote: remote.map(|(storage, keep)| Remote {
                 storage: storage.to_owned(),
@@ -136,9 +131,11 @@ mod tests {
         let bare = Some((true, 3, 0, None));
         let paused = Some((false, 3, 14, Some("main")));
         let away = Some((true, 0, 14, Some("main")));
+        let roomy = Some((false, 20, 14, Some("main")));
         let table = [
             (None, None, kept(KEEP_DEFAULT, None)),
             (paused, None, kept(KEEP_DEFAULT, None)),
+            (roomy, None, kept(20, None)),
             (bare, None, kept(3, None)),
             (main, None, kept(3, Some(("main", 14)))),
             (away, None, kept(0, Some(("main", 14)))),
@@ -174,11 +171,11 @@ mod tests {
             ),
             (main, Some((OWN, Some(0), Some(0), None)), kept(1, None)),
             (paused, Some((OWN, Some(0), None, None)), kept(1, None)),
-            (None, Some((OFF, None, None, None)), Plan::Untouched),
+            (None, Some((OFF, None, None, None)), kept(9, None)),
             (
                 main,
                 Some((OFF, Some(2), Some(5), Some("other"))),
-                Plan::Untouched,
+                kept(KEEP_DEFAULT, None),
             ),
         ];
         for (rule, own, plan) in table {
