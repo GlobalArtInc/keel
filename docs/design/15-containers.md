@@ -331,6 +331,13 @@ new address.
   confirm it and the list shows it.
 - Service ports are closed: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432, everything below 1024
   and everything that already has a listener.
+- A listener is in the way when it has the same number, the same protocol and an address the two
+  share: the same one, or one that stands for every address. `0.0.0.0` covers every IPv4 address and
+  `::` covers all of both families, because the kernel does not tell whether it takes IPv4 too.
+- Before `update.start`, `recreate` or `update.revert` stops a container, its own listeners are left
+  out of the list: exactly the pairs of address and port the engine names for it, not every listener
+  with the same number. What remains is what the new container finds when it starts, and the former
+  one if it has to return. When either would find its port taken, nothing is stopped.
 - Podman takes the ports of a container as soon as it is prepared, in the state `initialized`, before
   it runs. A listener found then is the container itself and not a neighbour. A prepared container
   is stopped without waiting: nothing runs in it yet.
@@ -803,8 +810,7 @@ memory, is checked by its agent, so such a refusal comes during the apply.
 A port that moves between two services of one stack is refused before the apply when the service that
 holds it lets it go later than the other one needs it, or keeps it: `depends_on` sets the order, and
 Keel does not stop a service ahead of its turn. Two services of one stack cannot publish one number of
-one protocol, even on different addresses, because the agent counts a taken port by its number alone.
-One service may publish it on several addresses.
+one protocol, even on different addresses. One service may publish it on several addresses.
 
 Two sources never share one name of a mounted file, whatever they hold: an answer that depended on
 the content would tell a guess at a secret file from a miss. A secret `env_file` shows in the changes

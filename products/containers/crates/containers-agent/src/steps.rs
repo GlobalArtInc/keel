@@ -342,6 +342,8 @@ impl Server {
                 &look.facts.bounds,
             )?;
             self.still_fits(look, &entry.container, made, recorded)?;
+            let former = &entry.container.current.published;
+            self.ports_pass_on(look, container, former, &made.published)?;
             let mut record = entry.container.clone();
             record.pending = Some(Pending {
                 operation: op.clone(),
@@ -563,7 +565,9 @@ impl Server {
     ) -> Result<Number, Refused> {
         let look = &held.look;
         let Old {
-            container, entry, ..
+            container,
+            entry,
+            made,
         } = old;
         let image = self.image(look, &spec.image)?;
         let ids = self.recorded_ids(&entry.container)?;
@@ -575,6 +579,7 @@ impl Server {
             &look.taint,
             &look.facts.bounds,
         )?;
+        self.ports_pass_on(look, container, &made.published, &ready.published())?;
         let mut record = entry.container.clone();
         record.pending = Some(Pending {
             operation: op.clone(),
