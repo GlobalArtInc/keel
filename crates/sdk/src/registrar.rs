@@ -33,6 +33,7 @@ pub struct MenuNode {
     badge: Option<String>,
     level: Option<Level>,
     divided: bool,
+    yielding: bool,
 }
 
 impl MenuNode {
@@ -46,6 +47,7 @@ impl MenuNode {
             badge: None,
             level: None,
             divided: false,
+            yielding: false,
         }
     }
 
@@ -79,6 +81,11 @@ impl MenuNode {
         self
     }
 
+    pub fn yielding(mut self) -> Self {
+        self.yielding = true;
+        self
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -109,6 +116,10 @@ impl MenuNode {
 
     pub fn is_divided(&self) -> bool {
         self.divided
+    }
+
+    pub fn is_yielding(&self) -> bool {
+        self.yielding
     }
 }
 
@@ -1693,7 +1704,8 @@ mod tests {
                             .narrow("elsewhere.menu.piers", "acme.pier.options", "piers"),
                     ),
             )
-            .menu(MenuNode::new("acme/fleet/all", "acme.fleet.list").divided());
+            .menu(MenuNode::new("acme/fleet/all", "acme.fleet.list").divided())
+            .menu(MenuNode::new("acme/fleet/copy", "acme.fleet.list").yielding());
         assert_eq!(
             registrar.errors(),
             [
@@ -1712,6 +1724,7 @@ mod tests {
         let section = &registrar.sections[0];
         assert!(section.has_own_menu());
         assert!(registrar.menu[0].is_divided());
+        assert!(!registrar.menu[0].is_yielding() && registrar.menu[1].is_yielding());
         let switcher = section.switcher_value().unwrap();
         assert_eq!(switcher.label_key(), "acme.menu.yard");
         assert_eq!(switcher.func(), "acme.yard.options");
