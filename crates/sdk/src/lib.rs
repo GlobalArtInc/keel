@@ -80,7 +80,7 @@ pub use mail::{MailTemplate, MailText};
 pub use module::ModuleDef;
 pub use product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
 pub use registrar::{
-    Before, DescriptorPatch, MenuNarrow, MenuNode, MenuSection, MenuSwitcher, Registrar,
+    Before, DescriptorPatch, MenuGrowth, MenuNarrow, MenuNode, MenuSection, MenuSwitcher, Registrar,
 };
 pub use secret::Secret;
 pub use settings::{SettingDef, SettingsSource};

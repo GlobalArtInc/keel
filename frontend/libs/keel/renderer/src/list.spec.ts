@@ -466,6 +466,41 @@ describe('the list renderer', () => {
     });
   });
 
+  it('a list remembered apart for each kind starts another one afresh and brings one back', async () => {
+    const workspace = fakeWorkspace('tab-1');
+    workspace.host.listName = (func, params) => `${func}:${String(params['kind'])}`;
+    const mock = longList();
+    const fixture = await render(mock, LIST, { kind: 'a', cluster: 'c1' }, rootOf(workspace));
+    const list = fixture.componentInstance;
+    const show = async (kind: string, cluster: string): Promise<void> => {
+      fixture.componentRef.setInput('params', { kind, cluster });
+      await settle(fixture);
+      await settle(fixture);
+    };
+    const chosen = { key: 'status', value: 'active' };
+    list['searchTable']('b.org');
+    list['choose'](chosen.key, chosen.value);
+    await settle(fixture);
+    list['table']()?.goTo(2);
+    await settle(fixture);
+
+    await show('b', 'c1');
+    expect([list.tableSearch(), list.tableFilters()]).toEqual(['', []]);
+    expect(mock.callsOf('dns.zone.list').at(-1)?.params).not.toHaveProperty('search');
+    expect(workspace.saves.at(-1)).toEqual({
+      tab: 'tab-1',
+      func: 'dns.zone.list:b',
+      state: { search: '', sort: null, filters: [], page: 1 },
+    });
+
+    await show('a', 'c1');
+    expect([list.tableSearch(), list.tableFilters()]).toEqual(['b.org', [chosen]]);
+    expect(list['table']()?.page()).toBe(2);
+
+    await show('a', 'c2');
+    expect([list.tableSearch(), list.tableFilters()]).toEqual(['b.org', [chosen]]);
+  });
+
   it('a refresh of the workspace refetches a root list', async () => {
     const workspace = fakeWorkspace('tab-1');
     const mock = client();

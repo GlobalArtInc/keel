@@ -383,6 +383,20 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         })
     );
     let children = |item: &Value| item["children"].as_array().cloned().unwrap_or_default();
+    let grown: Vec<[Value; 2]> = children(section)
+        .iter()
+        .filter(|child| !child["growth"].is_null())
+        .map(|child| [child["path"].clone(), child["growth"].clone()])
+        .collect();
+    assert_eq!(
+        json!(grown),
+        json!([["kube/resources/custom", {
+            "func": "kube.custom.options",
+            "to": "kube.custom.list",
+            "param": "kind",
+            "narrowed": true,
+        }]])
+    );
     let mut branches = Vec::new();
     let mut entries = Vec::new();
     for child in children(section) {

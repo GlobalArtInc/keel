@@ -18,6 +18,7 @@ export interface HitPart {
 
 export interface MenuHit {
   area: string;
+  key: string;
   func: string;
   url: string;
   icon: PhxIconName | null;

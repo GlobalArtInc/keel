@@ -11,6 +11,7 @@ mod component;
 mod connect;
 mod custom_kinds;
 mod custom_list;
+mod custom_options;
 mod definition_list;
 mod edit;
 mod event_list;

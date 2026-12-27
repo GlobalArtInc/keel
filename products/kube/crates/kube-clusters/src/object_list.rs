@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::serde_json;
+use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::Texts;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout, timeout_at};
@@ -17,15 +17,16 @@ use keel_kube_client::{
 };
 
 use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, Stored};
+use crate::custom_list::HEADING;
 use crate::flux_page::{self, TOOLKIT};
 use crate::kinds::{OwnColumn, Section};
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_create::button_of;
 use crate::object_page::GET;
-use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::object_place::{Gate, KIND_PARAM, ObjectAddress, ObjectRow, Refusal, foreign_kind};
 use crate::search;
 use crate::showing::Showing;
-use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
+use crate::snapshots::{Gap, Key, Line, Missed, ROWS, Sheet, Sheets, Unread, unanswered};
 use crate::standing::{Course, Standing};
 use crate::workload_page::within;
 use crate::{namespace_facts, namespaces};
@@ -255,6 +256,18 @@ impl Found {
             .collect();
         Self { sheet, missed }
     }
+
+    fn only(self, kind: Option<&Entry>) -> Self {
+        let Some(kind) = kind else {
+            return self;
+        };
+        let mut missed = self.missed;
+        missed.retain(|one| one.kind == kind.kind);
+        Self {
+            sheet: Arc::new(self.sheet.only(kind)),
+            missed,
+        }
+    }
 }
 
 impl Reader {
@@ -282,9 +295,20 @@ impl Reader {
         reads: Reads,
         picked: &Picked,
     ) -> Result<Result<Found, Refusal>> {
+        let found = self.section(db, gate, reads, picked).await?;
+        Ok(found.map_err(|unread| unread.refusal))
+    }
+
+    async fn section(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        reads: Reads,
+        picked: &Picked,
+    ) -> Result<Result<Found, Unread>> {
         let own = Steps::of(gate, reads.kinds, picked);
         if own.open.is_empty() {
-            return Ok(Err(closing(own.closed.into_iter().map(|one| one.refusal))));
+            return Ok(Err(none_read(own.closed)));
         }
         if !picked.names.is_empty() {
             let whole = Steps::of(gate, reads.kinds, &Picked::default());
@@ -304,7 +328,10 @@ impl Reader {
         reads: Reads,
     ) -> Result<Result<Found, Refusal>> {
         match gate.permitted() {
-            Ok(Scope::All) => self.load(db, gate, reads, Steps::whole(reads.kinds)).await,
+            Ok(Scope::All) => {
+                let found = self.load(db, gate, reads, Steps::whole(reads.kinds));
+                Ok(found.await?.map_err(|unread| unread.refusal))
+            }
             Ok(Scope::Named(_) | Scope::Except(_)) => Ok(Err(Refusal::Outside)),
             Err(refusal) => Ok(Err(refusal)),
         }
@@ -316,26 +343,47 @@ impl Reader {
         gate: &Gate,
         reads: Reads,
         own: Steps,
-    ) -> Result<Result<Found, Refusal>> {
+    ) -> Result<Result<Found, Unread>> {
         let key = own.key(gate, reads.section);
         if let Some(sheet) = self.sheets.fresh(&key) {
             return Ok(Ok(Found::of(sheet, own.closed)));
         }
         let Steps { open, closed } = own;
+        let asked: Vec<&'static str> = open.iter().map(|(entry, _)| entry.kind).collect();
         let opening = self.stored.opening(db, gate.row().clone()).await?;
         let gate = gate.clone();
         let load = move |until: Instant| async move {
-            let client = opening.client().await?;
+            let client = opening.client().await.map_err(Refusal::from)?;
             let read = |step, rows| part(&client, &gate, step, rows, reads, until);
             gathered(open, until, read).await
         };
-        Ok(match self.sheets.read(key, load).await {
+        Ok(match self.sheets.gather(key, load).await {
             Ok(sheet) => Ok(Found::of(sheet, closed)),
-            Err(refusal) => {
-                let others = closed.into_iter().map(|one| one.refusal);
-                Err(closing(once(refusal).chain(others)))
+            Err(Unread { refusal, missed }) => {
+                let others = closed.iter().map(|one| one.refusal.clone());
+                let told = closing(once(refusal.clone()).chain(others));
+                let missed = if missed.is_empty() {
+                    let same = |kind| Missed {
+                        kind,
+                        refusal: refusal.clone(),
+                    };
+                    asked.into_iter().map(same).collect()
+                } else {
+                    missed
+                };
+                Err(Unread {
+                    refusal: told,
+                    missed: closed.into_iter().chain(missed).collect(),
+                })
             }
         })
+    }
+}
+
+fn none_read(missed: Vec<Missed>) -> Unread {
+    Unread {
+        refusal: closing(missed.iter().map(|one| one.refusal.clone())),
+        missed,
     }
 }
 
@@ -350,12 +398,11 @@ async fn gathered<F>(
     steps: Vec<Step>,
     until: Instant,
     read: impl Fn(Step, usize) -> F,
-) -> Result<Sheet, Refusal>
+) -> Result<Sheet, Unread>
 where
     F: Future<Output = Part>,
 {
-    let (mut lines, mut cut, mut missed) = (Vec::new(), false, Vec::new());
-    let mut closed = Vec::new();
+    let (mut lines, mut gaps, mut missed) = (Vec::new(), BTreeMap::new(), Vec::new());
     let all = steps.len();
     for (step, left) in steps.into_iter().zip((1..=all as u32).rev()) {
         let kind = step.0.kind;
@@ -364,8 +411,11 @@ where
         match timeout(share, read(step, rows)).await {
             Ok(Ok(found)) => {
                 lines.extend(found.lines);
-                cut |= found.cut;
-                closed.extend(found.closed);
+                let gap = Gap {
+                    cut: found.cut,
+                    closed: found.closed.into_iter().collect(),
+                };
+                gaps.insert(kind, gap);
             }
             Ok(Err(refusal)) => missed.push(Missed { kind, refusal }),
             Err(_) => missed.push(Missed {
@@ -375,10 +425,10 @@ where
         }
     }
     if missed.len() == all {
-        return Err(closing(missed.into_iter().map(|one| one.refusal)));
+        return Err(none_read(missed));
     }
     missed.retain(|one| one.refusal != Refusal::Absent);
-    Ok(Sheet::new(lines, cut, missed).without(closed))
+    Ok(Sheet::gathered(lines, gaps, missed))
 }
 
 async fn part(
@@ -1037,11 +1087,49 @@ pub(crate) struct Objects {
     pub reader: Reader,
 }
 
+fn chosen_entry(section: &Section, scope: &Map<String, Value>) -> Result<Option<&'static Entry>> {
+    let given = scope
+        .get(KIND_PARAM)
+        .filter(|given| section.is_defined() && !given.is_null());
+    let Some(given) = given else {
+        return Ok(None);
+    };
+    let named = given.as_str().and_then(|text| text.split_once('.'));
+    named
+        .and_then(|named| entries(section.kinds).find(|entry| (entry.plural, entry.group) == named))
+        .map(Some)
+        .ok_or_else(foreign_kind)
+}
+
 #[async_trait]
 impl ListSource for Objects {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let chosen = chosen_entry(self.section, &call.params().scope)?;
+        let Some(entry) = chosen.filter(|_| self.section.is_mixed()) else {
+            return self.page(call, spec, None).await;
+        };
+        let page = self.page(call, spec, Some(entry)).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let named = json!({ "kind": entry.kind, "group": entry.group });
+        let heading = texts.text(lang, HEADING, &named);
+        Ok(page.heading(heading.unwrap_or_else(|| HEADING.to_owned())))
+    }
+}
+
+impl Objects {
+    async fn page(
+        &self,
+        call: &Call<ListQuery>,
+        spec: &ListSpec,
+        only: Option<&'static Entry>,
+    ) -> Result<Page<Listed>> {
+        let kinds = || {
+            let is_asked = move |entry: &&Entry| only.is_none_or(|one| one.id == entry.id);
+            entries(self.section.kinds).filter(is_asked)
+        };
         let query = call.params();
         let showing = if is_placed(self.section) {
             Showing::of_scope(&query.scope)?
@@ -1055,7 +1143,7 @@ impl ListSource for Objects {
         };
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
-        let placed = entries(self.section.kinds).find(|entry| entry.namespaced);
+        let placed = kinds().find(|entry| entry.namespaced);
         let shown = |is_empty| showing.told(&gate, placed?, is_empty, texts.as_ref(), lang);
         let Some(picked) = picked else {
             return Ok(Page::new(Vec::new(), 0).notes(shown(false)));
@@ -1068,7 +1156,7 @@ impl ListSource for Objects {
         };
         let (read, tally) = tokio::try_join!(
             self.reader
-                .sheet(call.db(), &gate, self.section.reads(), &picked),
+                .section(call.db(), &gate, self.section.reads(), &picked),
             async {
                 match own {
                     Some(own) => own.tally(around).await,
@@ -1077,10 +1165,20 @@ impl ListSource for Objects {
             },
         )?;
         let Found { sheet, missed } = match read {
-            Ok(found) => found,
-            Err(refusal) => {
-                let notice = refusal.notice(cluster, texts.as_ref(), lang);
-                return Ok(Page::new(Vec::new(), 0).notice(notice));
+            Ok(found) => found.only(only),
+            Err(unread) => {
+                let refusal = match only {
+                    None => Some(unread.refusal),
+                    Some(entry) => {
+                        let closed = gate.list(entry, &picked.names).err();
+                        closed.or_else(|| unread.of(entry).cloned())
+                    }
+                };
+                let page = Page::new(Vec::new(), 0);
+                return Ok(match refusal {
+                    Some(refusal) => page.notice(refusal.notice(cluster, texts.as_ref(), lang)),
+                    None => page,
+                });
             }
         };
         let sheet = match tally {
@@ -1138,8 +1236,7 @@ impl ListSource for Objects {
             .collect();
         let left_out = [
             sheet.cut.then(|| {
-                let spread =
-                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &picked.names));
+                let spread = kinds().find_map(|entry| gate.spread(entry, &picked.names));
                 let is_wide = spread.is_some();
                 let key = own.map_or_else(|| cut(is_wide), |own| own.cut(is_wide));
                 (key, json!({ "limit": sheet.among(spread.as_ref()) }))
@@ -1259,6 +1356,7 @@ pub(crate) fn listed(
     let namespace = is_placed(section).then_some(NAMESPACE);
     let narrowed = namespace.map(|_| NAMESPACES_PARAM);
     let kind = section.is_mixed().then_some(KIND);
+    let chosen = section.is_defined().then_some(KIND_PARAM);
     let searched: Vec<&str> = match section.own {
         Some(own) => own.search().to_vec(),
         None => section
@@ -1276,7 +1374,7 @@ pub(crate) fn listed(
         section.columns.iter().partition(|own| own.key == STATUS);
     let mut screen = List::new(&format!("{}.title", section.function))
         .continuous()
-        .scope([CLUSTER_PARAM].into_iter().chain(narrowed))
+        .scope([CLUSTER_PARAM].into_iter().chain(narrowed).chain(chosen))
         .search(
             [NAME]
                 .into_iter()
@@ -1677,7 +1775,8 @@ mod tests {
                 }
             }
         };
-        gathered(steps, until, read).await
+        let gathered = gathered(steps, until, read).await;
+        gathered.map_err(|unread| unread.refusal)
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

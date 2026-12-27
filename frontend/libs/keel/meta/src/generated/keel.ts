@@ -365,6 +365,7 @@ export interface BootMenuItem {
   scoped?: boolean;
   narrowed?: boolean;
   divided?: boolean;
+  growth?: BootMenuGrowth | null;
   children?: BootMenuItem[];
 }
 export interface BootSwitcher {
@@ -385,6 +386,12 @@ export interface BootSwitcherNarrow {
   func: string;
   param: string;
   also?: string[];
+}
+export interface BootMenuGrowth {
+  func: string;
+  to: string;
+  param: string;
+  narrowed?: boolean;
 }
 export interface BootWidget {
   kind: WidgetKind;
@@ -460,6 +467,7 @@ export interface Choice {
   tone?: Tone | null;
   absent?: string[];
   tag?: string | null;
+  to?: string | null;
 }
 export interface Choices {
   data: Choice[];

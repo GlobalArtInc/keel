@@ -504,6 +504,7 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.cluster.recheck",
             "kube.cluster.rights",
             "kube.cluster.delete",
+            "kube.custom.options",
             "kube.flux.overview",
             "kube.workload.list",
             "kube.deployment.list",

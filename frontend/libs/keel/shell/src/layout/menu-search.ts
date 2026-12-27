@@ -5,6 +5,7 @@ import { leavesOf } from './sidebar';
 
 export interface HitSource {
   area: string;
+  key: string;
   func: string;
   url: string;
   icon: PhxIconName | null;
@@ -25,14 +26,14 @@ export function hitSources(
   return entries.flatMap((entry) => {
     const branch = entry.tabs.length > 0 ? entry : null;
     const branchLabel = branch === null || branch.label === areaLabel ? null : branch.label;
-    const place = [areaLabel, branchLabel].filter(Boolean).join(', ');
     return leavesOf(entry).map((leaf): HitSource => ({
       area,
+      key: leaf.key,
       func: leaf.func,
       url: leaf.url,
       icon: branch?.icon ?? leaf.icon,
       label: leaf.label,
-      place,
+      place: [areaLabel, leaf.group ?? branchLabel].filter(Boolean).join(', '),
     }));
   });
 }
@@ -73,9 +74,9 @@ export function searchHits(query: string, sources: readonly HitSource[]): MenuHi
   const words = needle.split(/\s+/);
   return sources
     .filter((source) => holdsWords(source, words))
-    .map(({ area, func, url, icon, label, place }): RankedHit => ({
+    .map(({ area, key, func, url, icon, label, place }): RankedHit => ({
       rank: rankOf(label, needle),
-      hit: { area, func, url, icon, parts: partsOf(label, needle), place },
+      hit: { area, key, func, url, icon, parts: partsOf(label, needle), place },
     }))
     .sort((left, right) => left.rank - right.rank)
     .map(({ hit }) => hit);

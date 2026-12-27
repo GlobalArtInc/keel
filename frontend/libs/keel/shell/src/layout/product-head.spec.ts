@@ -11,6 +11,7 @@ import type {
   BootSwitcher,
   Choice,
   Envelope,
+  OptionsQuery,
 } from '@globalart/keel/meta';
 import { KeelLayoutComponent, KeelWorkspace, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
@@ -41,7 +42,9 @@ const MESSAGES = {
       namespaces: 'Namespaces',
       workloads: 'Workloads',
       flux: 'Flux',
+      custom: 'Custom',
     },
+    definition: { list: { title: 'Definitions' } },
     node: { list: { title: 'Nodes' } },
     pod: { list: { title: 'Pods' } },
     flux: { list: { title: 'Sources' } },
@@ -99,7 +102,7 @@ function node(path: string, func: string, extra: Partial<BootMenuItem> = {}): Bo
   return { path, func, label: `${func}.title`, ...extra };
 }
 
-function section(switcher: BootSwitcher): BootMenuItem {
+function section(switcher: BootSwitcher, more: readonly BootMenuItem[]): BootMenuItem {
   return node('kube/resources', 'kube.node.list', {
     label: 'kube.menu.title',
     icon: 'ship-wheel',
@@ -117,11 +120,12 @@ function section(switcher: BootSwitcher): BootMenuItem {
         label: 'kube.menu.flux',
         children: [node('kube/resources/flux/sources', 'kube.flux.list', { scoped: true })],
       }),
+      ...more,
     ],
   });
 }
 
-function clusterBoot(switcher: BootSwitcher): Boot {
+function clusterBoot(switcher: BootSwitcher, more: readonly BootMenuItem[] = []): Boot {
   const boot = JSON.parse(readFileSync(BOOT, 'utf8')) as Boot;
   const [first] = boot.products;
   boot.products.push({ ...first, id: 'kube' });
@@ -130,7 +134,7 @@ function clusterBoot(switcher: BootSwitcher): Boot {
     product: 'kube',
     label: 'kube.menu.title',
     icon: 'ship-wheel',
-    items: [section(switcher)],
+    items: [section(switcher, more)],
   });
   return boot;
 }
@@ -178,8 +182,9 @@ async function render(
   choices: Choice[] = CLUSTERS,
   switcher: BootSwitcher = SWITCHER,
   shortcuts: BootShortcut[] = [],
+  more: readonly BootMenuItem[] = [],
 ): Promise<Rendered> {
-  const boot: Boot = { ...clusterBoot(switcher), shortcuts };
+  const boot: Boot = { ...clusterBoot(switcher, more), shortcuts };
   const client = new KeelMockClient({
     boot,
     catalogue: { lang: 'en', messages: MESSAGES },
@@ -813,5 +818,203 @@ describe('the menu of a product', () => {
     expect(url()).toBe(NODES);
     expect(narrowButton(fixture)?.classList).toContain('dimmed');
     expect(link(fixture, 'kube.node.list')?.getAttribute('href')).toBe(NODES);
+  });
+});
+
+const KINDS = 'kube.custom.options';
+const GROWN = 'kube/resources/custom';
+const CERTIFICATES = 'certificates.cert-manager.io';
+const ISSUERS = 'issuers.cert-manager.io';
+const POSTGRES = 'clusters.postgresql.cnpg.io';
+
+const SOURCES = 'gitrepositories.source.toolkit.fluxcd.io';
+
+const PRODUCTION_KINDS: Choice[] = [
+  { value: SOURCES, label: 'Git Repository', group: 'flux', to: 'kube.flux.list' },
+  { value: CERTIFICATES, label: 'Certificate', group: 'cert-manager.io' },
+  { value: ISSUERS, label: 'Issuer', group: 'cert-manager.io' },
+  { value: POSTGRES, label: 'Cluster', group: 'postgresql.cnpg.io' },
+];
+
+const STAGING_KINDS: Choice[] = [{ value: ISSUERS, label: 'Issuer', group: 'cert-manager.io' }];
+
+function listed(choices: Choice[]): Observable<Envelope<unknown>> {
+  return of(okEnvelope({ data: choices, more: false }));
+}
+
+const GROWING = node(GROWN, 'kube.definition.list', {
+  label: 'kube.menu.custom',
+  growth: { func: KINDS, to: 'kube.custom.list', param: 'kind' },
+  children: [node(`${GROWN}/definitions`, 'kube.definition.list', { scoped: true })],
+});
+
+async function renderGrown(
+  production: Observable<Envelope<unknown>> = listed(PRODUCTION_KINDS),
+): Promise<Rendered> {
+  const rendered = await render(CLUSTERS, SWITCHER, [], [GROWING]);
+  const { client } = rendered;
+  const answers: Record<string, Observable<Envelope<unknown>>> = {
+    c1: production,
+    c2: listed(STAGING_KINDS),
+  };
+  const call = client.call.bind(client);
+  jest.spyOn(client, 'call').mockImplementation((func, params, options) => {
+    if (func !== KINDS) {
+      return call(func, params, options);
+    }
+    const { scope } = params as OptionsQuery;
+    return answers[String(scope?.['cluster'])] ?? NEVER;
+  });
+  return rendered;
+}
+
+function kindList(value: string, cluster = 'c1'): string {
+  return `/f/kube.custom.list?cluster=${cluster}&kind=${value}`;
+}
+
+function kindRow(fixture: Fixture, value: string, func = 'kube.custom.list'): HTMLElement | null {
+  return find(fixture, `phx-sidebar-item[data-key="${func}|${value}"] a`);
+}
+
+function groupHeader(fixture: Fixture, group: string): HTMLElement | null {
+  return branchNamed(fixture, `${GROWN}/${group}`);
+}
+
+function openGroups(fixture: Fixture): (string | null | undefined)[] {
+  const sidebar = (fixture.nativeElement as HTMLElement).querySelector('phx-sidebar');
+  return [...(sidebar?.querySelectorAll('phx-sidebar-item.grown > .row > button.item') ?? [])]
+    .filter((header) => header.getAttribute('aria-expanded') === 'true')
+    .map((header) => header.querySelector('.label')?.textContent?.trim());
+}
+
+async function pickCluster(fixture: Fixture, value: string): Promise<void> {
+  await click(fixture, find(fixture, 'keel-product-head .pick'));
+  await click(fixture, popupItem(`[data-choice="${value}"]`));
+}
+
+describe('a branch of the menu that grows', () => {
+  beforeEach(() => localStorage.clear());
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    jest.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it('keeps one group open at most, and forgets it when the branch is left', async () => {
+    const { fixture } = await renderGrown();
+    await go(fixture, '/f/kube.node.list');
+    await click(fixture, branchNamed(fixture, GROWN));
+    expect(openGroups(fixture)).toEqual([]);
+
+    await click(fixture, groupHeader(fixture, 'cert-manager.io'));
+    expect(openGroups(fixture)).toEqual(['cert-manager.io']);
+    await click(fixture, groupHeader(fixture, 'postgresql.cnpg.io'));
+    expect(openGroups(fixture)).toEqual(['postgresql.cnpg.io']);
+
+    await click(fixture, branchNamed(fixture, WORKLOADS));
+    await click(fixture, branchNamed(fixture, GROWN));
+    expect(openGroups(fixture)).toEqual([]);
+  });
+
+  it('marks the kind of the address, also under its object, else "Definitions"', async () => {
+    const { fixture } = await renderGrown();
+    await go(fixture, kindList(CERTIFICATES));
+    expect(openBranches(fixture)).toEqual([GROWN]);
+    expect(openGroups(fixture)).toEqual(['cert-manager.io']);
+    expect(kindRow(fixture, CERTIFICATES)?.getAttribute('aria-current')).toBe('page');
+    expect(kindRow(fixture, ISSUERS)?.getAttribute('aria-current')).toBeNull();
+
+    await followTo(fixture, '/f/kube.custom.get?cluster=c1&id=web');
+    expect(kindRow(fixture, CERTIFICATES)?.getAttribute('aria-current')).toBe('page');
+
+    await go(fixture, kindList('gone.example.com'));
+    expect(link(fixture, 'kube.definition.list')?.getAttribute('aria-current')).toBe('page');
+    expect(openGroups(fixture)).toEqual([]);
+  });
+
+  it('changes the list in the same tab from one kind to another', async () => {
+    const { fixture } = await renderGrown();
+    await go(fixture, '/f/kube.node.list');
+    await click(fixture, branchNamed(fixture, GROWN));
+    await click(fixture, groupHeader(fixture, 'cert-manager.io'));
+    await click(fixture, kindRow(fixture, CERTIFICATES));
+    expect(url()).toBe(kindList(CERTIFICATES));
+    await click(fixture, kindRow(fixture, ISSUERS));
+    expect(url()).toBe(kindList(ISSUERS));
+    expect(tabIds()).toEqual(['/kube/resources']);
+  });
+
+  it('marks a list of its own in the branch only with the kind, and drops the kind there', async () => {
+    const { fixture } = await renderGrown();
+    const own = `/f/kube.flux.list?cluster=c1&kind=${SOURCES}`;
+    await go(fixture, own);
+    expect(openBranches(fixture)).toEqual([GROWN]);
+    expect(openGroups(fixture)).toEqual(['flux']);
+    expect(kindRow(fixture, SOURCES, 'kube.flux.list')?.getAttribute('aria-current')).toBe('page');
+    expect(link(fixture, 'kube.flux.list')?.getAttribute('aria-current')).toBeNull();
+
+    await click(fixture, branchNamed(fixture, FLUX));
+    await click(fixture, link(fixture, 'kube.flux.list'));
+    expect(url()).toBe('/f/kube.flux.list?cluster=c1');
+    expect(openBranches(fixture)).toEqual([FLUX]);
+    expect(link(fixture, 'kube.flux.list')?.getAttribute('aria-current')).toBe('page');
+
+    await click(fixture, branchNamed(fixture, GROWN));
+    await click(fixture, groupHeader(fixture, 'flux'));
+    await click(fixture, kindRow(fixture, SOURCES, 'kube.flux.list'));
+    expect(url()).toBe(own);
+    expect(tabIds()).toEqual(['/kube/resources']);
+  });
+
+  it('opens the growing branch while its list is awaited, and the static one if it has no such kind', async () => {
+    const slow = new Subject<Envelope<unknown>>();
+    const { fixture } = await renderGrown(slow);
+    await go(fixture, `/f/kube.flux.list?cluster=c1&kind=${SOURCES}`);
+    expect(openBranches(fixture)).toEqual([GROWN]);
+    expect(find(fixture, '.growing')).not.toBeNull();
+    expect(link(fixture, 'kube.flux.list')?.getAttribute('aria-current')).toBeNull();
+
+    slow.next(okEnvelope({ data: STAGING_KINDS, more: false }));
+    await settle(fixture);
+    expect(openBranches(fixture)).toEqual([FLUX]);
+    expect(link(fixture, 'kube.flux.list')?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('keeps the kind on a cluster that has it, else goes to "Definitions"', async () => {
+    const { fixture } = await renderGrown();
+    await go(fixture, kindList(ISSUERS, 'c2'));
+    await go(fixture, kindList(CERTIFICATES));
+    await pickCluster(fixture, 'c2');
+    expect(url()).toBe('/f/kube.definition.list?cluster=c2');
+
+    await pickCluster(fixture, 'c1');
+    await click(fixture, groupHeader(fixture, 'cert-manager.io'));
+    await click(fixture, kindRow(fixture, ISSUERS));
+    await pickCluster(fixture, 'c2');
+    expect(url()).toBe(kindList(ISSUERS, 'c2'));
+  });
+
+  it('takes nothing from a late answer of the cluster that was left', async () => {
+    const slow = new Subject<Envelope<unknown>>();
+    const { fixture } = await renderGrown(slow);
+    await go(fixture, kindList(ISSUERS));
+    expect(find(fixture, '.growing')).not.toBeNull();
+    await go(fixture, kindList(ISSUERS, 'c2'));
+    slow.next(okEnvelope({ data: PRODUCTION_KINDS, more: false }));
+    await settle(fixture);
+    expect(kindRow(fixture, ISSUERS)).not.toBeNull();
+    expect(kindRow(fixture, CERTIFICATES)).toBeNull();
+    expect(find(fixture, '.growing')).toBeNull();
+  });
+
+  it('finds a kind and opens that one', async () => {
+    const { fixture } = await renderGrown();
+    await go(fixture, '/f/kube.node.list');
+    await type(fixture, 'issuer');
+    const found = find(fixture, `keel-menu-hits a[href="${kindList(ISSUERS)}"]`);
+    expect(found?.querySelector('.place')?.textContent).toBe('Kubernetes, cert-manager.io');
+    await click(fixture, found);
+    expect(url()).toBe(kindList(ISSUERS));
   });
 });

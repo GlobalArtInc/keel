@@ -238,7 +238,8 @@
     ],
     "scope": [
       "cluster",
-      "namespaces"
+      "namespaces",
+      "kind"
     ],
     "columns": [
       {

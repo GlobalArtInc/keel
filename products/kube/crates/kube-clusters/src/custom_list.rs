@@ -24,7 +24,7 @@ use crate::workload_page::within;
 
 pub(crate) const ENTITY: &str = "kube.custom";
 pub(crate) const LIST: &str = "kube.custom.list";
-const HEADING: &str = "kube.custom.heading";
+pub(crate) const HEADING: &str = "kube.custom.heading";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
 const CREATED_AT: &str = "createdAt";
