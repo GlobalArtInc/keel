@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU16;
 
@@ -133,8 +133,13 @@ fn covers(every: IpAddr, one: IpAddr) -> bool {
 }
 
 pub fn table(published: &[Published], closed: &[Taken], policy: &Policy) -> String {
-    let guards = guards(published, policy);
-    let refusing = refusing(closed);
+    let (guards, refusing) = (guards(published, policy), refusing());
+    let elements = LOCAL.map(|address| {
+        let set = set_of(address);
+        let closed = change_of("add", address, &refused_at(address, closed));
+        format!("flush set inet {TABLE} {set}\n{closed}")
+    });
+    let elements = elements.concat();
     format!(
         r#"add table inet {TABLE}
 flush table inet {TABLE}
@@ -145,9 +150,33 @@ table inet {TABLE} {{
 {guards}    }}
     chain output {{
         type filter hook output priority -310; policy accept;
-{guards}{refusing}    }}
-}}
-"#
+{guards}    }}
+{refusing}}}
+{elements}"#
+    )
+}
+
+pub fn closing(closed: &[Taken], lifted: &[Taken]) -> String {
+    let refusing = refusing();
+    let elements = LOCAL.map(|address| {
+        let closed = refused_at(address, closed);
+        let lifted: BTreeSet<u16> = lifted
+            .iter()
+            .filter(|one| one.protocol == Protocol::Tcp && meet(one.address, address))
+            .map(|one| one.port)
+            .filter(|port| !closed.contains(port))
+            .collect();
+        let known = &closed | &lifted;
+        change_of("add", address, &known) + &change_of("delete", address, &lifted)
+    });
+    let elements = elements.concat();
+    format!(
+        r#"add table inet {TABLE}
+add chain inet {TABLE} closed {{ type filter hook output priority -310; policy accept; }}
+flush chain inet {TABLE} closed
+table inet {TABLE} {{
+{refusing}}}
+{elements}"#
     )
 }
 
@@ -177,23 +206,50 @@ fn guards(published: &[Published], policy: &Policy) -> String {
         .collect()
 }
 
-fn refusing(closed: &[Taken]) -> String {
-    let mut ports: BTreeMap<IpAddr, BTreeSet<u16>> = BTreeMap::new();
-    for one in closed.iter().filter(|one| one.can_be_refused()) {
-        ports.entry(one.address).or_default().insert(one.port);
+fn refusing() -> String {
+    let sets = LOCAL.map(|address| {
+        let set = set_of(address);
+        format!("    set {set} {{\n        type inet_service;\n    }}\n")
+    });
+    let rules = LOCAL.map(|address| {
+        let (family, set) = (family_of(address), set_of(address));
+        format!(
+            "        {family} daddr {address} tcp dport @{set} \
+             tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset\n"
+        )
+    });
+    format!(
+        r#"{}    chain closed {{
+        type filter hook output priority -310; policy accept;
+{}    }}
+"#,
+        sets.concat(),
+        rules.concat()
+    )
+}
+
+fn refused_at(address: IpAddr, closed: &[Taken]) -> BTreeSet<u16> {
+    let closed = closed.iter().filter(|one| one.can_be_refused());
+    let here = closed.filter(|one| one.address == address);
+    here.map(|one| one.port).collect()
+}
+
+fn change_of(verb: &str, address: IpAddr, ports: &BTreeSet<u16>) -> String {
+    if ports.is_empty() {
+        return String::new();
     }
-    ports
-        .into_iter()
-        .map(|(address, ports)| {
-            let family = family_of(address);
-            let ports: Vec<_> = ports.iter().map(u16::to_string).collect();
-            let ports = ports.join(", ");
-            format!(
-                "        {family} daddr {address} tcp dport {{ {ports} }} \
-                 tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset\n"
-            )
-        })
-        .collect()
+    let set = set_of(address);
+    let ports: Vec<_> = ports.iter().map(u16::to_string).collect();
+    let ports = ports.join(", ");
+    format!("{verb} element inet {TABLE} {set} {{ {ports} }}\n")
+}
+
+fn set_of(address: IpAddr) -> &'static str {
+    if address.is_ipv4() {
+        "closed_ip"
+    } else {
+        "closed_ip6"
+    }
 }
 
 fn family_of(address: IpAddr) -> &'static str {

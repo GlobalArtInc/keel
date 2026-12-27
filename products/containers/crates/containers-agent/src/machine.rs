@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use keel_containers_engine::Kind;
 use keel_containers_rules::policy::Policy;
-use keel_containers_rules::ports::{Protocol, Published, TABLE, Taken, table};
+use keel_containers_rules::ports::{Protocol, Published, TABLE, Taken, closing, table};
 
 use crate::programs::{Program, Programs};
 use crate::system::{BusyPorts, System};
@@ -36,6 +36,13 @@ impl Machine {
             programs: Programs::under(base.clone()),
             base,
         }
+    }
+
+    fn feed_nft(&self, rules: &str) -> Result<(), String> {
+        self.programs
+            .run(Program::Nft, &["-f", "-"], Some(rules))?
+            .whole()?;
+        Ok(())
     }
 
     fn listeners(&self) -> Result<Vec<Taken>, String> {
@@ -82,11 +89,11 @@ impl System for Machine {
     }
 
     fn guard_ports(&self, published: &[Published], closed: &[Taken]) -> Result<(), String> {
-        let table = table(published, closed, &self.policy);
-        self.programs
-            .run(Program::Nft, &["-f", "-"], Some(&table))?
-            .whole()?;
-        Ok(())
+        self.feed_nft(&table(published, closed, &self.policy))
+    }
+
+    fn close_ports(&self, closed: &[Taken], lifted: &[Taken]) -> Result<(), String> {
+        self.feed_nft(&closing(closed, lifted))
     }
 
     fn restart_engine(&self, engine: Kind) -> Result<(), String> {

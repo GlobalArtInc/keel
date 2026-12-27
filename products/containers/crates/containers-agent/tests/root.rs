@@ -152,6 +152,21 @@ fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
     accepted.read_to_string(&mut said).unwrap();
     assert_eq!(said, "the live one goes on");
 
+    for _ in 0..2 {
+        machine.close_ports(&[], closed.as_flattened()).unwrap();
+        drop(TcpStream::connect(place).unwrap());
+    }
+    machine.close_ports(closed.as_flattened(), &[]).unwrap();
+    let elsewhere = Taken {
+        port: 1024,
+        ..closed[0][0]
+    };
+    machine.close_ports(&[], &[elsewhere]).unwrap();
+    let kept = nft(&["list", "table", "inet", TABLE]).whole().unwrap().out;
+    assert_eq!(kept.matches("reject").count(), 2, "{kept}");
+    let refused = TcpStream::connect(place).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+
     machine.guard_ports(&[], &[]).unwrap();
     drop(TcpStream::connect(place).unwrap());
     assert!(nft(&["delete", "table", "inet", TABLE]).is_success());

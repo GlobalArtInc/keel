@@ -3,7 +3,7 @@ mod support;
 use keel_containers_rules::images::{label_is_open, refusal, without_tls};
 use keel_containers_rules::names::ImageRef;
 use keel_containers_rules::policy::Policy;
-use keel_containers_rules::ports::{Port, Protocol, Published, Taken, table, taken};
+use keel_containers_rules::ports::{Port, Protocol, Published, Taken, closing, table, taken};
 use serde_json::{Value, json};
 use support::{keys, policy, spec, with};
 
@@ -236,22 +236,37 @@ fn a_port_nobody_answers_on_is_refused_only_on_the_loopback() {
         at("127.0.0.1", 443, tcp),
         at("127.0.0.1", 5432, tcp),
     ];
-    let text = table(&[], &closed, &policy(json!({})));
-    let (_, output) = text.split_once("chain output").unwrap();
-    let new = "tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset";
-    let refused: Vec<_> = output
-        .lines()
-        .filter(|line| line.contains("reject"))
-        .map(str::trim)
-        .collect();
+    let elements = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.contains(" element "));
+        lines.map(str::to_owned).collect()
+    };
     assert_eq!(
-        refused,
+        elements(&table(&[], &closed, &policy(json!({})))),
         [
-            format!("ip daddr 127.0.0.1 tcp dport {{ 18080, 18081 }} {new}"),
-            format!("ip6 daddr ::1 tcp dport {{ 18080 }} {new}"),
+            "add element inet keel_containers closed_ip { 18080, 18081 }",
+            "add element inet keel_containers closed_ip6 { 18080 }",
         ]
     );
-    assert_eq!(text.matches("reject").count(), refused.len());
+
+    let lifted = [
+        at("127.0.0.1", 18080, tcp),
+        at("127.0.0.1", 18085, tcp),
+        at("0.0.0.0", 18086, tcp),
+        at("::", 18087, tcp),
+        at("127.0.0.1", 18088, udp),
+        at("192.0.2.10", 18089, tcp),
+    ];
+    let text = closing(&closed, &lifted);
+    assert_eq!(
+        elements(&text),
+        [
+            "add element inet keel_containers closed_ip { 18080, 18081, 18085, 18086, 18087 }",
+            "delete element inet keel_containers closed_ip { 18085, 18086, 18087 }",
+            "add element inet keel_containers closed_ip6 { 18080, 18087 }",
+            "delete element inet keel_containers closed_ip6 { 18087 }",
+        ]
+    );
+    assert!(!text.contains("flush table") && !text.contains("flush set"));
 }
 
 #[test]

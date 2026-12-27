@@ -16,6 +16,10 @@ pub trait System: Send + Sync {
 
     fn guard_ports(&self, published: &[Published], closed: &[Taken]) -> Result<(), String>;
 
+    fn close_ports(&self, _closed: &[Taken], _lifted: &[Taken]) -> Result<(), String> {
+        Err("nobody changes the closed ports alone".to_owned())
+    }
+
     fn restart_engine(&self, engine: Kind) -> Result<(), String>;
 
     fn refresh_engine(&self, _engine: Kind) -> Result<(), String> {

@@ -5,7 +5,7 @@ use std::path::Path;
 use keel_containers_agent::{Machine, System};
 use keel_containers_engine::Kind;
 use keel_containers_rules::policy::Policy;
-use keel_containers_rules::ports::{Port, Protocol, Published, table};
+use keel_containers_rules::ports::{Port, Protocol, Published, Taken, closing, table};
 use serde_json::json;
 
 const HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt\n";
@@ -63,6 +63,13 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     assert_eq!(read("given"), table(&ports, &[], &policy));
     assert!(machine("whole").has_guards().unwrap());
     assert_eq!(read("asked"), "-f -\nlist table inet keel_containers\n");
+    let closed = [Taken::from(&ports[0])];
+    let lifted = [Taken {
+        port: 18081,
+        ..closed[0]
+    }];
+    machine("whole").close_ports(&closed, &lifted).unwrap();
+    assert_eq!(read("given"), closing(&closed, &lifted));
     let refused = machine("failing").guard_ports(&ports, &[]).unwrap_err();
     assert!(refused.contains("syntax error"), "{refused}");
     assert!(machine("failing").has_guards().is_err());

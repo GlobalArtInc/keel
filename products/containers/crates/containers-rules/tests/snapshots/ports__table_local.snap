@@ -12,4 +12,17 @@ table inet keel_containers {
     chain output {
         type filter hook output priority -310; policy accept;
     }
+    set closed_ip {
+        type inet_service;
+    }
+    set closed_ip6 {
+        type inet_service;
+    }
+    chain closed {
+        type filter hook output priority -310; policy accept;
+        ip daddr 127.0.0.1 tcp dport @closed_ip tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset
+        ip6 daddr ::1 tcp dport @closed_ip6 tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset
+    }
 }
+flush set inet keel_containers closed_ip
+flush set inet keel_containers closed_ip6
