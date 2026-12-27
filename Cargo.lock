@@ -3091,6 +3091,7 @@ dependencies = [
  "jsonschema",
  "keel-host",
  "keel-sdk",
+ "keel-storage",
  "keel-testkit",
  "lettre",
  "minijinja",

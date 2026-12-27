@@ -830,9 +830,9 @@ and the schema versions of the modules. It contains:
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup
 inspect <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose
-archive is offered for download. This local target is the only one: the crate `keel-storage` is a
-client of S3 storages ([04-storage.md](04-storage.md)), but no backup uses it yet, so remote targets
-wait for a later milestone. The per-site backups of
+archive is offered for download. This local target is the only one: an S3 storage can be connected
+and checked ([04-storage.md](04-storage.md#storages-of-copies)), but no backup is sent to it yet.
+The per-site backups of
 `panel` are archives of their own in the agent's root `backups`, taken and restored by
 `hosting-backup` as tasks of that module ([06-host.md](06-host.md)); the installation backup
 carries the module's two tables like every other table and none of the site archives, and its
