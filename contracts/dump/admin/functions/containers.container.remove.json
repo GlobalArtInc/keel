@@ -10,11 +10,15 @@
   },
   "key": "id",
   "params": {
-    "title": "ContainersOne",
+    "title": "ContainersContainerRemove",
     "type": "object",
     "properties": {
       "id": {
         "type": "string"
+      },
+      "unpublish": {
+        "type": "boolean",
+        "default": false
       }
     },
     "required": [
