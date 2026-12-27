@@ -38,22 +38,20 @@ trap cleanup EXIT
 docker run --detach --name "$MACHINE" --publish 127.0.0.1::7070 --volume /data \
   --env "ROOT_ACCESS_KEY=$KEEL_TEST_STORAGE_ACCESS" \
   --env "ROOT_SECRET_KEY=$KEEL_TEST_STORAGE_SECRET" \
-  "$IMAGE" --port :7070 --region "$KEEL_TEST_STORAGE_REGION" posix /data >/dev/null
+  "$IMAGE" --port :7070 --region "$KEEL_TEST_STORAGE_REGION" --health /health posix /data >/dev/null
 KEEL_TEST_STORAGE=http://$(docker port "$MACHINE" 7070/tcp | head -n 1)
 export KEEL_TEST_STORAGE
 
 for attempt in $(seq 30); do
-  if curl --silent --show-error --fail --request PUT \
-    --aws-sigv4 "aws:amz:$KEEL_TEST_STORAGE_REGION:s3" \
-    --user "$KEEL_TEST_STORAGE_ACCESS:$KEEL_TEST_STORAGE_SECRET" \
-    "$KEEL_TEST_STORAGE/$KEEL_TEST_STORAGE_BUCKET"; then
+  if curl --silent --show-error --fail --output /dev/null "$KEEL_TEST_STORAGE/health"; then
     break
   fi
   if [ "$attempt" = 30 ]; then
-    echo "live.sh: the server does not take a bucket" >&2
+    echo "live.sh: the server does not answer" >&2
     exit 1
   fi
   sleep 1
 done
+docker exec "$MACHINE" mkdir "/data/$KEEL_TEST_STORAGE_BUCKET"
 
 cargo test --package keel-storage --test live -- --ignored --nocapture
