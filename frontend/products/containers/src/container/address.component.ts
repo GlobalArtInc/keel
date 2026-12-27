@@ -57,6 +57,7 @@ import {
 import { TABLE_STYLES } from './table.styles';
 
 const LONGEST_IPV4_SOCKET = 21;
+const LOOPBACK = '127.0.0.1';
 const UNAVAILABLE: readonly string[] = ['not_found', 'forbidden'];
 
 interface Published {
@@ -91,6 +92,13 @@ interface Line {
 function socketOf({ address, serverPort }: PortView): string {
   const host = address.includes(':') ? `[${address}]` : address;
   return host ? `${host}:${serverPort}` : `${serverPort}`;
+}
+
+function homeOf(ports: PortView[], inside: string): number {
+  const loopback = ports.findIndex(
+    (port) => port.containerPort === inside && port.address === LOOPBACK,
+  );
+  return loopback === -1 ? ports.findIndex((port) => port.containerPort === inside) : loopback;
 }
 
 @Component({
@@ -291,15 +299,18 @@ export class ContainersAddressComponent {
   protected readonly lines = computed<Line[]>(() => {
     const { ports } = this.page();
     const rows = this.published()?.rows ?? [];
-    const unplaced = new Map(rows.map((row) => [row.port, row]));
+    const byPort = new Map(rows.map((row) => [row.port, row]));
+    const inside = new Set(ports.map((port) => port.containerPort));
     const lines = ports.map((port, index) => {
-      const row = unplaced.get(port.containerPort) ?? null;
-      unplaced.delete(port.containerPort);
+      const row =
+        index === homeOf(ports, port.containerPort)
+          ? (byPort.get(port.containerPort) ?? null)
+          : null;
       const reach = port.reach ? this.t(`containers.container.view.address.${port.reach}`) : '';
       return this.lineOf(`port:${index}`, socketOf(port), port.containerPort, reach, row);
     });
-    const orphans = [...unplaced.values()]
-      .filter((row) => row.publication !== null)
+    const orphans = rows
+      .filter((row) => row.publication !== null && !inside.has(row.port))
       .map((row) => this.lineOf(row.id, EMPTY_VALUE, row.port, '', row));
     return [...lines, ...orphans];
   });

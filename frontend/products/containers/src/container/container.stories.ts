@@ -5,6 +5,7 @@ import { mergeMessages, okEnvelope, pageEnvelope, withKeel } from '@globalart/ke
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, concat, from } from 'rxjs';
 import en from '../../../../../products/containers/crates/containers-core/i18n/en.json';
+import publish from '../../../../../products/containers/crates/containers-publish/i18n/en.json';
 import {
   CONTAINER_GET,
   PUBLICATION_LIST,
@@ -19,7 +20,6 @@ import {
   LOG_LINES,
   PENDING_ROW,
   PUBLICATION_DESCRIPTOR,
-  PUBLICATION_WORDS,
   PUBLISHED_ROW,
   SHOP,
   SILENT,
@@ -51,7 +51,7 @@ function shown(
         providers: [{ provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } }, ...own],
       }),
       withKeel({
-        messages: mergeMessages(en, PUBLICATION_WORDS),
+        messages: mergeMessages(en, publish),
         calls: {
           [CONTAINER_GET]: okEnvelope(page),
           [PUBLICATION_LIST]: pageEnvelope(rows),
@@ -69,8 +69,10 @@ export const Foreign: Story = shown(FOREIGN);
 
 export const SilentServer: Story = shown(SILENT);
 
+const UNSTACKED: ContainerPage = { ...SHOP, project: null };
+
 function publications(...rows: PublicationRow[]): Story {
-  return shown(SHOP, [DESCRIBED], rows);
+  return shown(UNSTACKED, [DESCRIBED], rows);
 }
 
 export const Published: Story = publications(PUBLISHED_ROW, UNPUBLISHED_ROW);
