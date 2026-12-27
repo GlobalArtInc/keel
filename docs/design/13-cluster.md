@@ -313,28 +313,35 @@ what went the other way has arrived. Hence three rules:
 - whoever carries data of a known length compares the length, and on the node always;
 - whoever has to know that everything arrived does not end its side and waits for the word of the
   other one, and reads a tunnel to its end before dropping it: what a product has not taken within the
-  ten seconds is lost without an error to a caller that is gone.
+  ten seconds is lost without an error to a caller that is gone, and, when the product had ended its
+  output before, also to one that still holds the tunnel.
 
 | What | Limit |
 |------|-------|
 | operations at a time | 64 of one node |
 | streams at a time | 32 of one node |
+| bytes that wait for the wire | 64 KiB of a tunnel, at either end |
 | unread bytes | 256 KiB of a tunnel; all the tunnels together have less than the 32 MiB of their connection |
 
 The last row keeps the session alive: a reader that hangs stops its own tunnel at 256 KiB and leaves
 room for every other and for the beat. Both ends copy what arrives into one buffer of the tunnel at
 once and open its window only as the reader takes the bytes. So a stream that comes in pieces of a
 byte costs what it weighs, and a hostile node cannot make the panel keep more than it may leave
-unread.
+unread. Neither end counts small frames: the windows bound the memory, and such a count would end the
+session over tunnels that were given up while pieces for them were on their way.
 
 The panel and the node both count operations and streams, and the node waits a second for a place,
 because the panel may have closed a tunnel that the node has not let go of yet. A tunnel that was
-ended and dropped keeps its place at the panel until it is over.
+ended and dropped keeps its place at the panel until the end of the other side has come, for at most
+ten seconds. When that end came first, the place at the panel is free at once, because nothing tells
+the panel any more when the node is through. While the product is slow to take the rest, the node
+still holds its place for up to ten seconds, so the 33rd stream may be `Busy` by the word of the node.
 
-The panel may give up any number of tunnels, also while the wire stands still. It remembers the last
-65536 of them for a minute, longer than anything the node sent before it knew can be on its way. What
-still comes for a tunnel that nobody remembers is a fault of the node, and after 1024 faults, counted
-over its whole life, the session ends.
+The panel may give up any number of tunnels, also while the wire stands still. It remembers each for a
+minute, longer than anything the node sent before it knew can be on its way, but no more than 65536 at
+a time: while it remembers that many, those given up next are forgotten at once. What still comes for
+a tunnel that nobody remembers is a fault of the node, and after 1024 faults, counted over its whole
+life, the session ends.
 
 ## Who calls the agent
 

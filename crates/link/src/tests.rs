@@ -229,6 +229,67 @@ async fn pieces_of_a_byte_that_nobody_reads_do_not_cost_the_node_its_session() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn pieces_of_a_byte_for_streams_given_up_do_not_cost_the_node_its_session() {
+    const PIECES: u64 = 160_000;
+    const FRAME: u64 = 10;
+    let office = Office::open();
+    let _node = office.node();
+    let session = office.linked().await;
+    let cable = office.last_cable();
+    let before = cable.passed(Way::There);
+    while cable.passed(Way::There) - before < PIECES * FRAME {
+        let mut pipe = opened(&session, Tunnel::Stream).await;
+        let mut call = office.called().await;
+        give(&mut pipe, b"{}\n").await;
+        call.hand(Device {
+            drips: 20_000,
+            is_deaf: false,
+        })
+        .await;
+        cable.freeze();
+        sleep(seconds(1)).await;
+        drop(pipe);
+        cable.thaw();
+    }
+    sleep(seconds(1)).await;
+    called(&office, &session).await;
+    assert!(session.ask(seconds(5)).await);
+    assert!(!office.log.has("closed"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tunnel_nobody_waits_for_any_more_holds_no_place_and_does_not_reach_the_agent() {
+    let office = Office::open_with(Limits {
+        calls: 100,
+        ..Limits::default()
+    });
+    let _node = office.node();
+    let session = office.linked().await;
+    let moment = Duration::from_millis(100);
+    *lock(&office.shop.mood) = Mood::Hangs;
+    let mut opening = JoinSet::new();
+    for _ in 0..64 {
+        let session = session.clone();
+        opening.spawn(async move { session.open(Tunnel::Agent).await });
+    }
+    sleep(moment).await;
+    assert!(opening.try_join_next().is_none());
+    opening.shutdown().await;
+    *lock(&office.shop.mood) = Mood::Answers;
+    let given_up = Instant::now();
+    let mut held = Vec::new();
+    for _ in 0..64 {
+        held.push(called(&office, &session).await);
+    }
+    assert_eq!(given_up.elapsed().as_secs(), 0);
+
+    let waiting = timeout(moment, session.open(Tunnel::Agent)).await;
+    assert!(waiting.is_err());
+    held.pop();
+    assert!(timeout(seconds(1), office.called()).await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
 async fn operations_given_up_by_the_hundred_do_not_cost_the_node_its_session() {
     let office = Office::open();
     let _node = office.node();

@@ -25,7 +25,7 @@ const PING: Duration = Duration::from_secs(10);
 const PONG: Duration = Duration::from_secs(20);
 const TUNNEL_WINDOW: u32 = 256 * 1024;
 const CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
-const FRAMES_OVERHEAD: usize = 32 * 1024 * 1024;
+const UNSENT: usize = 64 * 1024;
 const HEADERS: u32 = 8 * 1024;
 const TUNNELS: u32 = 128;
 const REMEMBERED: usize = 64 * 1024;
@@ -86,9 +86,9 @@ where
         .enable_push(false)
         .initial_window_size(TUNNEL_WINDOW)
         .initial_connection_window_size(CONNECTION_WINDOW)
-        .data_frame_budget(FRAMES_OVERHEAD)
+        .data_frame_budget(usize::MAX)
         .max_header_list_size(HEADERS)
-        .max_send_buffer_size(TUNNEL_WINDOW as usize)
+        .max_send_buffer_size(UNSENT)
         .max_concurrent_reset_streams(REMEMBERED)
         .reset_stream_duration(REMEMBERED_FOR)
         .max_local_error_reset_streams(Some(FAULTS))
@@ -116,9 +116,9 @@ where
     let mut connection = ServerBuilder::new()
         .initial_window_size(TUNNEL_WINDOW)
         .initial_connection_window_size(CONNECTION_WINDOW)
-        .data_frame_budget(FRAMES_OVERHEAD)
+        .data_frame_budget(usize::MAX)
         .max_header_list_size(HEADERS)
-        .max_send_buffer_size(TUNNEL_WINDOW as usize)
+        .max_send_buffer_size(UNSENT)
         .max_concurrent_streams(TUNNELS)
         .max_concurrent_reset_streams(REMEMBERED)
         .reset_stream_duration(REMEMBERED_FOR)
