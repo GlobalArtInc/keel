@@ -699,6 +699,27 @@
         "remove": "Remove the volume {name}"
       }
     },
+    "terminal": {
+      "end": {
+        "broken": "The server and the panel did not understand each other, the terminal is closed",
+        "changed": "The container was replaced, or a terminal is no longer allowed in it. The terminal is closed",
+        "exited": "The shell has finished",
+        "failed": "The shell has finished with the code {code}",
+        "gone": "The connection to the server was lost. What was started here may still be running",
+        "lost": "The connection to the container engine was lost. What was started here may still be running",
+        "misused": "The page sent something that is not a terminal, the terminal is closed",
+        "quiet": "Nothing was typed for 30 minutes, the terminal is closed",
+        "stopped": "The container has stopped, the terminal is closed",
+        "unchecked": "The container could not be checked again, the terminal is closed"
+      },
+      "error": {
+        "unopened": "The terminal did not open: {reason}"
+      },
+      "off": {
+        "server": "There is no fresh data from the server, so a terminal cannot be opened",
+        "violator": "The container breaks the policy of the server, so a terminal is not opened in it"
+      }
+    },
     "violation": {
       "annotation": "the annotation {name} is not known",
       "apparmor": "the protection of AppArmor is changed",

@@ -1434,6 +1434,41 @@ that it is above 768 KiB in JSON, `.same` on `content` when an edit changes noth
 `containers.container.get` answers `canChangeFiles` under the conditions of `canChangePorts`.
 `containers.container.create` takes `files`, a list of `name`, `target`, `secret` and `content`.
 
+The terminal of a container is `containers.container.terminal`, a byte stream (`r.pipe`,
+[05-modules.md](05-modules.md)) of level `admin` with a permission of its own. It takes the row of
+the container as `id`, `shell` (`auto`, `sh`, `bash` or `ash`) and the window, `columns` and `rows`
+from 1 to 500. `auto` asks for bash and, when the agent answers `containers.failed.no_shell`, for
+sh. The frames to the panel are those of `keel_sdk::terminal`; what the shell says goes to the
+screen as it is.
+
+`containers.container.get` answers `terminal`, `{ allowed, reason }`, where `reason` is the key of a
+sentence without parameters, or null when the viewer has no permission or a token that may not open
+one. It is allowed where the gate of section 5 would let it through as far as the row knows: the
+server is that of the panel and answers, the container runs, and it is an own one or a foreign one
+Keel has no record of, with user numbers of its own or on a server that accepts shared ones. The
+opening looks at the same things and refuses with the same key before the agent is asked. The agent
+decides: a tainted volume, folder or network, an operation under way and an image without a shell
+are left to it, and its refusal comes in its own words.
+
+One task (`keel_sdk::terminal::relay`) stands between the screen and the stream the agent hands over
+(`containers.terminal`, a stream of [06-host.md](06-host.md)). To the agent go the same frames as
+from the screen; the agent answers `0`, a length of two bytes and the output, and as its last frame
+`1`, the reason and the exit code of four bytes. Each direction keeps 64 KiB and one frame at most,
+so a screen that does not read stops the shell. A closed page drops the stream of the agent, and the
+agent closes the shell.
+
+A terminal ends when the shell does, when the container stops, when the agent loses the engine or
+the panel the agent, after 30 minutes without input (a new size of the window is not input), and
+when the container has changed: every 10 seconds, and right after the opening, the row is read
+again, and the terminal is closed when the row is gone, has another engine id or no longer allows a
+terminal, and also when it cannot be read. The last line on the screen is the reason in the language
+of the person. A lost connection does not always stop what was started inside: a program that left
+the terminal (`nohup`, `setsid`) goes on, and Keel does not look for it.
+
+The audit gets the opening, with the id of the row, the shell and the window, and `keel.pipe.close`
+with the numbers of bytes. Input and output are written nowhere; the log of the panel gets the name
+of the container and the reason of the end.
+
 The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
 `.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart`,
 `.remove` and `.remove.preview`. `.check` changes nothing, but a new value for a secret of a saved

@@ -21,13 +21,15 @@ mod read;
 mod registry;
 mod store;
 mod subject;
+mod terminal;
+mod terminal_wire;
 mod text;
 mod volume;
 mod wire;
 mod words;
 
 use keel::prelude::*;
-use keel::sdk::system::{Caller, SecretCipher, TaskRunner, Texts};
+use keel::sdk::system::{Caller, PermissionCatalogue, SecretCipher, TaskRunner, Texts};
 use keel_containers_servers::api::Servers;
 use keel_host::api::HostExecutor;
 use keel_system::cron::api::Scheduler;
@@ -67,6 +69,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn Texts>()
         .require::<dyn Caller>()
         .require::<dyn HostExecutor>()
+        .require::<dyn PermissionCatalogue>()
         .require::<dyn api::Publications>()
         .require::<dyn SecretCipher>()
         .require::<dyn Servers>()
@@ -160,5 +163,6 @@ fn init(r: &mut Registrar) -> Result<()> {
             Ok(())
         });
     logs::register(r);
+    terminal::register(r);
     Ok(())
 }

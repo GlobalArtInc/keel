@@ -50,6 +50,7 @@ pub(crate) const CREATE: &str = "containers.create";
 const ADOPT: &str = "containers.adopt";
 pub(crate) const RECREATE: &str = "containers.recreate";
 pub(crate) const CHANGE: &str = "containers.change";
+pub(crate) const TERMINAL: &str = "containers.terminal";
 const IN_THE_BACKGROUND: [&str; 12] = [
     ADOPT,
     CHANGE,

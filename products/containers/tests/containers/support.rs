@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, IoSlice, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,6 +14,7 @@ use keel::sdk::serde_json::{self, Value};
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Builder, Harness, Key, TestDatabase, Who, tokio};
+use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 
 use crate::composed;
 
@@ -24,12 +26,20 @@ const ENDED_POLLS: &str = "SELECT count(*)::text FROM cron_run WHERE job = 'cont
 
 static SOCKETS: AtomicU32 = AtomicU32::new(0);
 
+pub(crate) type Talk = Arc<dyn Fn(Caller) + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) enum Answer {
     Gives(Value),
+    Talks(Talk),
     Refuses(&'static str, Value),
     Fails(&'static str),
     Silent,
+}
+
+pub(crate) struct Caller {
+    socket: UnixStream,
+    request: Value,
 }
 
 #[derive(Default)]
@@ -132,6 +142,22 @@ impl Drop for Agent {
     }
 }
 
+impl Caller {
+    pub(crate) fn opened(self) -> UnixStream {
+        let (handed, kept) = UnixStream::pair().expect("a pair of sockets");
+        let answer = json!({ "id": self.request["id"], "ok": true, "data": {} });
+        sendmsg::<()>(
+            self.socket.as_raw_fd(),
+            &[IoSlice::new(format!("{answer}\n").as_bytes())],
+            &[ControlMessage::ScmRights(&[handed.as_raw_fd()])],
+            MsgFlags::empty(),
+            None,
+        )
+        .expect("the panel takes the stream");
+        kept
+    }
+}
+
 impl State {
     fn serve(&self, socket: UnixStream) {
         let mut line = String::new();
@@ -154,6 +180,7 @@ impl State {
             }
             Some(Answer::Fails(key)) => failed(key, "as the test asked".to_owned()),
             None => failed(UNKNOWN_OPERATION, "not in the world of the test".to_owned()),
+            Some(Answer::Talks(talk)) => return talk(Caller { socket, request }),
             Some(Answer::Silent) => return,
         };
         let mut socket = &socket;

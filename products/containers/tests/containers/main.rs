@@ -11,6 +11,7 @@ mod stack_steps;
 mod stacks;
 mod stacks_apply;
 mod support;
+mod terminal;
 
 use keel::prelude::*;
 use keel::sdk::migrator::Migrations;
