@@ -871,7 +871,7 @@
         "details": "Details",
         "empty": "No tasks have run yet",
         "failed": "The task {function} failed",
-        "id": "Task",
+        "id": "Task number",
         "log": "Log",
         "request": "Request",
         "title": "Tasks"

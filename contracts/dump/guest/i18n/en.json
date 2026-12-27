@@ -873,7 +873,7 @@
           "details": "Details",
           "empty": "No tasks have run yet",
           "failed": "The task {function} failed",
-          "id": "Task",
+          "id": "Task number",
           "log": "Log",
           "request": "Request",
           "title": "Tasks"
@@ -7920,6 +7920,9 @@
         "tables": "Tables"
       },
       "copy": {
+        "clean": {
+          "title": "Remove unneeded copies from a storage"
+        },
         "error": {
           "changed": "The archive on this server is not the one this copy was made of, so it is not sent",
           "exists": "The storage already has this copy, with the state {state}",
@@ -7930,6 +7933,9 @@
           "stopped": "The sending was stopped. The copy goes again later",
           "unread": "The archive could not be read: {reason}",
           "unrecorded": "The start of the sending could not be written down. The copy goes again later"
+        },
+        "send": {
+          "title": "Send copies to a storage"
         }
       },
       "create": {
