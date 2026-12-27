@@ -13,6 +13,7 @@ use keel_containers_rules::taint::{Seen, Uses};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::check::is_prepared;
 use crate::containers::{Bound, ContainerRecord, Made, Number, Numbered, Pending, Want};
 use crate::error::Error;
 use crate::files::{Content, FileText, Owner};
@@ -916,7 +917,9 @@ pub(crate) fn stop(look: &Look, id: &str, grace: Duration) -> Result<(), Refused
     let stopped = look.client.containers(within).stop(id, grace);
     match stopped {
         Err(EngineError::NotFound { .. }) => Ok(()),
-        other => settled(look, id, other, |state| !state.running),
+        other => settled(look, id, other, |state| {
+            !state.running && !is_prepared(look, state)
+        }),
     }
 }
 

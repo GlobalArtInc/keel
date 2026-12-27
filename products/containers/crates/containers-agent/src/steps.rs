@@ -702,7 +702,7 @@ impl Server {
     fn drop_leftovers(&self, guard: &Guard<'_>, number: Number) {
         let owner = Owner::Container(number);
         if let Err(error) = self.store.files().tidy(guard, &owner) {
-            tracing::warn!(%owner, %error, "the files of a failed change are left until the next one");
+            tracing::warn!(%owner, %error, "the files no container needs are left until the next change");
         }
     }
 
@@ -1218,6 +1218,7 @@ impl Server {
         let record = containers.get(number)?;
         let record = record.ok_or(Error::UnknownContainer(number))?;
         if record.pending.is_none() {
+            self.drop_leftovers(&held.guard, number);
             let outcome = Outcome::Done(done_with(number, &record.current));
             return self.end(&held.guard, operation, outcome, now);
         }
@@ -1262,6 +1263,7 @@ impl Server {
             ..underway.record
         };
         containers.save(&held.guard, number, &record)?;
+        self.drop_leftovers(&held.guard, number);
         self.end(&held.guard, operation, outcome, now)
     }
 

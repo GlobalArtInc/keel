@@ -144,9 +144,10 @@ fn new_files_take_the_place_of_the_whole_list_and_are_told_to_nobody() {
     let nothing = json!({ "files": [] });
     let third = new_id(change(&server, 3, &second, nothing).unwrap());
     assert!(shape(&room, third.as_str()).files.is_empty());
-    server.recover(SystemTime::now()).unwrap();
     let kept = room.kept();
     assert!(!kept.contains("first of them") && !kept.contains(KEY));
+    server.recover(SystemTime::now()).unwrap();
+    let kept = room.kept();
     assert!(kept.contains("second of them") && kept.contains(TOKEN));
 }
 
@@ -379,6 +380,39 @@ fn a_change_without_its_first_step_holds_the_container_no_longer_than_its_servic
     assert!(!room.kept().contains("second of them"));
     new_id(change(&server, 5, &old, what()).unwrap());
     only_running(&room);
+}
+
+#[test]
+fn a_change_whose_first_step_is_written_after_all_is_not_taken_back() {
+    let room = shop();
+    let server = room.server();
+    let old = standing(&server);
+    let operations = room.state().join("ops");
+    let (record, staged) = (
+        operations.join(format!("{}.json", op(2))),
+        operations.join(".new"),
+    );
+    let in_the_way = staged.join("in the way");
+    let write = move || {
+        let mut begun: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        begun["content"]["step"] = json!("stop");
+        begun["content"]["container"] = json!(1);
+        fs::write(&record, begun.to_string()).unwrap();
+        fs::create_dir_all(&in_the_way).unwrap();
+    };
+    let image: &'static str = format!("{}/json", DIGESTS[0]).leak();
+    room.fake.world().on_call = Some((image, Box::new(write)));
+    let what = || json!({ "files": [file("second of them")] });
+    let refused = change(&server, 2, &old, what()).unwrap_err();
+    assert!(refused.is_passing(), "{refused}");
+    fs::remove_dir_all(&staged).unwrap();
+
+    assert_eq!(key(change(&server, 3, &old, what())), "failed.in_progress");
+    let ended = finish(&server, &op(2), server.advance(&op(2), SystemTime::now()));
+    let new = new_id(ended.unwrap());
+    assert_eq!(only_running(&room), NEW);
+    let files = shape(&room, new.as_str()).files;
+    assert_eq!(files, ["/etc/app.conf second of them"]);
 }
 
 #[test]

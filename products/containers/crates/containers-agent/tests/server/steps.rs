@@ -537,6 +537,44 @@ fn a_previous_container_podman_only_prepared_lets_its_ports_go() {
 }
 
 #[test]
+fn a_prepared_container_is_stopped_again_until_the_outcome_of_its_stop_is_known() {
+    let room = shop_on_podman();
+    let server = room.server();
+    let old = own(&room);
+    let new = new_id(update(&server, 2, &old).unwrap());
+    {
+        let mut world = room.fake.world();
+        world.keeps_prepared = true;
+        world.silent = Some(format!("containers/{old}/stop"));
+    }
+    leave_prepared_at_the_start(&room, &old);
+    let request: UpdateRevert = asked(json!({ "op": op(3), "id": new }));
+    let step = Step::UndoStop;
+    let begun = server.update_revert(&request).unwrap();
+    assert_eq!(begun, Progress::Going { step });
+    for _ in 0..2 {
+        let refused = server.advance(&op(3), SystemTime::now()).unwrap_err();
+        assert!(refused.is_passing(), "{refused}");
+        let state = server.update_state(&op(3)).unwrap();
+        assert_eq!(state.step.as_deref(), Some("undo-stop"));
+        assert!(room.fake.world().running().is_empty());
+        for one in server.list().unwrap().containers {
+            assert_eq!(one.record.unwrap().operation, Some(op(3)));
+        }
+    }
+    {
+        let mut world = room.fake.world();
+        world.keeps_prepared = false;
+        world.silent = None;
+    }
+    hold_beside(&room, &[listens("127.0.0.1", 18080)], &[]);
+    let begun = server.advance(&op(3), SystemTime::now());
+    let refused = failed(finish(&server, &op(3), begun).unwrap());
+    assert_eq!(refused, "containers.failed.engine_refused");
+    assert_eq!(only_running(&room), NEW);
+}
+
+#[test]
 fn a_return_ends_with_an_error_when_the_previous_container_keeps_its_ports() {
     for (port, ending, left) in [
         (18081, "containers.failed.engine_refused", vec![NEW]),

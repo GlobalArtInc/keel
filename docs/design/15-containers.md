@@ -365,8 +365,10 @@ new address.
   before it runs. A listener found then is the container itself and not a neighbour. A prepared
   container is stopped without waiting: nothing runs in it yet. The previous container that a
   failed `update.revert` left prepared is stopped too, so that the current one finds its ports
-  free. If it keeps them all the same, the way back goes on without it and the operation ends with
-  an error; it is not removed.
+  free. When the answer to that stop is lost and the container is still prepared, it is stopped
+  again, with the pauses of section 11. If the engine has answered and the container keeps its ports
+  all the same, the way back goes on without it and the operation ends with an error; it is not
+  removed.
 - The agent never touches foreign ports or foreign tables: SSH or port 1501 cannot be closed through
   Keel.
 
