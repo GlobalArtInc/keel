@@ -216,7 +216,10 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
   into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
   and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
-  lower level and changes nothing about who may call its function. A node of three segments,
+  lower level and changes nothing about who may call its function. A node marked `.yielding()` is
+  left out of the menu of a caller who is shown the same function by a node without the mark, so a
+  screen that is placed a second time stands in one place; with no such node it is served as any
+  other. A node of three segments,
   `system/settings/webhooks`, belongs to the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
   the shell shows a section without `own_menu()` as a branch of the menu of its area, its nodes the
