@@ -268,6 +268,9 @@ The `age` utility opens a copy with the key file and asks for its passphrase:
 age -d -i key.age copy.age > copy
 ```
 
+On a copy that is cut or damaged it writes the chunks it could verify and exits with an error. What a
+failed run leaves in `copy` is not a copy and is to be thrown away.
+
 ## Kernel tables
 
 The kernel owns exactly eight tables. Everything else belongs to a module and carries the module's

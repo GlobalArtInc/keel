@@ -274,6 +274,22 @@ fn the_pipes_lose_nothing_when_a_call_has_to_be_repeated() {
 }
 
 #[test]
+fn a_copy_whose_writer_never_finished_is_not_a_whole_one() {
+    for len in [2 * CHUNK_SIZE, 2 * CHUNK_SIZE + 10] {
+        let text = sample(len);
+        let mut sealed: Vec<u8> = Vec::new();
+        let mut writer = SealWriter::to(&identity().recipient(), &mut sealed).unwrap();
+        writer.write_all(&text).unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+        let (opened, result) = open(&sealed, &[usize::MAX]);
+        assert_eq!(result, Err(Error::Truncated));
+        assert!(opened.len() <= text.len());
+        assert!(text.starts_with(&opened));
+    }
+}
+
+#[test]
 fn a_reader_of_a_cut_copy_never_reports_the_end() {
     let sealed = seal(
         &identity().recipient(),
