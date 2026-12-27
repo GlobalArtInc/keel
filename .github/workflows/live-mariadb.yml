@@ -1,0 +1,97 @@
+name: Live MariaDB
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'crates/host-agent/src/software/**'
+      - 'crates/host-agent/src/ops/mariadb/**'
+      - 'hack/mariadb-stand/**'
+      - '.github/workflows/live-mariadb.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-mariadb-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  stand:
+    name: install and remove MariaDB on Debian 13
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_PAYLOAD: ${{ github.workspace }}/stand-payload
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Build keel without its frontend and the tests of the host agent
+        run: |
+          mkdir -p frontend/dist/shell "$STAND_PAYLOAD"
+          echo '<!doctype html>' >frontend/dist/shell/index.html
+          cargo build -p keel-bin --no-default-features
+          cp "${CARGO_TARGET_DIR:-target}/debug/keel" deploy/agent.yaml \
+            deploy/systemd/keel-privileged.service "$STAND_PAYLOAD/"
+          tests=$(cargo test -p keel-host-agent --lib --no-run --message-format json \
+            | jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable')
+          cp "$tests" "$STAND_PAYLOAD/host-agent-tests"
+          strip --strip-debug "$STAND_PAYLOAD/keel" "$STAND_PAYLOAD/host-agent-tests"
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Fetch and verify the Debian image into the cache
+        run: hack/mariadb-stand/run.sh --fetch
+
+      - name: Run the stand
+        run: hack/mariadb-stand/run.sh
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mariadb-stand-logs
+          path: |
+            ${{ env.STAND_OUT }}/logs
+            ${{ env.STAND_OUT }}/results.md
+            ${{ env.STAND_OUT }}/results.txt
+            ${{ env.STAND_OUT }}/transcript.log
+          if-no-files-found: ignore
