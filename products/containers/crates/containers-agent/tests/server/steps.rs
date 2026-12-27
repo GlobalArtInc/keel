@@ -6,11 +6,13 @@ use keel_containers_agent::{
     Want,
 };
 use keel_containers_rules::names::{ContainerId, OperationId};
+use keel_containers_rules::ports::Taken;
 use serde_json::{Value, json};
 
 use super::fake::{Cut, DIGESTS, image_id, mounted, set_running};
 use super::{
-    Room, STACKS, alone, asked, create, id, key, op, own, plain, shop, shop_on_podman, spec,
+    Room, STACKS, alone, asked, create, id, key, listens, op, own, plain, shop, shop_on_podman,
+    spec,
 };
 
 const OLD: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
@@ -353,6 +355,70 @@ fn a_way_back_to_a_container_that_cannot_start_is_refused_before_anything_stops(
     assert_eq!(refused(3), "containers.failed.address_changed");
     room.fake.world().networks.remove("shop");
     assert_eq!(refused(4), "containers.failed.network_gone");
+}
+
+fn hold_beside(room: &Room, own: &[Taken], others: &[Taken]) {
+    *room.ports.busy.lock().unwrap() = [own, others].concat();
+    let (busy, left) = (room.ports.busy.clone(), others.to_vec());
+    let let_go = move || {
+        *busy.lock().unwrap() = left;
+    };
+    room.fake.world().on_call = Some(("/stop", Box::new(let_go)));
+}
+
+#[test]
+fn a_listener_on_another_address_stops_a_replacement_only_when_it_is_in_the_way() {
+    for room in [shop(), shop_on_podman()] {
+        let server = room.server();
+        let mut current = own(&room);
+        let mine = [listens("127.0.0.1", 18080)];
+        let beside = ["192.0.2.10", "::1"].map(|address| listens(address, 18080));
+        for (number, others) in [(2, &beside[..0]), (3, &beside[..])] {
+            hold_beside(&room, &mine, others);
+            current = new_id(update(&server, number, &current).unwrap());
+            assert!(room.fake.world().is_running(current.as_str()));
+        }
+        only_running(&room);
+        room.fake.calls();
+        let mut moved = spec();
+        moved["ports"][0]["server_port"] = json!(18081);
+        for (number, address) in [(4, "::"), (7, "0.0.0.0")] {
+            hold_beside(&room, &mine, &[listens(address, 18080)]);
+            let again = json!({ "op": op(number), "id": current, "digest": DIGESTS[1] });
+            let revert = json!({ "op": op(number + 1), "id": current });
+            for begun in [
+                server.update_start(&asked(again)),
+                server.update_revert(&asked(revert)),
+            ] {
+                let refused = begun.unwrap_err();
+                assert_eq!(refused.refusals()[0].key, "containers.refusal.port_taken");
+            }
+            let elsewhere = json!({ "op": op(number + 2), "id": current, "spec": moved });
+            let refused = server.recreate(&asked(elsewhere)).unwrap_err();
+            assert_eq!(refused.key(), "containers.failed.port_taken");
+            assert_eq!(refused.params()["port"], "18080");
+            assert!(room.fake.calls().is_empty(), "{address}");
+            assert!(room.fake.world().is_running(current.as_str()));
+        }
+    }
+}
+
+#[test]
+fn a_container_the_engine_opens_on_every_address_is_not_in_its_own_way() {
+    let at = |address: &str| json!({ "HostIp": address, "HostPort": "18080" });
+    for places in [json!([at("0.0.0.0"), at("::")]), json!([at("")])] {
+        let room = shop();
+        let old = own(&room);
+        {
+            let mut world = room.fake.world();
+            let inspect = world.containers.get_mut(old.as_str()).unwrap();
+            inspect["NetworkSettings"]["Ports"]["80/tcp"] = places;
+        }
+        let mine = ["0.0.0.0", "::"].map(|address| listens(address, 18080));
+        hold_beside(&room, &mine, &[]);
+        new_id(update(&room.server(), 2, &old).unwrap());
+        assert_eq!(only_running(&room), NEW);
+    }
 }
 
 #[test]

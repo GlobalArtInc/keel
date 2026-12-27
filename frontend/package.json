@@ -1,6 +1,6 @@
 {
   "name": "keel-frontend",
-  "version": "0.8.0-rc.36",
+  "version": "0.8.0-rc.37",
   "private": true,
   "packageManager": "pnpm@11.1.1",
   "engines": {

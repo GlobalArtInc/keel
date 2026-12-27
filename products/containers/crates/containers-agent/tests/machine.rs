@@ -85,9 +85,17 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     put(base, "proc/net/udp", &[HEAD, &line("0035", "07")].concat());
     put(base, "proc/net/tcp6", &[HEAD, six].concat());
     let busy = machine("").busy_ports().unwrap().listening;
-    let busy: Vec<_> = busy.iter().map(|one| (one.port, one.protocol)).collect();
+    let busy = busy
+        .iter()
+        .map(|one| (one.address.to_string(), one.port, one.protocol));
     let (tcp, udp) = (Protocol::Tcp, Protocol::Udp);
-    assert_eq!(busy, [(8080, tcp), (80, tcp), (53, udp)]);
+    let expected = [
+        ("127.0.0.1", 8080, tcp),
+        ("::", 80, tcp),
+        ("127.0.0.1", 53, udp),
+    ];
+    let expected = expected.map(|(address, port, protocol)| (address.to_owned(), port, protocol));
+    assert_eq!(Vec::from_iter(busy), expected);
     put(base, "proc/net/udp6", &[HEAD, "nonsense\n"].concat());
     assert!(machine("").busy_ports().is_err());
 }
