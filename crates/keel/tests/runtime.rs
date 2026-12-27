@@ -254,7 +254,7 @@ async fn a_runtime_of_the_bare_kernel_with_no_products_starts_on_a_temporary_soc
 }
 
 #[tokio::test]
-async fn the_runtime_listens_on_tls_alone_and_a_plain_request_gets_no_http_answer() {
+async fn the_runtime_listens_on_tls_alone_and_sends_a_plain_request_to_https() {
     let site = site().await;
     let running = Runtime::new()
         .start(&site.config)
@@ -293,9 +293,10 @@ async fn the_runtime_listens_on_tls_alone_and_a_plain_request_gets_no_http_answe
     let _ = tokio::time::timeout(HTTP_TIMEOUT, plain.read_to_end(&mut answer)).await;
     let text = String::from_utf8_lossy(&answer);
     assert!(
-        !text.starts_with("HTTP/"),
-        "a plain request gets no HTTP answer: {text:?}"
+        text.starts_with("HTTP/1.1 307 "),
+        "a plain request is sent to https: {text:?}"
     );
+    drop(plain);
 
     let fingerprint = running.tls().fingerprint();
     assert_eq!(fingerprint.len(), 95, "{fingerprint}");

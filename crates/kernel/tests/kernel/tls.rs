@@ -157,9 +157,12 @@ async fn bind_tls_serves_healthz_to_a_client_trusting_the_certificate_and_refuse
     let read = tokio::time::timeout(Duration::from_secs(15), plain.read_to_end(&mut answer)).await;
     let text = String::from_utf8_lossy(&answer);
     assert!(
-        !text.starts_with("HTTP/"),
-        "a plain request gets no HTTP answer, got {text:?} ({read:?})"
+        text.starts_with(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://keel.test/healthz\r\n"
+        ),
+        "a plain request is sent to https, got {text:?} ({read:?})"
     );
+    drop(plain);
 
     served.stop().await.expect("the server stops");
     assert!(TcpStream::connect(addr).await.is_err());

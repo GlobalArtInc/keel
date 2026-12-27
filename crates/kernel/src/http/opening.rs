@@ -1,26 +1,34 @@
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
 use axum_server::accept::Accept;
 use axum_server::tls_rustls::RustlsAcceptor;
-use futures::TryFutureExt;
-use futures::future::MapOk;
+use futures::FutureExt;
+use futures::future::Map;
 use tokio::io::{AsyncRead, Join, ReadBuf, ReadHalf, WriteHalf, join, split};
 use tokio::net::TcpStream;
+use tokio::time::error::Elapsed;
+use tokio::time::{Timeout, timeout};
 
-use super::gate::Gate;
+use super::plain::Greeted;
 
 const HTTP2: &[u8] = b"h2";
 // https://www.rfc-editor.org/rfc/rfc9113#section-3.4
 const PREFACE: usize = 24;
 
-type Handshake<S> = <RustlsAcceptor<Gate> as Accept<TcpStream, S>>::Future;
-type Secure = <RustlsAcceptor<Gate> as Accept<TcpStream, ()>>::Stream;
+type Handshake<S> = <RustlsAcceptor<Greeted> as Accept<TcpStream, S>>::Future;
+type Secure = <RustlsAcceptor<Greeted> as Accept<TcpStream, ()>>::Stream;
 type Opened = Join<Opening<ReadHalf<Secure>>, WriteHalf<Secure>>;
+type Shaken<S> = Result<io::Result<(Secure, S)>, Elapsed>;
+type Finish<S> = fn(Shaken<S>) -> io::Result<(Opened, S)>;
 
 #[derive(Clone, Debug)]
-pub(super) struct Prefaced(pub(super) RustlsAcceptor<Gate>);
+pub(super) struct Prefaced {
+    pub(super) acceptor: RustlsAcceptor<Greeted>,
+    pub(super) patience: Duration,
+}
 
 #[derive(Debug)]
 pub(super) struct Opening<R> {
@@ -29,15 +37,21 @@ pub(super) struct Opening<R> {
     held: Vec<u8>,
 }
 
-impl<S> Accept<TcpStream, S> for Prefaced {
+impl<S: Send + 'static> Accept<TcpStream, S> for Prefaced {
     type Stream = Opened;
     type Service = S;
-    type Future = MapOk<Handshake<S>, fn((Secure, S)) -> (Opened, S)>;
+    type Future = Map<Timeout<Handshake<S>>, Finish<S>>;
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
-        let handshake = self.0.accept(stream, service);
-        handshake.map_ok::<_, fn(_) -> _>(|(stream, service)| (opened(stream), service))
+        let handshake = self.acceptor.accept(stream, service);
+        let finish: Finish<S> = finished;
+        timeout(self.patience, handshake).map(finish)
     }
+}
+
+fn finished<S>(shaken: Shaken<S>) -> io::Result<(Opened, S)> {
+    let (stream, service) = shaken??;
+    Ok((opened(stream), service))
 }
 
 fn opened(stream: Secure) -> Opened {

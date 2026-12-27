@@ -4736,9 +4736,9 @@ line), `crates/system/src/notify/` and `crates/system/src/webhooks/` (the provid
 **Acceptance.**
 
 - `crates/keel/tests/runtime.rs`:
-  `the_runtime_listens_on_tls_alone_and_a_plain_request_gets_no_http_answer` — a `reqwest` client
+  `the_runtime_listens_on_tls_alone_and_sends_a_plain_request_to_https` — a `reqwest` client
   trusting the generated certificate reads `/healthz`, one that does not is refused, and a plain
-  `http://` request fails at the protocol;
+  `http://` request is redirected to `https://`;
   `the_runtime_installs_the_ring_provider_before_the_modules_start`; `bin/keel/tests/binary.rs`
   reads `/healthz` from the built binary over TLS with the certificate the site generated and finds
   the fingerprint in the log.
@@ -8651,7 +8651,7 @@ so the milestone that needs them picks them up.
       `bind_tls_serves_healthz_to_a_client_trusting_the_certificate_and_refuses_one_that_does_not`
       and `bind_tls_stops_within_its_grace_with_a_stream_open` in
       `crates/kernel/tests/kernel/tls.rs`;
-      `the_runtime_listens_on_tls_alone_and_a_plain_request_gets_no_http_answer` in
+      `the_runtime_listens_on_tls_alone_and_sends_a_plain_request_to_https` in
       `crates/keel/tests/runtime.rs`; the fingerprint in the log and no key in it in
       `the_binary_enables_demo_serves_and_answers_ctl_and_http_with_the_envelope` in
       `bin/keel/tests/binary.rs`;

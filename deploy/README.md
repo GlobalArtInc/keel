@@ -741,9 +741,9 @@ fingerprint the installer printed, the same the journal logs at every start, tel
 it is the right one, and the certificate names the host name, `localhost` and the loopback
 addresses, so a host reached by another address gets a name warning as well. A `listen` of
 `0.0.0.0:1500`, what the installer writes by default, is opened directly at
-`https://<host name>:1500/`; a `listen` of `127.0.0.1:1500` is reached from another machine
-through an SSH port forward, `ssh -L 1500:127.0.0.1:1500 root@host` and then
-`https://localhost:1500/`. Behind a reverse proxy,
+`https://<host name>:1500/`, and the same address typed with `http://` is redirected there; a
+`listen` of `127.0.0.1:1500` is reached from another machine through an SSH port forward,
+`ssh -L 1500:127.0.0.1:1500 root@host` and then `https://localhost:1500/`. Behind a reverse proxy,
 `trusted_proxies` in `config.yaml` lists the proxy addresses, and the proxy speaks TLS to the
 listener with the certificate or its own trust. The entry is required: a proxy left out of the list
 counts as one client, so everybody behind it shares the places of one address, at most 57 connections

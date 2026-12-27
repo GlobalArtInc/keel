@@ -2808,6 +2808,7 @@ dependencies = [
  "futures",
  "hmac 0.13.0",
  "hostname",
+ "httparse",
  "hyper-util",
  "ipnet",
  "jsonschema",
