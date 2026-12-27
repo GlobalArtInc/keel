@@ -507,7 +507,8 @@ async fn a_server_has_one_rule_and_what_it_cannot_keep_is_refused_by_field() {
 #[tokio::test]
 async fn a_rule_takes_what_the_server_has_and_asks_a_silent_one_again_in_an_hour() {
     let site = Site::new();
-    let harness = started(&site).await;
+    let base = composed(&site).module(&keel_system::audit::MODULE);
+    let harness = panel_of(&site, base, Some(instant("2026-09-26T02:30:00Z"))).await;
     let remote = ready(&harness).await;
     let server = remote.server.as_str();
     let port = port_of(&harness, server).await;
