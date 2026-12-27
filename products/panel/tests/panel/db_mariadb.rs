@@ -413,7 +413,7 @@ async fn the_server_leaves_with_mariadb_and_never_while_it_holds_a_database_of_t
         assert_eq!(
             refused(&reply),
             (
-                ErrorCode::Conflict,
+                ErrorCode::Validation,
                 ENGINE_ABSENT.to_owned(),
                 Some("server".to_owned())
             ),

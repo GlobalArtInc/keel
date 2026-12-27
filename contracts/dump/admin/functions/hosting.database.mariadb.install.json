@@ -1,0 +1,86 @@
+{
+  "keel": 1,
+  "name": "hosting.database.mariadb.install",
+  "module": "hosting_database",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "MariadbInstall",
+    "type": "object",
+    "properties": {
+      "php": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.database.mariadb.caption.php",
+          "helpFrom": "phpHint"
+        }
+      },
+      "phpOffered": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "TaskRef",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      }
+    },
+    "required": [
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.database.mariadb.install.title",
+    "read": "hosting.database.mariadb.defaults",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "php"
+        ],
+        "note": {
+          "text": "hosting.database.mariadb.note.server"
+        }
+      }
+    ],
+    "fields": {
+      "php": {
+        "show_if": {
+          "truthy": "phpOffered"
+        }
+      }
+    },
+    "submit": "hosting.database.mariadb.submit",
+    "submit_icon": "download"
+  }
+}

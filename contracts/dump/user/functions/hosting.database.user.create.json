@@ -41,6 +41,9 @@
         "default": "local",
         "x-keel": {
           "options": "hosting.database.server.options"
+        },
+        "x-ui": {
+          "helpFrom": "serverHint"
         }
       },
       "password": {
