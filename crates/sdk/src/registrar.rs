@@ -32,6 +32,7 @@ pub struct MenuNode {
     label: Option<String>,
     badge: Option<String>,
     level: Option<Level>,
+    until: Option<Level>,
     divided: bool,
     yielding: bool,
 }
@@ -46,6 +47,7 @@ impl MenuNode {
             label: None,
             badge: None,
             level: None,
+            until: None,
             divided: false,
             yielding: false,
         }
@@ -73,6 +75,11 @@ impl MenuNode {
 
     pub fn level(mut self, level: Level) -> Self {
         self.level = Some(level);
+        self
+    }
+
+    pub fn until(mut self, level: Level) -> Self {
+        self.until = Some(level);
         self
     }
 
@@ -112,6 +119,10 @@ impl MenuNode {
 
     pub fn min_level(&self) -> Option<Level> {
         self.level
+    }
+
+    pub fn max_level(&self) -> Option<Level> {
+        self.until
     }
 
     pub fn is_divided(&self) -> bool {
@@ -1670,6 +1681,12 @@ mod tests {
             ["acme.team.options", "acme.member.list", "team"]
         );
         assert_eq!(registrations.menu[0].min_level(), Some(Level::Reseller));
+        assert_eq!(registrations.menu[0].max_level(), None);
+        let low = MenuNode::new("acme/zones", "acme.zone.list").until(Level::User);
+        assert_eq!(
+            (low.min_level(), low.max_level()),
+            (None, Some(Level::User))
+        );
         assert_eq!(
             MenuNode::new("acme/zones", "acme.zone.list").min_level(),
             None

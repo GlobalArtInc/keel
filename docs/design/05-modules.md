@@ -217,7 +217,8 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
   into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
   and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
-  lower level and changes nothing about who may call its function. A node marked `.yielding()` is
+  lower level and `.until(Level::Reseller)` from the menu of a higher one; neither changes anything
+  about who may call its function. A node marked `.yielding()` is
   left out of the menu of a caller who is shown the same function by a node without the mark, so a
   screen that is placed a second time stands in one place; with no such node it is served as any
   other. A node of three segments,
