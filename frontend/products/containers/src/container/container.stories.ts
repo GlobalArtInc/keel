@@ -20,12 +20,16 @@ import {
   LOG_LINES,
   PENDING_ROW,
   PUBLISHED_ROW,
+  REMOVE_PUBLISHED,
+  REMOVE_UNPUBLISHED,
   SHOP,
   SILENT,
   UNPUBLISHED_ROW,
   VIOLATOR,
   WAITING_ROW,
 } from './container.fixtures';
+
+const REMOVE_PREVIEW = 'containers.container.remove.preview';
 
 const meta: Meta<ContainersContainerComponent> = {
   title: 'Containers/Container',
@@ -39,6 +43,7 @@ function shown(
   page: ContainerPage,
   own: EnvironmentProviders[] = [],
   rows: PublicationRow[] = [],
+  removal = REMOVE_UNPUBLISHED,
 ): Story {
   return {
     decorators: [
@@ -50,6 +55,7 @@ function shown(
         calls: {
           [CONTAINER_GET]: okEnvelope(page),
           [PUBLICATION_LIST]: pageEnvelope(rows),
+          [REMOVE_PREVIEW]: okEnvelope(removal),
         },
       }),
     ],
@@ -86,5 +92,30 @@ export const Log: Story = {
   ...shown(HEALTHY, [FED]),
   play: ({ canvasElement }) => {
     canvasElement.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]?.click();
+  },
+};
+
+async function found(root: HTMLElement, selector: string): Promise<HTMLElement> {
+  for (let round = 0; round < 100; round++) {
+    const element = root.querySelector<HTMLElement>(selector);
+    if (element !== null) {
+      return element;
+    }
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  throw new Error(`${selector} did not appear`);
+}
+
+export const DeletePublished: Story = {
+  ...shown(HEALTHY, [], [], REMOVE_PUBLISHED),
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    (await found(canvasElement, '[data-action="remove"]')).click();
+    await found(canvasElement.ownerDocument.body, '[role="dialog"]');
   },
 };

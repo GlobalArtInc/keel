@@ -1,4 +1,6 @@
-import type { LogLine } from '@globalart/keel/meta';
+import type { ConfirmPreview, LogLine } from '@globalart/keel/meta';
+import en from '../../../../../products/containers/crates/containers-core/i18n/en.json';
+import publish from '../../../../../products/containers/crates/containers-publish/i18n/en.json';
 import type { ContainerPage, PublicationRow } from './container';
 
 const MIB = 1024 * 1024;
@@ -197,3 +199,26 @@ export const LOG_LINES: LogLine[] = [
   },
   { at: '2026-12-25T17:39:51Z', level: 'info', text: 'GET /healthz 200 1 ms' },
 ];
+
+export const REMOVE_PUBLISHED: ConfirmPreview = {
+  banner: en.containers.container.confirm.remove_published.replace(
+    '{domain}',
+    'shop.example.com and admin.example.com',
+  ),
+  banner_status: 'warning',
+  text: en.containers.container.confirm.remove,
+  items: ['shop-api'],
+  option: {
+    param: 'unpublish',
+    label: publish.containers.publication.action.unpublish,
+    always: true,
+    content: { items: [] },
+  },
+};
+
+export const REMOVE_UNPUBLISHED: ConfirmPreview = {
+  banner: null,
+  text: en.containers.container.confirm.remove,
+  items: ['shop-api'],
+  option: null,
+};

@@ -29,6 +29,8 @@ import {
   HOSTING_OFF_ROWS,
   PENDING_ROW,
   PUBLISHED_ROW,
+  REMOVE_PUBLISHED,
+  REMOVE_UNPUBLISHED,
   SHOP,
   SILENT,
   UNPUBLISHED_ROW,
@@ -40,6 +42,8 @@ import { RECONNECT_MIN_MS } from './follow-log';
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
 const STOP = 'containers.container.stop';
 const UNPUBLISH = 'containers.publication.delete';
+const REMOVE = 'containers.container.remove';
+const REMOVE_PREVIEW = 'containers.container.remove.preview';
 const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop-api', server: 'app-1' };
 
 function ok(data: unknown): Envelope {
@@ -68,6 +72,7 @@ async function render(
   confirmed = true,
   later: ContainerPage[] = [],
   publications: Published | null = null,
+  removal = REMOVE_UNPUBLISHED,
 ) {
   const dumped = readDump(DUMP, 'admin').descriptors;
   const described = dumped.filter((entry) => entry.name.startsWith('containers.container.'));
@@ -78,6 +83,8 @@ async function render(
       [CONTAINER_GET]: [page, ...later].map(ok),
       [STOP]: ok(TASK),
       [UNPUBLISH]: ok({}),
+      [REMOVE]: ok(TASK),
+      [REMOVE_PREVIEW]: ok(removal),
       ...(publications && { [PUBLICATION_LIST]: publications.list }),
     },
     descriptors: [...described, logs, ...(publications ? listed : [])],
@@ -166,6 +173,33 @@ describe('the page of a container', () => {
     expect(client.callsOf(STOP).map((call) => call.params)).toEqual([{ id: HEALTHY.id }]);
     expect(follow).toHaveBeenCalledWith(TASK, expect.anything());
     expect(client.callsOf(CONTAINER_GET)).toHaveLength(2);
+  });
+
+  it('shows both domains of a published container and deletes it with the website', async () => {
+    const { client, confirm, fixture, find } = await render(
+      HEALTHY,
+      true,
+      [],
+      null,
+      REMOVE_PUBLISHED,
+    );
+    find('[data-action="remove"]')?.click();
+    await settle(fixture);
+
+    expect(confirm.mock.calls[0][0].banner).toContain('shop.example.com');
+    expect(confirm.mock.calls[0][0].banner).toContain('admin.example.com');
+    expect(client.callsOf(REMOVE).map((call) => call.params)).toEqual([
+      { id: HEALTHY.id, unpublish: true },
+    ]);
+  });
+
+  it('deletes an unpublished container without a banner and without unpublish', async () => {
+    const { client, confirm, fixture, find } = await render(HEALTHY);
+    find('[data-action="remove"]')?.click();
+    await settle(fixture);
+
+    expect(confirm.mock.calls[0][0].banner).toBeUndefined();
+    expect(client.callsOf(REMOVE).map((call) => call.params)).toEqual([{ id: HEALTHY.id }]);
   });
 
   it('does nothing when the confirmation is declined', async () => {
