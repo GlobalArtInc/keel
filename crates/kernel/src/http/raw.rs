@@ -202,7 +202,9 @@ fn resolve<'a>(live: &'a Live, module: &str, name: &str) -> Option<&'a Function>
     [module, dotted.as_str()]
         .into_iter()
         .find_map(|prefix| live.registry.function(&format!("{prefix}.{name}")))
-        .filter(|function| function.module() == module)
+        .filter(|function| {
+            function.module() == module || function.name().split_once('.') == Some((module, name))
+        })
         .filter(is_raw)
 }
 

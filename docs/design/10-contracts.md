@@ -51,9 +51,12 @@ rule for `PROTOCOL` are stated in [01-overview.md](01-overview.md); `PROTOCOL` i
 The routes this design names. Anything else the installation serves is a raw route under
 `/api/v1/x/<module>/…`: today the kernel's projection of every `download` and `upload` function
 and the `Endpoint` routes a module contributes, which authenticate on their own and may answer a
-guest ([05-modules.md](05-modules.md)). A module registers no route for a two-way stream of bytes:
-every stream a function opened is carried by the one route `GET /api/v1/pipe` ("Byte streams"
-below).
+guest ([05-modules.md](05-modules.md)). A raw function answers as well at the address a page makes
+from its name alone, the first word and the rest: `hosting.backup.download` of the module
+`hosting_backup` is served at `/api/v1/x/hosting_backup/download` and at
+`/api/v1/x/hosting/backup.download`, and its access, limits and audit are the same at both. A module
+registers no route for a two-way stream of bytes: every stream a function opened is carried by the
+one route `GET /api/v1/pipe` ("Byte streams" below).
 
 | Route | Purpose |
 |-------|---------|
