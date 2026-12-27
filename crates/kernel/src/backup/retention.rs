@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
-use std::fs;
+use std::fs::{self, DirEntry, File};
 use std::io;
 use std::path::Path;
 
@@ -71,8 +71,13 @@ pub(super) fn prune(backups: &Path, written: &Path) -> Result<Vec<String>, Backu
         Some(_) => return Err(refused("it has no manifest")),
         None => return Ok(Vec::new()),
     }
+    let surplus = surplus(&name, &found);
+    if surplus.is_empty() {
+        return Ok(Vec::new());
+    }
+    sync(backups, &backups.join(name.to_string()))?;
     let mut removed = Vec::new();
-    for dump in surplus(&name, &found) {
+    for dump in surplus {
         let dump = dump.to_string();
         match remove(&backups.join(&dump)) {
             Ok(()) => removed.push(dump),
@@ -86,31 +91,37 @@ pub(super) fn prune(backups: &Path, written: &Path) -> Result<Vec<String>, Backu
 }
 
 fn found(backups: &Path) -> Result<Vec<Found>, BackupError> {
-    let unread = |path: &Path, source| BackupError::Read {
-        path: path.to_owned(),
+    let unread = |source| BackupError::Read {
+        path: backups.to_owned(),
         source,
     };
     let mut found = Vec::new();
-    for entry in fs::read_dir(backups).map_err(|error| unread(backups, error))? {
-        let entry = entry.map_err(|error| unread(backups, error))?;
+    for entry in fs::read_dir(backups).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
         let Some(name) = entry.file_name().to_str().and_then(DumpName::parse) else {
             continue;
         };
-        match entry.file_type() {
-            Ok(kind) if kind.is_dir() => {}
-            Ok(_) => continue,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(unread(&entry.path(), error)),
+        match wholeness(&entry) {
+            Ok(Some(whole)) => found.push(Found { name, whole }),
+            Ok(None) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(dump = %name, error = %error, "a dump that cannot be read is passed over");
+            }
         }
-        let manifest = entry.path().join(MANIFEST);
-        let whole = match fs::symlink_metadata(&manifest) {
-            Ok(meta) => meta.is_file(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(unread(&manifest, error)),
-        };
-        found.push(Found { name, whole });
     }
     Ok(found)
+}
+
+fn wholeness(entry: &DirEntry) -> io::Result<Option<bool>> {
+    if !entry.file_type()?.is_dir() {
+        return Ok(None);
+    }
+    match fs::symlink_metadata(entry.path().join(MANIFEST)) {
+        Ok(meta) => Ok(Some(meta.is_file())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Some(false)),
+        Err(error) => Err(error),
+    }
 }
 
 fn surplus<'a>(written: &'a DumpName, found: &'a [Found]) -> BTreeSet<&'a DumpName> {
@@ -119,30 +130,47 @@ fn surplus<'a>(written: &'a DumpName, found: &'a [Found]) -> BTreeSet<&'a DumpNa
             .iter()
             .filter(move |dump| dump.name.kind == written.kind && dump.name != *written)
     };
-    let mut newest = BTreeMap::from([(&written.version, written.at)]);
-    for dump in alike().filter(|dump| dump.whole) {
+    let mut newest: BTreeMap<&Version, NaiveDateTime> = BTreeMap::new();
+    for dump in alike().filter(|dump| dump.whole && dump.name.version != written.version) {
         let at = newest.entry(&dump.name.version).or_insert(dump.name.at);
         *at = dump.name.at.max(*at);
     }
-    let kept: BTreeSet<&Version> = newest
-        .keys()
-        .copied()
-        .rev()
-        .filter(|version| **version != written.version)
-        .take(KEPT_VERSIONS - 1)
-        .chain([&written.version])
-        .collect();
+    let kept: BTreeMap<&Version, NaiveDateTime> =
+        newest.into_iter().rev().take(KEPT_VERSIONS - 1).collect();
     alike()
         .filter(|dump| {
             let DumpName { version, at, .. } = &dump.name;
             if dump.whole {
-                !kept.contains(version) || newest.get(version).is_some_and(|newest| at < newest)
+                kept.get(version).is_none_or(|newest| at < newest)
             } else {
                 *at < written.at
             }
         })
         .map(|dump| &dump.name)
         .collect()
+}
+
+fn sync(backups: &Path, dump: &Path) -> Result<(), BackupError> {
+    let flush = |path: &Path| {
+        File::open(path)
+            .and_then(|file| file.sync_all())
+            .map_err(|source| BackupError::Write {
+                path: path.to_owned(),
+                source,
+            })
+    };
+    let unread = |source| BackupError::Read {
+        path: dump.to_owned(),
+        source,
+    };
+    for entry in fs::read_dir(dump).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
+        if entry.file_type().map_err(unread)?.is_file() {
+            flush(&entry.path())?;
+        }
+    }
+    flush(dump)?;
+    flush(backups)
 }
 
 fn remove(dir: &Path) -> io::Result<()> {
@@ -156,7 +184,7 @@ fn remove(dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
 
     use super::*;
@@ -219,6 +247,7 @@ mod tests {
             surplus_of(
                 WRITTEN,
                 &[
+                    "pre-update-0.8.0-rc.10-20300101T000000Z",
                     "pre-update-0.8.0-rc.10-20261226T100000Z",
                     "pre-update-0.8.0-rc.9-20261225T110000Z",
                     "pre-update-0.8.0-rc.9-20261225T100000Z",
@@ -232,6 +261,7 @@ mod tests {
                 "pre-update-0.8.0-rc.7-20261223T100000Z",
                 "pre-update-0.8.0-rc.9-20261225T100000Z",
                 "pre-update-0.8.0-rc.10-20261226T100000Z",
+                "pre-update-0.8.0-rc.10-20300101T000000Z",
             ]
         );
     }
@@ -298,6 +328,30 @@ mod tests {
         }
         assert!(file.is_file());
         assert!(prune(&backups, &written).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_dump_is_passed_over_and_an_unsynced_one_removes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let chmod = |path: &Path, mode: u32| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let written = directory(root.path(), WRITTEN, true);
+        let table = written.join("keel_kv.copy");
+        let old = "pre-update-0.8.0-rc.10-20261220T100000Z";
+        let old_dir = directory(root.path(), old, true);
+        let locked = directory(root.path(), "pre-update-0.8.0-rc.10-20261219T100000Z", true);
+        chmod(&locked, 0o000);
+
+        chmod(&table, 0o000);
+        let error = prune(root.path(), &written).unwrap_err();
+        assert!(matches!(error, BackupError::Write { .. }), "{error}");
+        assert!(old_dir.join(MANIFEST).is_file());
+
+        chmod(&table, 0o600);
+        assert_eq!(prune(root.path(), &written).unwrap(), [old]);
+        chmod(&locked, 0o700);
+        assert!(locked.join(MANIFEST).is_file());
     }
 
     #[test]

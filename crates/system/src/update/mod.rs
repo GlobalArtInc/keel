@@ -162,7 +162,8 @@ mod tests {
             .iter()
             .map(|key| key.name())
             .collect();
-        assert_eq!(required.len(), 5);
+        assert_eq!(required.len(), 6);
+        assert!(required.iter().any(|name| name.ends_with("Backups")));
         assert!(required.iter().any(|name| name.ends_with("Texts")));
         assert!(required.iter().any(|name| name.ends_with("TaskRunner")));
         assert!(required.iter().any(|name| name.ends_with("SettingsSource")));

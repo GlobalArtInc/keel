@@ -594,10 +594,10 @@ runuser -u keel -- keel update apply --wait
 runuser -u keel -- keel update rollback
 ```
 
-A finished dump removes the older ones, so that they live as long as the versions in
-`/opt/keel/versions`: the newest dump of each of three versions stays, the version of the dump just
-written being one of the three. The log of the task names what was removed, and the path in the log
-of an old task may name a dump that is gone. The archives of `keel backup` are never removed.
+A finished dump removes the others: the newest dump of the version just updated from stays, and the
+newest one of each of the two highest of the other versions. The log of the task names what was
+removed, and the path in the log of an old task may name a dump that is gone. The archives of
+`keel backup` are never removed.
 
 `keel-update.service` reads the version, the channel and the requesting principal from the request
 and nothing else, reads the head of the channel and refuses it, with nothing downloaded or

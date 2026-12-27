@@ -100,7 +100,7 @@ first, in M0; the socket path and the restart came with the operator plane of M4
 binary carries may be enabled: there are no editions and no license keys. The restart is a
 distinguished exit status: the switch queues the internal task `keel.restart`, which drains the
 task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/`, removes the
-older ones by the rule of the pre-update dump and then makes the kernel exit with status `75`;
+others by the rule of the pre-update dump and then makes the kernel exit with status `75`;
 `keel.service` carries `RestartForceExitStatus=75` and `SuccessExitStatus=75`, so the service
 manager starts it again and the journal does not count the exit as a failure. A restart requested
 before the running process started is answered as already applied, and a second request while one
@@ -728,16 +728,17 @@ An update runs in two halves separated by the privilege boundary:
    `backups/pre-update-<version>-<instant>/`, one file per base table of the schema, loaded or
    orphaned, so the unprivileged process does not need to invoke `pg_dump`. This dump is taken
    before every update. Once the manifest of a dump is written, the same unprivileged process
-   removes the older dumps of its kind, `pre-update` and `pre-restart` each on its own, because a
-   dump is of use as long as its version is still in `/opt/keel/versions`: the newest dump of each
-   of three versions stays, the version of the dump just written being one of the three. A dump
-   without a manifest was cut short; it takes no place and goes when it is older than the one just
-   written. Only a directory whose whole name is that of a dump is touched, never through a
-   symbolic link, and a failed removal is a warning in the journal that stops neither the update
-   nor the restart. The log of the task names what was removed; the path in the log of an old task,
-   and in `update_run`, may name a dump that is gone. Draining stops the task
-   worker from starting a queued job and lets running jobs see the cancellation at their next
-   checkpoint; a refused update lifts the drain at once.
+   flushes the dump to the disk and removes the others of its kind, `pre-update` and `pre-restart`
+   each on its own, so that they do not grow with every update: the newest dump of the version just
+   updated from stays, that is the one just written, and the newest one of each of the two highest
+   of the other versions. When the flush fails nothing is removed. A dump without a manifest was
+   cut short; it takes no place and goes when it is older than the one just written. Only a
+   directory whose whole name is that of a dump is touched, never through a symbolic link, and a
+   failed removal is a warning in the journal that stops neither the update nor the restart. The
+   log of the task names what was removed; the path in the log of an old task, and in `update_run`,
+   may name a dump that is gone. Draining stops the task worker from starting a queued job and lets
+   running jobs see the cancellation at their next checkpoint; a refused update lifts the drain at
+   once.
    After a written request the kernel looks every two seconds for the outcome the root side leaves
    (step 4): a failure lifts the drain at once and is written into the row of `update_run`
    (`failed_at`, `error`), a success keeps it for the restart, five minutes from it at least, and
