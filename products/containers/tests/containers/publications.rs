@@ -61,6 +61,7 @@ const UNPUBLISH_FIRST_WEB_OFF: &str = "containers.publication.error.unpublish_fi
 const IN_PROGRESS: &str = "containers.failed.in_progress";
 const NOT_OFFERED: &str = "containers.container.error.not_offered";
 const RECREATED: &str = "containers.container.error.recreated";
+const CANCELLED: &str = "containers.container.error.cancelled";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
 fn with_panel(transfer: &Path) -> Builder {
@@ -671,6 +672,7 @@ async fn a_removal_that_waits_lets_nothing_else_in_and_can_be_cancelled() {
     data(&harness, "task.cancel", task).await;
     harness.clock().advance(TimeDelta::seconds(60));
     ended(&harness, REMOVE, "cancelled").await;
+    assert_eq!(reason(&harness).await["key"], json!(CANCELLED));
     assert!(agent.asked(OP_REMOVE).is_empty());
     harness.finish().await;
 }
