@@ -267,7 +267,7 @@ pub(super) fn length_of(directory: &Path, name: &str) -> Result<Option<u64>> {
         return Ok(None);
     };
     match std::fs::symlink_metadata(&path) {
-        Ok(found) => Ok(found.is_file().then(|| found.len())),
+        Ok(found) => Ok(found.is_file().then_some(found.len())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(KeelError::internal(ERROR_DIRECTORY)
             .param("path", directory.display().to_string())
