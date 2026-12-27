@@ -2,6 +2,7 @@ import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectorRef,
   Component,
+  DestroyRef,
   ElementRef,
   Injector,
   afterNextRender,
@@ -56,6 +57,7 @@ export const SIDEBAR_STORAGE_KEY = 'keel-sidebar-collapsed';
 export const TABS_LABEL_KEY = 'keel.shell.workspace.tabs';
 export const REFRESH_LABEL_KEY = 'keel.shell.workspace.refresh';
 export const OPEN_NEW_LABEL_KEY = 'keel.shell.workspace.open_new';
+export const AREA_REST_MS = 120;
 
 const NO_BRAND: BootBrand = { name: '', hue: 0, chroma: 0 };
 const NARROW_CHOICE = 'phx-sidebar keel-product-narrow .narrow';
@@ -126,7 +128,8 @@ export function plainClick(event: MouseEvent): boolean {
             [home]="home()"
             (openArea)="openArea($event)"
             (openHome)="goHome($event)"
-            (reachArea)="peek()"
+            (reachArea)="reachArea($event)"
+            (leaveAreas)="dropAim()"
           />
         }
         <phx-sidebar
@@ -488,6 +491,8 @@ export class KeelLayoutComponent {
   private readonly toasts = inject(PhxToastService);
   private readonly document = inject(DOCUMENT);
   private readonly busy = signal(false);
+  private aim: ReturnType<typeof setTimeout> | undefined;
+  private justOpened = false;
   private readonly tucked = signal(this.readPin());
   protected readonly covered = inject(KeelAsideCover).covered;
   protected readonly raised = inject(KeelAsideCover).raised;
@@ -539,6 +544,7 @@ export class KeelLayoutComponent {
   private readonly changes = inject(ChangeDetectorRef);
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => this.dropAim());
     effect(() => {
       if (this.searching()) {
         untracked(() => this.product.prepareSearch());
@@ -616,9 +622,26 @@ export class KeelLayoutComponent {
 
   protected peek(): void {
     const state = this.sidebar()?.state;
-    if (this.striped() && state?.sidebarCollapsed()) {
+    if (this.striped() && state?.sidebarCollapsed() && !state.sidebarOpen()) {
       state.openSidebar();
+      this.justOpened = true;
     }
+  }
+
+  protected reachArea(id: string): void {
+    this.peek();
+    this.dropAim();
+    const atOnce = this.justOpened;
+    this.justOpened = false;
+    if (atOnce) {
+      this.showAimed(id);
+    } else {
+      this.aim = setTimeout(() => this.showAimed(id), AREA_REST_MS);
+    }
+  }
+
+  protected dropAim(): void {
+    clearTimeout(this.aim);
   }
 
   protected unpeek(event: MouseEvent): void {
@@ -753,6 +776,13 @@ export class KeelLayoutComponent {
       !active.matches(':focus-visible')
     ) {
       active.blur();
+    }
+  }
+
+  private showAimed(id: string): void {
+    const state = this.sidebar()?.state;
+    if (this.atHome() && state !== undefined && !state.mobile() && state.sidebarOpen()) {
+      this.product.showArea(id);
     }
   }
 

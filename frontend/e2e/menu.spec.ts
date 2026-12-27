@@ -57,5 +57,8 @@ keelTest.describe('menu', () => {
     await expect(page).toHaveURL(/\/$/);
     await expect(home).toHaveAttribute('aria-current', 'page');
     await expect(settings).not.toHaveAttribute('aria-current', 'true');
+
+    await areaLink(page, 'monitor').hover();
+    await expect(page.locator('phx-sidebar')).toHaveAttribute('data-menu', 'monitor');
   });
 });
