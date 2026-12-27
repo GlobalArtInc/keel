@@ -213,7 +213,7 @@
         "restarting": "Restarting",
         "running": "Running",
         "stopped": "Stopped",
-        "unknown": "No answer",
+        "unknown": "Unknown",
         "violates": "Breaks the policy"
       },
       "stays_down": "After a restart of the server it will not start by itself",
