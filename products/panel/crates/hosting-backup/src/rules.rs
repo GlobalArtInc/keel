@@ -168,11 +168,15 @@ pub(crate) fn edit() -> FunctionDef {
 }
 
 fn form() -> Form {
-    let when = std::iter::once("enabled").chain(Timing::FIELDS);
+    timed(
+        Form::new("hosting.backup.rule.edit.title").read(GET),
+        std::iter::once("enabled").chain(Timing::FIELDS),
+    )
+}
+
+pub(crate) fn timed<'a>(form: Form, when: impl IntoIterator<Item = &'a str>) -> Form {
     Timing::shown(
-        Form::new("hosting.backup.rule.edit.title")
-            .read(GET)
-            .page("when", when)
+        form.page("when", when)
             .page("keeping", ["keepLocal", "storage", "keepRemote"]),
     )
     .field("keepRemote")
@@ -240,12 +244,21 @@ pub(crate) async fn let_go(call: Call<Value>) -> Result<()> {
 }
 
 pub(crate) async fn without(tx: &Db, now: DateTime<Utc>, storages: &[String]) -> Result<()> {
+    let rules: Vec<String> = rule::Entity::find()
+        .select_only()
+        .column(rule::Column::Id)
+        .filter(rule::Column::StorageId.is_in(storages))
+        .order_by_asc(rule::Column::Id)
+        .lock_exclusive()
+        .into_tuple()
+        .all(tx)
+        .await?;
     rule::Entity::update_many()
         .col_expr(rule::Column::StorageId, nowhere())
         .col_expr(rule::Column::KeepRemote, Expr::value(0))
         .col_expr(rule::Column::KeepLocal, Expr::cust(AT_LEAST_ONE))
         .col_expr(rule::Column::UpdatedAt, Expr::value(now))
-        .filter(rule::Column::StorageId.is_in(storages))
+        .filter(rule::Column::Id.is_in(rules))
         .exec(tx)
         .await?;
     let sites: Vec<String> = schedule::Entity::find()

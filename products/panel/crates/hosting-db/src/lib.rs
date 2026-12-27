@@ -19,6 +19,7 @@ mod names;
 mod place;
 mod postgresql;
 mod release;
+mod remote;
 mod road;
 mod server;
 mod servers;
@@ -40,6 +41,7 @@ use engine::Underway;
 use host::Dumps;
 use host::Repeats;
 use lookup::Lookup;
+use remote::Reach;
 use road::Lanes;
 use servers::Gate;
 use sizes::Sizes;
@@ -69,6 +71,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let measuring = Arc::clone(&sizes);
     let lookup = Arc::new(Lookup::default());
     let catching_up = Arc::clone(&lookup);
+    let reach = Arc::new(Reach::default());
+    let reaching = Arc::clone(&reach);
     let watch = Arc::new(servers::Watch::default());
     let watching = Arc::clone(&watch);
     r.require::<dyn HostExecutor>()
@@ -80,6 +84,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Texts>()
         .require::<dyn TaskRunner>()
         .provide::<dyn api::Databases>(lookup)
+        .provide::<dyn api::RemotePostgres>(reach)
         .provide::<Lanes>(Arc::new(Lanes::default()))
         .provide::<Gate>(Arc::new(Gate::default()))
         .provide::<Underway>(Arc::new(Underway::default()))
@@ -200,6 +205,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .attach(move |ctx| async move {
             attached.attach(&ctx)?;
             watching.attach(&ctx)?;
+            reaching.attach(&ctx)?;
             measuring.attach(&ctx)
         })
         .start(move |ctx| async move {

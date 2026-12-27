@@ -1,0 +1,55 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.database.rule.run",
+  "module": "hosting_backup",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.manage"
+  },
+  "params": {
+    "title": "OfServer",
+    "type": "object",
+    "properties": {
+      "server": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "server"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Begun",
+    "type": "object",
+    "properties": {
+      "started": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      }
+    },
+    "required": [
+      "started",
+      "notices"
+    ]
+  }
+}

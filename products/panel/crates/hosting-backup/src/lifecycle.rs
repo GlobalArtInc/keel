@@ -5,7 +5,8 @@ use keel::sdk::system::ContextExt;
 use keel_host::api::{HostExecutor, Origin};
 use keel_system::backup::api::Copies;
 
-use crate::{PRODUCT, backup, part, run, schedule};
+use crate::databases::Vault;
+use crate::{PRODUCT, backup, databases, part, run, schedule};
 
 pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
     let now = ctx.require::<dyn Clock>()?.now();
@@ -15,6 +16,20 @@ pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
         tracing::warn!(
             rows = moved,
             "site backups were still pending when the panel started; the tasks that made them are gone"
+        );
+    }
+    let vault = ctx.require::<Vault>()?;
+    vault.attach(ctx.data_dir())?;
+    if let Err(error) = databases::interrupted(&ctx.db(), now, &taking, &vault).await {
+        tracing::error!(
+            error = %error,
+            "what copies of databases cut short by the last stop had left was not all cleared; the hourly job tries again"
+        );
+    }
+    if let Err(error) = databases::unknown(&ctx.db(), &vault).await {
+        tracing::error!(
+            error = %error,
+            "whether there are copies of databases the panel has no record of could not be found out"
         );
     }
     let started = Id::generate();
@@ -47,6 +62,8 @@ pub(crate) fn contribution() -> AccountLifecycle {
         let copies = call.require::<dyn Copies>()?;
         let now = call.require::<dyn Clock>()?.now();
         let theirs = backup::Column::AccountId.eq(account.as_str());
+        part::locked(tx, theirs.clone()).await?;
+        let left = databases::forget_account(tx, &account).await?;
         let parted = part::with_the_site(tx, copies.as_ref(), now, theirs).await?;
         schedule::Entity::delete_many()
             .filter(schedule::Column::AccountId.eq(account.as_str()))
@@ -54,7 +71,7 @@ pub(crate) fn contribution() -> AccountLifecycle {
             .await?;
         if let Some(task) = call.task() {
             task.log(&format!(
-                "removed {} site backup(s) of account {account}",
+                "removed {} site backup(s) of account {account}, {left} database copy(ies) stay",
                 parted.backups
             ))
             .await?;

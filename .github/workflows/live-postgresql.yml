@@ -6,11 +6,17 @@ on:
     paths:
       - 'crates/dbclient/**'
       - 'crates/host-agent/**'
+      - 'products/panel/crates/hosting-backup/**'
+      - 'products/panel/crates/hosting-db/src/remote.rs'
+      - 'products/panel/tests/panel/backup_databases.rs'
       - '.github/workflows/live-postgresql.yml'
   pull_request:
     paths:
       - 'crates/dbclient/**'
       - 'crates/host-agent/**'
+      - 'products/panel/crates/hosting-backup/**'
+      - 'products/panel/crates/hosting-db/src/remote.rs'
+      - 'products/panel/tests/panel/backup_databases.rs'
       - '.github/workflows/live-postgresql.yml'
 
 permissions:
@@ -131,3 +137,11 @@ jobs:
           cargo test --no-fail-fast --package keel-dbclient --lib --test postgres -- --ignored \
             | tee "$RUNNER_TEMP/remote.log"
           test "$(grep -cE '^test result: ok\. [1-9]' "$RUNNER_TEMP/remote.log")" -eq 2
+
+      - name: Test the copies the panel makes
+        if: matrix.version == '17'
+        env:
+          KEEL_TEST_DATABASE_URL: postgres://keel:keel@127.0.0.1:55432/postgres
+        run: |
+          cargo test --package keel-panel --test panel backup_databases -- --ignored | tee "$RUNNER_TEMP/copies.log"
+          grep -qE '^test result: ok\. [1-9]' "$RUNNER_TEMP/copies.log"

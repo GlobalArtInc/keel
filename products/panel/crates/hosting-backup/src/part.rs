@@ -7,7 +7,7 @@ use keel_system::backup::api::Copies;
 use crate::away::{SOURCE, settled};
 use crate::backup;
 
-const KEPT_AFTER_A_SITE: Duration = Duration::days(30);
+pub(crate) const KEPT_AFTERWARDS: Duration = Duration::days(30);
 const ONLY_THERE: &str = "hosting.backup.error.only_there";
 
 pub(crate) struct Parted {
@@ -15,7 +15,7 @@ pub(crate) struct Parted {
     pub(crate) files: Vec<String>,
 }
 
-async fn locked(tx: &Db, filter: impl IntoCondition) -> Result<Vec<backup::Model>> {
+pub(crate) async fn locked(tx: &Db, filter: impl IntoCondition) -> Result<Vec<backup::Model>> {
     Ok(backup::Entity::find()
         .filter(filter.into_condition())
         .order_by_asc(backup::Column::Id)
@@ -42,11 +42,11 @@ pub(crate) async fn with_the_site(
 ) -> Result<Parted> {
     let rows = locked(tx, filter).await?;
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let places = settled(tx, copies, &ids).await?;
+    let places = settled(tx, copies, SOURCE, &ids).await?;
     let (stored, unsent): (Vec<String>, Vec<String>) =
         ids.iter().cloned().partition(|id| places.is_stored(id));
     copies
-        .release(tx, SOURCE, &stored, now + KEPT_AFTER_A_SITE)
+        .release(tx, SOURCE, &stored, now + KEPT_AFTERWARDS)
         .await?;
     copies.forget(tx, SOURCE, &unsent).await?;
     drop_rows(tx, ids).await?;
@@ -76,7 +76,7 @@ pub(crate) async fn here(
         return Err(KeelError::conflict(ONLY_THERE).param("site", row.domain.as_str()));
     }
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let places = settled(tx, copies, &ids).await?;
+    let places = settled(tx, copies, SOURCE, &ids).await?;
     let (stored, unsent): (Vec<String>, Vec<String>) =
         ids.into_iter().partition(|id| places.is_stored(id));
     copies.forget(tx, SOURCE, &unsent).await?;

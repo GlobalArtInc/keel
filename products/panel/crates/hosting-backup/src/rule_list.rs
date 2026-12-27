@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{EntityTrait, QueryOrder};
 use keel::sdk::system::Texts;
+use keel_hosting_db::api::{RemotePostgres, RemoteServer};
 use keel_system::cron::api::Pace;
 
+use crate::databases::{self, RULE_EDIT, RUN_RULE, ruled};
 use crate::functions::under_the_rule;
 use crate::plan::Plan;
 use crate::rule_run::RUN_NOW;
@@ -20,12 +24,17 @@ const KEPT_HERE: &str = "hosting.backup.rules.keeps.here";
 const KEPT_THERE: &str = "hosting.backup.rules.keeps.there";
 const KEPT_BOTH: &str = "hosting.backup.rules.keeps.both";
 const NEW_SITES: &str = "hosting.backup.rules.notice";
+const DATABASES_OF: &str = "hosting.backup.rules.databases";
+const EVERY_DATABASE: &str = "hosting.backup.rules.scope.databases_all";
+const CHOSEN_DATABASES: &str = "hosting.backup.rules.scope.databases_chosen";
 const ASLEEP_TITLE: &str = "hosting.backup.overview.notice.title";
 const ASLEEP_TEXT: &str = "hosting.backup.overview.notice.text";
 const ASLEEP_OPEN: &str = "hosting.backup.overview.notice.open";
 const IS_THE_RULE: &str = "kind == 'rule'";
 const IS_NO_EXCEPTION: &str = "kind != 'exception'";
 const IS_NOT_THE_RULE: &str = "kind != 'rule'";
+const IS_A_SERVER: &str = "kind == 'server'";
+const IS_NO_SERVER: &str = "kind != 'server'";
 const ALL_SITES_ICON: &str = "globe";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -38,6 +47,7 @@ const ALL_SITES_ICON: &str = "globe";
 enum RuleKind {
     Rule,
     Exception,
+    Server,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -170,6 +180,66 @@ impl RuleRow {
     }
 }
 
+impl RuleRow {
+    fn of_server(
+        voice: &Voice,
+        said: &impl Fn(&str) -> String,
+        server: RemoteServer,
+        saved: Option<rule::Model>,
+    ) -> Self {
+        let failed = saved
+            .as_ref()
+            .filter(|saved| saved.enabled)
+            .and_then(|saved| {
+                let key = saved.error.as_deref()?;
+                Some(voice.say(key, saved.error_params.clone().unwrap_or_default()))
+            });
+        let chosen = saved
+            .as_ref()
+            .filter(|saved| !saved.takes_all())
+            .map(|saved| saved.chosen().len());
+        let rule = ruled(saved);
+        let keep_local = usize::try_from(rule.keep_local).ok();
+        let keep_remote = usize::try_from(rule.keep_remote).unwrap_or(0);
+        let storage = rule
+            .storage
+            .filter(|_| keep_remote > 0)
+            .map(|storage| named(voice, storage));
+        let scope = match (failed, chosen) {
+            _ if !rule.enabled => voice.say(TURNED_OFF, Value::Null),
+            (Some(failed), _) => failed,
+            (None, Some(count)) => voice.say(CHOSEN_DATABASES, json!({ "count": count })),
+            (None, None) => voice.say(EVERY_DATABASE, Value::Null),
+        };
+        Self {
+            subject: voice.say(DATABASES_OF, json!({ "server": server.name })),
+            id: server.id,
+            kind: RuleKind::Server,
+            mode: if rule.enabled {
+                RuleMode::On
+            } else {
+                RuleMode::Off
+            },
+            sites: None,
+            scope,
+            when: Some(said(&rule.schedule)),
+            keeps: Some(kept(
+                voice,
+                keep_local.unwrap_or(0),
+                keep_remote,
+                storage.as_deref(),
+            )),
+            schedule: Some(rule.schedule),
+            keep_local,
+            keep_remote: Some(keep_remote),
+            storage,
+            next_at: rule.next_at,
+            nested: false,
+            icon: Some(databases::ICON.to_owned()),
+        }
+    }
+}
+
 fn named(voice: &Voice, storage: String) -> String {
     voice
         .name_of(&storage)
@@ -214,6 +284,13 @@ impl ListSource for Rules {
             .order_by_asc(schedule::Column::Id)
             .all(db)
             .await?;
+        let servers = call.require::<dyn RemotePostgres>()?.servers(db).await?;
+        let mut of_servers: BTreeMap<String, rule::Model> = rule::of_servers()
+            .all(db)
+            .await?
+            .into_iter()
+            .filter_map(|saved| Some((saved.server_id.clone()?, saved)))
+            .collect();
         let texts = call.require::<dyn Texts>()?;
         let lang = &call.principal().lang;
         let said = |expression: &str| Pace::said(texts.as_ref(), lang, expression);
@@ -223,9 +300,14 @@ impl ListSource for Rules {
         let exceptions = exceptions
             .into_iter()
             .map(|own| RuleRow::of_exception(&voice, &said, rule.as_ref(), own));
+        let servers = servers.into_iter().map(|server| {
+            let saved = of_servers.remove(&server.id);
+            RuleRow::of_server(&voice, &said, server, saved)
+        });
         let mut data: Vec<RuleRow> =
             std::iter::once(RuleRow::of_all_sites(&voice, &said, rule.clone(), sites))
                 .chain(exceptions)
+                .chain(servers)
                 .collect();
         let looked_for = query.search.to_lowercase();
         data.retain(|row| row.subject.to_lowercase().contains(&looked_for));
@@ -252,6 +334,7 @@ fn screen() -> List {
             Column::new("subject", ColumnType::Link)
                 .to(schedules::EDIT, [("id", "$id")])
                 .to_if(IS_THE_RULE, rules::EDIT, [])
+                .to_if(IS_A_SERVER, RULE_EDIT, [("server", "$id")])
                 .icon_from("icon")
                 .nested_from("nested")
                 .primary(),
@@ -260,7 +343,7 @@ fn screen() -> List {
         .column(Column::new("when", ColumnType::Text))
         .column(Column::new("keeps", ColumnType::Text))
         .column(Column::new("nextAt", ColumnType::Datetime))
-        .fixed_if(IS_THE_RULE)
+        .fixed_if(IS_NO_EXCEPTION)
         .action(
             Action::new("own", ActionRole::New)
                 .screen(schedules::CREATE)
@@ -272,6 +355,14 @@ fn screen() -> List {
                 .icon("pencil")
                 .row_only()
                 .hidden_if(IS_NOT_THE_RULE),
+        )
+        .action(
+            Action::new("database", ActionRole::Button)
+                .screen(RULE_EDIT)
+                .params([("server", "$id")])
+                .icon("pencil")
+                .row_only()
+                .hidden_if(IS_NO_SERVER),
         )
         .action(
             Action::new("edit", ActionRole::Edit)
@@ -298,6 +389,15 @@ fn screen() -> List {
                 .confirm(),
         )
         .action(
+            Action::new("run_server", ActionRole::Button)
+                .function(RUN_RULE)
+                .params([("server", "$id")])
+                .icon("play")
+                .row_only()
+                .hidden_if(IS_NO_SERVER)
+                .confirm(),
+        )
+        .action(
             Action::new("delete", ActionRole::Delete)
                 .function(schedules::DELETE)
                 .hidden_if(IS_NO_EXCEPTION)
@@ -307,6 +407,14 @@ fn screen() -> List {
                     ..ConfirmDetails::default()
                 }),
         )
-        .row_actions(["rule", "edit", "run_all", "run", "delete"])
+        .row_actions([
+            "rule",
+            "database",
+            "edit",
+            "run_all",
+            "run_server",
+            "run",
+            "delete",
+        ])
         .invalidate_on(["hosting.backup.*"])
 }

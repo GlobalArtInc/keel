@@ -224,6 +224,27 @@ describe('notes', () => {
     expect(order()).toEqual(['keel-note', 'keel-field', 'keel-field', 'keel-note', 'keel-note']);
     expect(element.querySelectorAll('keel-note')[1].textContent).toContain('Mind this');
   });
+
+  it('notes of the read answer stand after the static note and before the fields, as text', async () => {
+    const { fixture } = await render(
+      descriptorOf([
+        { id: 'one', fields: ['a'], note: { text: 'demo.thing.note' }, notes_from: 'advice' },
+        { id: 'two', fields: ['c'], notes_from: 'absent' },
+      ]),
+      {},
+      { advice: [{ tone: 'danger', title: '', text: '<b>x</b>', command: 'GRANT a TO b;' }] },
+    );
+    const element: HTMLElement = fixture.nativeElement;
+    const order = [...element.querySelectorAll('keel-page > *')].map((child) =>
+      child.tagName.toLowerCase(),
+    );
+    expect(order).toEqual(['keel-note', 'keel-note-body', 'keel-field', 'keel-field']);
+    const served = element.querySelector('keel-note-body[data-tone=danger]');
+    expect(served?.querySelector('phx-banner.status_danger')).not.toBeNull();
+    expect(served?.textContent).toContain('<b>x</b>');
+    expect(served?.querySelector('code')?.textContent).toBe('GRANT a TO b;');
+    expect(served?.querySelector('b')).toBeNull();
+  });
 });
 
 describe('checkbox', () => {

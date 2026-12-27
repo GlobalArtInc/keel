@@ -61,6 +61,11 @@ impl Plan {
         Ok(Self::of(rule.as_ref(), exception.as_ref()))
     }
 
+    pub(crate) async fn of_server(db: &Db, server: &str) -> Result<Self> {
+        let rule = rule::of_server(server).one(db).await?;
+        Ok(Self::of(rule.as_ref(), None))
+    }
+
     pub(crate) fn storage(self) -> Option<String> {
         self.remote.map(|remote| remote.storage)
     }
@@ -118,6 +123,11 @@ mod tests {
             keep_remote,
             storage_id: storage.map(str::to_owned),
             next_at: now,
+            every: None,
+            names: None,
+            error: None,
+            error_params: None,
+            error_at: None,
             created_at: now,
             updated_at: now,
         });

@@ -26,15 +26,16 @@ use crate::ops::{
     Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNFIT, UNPACK,
 };
 use crate::plan::Plan;
+use crate::sites::OfASite;
 use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names};
 
 const MISSING: &str = "hosting.backup.error.id";
-const NOT_READY: &str = "hosting.backup.error.not_ready";
+pub(crate) const NOT_READY: &str = "hosting.backup.error.not_ready";
 pub(crate) const APPLY: &str = "hosting.backup.apply";
 
 type RunOf = fn(&str) -> Option<Id>;
 
-const SETTLE_PAUSE: Duration = Duration::from_secs(1);
+pub(crate) const SETTLE_PAUSE: Duration = Duration::from_secs(1);
 const STAYS: &str = "the archive stays on this server and did not go to the storage";
 const SITE_GET: &str = "hosting.site.get";
 const MARIADB: &str = "mariadb.exec";
@@ -61,23 +62,23 @@ const DATABASE_GONE: &str = "the user of the site has no database of that name n
 const DUMP_MISSING: &str = "the archive holds no dump of it";
 const MARIADB_KIND: &str = "database";
 const POSTGRES_KIND: &str = "PostgreSQL database";
-const DROPPED: &str = "hosting.backup.error.dropped";
-const INTERRUPTED: &str = "hosting.backup.error.interrupted";
+pub(crate) const DROPPED: &str = "hosting.backup.error.dropped";
+pub(crate) const INTERRUPTED: &str = "hosting.backup.error.interrupted";
 
 #[derive(Default)]
 pub(crate) struct Taking(Mutex<BTreeSet<String>>);
 
-struct Turn {
+pub(crate) struct Turn {
     taking: Arc<Taking>,
     id: String,
 }
 
 impl Taking {
-    fn ids(&self) -> MutexGuard<'_, BTreeSet<String>> {
+    pub(crate) fn ids(&self) -> MutexGuard<'_, BTreeSet<String>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn begin(self: Arc<Self>, id: &str) -> Turn {
+    pub(crate) fn begin(self: Arc<Self>, id: &str) -> Turn {
         self.ids().insert(id.to_owned());
         Turn {
             taking: self,
@@ -116,6 +117,13 @@ pub(crate) struct Restored {
 #[serde(crate = "keel::sdk::serde")]
 struct Dumped {
     size: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+struct Imported {
+    #[serde(default)]
+    uses_another_database: Vec<String>,
 }
 
 struct Target {
@@ -221,9 +229,8 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         work.note(&line).await?;
     }
     work.send(&settled).await?;
-    let removed = count(call, &host, &settled.site_id, Moment::NewBackup)
-        .await?
-        .removed;
+    let shelf = OfASite(&settled.site_id);
+    let removed = count(call, &shelf, &host, Moment::NewBackup).await?.removed;
     if removed > 0 {
         work.note(&format!("removed {removed} older archive(s) of the site"))
             .await?;
@@ -715,7 +722,7 @@ impl<P> Work<'_, P> {
                 .await?;
             let imported = self
                 .host
-                .op::<_, Value>(
+                .op::<_, Imported>(
                     MARIADB,
                     &json!({
                         "statement": "import",
@@ -724,13 +731,23 @@ impl<P> Work<'_, P> {
                     }),
                 )
                 .await;
-            if let Err(error) = imported {
-                if self.holds(&dump.database).await? {
-                    return Err(error);
+            let imported = match imported {
+                Ok(imported) => imported,
+                Err(error) => {
+                    if self.holds(&dump.database).await? {
+                        return Err(error);
+                    }
+                    self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
+                        .await?;
+                    continue;
                 }
-                self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
-                    .await?;
-                continue;
+            };
+            if !imported.uses_another_database.is_empty() {
+                self.note(&format!(
+                    "these use another database and will not run until somebody with rights on both creates them again: {}",
+                    imported.uses_another_database.join(", ")
+                ))
+                .await?;
             }
             restored.databases.push(dump.database.clone());
         }

@@ -4,6 +4,7 @@ mod backup;
 mod component;
 mod config;
 mod count;
+mod databases;
 mod functions;
 mod lifecycle;
 mod listed;
@@ -25,13 +26,16 @@ mod seal;
 mod seat;
 mod send;
 mod shelf;
+mod sites;
 mod tend;
+mod told;
 mod tree;
 
 use keel::prelude::*;
 use keel::sdk::system::{Caller, Texts};
+use keel_dbclient::api::{DbClient, DbDumps};
 use keel_host::api::HostExecutor;
-use keel_hosting_db::api::Databases;
+use keel_hosting_db::api::{Databases, RemotePostgres};
 use keel_hosting_mail::api::Mailboxes;
 use keel_hosting_users::api::HostingTransfer;
 use keel_hosting_web::api::Sites;
@@ -52,6 +56,8 @@ const KEEP_MAX: u32 = 30;
 const KEEP_REMOTE_MAX: u32 = 365;
 const KEEP_REMOTE_DEFAULT: i32 = 14;
 const SITE_DELETE: &str = "hosting.site.delete";
+const SERVER_DELETE: &str = "hosting.database.server.delete";
+const SERVER_FORGET: &str = "hosting.database.server.forget";
 const STORAGE_DELETE: &str = "backup.storage.delete";
 const STORAGE_LIST: &str = "backup.storage.list";
 const COPY_SETTLED: &str = "backup.copy.settled";
@@ -77,6 +83,7 @@ pub static MODULE: ModuleDef = ModuleDef {
         "cron",
         "notify",
         "backup",
+        "dbclient",
     ],
     migrations: Some(&MIGRATIONS),
     init,
@@ -86,12 +93,18 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn HostExecutor>()
         .require::<dyn Sites>()
         .require::<dyn Databases>()
+        .require::<dyn RemotePostgres>()
+        .require::<dyn DbClient>()
+        .require::<dyn DbDumps>()
         .require::<dyn Mailboxes>()
         .require::<dyn HostingTransfer>()
         .require::<dyn Texts>()
         .require::<dyn Caller>()
         .require::<dyn Copies>()
         .provide::<run::Taking>(Arc::new(run::Taking::default()))
+        .provide::<databases::Vault>(Arc::new(databases::Vault::default()))
+        .provide::<databases::Asked>(Arc::new(databases::Asked::default()))
+        .provide::<databases::Looks>(Arc::new(databases::Looks::default()))
         .function(functions::list())
         .function(functions::site_list())
         .function(functions::create())
@@ -117,6 +130,19 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(schedules::create())
         .function(schedules::edit())
         .function(schedules::delete())
+        .function(databases::list())
+        .function(databases::run())
+        .function(databases::take())
+        .function(databases::delete())
+        .function(databases::preview())
+        .function(databases::download())
+        .function(databases::get())
+        .function(databases::edit())
+        .function(databases::rule_form())
+        .function(databases::rule_options())
+        .function(databases::run_rule())
+        .function(databases::due())
+        .function(databases::check())
         .permission(READ, &[Level::User, Level::Reseller])
         .permission(MANAGE, &[Level::User, Level::Reseller])
         .menu(
@@ -152,13 +178,18 @@ fn init(r: &mut Registrar) -> Result<()> {
             .until(Level::Reseller),
         )
         .before(functions::CREATE, run::refuse_early)
+        .before(databases::RUN_RULE, databases::ask)
         .within(SITE_DELETE, lifecycle::forget_sites)
+        .within(SERVER_DELETE, databases::forget_servers)
+        .within(SERVER_FORGET, databases::forget_servers)
         .within(STORAGE_DELETE, rules::let_go)
         .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(rules::uses())
+        .contribute(databases::uses())
         .contribute(shelf::contribution())
+        .contribute(databases::held())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())
         .contribute(ops::unpack_op())
@@ -168,8 +199,10 @@ fn init(r: &mut Registrar) -> Result<()> {
             SCHEDULED_EVERY,
             |run| async move {
                 let started = run.invoke(functions::DUE, json!({})).await;
+                let databases = run.invoke(databases::DUE, json!({})).await;
                 let tended = run.invoke(tend::TEND, json!({})).await;
                 started?;
+                databases?;
                 tended.map(drop)
             },
         ))

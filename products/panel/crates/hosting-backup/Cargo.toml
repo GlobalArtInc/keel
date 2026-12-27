@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 croner = { workspace = true }
 keel = { workspace = true }
+keel-dbclient = { workspace = true }
 keel-host = { workspace = true }
 keel-hosting-db = { workspace = true }
 keel-hosting-mail = { workspace = true }

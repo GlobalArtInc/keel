@@ -49,31 +49,42 @@ pub(crate) enum Sent {
     Refused,
 }
 
-pub(crate) struct Places(BTreeMap<String, Away>);
+#[derive(Default)]
+pub(crate) struct Places {
+    away: BTreeMap<String, Away>,
+    parting: BTreeSet<String>,
+}
 
 impl Places {
     pub(crate) fn of(copies: &[CopyView]) -> Self {
-        let mut places = BTreeMap::new();
+        let mut places = Self::default();
         for copy in copies {
             let Some(away) = Away::of(copy.state) else {
                 continue;
             };
-            let place = places.entry(copy.source_id.clone()).or_insert(away);
+            let place = places.away.entry(copy.source_id.clone()).or_insert(away);
             *place = away.max(*place);
+            if copy.expires_at.is_some() {
+                places.parting.insert(copy.source_id.clone());
+            }
         }
-        Self(places)
+        places
     }
 
-    pub(crate) fn of_backup(&self, row: &backup::Model) -> Away {
-        match self.0.get(&row.id) {
+    pub(crate) fn away_of(&self, id: &str, storage: Option<&str>) -> Away {
+        match self.away.get(id) {
             Some(away) => *away,
-            None if row.storage_id.is_some() => Away::Queued,
+            None if storage.is_some() => Away::Queued,
             None => Away::Nowhere,
         }
     }
 
     pub(crate) fn is_stored(&self, id: &str) -> bool {
-        self.0.get(id) == Some(&Away::Stored)
+        self.away.get(id) == Some(&Away::Stored)
+    }
+
+    pub(crate) fn is_parting(&self, id: &str) -> bool {
+        self.parting.contains(id)
     }
 }
 
@@ -95,19 +106,24 @@ pub(crate) async fn commit(tx: Db) -> Result<()> {
     Ok(transaction.commit().await?)
 }
 
-pub(crate) async fn settled(tx: &Db, copies: &dyn Copies, ids: &[String]) -> Result<Places> {
+pub(crate) async fn settled(
+    tx: &Db,
+    copies: &dyn Copies,
+    source: &str,
+    ids: &[String],
+) -> Result<Places> {
     let storages: BTreeSet<String> = copies
-        .of(tx, SOURCE, ids)
+        .of(tx, source, ids)
         .await?
         .into_iter()
         .map(|copy| copy.storage_id)
         .collect();
     if storages.is_empty() {
-        return Ok(Places(BTreeMap::new()));
+        return Ok(Places::default());
     }
     let storages: Vec<String> = storages.into_iter().collect();
     held(tx, &storages).await?;
-    Ok(Places::of(&copies.of(tx, SOURCE, ids).await?))
+    Ok(Places::of(&copies.of(tx, source, ids).await?))
 }
 
 pub(crate) async fn send<P>(call: &Call<P>, host: &Host<'_>, row: &backup::Model) -> Result<Sent> {

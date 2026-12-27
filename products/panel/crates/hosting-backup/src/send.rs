@@ -14,6 +14,7 @@ use crate::ops::Vouched;
 use crate::plan::storages_of;
 use crate::run::SITE_ROW;
 use crate::seat::{Attempt, Kept, Remedy};
+use crate::sites::OfASite;
 use crate::tend::TEND;
 use crate::{MANAGE, backup};
 
@@ -98,7 +99,7 @@ async fn refuse_surplus(
         let Some(Surplus {
             copies: extra,
             keep,
-        }) = surplus(tx, copies, site, chosen).await?
+        }) = surplus(tx, copies, &OfASite(site), chosen).await?
         else {
             continue;
         };
@@ -126,7 +127,7 @@ async fn sent(call: &Call<Batch>) -> Result<Asked> {
     let sites: BTreeSet<&str> = rows.iter().map(|row| row.site_id.as_str()).collect();
     let planned = storages_of(tx, &sites).await?;
     let standing = standing(tx, copies.as_ref(), &ids, &planned).await?;
-    let kept = Kept::of(tx, copies.as_ref(), &ids).await?;
+    let kept = Kept::of(tx, copies.as_ref(), SOURCE, &ids).await?;
     let mut chosen = BTreeSet::new();
     let mut fresh = Vec::new();
     let mut tended = 0;

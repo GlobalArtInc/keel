@@ -12,6 +12,7 @@ import {
   type FieldError,
   type FieldUi,
   type KeelAttrs,
+  type Notice,
   type PageNote,
   type ScreenPage,
   type UiAttrs,
@@ -84,6 +85,7 @@ export interface FormPage {
   readonly notesAfter: readonly FormNote[];
   readonly hintKey: string | null;
   readonly hint: Signal<string | null>;
+  readonly notices: Signal<readonly Notice[]>;
   readonly fields: readonly FormField[];
   readonly visible: Signal<boolean>;
 }
@@ -171,6 +173,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
       notesAfter: (declared.note_after ?? []).map((note) => noteOf(note, site)),
       hintKey: declared.hint ?? null,
       hint: computed(() => hintOf(declared.hint_from ?? null, site.answer())),
+      notices: computed(() => noticesOf(declared.notes_from ?? null, site.answer())),
       fields: fields.sort(byOrder),
       visible,
     });
@@ -347,6 +350,15 @@ function helpOf(ui: UiAttrs, answer: Record<string, unknown>): string | null {
 function hintOf(member: string | null, answer: Record<string, unknown>): string | null {
   const served = member === null ? undefined : answer[member];
   return typeof served === 'string' && served.trim() !== '' ? served : null;
+}
+
+function noticesOf(member: string | null, answer: Record<string, unknown>): readonly Notice[] {
+  const served = member === null ? undefined : answer[member];
+  return Array.isArray(served) ? served.filter(isNotice) : [];
+}
+
+function isNotice(value: unknown): value is Notice {
+  return isObject(value) && typeof value['tone'] === 'string' && typeof value['title'] === 'string';
 }
 
 function noteOf(note: PageNote, site: Site): FormNote {

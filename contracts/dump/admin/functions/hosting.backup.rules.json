@@ -174,7 +174,8 @@
         "type": "string",
         "enum": [
           "rule",
-          "exception"
+          "exception",
+          "server"
         ]
       },
       "HostingBackupRuleMode": {
@@ -327,6 +328,18 @@
               ]
             },
             "screen": "hosting.backup.rule.edit"
+          },
+          {
+            "when": {
+              "eq": [
+                "kind",
+                "server"
+              ]
+            },
+            "screen": "hosting.backup.database.rule.edit",
+            "params": {
+              "server": "$id"
+            }
           }
         ],
         "icon_from": "icon",
@@ -370,6 +383,22 @@
         "row_only": true
       },
       {
+        "id": "database",
+        "role": "button",
+        "screen": "hosting.backup.database.rule.edit",
+        "icon": "pencil",
+        "params": {
+          "server": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "kind",
+            "server"
+          ]
+        },
+        "row_only": true
+      },
+      {
         "id": "edit",
         "role": "edit",
         "screen": "hosting.backup.schedule.edit",
@@ -408,6 +437,23 @@
         "row_only": true
       },
       {
+        "id": "run_server",
+        "role": "button",
+        "function": "hosting.backup.database.rule.run",
+        "icon": "play",
+        "params": {
+          "server": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "ne": [
+            "kind",
+            "server"
+          ]
+        },
+        "row_only": true
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "hosting.backup.schedule.delete",
@@ -425,8 +471,10 @@
     ],
     "row_actions": [
       "rule",
+      "database",
       "edit",
       "run_all",
+      "run_server",
       "run",
       "delete"
     ],
@@ -434,9 +482,9 @@
       "hosting.backup.*"
     ],
     "fixed_if": {
-      "eq": [
+      "ne": [
         "kind",
-        "rule"
+        "exception"
       ]
     }
   }
