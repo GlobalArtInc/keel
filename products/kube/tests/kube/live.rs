@@ -640,6 +640,10 @@ async fn create() {
     let reply = yard.create(COUNTED, &text).await;
     assert_eq!(parts(&reply, "outcome"), ["created", "refused", "unsent"]);
 
+    let full = json!({ "id": cluster, "access": "full", "scope": "all", "secrets": false });
+    let changed = call(&harness, ACCESS, full).await;
+    let former = data(&changed)["cleanupCommand"][0].as_str();
+    shell(&harness, former.expect("a command for the former rights"));
     applied(&harness, &with(wanted, json!({ "access": "full" }))).await;
     let may =
         "kubectl --as=system:serviceaccount:keel-access:keel auth can-i create namespaces || true";
@@ -652,8 +656,6 @@ async fn create() {
         tokio::time::sleep(PAUSE).await;
     }
     assert!(answer.starts_with("yes"), "the right never came: {answer}");
-    let full = json!({ "id": cluster, "access": "full", "scope": "all", "secrets": false });
-    data(&call(&harness, ACCESS, full).await);
     let mut inside = settings("settings");
     inside["metadata"]["namespace"] = json!(FRESH);
     let namespace =
