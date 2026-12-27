@@ -469,6 +469,7 @@ fn composed_with_policy(site: &Site, policy: &str) -> Builder {
         .module(&keel_system::notify::MODULE)
         .module(&keel_system::settings::MODULE)
         .module(&keel_system::stats::MODULE)
+        .module(&keel_system::backup::MODULE)
         .section(
             "hosting",
             json!({ "transfer_dir": site.path("transfer").display().to_string() }),

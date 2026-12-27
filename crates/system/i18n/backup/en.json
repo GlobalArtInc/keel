@@ -112,7 +112,9 @@
       "confirm": {
         "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are.",
         "keyed": "The panel forgets the key of the copies too: after that only the password opens the encrypted copies. If you forgot it, change the password first.",
-        "left": "Copies that stay in the bucket of {name}: {copies}. The panel does not delete them and does not show them any more."
+        "left": "Copies that stay in the bucket of {name}: {copies}. The panel does not delete them and does not show them any more.",
+        "rules": "The rules listed here send copies to it. They stay and keep the copies only on this server.",
+        "title": "Disconnect {name}?"
       },
       "create": {
         "title": "Connect a storage"
@@ -148,7 +150,6 @@
         "forbidden": "This address is not allowed: it belongs to the insides of a server or a cloud, not to a storage",
         "full": "The limit of {limit} GiB leaves no room: {used} GiB are taken, and the copy needs {size} GiB",
         "handshake": "No secure connection to the storage comes about. Check the address and the port",
-        "held": "The storage {name} is used by rules: {rules}. Change the rules first",
         "key_sealed": "The kept key of the copies cannot be read. Choose that strangers learned the password: a new key is made, and the earlier copies open with the earlier password",
         "keyed": "This storage already has a password, and it is not changed here. Use the action Change the password",
         "mismatch": "The storage gave back something else than was written",

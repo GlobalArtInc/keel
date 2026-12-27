@@ -412,8 +412,9 @@ advice to connect a new storage. Which copy was looked for is compared again und
 An upload that was not finished stays at the old place, where a lifecycle rule of the bucket removes it.
 
 **A storage goes, its copies stay.** Copies do not hold a storage back: the question before the
-deletion tells how many stay in the bucket. Their rows and the keys go with the row of the storage,
-the files are not touched.
+deletion tells how many stay in the bucket and what sends copies there. Their rows and the keys go
+with the row of the storage, the files are not touched. The rules that sent copies there send none
+from then on and keep at least one copy on the server.
 
 ## Keys of the copies
 
@@ -479,7 +480,8 @@ the file a password can be guessed at leisure.
 
 The table `backup_copy` holds one row for every copy of an archive in a storage. A module that has an
 archive hands it over with the service `Copies` in its own transaction, so the row of the archive and
-the row of the copy are written together or not at all. No module does it yet.
+the row of the copy are written together or not at all. `hosting-backup` does it with the archives of
+sites ([06-host.md](06-host.md)).
 
 | Column | Content |
 |---|---|

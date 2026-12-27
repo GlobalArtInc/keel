@@ -654,8 +654,8 @@ The backup of the installation, `keel backup`, does not hold the PostgreSQL data
 ## A storage for copies
 
 Copies that lie only on this server are lost together with it. The panel can be connected to an S3
-storage in another place. In this release it only connects and checks the storage, and sends no copies
-to it yet, so keep copying the archives off the host yourself. The screen is not in the menu: open
+storage in another place and sends the backups of sites there. The backups of the panel itself are not
+sent yet, so keep copying those archives off the host yourself. The screen is not in the menu: open
 `/f/backup.storage.list` at the address of the panel as an administrator.
 
 Prepare at the provider of the storage:
@@ -687,9 +687,29 @@ connection" in the menu of a row shows each step and what is wrong with it. "Dis
 address and the keys and leaves the files in the bucket. After that only the password opens the
 encrypted copies there, so change it first if you forgot it.
 
+### Which sites are copied
+
+One rule covers all sites. It has no screen yet, so set it with a command. This one makes a backup of
+every site at 3 at night, keeps the 3 newest on this server and the 14 newest in the storage; the `id`
+of the storage is in the answer of `keel ctl backup.storage.list`:
+
+```
+runuser -u keel -- keel ctl hosting.backup.rule.edit enabled=true schedule="0 3 * * *" keepLocal=3 keepRemote=14 storage=<id>
+```
+
+`keel ctl hosting.backup.rule.get` shows the rule. A site with a schedule of its own keeps its time and
+its number of copies on the server. With `keepLocal=0` a backup leaves this server as soon as it has
+arrived in the storage. While the storage does not answer, at most two extra backups of a site wait
+here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
+`keepRemote=0` nothing more is sent, and the copies in the storage stay.
+
+When a site is deleted, its copies stay in the storage for 30 days. When you disconnect the storage, the
+question names the rule and the sites that send copies there. They send none after that and keep at least
+one copy on this server.
+
 ### The password for the copies
 
-Once the panel sends copies, it encrypts them on this server first, unless you turn "Encrypt the
+The panel encrypts the copies on this server before it sends them, unless you turn "Encrypt the
 copies" off. Without encryption everyone with access to the bucket can read them. The password is set
 now, while you connect the storage. It has at least 12 characters and no space at the beginning or the
 end. Keep it somewhere else than on this server and confirm that you did.

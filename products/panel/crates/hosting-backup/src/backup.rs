@@ -4,7 +4,7 @@ use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::FromJsonQueryResult;
 use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::serde::{Deserialize, Serialize};
-use keel::sdk::serde_json;
+use keel::sdk::serde_json::{self, json};
 
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromJsonQueryResult,
@@ -39,6 +39,15 @@ pub struct Model {
     pub scheduled: bool,
     pub state: String,
     pub error: Option<String>,
+    pub local: bool,
+    #[serde(skip)]
+    pub digest: Option<String>,
+    #[serde(skip)]
+    pub tag: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    pub storage_id: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    pub unsent: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

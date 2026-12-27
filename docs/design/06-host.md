@@ -1242,6 +1242,56 @@ therefore still bring back any old archive of this server that the agent vouched
 deleted site among them, and unpack its files, dumps and mail into another site of the same server.
 It cannot change what is in the archive.
 
+**One rule and its exceptions.** `hosting_backup_rule` holds one row for all sites: whether it is on,
+when it runs, how many copies stay on the server (0 to 30), how many in the storage (0 to 365) and
+which storage. Without a row, or with the rule off, only sites with a schedule of their own are backed
+up. A row of `hosting_backup_schedule` is an exception for one site. With `mode` `own` the site has its
+own time, and each of its numbers may be its own or, when it is `NULL`, that of the rule; the number on
+the server falls back to `keep`, which the client sets. With `mode` `off` the site is not backed up by
+schedule, and its copies are left alone. `next_at` of such a row is in the year 9999. An exception
+sends copies to a storage of its own only with a number of its own, and 0 copies on the server need a
+storage and at least 1 copy there. One function without side effects, `Plan::of`, makes the plan of a
+site out of the two rows. A backup reads the plan when it starts and keeps the storage in its row.
+
+**On the way to the storage.** After an archive is made, the agent vouches for it, and the digest, the
+tag and the row of the copy are written in one transaction. The copy carries the domain, the names of
+the databases and mailboxes, the time and the tag, so it can be understood without the row of the
+backup. A failure here never harms the backup: it stays `active`, the reason is in `unsent`, which only
+an administrator sees, and the hourly job tries again. An archive without a recorded digest is not
+tried again.
+
+**Two counts.** The copies on the server and those in the storage are counted apart, after every backup
+that succeeded and, for sites with a storage, in the hourly job:
+
+| Where | What stays | What happens to the rest |
+|---|---|---|
+| server | the newest archives, as many as the plan says | removed when the copy arrived or has no storage to go to; kept while the copy is on its way, at most two of them |
+| storage | the newest copies that arrived, as many as the plan says | removed through `Copies::forget`; with 0 copies or with the rule off nothing is removed |
+
+When a third archive waits, the oldest of the waiting ones is removed, so that a storage that is down
+does not fill the disk, and the problem `hosting.backup.problem.unsent` names the site until nothing
+waits any more. A copy in `error` counts as no copy. The last whole copy of a site is never removed by
+counting, whatever the numbers say. The file goes before its row changes: a break in between leaves a
+row whose archive is removed once more in the next hour. The row lives as long as one of the two places
+has the copy, `local` says whether the server does.
+
+**Deleting.** `hosting.backup.delete` removes the archive on the server and cancels a copy that has not
+arrived; a backup whose copy arrived stays in the list with `local` false. With `everywhere` the copy in
+the storage and the row go as well. When a site or an account is deleted, its archives and rows go, and
+the copies that arrived stay in the storage for 30 days without their account. When a storage is
+disconnected, the rule and the exceptions that named it lose it in the same transaction: no copies are
+sent from then on, and 0 copies on the server become 1.
+
+**Whose fields these are.** The rule (`hosting.backup.rule.get` and `hosting.backup.rule.edit`) and, in
+`hosting.backup.schedule.create` and `.edit`, the fields `mode`, `keepLocal`, `keepRemote` and `storage`
+belong to the administrator. A call of anybody else with one of these fields is refused, `null`
+included. A client changes the time and `keep` of its own schedule and leaves the other fields as they
+are. It can neither change a row in the mode `off` nor delete a row in which the administrator set
+something.
+
+The locks are taken in one order: the rows of `hosting_backup` by id, the storages by id, the rows of
+`backup_copy`, the rule, the exceptions by id.
+
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape
 nginx would read as a terminator and no `..`; a pool override takes process-manager settings and

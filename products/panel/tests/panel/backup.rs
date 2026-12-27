@@ -22,16 +22,16 @@ use crate::support::{
     run_job, seed_user, state_becomes,
 };
 
-const DOMAIN: &str = "shop.example.org";
+pub(crate) const DOMAIN: &str = "shop.example.org";
 const ADDRESS: &str = "info@shop.example.org";
 const DATABASE: &str = "hp_shop_wp";
 const CLIENTS: &str = "INSERT INTO hosting_database_server (id, name, kind, via, host, port, login, password_enc, tls, state, cluster, socket, created_at, updated_at) VALUES ('01K5ZCM3RJ5X0V0H2Q9W8E7R6T', 'Clients', 'postgresql', 'network', '127.0.0.1', 1, 'keel', 'sealed', 'off', 'connected', '17/clients', '/run/keel-panel-pg', now(), now()) RETURNING id";
 const PASSWORD: &str = "correct horse battery";
 const CREATE: &str = "hosting.backup.create";
-const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
+pub(crate) const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting_backup/download";
 
-async fn panel(site: &Site, at: Option<DateTime<Utc>>) -> Harness {
+pub(crate) async fn panel(site: &Site, at: Option<DateTime<Utc>>) -> Harness {
     let builder = mail(site, composed(site)).section(
         "hosting_backup",
         json!({ "archives_dir": site.path("backups").display().to_string() }),
@@ -44,12 +44,12 @@ async fn panel(site: &Site, at: Option<DateTime<Utc>>) -> Harness {
     .await
 }
 
-async fn created(harness: &Harness, function: &str, params: Value) -> String {
+pub(crate) async fn created(harness: &Harness, function: &str, params: Value) -> String {
     let reply = harness.call(Who::A1, function, params).await;
     data(&reply)["id"].as_str().expect("an id").to_owned()
 }
 
-async fn state_is(harness: &Harness, table: &str, id: &str, state: &str) {
+pub(crate) async fn state_is(harness: &Harness, table: &str, id: &str, state: &str) {
     let sql = format!("SELECT state FROM {table} WHERE id = '{id}'");
     eventually(&format!("{table} {id} in state {state}"), async || {
         rows(harness, &sql).await == [state]
@@ -57,7 +57,7 @@ async fn state_is(harness: &Harness, table: &str, id: &str, state: &str) {
     .await;
 }
 
-async fn hosted(harness: &Harness, site: &Site) -> (String, PathBuf) {
+pub(crate) async fn hosted(harness: &Harness, site: &Site) -> (String, PathBuf) {
     let user = create(harness, Who::A1, "shop").await;
     state_becomes(harness, &user, "active").await;
     let id = created(
@@ -95,7 +95,7 @@ async fn finished(harness: &Harness, reply: &Reply) -> Value {
     serde_json::from_str(result).expect("the task result")
 }
 
-async fn backed_up(harness: &Harness, site: &str) -> Value {
+pub(crate) async fn backed_up(harness: &Harness, site: &str) -> Value {
     let reply = harness
         .call(Who::A1, "hosting.backup.create", json!({ "site": site }))
         .await;
@@ -158,6 +158,7 @@ async fn panel_archive(harness: &Harness, site: &Site) -> BTreeMap<String, (Entr
         .module(&keel_system::notify::MODULE)
         .module(&keel_system::settings::MODULE)
         .module(&keel_system::stats::MODULE)
+        .module(&keel_system::backup::MODULE)
         .product(&keel_panel::MANIFEST);
     runtime
         .enable_product(&config, "panel")
@@ -179,7 +180,7 @@ async fn panel_archive(harness: &Harness, site: &Site) -> BTreeMap<String, (Entr
     entries(&archive)
 }
 
-fn archive(site: &Site, id: &str) -> PathBuf {
+pub(crate) fn archive(site: &Site, id: &str) -> PathBuf {
     site.path("backups")
         .join(format!("keel-panel-{id}.tar.zst"))
 }
@@ -773,6 +774,16 @@ async fn retention_keeps_the_newest_archives() {
     .await;
     assert_eq!(kept, taken[1..]);
     assert!(!archive(&site, &taken[0]).exists());
+    data(
+        &harness
+            .call(
+                Who::A1,
+                "hosting.backup.schedule.edit",
+                json!({ "id": data(&schedule)["id"], "schedule": "0 3 * * *", "keep": 1 }),
+            )
+            .await,
+    );
+    run_job(&harness, SCHEDULED_JOB).await;
     for id in &taken[1..] {
         assert!(archive(&site, id).exists(), "{id}");
     }

@@ -1,12 +1,17 @@
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, Set,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
+use keel::sdk::serde::Deserializer;
+use keel::sdk::serde_json::Map;
+use keel::types::{ErrorCode, FieldError};
 
 use crate::functions::SITES;
 use crate::names::{self, SCHEDULE_MAX};
-use crate::{KEEP_DEFAULT, KEEP_MAX, MANAGE, READ, run, schedule};
+use crate::rules::{STORAGE_MAX, STORAGES, hold, sound, stored};
+use crate::{KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, run, schedule};
 
 const LIST: &str = "hosting.backup.schedule.list";
 const GET: &str = "hosting.backup.schedule.get";
@@ -15,6 +20,30 @@ const EDIT: &str = "hosting.backup.schedule.edit";
 const DELETE: &str = "hosting.backup.schedule.delete";
 const EXISTS: &str = "hosting.backup.schedule.error.exists";
 const MISSING: &str = "hosting.backup.schedule.error.id";
+const TURNED_OFF: &str = "hosting.backup.schedule.error.turned_off";
+const RULED: &str = "hosting.backup.schedule.error.ruled";
+const LAST_YEAR: i32 = 9999;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupMode",
+    rename_all = "lowercase"
+)]
+enum Copying {
+    Own,
+    Off,
+}
+
+impl Copying {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Own => schedule::OWN,
+            Self::Off => schedule::OFF,
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -24,8 +53,8 @@ struct Pick {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct ScheduleCreate {
     #[schemars(extend("x-keel" = json!({ "options": SITES })))]
     site: Id,
@@ -34,11 +63,23 @@ struct ScheduleCreate {
     #[serde(default = "keep_default")]
     #[schemars(range(min = 1, max = KEEP_MAX))]
     keep: u32,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    mode: Option<Copying>,
+    #[serde(default)]
+    #[schemars(range(min = 0, max = KEEP_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    keep_local: Option<u32>,
+    #[serde(default)]
+    #[schemars(range(min = 0, max = KEEP_REMOTE_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    keep_remote: Option<u32>,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = STORAGE_MAX), extend("x-keel" = json!({ "level": "admin", "options": STORAGES })))]
+    storage: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct ScheduleEdit {
     id: Id,
     #[schemars(length(min = 1, max = SCHEDULE_MAX))]
@@ -46,6 +87,18 @@ struct ScheduleEdit {
     #[serde(default = "keep_default")]
     #[schemars(range(min = 1, max = KEEP_MAX))]
     keep: u32,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    mode: Option<Copying>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u32>", range(min = 0, max = KEEP_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    keep_local: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<u32>", range(min = 0, max = KEEP_REMOTE_MAX), extend("x-keel" = json!({ "level": "admin" })))]
+    keep_remote: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<String>", length(min = 1, max = STORAGE_MAX), extend("x-keel" = json!({ "level": "admin", "options": STORAGES })))]
+    storage: Option<Option<String>>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -65,6 +118,49 @@ struct Deleted {
 
 fn keep_default() -> u32 {
     u32::try_from(KEEP_DEFAULT).unwrap_or(1)
+}
+
+fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+fn is_admin<P>(call: &Call<P>) -> bool {
+    call.principal().level >= Level::Admin
+}
+
+fn refuse_given<P>(call: &Call<P>, given: [(&str, bool); 4]) -> Result<()> {
+    if is_admin(call) {
+        return Ok(());
+    }
+    match given.into_iter().find(|(_, is_given)| *is_given) {
+        Some((field, _)) => Err(
+            KeelError::new(ErrorCode::ForbiddenField).fields([FieldError {
+                path: field.to_owned(),
+                code: None,
+                key: None,
+                params: Map::new(),
+            }]),
+        ),
+        None => Ok(()),
+    }
+}
+
+fn never() -> Result<DateTime<Utc>> {
+    NaiveDate::from_ymd_opt(LAST_YEAR, 1, 1)
+        .map(|day| day.and_time(NaiveTime::MIN).and_utc())
+        .ok_or_else(|| KeelError::internal("keel.error.internal"))
+}
+
+fn next_of(mode: &str, next: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    if mode == schedule::OFF {
+        never()
+    } else {
+        Ok(next)
+    }
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -128,8 +224,26 @@ pub(crate) fn create() -> FunctionDef {
             .page("main", ["site", "schedule", "keep"]))
         .handler(|call: Call<ScheduleCreate>| async move {
             let params = call.params();
+            refuse_given(
+                &call,
+                [
+                    ("mode", params.mode.is_some()),
+                    ("keepLocal", params.keep_local.is_some()),
+                    ("keepRemote", params.keep_remote.is_some()),
+                    ("storage", params.storage.is_some()),
+                ],
+            )?;
             let now = call.require::<dyn Clock>()?.now();
             let (text, next_at) = names::next_run(&params.schedule, now)?;
+            let mode = params.mode.unwrap_or(Copying::Own).as_str();
+            let keep = stored(params.keep);
+            let keep_local = params.keep_local.map(stored);
+            let keep_remote = params.keep_remote.map(stored);
+            sound(
+                keep_local.unwrap_or(keep),
+                keep_remote,
+                params.storage.as_deref(),
+            )?;
             let site = run::site_of(&call, &params.site).await?;
             let owner: Id = site
                 .account_id
@@ -137,6 +251,9 @@ pub(crate) fn create() -> FunctionDef {
                 .map_err(|_| KeelError::internal("hosting.backup.error.site_row"))?;
             let owner = call.resolve_account(Some(owner)).await?.to_string();
             let tx = call.tx()?;
+            if let Some(storage) = &params.storage {
+                hold(tx, storage).await?;
+            }
             let taken = schedule::Entity::find()
                 .filter(schedule::Column::SiteId.eq(site.id.as_str()))
                 .count(tx)
@@ -152,8 +269,12 @@ pub(crate) fn create() -> FunctionDef {
                 site_id: Set(site.id),
                 domain: Set(site.domain),
                 schedule: Set(text),
-                keep: Set(i32::try_from(params.keep).unwrap_or(i32::MAX)),
-                next_at: Set(next_at),
+                keep: Set(keep),
+                next_at: Set(next_of(mode, next_at)?),
+                mode: Set(mode.to_owned()),
+                keep_local: Set(keep_local),
+                keep_remote: Set(keep_remote),
+                storage_id: Set(params.storage.clone()),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -172,13 +293,54 @@ pub(crate) fn edit() -> FunctionDef {
             .page("main", ["schedule", "keep"]))
         .handler(|call: Call<ScheduleEdit>| async move {
             let params = call.params();
+            refuse_given(
+                &call,
+                [
+                    ("mode", params.mode.is_some()),
+                    ("keepLocal", params.keep_local.is_some()),
+                    ("keepRemote", params.keep_remote.is_some()),
+                    ("storage", params.storage.is_some()),
+                ],
+            )?;
             let now = call.require::<dyn Clock>()?.now();
             let (text, next_at) = names::next_run(&params.schedule, now)?;
             let tx = call.tx()?;
-            let mut row = load(tx, &params.id).await?.into_active_model();
+            if let Some(Some(storage)) = &params.storage {
+                hold(tx, storage).await?;
+            }
+            let row = schedule::Entity::find_by_id(params.id.to_string())
+                .lock_exclusive()
+                .one(tx)
+                .await?
+                .ok_or_else(|| missing(&params.id))?;
+            if row.is_off() && !is_admin(&call) {
+                return Err(KeelError::conflict(TURNED_OFF).param("site", row.domain.as_str()));
+            }
+            let mode = params
+                .mode
+                .map_or_else(|| row.mode.clone(), |mode| mode.as_str().to_owned());
+            let keep = stored(params.keep);
+            let keep_local = match params.keep_local {
+                Some(number) => number.map(stored),
+                None => row.keep_local,
+            };
+            let keep_remote = match params.keep_remote {
+                Some(number) => number.map(stored),
+                None => row.keep_remote,
+            };
+            let storage = params
+                .storage
+                .clone()
+                .unwrap_or_else(|| row.storage_id.clone());
+            sound(keep_local.unwrap_or(keep), keep_remote, storage.as_deref())?;
+            let mut row = row.into_active_model();
             row.schedule = Set(text);
-            row.keep = Set(i32::try_from(params.keep).unwrap_or(i32::MAX));
-            row.next_at = Set(next_at);
+            row.keep = Set(keep);
+            row.next_at = Set(next_of(&mode, next_at)?);
+            row.mode = Set(mode);
+            row.keep_local = Set(keep_local);
+            row.keep_remote = Set(keep_remote);
+            row.storage_id = Set(storage);
             row.updated_at = Set(now);
             Ok(row.update(tx).await?)
         })
@@ -192,9 +354,21 @@ pub(crate) fn delete() -> FunctionDef {
         .owned::<schedule::Entity>()
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let gone = schedule::Entity::delete_many()
+            let tx = call.tx()?;
+            let rows = schedule::Entity::find()
                 .filter(schedule::Column::Id.is_in(ids))
-                .exec(call.tx()?)
+                .order_by_asc(schedule::Column::Id)
+                .lock_exclusive()
+                .all(tx)
+                .await?;
+            if !is_admin(&call)
+                && let Some(ruled) = rows.iter().find(|row| row.is_ruled())
+            {
+                return Err(KeelError::conflict(RULED).param("site", ruled.domain.as_str()));
+            }
+            let gone = schedule::Entity::delete_many()
+                .filter(schedule::Column::Id.is_in(rows.into_iter().map(|row| row.id)))
+                .exec(tx)
                 .await?;
             Ok(Deleted {
                 deleted: gone.rows_affected,
@@ -206,5 +380,9 @@ async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<schedule::Model> {
     schedule::Entity::find_by_id(id.to_string())
         .one(db)
         .await?
-        .ok_or_else(|| KeelError::not_found(MISSING).param("id", id.to_string()))
+        .ok_or_else(|| missing(id))
+}
+
+fn missing(id: &Id) -> KeelError {
+    KeelError::not_found(MISSING).param("id", id.to_string())
 }
