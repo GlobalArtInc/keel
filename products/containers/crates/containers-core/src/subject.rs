@@ -1,7 +1,8 @@
 use std::slice;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::sea_query::Condition;
+use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
+use keel::sdk::sea_orm::sea_query::{Condition, Expr};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::actions::REMOVE;
@@ -60,9 +61,15 @@ pub async fn subjects_in<P>(call: &Call<P>, server: &str, project: &str) -> Resu
 
 impl Deeds {
     async fn on<P>(call: &Call<P>, rows: &[container::Model]) -> Result<Self> {
+        let own: Vec<String> = rows.iter().flat_map(of_container).collect();
+        let is_first = operation::Column::Object.is_in(own.iter().map(String::as_str));
+        let is_about_one = own
+            .iter()
+            .map(|object| Expr::col(operation::Column::Also).contains(json!([object])))
+            .fold(Condition::any().add(is_first), Condition::add);
         let mut ended = operation::Entity::find()
             .filter(operation::Column::State.is_in(ENDED.map(State::as_str)))
-            .filter(operation::Column::Object.is_in(rows.iter().flat_map(of_container)));
+            .filter(is_about_one);
         if let Some(Some(since)) = rows.iter().map(|row| row.seen_at).min() {
             ended = ended.filter(operation::Column::UpdatedAt.gte(since));
         }

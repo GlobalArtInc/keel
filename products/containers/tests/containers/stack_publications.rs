@@ -13,7 +13,7 @@ use crate::publications::{
     web_off, with_panel,
 };
 use crate::support::{
-    Agent, Answer, container, done, hex, id_of, listing, own, polled, rows, running,
+    Agent, Answer, container, done, failed, hex, id_of, listing, own, polled, rows, running,
 };
 use crate::{PANEL_SERVER, data, run};
 
@@ -270,6 +270,29 @@ async fn nothing_is_published_or_moved_while_an_operation_on_the_stack_is_under_
         rows(&harness, PUBLISHED).await,
         ["shop.example 81 http://127.0.0.1:8082"]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_operation_on_the_stack_that_failed_holds_its_containers_until_they_are_read_again() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let wanted = asked(&harness, WEB, &user, "80/tcp", DOMAIN).await;
+    let stack = json!({ "id": saved(&harness).await });
+    let refusal = failed("containers.failed.no_container", json!({}));
+    agent.answers("containers.restart", refusal);
+    data(&harness, RESTART, stack).await;
+    ended(&harness, RESTART, "failed").await;
+    assert_eq!(
+        on_field(&harness, CREATE, wanted.clone()).await,
+        at("container", IN_PROGRESS)
+    );
+    assert_eq!(can(&ports(&harness, WEB).await[0]), [false; 3]);
+
+    polled(&harness).await;
+    data(&harness, CREATE, wanted).await;
     harness.finish().await;
 }
 
