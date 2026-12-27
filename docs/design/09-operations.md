@@ -904,8 +904,13 @@ without paths; the whole error is in the log of the panel.
 `here` says whether the archive is on this server; `places` names where a copy lies in words that are
 ready to be shown, "Server" in the language of the person and then the names of the storages, and is a
 column of the screen; `sending` is `waiting`, `sending`, `failed` or `null`; `state` is `ready`,
-`sending` or `unsent`; `scheduled` and `customerData` say who made it and what is in it. A copy that is
-only in a storage can be seen there and not restored yet, so its row has no action to restore.
+`sending` or `unsent`; `scheduled` and `customerData` say who made it and what is in it. A row can be
+downloaded, restored and deleted, and a copy that is only in a storage too: `backup.download` streams it
+from there without a file on this server, and a restore fetches it first. `backup.delete` removes the
+archive from this server and from the storages. It refuses the whole choice when one of the archives
+waits to be restored at the next start, or is being restored or read from a storage at the moment. The
+question before it says how many copies go from this server and how many from the storages, and warns
+when no whole copy of the panel is left.
 
 Copies in the storages are looked after without anybody's help. At the start the panel takes up again
 what the last process was sending, whether it was stopped or broke off, and cancels the uploads it left.
@@ -1011,9 +1016,10 @@ the stale link with `peer.delete` ([07-ecosystem.md](07-ecosystem.md)). A restor
 the identity and the links. The configuration file the restore runs with is never overwritten: the
 archive's copy lands beside it as `config.yaml.restored`, and when `/etc/keel` is not writable by
 `keel` the archive's tree lands under `<data_dir>/backups/<archive>.etc/`, since `agent.yaml` is
-root's policy and root copies it. Restore from the UI is the task `backup.restore`, which checks the
-archive and writes `<data_dir>/restore.request`; `keel serve` consumes the request before it opens
-its port, so the restore runs at the next restart.
+root's policy and root copies it. Restore from the UI is `backup.restore`; its task
+`backup.restore.apply` fetches the archive from the storage when it is not on this server, checks it
+and writes `<data_dir>/restore.request`. `keel serve` consumes the request before it opens its port,
+so the restore runs at the next restart.
 
 ## Observability
 

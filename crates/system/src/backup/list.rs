@@ -9,19 +9,20 @@ use keel_sdk::system::{BackupManifest, Backups};
 use keel_sdk::types::{Filter, FilterOp, FilterValue};
 
 use super::keep::Away;
-use super::schedule::SOURCE;
 use super::schedule::archive::{self, Details, ids_of};
+use super::schedule::{SOURCE, Working};
 use super::storage::Words;
 use super::storage::copy::{CopyState, CopyView, copies_of};
 use super::storage::uses::choices;
-use super::{CREATE, LIST, MENU_ICON, RESTORE};
+use super::{CREATE, DELETE, DOWNLOAD, LIST, MENU_ICON, PREVIEW, RESTORE};
 
 pub const ARCHIVE_SUFFIX: &str = ".tar.zst";
 pub const ERROR_DIRECTORY: &str = "backup.error.directory";
 const SORT_AT: &str = "at";
 const SORT_FILE: &str = "file";
 const SORT_BYTES: &str = "bytes";
-const HERE: &str = "backup.place.here";
+pub(super) const HERE: &str = "backup.place.here";
+const UNREACHED: &str = "!here && state != 'ready'";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
@@ -79,6 +80,8 @@ pub struct ArchiveRow {
     pub scheduled: bool,
     pub customer_data: bool,
     pub state: ArchiveState,
+    #[serde(skip)]
+    pub(super) is_whole: bool,
 }
 
 impl ArchiveRow {
@@ -103,6 +106,7 @@ impl ArchiveRow {
             scheduled: false,
             customer_data: manifest.omitted.is_empty(),
             state: ArchiveState::Ready,
+            is_whole: true,
         }
     }
 
@@ -127,6 +131,7 @@ impl ArchiveRow {
             scheduled: true,
             customer_data: details.customer_data,
             state: ArchiveState::Ready,
+            is_whole: true,
         }
     }
 
@@ -141,7 +146,9 @@ impl ArchiveRow {
             .filter(|copy| copy.state == CopyState::Stored)
             .filter_map(|copy| names.get(&copy.storage_id).cloned());
         self.places.extend(stored);
-        self.sending = match row.away(copies) {
+        let away = row.away(copies);
+        self.is_whole = !self.here || away != Away::Failed;
+        self.sending = match away {
             Away::Nowhere | Away::Stored => None,
             Away::Sending => Some(Delivery::Sending),
             Away::Queued if row.unsent.is_none() => Some(Delivery::Waiting),
@@ -222,6 +229,19 @@ pub fn archive_path(directory: &Path, name: &str) -> Option<PathBuf> {
     is_archive_name(name).then(|| directory.join(name))
 }
 
+pub(super) fn length_of(directory: &Path, name: &str) -> Result<Option<u64>> {
+    let Some(path) = archive_path(directory, name) else {
+        return Ok(None);
+    };
+    match std::fs::symlink_metadata(&path) {
+        Ok(found) => Ok(found.is_file().then(|| found.len())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(KeelError::internal(ERROR_DIRECTORY)
+            .param("path", directory.display().to_string())
+            .source(error)),
+    }
+}
+
 async fn here(backups: &dyn Backups, server: &str) -> Result<Vec<ArchiveRow>> {
     let directory = backups.directory();
     let entries = match std::fs::read_dir(&directory) {
@@ -257,7 +277,7 @@ async fn here(backups: &dyn Backups, server: &str) -> Result<Vec<ArchiveRow>> {
     Ok(rows)
 }
 
-async fn rows(backups: &dyn Backups, db: &Db, server: &str) -> Result<Vec<ArchiveRow>> {
+pub(super) async fn rows(backups: &dyn Backups, db: &Db, server: &str) -> Result<Vec<ArchiveRow>> {
     let scheduled = archive::all(db).await?;
     let copies = copies_of(db, SOURCE, &ids_of(&scheduled)).await?;
     let names: BTreeMap<String, String> = choices(db)
@@ -306,6 +326,7 @@ impl ListSource for ArchiveSource {
         let query = call.params();
         let search = query.search.trim().to_lowercase();
         let server = Words::of(call)?.say(HERE, json!({}));
+        drop(call.require::<Working>()?.files().await);
         let mut rows: Vec<ArchiveRow> = rows(backups.as_ref(), call.db(), &server)
             .await?
             .into_iter()
@@ -365,14 +386,36 @@ pub(super) fn list() -> FunctionDef {
                     .icon(MENU_ICON),
             )
             .action(
-                Action::new("restore", ActionRole::Button)
-                    .screen(RESTORE)
+                Action::new("download", ActionRole::Download)
+                    .function(DOWNLOAD)
                     .params([("archive", "$id")])
-                    .hidden_if("!here")
-                    .icon("history"),
+                    .hidden_if(UNREACHED),
+            )
+            .action(
+                Action::new("restore", ActionRole::Button)
+                    .function(RESTORE)
+                    .params([("archive", "$id")])
+                    .hidden_if(UNREACHED)
+                    .icon("history")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some(SORT_FILE.to_owned()),
+                        input: None,
+                        from: None,
+                    }),
+            )
+            .action(
+                Action::new("delete", ActionRole::Delete)
+                    .function(DELETE)
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: Some(SORT_FILE.to_owned()),
+                        input: Some(ConfirmInput::Count),
+                        from: Some(PREVIEW.to_owned()),
+                    }),
             )
             .action(Action::new("refresh", ActionRole::Refresh))
-            .row_actions(["restore"])
+            .row_actions(["download", "restore", "delete"])
             .empty("backup.empty", Some("create"))
             .invalidate_on(["backup.*"]))
         .default_sort(SORT_AT, SortDir::Desc)
@@ -493,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_an_admin_screen_with_the_create_and_restore_actions() {
+    fn the_list_is_an_admin_screen_with_the_actions_of_an_archive() {
         let def = list();
         assert_eq!(def.name(), LIST);
         assert_eq!(def.kind(), Kind::List);
@@ -506,15 +549,25 @@ mod tests {
             .iter()
             .map(|action| action["id"].as_str().unwrap())
             .collect();
-        assert_eq!(actions, ["create", "restore", "refresh"]);
-        assert_eq!(descriptor["ui"]["row_actions"], json!(["restore"]));
         assert_eq!(
-            descriptor["ui"]["actions"][1]["params"]["archive"],
-            json!("$id")
+            actions,
+            ["create", "download", "restore", "delete", "refresh"]
         );
         assert_eq!(
-            descriptor["ui"]["actions"][1]["hidden_if"],
-            json!({ "not": { "truthy": "here" } })
+            descriptor["ui"]["row_actions"],
+            json!(["download", "restore", "delete"])
+        );
+        for action in [1, 2] {
+            let action = &descriptor["ui"]["actions"][action];
+            assert_eq!(action["params"]["archive"], json!("$id"));
+            assert_eq!(
+                action["hidden_if"],
+                json!({ "and": [{ "not": { "truthy": "here" } }, { "ne": ["state", "ready"] }] })
+            );
+        }
+        assert_eq!(
+            descriptor["ui"]["actions"][3]["confirm"]["from"],
+            json!(PREVIEW)
         );
         assert_eq!(descriptor["ui"]["empty"]["title"], json!("backup.empty"));
         let spec = def.list_spec().expect("a list spec");

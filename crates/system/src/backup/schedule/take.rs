@@ -29,7 +29,7 @@ use crate::backup::storage::{ERROR_KEY_SEALED, PanelKey, kept, panel_key};
 use crate::cron::api::{next_run, owner};
 use crate::tasks::api::{Drain, waiting};
 
-const LEFTOVER: &str = ".staging-";
+pub(in crate::backup) const LEFTOVER: &str = ".staging-";
 const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const PIECE: usize = 256 << 10;
 const STEPS: u64 = 3;
@@ -218,7 +218,7 @@ fn unstopped(task: &TaskHandle) -> Result<()> {
     }
 }
 
-struct Draft(PathBuf);
+pub(in crate::backup) struct Draft(pub(in crate::backup) PathBuf);
 
 impl Drop for Draft {
     fn drop(&mut self) {
@@ -425,7 +425,7 @@ fn digested(path: &Path) -> io::Result<(String, u64)> {
     }
 }
 
-fn swept(directory: &Path, now: SystemTime) -> io::Result<()> {
+pub(in crate::backup) fn swept(directory: &Path, now: SystemTime) -> io::Result<()> {
     let entries = match fs::read_dir(directory) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         entries => entries?,
@@ -458,7 +458,7 @@ fn removed(path: &Path, now: SystemTime) -> io::Result<()> {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(in crate::backup) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T> {
     spawn_blocking(work)

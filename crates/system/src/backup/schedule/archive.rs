@@ -1,17 +1,18 @@
-use std::io;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::{Db, Deserialize, KeelError, Result, Serialize};
 use keel_sdk::sea_orm;
-use keel_sdk::sea_orm::QueryOrder;
 use keel_sdk::sea_orm::entity::prelude::*;
+use keel_sdk::sea_orm::{QueryOrder, QuerySelect};
 use keel_sdk::system::{BackupManifest, BackupProduct};
 
-use super::SOURCE;
+use super::{SOURCE, entity};
 use crate::backup::keep::Away;
-use crate::backup::list::{ERROR_DIRECTORY, archive_path};
-use crate::backup::storage::copy::{CopyKind, CopyView, Parcel};
+use crate::backup::list::{ERROR_DIRECTORY, archive_path, length_of};
+use crate::backup::storage::copy::{Copies, CopyKind, CopyView, Parcel};
+use crate::backup::storage::uses::held;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "backup_archive")]
@@ -39,16 +40,7 @@ impl ActiveModelBehavior for ActiveModel {}
 
 impl Model {
     pub(super) fn is_here(&self, directory: &Path) -> Result<bool> {
-        let Some(path) = archive_path(directory, &self.file) else {
-            return Ok(false);
-        };
-        match std::fs::symlink_metadata(&path) {
-            Ok(found) => Ok(found.is_file() && self.is_of(found.len())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(KeelError::internal(ERROR_DIRECTORY)
-                .param("path", directory.display().to_string())
-                .source(error)),
-        }
+        Ok(length_of(directory, &self.file)?.is_some_and(|bytes| self.is_of(bytes)))
     }
 
     pub(in crate::backup) fn is_of(&self, bytes: u64) -> bool {
@@ -131,4 +123,36 @@ pub(in crate::backup) fn ids_of(rows: &[Model]) -> Vec<String> {
 
 pub(in crate::backup) async fn all(db: &Db) -> Result<Vec<Model>> {
     Ok(newest_first().all(db).await?)
+}
+
+pub(in crate::backup) async fn named(db: &Db, file: &str) -> Result<Option<Model>> {
+    let row = Entity::find().filter(Column::File.eq(file));
+    Ok(row.one(db).await?)
+}
+
+pub(in crate::backup) async fn leaving(
+    tx: &Db,
+    copies: &dyn Copies,
+    files: &[String],
+) -> Result<Vec<Model>> {
+    let chosen = || newest_first().filter(Column::File.is_in(files.iter().map(String::as_str)));
+    let rows = chosen().all(tx).await?;
+    let copied = copies.of(tx, SOURCE, &ids_of(&rows)).await?;
+    let storages: BTreeSet<String> = rows
+        .into_iter()
+        .filter_map(|row| row.storage_id)
+        .chain(copied.into_iter().map(|copy| copy.storage_id))
+        .collect();
+    let storages: Vec<String> = storages.into_iter().collect();
+    held(tx, &storages).await?;
+    entity::locked(tx).await?;
+    Ok(chosen().lock_exclusive().all(tx).await?)
+}
+
+pub(in crate::backup) async fn deleted(tx: &Db, ids: &[String]) -> Result<()> {
+    Entity::delete_many()
+        .filter(Column::Id.is_in(ids.iter().map(String::as_str)))
+        .exec(tx)
+        .await?;
+    Ok(())
 }

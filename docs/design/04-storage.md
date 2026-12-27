@@ -679,15 +679,39 @@ start needs it. The writing of the request and the removal of the archives take 
 process, so a request never names an archive that is just being removed. A request that cannot be read
 stops the removal.
 
+**An archive in use.** `Copies` holds nothing while a copy is read, so the module keeps a list of its
+own, in memory: the names of the archives that are being restored or are streamed out of a storage. A
+name is put on it in the turn of the archives and before the archive is looked for, and leaves it when
+the task or the stream ends. The schedule passes over such an archive, and a deletion is refused.
+
+**A copy that comes back.** `backup.restore.apply` looks for the archive on this server and then in the
+storage. A copy from the storage is fetched under a hidden name `.staging-*` with the mode 0600; the
+length and the digest are checked on the way. Then it gets the name of the archive with a hard link, in
+the turn of the archives, so a file that has the name already is never overwritten: that is an error.
+From then on the archive is an ordinary one of this server, and stays here under the numbers of the
+schedule. A failure or a stop before the link removes the hidden file and writes no request. What a crash
+leaves is removed with the other `.staging-*` that are older than a day.
+
+**Deleting an archive.** `backup.delete` takes up to a hundred names and deletes all of them or none. In
+one transaction it locks what it needs, looks at the request and at the archives in use, hands the copies
+to `Copies::forget` and deletes the rows. The storage is not asked, so one that does not answer holds
+nothing up; the objects go in the task of the copies. The files go only after the commit, and the turn
+of the archives is held from the check until then, so nothing begins to use a file that is about to go.
+In this order a rollback leaves everything as it was, and a row never stays without its file. When the
+panel dies between the commit and the removal, or the removal fails, the file stays in the list as an
+archive made by hand and can be deleted again.
+
 Locks are taken in the order of the module: storages, then `backup_schedule`, then `backup_archive`,
-then `backup_copy`, and only then the turn of the archives.
+then the turn of the archives, and `backup_copy` last, when copies are forgotten. Whoever holds the turn
+without a transaction does not ask the database.
 
 ## Reading a copy back
 
 The service `Copies` gives a copy back in two ways. `fetch` puts the archive into a file on this server,
 so that the agent can restore from it. `open` gives the archive as a stream, so that a person can
 download it. Both take the id of the copy. `hosting-backup` calls both of them
-([06-host.md](06-host.md#what-panel-places-on-the-host)).
+([06-host.md](06-host.md#what-panel-places-on-the-host)), and `backup.restore.apply` and
+`backup.download` call them for the copies of the panel.
 
 **Who may read a copy is decided by the caller.** The service does not look at the principal, the
 account or the module the copy belongs to, and trusts the id it gets. A function that calls it has to
