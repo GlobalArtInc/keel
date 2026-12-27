@@ -26,6 +26,17 @@ describe('the width of a column by its text', () => {
     expect(sized(17).minWidth).toBe(160);
   });
 
+  it('never asks less for a longer text and holds the main one whole up to 24 characters', () => {
+    const widthsOf = (primary: boolean): (number | undefined)[] =>
+      [16, 17, 24, 40].map(
+        (length) =>
+          sizedColumns([column('domain', { primary })], { domain: { length, beside: 28 } })[0]
+            .minWidth,
+      );
+    expect(widthsOf(false)).toEqual([182, 182, 182, 182]);
+    expect(widthsOf(true)).toEqual([182, 190, 246, 246]);
+  });
+
   it('keeps the header whole beside its sort and its filter', () => {
     expect(sized(2, { label: 'Address', sortable: true, filterable: true }).minWidth).toBe(133);
   });

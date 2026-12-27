@@ -59,7 +59,7 @@ async fn detail_of(harness: &Harness, id: Id) -> Value {
     data(&reply).clone()
 }
 
-async fn run(harness: &Harness, func: &str, params: Value) -> Value {
+pub(crate) async fn run(harness: &Harness, func: &str, params: Value) -> Value {
     let reply = harness.call(Who::Admin, func, params).await;
     let id = task_of(&reply);
     let state = wait_final(harness, id).await;

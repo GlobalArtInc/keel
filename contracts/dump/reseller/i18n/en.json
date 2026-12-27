@@ -7987,7 +7987,7 @@
             "title": "No sites yet"
           },
           "notice": {
-            "open": "Turn on the rule",
+            "open": "Set up the rule",
             "text": "Turn on the rule “All sites”: every site will be backed up on schedule, and new sites come under it by themselves.",
             "title": "Sites are not backed up"
           },
@@ -8087,7 +8087,7 @@
             "there": "{remote} in “{storage}”"
           },
           "none_started": "No new copies started: there is nothing to copy, or the copies are already being made",
-          "notice": "A new site is backed up by the rule “All sites” at once.",
+          "notice": "New sites come under the rule “All sites” on their own. The first copy is made at the next scheduled time.",
           "scope": {
             "none": "not backed up",
             "off": "turned off",
@@ -8554,6 +8554,7 @@
           "copies": "Copies",
           "detail": "Details",
           "error": "Reason",
+          "limit": "Limit",
           "name": "Name",
           "place": "Where",
           "result": "Result",

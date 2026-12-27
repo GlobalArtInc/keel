@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde_json;
 use keel::types::ErrorCode;
 use keel_hosting_users::api::HostNaming;
+use keel_hosting_web::api::site_choices;
 
 use crate::host::{Changed, Ftp};
 use crate::names::{self, DIRECTORY, DIRECTORY_MAX, NAME, NAME_MAX, PASSWORD_MAX, PASSWORD_MIN};
@@ -289,6 +290,9 @@ pub(crate) fn sites() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
+            if !query.values.is_empty() {
+                return site_choices(&call, &query.values).await;
+            }
             let limit = if query.limit == 0 {
                 CHOICES
             } else {

@@ -353,6 +353,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
 | `AgentOp` | A typed host-agent operation: argument and result schemas, handler, policy class | `keel-host` ([06-host.md](06-host.md)) |
 | `BackupSource` | The module's own data in a backup archive | `backup` |
+| `HeldCopies` | Copies a module holds on this server: a name, the directory, read from the context at the start, and `count(db)` answering `Held { copies, bytes, last_at }` for the row of this server in the list of storages | `backup` |
 | `ConfigSection` | The module's own section of `config.yaml`, validated against the type's schema and typed at freeze, `T::default()` when absent | configuration loading ([09-operations.md](09-operations.md)) |
 | `PermissionSource` | The stored grants of a principal, `grants(principal, db)` answering key → held; the transports overlay the answer on `Principal.grants` once per request and the guards read a stored grant over the registered default ([03-access.md](03-access.md)) | `auth` |
 | `ManifestSource` | `patch(host, db)` answering the `ManifestPatch { name?, logo?, hue?, chroma? }` of the effective brand for a request host, every member optional: white-label branding by hostname, applied to `/boot.brand`, `/brand/logo.svg` and `/brand/mark.svg` and never to the socket's boot | `settings` |
@@ -1683,7 +1684,11 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   level `admin` with the permission `backup.storage.manage`. The menu node `system/backup-storages`
   leads to the list and yields, so a product that places the list in a section of its own, as
   `hosting-backup` does, shows it there only. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
-  all copies are on this server, or names the first storage that is not available.
+  all copies are on this server, or names the first storage that is not available. Of a storage it
+  shows the bytes its copies take, counted as the limit counts them (being sent, stored or waiting
+  to be removed), the limit, the number of stored copies and when the latest copy was stored. The row
+  of this server sums the archives of the panel and what the `HeldCopies` contributions count, and
+  names their directories; a source that fails is logged and left out of the numbers.
   `backup.storage.create` and `backup.storage.update` are the forms, `backup.storage.get` reads one
   for the form and never gives the secret key, `backup.storage.password` puts all keys of a storage
   under a new password, `backup.storage.key` hands over the file of the current key,

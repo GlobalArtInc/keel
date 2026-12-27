@@ -275,7 +275,7 @@ pub(super) fn length_of(directory: &Path, name: &str) -> Result<Option<u64>> {
     }
 }
 
-async fn here(backups: &dyn Backups, server: &str) -> Result<Vec<ArchiveRow>> {
+pub(super) async fn here(backups: &dyn Backups, server: &str) -> Result<Vec<ArchiveRow>> {
     let directory = backups.directory();
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,

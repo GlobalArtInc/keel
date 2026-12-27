@@ -14,15 +14,20 @@ mod send;
 mod service;
 mod tell;
 
+use std::collections::BTreeMap;
 use std::time::Duration as Span;
 
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+use keel_sdk::sea_orm::sea_query::Expr;
+use keel_sdk::sea_orm::{
+    ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, TransactionTrait,
+};
 use keel_sdk::system::{Installation, PanelCopies};
 use keel_storage::Fault;
 use tokio::time::timeout;
 
+use super::shelf::Shelf;
 use super::uses::StorageUse;
 use crate::cron::api::CronJob;
 
@@ -51,6 +56,8 @@ const SENDING: &str = "sending";
 const STORED: &str = "stored";
 const ERROR: &str = "error";
 const DELETING: &str = "deleting";
+const TAKING_ROOM: [&str; 3] = [SENDING, STORED, DELETING];
+const ROOM_TAKEN: &str = "COALESCE(SUM(bytes), 0)::BIGINT";
 const PATIENCE: Span = Span::from_secs(30);
 const BEFORE_THE_NEXT_PASS: Duration = Duration::minutes(45);
 const ERROR_NO_DATABASE: &str = "keel.error.unavailable";
@@ -84,8 +91,48 @@ pub(super) async fn count(db: &Db, storage: &str) -> Result<u64> {
         .await?)
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Usage {
+    pub used: i64,
+    pub copies: u64,
+    pub sent_at: Option<DateTime<Utc>>,
+}
+
+pub(super) async fn usage(db: &Db, storages: &[String]) -> Result<BTreeMap<String, Usage>> {
+    let rows = entity::Entity::find()
+        .select_only()
+        .column(entity::Column::StorageId)
+        .column_as(Expr::cust(ROOM_TAKEN), "used")
+        .column_as(
+            Expr::cust_with_values("COUNT(*) FILTER (WHERE state = $1)", [STORED]),
+            "copies",
+        )
+        .column_as(entity::Column::StoredAt.max(), "sent_at")
+        .filter(entity::Column::StorageId.is_in(storages))
+        .filter(entity::Column::State.is_in(TAKING_ROOM))
+        .group_by(entity::Column::StorageId)
+        .into_tuple::<(String, i64, i64, Option<DateTime<Utc>>)>()
+        .all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(storage, used, copies, sent_at)| {
+            let usage = Usage {
+                used,
+                copies: copies.unsigned_abs(),
+                sent_at,
+            };
+            (storage, usage)
+        })
+        .collect())
+}
+
 pub(super) fn uses<P>(call: &Call<P>) -> Result<Vec<StorageUse>> {
     Ok(call.require::<Ledger>()?.parts()?.uses.clone())
+}
+
+pub(super) fn shelves<P>(call: &Call<P>) -> Result<Vec<Shelf>> {
+    Ok(call.require::<Ledger>()?.parts()?.shelves.clone())
 }
 
 fn later(now: DateTime<Utc>) -> DateTime<Utc> {

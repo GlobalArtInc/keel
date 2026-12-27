@@ -19,6 +19,7 @@ use super::read::Held;
 use super::room::Plan;
 use super::{CLEAN, DELETING, ERROR, QUEUED, SEND, SENDING, STORED};
 use crate::backup::storage::reason::parted;
+use crate::backup::storage::shelf::{HeldCopies, Shelf};
 use crate::backup::storage::uses::StorageUse;
 use crate::backup::storage::{WORKS, entity as storage, missing};
 use crate::cron::api::owner;
@@ -160,6 +161,7 @@ pub(super) struct Parts {
     pub cipher: Arc<dyn SecretCipher>,
     pub instance: Option<Id>,
     pub uses: Vec<StorageUse>,
+    pub shelves: Vec<Shelf>,
 }
 
 #[derive(Default)]
@@ -180,12 +182,18 @@ impl Drop for Turn<'_> {
 }
 
 pub(super) fn filled(ctx: &Context) -> Result<()> {
+    let mut shelves = ctx
+        .contributions::<HeldCopies>()
+        .map(|held| held.shelf(ctx))
+        .collect::<Result<Vec<_>>>()?;
+    shelves.sort_by(|left, right| left.name.cmp(&right.name));
     let parts = Parts {
         runner: ctx.require::<dyn TaskRunner>()?,
         clock: ctx.require::<dyn Clock>()?,
         cipher: ctx.require::<dyn SecretCipher>()?,
         instance: ctx.require::<Installation>()?.instance,
         uses: ctx.contributions::<StorageUse>().cloned().collect(),
+        shelves,
     };
     ctx.require::<Ledger>()?
         .parts

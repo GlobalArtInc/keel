@@ -19,7 +19,7 @@ use crate::{lifecycle, site};
 
 pub(crate) const READ: &str = "hosting.site.read";
 pub(crate) const MANAGE: &str = "hosting.site.manage";
-const LIST: &str = "hosting.site.list";
+pub(crate) const LIST: &str = "hosting.site.list";
 const GET: &str = "hosting.site.get";
 const CREATE: &str = "hosting.site.create";
 const EDIT: &str = "hosting.site.edit";

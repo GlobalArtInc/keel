@@ -22,7 +22,7 @@ mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, Caller, TaskRunner};
+use keel::sdk::system::{AccountSource, Caller, PermissionCatalogue, TaskRunner};
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostingHomes, HostingUsers};
 
@@ -57,6 +57,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn HostingHomes>()
         .require::<dyn AccountSource>()
         .require::<dyn Caller>()
+        .require::<dyn PermissionCatalogue>()
         .require::<dyn TaskRunner>()
         .require::<dyn api::DnsProvider>()
         .provide::<dyn api::Sites>(renderer)

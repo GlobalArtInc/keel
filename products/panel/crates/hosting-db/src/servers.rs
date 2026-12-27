@@ -1306,19 +1306,24 @@ pub(crate) fn options() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
-            let limit = query.limit.clamp(1, MAX_OPTIONS);
             let mut select = offered(&call).await?;
-            if !query.search.is_empty() {
-                let pattern = format!("%{}%", escape_like(&query.search));
-                select = select.filter(
-                    Condition::any()
-                        .add(Expr::col(server::Column::Name).ilike(pattern.as_str()))
-                        .add(server::Column::Id.eq(query.search.as_str())),
-                );
-            }
-            if let Some(cursor) = &query.cursor {
-                select = select.filter(server::Column::Id.gt(cursor.as_str()));
-            }
+            let limit = if query.values.is_empty() {
+                if !query.search.is_empty() {
+                    let pattern = format!("%{}%", escape_like(&query.search));
+                    select = select.filter(
+                        Condition::any()
+                            .add(Expr::col(server::Column::Name).ilike(pattern.as_str()))
+                            .add(server::Column::Id.eq(query.search.as_str())),
+                    );
+                }
+                if let Some(cursor) = &query.cursor {
+                    select = select.filter(server::Column::Id.gt(cursor.as_str()));
+                }
+                query.limit.clamp(1, MAX_OPTIONS)
+            } else {
+                select = select.filter(server::Column::Id.is_in(query.values.iter().cloned()));
+                MAX_OPTIONS
+            };
             let mut rows = select
                 .order_by_asc(server::Column::Id)
                 .limit(u64::from(limit) + 1)

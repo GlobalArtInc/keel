@@ -8,7 +8,7 @@ use keel_sdk::sea_orm::{
 
 use super::entity::{ActiveModel, Column, Entity, Model};
 use super::service::{CopyKind, Ledger, Turn};
-use super::{DELETING, QUEUED, SENDING, STORED, begin, commit, later};
+use super::{QUEUED, ROOM_TAKEN, SENDING, TAKING_ROOM, begin, commit, later};
 use crate::backup::storage::reason::kept;
 use crate::backup::storage::seal::ERROR_KEY_SEALED;
 use crate::backup::storage::{FULL, WORKS, entity as storage};
@@ -205,9 +205,9 @@ pub(super) async fn shortage(tx: &Db, storage: &storage::Model) -> Result<Option
 async fn used(tx: &Db, storage: &str) -> Result<i64> {
     let used = Entity::find()
         .select_only()
-        .column_as(Expr::cust("COALESCE(SUM(bytes), 0)::BIGINT"), "used")
+        .column_as(Expr::cust(ROOM_TAKEN), "used")
         .filter(Column::StorageId.eq(storage))
-        .filter(Column::State.is_in([SENDING, STORED, DELETING]))
+        .filter(Column::State.is_in(TAKING_ROOM))
         .into_tuple::<i64>()
         .one(tx)
         .await?;
