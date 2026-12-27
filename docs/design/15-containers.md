@@ -928,8 +928,9 @@ that would be made or made again and about every container whose name the file n
 rules of section 18. What it refuses joins `blocked` with the domain in it. Such a file can be saved, but
 it has no plan and is not applied: when it asks for a port another domain leads to or has just left, and
 when a published port of the stack itself would disappear with its service, with another
-`container_name` or with another port inside. The website is not withdrawn by itself, since a slip in the
-file would cost its certificate. A published port that only gets another number on the server is applied,
+`container_name` or with another port inside. A service that takes the container name of another one
+does not take its domain: the former container counts as going away, whatever ports the new one has.
+The website is not withdrawn by itself, since a slip in the file would cost its certificate. A published port that only gets another number on the server is applied,
 and `websites` in the answer lists it: `service`, `domain`, `from` and `to`. The website moves after the
 end of the operation; if the apply fails and the former container is back, it has not moved. The rows are
 part of the mark, so if a port that the apply moves or drops is published or unpublished after the look,
@@ -1078,7 +1079,8 @@ with its field renamed to the one of the form (`target` is `port`).
   KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
   port at `127.0.0.1` of every service it is to make, under the same lock.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
-  the container will have, or with none if it goes away. A port without an address is one at `127.0.0.1`.
+  the container will have, or with none if it goes away or its name passes to another service of the
+  stack. A port without an address is one at `127.0.0.1`.
   The answer is a refusal or the list of the websites that will follow. A live publication refuses when
   its port inside is gone or has no address at `127.0.0.1` (`port_published`), when the number on the
   server changes while KeelPanel or its component Web server is off (`follow_off`), and when a website may

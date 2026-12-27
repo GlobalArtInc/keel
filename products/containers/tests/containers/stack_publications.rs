@@ -460,7 +460,9 @@ async fn a_file_that_drops_a_published_port_is_saved_and_not_applied_until_the_p
     let mut stack = saves(&harness, FILE, None).await;
 
     let other = "services:\n  other:\n    image: nginx:1.29\n".to_owned();
-    for file in [other, web("ports: ['8081:81']"), FILE.to_owned()] {
+    let heir = web("container_name: site-web\n    ports: ['8081:80']");
+    let heir = heir.replace("  web:", "  heir:");
+    for file in [other, heir, web("ports: ['8081:81']"), FILE.to_owned()] {
         let plan = looked_at(&harness, &mut stack, &file).await;
         assert_eq!(blocked(&plan), [PORT_PUBLISHED], "{file}");
         assert_eq!(

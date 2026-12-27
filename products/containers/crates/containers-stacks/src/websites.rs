@@ -66,10 +66,15 @@ async fn told(
     ready: &Ready,
 ) -> Result<Told> {
     let mut told = Told::default();
+    let members = ready.members();
     for turn in ready.turns.iter().filter(|turn| turn.deed.makes()) {
         let ports = turn.described.spec.ports.iter();
         let ports: Vec<HostPort> = ports.map(HostPort::from).collect();
-        let change = publications.may_change(db, server, turn.name(), &ports);
+        let is_of_another = members
+            .iter()
+            .any(|one| one.name == turn.name() && one.service.as_deref() != Some(turn.service()));
+        let kept: &[HostPort] = if is_of_another { &[] } else { &ports };
+        let change = publications.may_change(db, server, turn.name(), kept);
         let moved = told.unless_refused(change.await)?.into_iter();
         told.websites.extend(moved.map(|moved| WebsiteRow {
             service: turn.service().to_owned(),
@@ -84,7 +89,7 @@ async fn told(
         }
     }
     let names: BTreeSet<&str> = ready.turns.iter().map(Turn::name).collect();
-    let members = ready.members().into_iter();
+    let members = members.into_iter();
     for one in members.filter(|one| !names.contains(one.name.as_str())) {
         let change = publications.may_change(db, server, &one.name, &[]);
         told.unless_refused(change.await)?;
