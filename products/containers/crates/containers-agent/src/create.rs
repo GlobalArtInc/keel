@@ -175,6 +175,7 @@ impl Server {
             name_is_free_in_networks(look, &request.spec)?;
         }
         let published = self.published(&request.spec.ports);
+        self.addresses_are_here(&published)?;
         let by_containers: Vec<Taken> = match request.start {
             true => Vec::new(),
             false => look

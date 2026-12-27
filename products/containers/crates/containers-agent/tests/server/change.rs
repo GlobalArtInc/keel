@@ -82,7 +82,7 @@ pub(super) fn change(
     finish(server, &op(number), server.change(&request))
 }
 
-fn stands_at(room: &Room, addresses: &[&str]) {
+pub(super) fn stands_at(room: &Room, addresses: &[&str]) {
     let found = addresses.iter().map(|address| Interface {
         name: "eth0".to_owned(),
         address: address.parse().unwrap(),

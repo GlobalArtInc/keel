@@ -19,6 +19,7 @@ use crate::draft::{
     ID_MAX, MANAGE, Pick, changed, find, is_only_draft, locked, not_found, server_of,
 };
 use crate::entity::stack;
+use crate::opens::{OpenRow, places};
 use crate::ready::{container_id, remove as remove_step};
 use crate::sight::{IN_PROGRESS, Sight, is_member};
 use crate::spec::restart_of;
@@ -34,6 +35,7 @@ const REMOVE_PREVIEW: &str = "containers.stack.remove.preview";
 const ERROR_PLAN_CHANGED: &str = "containers.stack.error.plan_changed";
 const ERROR_NOT_APPLICABLE: &str = "containers.stack.error.not_applicable";
 const ERROR_NOTHING_TO_DO: &str = "containers.stack.error.nothing_to_do";
+const ERROR_OPENS: &str = "containers.stack.error.opens";
 const REMOVING_PUBLISHED: &str = "containers.stack.confirm.remove_published";
 const UNPUBLISH: &str = "unpublish";
 const PLAN_MAX: usize = 64;
@@ -48,6 +50,17 @@ struct StackApply {
     revision: i64,
     #[schemars(length(min = 1, max = PLAN_MAX))]
     plan: String,
+    #[serde(default)]
+    open: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersStackApplied")]
+struct Begun {
+    #[serde(flatten)]
+    accepted: Accepted,
+    opens: Vec<OpenRow>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -123,7 +136,7 @@ impl Seat {
 }
 
 pub(crate) fn apply() -> FunctionDef {
-    function::<StackApply, Accepted>(APPLY)
+    function::<StackApply, Begun>(APPLY)
         .kind(Kind::Action)
         .access(Level::Admin, MANAGE)
         .key("id")
@@ -147,6 +160,12 @@ pub(crate) fn apply() -> FunctionDef {
             if plan != asked.plan {
                 return Err(KeelError::conflict(ERROR_PLAN_CHANGED).param("name", row.name));
             }
+            let opens = looked.checked.opens;
+            if !opens.is_empty() && !asked.open {
+                return Err(KeelError::conflict(ERROR_OPENS)
+                    .param("name", row.name)
+                    .param("address", places(&opens)));
+            }
             let order = ready.order(server, &row.id, APPLY)?;
             if order.steps.is_empty() && !looked.checked.unrecorded {
                 return Err(nothing_to_do(&row));
@@ -160,7 +179,7 @@ pub(crate) fn apply() -> FunctionDef {
             }
             .update(call.tx()?)
             .await?;
-            Ok(accepted)
+            Ok(Begun { accepted, opens })
         })
 }
 

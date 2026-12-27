@@ -113,6 +113,7 @@ export const CLEAN: Checked = {
     },
   ],
   websites: [],
+  opens: [],
   changesUnknown: false,
   unrecorded: false,
 };
@@ -221,6 +222,58 @@ export const MOVED: Checked = {
           name: '80/tcp',
           was: '127.0.0.1:8080',
           now: '127.0.0.1:8090',
+          hidden: false,
+          line: 6,
+        },
+      ],
+    },
+    ...(CLEAN.changes?.filter((change) => change.action === 'keep') ?? []),
+  ],
+};
+
+const OPENING_FILE = [
+  'name: shop',
+  'services:',
+  '  web:',
+  '    image: nginx:1.29.4',
+  '    ports:',
+  '      - "203.0.113.10:8443:443"',
+  '  api:',
+  '    image: registry.example.com/shop/api:2.14.0',
+  '',
+].join('\n');
+
+export const SHOP_OPENING: StackDetail = {
+  ...SHOP,
+  file: OPENING_FILE,
+  appliedFile: OPENING_FILE.replace('203.0.113.10:', '127.0.0.1:'),
+};
+
+export const OPENED: Checked = {
+  ...CLEAN,
+  opens: [
+    {
+      service: 'web',
+      container: 'shop-web',
+      address: '203.0.113.10',
+      port: 8443,
+      target: 443,
+      protocol: 'tcp',
+    },
+  ],
+  changes: [
+    {
+      thing: 'container',
+      action: 'recreate',
+      name: 'shop-web',
+      service: 'web',
+      why: null,
+      reasons: [
+        {
+          field: 'ports',
+          name: '443/tcp',
+          was: '127.0.0.1:8443',
+          now: '203.0.113.10:8443',
           hidden: false,
           line: 6,
         },

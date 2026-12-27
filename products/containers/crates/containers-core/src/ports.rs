@@ -192,7 +192,9 @@ struct Ports;
 
 pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Recorded> {
     let engine_id = row.engine_id.as_deref().ok_or_else(|| changed(row))?;
-    let detail: ContainerDetail = told(call, row, ops::GET, json!({ "id": engine_id })).await?;
+    let server = server_of(call, row).await?;
+    let asked = json!({ "id": engine_id });
+    let detail: ContainerDetail = told(call, &server, ops::GET, asked).await?;
     Ok(Recorded {
         engine_id: detail.view.id,
         ports: detail.spec.ok_or_else(|| changed(row))?.ports,
@@ -200,31 +202,36 @@ pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Re
     })
 }
 
-async fn addresses_of<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<IpAddr>> {
-    let found: Addresses = told(call, row, ops::ADDRESSES, json!({})).await?;
+pub async fn server_addresses<P>(call: &Call<P>, server: &Server) -> Result<Vec<IpAddr>> {
+    let found: Addresses = told(call, server, ops::ADDRESSES, json!({})).await?;
     Ok(found.addresses)
+}
+
+async fn addresses_of<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<IpAddr>> {
+    server_addresses(call, &server_of(call, row).await?).await
 }
 
 async fn told<P, R: DeserializeOwned>(
     call: &Call<P>,
-    row: &container::Model,
+    server: &Server,
     op: &str,
     args: Value,
 ) -> Result<R> {
-    if !server_of(call, row).await?.local {
+    if !server.local {
         return Err(KeelError::unavailable(NO_ANSWER));
     }
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    match timeout(PATIENCE, read::ask::<R>(&host, op, args)).await {
+    match timeout(PATIENCE, read::ask::<R>(&host, op, args.clone())).await {
         Ok(Ok(answer)) => Ok(answer),
         Ok(Err(error)) => {
             let Fault { key, params, .. } = read::fault(&error);
             tracing::warn!(
-                container = row.name,
+                server = server.id,
                 op,
+                %args,
                 key,
-                "the ports of a container were not read"
+                "the agent did not tell of the ports or the addresses"
             );
             Err(with_params(KeelError::unavailable(key), params))
         }

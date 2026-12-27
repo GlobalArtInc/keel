@@ -6,6 +6,7 @@ use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::Digest;
 use serde_json::{Value, json};
 
+use super::change::stands_at;
 use super::fake::Cut;
 use super::{
     Room, SECRET, asked, create, hold_the_socket_and_the_volume, key, listens, op, plain, shop,
@@ -158,6 +159,26 @@ fn a_container_is_not_made_on_the_port_of_a_listener_even_when_it_is_not_started
     room.ports.busy.lock().unwrap().clear();
     assert_eq!(key(server.create(&create(2))), "yes");
     *room.ports.busy.lock().unwrap() = mine;
+    assert_eq!(key(server.create(&request(3))), "yes");
+}
+
+#[test]
+fn a_container_is_not_made_on_an_address_the_server_does_not_have() {
+    let room = shop();
+    let server = room.server();
+    let request = |number| -> Create {
+        let mut spec = spec();
+        spec["ports"][0]["address"] = json!("192.0.2.10");
+        asked(json!({ "op": op(number), "stack": "shop", "spec": spec, "start": true }))
+    };
+    assert_eq!(key(server.create(&request(1))), "failed.addresses");
+    stands_at(&room, &["192.0.2.11"]);
+    let refused = server.create(&request(2)).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.address_gone");
+    assert_eq!(refused.params()["address"], "192.0.2.10");
+    assert!(room.fake.world().containers.is_empty());
+    assert!(server.list().unwrap().missing.is_empty());
+    stands_at(&room, &["192.0.2.10"]);
     assert_eq!(key(server.create(&request(3))), "yes");
 }
 

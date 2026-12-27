@@ -108,7 +108,7 @@ impl Server {
             .map_err(|message| Refused::new("containers.failed.addresses").with("message", message))
     }
 
-    fn addresses_are_here(&self, published: &[Published]) -> Result<(), Refused> {
+    pub(crate) fn addresses_are_here(&self, published: &[Published]) -> Result<(), Refused> {
         let open = published.iter().filter(|port| port.open);
         let open: Vec<IpAddr> = open
             .map(|port| port.address.to_canonical())

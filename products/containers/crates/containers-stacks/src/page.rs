@@ -7,6 +7,7 @@ use crate::check::{Checked, applied_of, look};
 use crate::deeds::is_startable;
 use crate::draft::{Pick, find, is_only_draft, server_of};
 use crate::entity::{file, variable};
+use crate::opens::nowhere;
 use crate::sight::Sight;
 use crate::state::{UNKNOWN, state_of, words};
 use crate::stored::{Stored, text};
@@ -176,7 +177,9 @@ pub(crate) fn plan() -> FunctionDef {
             let stored = Stored::load(call.db(), &row.id, cipher).await?;
             let applied = stored.applied(&row)?;
             let looked = look(stored.text(&row)?, applied, row.expected, sight).await?;
+            let nowhere = nowhere(&call, &server, &looked).await?;
             let looked = websites::asked(&call, call.db(), &row.server_id, looked).await?;
+            let looked = looked.blocked_by(nowhere);
             Ok(Planned {
                 revision: row.revision,
                 plan: looked.plan(&row.id, row.revision)?,

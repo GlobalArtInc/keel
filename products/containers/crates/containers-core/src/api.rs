@@ -13,6 +13,7 @@ pub use keel_registry::{Fault, Host, Login, Refused};
 pub use crate::known::{known, stacks_underway};
 pub use crate::operation::Accepted;
 pub use crate::operation::stack::start_stack;
+pub use crate::ports::server_addresses;
 pub use crate::subject::{subject, subject_named, subjects_in, subjects_named};
 pub use crate::words::Reason;
 

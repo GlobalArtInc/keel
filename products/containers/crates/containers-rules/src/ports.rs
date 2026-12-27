@@ -295,7 +295,7 @@ pub fn is_closed(port: u16) -> bool {
     port < LOWEST_PORT || SERVICE_PORTS.contains(&port)
 }
 
-fn is_address_of_a_server(address: IpAddr) -> bool {
+pub fn is_address_of_a_server(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => {
             let first = address.octets()[0];

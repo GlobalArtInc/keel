@@ -37,6 +37,7 @@ import {
   FILE,
   MISSING,
   MOVED,
+  OPENED,
   PLAN,
   REFUSED,
   REMOVE_PLAIN,
@@ -477,6 +478,61 @@ describe('the screen of a stack', () => {
         ],
       }),
     );
+  });
+
+  it('warns of a port that opens to the internet and agrees to it when applying', async () => {
+    const { asked, paramsOf, press } = await render({
+      answers: { [STACK_PLAN]: ok({ ...PLAN, checked: OPENED }) },
+    });
+    await press('.apply');
+    expect(asked(0).items).toEqual([
+      expect.stringContaining('item.container.recreate'),
+      expect.stringContaining('item.open.title'),
+      expect.stringContaining('item.keep'),
+      expect.stringContaining('item.volumes_stay'),
+    ]);
+    expect(asked(0).banner).toContain('screen.apply.opens');
+    expect(asked(0).bannerStatus).toBe('warning');
+    expect(paramsOf(STACK_APPLY)).toStrictEqual([
+      { id: SHOP.id, revision: 3, plan: 'plan-one', open: true },
+    ]);
+  });
+
+  it('asks again when a changed plan opens a port and agrees only after that', async () => {
+    const opening = { ...PLAN, plan: 'plan-two', checked: OPENED };
+    const { asked, paramsOf, press } = await render({
+      answers: {
+        [STACK_PLAN]: [ok(PLAN), ok(PLAN), ok(opening)],
+        [STACK_APPLY]: [failed('containers.stack.error.plan_changed'), ok(TASK)],
+      },
+    });
+    await press('.apply');
+    expect(asked(0).banner).toBeUndefined();
+    expect(asked(1).banner).toMatch(/screen\.apply\.moved.*screen\.apply\.opens/);
+    expect(paramsOf(STACK_APPLY)).toStrictEqual([
+      { id: SHOP.id, revision: 3, plan: 'plan-one' },
+      { id: SHOP.id, revision: 3, plan: 'plan-two', open: true },
+    ]);
+  });
+
+  it('agrees to no open port that was not shown', async () => {
+    const checked = { ...OPENED, changes: [], unrecorded: true };
+    const { open, paramsOf, press } = await render({
+      answers: { [STACK_PLAN]: ok({ ...PLAN, checked }) },
+    });
+    await press('.apply');
+    expect(open).not.toHaveBeenCalled();
+    expect(paramsOf(STACK_APPLY)).toStrictEqual([{ id: SHOP.id, revision: 3, plan: 'plan-one' }]);
+  });
+
+  it('writes an opened address with IPv6 in brackets and marks UDP', () => {
+    const opens = [{ ...OPENED.opens[0], address: '2001:db8::10', protocol: 'udp' }];
+    const items = changeItems(
+      { ...OPENED, changes: [], opens },
+      (key, params) => `${key} ${params?.['address'] ?? ''}`,
+      'en',
+    );
+    expect(items[0].title).toContain('[2001:db8::10]:8443/udp');
   });
 
   it('opens the form of a publication with the container and the port of the row', async () => {
