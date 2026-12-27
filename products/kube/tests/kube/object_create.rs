@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::slice;
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::custom::discovery;
 use crate::fake::{Answer, Fake, REVIEWS, Seen, added, well};
+use crate::live::flushed;
 use crate::object_yaml::{address, announced, key, refusal, writes};
 use crate::secrets::{Captured, VALUE, tables_holding};
 use crate::support::{PRODUCTION, attach, booted, data, execute, journal, planted, seeded};
@@ -335,8 +337,12 @@ async fn a_dangerous_text_and_one_of_flux_are_created_only_with_consent() {
     ] {
         let before = sent(&fake).len();
         let reply = asked(&harness, CHECK, &text, false).await;
-        assert_eq!(parts(&reply, "risks"), [risks.clone()], "{name}");
-        assert_eq!(parts(&reply, "manager"), [manager.clone()], "{name}");
+        assert_eq!(parts(&reply, "risks"), slice::from_ref(&risks), "{name}");
+        assert_eq!(
+            parts(&reply, "manager"),
+            slice::from_ref(&manager),
+            "{name}"
+        );
 
         let error = refusal(&asked(&harness, CREATE, &text, false).await);
         let field = error.fields.first().expect("a field");
@@ -401,6 +407,8 @@ async fn what_the_cluster_cannot_take_is_told_at_the_object() {
         let hook = "admission webhook \"rules.example.com\" does not support dry run";
         let (status, message) = if is_dry(seen) && is_of(seen, "hooked") {
             (400, hook)
+        } else if is_of(seen, "busy") {
+            (429, "too many requests")
         } else if seen.path.starts_with("/apis/apps/v7/") {
             (404, "the server could not find the requested resource")
         } else if seen.path.starts_with("/api/v1/namespaces/gone/") {
@@ -437,6 +445,7 @@ async fn what_the_cluster_cannot_take_is_told_at_the_object() {
         object("example.com/v1", "Robot", &one),
         object("example.com/v1", "Unheard", &one),
         object("late.example.com/v1", "Late", &one),
+        map("busy"),
         format!("{definition}\n"),
     ]
     .join("---\n");
@@ -455,6 +464,7 @@ async fn what_the_cluster_cannot_take_is_told_at_the_object() {
         ("refused", Some("whole")),
         ("refused", Some("definition")),
         ("refused", Some("absent")),
+        ("unchecked", Some("unchecked")),
         ("unchecked", Some("unchecked")),
         ("ready", None),
     ]
@@ -612,7 +622,10 @@ async fn a_value_of_the_text_is_in_no_answer_audit_table_or_log() {
         if is_of(seen, "odd") {
             return Some(Answer::Warned(201, kept, vec![said]));
         }
-        is_of(seen, "bad").then(|| Answer::Json(422, json!({ "message": said })))
+        let status = [("bad", 422), ("busy", 503)]
+            .into_iter()
+            .find_map(|(name, status)| is_of(seen, name).then_some(status))?;
+        Some(Answer::Json(status, json!({ "message": said })))
     });
     let harness = planted(booted(Some(&keel_system::audit::MODULE)).await).await;
     attach(&harness, &fake, "work", HERE).await;
@@ -626,14 +639,30 @@ async fn a_value_of_the_text_is_in_no_answer_audit_table_or_log() {
     let hidden = json!(["the value \u{2026} is odd"]);
     for function in [CHECK, CREATE] {
         let reply = asked(&harness, function, &holding("odd"), false).await;
-        assert_eq!(parts(&reply, "warnings"), [hidden.clone()], "{function}");
+        assert_eq!(
+            parts(&reply, "warnings"),
+            slice::from_ref(&hidden),
+            "{function}"
+        );
         let reply = asked(&harness, function, &holding("bad"), false).await;
         assert_eq!(parts(&reply, "outcome"), ["refused"], "{function}");
         assert!(!data(&reply).to_string().contains(VALUE), "{function}");
+        let reply = asked(&harness, function, &holding("busy"), false).await;
+        assert_eq!(parts(&reply, "outcome"), ["unchecked"], "{function}");
+        let reason = "The cluster did not check this object: the value \u{2026} is odd";
+        assert_eq!(parts(&reply, "reason"), [reason], "{function}");
         let broken = format!("{}broken: [{VALUE}\n", holding("odd"));
         let error = refusal(&asked(&harness, function, &broken, false).await);
         assert!(!format!("{error:?}").contains(VALUE), "{function}");
     }
+    flushed(&harness).await;
+    let trail = format!(
+        "SELECT concat_ws(' ', status, params_redacted->>'name')
+         FROM audit_call WHERE function = '{CREATE}'"
+    );
+    let mut audited = harness.database().rows(&trail).await;
+    audited.sort();
+    assert_eq!(audited, ["committed odd", "failed", "failed", "failed"]);
     let log = captured.text();
     assert!(log.contains("the capture of this test is live"));
     assert!(!log.contains(VALUE));

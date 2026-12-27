@@ -93,7 +93,7 @@ mod tests {
             let (_, text) = own.expect(entry.id);
             let object = yaml::read(text).expect(entry.id);
             assert!(
-                object_risks::of(Some(entry), &object).is_empty(),
+                object_risks::of(entry.group, Some(entry), &object).is_empty(),
                 "{}",
                 entry.id
             );

@@ -859,12 +859,13 @@ The answer says of each object what became of it:
 | `exists` | the cluster has such an object, and it is left as it is; the answer leads to it |
 | `refused` | the cluster or the text itself speaks against it, with the path of the field |
 | `closed` | Keel does not create it here, and the cluster is not asked about it |
-| `unchecked` | the cluster did not answer within the 60 seconds the whole text has |
+| `unchecked` | the cluster did not answer about it within the 60 seconds the whole text has, or answered 429 or 5xx, and then its words are shown |
 | `created` | it is written |
-| `unsent` | an object before it was not created, so this one was not sent |
+| `unsent` | an object before it was not created, or the 60 seconds ran out, so this one was not sent |
 | `lost` | it was sent and the answer never came: it may be there |
 
-One object that does not pass keeps all of them from being created. A refusal in the middle stops the
+One object that does not pass keeps all of them from being created. A cluster that answered about none
+of them fails the whole call with `kube.object.create.error.silent`. A refusal in the middle stops the
 rest, and what is created stays. What was sent is finished and told to the audit even when the person
 leaves.
 
@@ -878,9 +879,11 @@ Some texts are created only with `agreed`, which the server compares with what i
 call. It asks for it when a pod or a template of pods anywhere in the text has `privileged`,
 `hostPID`, `hostIPC`, `hostNetwork`, `hostProcess`, a `hostPath` or the capabilities `ALL` or
 `SYS_ADMIN`; when a PersistentVolume names a folder of a node (`hostPath`, `local`); for a Role, a
-ClusterRole and their bindings; and when the object carries a mark of Flux or Argo CD. Keel warns and
-does not forbid: what may run is for the cluster to decide, with Pod Security or a policy, or else no
-agent of the nodes could be installed.
+ClusterRole and their bindings; for every object of `admissionregistration.k8s.io`, since a webhook is
+given what is written to the cluster, Secrets among it, and like a policy can change or refuse it; and
+when the object carries a mark of Flux or Argo CD. Keel warns and does not forbid: what may run is for
+the cluster to decide, with Pod Security or a policy, or else no agent of the nodes could be
+installed.
 
 This is a guard against a text pasted without reading and not a limit of `work`. Whoever may create a
 Deployment can give its pods any Secret and any service account of the namespace, also when the switch

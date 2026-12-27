@@ -12,6 +12,7 @@ const OF_RIGHTS: [&str; 4] = [
     "role_binding",
     "cluster_role_binding",
 ];
+const ADMISSION: &str = "admissionregistration.k8s.io";
 const DEFINITION: &str = "definition";
 const VOLUME: &str = "volume";
 const CAPABILITY: &str = "CAP_";
@@ -33,6 +34,7 @@ pub(crate) enum RiskCode {
     HostIpc,
     HostNetwork,
     Rights,
+    Admission,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
@@ -43,8 +45,14 @@ pub(crate) struct Risk {
     container: Option<String>,
 }
 
-pub(crate) fn of(kind: Option<&Entry>, object: &Value) -> BTreeSet<Risk> {
+pub(crate) fn of(group: &str, kind: Option<&Entry>, object: &Value) -> BTreeSet<Risk> {
     let mut found = BTreeSet::new();
+    if group == ADMISSION {
+        found.insert(Risk {
+            code: RiskCode::Admission,
+            container: None,
+        });
+    }
     let is_of_rights = |entry: &Entry| OF_RIGHTS.contains(&entry.id);
     if kind.is_some_and(is_of_rights) {
         found.insert(Risk {
@@ -127,10 +135,15 @@ mod tests {
     use super::*;
 
     fn found(kind: &str, object: &Value) -> Vec<(RiskCode, Option<String>)> {
-        of(by_id(kind), object)
-            .into_iter()
-            .map(|risk| (risk.code, risk.container))
-            .collect()
+        let kind = by_id(kind);
+        of(
+            kind.map_or("example.com", |entry| entry.group),
+            kind,
+            object,
+        )
+        .into_iter()
+        .map(|risk| (risk.code, risk.container))
+        .collect()
     }
 
     #[test]
@@ -208,5 +221,26 @@ mod tests {
         assert_eq!(found("volume", &of_disk), whole(RiskCode::HostPath));
         assert!(found("backups.example.com", &of_disk).is_empty());
         assert!(found("definition", &of_node).is_empty());
+    }
+
+    #[test]
+    fn what_takes_part_in_admission_is_a_risk_also_when_keel_does_not_know_the_kind() {
+        let admission = [(RiskCode::Admission, None::<String>)];
+        for kind in [
+            "mutating_webhook",
+            "validating_webhook",
+            "mutating_admission_policy",
+            "mutating_admission_policy_binding",
+            "validating_admission_policy",
+            "validating_admission_policy_binding",
+        ] {
+            assert_eq!(found(kind, &json!({})), admission, "{kind}");
+        }
+        let unheard = of(ADMISSION, None, &json!({}));
+        assert_eq!(
+            unheard.first().map(|risk| risk.code),
+            Some(RiskCode::Admission)
+        );
+        assert!(of("policy", None, &json!({})).is_empty());
     }
 }

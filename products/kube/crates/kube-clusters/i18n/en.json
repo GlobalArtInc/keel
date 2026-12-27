@@ -1180,6 +1180,7 @@
           "empty": "The text holds no objects",
           "exists": "{object} already exists. It is left as it is. Give the new object another name, or change the one that is there",
           "home": "Choose a namespace above or name one in the text",
+          "late": "The time for one creation ran out. This object was not sent and can be created again",
           "list": "A list is not created as one object. Put its objects one after another with a line of --- between them",
           "lost": "The object was sent, but the answer of the cluster was lost. Look whether it is there before you try again",
           "many": "The text holds more than {limit} objects. Create them in parts",
@@ -1188,17 +1189,17 @@
           "no_kind": "The object does not name its kind and apiVersion",
           "no_namespace": "The cluster has no such namespace. Create it first or add it to the text",
           "silent": "The cluster could not be asked, nothing is created: {reason}",
-          "stopped": "An object before it was refused",
+          "stopped": "An object before it was not created",
           "stopped_lost": "It is not known whether an object before it was created",
           "twice": "The text already holds an object with this kind and name",
           "unagreed": "The text gives dangerous rights or is managed by another program. Read the warnings and confirm to go on",
           "unchecked": "The cluster did not check this object: {reason}",
           "unsent": "This object was not sent: {reason}",
-          "version": "The cluster does not offer this kind in such a version",
+          "version": "The cluster has no such kind in this version",
           "whole": "Objects of this kind belong to the whole cluster. Remove the namespace"
         },
         "help": {
-          "agreed": "Needed when the text gives power over the nodes or the rights of the cluster, or when Flux or Argo CD manages the object",
+          "agreed": "Needed when the text gives power over the nodes, the rights or the new objects of the cluster, or when Flux or Argo CD manages the object",
           "namespace": "For objects that do not name a namespace themselves",
           "text": "Put a line with --- between them. Up to 50 objects and 512 KiB at a time"
         },
@@ -1218,6 +1219,7 @@
           "unsent": "Not sent"
         },
         "risk": {
+          "admission": "The object takes part in accepting what is written to the cluster. It can see new objects, Secrets among them, and change or refuse any of them",
           "all_capabilities": "The container {container} gets all the capabilities of the kernel. With them it can take over the node",
           "all_capabilities_unnamed": "The object asks for all the capabilities of the kernel. A container with them can take over the node",
           "host_ipc": "The pods share the memory of the processes of the node (hostIPC)",

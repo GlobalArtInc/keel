@@ -61,6 +61,7 @@ const ERROR_DEFINITION: &str = "kube.object.create.error.definition";
 const ERROR_EXISTS: &str = "kube.object.create.error.exists";
 const ERROR_HOME: &str = "kube.object.create.error.home";
 const ERROR_INTERNAL: &str = "keel.error.internal";
+const ERROR_LATE: &str = "kube.object.create.error.late";
 const ERROR_LIST: &str = "kube.object.create.error.list";
 const ERROR_LOST: &str = "kube.object.create.error.lost";
 const ERROR_NAME: &str = "kube.object.create.error.name";
@@ -251,8 +252,26 @@ impl End {
         Self::because(Fate::Unsent, error)
     }
 
+    fn late() -> Self {
+        Self::unsent(KeelError::conflict(ERROR_LATE))
+    }
+
     fn is_passed(&self) -> bool {
         matches!(self.fate, Fate::Ready | Fate::Later)
+    }
+
+    fn is_silent(&self) -> bool {
+        self.fate == Fate::Unchecked && self.status.is_none()
+    }
+
+    fn stops(&self) -> Option<&'static str> {
+        let is_late = |error: &KeelError| error.key() == ERROR_LATE;
+        match self.fate {
+            Fate::Created => None,
+            Fate::Lost => Some(ERROR_STOPPED_LOST),
+            _ if self.error.as_ref().is_some_and(is_late) => Some(ERROR_LATE),
+            _ => Some(ERROR_STOPPED),
+        }
     }
 
     fn is_news(&self) -> bool {
@@ -562,7 +581,7 @@ impl Desk {
             }
             answered.extend(join_all(going).await);
         }
-        let is_silent = answered.iter().all(|(_, end)| end.fate == Fate::Unchecked);
+        let is_silent = answered.iter().all(|(_, end)| end.is_silent());
         for (place, end) in answered {
             if let Some(error) = end.error.as_ref().filter(|_| is_silent) {
                 let reason = error.params().get(REASON).cloned();
@@ -589,8 +608,29 @@ impl Desk {
                 ..End::of(Fate::Ready)
             },
             Err(error) if is_unrehearsed(&error) => End::of(Fate::Later),
-            Err(error) if is_unanswered(&error) => End::unchecked(&self.actor, &fault(&error)),
-            Err(error) => self.refused(seated, &error),
+            Err(error) => match error.cause() {
+                Error::Broken {
+                    status: Some(429 | 500..=599),
+                    text,
+                } => self.unable(seated, &error, text),
+                _ if is_unanswered(&error) => End::unchecked(&self.actor, &fault(&error)),
+                _ => self.refused(seated, &error),
+            },
+        }
+    }
+
+    fn unable(&self, seated: &Seated, error: &Error, text: &str) -> End {
+        let said = match text.trim() {
+            "" => json!(self.actor.words(&fault(error))),
+            text => {
+                let told = denied(text, &without_keys(seated.object.value()));
+                told.params().get(REASON).cloned().unwrap_or_default()
+            }
+        };
+        let unchecked = KeelError::unavailable(ERROR_UNCHECKED).param(REASON, said);
+        End {
+            status: error.status(),
+            ..End::because(Fate::Unchecked, unchecked)
         }
     }
 
@@ -694,11 +734,7 @@ impl Desk {
             let started = Instant::now();
             let end = self.attempt(client, seated, last).await;
             self.tell(&step.draft, seated, &end, agreed, started);
-            stopped = match end.fate {
-                Fate::Created => None,
-                Fate::Lost => Some(ERROR_STOPPED_LOST),
-                _ => Some(ERROR_STOPPED),
-            };
+            stopped = end.stops();
             step.end = end;
         }
     }
@@ -706,7 +742,7 @@ impl Desk {
     async fn attempt(&self, client: &Client, seated: &Seated, last: Instant) -> End {
         let (actor, seat) = (&self.actor, &seated.seat);
         if Instant::now() >= last {
-            return End::not_sent(actor, ERROR_TIMEOUT);
+            return End::late();
         }
         let Some(_lane) = Lane::take(&actor.lanes, &seat.address.to_string()) else {
             return End::unsent(KeelError::conflict(ERROR_BUSY));
@@ -1108,4 +1144,23 @@ pub(crate) fn register(r: &mut Registrar, lanes: &Arc<Lanes>, poller: &Arc<Polle
         .function(check(lanes))
         .function(create(lanes, poller))
         .permission(CREATE, &[]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_object_that_is_not_created_names_why_the_next_ones_are_not_sent() {
+        let end = |fate, key: &str| End::because(fate, KeelError::conflict(key));
+        for (end, expected) in [
+            (End::of(Fate::Created), None),
+            (end(Fate::Refused, ERROR_REFUSED), Some(ERROR_STOPPED)),
+            (end(Fate::Unsent, ERROR_CHANGED), Some(ERROR_STOPPED)),
+            (end(Fate::Lost, ERROR_LOST), Some(ERROR_STOPPED_LOST)),
+            (End::late(), Some(ERROR_LATE)),
+        ] {
+            assert_eq!(end.stops(), expected);
+        }
+    }
 }

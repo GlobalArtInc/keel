@@ -126,7 +126,7 @@ fn watched() -> (Captured, tracing::subscriber::DefaultGuard) {
     (captured, logging)
 }
 
-async fn flushed(harness: &Harness) {
+pub(crate) async fn flushed(harness: &Harness) {
     harness
         .registry()
         .services()

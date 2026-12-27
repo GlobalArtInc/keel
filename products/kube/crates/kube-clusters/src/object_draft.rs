@@ -80,7 +80,7 @@ impl Draft {
         Self {
             line: document.line,
             end_line: document.end_line,
-            risks: object_risks::of(catalog::by_kind(group, &kind), &value),
+            risks: object_risks::of(group, catalog::by_kind(group, &kind), &value),
             group: group.to_owned(),
             version: version.to_owned(),
             kind,
