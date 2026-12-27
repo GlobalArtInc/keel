@@ -252,7 +252,7 @@ async fn a_backup_without_the_files_of_another_user_is_incomplete_for_everyone()
 
     let everyone = [Who::Admin, Who::Reseller, Who::A1];
     let by_site = json!({ "scope": { "site": site_id } });
-    let lacking = "Files of another user of the system are not in the backup: 214, for example wp-content/a.jpg. Give them back to their owner and back the site up again";
+    let lacking = "Files of another user of the system are not in the backup: 214, for example wp-content/a.jpg. Make the user of the site their owner (vmail for letters) or ask the administrator of the server, then back the site up again";
     for who in everyone {
         let page = seen(&harness, who, OVERVIEW, filtered("attention")).await;
         let row = &page["data"][0];

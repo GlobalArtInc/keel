@@ -632,7 +632,8 @@ Give the files of a site back to its user and back the site up again:
 chown -R <user>: <directory>
 ```
 
-A message, a path that begins with `Maildir`, goes back to `vmail` instead.
+A message, a path that begins with `Maildir`, goes back to `vmail` instead;
+`find /var/lib/keel-panel-mail ! -user vmail` lists such messages with their mailboxes.
 
 A file with a second name somewhere else on the disk changes its owner there too. Before `chown` list
 such files with `find <directory> -type f ! -user <user> -links +1`, and delete those that do not belong
