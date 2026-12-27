@@ -503,6 +503,15 @@ impl Stand {
         commit(tx).await;
     }
 
+    async fn hurry(&self, names: &[&str]) -> usize {
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        let tx = self.begin().await;
+        let copies = self.service::<dyn Copies>();
+        let hurried = copies.hurry(&tx, SOURCE, &names).await.expect("hurries");
+        commit(tx).await;
+        hurried
+    }
+
     async fn pass(&self, is_daily: bool) {
         let passed = self.call(PASS, json!({ "daily": is_daily })).await;
         passed.expect("the pass ends");
@@ -902,6 +911,32 @@ fn a_storage_that_does_not_answer_is_tried_at_the_next_pass_and_is_a_problem_unt
         stand
             .until(STATES, &["first|stored", "second|stored"])
             .await;
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn a_copy_that_waits_for_the_next_hour_goes_at_once_when_it_is_hurried() {
+    limited(async || {
+        let stand = Stand::of(modules(), json!({})).await;
+        stand.shelf.refuses(Some(Errand::Copy));
+        stand.queue_all(&["first"]).await;
+        let waits = "first|queued|backup.storage.error.no_room";
+        stand.until(STATES, &[waits]).await;
+        let drained = stand.service::<Drain>().drain().await;
+        drained.expect("the tasks end");
+        stand.shelf.refuses(None);
+        stand.queue_all(&["second"]).await;
+        assert_eq!(stand.hurry(&["third"]).await, 0);
+        assert_eq!(stand.rows(STATES).await, [waits, "second|queued"]);
+
+        assert_eq!(stand.hurry(&["first", "third"]).await, 1);
+        stand
+            .until(STATES, &["first|stored", "second|stored"])
+            .await;
+        assert_eq!(stand.rows(STORAGE).await, ["works"]);
+        assert_eq!(stand.hurry(&["first"]).await, 0);
+        assert_eq!(stand.rows(STATES).await[0], "first|stored");
         stand.harness.finish().await;
     });
 }
