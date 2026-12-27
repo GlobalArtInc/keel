@@ -2005,7 +2005,8 @@ impl Freezer {
                 }));
             }
         }
-        if growth.param() == switcher.param() {
+        let narrowed = switcher.narrow_value().map(|narrow| narrow.param());
+        if [Some(switcher.param()), narrowed].contains(&Some(growth.param())) {
             faults.push(FreezeProblem::MenuGrowthParam {
                 module,
                 path,
@@ -4534,7 +4535,11 @@ mod tests {
         r.section(
             MenuSection::new("system/area", one, "users")
                 .own_menu()
-                .switcher(MenuSwitcher::new(one, "vine.options", "place")),
+                .switcher(MenuSwitcher::new(one, "vine.options", "place").narrow(
+                    one,
+                    "vine.options",
+                    "rows",
+                )),
         )
         .section(MenuSection::new("system/bare", one, "users").own_menu())
         .section(MenuSection::new("system/bare/low", one, "users").grows(
@@ -4553,6 +4558,7 @@ mod tests {
             ("half", "vine.options", "vine.half", "sort"),
             ("list", "vine.options", "vine.placed", "sort"),
             ("lost", "vine.gone", "vine.gone", "sort"),
+            ("narrow", "vine.options", "vine.listed", "rows"),
             ("other", "vine.placed", "vine.listed", "sort"),
             ("same", "vine.options", "vine.listed", "place"),
             ("shut", "vine.shut", "vine.listed", "sort"),
@@ -4566,7 +4572,7 @@ mod tests {
             .function(placed("vine.placed"))
             .function(listed(
                 "vine.listed",
-                List::new(one).scope(["place", "sort"]),
+                List::new(one).scope(["place", "rows", "sort"]),
             ))
             .function(listed("vine.half", List::new(one).scope(["sort"])))
             .i18n("en", r#"{ "vine": { "menu": { "one": "One" } } }"#);
@@ -4586,6 +4592,7 @@ mod tests {
                 "module vine: menu section system/area/list grows into vine.placed, which is not a registered list function",
                 "module vine: menu section system/area/lost grows from vine.gone, which is not a registered options function",
                 "module vine: menu section system/area/lost grows into vine.gone, which is not a registered list function",
+                "module vine: menu section system/area/narrow grows by the parameter rows, which the switcher of its section already chooses",
                 "module vine: menu section system/area/other grows from vine.placed, which is not a registered options function",
                 "module vine: menu section system/area/same grows by the parameter place, which the switcher of its section already chooses",
                 "module vine: menu section system/area/shut grows from vine.shut, which does not take scope.place",
