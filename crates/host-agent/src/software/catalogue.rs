@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -10,6 +10,7 @@ const PHP_COMMON: &str = "php-common";
 const APACHE_PHP: &str = "libapache2-mod-php";
 const EMBED_HEAD: &str = "libphp";
 const EMBED_TAIL: &str = "-embed";
+pub(crate) const MARIADB_SERVER: &str = "mariadb-server";
 const MARIADB_FAMILY: [&str; 2] = ["mariadb-", "libmariadb"];
 const MARIADB_PROVIDERS: &str = "mariadb-plugin-provider-";
 const MARIADB_VERSIONED: &str = "mariadb-server-";
@@ -392,6 +393,7 @@ pub(crate) enum Held {
 #[derive(Debug, Default)]
 pub(crate) struct Inventory {
     packages: BTreeMap<String, (Held, String)>,
+    leaving: BTreeSet<String>,
     cluster: Presence,
     mariadb_unfinished: bool,
 }
@@ -399,6 +401,7 @@ pub(crate) struct Inventory {
 impl Inventory {
     pub(crate) fn parse(text: &str) -> Self {
         let mut packages = BTreeMap::new();
+        let mut leaving = BTreeSet::new();
         for line in text.lines() {
             let mut fields = line.split('\t');
             let (Some(name), Some(status), Some(version)) =
@@ -411,6 +414,9 @@ impl Inventory {
                 (Some(b'i'), None | Some(b' ')) => Held::Whole,
                 _ => Held::Broken,
             };
+            if held == Held::Broken && matches!(status.as_bytes().first(), Some(b'r' | b'p')) {
+                leaving.insert(name.to_owned());
+            }
             packages
                 .entry(name.to_owned())
                 .and_modify(|(known, _)| {
@@ -422,6 +428,7 @@ impl Inventory {
         }
         Self {
             packages,
+            leaving,
             cluster: Presence::Absent,
             mariadb_unfinished: false,
         }
@@ -442,6 +449,10 @@ impl Inventory {
             .keys()
             .map(String::as_str)
             .find(|package| other_mysql(package))
+    }
+
+    pub(crate) fn leaving(&self, package: &str) -> bool {
+        self.leaving.contains(package)
     }
 
     pub(crate) fn state(&self, package: &str) -> Option<Held> {
@@ -560,6 +571,22 @@ mod tests {
         ] {
             let inventory = Inventory::parse(packages).with_mariadb_unfinished(unfinished);
             assert_eq!(mariadb.presence(&inventory), presence, "{packages}");
+        }
+    }
+
+    #[test]
+    fn a_package_is_leaving_only_when_dpkg_has_begun_to_remove_it() {
+        for (status, leaving) in [
+            ("rF ", true),
+            ("rH ", true),
+            ("pF ", true),
+            ("iF ", false),
+            ("iU ", false),
+            ("ri ", false),
+            ("rc ", false),
+        ] {
+            let inventory = Inventory::parse(&format!("mariadb-server\t{status}\t1:11.8.3\n"));
+            assert_eq!(inventory.leaving(MARIADB_SERVER), leaving, "{status}");
         }
     }
 

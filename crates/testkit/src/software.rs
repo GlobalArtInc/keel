@@ -44,6 +44,7 @@ const MARIADB_HOLDS: &str = "mariadb-holds";
 const MARIADB_LISTENS: &str = "mariadb-listens";
 const MARIADB_BREAKS: &str = "mariadb-breaks";
 const MARIADB_WAKES: &str = "mariadb-wakes";
+const MARIADB_SLEEPS: &str = "mariadb-sleeps";
 const MARIADB_STARTED_WITH: &str = "mariadb-started-with";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
@@ -71,7 +72,8 @@ if [ "$verb" = install ]; then
 fi
 if [ $mode = plan ]; then
   for name in $names; do
-    if [ "$verb" = remove ]; then echo "Remv $name [1]"; else echo "Inst $name (1 Debian:13 [all])"; fi
+    case $name in mariadb-*) version=1:11.8.9+ds-0+deb13u1 ;; *) version=1 ;; esac
+    if [ "$verb" = remove ]; then echo "Remv $name [$version]"; else echo "Inst $name ($version Debian:13 [all])"; fi
   done
   [ -f ROOT/foreign ] && cat ROOT/foreign
   exit 0
@@ -99,7 +101,7 @@ for name in $names; do
       mkdir -p ROOT/system/var/lib/mysql
       grep -q '^mysql:' ROOT/passwd || echo "mysql:x:$(id -u):$(id -g)::/nonexistent:/bin/false" >> ROOT/passwd
       cat ROOT/system/etc/mysql/mariadb.conf.d/*.cnf > ROOT/mariadb-started-with 2>/dev/null
-      echo active > ROOT/units/mariadb.service
+      [ -e ROOT/mariadb-sleeps ] || echo active > ROOT/units/mariadb.service
       echo enabled > ROOT/files/mariadb.service
       ;;
     'remove mariadb-server') echo inactive > ROOT/units/mariadb.service ;;
@@ -122,7 +124,7 @@ shift
 case " $* " in *' --now '*) now=1 ;; *) now= ;; esac
 for unit; do
   case $unit in -*) continue ;; esac
-  file=${unit%.service}.service
+  case $unit in *.socket) file=$unit ;; *) file=${unit%.service}.service ;; esac
   state=inactive
   [ -f "ROOT/units/$file" ] && state=$(cat "ROOT/units/$file")
   case $verb in
@@ -384,6 +386,10 @@ impl SoftwareHost {
 
     pub fn mariadb_wakes_with_dpkg(&self) -> io::Result<()> {
         self.set(MARIADB_WAKES, "")
+    }
+
+    pub fn mariadb_stays_down_after_apt(&self) -> io::Result<()> {
+        self.set(MARIADB_SLEEPS, "")
     }
 
     pub fn mariadb_started_with(&self) -> io::Result<String> {

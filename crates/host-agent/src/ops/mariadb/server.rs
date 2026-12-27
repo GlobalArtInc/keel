@@ -7,13 +7,14 @@ use crate::policy::Policy;
 use crate::process;
 use crate::protocol::Failure;
 
+pub(crate) const CLIENT_ENTRY: &str = CLIENT;
 const LOCAL: [&str; 3] = ["--host=localhost", "--protocol=socket", "--user=root"];
 const ASK_LIMIT: Duration = Duration::from_secs(20);
 const NAME_SHOWN: usize = 64;
 const ROLE: &str = "role";
 const OPEN: &str = "open";
 const CLOSED: &str = "closed";
-const HOLDINGS: &str = "SELECT 'keel-row' AS `k`, 'database' AS `t`, HEX(`SCHEMA_NAME`) AS `n`, '' AS `h` FROM `information_schema`.`SCHEMATA` WHERE BINARY `SCHEMA_NAME` NOT IN ('information_schema', 'keel_agent', 'mysql', 'performance_schema', 'sys') ORDER BY `SCHEMA_NAME` LIMIT 10;
+const HOLDINGS: &str = "SELECT 'keel-row' AS `k`, 'database' AS `t`, HEX(`SCHEMA_NAME`) AS `n`, '' AS `h` FROM `information_schema`.`SCHEMATA` WHERE BINARY `SCHEMA_NAME` NOT IN ('#mysql50#lost+found', 'information_schema', 'keel_agent', 'mysql', 'performance_schema', 'sys') ORDER BY `SCHEMA_NAME` LIMIT 10;
 SELECT 'keel-row' AS `k`, IF(`Host` = '', 'role', 'user') AS `t`, HEX(`User`) AS `n`, HEX(`Host`) AS `h` FROM `mysql`.`global_priv` WHERE NOT (`Host` = 'localhost' AND `User` IN ('debian-sys-maint', 'mariadb.sys', 'mysql', 'root')) AND NOT (`Host` = '' AND `User` = 'PUBLIC') ORDER BY `User`, `Host` LIMIT 10;";
 const EXPOSURE: &str = "SELECT 'keel-row' AS `k`, IF(@@GLOBAL.skip_networking, 'closed', 'open') AS `t`, COALESCE(HEX(@@GLOBAL.bind_address), '') AS `n`, '' AS `h`;
 SELECT 'keel-row' AS `k`, 'user' AS `t`, HEX(`User`) AS `n`, HEX(`Host`) AS `h` FROM `mysql`.`global_priv` WHERE `User` = '' OR (`User` = 'root' AND `Host` <> 'localhost') ORDER BY `User`, `Host` LIMIT 10;";
@@ -175,6 +176,7 @@ mod tests {
             "{asked}"
         );
         assert!(!asked.contains("Priv"), "{asked}");
+        assert!(asked.contains("'#mysql50#lost+found'"), "{asked}");
     }
 
     #[test]

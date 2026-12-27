@@ -2,7 +2,9 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::sync::Arc;
 
-use keel_host::api::{Host, HostExecutor, Origin, SoftwareFailure, SoftwarePresence};
+use keel_host::api::{
+    Host, HostExecutor, Origin, SoftwareFailure, SoftwarePresence, SoftwareProgram,
+};
 use keel_testkit::{Harness, SoftwareHost};
 
 const UNIT: &str = "mariadb.service";
@@ -11,6 +13,8 @@ const LOCAL_ONLY: &str = "[mysqld]\nbind-address = 127.0.0.1\n";
 const DATA: &str = "var/lib/mysql";
 const VERSION: &str = "1:11.8.3-0+deb13u1";
 const LISTENER: &str = "   0: 00000000:0CEA 00000000:0000 0A 00000000:00000000\n";
+const LOCAL_LISTENER: &str = "   0: 0100007F:0CEA 00000000:0000 0A 00000000:00000000\n";
+const SOCKET: &str = "mariadb.socket";
 const CHANGES: [&str; 5] = [
     "apt-get install",
     "apt-get remove",
@@ -86,10 +90,14 @@ impl Site {
         self.host().software().progress(job, 0).await.unwrap().error
     }
 
-    async fn presence(&self) -> SoftwarePresence {
+    async fn program(&self) -> SoftwareProgram {
         let list = self.host().software().list().await.unwrap();
         let mut programs = list.programs.into_iter();
-        let program = programs.find(|one| one.id == "mariadb").unwrap();
+        programs.find(|one| one.id == "mariadb").unwrap()
+    }
+
+    async fn presence(&self) -> SoftwarePresence {
+        let program = self.program().await;
         assert!(program.installable && program.removable && program.allowed);
         program.state
     }
@@ -214,9 +222,97 @@ async fn what_stands_in_the_way_of_an_installation_is_refused_before_anything_ch
     site.harness.finish().await;
 
     let closed = Site::under("services: [nginx]").await;
-    assert_eq!(key(closed.install().await), "host.error.policy");
-    assert_eq!(closed.changes(), Vec::<String>::new());
+    let program = closed.program().await;
+    let missing = program.missing.expect("the policy lacks the service");
+    assert!(!program.allowed);
+    assert_eq!(
+        (missing.key.as_str(), missing.add.as_slice()),
+        ("services", ["mariadb".to_owned()].as_slice())
+    );
+    let refused = closed.host().software().install("mariadb", &[]).await;
+    assert_eq!(refused.unwrap_err().key(), "host.error.policy");
     closed.harness.finish().await;
+}
+
+#[tokio::test]
+async fn data_the_package_would_move_away_is_not_installed_over() {
+    let site = Site::new().await;
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.remove().await, None);
+    let changes = site.changes();
+    let flag = site.server.system(&format!("{DATA}/debian-12.3.flag"));
+    fs::write(&flag, "").unwrap();
+    let failure = site.install().await.expect("the data is newer");
+    assert_eq!(failure.key, "host.error.foreign");
+    assert!(
+        failure.detail.contains("is of version 12.3")
+            && failure.detail.contains("it would rename the directory"),
+        "{}",
+        failure.detail
+    );
+    assert_eq!(site.changes(), changes);
+    assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    assert!(flag.exists());
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_installation_over_an_interrupted_removal_treats_the_server_as_one_that_was_there() {
+    let site = Site::standing().await;
+    site.server.mariadb_listens("0.0.0.0").unwrap();
+    site.server
+        .package("mariadb-server", "rF ", VERSION)
+        .unwrap();
+    site.server.unit(UNIT, "inactive").unwrap();
+    site.server.left_mark("mariadb.removing").unwrap();
+    site.server.also_plans("Remv nginx [1]\n").unwrap();
+    assert_eq!(key(site.install().await), "host.error.conflict");
+    assert_eq!(site.changes(), Vec::<String>::new());
+    assert_eq!(site.presence().await, SoftwarePresence::Partial);
+
+    site.server.also_plans("").unwrap();
+    site.server.mariadb_stays_down_after_apt().unwrap();
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.unit(), "active");
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    let changes = site.changes();
+    assert!(
+        !changes.iter().any(|call| call.contains("able --now")),
+        "{changes:?}"
+    );
+    assert!(!site.server.system("etc/mysql").exists());
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_new_server_is_not_taken_at_its_word_about_the_network() {
+    let site = Site::standing().await;
+    let unchecked = || {
+        site.server.left_mark("mariadb.installing").unwrap();
+        site.server.unit(UNIT, "active").unwrap();
+        site.server.unit_file(UNIT, "enabled").unwrap();
+    };
+    unchecked();
+    site.server.listeners(LISTENER).unwrap();
+    assert_eq!(key(site.install().await), "host.error.foreign");
+    assert_eq!(site.unit(), "inactive");
+
+    unchecked();
+    site.server.listeners(LOCAL_LISTENER).unwrap();
+    site.server.unit_file(SOCKET, "enabled").unwrap();
+    let failure = site.install().await.expect("the socket opens the port");
+    assert_eq!(failure.key, "host.error.foreign");
+    assert!(failure.detail.contains(SOCKET), "{}", failure.detail);
+    assert_eq!(site.unit(), "inactive");
+    let calls = site.server.calls().unwrap();
+    let touched = |call: &&String| call.contains(SOCKET) && !call.starts_with("systemctl show ");
+    assert_eq!(calls.iter().find(touched), None);
+
+    unchecked();
+    site.server.unit_file(SOCKET, "disabled").unwrap();
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    site.harness.finish().await;
 }
 
 #[tokio::test]
@@ -363,8 +459,57 @@ async fn a_removal_cut_short_is_finished_without_asking_a_server_that_is_already
     site.server.unit(UNIT, "inactive").unwrap();
     assert_eq!(key(site.remove().await), "host.error.stopped");
     site.server.left_mark("mariadb.removing").unwrap();
+    site.server
+        .package("mariadb-server", "iF ", VERSION)
+        .unwrap();
+    assert_eq!(key(site.remove().await), "host.error.stopped");
+    site.server
+        .package("mariadb-server", "rF ", VERSION)
+        .unwrap();
     assert_eq!(site.presence().await, SoftwarePresence::Partial);
     assert_eq!(site.remove().await, None);
     assert_eq!(site.presence().await, SoftwarePresence::Absent);
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_removal_apt_refuses_leaves_the_server_running_and_whole() {
+    let site = Site::standing().await;
+    site.server
+        .refuses("E: Sub-process /usr/bin/dpkg returned an error code (1)")
+        .unwrap();
+    assert_eq!(key(site.remove().await), "host.error.exec_failed");
+    assert_eq!(site.unit(), "active");
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    let changes = site.changes();
+    assert!(
+        changes.len() == 1 && changes[0].starts_with("apt-get remove "),
+        "{changes:?}"
+    );
+    site.harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_package_operations_do_not_touch_the_server() {
+    let site = Site::under(
+        "services: [mariadb]\n  packages: { allow: [mariadb-server, mariadb-server-core, mariadb-client] }",
+    )
+    .await;
+    site.server
+        .also_plans("Remv mariadb-server [1:11.8.9]\n")
+        .unwrap();
+    let host = site.host();
+    let packages = host.pkg();
+    let refused = [
+        packages.install(&["mariadb-server"]).await.unwrap_err(),
+        packages.remove(&["mariadb-server"]).await.unwrap_err(),
+        packages.remove(&["mariadb-server-core"]).await.unwrap_err(),
+        packages.remove(&["mariadb-client"]).await.unwrap_err(),
+    ];
+    for error in refused {
+        assert_eq!(error.key(), "host.error.policy");
+    }
+    assert_eq!(packages.get("mariadb-server").await.unwrap(), None);
+    assert_eq!(site.changes(), Vec::<String>::new());
     site.harness.finish().await;
 }

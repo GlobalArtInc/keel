@@ -156,13 +156,14 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
         .iter()
-        .map(|program| described(program, &inventory, &grant, reason.as_deref()))
+        .map(|program| described(policy, program, &inventory, &grant, reason.as_deref()))
         .collect();
     let job = running(policy, desk)?.map(|running| running.id);
     Ok(json!({ "job": job, "programs": programs }))
 }
 
 fn described(
+    policy: &Policy,
     program: &Program,
     inventory: &Inventory,
     grant: &Grant<'_>,
@@ -171,7 +172,9 @@ fn described(
     let version = inventory
         .php_version()
         .unwrap_or_else(|| program.release.to_owned());
-    let missing = grant.program(program);
+    let missing = grant
+        .program(program)
+        .or_else(|| grant::unserved(policy, program));
     let presence = program.presence(inventory);
     let packages: Vec<Value> = program
         .listed_packages(inventory)
@@ -286,7 +289,9 @@ fn granted(
 ) -> Result<(), Failure> {
     let grant = Grant::of(policy);
     let missing = if modules.is_empty() {
-        grant.program(program)
+        grant
+            .program(program)
+            .or_else(|| grant::unserved(policy, program))
     } else {
         modules
             .iter()

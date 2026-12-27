@@ -285,7 +285,13 @@ impl<'p> Run<'p> {
             return Err(Failure::new(ERROR_CONFLICT, detail));
         }
         match self.job.action {
-            Action::Install => offered(order.program, &plan, &inventory),
+            Action::Install => {
+                offered(order.program, &plan, &inventory)?;
+                if order.program.kind == Kind::Mariadb {
+                    self.keep_mariadb_data(&plan)?;
+                }
+                Ok(())
+            }
             Action::Remove => Ok(()),
         }
     }
