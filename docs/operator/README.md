@@ -860,8 +860,9 @@ Other ways to call it:
   you when a copy is left out because of its key, the password or its signature. It cannot notice
   one thing: when the new key and all copies under it were deleted, it sees only the earlier ones and takes
   the newest of them. Look at its time and compare it with your schedule before you restore it.
-- When several servers send to one folder, the command names them and fetches nothing. Choose with
-  `--server <name>`.
+- When several servers send to one folder, `--server` with the name or the id of the installation is always
+  needed: without it the command names the servers, also one that has nothing readable there, and
+  fetches nothing.
 - When there are too many servers, copies or keys to go through, name the server with `--server` and the id of
   its installation, or the copy with `--id`. Both are in the names in the bucket:
   `v1/<installation>/panel/<id>.age`. Over 200 servers only `--server` helps.

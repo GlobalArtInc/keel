@@ -826,9 +826,11 @@ kept an earlier key file can sign a description of his own with a time later tha
 does not tell which key is the last one. `keel backup fetch` takes the newest copy of a server by itself only
 when one identity opens all copies of this server that can be read, and none of its copies is left out because
 of its key, the password or its signature. Identities are compared by their public halves: one identity under two
-`keyId` is one key. Otherwise the command lists the copies, numbers the keys and asks for `--id`. One case
-stays open: when the new key and all copies under it are deleted from the bucket, only the earlier ones are
-left, and nothing there shows that others existed.
+`keyId` is one key. Otherwise the command lists the copies, numbers the keys and asks for `--id`. Without
+`--server` and `--id` it chooses only when the folder has copies of one server, and a server whose copies
+cannot be read, for whatever reason, counts as well, so damage to one server does not put another in its
+place. One case stays open: when the new key and all copies under it are deleted from the bucket, only the
+earlier ones are left, and nothing there shows that others existed.
 
 **The order.** First the signature over the bytes of `body`, then that `id`, `kind`, `instance` and `keyId`
 fit the name the description lies under and that `bytes` is the length of the object, and only then

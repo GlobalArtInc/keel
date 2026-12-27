@@ -129,7 +129,7 @@ pub(crate) enum FetchError {
     #[error("there is no copy of the server {0}; --list shows the copies")]
     NoServer(String),
     #[error(
-        "the storage holds copies of {} servers; name one with --server, or one copy with --id:\n{}",
+        "the storage holds copies of {} servers; name one with --server, by its name or the id of its installation, or one copy with --id:\n{}",
         .0.len(),
         .0.join("\n")
     )]
@@ -183,10 +183,13 @@ impl Runtime {
         let plan = planned(&copies, &unread, &args, &config.data_dir, |id| {
             search.passphrase(id)
         });
-        if !matches!(plan, Err(FetchError::Choice { .. })) {
-            for copy in &unread {
-                eprintln!("warning: {} is left out: {}", copy.object, copy.why);
-            }
+        let is_told = |left: &&UnreadCopy| match &plan {
+            Ok(plan) => args.server.is_none() || left.instance == plan.copy.instance,
+            Err(FetchError::Choice { .. } | FetchError::Servers(_)) => false,
+            Err(_) => true,
+        };
+        for copy in unread.iter().filter(is_told) {
+            eprintln!("warning: {} is left out: {}", copy.object, copy.why);
         }
         let Plan {
             copy,
@@ -416,7 +419,8 @@ fn planned<'a>(
     passphrase: impl FnOnce(Id) -> Option<Zeroizing<String>>,
 ) -> Result<Plan<'a>, FetchError> {
     let server = args.server.as_deref();
-    let copy = chosen(copies, server)?;
+    let is_named = server.is_some() || args.id.is_some();
+    let copy = chosen(copies, if is_named { &[] } else { unread }, server)?;
     if args.id.is_none()
         && let Some(why) = doubted(copies, unread, copy)
     {
@@ -464,13 +468,9 @@ fn beside(archive: &Path, given: Option<&Path>) -> Result<PathBuf, FetchError> {
 }
 
 fn doubted(copies: &[FoundCopy], unread: &[UnreadCopy], chosen: &FoundCopy) -> Option<String> {
-    let is_left_out = unread.iter().any(|copy| {
-        copy.instance == chosen.instance
-            && matches!(
-                copy.why,
-                Unreadable::Key | Unreadable::Password | Unreadable::Signature
-            )
-    });
+    let is_left_out = unread
+        .iter()
+        .any(|copy| copy.instance == chosen.instance && is_closed(copy.why));
     let has_other_keys = copies
         .iter()
         .any(|copy| copy.instance == chosen.instance && copy.key != chosen.key);
@@ -488,7 +488,18 @@ fn is_of(copy: &FoundCopy, server: &str) -> bool {
     copy.server == server || copy.instance.to_string() == server
 }
 
-fn chosen<'a>(copies: &'a [FoundCopy], server: Option<&str>) -> Result<&'a FoundCopy, FetchError> {
+fn is_closed(why: Unreadable) -> bool {
+    matches!(
+        why,
+        Unreadable::Key | Unreadable::Password | Unreadable::Signature
+    )
+}
+
+fn chosen<'a>(
+    copies: &'a [FoundCopy],
+    unread: &[UnreadCopy],
+    server: Option<&str>,
+) -> Result<&'a FoundCopy, FetchError> {
     if copies.is_empty() {
         return Err(FetchError::Unread);
     }
@@ -498,25 +509,30 @@ fn chosen<'a>(copies: &'a [FoundCopy], server: Option<&str>) -> Result<&'a Found
             newest.entry(copy.instance).or_insert(copy);
         }
     }
-    let mut newest = newest.into_values();
-    match (newest.next(), newest.len()) {
-        (None, _) => Err(FetchError::NoServer(server.unwrap_or_default().to_owned())),
-        (Some(copy), 0) => Ok(copy),
-        (Some(first), _) => Err(FetchError::Servers(
-            std::iter::once(first)
-                .chain(newest)
-                .map(|copy| {
-                    format!(
-                        "  {} (installation {}), the newest copy {} of {}",
-                        copy.server,
-                        copy.instance,
-                        copy.id,
-                        copy.at.format(MOMENT)
-                    )
-                })
-                .collect(),
-        )),
+    let Some(first) = newest.values().next().copied() else {
+        return Err(FetchError::NoServer(server.unwrap_or_default().to_owned()));
+    };
+    let others: BTreeMap<Id, Unreadable> = unread
+        .iter()
+        .filter(|copy| !newest.contains_key(&copy.instance))
+        .map(|copy| (copy.instance, copy.why))
+        .collect();
+    if newest.len() + others.len() == 1 {
+        return Ok(first);
     }
+    let named = newest.values().map(|copy| {
+        format!(
+            "  {} (installation {}), the newest copy {} of {}",
+            copy.server,
+            copy.instance,
+            copy.id,
+            copy.at.format(MOMENT)
+        )
+    });
+    let nameless = others.iter().map(|(instance, why)| {
+        format!("  a server without a readable name (installation {instance}): {why}")
+    });
+    Err(FetchError::Servers(named.chain(nameless).collect()))
 }
 
 fn later<'a>(copies: &'a [FoundCopy], chosen: &FoundCopy) -> Option<&'a FoundCopy> {
@@ -808,7 +824,7 @@ mod tests {
             one("01J8B0000000000000000000B2", "2026-12-02T02:00:00Z"),
             one("01J8B0000000000000000000B1", "2026-12-01T02:00:00Z"),
         ];
-        assert_eq!(chosen(&copies, None).unwrap(), &copies[0]);
+        assert_eq!(chosen(&copies, &[], None).unwrap(), &copies[0]);
         assert_eq!(later(&copies, &copies[0]), None);
         copies[1].taken_at = "2026-12-03T02:00:00Z".parse().unwrap();
         assert_eq!(later(&copies, &copies[0]), Some(&copies[1]));
@@ -819,18 +835,18 @@ mod tests {
             "two.example.com",
             "2026-11-30T02:00:00Z",
         ));
-        let error = chosen(&copies, None).unwrap_err().to_string();
+        let error = chosen(&copies, &[], None).unwrap_err().to_string();
         for part in ["2 servers", "one.example.com", "two.example.com", SECOND] {
             assert!(error.contains(part), "{error}");
         }
         for server in ["two.example.com", SECOND] {
-            assert_eq!(chosen(&copies, Some(server)).unwrap(), &copies[2]);
+            assert_eq!(chosen(&copies, &[], Some(server)).unwrap(), &copies[2]);
         }
         assert!(matches!(
-            chosen(&copies, Some("three.example.com")),
+            chosen(&copies, &[], Some("three.example.com")),
             Err(FetchError::NoServer(_))
         ));
-        assert!(matches!(chosen(&[], None), Err(FetchError::Unread)));
+        assert!(matches!(chosen(&[], &[], None), Err(FetchError::Unread)));
     }
 
     #[test]
@@ -848,10 +864,7 @@ mod tests {
             planned(copies, unread, args, directory.path(), |_| None).map(|plan| plan.copy.id)
         };
         let bare = FetchArgs::default();
-        let passed = [
-            left(SECOND, Unreadable::Key),
-            left(FIRST, Unreadable::Format),
-        ];
+        let passed = [left(FIRST, Unreadable::Format)];
         assert_eq!(taken(&copies, &passed, &bare).unwrap(), copies[0].id);
 
         copies[1].key = 2;
@@ -878,6 +891,34 @@ mod tests {
                 ..FetchArgs::default()
             };
             assert_eq!(taken(&copies[..1], &unread, &by_id).unwrap(), copies[0].id);
+        }
+    }
+
+    #[test]
+    fn a_server_whose_copies_cannot_be_read_is_a_server_too() {
+        let mut copies = [copy(
+            "01J8B0000000000000000000B2",
+            FIRST,
+            "one.example.com",
+            "2026-12-02T02:00:00Z",
+        )];
+        copies[0].keel = VERSION.to_owned();
+        let directory = tempfile::tempdir().unwrap();
+        let taken = |why: Unreadable, server: Option<&str>| {
+            let unread = [left(SECOND, why)];
+            let args = FetchArgs {
+                server: server.map(str::to_owned),
+                ..FetchArgs::default()
+            };
+            planned(&copies, &unread, &args, directory.path(), |_| None).map(|plan| plan.copy.id)
+        };
+        for why in [Unreadable::Key, Unreadable::NotDescribed] {
+            let error = taken(why, None).unwrap_err().to_string();
+            for part in ["2 servers", "one.example.com", SECOND, "--server"] {
+                assert!(error.contains(part), "{error}");
+            }
+            let named = taken(why, Some("one.example.com"));
+            assert_eq!(named.unwrap(), copies[0].id);
         }
     }
 
