@@ -27,6 +27,59 @@
         "minimum": 1,
         "maximum": 30,
         "default": 7
+      },
+      "mode": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HostingBackupMode"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "keepLocal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 30,
+        "default": null,
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "keepRemote": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 365,
+        "default": null,
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "default": null,
+        "x-keel": {
+          "level": "admin",
+          "options": "backup.storage.options"
+        }
       }
     },
     "required": [
@@ -39,6 +92,13 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "HostingBackupMode": {
+        "type": "string",
+        "enum": [
+          "own",
+          "off"
+        ]
       }
     }
   },
@@ -69,6 +129,32 @@
         "type": "string",
         "format": "date-time"
       },
+      "mode": {
+        "type": "string"
+      },
+      "keepLocal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "keepRemote": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "admin"
+        }
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"
@@ -86,6 +172,7 @@
       "schedule",
       "keep",
       "nextAt",
+      "mode",
       "createdAt",
       "updatedAt"
     ]

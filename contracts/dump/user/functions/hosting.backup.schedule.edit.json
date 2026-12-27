@@ -39,6 +39,13 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "HostingBackupMode": {
+        "type": "string",
+        "enum": [
+          "own",
+          "off"
+        ]
       }
     }
   },
@@ -69,11 +76,28 @@
         "type": "string",
         "format": "date-time"
       },
-      "createdAt": {
+      "mode": {
+        "type": "string"
+      },
+      "keepLocal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "keepRemote": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       },
-      "updatedAt": {
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       }
@@ -86,6 +110,7 @@
       "schedule",
       "keep",
       "nextAt",
+      "mode",
       "createdAt",
       "updatedAt"
     ]

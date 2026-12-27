@@ -1,0 +1,94 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.rule.edit",
+  "module": "hosting_backup",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.manage"
+  },
+  "params": {
+    "title": "RuleEdit",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "schedule": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "keepLocal": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 30
+      },
+      "keepRemote": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0,
+        "maximum": 365
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "default": null,
+        "x-keel": {
+          "options": "backup.storage.options"
+        }
+      }
+    },
+    "required": [
+      "enabled",
+      "schedule",
+      "keepLocal",
+      "keepRemote"
+    ]
+  },
+  "result": {
+    "title": "HostingBackupRule",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "schedule": {
+        "type": "string"
+      },
+      "keepLocal": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "keepRemote": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "storage": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "nextAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "enabled",
+      "schedule",
+      "keepLocal",
+      "keepRemote"
+    ]
+  }
+}

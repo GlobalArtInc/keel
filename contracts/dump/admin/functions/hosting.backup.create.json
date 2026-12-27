@@ -84,6 +84,27 @@
           "null"
         ]
       },
+      "local": {
+        "type": "boolean"
+      },
+      "storageId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "unsent": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "admin"
+        }
+      },
       "createdAt": {
         "type": "string",
         "format": "date-time"
@@ -103,6 +124,7 @@
       "mailboxes",
       "scheduled",
       "state",
+      "local",
       "createdAt",
       "updatedAt"
     ]
