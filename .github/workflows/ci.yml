@@ -381,9 +381,6 @@ jobs:
       - name: The release workflow against a directory
         run: hack/check-release.sh target/debug/keel
 
-      - name: Conformance against the binary with dns alone, panel alone and both
-        run: hack/conformance.sh target/debug/keel
-
       - name: The descriptor dump, the OpenAPI document and the custom-views share against the binary
         run: hack/descriptors.sh target/debug/keel
 
@@ -392,6 +389,61 @@ jobs:
 
       - name: Documents against the code
         run: hack/check-docs.sh target/debug/keel
+
+      - name: No test database remains
+        run: hack/check-test-databases.sh
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
+  conformance:
+    name: conformance against the binary
+    needs: [scope, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.scope.outputs.binary == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - name: Fetch the binary
+        uses: actions/download-artifact@v4
+        with:
+          name: keel-debug
+          path: target/debug
+
+      - name: Make the binary executable
+        run: chmod +x target/debug/keel
+
+      - name: Conformance against the binary with dns alone, panel alone and both
+        run: hack/conformance.sh target/debug/keel
 
       - name: No test database remains
         run: hack/check-test-databases.sh
@@ -495,11 +547,16 @@ jobs:
         run: df -h /
 
   bundles:
-    name: feature sets of the binary
+    name: feature sets of the binary, ${{ matrix.sets }}
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.bundles == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        sets: [demo-dns, kube-panel, containers-plugins]
 
     steps:
       - name: Checkout
@@ -517,24 +574,31 @@ jobs:
           password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
 
       - name: The binary without the demo bundle
+        if: matrix.sets == 'demo-dns'
         run: cargo test -p keel-bin --no-default-features
 
       - name: The binary with the demo bundle and without the host module
+        if: matrix.sets == 'demo-dns'
         run: cargo build -p keel-bin --no-default-features --features demo
 
       - name: The binary with the dns bundle alone
+        if: matrix.sets == 'demo-dns'
         run: cargo build -p keel-bin --no-default-features --features dns
 
       - name: The binary with the kube bundle alone
+        if: matrix.sets == 'kube-panel'
         run: cargo build -p keel-bin --no-default-features --features kube
 
       - name: The binary with the panel bundle alone
+        if: matrix.sets == 'kube-panel'
         run: cargo build -p keel-bin --no-default-features --features panel
 
       - name: The binary with the containers bundle alone
+        if: matrix.sets == 'containers-plugins'
         run: cargo build -p keel-bin --no-default-features --features containers
 
       - name: The binary with the plugin host
+        if: matrix.sets == 'containers-plugins'
         run: cargo check -p keel-bin --features plugins
 
       - name: Show the disk
@@ -860,7 +924,7 @@ jobs:
         run: pnpm test --shard=2/2
 
   frontend:
-    name: frontend lint, format, build, storybook
+    name: frontend lint, format, build
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
@@ -898,6 +962,37 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Stamp the version of @globalart/keel
+        run: node tools/stamp.mjs
+
+      - name: Dry run of the publication of @globalart/keel
+        working-directory: frontend/dist/keel
+        run: pnpm publish --dry-run --no-git-checks
+
+  storybook:
+    name: storybook, stories and accessibility
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.frontend == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Build Storybook
         run: pnpm build-storybook
 
@@ -925,13 +1020,6 @@ jobs:
           name: storybook-static
           path: frontend/storybook-static
           if-no-files-found: error
-
-      - name: Stamp the version of @globalart/keel
-        run: node tools/stamp.mjs
-
-      - name: Dry run of the publication of @globalart/keel
-        working-directory: frontend/dist/keel
-        run: pnpm publish --dry-run --no-git-checks
 
   rehearsal:
     name: dependency rehearsal
@@ -991,7 +1079,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [scope, lint, test, build, binary, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, frontend-tests, frontend, rehearsal]
+    needs: [scope, lint, test, build, binary, conformance, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, frontend-tests, frontend, storybook, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -1006,6 +1094,7 @@ jobs:
                 "lint": $scope.lint,
                 "build": $scope.build,
                 "binary": $scope.binary,
+                "conformance": $scope.binary,
                 "browser": $scope.browser,
                 "bundles": $scope.bundles,
                 "system": $scope.system,
@@ -1017,6 +1106,7 @@ jobs:
                 "containers-agent": $scope.containers_agent,
                 "frontend-tests": $scope.frontend,
                 "frontend": $scope.frontend,
+                "storybook": $scope.frontend,
                 "test": (if $scope.tests == "[]" then "false" else "true" end),
                 "rehearsal": (if $event == "pull_request" then "false" else "true" end)
               } as $needed

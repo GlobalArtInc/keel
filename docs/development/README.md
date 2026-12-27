@@ -106,16 +106,21 @@ env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
 hack/check-test-databases.sh
 ```
 
-The job `bundles` builds the binary with other feature sets:
+The job `bundles` builds the binary with other feature sets, in three groups that run side by
+side, `demo-dns`, `kube-panel` and `containers-plugins`:
 
 ```
 cargo test -p keel-bin --no-default-features
 cargo build -p keel-bin --no-default-features --features demo
 cargo build -p keel-bin --no-default-features --features dns
+cargo build -p keel-bin --no-default-features --features kube
 cargo build -p keel-bin --no-default-features --features panel
+cargo build -p keel-bin --no-default-features --features containers
+cargo check -p keel-bin --features plugins
 ```
 
-The job `build` builds the binary once, and the jobs `binary` and `browser` run it:
+The job `build` builds the binary once, and the jobs `binary`, `conformance` and `browser` run it;
+`conformance` runs `hack/conformance.sh` alone:
 
 ```
 cargo build -p keel-bin
@@ -140,8 +145,8 @@ pnpm test --shard=1/2
 pnpm test --shard=2/2
 ```
 
-The job `frontend` runs the other checks of the workspace in `frontend/`, the last command in
-`frontend/dist/keel` after the version stamp:
+The job `frontend` runs the lint, the format check, the build and the publication dry run of the
+workspace in `frontend/`, the last command in `frontend/dist/keel` after the version stamp:
 
 ```
 pnpm install --frozen-lockfile
@@ -150,12 +155,19 @@ git diff --exit-code
 pnpm lint
 pnpm format
 pnpm build
+node tools/stamp.mjs
+pnpm publish --dry-run --no-git-checks
+```
+
+The job `storybook` builds the static Storybook in `frontend/` and runs every story and its
+accessibility check against it:
+
+```
+pnpm install --frozen-lockfile
 pnpm build-storybook
 pnpm exec http-server storybook-static --port 6006 --silent &
 pnpm exec wait-on http://127.0.0.1:6006/index.json
 pnpm test-storybook
-node tools/stamp.mjs
-pnpm publish --dry-run --no-git-checks
 ```
 
 The job `rehearsal` builds the shell and then `bin/keel` in a throwaway workspace whose `dns`
@@ -197,8 +209,9 @@ workspace, and the sample config parsing. `hack/check-release.sh` runs the relea
 `hack/release.py --dry-run` into a directory, verifies the manifests it signed with `keel-release
 verify`, checks the archive, its digest and the unpacked binary's version, feeds the beta channel
 of the dry run to `keel privileged update --from-request` in a temporary tree with a stub
-`systemctl`, and exercises the refusals. The three builds with `--no-default-features` hold the
-binary with the `demo`, the `dns` and the `panel` bundle alone to compiling. The frame parser
+`systemctl`, and exercises the refusals. The builds with `--no-default-features` hold the
+binary with each of the `demo`, `dns`, `kube`, `panel` and `containers` bundles alone to compiling,
+and `cargo check` with the feature `plugins` the plugin host. The frame parser
 of the host agent and the manifest verifier are fuzzed by bounded property tests inside `cargo
 test`, and so are the template inputs of `panel` and the MariaDB statement
 builder. `hack/check-docs.sh` holds the documents to the code: the names M1 to M6 introduced are
