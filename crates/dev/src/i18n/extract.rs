@@ -76,6 +76,35 @@ fn require_item(required: &mut Vec<Required>, item: &BootMenuItem) {
         key: item.label.clone(),
         shared: None,
     });
+    if let Some(switcher) = &item.switcher {
+        let owner = format!("menu switcher {}", item.path);
+        let links = [
+            ("all", &switcher.all),
+            ("edit", &switcher.edit),
+            ("create", &switcher.create),
+        ];
+        required.push(Required {
+            owner: owner.clone(),
+            key: switcher.label.clone(),
+            shared: None,
+        });
+        for (name, link) in links {
+            if let Some(link) = link {
+                required.push(Required {
+                    owner: format!("{owner} {name}"),
+                    key: link.label.clone(),
+                    shared: None,
+                });
+            }
+        }
+        if let Some(narrow) = &switcher.narrow {
+            required.push(Required {
+                owner: format!("{owner} narrow"),
+                key: narrow.label.clone(),
+                shared: None,
+            });
+        }
+    }
     for child in &item.children {
         require_item(required, child);
     }
@@ -169,6 +198,7 @@ pub fn extract(
 pub(super) mod tests {
     use std::collections::BTreeMap;
 
+    use keel_types::{BootSwitcher, BootSwitcherLink, BootSwitcherNarrow};
     use serde_json::Value;
 
     use super::super::tests::projects as fixture;
@@ -198,6 +228,11 @@ pub(super) mod tests {
             icon: None,
             badge: None,
             order: 0,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            narrowed: false,
+            divided: false,
             children: Vec::new(),
         };
         let section = BootMenuItem {
@@ -220,6 +255,65 @@ pub(super) mod tests {
                     "keel.principal.list.title"
                 ),
                 ("menu node system/health", "keel.health.title"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_menu_of_a_product_requires_the_labels_of_its_switcher_and_of_its_branches() {
+        let item = |path: &str, label: &str, children: Vec<BootMenuItem>| BootMenuItem {
+            path: path.into(),
+            label: label.into(),
+            func: "note.list".into(),
+            kind: None,
+            icon: None,
+            badge: None,
+            order: 0,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            narrowed: false,
+            divided: false,
+            children,
+        };
+        let entry = item("demo/notes/drafts/mine", "note.menu.mine", Vec::new());
+        let branch = item("demo/notes/drafts", "note.menu.drafts", vec![entry]);
+        let section = BootMenuItem {
+            own_menu: true,
+            switcher: Some(BootSwitcher {
+                label: "note.menu.book".into(),
+                func: "note.book.options".into(),
+                param: "book".into(),
+                all: Some(BootSwitcherLink {
+                    func: "note.book.list".into(),
+                    label: "note.menu.books".into(),
+                }),
+                edit: None,
+                create: None,
+                narrow: Some(BootSwitcherNarrow {
+                    also: Vec::new(),
+                    label: "note.menu.chapters".into(),
+                    func: "note.chapter.options".into(),
+                    param: "chapters".into(),
+                }),
+            }),
+            ..item("demo/notes", "note.menu.title", vec![branch])
+        };
+        let mut required = Vec::new();
+        require_item(&mut required, &section);
+        let pairs: Vec<(&str, &str)> = required
+            .iter()
+            .map(|required| (required.owner.as_str(), required.key.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("menu section demo/notes", "note.menu.title"),
+                ("menu switcher demo/notes", "note.menu.book"),
+                ("menu switcher demo/notes all", "note.menu.books"),
+                ("menu switcher demo/notes narrow", "note.menu.chapters"),
+                ("menu section demo/notes/drafts", "note.menu.drafts"),
+                ("menu node demo/notes/drafts/mine", "note.menu.mine"),
             ]
         );
     }
@@ -289,11 +383,23 @@ pub(super) mod tests {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect();
-        assert_eq!(names, ["keel-core", "keel-demo", "keel-dns", "keel-panel"]);
+        assert_eq!(
+            names,
+            [
+                "keel-containers",
+                "keel-core",
+                "keel-demo",
+                "keel-dns",
+                "keel-kube",
+                "keel-panel"
+            ]
+        );
+        let containers = read(&out.join("keel-containers.en.json"));
         let core = read(&out.join("keel-core.en.json"));
         let demo = read(&out.join("keel-demo.en.json"));
-        assert_eq!(extracted.files[0].1, core.len());
-        assert_eq!(extracted.files[1].1, demo.len());
+        assert_eq!(extracted.files[0].1, containers.len());
+        assert_eq!(extracted.files[1].1, core.len());
+        assert_eq!(extracted.files[2].1, demo.len());
         assert_eq!(
             demo.get("note.list.title").map(String::as_str),
             Some("Notes")
@@ -319,7 +425,8 @@ pub(super) mod tests {
         );
         assert!(text.ends_with("\"\n}\n"), "{text}");
         assert!(extracted.to_string().starts_with(&format!(
-            "keel-core: {} keys\nkeel-demo: {} keys\n",
+            "keel-containers: {} keys\nkeel-core: {} keys\nkeel-demo: {} keys\n",
+            containers.len(),
             core.len(),
             demo.len()
         )));
@@ -355,7 +462,7 @@ pub(super) mod tests {
         match extract(&dump, &partial, None, "en", &repository, &out).unwrap_err() {
             Error::Unplaced { origin, key } => {
                 assert_eq!(origin, "the admin en catalogue of the dump");
-                assert_eq!(key, "audit.column.actorLogin");
+                assert_eq!(key, "audit.column.accountId");
             }
             other => panic!("expected an unplaced key, got {other}"),
         }

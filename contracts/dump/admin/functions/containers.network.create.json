@@ -1,0 +1,91 @@
+{
+  "keel": 1,
+  "name": "containers.network.create",
+  "module": "containers",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.network.manage"
+  },
+  "params": {
+    "title": "ContainersNetworkCreate",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63,
+        "x-ui": {
+          "help": "containers.network.hint.name"
+        }
+      },
+      "internal": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "help": "containers.network.hint.internal"
+        }
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "title": "ContainersAccepted",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      },
+      "operation": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "task",
+      "operation",
+      "name",
+      "server"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.network.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "internal"
+        ]
+      }
+    ]
+  }
+}

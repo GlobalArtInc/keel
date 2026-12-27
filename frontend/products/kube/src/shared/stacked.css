@@ -1,0 +1,36 @@
+@container (max-width: 520px) {
+  table,
+  tbody,
+  tr,
+  td {
+    display: block;
+  }
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--phx-line);
+  }
+  tr:first-child {
+    padding-top: 0;
+  }
+  tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  td {
+    padding: 2px 0;
+    text-align: left;
+    white-space: normal;
+    border-bottom: 0;
+  }
+  td[data-label]::before {
+    color: var(--phx-ink-muted);
+    content: attr(data-label) ': ';
+  }
+}

@@ -3,10 +3,10 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use keel_kernel::doctor::{self, Doctor, Layout};
-use keel_kernel::http::Frontend;
+use keel_kernel::http::{Frontend, TLS_SHUTDOWN_GRACE};
 use keel_kernel::keel::SetupHandle;
 use keel_kernel::loader::{BootError, Migrated, Sections};
 use keel_kernel::restart::{self, Requested};
@@ -21,16 +21,19 @@ use keel_sdk::types::Id;
 use keel_sdk::{ModuleDef, ProductManifest};
 
 use crate::VERSION;
+use crate::command::Command;
 use crate::error::Error;
 use crate::notify::Notifier;
 
 const RESTART_TASK_GRACE: Duration = Duration::from_secs(30);
 const RESTART_TASK_POLL: Duration = Duration::from_millis(100);
+const STOP_BUDGET: Duration = Duration::from_secs(28);
 
 #[derive(Clone, Debug, Default)]
 pub struct Runtime {
     pub(crate) modules: Vec<&'static ModuleDef>,
     pub(crate) products: Vec<&'static ProductManifest>,
+    pub(crate) commands: Vec<&'static Command>,
     pub(crate) frontend: Option<Frontend>,
 }
 
@@ -39,6 +42,7 @@ pub struct Running {
     instance: Instance,
     readiness: Arc<Readiness>,
     kernel: Kernel,
+    dispatcher: Arc<Dispatcher>,
     http: Served,
     tls: TlsMaterial,
     socket: Serving,
@@ -64,6 +68,11 @@ impl Runtime {
 
     pub fn product(mut self, bundle: &'static ProductManifest) -> Self {
         self.products.push(bundle);
+        self
+    }
+
+    pub fn command(mut self, command: &'static Command) -> Self {
+        self.commands.push(command);
         self
     }
 
@@ -113,7 +122,7 @@ impl Runtime {
         let served = http.clone().bind_tls(config.listen, &tls).await?;
         let booted = self.boot(config, storage, &enabled, &instance, &http).await;
         match booted {
-            Ok((kernel, socket)) => {
+            Ok((kernel, dispatcher, socket)) => {
                 readiness.migrated();
                 tracing::info!(
                     version = VERSION,
@@ -136,6 +145,7 @@ impl Runtime {
                     instance,
                     readiness,
                     kernel,
+                    dispatcher,
                     http: served,
                     tls,
                     socket,
@@ -159,14 +169,15 @@ impl Runtime {
         enabled: &[String],
         instance: &Instance,
         http: &Http,
-    ) -> Result<(Kernel, Serving), Error> {
+    ) -> Result<(Kernel, Arc<Dispatcher>, Serving), Error> {
         let composition = self
             .composition(enabled)?
             .key(instance.key().clone())
             .instance(instance.id())
             .instance_key(instance.instance_key().clone())
             .sections(Sections::new(&config.file, config.sections.clone()))
-            .data_dir(config.data_dir.clone());
+            .data_dir(config.data_dir.clone())
+            .trusted_proxies(config.trusted_proxies.clone());
         let kernel = Kernel::boot(composition, storage).await?;
         if let Some(handle) = kernel.registry().services().get::<doctor::Handle>()
             && !handle.attach(Arc::new(Doctor::new(
@@ -183,13 +194,12 @@ impl Runtime {
         };
         dispatcher.fill_caller();
         dispatcher.fill_outbox(instance.id());
-        let kernel = kernel.ready().await.map_err(BootError::from)?;
-        if let Err(error) = http.attach(dispatcher.clone()) {
-            return Err(abandoned(kernel, error).await);
-        }
-        match Socket::new(dispatcher).start(&config.socket).await {
-            Ok(socket) => Ok((kernel, socket)),
-            Err(error) => Err(abandoned(kernel, error).await),
+        match open(config, kernel, &dispatcher, http).await {
+            Ok((kernel, socket)) => Ok((kernel, dispatcher, socket)),
+            Err(error) => {
+                dispatcher.close(TLS_SHUTDOWN_GRACE).await;
+                Err(error)
+            }
         }
     }
 
@@ -296,16 +306,22 @@ impl Running {
 
     pub async fn stop(self) -> Result<(), Error> {
         self.readiness.draining();
+        let begun = Instant::now();
         let mut first: Option<Error> = None;
-        if let Err(error) = self.socket.stop().await {
+        let (socket, http) = tokio::join!(self.socket.stop(), self.http.stop());
+        if let Err(error) = socket {
             first.get_or_insert(error.into());
         }
-        if let Err(error) = self.http.stop().await {
+        if let Err(error) = http {
             first.get_or_insert(error.into());
         }
+        let left = TLS_SHUTDOWN_GRACE.saturating_sub(begun.elapsed());
+        self.dispatcher.drain(left).await;
         if let Err(error) = self.kernel.stop().await {
             first.get_or_insert(error.into());
         }
+        let left = STOP_BUDGET.saturating_sub(begun.elapsed());
+        self.dispatcher.close(TLS_SHUTDOWN_GRACE.min(left)).await;
         if let Err(error) = self.storage.close().await {
             first.get_or_insert(error.into());
         }
@@ -316,6 +332,22 @@ impl Running {
                 Ok(())
             }
         }
+    }
+}
+
+async fn open(
+    config: &Config,
+    kernel: Kernel,
+    dispatcher: &Arc<Dispatcher>,
+    http: &Http,
+) -> Result<(Kernel, Serving), Error> {
+    let kernel = kernel.ready().await.map_err(BootError::from)?;
+    if let Err(error) = http.attach(dispatcher.clone()) {
+        return Err(abandoned(kernel, error).await);
+    }
+    match Socket::new(dispatcher.clone()).start(&config.socket).await {
+        Ok(socket) => Ok((kernel, socket)),
+        Err(error) => Err(abandoned(kernel, error).await),
     }
 }
 

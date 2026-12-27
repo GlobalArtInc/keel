@@ -5,7 +5,7 @@ use keel_sdk::{Call, Db, KeelError, TaskHandle};
 use keel_types::Principal;
 use sea_orm::TransactionTrait;
 
-use super::{Dispatcher, Shared, outbox, spawn_after_commit, take};
+use super::{Dispatcher, Shared, outbox, take};
 
 pub(crate) struct Unit<'a> {
     pub(crate) module: &'a str,
@@ -60,7 +60,7 @@ impl Dispatcher {
             feed.publish(seq);
         }
         if !hooks.is_empty() {
-            spawn_after_commit(hooks, context);
+            inner.spawn_after_commit(unit.module, hooks, context);
         }
         Ok(())
     }

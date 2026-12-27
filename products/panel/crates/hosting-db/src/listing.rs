@@ -111,6 +111,8 @@ impl ListSource for Listing {
             heading: page.heading,
             notes: page.notes,
             footer,
+            notice: page.notice,
+            columns: page.columns,
         })
     }
 }

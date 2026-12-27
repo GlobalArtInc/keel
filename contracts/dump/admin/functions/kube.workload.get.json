@@ -1,0 +1,634 @@
+{
+  "keel": 1,
+  "name": "kube.workload.get",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.workload.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "WorkloadPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "WorkloadPage",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "clusterId": {
+        "type": "string"
+      },
+      "cluster": {
+        "type": "string"
+      },
+      "namespace": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "live": {
+        "type": "boolean"
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "seenAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "status": {
+        "type": "string"
+      },
+      "ready": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "wanted": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "replicas": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "createdAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "changedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "images": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadImage"
+        }
+      },
+      "actions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadOffer"
+        }
+      },
+      "actionsReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "troubles": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadTrouble"
+        }
+      },
+      "pods": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadPod"
+        }
+      },
+      "podsTotal": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
+      "podsReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "usageReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadEvent"
+        }
+      },
+      "eventsReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "versions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadVersion"
+        }
+      },
+      "versionsReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "resources": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadResources"
+        }
+      },
+      "strategy": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/WorkloadStrategy"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "specReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "manager": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/WorkloadManager"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "managerReason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "imageUpdater": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "clusterId",
+      "cluster",
+      "namespace",
+      "kind",
+      "name",
+      "live",
+      "seenAt",
+      "status",
+      "ready",
+      "wanted",
+      "images",
+      "actions",
+      "troubles",
+      "pods",
+      "podsTotal",
+      "events",
+      "versions",
+      "resources",
+      "imageUpdater"
+    ],
+    "$defs": {
+      "WorkloadImage": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "image"
+        ]
+      },
+      "WorkloadOffer": {
+        "type": "string",
+        "enum": [
+          "restart",
+          "scale",
+          "delete_pod",
+          "rollback"
+        ]
+      },
+      "WorkloadTrouble": {
+        "type": "object",
+        "properties": {
+          "pod": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "container": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restarts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "pod",
+          "key",
+          "restarts"
+        ]
+      },
+      "WorkloadPod": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "closing": {
+            "type": "boolean"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "trouble": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restarts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cpu": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "containers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/WorkloadContainer"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "uid",
+          "phase",
+          "ready",
+          "closing",
+          "current",
+          "restarts",
+          "containers"
+        ]
+      },
+      "WorkloadContainer": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "init": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "restarts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "state": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "init",
+          "ready",
+          "restarts",
+          "state"
+        ]
+      },
+      "WorkloadEvent": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "warning": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "firstAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "warning",
+          "reason",
+          "text",
+          "count"
+        ]
+      },
+      "WorkloadVersion": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/WorkloadImage"
+            }
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "number",
+          "images",
+          "current"
+        ]
+      },
+      "WorkloadResources": {
+        "type": "object",
+        "properties": {
+          "container": {
+            "type": "string"
+          },
+          "cpuRequest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpuLimit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memoryRequest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memoryLimit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "container"
+        ]
+      },
+      "WorkloadStrategy": {
+        "type": "object",
+        "properties": {
+          "way": {
+            "type": "string"
+          },
+          "maxSurge": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxUnavailable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "way"
+        ]
+      },
+      "WorkloadManager": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ready": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "intervalSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "nextCheckAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "tool"
+        ]
+      }
+    }
+  }
+}

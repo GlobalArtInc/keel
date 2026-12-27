@@ -1,0 +1,40 @@
+{
+  "keel": 1,
+  "name": "containers.stack.delete",
+  "module": "containers_stack",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.stack.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersStackPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersStackDeleted",
+    "type": "object",
+    "properties": {
+      "deleted": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "deleted"
+    ]
+  }
+}

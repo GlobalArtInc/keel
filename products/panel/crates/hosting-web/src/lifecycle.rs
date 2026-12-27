@@ -7,15 +7,17 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::AccountSource;
 use keel::types::AccountState;
+use keel_host::api::Origin;
 
+use crate::api::Sites;
 use crate::functions::{drop_rows, remove_after_commit};
-use crate::host::{Effects, Files, Turn};
+use crate::host::{Effects, Files, Renderer, Turn};
 use crate::limit::serialise;
-use crate::{service, site};
+use crate::{PRODUCT, service, site};
 
 const MISSING: &str = "keel.error.service_missing";
 
-pub(crate) fn contribution(turn: Turn) -> AccountLifecycle {
+pub(crate) fn contribution(turn: Turn, renderer: Arc<Renderer>) -> AccountLifecycle {
     let suspending = Arc::clone(&turn);
     let resuming = Arc::clone(&turn);
     AccountLifecycle::new()
@@ -29,7 +31,8 @@ pub(crate) fn contribution(turn: Turn) -> AccountLifecycle {
         })
         .on_delete(move |call: Call<Id>| {
             let turn = Arc::clone(&turn);
-            async move { remove(&call, &turn).await }
+            let renderer = Arc::clone(&renderer);
+            async move { remove(&call, &turn, &renderer).await }
         })
 }
 
@@ -70,6 +73,7 @@ async fn switched<C: ConnectionTrait>(
         .column(site::Column::Id)
         .filter(site::Column::AccountId.eq(account.to_string()))
         .filter(site::Column::Suspended.eq(!suspended))
+        .filter(site::Column::State.ne(site::STATE_REMOVING))
         .order_by_asc(site::Column::Domain)
         .into_tuple()
         .all(tx)
@@ -80,6 +84,7 @@ async fn switched<C: ConnectionTrait>(
             .col_expr(site::Column::State, Expr::value(site::STATE_PENDING))
             .col_expr(site::Column::UpdatedAt, Expr::value(now))
             .filter(site::Column::Id.is_in(ids.clone()))
+            .filter(site::Column::State.ne(site::STATE_REMOVING))
             .exec(tx)
             .await?;
     }
@@ -119,9 +124,15 @@ pub(crate) fn later<P>(call: &Call<P>, turn: &Turn, account: Id) -> Result<()> {
     Ok(())
 }
 
-async fn remove(call: &Call<Id>, turn: &Turn) -> Result<()> {
+async fn remove(call: &Call<Id>, turn: &Turn, renderer: &Renderer) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
+    renderer
+        .stop_forwarding(
+            Origin::new(PRODUCT, call.principal(), call.request_id()),
+            &account,
+        )
+        .await?;
     let gone = drop_rows(tx, site::Column::AccountId.eq(account.as_str())).await?;
     service::Entity::delete_many()
         .filter(service::Column::AccountId.eq(account.as_str()))

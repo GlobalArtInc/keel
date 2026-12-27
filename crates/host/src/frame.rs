@@ -10,12 +10,21 @@ pub(crate) const ERROR_FRAME: &str = "host.error.frame";
 pub(crate) const ERROR_ARGS: &str = "host.error.args";
 pub(crate) const ERROR_UNREACHABLE: &str = "host.error.unreachable";
 pub(crate) const ERROR_TIMEOUT: &str = "host.error.timeout";
-const ERROR_POLICY: &str = "host.error.policy";
+pub(crate) const ERROR_POLICY: &str = "host.error.policy";
+pub(crate) const ERROR_RELOAD_FAILED: &str = "host.error.reload_failed";
 const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_RENDER_FAILED: &str = "host.error.render_failed";
 const ERROR_VALIDATE_FAILED: &str = "host.error.validate_failed";
 pub(crate) const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
 const ERROR_BUSY: &str = "host.error.busy";
+const ERROR_CONFLICT: &str = "host.error.conflict";
+const ERROR_NO_SPACE: &str = "host.error.no_space";
+const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
+const ERROR_CONFIG_BROKEN: &str = "host.error.config_broken";
+const ERROR_PORT: &str = "host.error.port";
+const ERROR_HELD: &str = "host.error.held";
+pub(crate) const ERROR_FOREIGN: &str = "host.error.foreign";
+const ERROR_STOPPED: &str = "host.error.stopped";
 
 #[derive(Serialize)]
 #[serde(crate = "keel_sdk::serde")]
@@ -100,9 +109,16 @@ pub(crate) fn failure(key: &str, detail: impl ToString) -> KeelError {
 fn code(key: &str) -> ErrorCode {
     match key {
         ERROR_POLICY => ErrorCode::Forbidden,
-        ERROR_ARGS | ERROR_RENDER_FAILED | ERROR_VALIDATE_FAILED => ErrorCode::Validation,
+        ERROR_ARGS
+        | ERROR_RENDER_FAILED
+        | ERROR_VALIDATE_FAILED
+        | ERROR_CONFIG_BROKEN
+        | ERROR_UNSUPPORTED => ErrorCode::Validation,
         ERROR_NOT_FOUND => ErrorCode::NotFound,
-        ERROR_UNAVAILABLE | ERROR_UNREACHABLE | ERROR_TIMEOUT | ERROR_BUSY => {
+        ERROR_BUSY | ERROR_CONFLICT | ERROR_PORT | ERROR_HELD | ERROR_FOREIGN | ERROR_STOPPED => {
+            ErrorCode::Conflict
+        }
+        ERROR_UNAVAILABLE | ERROR_UNREACHABLE | ERROR_TIMEOUT | ERROR_NO_SPACE => {
             ErrorCode::Unavailable
         }
         _ => ErrorCode::Internal,
@@ -181,12 +197,21 @@ mod tests {
             ("host.error.args", ErrorCode::Validation),
             ("host.error.render_failed", ErrorCode::Validation),
             ("host.error.validate_failed", ErrorCode::Validation),
+            ("host.error.config_broken", ErrorCode::Validation),
             ("host.error.not_found", ErrorCode::NotFound),
             ("host.error.unavailable", ErrorCode::Unavailable),
             ("host.error.unreachable", ErrorCode::Unavailable),
             ("host.error.timeout", ErrorCode::Unavailable),
-            ("host.error.busy", ErrorCode::Unavailable),
-            ("host.error.reload_failed", ErrorCode::Internal),
+            ("host.error.unsupported", ErrorCode::Validation),
+            ("host.error.busy", ErrorCode::Conflict),
+            ("host.error.conflict", ErrorCode::Conflict),
+            ("host.error.no_space", ErrorCode::Unavailable),
+            ("host.error.port", ErrorCode::Conflict),
+            ("host.error.held", ErrorCode::Conflict),
+            ("host.error.foreign", ErrorCode::Conflict),
+            ("host.error.stopped", ErrorCode::Conflict),
+            ("host.error.interrupted", ErrorCode::Internal),
+            (ERROR_RELOAD_FAILED, ErrorCode::Internal),
             ("host.error.exec_failed", ErrorCode::Internal),
             ("host.error.io", ErrorCode::Internal),
             ("host.error.frame", ErrorCode::Internal),

@@ -66,7 +66,7 @@ below).
 | `GET /api/v1/instance` | instance identity for peers, `InstanceInfo`: `instanceId`, `keel`, `protocol`, `products`, the instance public key, `features` and service kinds; served outside authentication, `503 unavailable` without an instance identity; `?challenge=` of 32 to 128 letters, digits, `-` and `_` answers `ProvenInstance`, the same with `proof`, a signature of the instance key over the challenge and the handshake, and a malformed or repeated challenge `422 validation` with `keel.error.challenge` on `challenge` ([07-ecosystem.md](07-ecosystem.md)) |
 | `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
-| `GET /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
+| `GET /api/v1/pipe`, over HTTP/2 `CONNECT /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
 | `GET /brand/logo.svg`, `GET /brand/<id>/logo.svg` | the effective brand's logo and each compiled-in bundle's, served from the bundle's `assets` or the kernel's own logo, `no-store` ([08-frontend.md](08-frontend.md)) |
 | `GET /brand/mark.svg`, `GET /brand/<id>/mark.svg` | the sign, under the same headers: a logo uploaded for the host, otherwise the leading enabled product's mark (`/boot` rule, [08-frontend.md](08-frontend.md)) or the kernel's own for the platform brand, `404` for a product without one; by id, the bundle's own mark |
 | `/login?key=…` | the page that redeems a one-time login key same-origin ([07-ecosystem.md](07-ecosystem.md)) |
@@ -191,17 +191,20 @@ source string.
 | `access` | minimum `level` and required `permission`; evaluated by the guards |
 | `idempotency` | `required` when the function declares `.idempotent(Idempotency::Required)`, absent otherwise; a call without an `Idempotency-Key` then answers `422` (see "Idempotency" below) |
 | `key` | the row key column; its presence makes the function owned, so `OwnedGuard` loads the row's account before the handler ([02-functions.md](02-functions.md)); a function with `ui.read` must name one of its `params` here, since the form loads its values by it: the kernel does not start with a module that breaks the rule and refuses a plugin that does |
-| `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row) and `footer` (one line, in the language of the caller, after the totals at the foot of the list); the example abbreviates its body |
+| `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row), `footer` (one line, in the language of the caller, after the totals at the foot of the list), `notice` (why there is nothing to show, see "Lists" below) and `columns` (the columns the page brings itself, see "Lists" below); the example abbreviates its body |
 | `ui.title`, `ui.search` | title key and the columns full-text search runs over |
-| `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `relative` (a `datetime` column only; the compact list of a home card tells the moment as an age), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `icon_from` (`text` and `link` columns only; names the field of the row that holds the name of the icon of the value), `empty_text` (`text`, `date` and `datetime` columns only; the key of the word shown for an empty value), `component` (a key; the column is left out while the component that covers it is turned off), `beside` (`status` columns only; the narrow list also draws the value as a small tag beside the primary value of the row, when its tone is not `success`), `text_from` (`status` columns only; names the field of the row whose text is shown instead of the word of the value when the row has it, the tone still coming from `map`), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
-| `ui.fixed_if` | a condition over the row: a row for which it holds has no checkbox, no row actions and no default action, and no group action receives it |
+| `ui.scope` | a list only: the names of `scope` its source reads, absent when there are none. An entry of a menu whose switcher chooses one of them is `scoped`; it is a declaration, not a check, so a name outside it is still passed to the source. The names are not empty, not repeated and not `search`, else the registration fails |
+| `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `nested_from` (the primary column only, see [08-frontend.md](08-frontend.md)), `relative` (a `datetime` column only; the full list and the compact list of a home card tell the moment as an age, a column with `links` keeping the cell of its links, see [08-frontend.md](08-frontend.md)), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `icon_from` (`text` and `link` columns only; names the field of the row that holds the name of the icon of the value), `empty_text` (`text`, `date` and `datetime` columns only; the key of the word shown for an empty value), `component` (a key; the column is left out while the component that covers it is turned off), `beside` (`status` columns only; the narrow list also draws the value as a small tag beside the primary value of the row, when its tone is not `success`), `text_from` (`status` columns only; names the field of the row whose text is shown instead of the word of the value when the row has it, the tone still coming from `map`), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function and, optionally, `unless`, the name of a parameter of `ui.scope`: while the `scope` of the screen has a value for it the client offers neither the filter nor the pill of `pinned`, the column and its sorting stay, and the server accepts the filter as before, a name outside `ui.scope` being a registration error; `pinned` (a column with a `filter` only; the filter also stands in the header of the list, and the value is the key of the words shown there while nothing is chosen), `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
+| `ui.fixed_if` | a condition over the row: a row for which it holds has no checkbox, no default action and no row actions but the `row_only` ones, and no group action receives it |
 | `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input, from }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row; `from` names a `get` the client calls with the parameters of the action before the dialog opens, see below); `hidden_if` as a condition AST; `formats` for `export`; `count_from` naming a `get` without parameters whose `{ count }` the button shows; `row_only` keeps the action to the menu of a row, and the freeze refuses it on an action outside `ui.row_actions` or one that `ui.empty.action` names |
 | `ui.row_actions` | which actions appear on a row; the rest are toolbar and group actions |
 | `ui.empty` | empty-state title and the action it offers |
 | `ui.invalidate_on` | event masks; a matching `data.invalidate` on the event stream refreshes the list |
+| `ui.paging` | a list only: `scroll` asks for a list without page numbers; absent for a list with pages. `page` and `pageSize` of the request are the same either way |
+| `ui.after` | an action only: `{ function }` names the screen to go to after the action has succeeded, a `list`, `get` or `form` without required parameters that everyone who may call the action may open, else the freeze fails; dropped for a caller to whom the screen is closed at the moment, and optional for a client, which without it ends the action as before |
 
 Values written as `$id` in `to.params` and `action.params` refer to the row's key column of the
-current row; in `master_detail` params `$id` likewise names the selected row. The `params` of an
+current row; in the params of `ui.detail` `$id` likewise names the selected row. The `params` of an
 action, whether it opens a screen or calls a function, may also name a field of the row by
 `$<field>` (the camelCase name the row carries on the wire, such as `$siteId`, taken from the row
 schema of the list) and a parameter of the screen the list is shown on by
@@ -214,8 +217,17 @@ a token with no value drops its key rather than being sent as text. For an actio
 function a `$screen.params` token whose value is missing, null or empty means the action does not
 run: the button is disabled, and a call that reaches the runner anyway neither asks for the
 confirmation nor sends anything, because a dropped key would turn "this source" into "all". The
-freeze refuses every other variable in `action.params` and accepts only `$id` in `to.params` and
-`master_detail` params.
+freeze refuses every other variable in `action.params`. The `params` of `to` and of `links`
+take the same tokens except `$selected`; when one of them has no value in the row or on the screen
+the cell is plain text and not a link. A parameter of the screen that the link can do without is
+written with a question mark, `$screen.params.<name>?`: when it is missing, null or empty its key is
+dropped and the link stays. The freeze takes the mark in `to`, in `links` and in `ui.detail`, and
+refuses it in `action.params`, where it would let a function run without its parent. The `params` of
+`master_detail` take only `$id` and parameters of the screen, because the address keeps the key of
+the selected row and not the row, and no detail is shown while the screen lacks a parameter named
+without the mark. The `params` of `aside` take the same tokens as those of `to`, so each row can
+lead to its own object. When a `detail` without a layout names a field of the row, the address of
+the panel always carries `_at`, so a reload or a shared link does not need the row.
 
 `$selected` is the one value of `action.params` that stands for several rows: the array of the keys
 of the selected rows, as strings, the same array a group delete sends as `ids`. It belongs to an
@@ -241,10 +253,22 @@ action, for a caller who may not call the function. A `count` of `null` and a re
 number, `0` shows `0`.
 
 `confirm.from` is called with exactly the parameters the action will be called with and answers a
-`ConfirmPreview { title?, banner?, text?, items }`, every string already in the language of the
-caller; the dialog shows the title, the banner, the text and the items in this order. The freeze
-refuses a function that is not registered or not a `get`, and a descriptor leaves `from` out,
-keeping the action and its confirmation, for a caller who may not call the function.
+`ConfirmPreview { title?, banner?, banner_status?, text?, items, option? }`, every string already in
+the language of the caller; the dialog shows the title, the banner, the text and the items in this
+order. `banner_status` is `info`, the default, or `warning`. The freeze refuses a function that is
+not registered or not a `get`, and a descriptor leaves `from` out, keeping the action and its
+confirmation, for a caller who may not call the function.
+
+`option` is `{ param, label, hint?, always?, content }`, a checkbox under the items that starts unticked.
+`content` is `{ banner?, banner_status?, text?, items }`, what the dialog shows instead of its own
+banner, text and items while the box is ticked; a banner or a text it leaves out is not shown. Both
+come in the one answer, so ticking the box calls nothing. A confirmation with the box ticked adds
+`{ "<param>": true }` to the parameters of the action; with the box unticked nothing is added. With
+`always: true` there is no choice: the dialog draws no checkbox, shows its own banner, text and items,
+which have to say what the parameter does, and the confirmation always adds the parameter. The
+function of the action still checks the call, since the dialog is only a courtesy. The
+freeze cannot check `param`, which is known only from an answer: the client sends the name as it
+came, and the function of the action has to declare it.
 
 `filter.remote` names a `kind: options` function (see form dynamics below).
 
@@ -381,21 +405,32 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   when it carries other cookies; a Bearer request is not checked. The check reaches requests
   without a credential because a guest form such as `auth.login` plants the session cookie, so a
   cross-site post to it is refused exactly like a cookie call. A request is refused as
-  `403 forbidden` with `keel.error.cross_site` when `Sec-Fetch-Site` says `cross-site`, or when
+  `403 forbidden` with `keel.error.cross_site` when `Sec-Fetch-Site` says `cross-site`, a navigation
+  included; when it says `same-site` and the request is not a top-level navigation; or when
   `Origin` is present and its authority differs from the `Host` header, or from the request
   authority when there is no `Host` — from `X-Forwarded-Host` when the peer is a trusted proxy
   ([09-operations.md](09-operations.md)); a request that carries neither `Sec-Fetch-Site` nor
   `Origin` is admitted. This is why the one-time login key is redeemed by a same-origin page at
   `/login?key=…` that posts `auth.key.redeem`, instead of the key being accepted on a cross-site
   navigation ([07-ecosystem.md](07-ecosystem.md)).
+- `same-site` is a page on another name of the same domain, where the sites of customers may live,
+  or on another port of the same host. `SameSite=Lax` does not hold the cookie back from it, and an
+  image, a script or a frame of it may come without `Origin`. A top-level navigation is `GET` or
+  `HEAD` with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`, each header once: a link to
+  a download from a neighbouring name keeps working. Such a page can navigate the window by a link,
+  a `GET` form or a script, so this check does not guard a `GET` that has an effect; a download that
+  has one is taken by `POST` alone ([12-import.md](12-import.md)). Every value of a repeated or
+  listed `Sec-Fetch-Site` counts; a value other than `cross-site` and `same-site` refuses nothing
+  and leaves the answer to `Origin`.
 - A WebSocket handshake with `__Host-keel_session` must name its `Origin`: `GET /api/v1/pipe`
   answers one without it, or with one that is not text, `403 keel.error.cross_site`, although any
   other request is admitted without it. The cookie is `SameSite=Lax`, so a browser keeps it back
   from a WebSocket that a page of another site opens, but not from one that a page of another
   origin of the same site does, a neighbouring subdomain or another port of this host, and it lets
-  that page read what comes back. The origin, which a browser always names in such a handshake, is
-  all that tells such a page from our screen. A Bearer handshake needs no `Origin`: no page can
-  make a browser send that header.
+  that page read what comes back. The checks above refuse such a page by its `Origin` and by
+  `Sec-Fetch-Site: same-site`, but a browser may leave the second out of a WebSocket handshake,
+  while it always names the origin in one. So a handshake that names none comes from no browser and
+  is refused. A Bearer handshake needs no `Origin`: no page can make a browser send that header.
 - The `__Host-` prefix requires TLS, so the installation listens only on TLS from the first start
   ([09-operations.md](09-operations.md)).
 - A peer token granted `onBehalf` may carry `X-Keel-On-Behalf-Of: origin=<name>:<instance>;
@@ -414,12 +449,14 @@ with `keel.error.idempotency_key` and `{ max: 255 }`. A key is the caller's: the
 the principal and the key, so another principal sending the same key and body is answered anew. A
 repeat with the same key and the same body is a replay of the stored response marked with
 `X-Keel-Idempotent-Replay`; the same key with a different body, or from a credential of the same
-principal at another level, since the request hash covers the caller's level beside the canonical
-body, is `409 idempotency_mismatch`, so a key replays only at the level its answer was stripped
-for. The stored response is masked like every stored copy, `once` members included, so a replay
-answers the first answer with its `once` members as `***` and never hands out a secret again. A
-concurrent repeat waits for the first call and is then replayed or refused by what it committed,
-so the handler runs once ([02-functions.md](02-functions.md)). A record lives the hours of the
+principal at another level, since the request fingerprint covers the principal, the key, the
+function and the caller's level beside the canonical body, is `409 idempotency_mismatch`, so a key
+replays only at the level its answer was stripped for. The stored response is masked like every
+stored copy, `once` members included, so a replay answers the first answer with its `once` members
+as `***` and never hands out a secret again. A concurrent repeat waits for the first call and is
+then replayed or refused by what it committed, so the handler runs once, also when the connection of
+the first call was lost: a write goes on without its client
+([02-functions.md](02-functions.md)). A record lives the hours of the
 kernel's setting `keel.idempotency.hours` (1 to 720, 24 by default). A function that declares
 `.idempotent(Idempotency::Required)` carries `idempotency: required` in its descriptor and a
 required `Idempotency-Key` header in its OpenAPI operation; a call without a key answers `422
@@ -433,9 +470,8 @@ calls that carry a key.
 
 A function registered with `r.pipe` ([02-functions.md](02-functions.md)) opens a two-way stream of
 bytes: a terminal, the screen of a machine. It is called like any other, `POST
-/api/v1/call/{func}`, and the stream is open before the answer leaves, so a machine that is off or
-an agent that refuses is an ordinary error envelope. The answer carries a ticket, a `PipeTicket`,
-instead of the stream:
+/api/v1/call/{func}`, and the stream is open before the answer leaves, so a machine that is off is
+an ordinary error envelope. The answer carries a ticket instead of the stream:
 
 ```http
 200  Cache-Control: no-store
@@ -446,21 +482,26 @@ instead of the stream:
 - A ticket is 32 random bytes and lives 30 seconds, until `expiresAt`. The process keeps the open
   stream in its memory under the SHA-256 of the ticket and keeps the ticket itself nowhere: it is
   in no log, no audit event and no table, and an `Idempotency-Key` has no effect, so a repeated
-  call opens another stream. A client that went away before it read the answer leaves its stream to
-  the same 30 seconds.
+  call opens another stream.
+- A client that goes away while the function still opens its stream does not stop it: the opening
+  ends, at the time limit of the function or after 30 seconds where it names none, is audited, and
+  the stream is closed at once as `unclaimed`. One that went away after the answer had left keeps
+  its stream waiting for the 30 seconds of the ticket.
 - A principal holds at most 8 streams at once, and the installation 128, of which the last 16 are
   given to an admin and the owner alone, so that customers cannot take the consoles from those who
-  run the installation. A place is taken once the body of the call has been read, so a client that
-  never finishes its body holds none, and before the function runs; the waiting ticket and the open
-  stream hold it alike, and a call that opened no stream gives it back at once.
+  run the installation. Streams opened in the session of another user count for the one who entered
+  it, so entering one user after another brings nobody more than 8; those a neighbouring
+  installation opens on behalf of its customers count for each customer, who has 8 of their own. A
+  place is taken once the body of the call has been read, so a client that never finishes its body
+  holds none, and before the function runs; the opening, whether its client waits or left, the
+  waiting ticket and the open stream hold it alike, and a call that opened no stream gives it back
+  at once.
 - A guest is answered `401 unauthenticated`, before a place is taken and without an audit event; a
   `GET` answers `keel.error.method_not_allowed` like any other write.
-- The function is called over HTTP alone: a call over the local socket, from a plugin, in a job or
-  by a nested `invoke` answers `keel.error.pipe_route` (`validation`, 422) and opens no stream.
 
 | Key | Code | Raised when |
 |-----|------|-------------|
-| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal holds `limit` streams |
+| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal, or the user who entered its session, holds `limit` streams |
 | `keel.error.pipe_full` | `unavailable`, 503 | the installation holds all the streams it may, or all but those kept for an admin |
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping |
 | `keel.error.pipe_entropy` | `internal`, 500 | the operating system gave no random bytes; the stream is closed |
@@ -479,6 +520,15 @@ Sec-WebSocket-Protocol: keel.pipe.1, <64 hex digits>
 101  Sec-WebSocket-Protocol: keel.pipe.1
 ```
 
+HTTP/2 has no `Upgrade`, so there the handshake is the extended `CONNECT` of
+[RFC 8441](https://www.rfc-editor.org/rfc/rfc8441), which the installation announces in its
+settings: `CONNECT` with `:protocol` set to `websocket`, the same path and headers, answered `200`
+in place of `101`. A proxy that speaks HTTP/2 to the installation turns the one into the other by
+itself. A `Sec-WebSocket-Key` that a proxy leaves in the `CONNECT` is answered with
+`Sec-WebSocket-Accept`, because the browser behind the proxy checks it. The checks, the refusals and
+the frames are the same, and the stream shares its connection with other requests, which go on when
+it ends. No other route takes `CONNECT`.
+
 What is wrong is told by an ordinary envelope before the connection turns into a WebSocket, checked
 in this order, a credential that is not valid and a foreign `Origin` before all of it, as on any
 route. A browser shows the page none of it, which is why everything a person should read is
@@ -489,14 +539,16 @@ answered by the call.
 | `keel.error.pipe_upgrade` | `validation`, 422 | the request is no WebSocket handshake | still works |
 | `keel.error.unauthenticated` | `unauthenticated`, 401 | the caller is a guest | still works |
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping | is gone |
-| `keel.error.cross_site` | `forbidden`, 403 | the session cookie comes without the `Origin` of this installation | still works |
+| `keel.error.cross_site` | `forbidden`, 403 | the session cookie comes without an `Origin`; a foreign one, `cross-site` and `same-site` are refused before all of this | still works |
 | `keel.error.pipe_ticket` | `forbidden`, 403 | the protocols are not `keel.pipe.1` and one ticket, or the ticket is unknown, spent, out of time or another's | is spent if it was another's |
 | the refusal of the function | as the call | the caller may no longer open this object, the component of the function was turned off, or the session ended while the handshake was let in | is spent |
 
 - A ticket opens one connection: of two that present it at once, one gets the stream.
 - It belongs to the caller that got it: the same cookie or token, the same `X-Keel-On-Behalf-Of`,
   principal and level. Presented by anyone else it is spent, the stream is closed as `refused`, and
-  the answer is that of a ticket that never was, so it tells nobody whether a ticket exists.
+  the answer is that of a ticket that never was, so it tells nobody whether a ticket exists. The log
+  has a warning with the principal and the address of who presented it, the function and the request
+  id of the opening, and never the ticket.
 - The access is checked again as at the opening, the credential first and then up to the
   parameters, for the caller and the address of the handshake, within 10 seconds. A right that is
   gone closes the stream as `refused`, one that could not be read as `failed`; so does a handshake
@@ -506,8 +558,11 @@ answered by the call.
   one frame. A text frame, a longer message or a frame that breaks the protocol of WebSocket ends
   the stream as `misused`, and nothing of it reaches the module. Frames keep no boundaries: bytes
   may arrive cut otherwise than they were sent.
-- Nothing is queued in either direction: the next piece is read once the last one is written, so a
-  slow client slows the machine down and a slow machine slows the input down, neither the other.
+- Output is not queued: the next piece is read once the last one is written, so a slow client slows
+  the machine down. Input is read as it comes, so that a machine that does not read it holds up
+  nobody else on a connection they share. At most 1 MiB of it waits for the machine, in the order it
+  came; more ends that one stream as `failed`. What waits when the client leaves is still given to
+  the machine for up to 2 seconds.
 - A stream that takes no more input is still read for up to 2 seconds, so the last output of a
   machine that is going off reaches the client and the stream ends as `done`; one that does not end
   by then ends as `failed`.
@@ -519,20 +574,23 @@ An open stream outlives neither the rights it was opened with nor the server:
 - The whole of the access is checked again while the bytes go on, 60 seconds after the last check
   that succeeded, the one of the handshake being the first: the cookie or the token still stands for
   the same principal at the same level, and that principal may still open this object, by its grants
-  of the moment, the scope of its token, the component of the function, the module guards and the
-  ownership. A refusal, whatever its code, closes the stream as `expired`. External hooks of plugins
-  are asked at the opening alone.
+  of the moment, the scope of its token, the module guards and the ownership, while the component of
+  the function is turned on. A refusal, whatever its code, closes the stream as `expired`. External
+  hooks of plugins are asked at the opening alone.
 - A check that read no answer, because the database failed or 10 seconds passed, is logged as a
-  warning, leaves the stream open and is repeated after 15 seconds. A stream whose last successful
-  check is 5 minutes old is closed as `failed`, so a short fault of the database tears no console
-  and nobody works unchecked for longer than that.
+  warning, leaves the stream open and is repeated after 15 seconds. Once a minute has passed since
+  the first of such checks in a row, the stream is closed as `failed` if the check made then reads
+  no answer either. So a restart of the database that takes less than a minute tears no console, and
+  nobody works on for longer than about two minutes after the last check that succeeded.
 - Some changes make every open stream check at once, at most once a second for each: an account is
   suspended, as soon as that is written and once more when the handlers of the modules have run; an
-  account is resumed, after its handlers; an account is marked for deletion; a component is turned
-  off; and a call over HTTP opened or closed a session, that is a sign-in, which revokes the session
-  it replaces, or a sign-out. So the streams of the suspended account, of the component and of the
-  closed session end in a moment. A permission taken away, an object given to another account, a
-  revoked token or a session closed from elsewhere is noticed at the next check, within the minute.
+  account is resumed, after its handlers; an account is marked for deletion; a login is deleted; a
+  component is turned off; and a call opened or closed a session, that is a sign-in, which revokes
+  the session it replaces, or a sign-out, though its client may have left before the answer. So the
+  streams of the suspended account, of the deleted login, of the component and of the closed session
+  end in a moment. A permission taken away, another level, an object given to another account, a
+  revoked token, a session closed from elsewhere or the session of another user that was left is
+  noticed at the next check, within the minute.
 - A check uses the session as any request does and moves its idle deadline, so an open stream keeps
   its session from ending for inactivity for as long as the stream itself lasts; the absolute
   lifetime of the session holds all the same.
@@ -540,11 +598,10 @@ An open stream outlives neither the rights it was opened with nor the server:
   answers it without the page. A client that sends neither a frame nor an answer for 90 seconds is
   gone, `silent`. A ping queues behind the output already sent, so a client too slow to take that
   output within the time may be closed as `silent` under a machine that never stops writing, though
-  it is still there. The time is counted only while the server waits for the client, so a machine
-  that does not read its input costs nobody the screen. A connection that breaks meanwhile is found
-  by a ping that cannot be sent and ends as `left`: within a ping or two when the system of the
-  client answers that it is closed, and when the network is simply gone, once the operating system
-  gives up repeating what it sent, about a quarter of an hour on Linux.
+  it is still there. The client is heard whether or not the machine reads its input, so such a
+  machine costs nobody the screen. A connection that breaks ends the stream as `left`, within a ping
+  or two at the latest when the system of the client answers that it is closed; when the network is
+  simply gone, the stream ends as `silent`.
 - A stream is closed as `limit` after 8 hours, whatever goes on in it.
 - A process that stops closes every stream as `draining`, and those that wait for their ticket as
   `unclaimed`, and waits up to 5 seconds for the clients to be told and for the ends to be
@@ -565,15 +622,15 @@ WebSocket closes with where it has one, are:
 
 | `reason` | Code | When | The browser |
 |----------|------|------|-------------|
-| `done` | 1000 | the stream ended by itself; a serial port also when the agent restarts | offers to connect again |
+| `done` | 1000 | the stream ended by itself; one the agent of the host relays also when that agent restarts | offers to connect again |
 | `left` | — | the client closed the stream or disappeared | — |
 | `silent` | 1011 | the client said nothing for 90 seconds | connects again |
-| `failed` | 1011 | reading or writing the stream failed, or the rights could not be checked | connects again |
+| `failed` | 1011 | reading or writing the stream failed, more than 1 MiB of input waited for the machine, or the rights could not be checked | connects again |
 | `draining` | 1012 | the process is stopping | connects again |
 | `misused` | 1003 | a text frame, a message above 64 KiB, or a frame that breaks the protocol | does not connect again |
 | `expired` | 4001 | the session, the right or the ownership is gone, or the component of the function was turned off | does not connect again |
 | `limit` | 4002 | the stream has been open for 8 hours | does not connect again |
-| `unclaimed` | — | nobody presented the ticket in time, or the process stopped before that | — |
+| `unclaimed` | — | the client left before its stream was open, nobody presented the ticket in time, or the process stopped before that | — |
 | `refused` | — | another session presented the ticket, or the right was gone by then | — |
 
 ### The Rust client
@@ -680,8 +737,46 @@ POST /api/v1/call/dns.record.list
 
 ```rust
 pub struct ListQuery { page: u32, page_size: u32, search: String, sort: Option<Sort>, filters: Vec<Filter>, scope: Map<String, Value> }
-pub struct Page<T>   { data: Vec<T>, total: u64, totals: Option<Map<String, Value>>, heading: Option<String>, notes: Vec<String>, footer: Option<String> }
+pub struct Page<T>   { data: Vec<T>, total: u64, totals: Option<Map<String, Value>>, heading: Option<String>, notes: Vec<String>, footer: Option<String>, notice: Option<Notice>, columns: Option<PageColumns> }
+pub struct Notice    { tone: NoticeTone, title: String, text: Option<String>, command: Option<String>, open: Option<NoticeLink> }
+pub enum NoticeTone  { Warning, Info, Danger }
+pub struct NoticeLink { label: String, screen: String, params: Map<String, Value> }
+pub struct PageColumns { before: Option<String>, items: Vec<PageColumn> }
+pub struct PageColumn  { key: String, label: String, type: PageColumnType, hidden: bool }
+pub enum PageColumnType { Text, Number, Boolean }
 ```
+
+`notice` tells why a list has nothing to show, an unreachable server for one:
+
+```json
+{ "data": [], "total": 0, "totals": null,
+  "notice": { "tone": "warning", "title": "The server does not answer", "command": "systemctl status dock",
+              "open": { "label": "Edit the server", "screen": "dock.pier.edit", "params": { "id": "north" } } } }
+```
+
+`tone` is `warning`, `info` or `danger` and always present, `title`, `text` and `label` are in the
+language of the caller, `command` is shown literally, and `text`, `command`, `open` and its `params`
+are absent when unset. The kernel removes `open` from the answer of every list, compiled or plugin,
+when the caller may not call the function `screen` names, by the rule that cuts an action with a
+`screen` out of a descriptor: an unregistered or internal function and a view of its own are removed
+as well. The rest of the notice stays.
+
+`columns` are the columns only the answer knows, such as those a cluster declares for a kind of its
+own:
+
+```json
+{ "data": [ { "id": "7", "name": "nightly", "c0": "Ready", "c1": 3 } ], "total": 1, "totals": null,
+  "columns": { "before": "createdAt", "items": [
+    { "key": "c0", "label": "Phase", "type": "text", "hidden": false },
+    { "key": "c1", "label": "Volumes", "type": "number", "hidden": true } ] } }
+```
+
+`before` is the key of the declared column they stand in front of, or `null` for the end. `label` is
+shown as it is and is not a key of the dictionary, since it comes from outside; `type` is `text`,
+`number` or `boolean`; a `hidden` column is off until it is turned on in the menu of columns. The
+value of a column is the member `key` of a row. Such a column takes no sorting and no filter: the
+descriptor does not declare it, and the kernel accepts only the declared fields. An answer without
+`columns` leaves the list as its descriptor says.
 
 A `Filter` is `{ key, op, value }` where `op` defaults to `eq` and `value` is a string or a list
 of strings, as in the `type` filter above; the match semantics of a list value are not fixed by
@@ -737,11 +832,13 @@ The screen kinds and layouts M5 rendered in full take these shapes on the wire:
 | chart widget | `stats.series` per series with `{ key, from, to, resolution }`, one call for each entry of the widget's `query.series` | the card plots the answers as lines on `phx-chart`: `today` is the last 24 hours of raw samples, `week` the last 7 days and `month` the last 30 days at hour resolution; the freeze refuses a series key no `StatCollector` registers, a duplicate key, an empty series list and a filter on a chart |
 | `ui.layout: "tree"` | the list function with `scope.<parent>: null` for the top of the caller's reach and `scope.<parent>: <id>` for the children of a node, 200 rows per level; `ui.parent` names the column that holds the parent id | the list page; a node is expandable until a load answers no children. `keel.account.list` takes it over `parentId` and refuses any other value of `scope.parentId` with `keel.account.error.parent_scope` |
 | `ui.layout: "master-detail"` | `ui.detail` links the `get` or `list` function shown for the selected row, `$id` standing for the row's key | the selection lives in the query parameter `selected`, left out of the parameters the descriptor is resolved with; `dns.zone.list` takes it with `dns.record.list` over `zone_id` |
+| `ui.detail` without `ui.layout` | `ui.detail` links the `get` or `list` function that opens beside the list for the selected row, `$id` standing for the row's key and `$<field>` for a field of the row | `List::aside`; the list stays a plain list until a row is chosen ([08-frontend.md](08-frontend.md), Beside a list). A shell that does not know the shape reads `ui.detail` only under `master-detail`, so it opens the object as a page |
 | `kind: stream` | `GET` on the raw route with the function's parameters | `text/event-stream`: an event `line` per `LogLine { at?, level, text }`, keep-alive comments, and a final event `end` whose data names the reason: `done`, `expired`, `superseded` or `draining`. A credential holds its own `SSE_MAX_CLIENTS` function streams beside the event stream, so a log tab never evicts the shell's; at every keep-alive the credential is resolved again and the stream ends when it no longer authenticates or answers another principal or level, after a `meta.invalidate` with `meta: null` when the principal is another. `keel.logs.stream` sends the last 200 entries of the log ring and follows it |
 
-The freeze refuses a layout on a function that is not a list, a `parent` that is not one of its
-columns and a `detail` that is unregistered or neither `get` nor `list`, and the projection drops
-the layout with its `parent` or `detail` when the caller does not see the column or may not call
+The freeze refuses a layout or a `detail` on a function that is not a list, a `parent` that is not
+one of its columns, a `detail` that is unregistered or neither `get` nor `list` and a `detail` on a
+tree, and a list takes one `aside` or `master_detail`. The projection drops the layout with its
+`parent` or `detail`, or the `detail` alone, when the caller does not see the column or may not call
 the detail, so a user gets the plain list.
 
 ## Form dynamics
@@ -752,7 +849,7 @@ block by the builder (`.field("ttl").recompute("dns.zone.recompute")`, `.multi([
 
 | Mechanism | Request | Response |
 |-----------|---------|----------|
-| `kind: options` | `OptionsQuery { search, scope, limit, cursor, values? }`; `limit` defaults to 20; `values` (at most 100) replaces `search` and `cursor` and asks for exactly those choices, see [02-functions.md](02-functions.md) | `Choices { data: [Choice { value, label, hint?, icon?, group?, locked? }], more }`, `value` a string, `locked` the names of the boolean properties a `matrix` row does not let the user change — the source for the remote mode of `phx-select` and for `filter.remote` on columns; the three types live in `keel-types` from M0 because `keel.account.options` needs them |
+| `kind: options` | `OptionsQuery { search, scope, limit, cursor, values? }`; `limit` defaults to 20; `values` (at most 100) replaces `search` and `cursor` and asks for exactly those choices, see [02-functions.md](02-functions.md) | `Choices { data: [Choice { value, label, hint?, icon?, group?, locked?, tone?, absent?, tag? }], more, total? }`, `value` a string, `locked` the names of the boolean properties a `matrix` row does not let the user change, `tone` the colour of the dot before the name in the switcher of a menu, one of `success`, `warning`, `danger`, `info` and `neutral`, and `absent` the menu paths this choice does not have, for which the shell hides the entries and the branches that are one of them or lie under one, `tag` the key of a word shown beside the label, `total` the number of all the choices the caller may see whatever `search` and `limit`; `tag` and `total` are absent when the function does not give them, and a client reads an answer without them as before — the source for the remote mode of `phx-select` and for `filter.remote` on columns; the three types live in `keel-types` from M0 because `keel.account.options` needs them |
 | `recompute` | `{ values, changed }`, `values` without the secrets of the form | `{ values: patch, options: { field: [...] }, more?: { field: bool }, errors?: fields[] }`, `more` naming the fields whose options were cut at a limit; which fields trigger it is declared in `ui`; the helper is registered as `kind: action` in `mode: read` and unowned, since the vocabulary has no kind for a helper without a screen |
 | group editing | `{ ids: [], fields: { ttl: 300 }, mask: ["ttl"] }` to the form function itself, told apart from its single-row body by `ids` and the absent key | `GroupResult { updated }`; `ui.multi` lists the fields that may be edited across several rows; the ownership guard admits `ids` element by element, `mask` is checked against `ui.multi` (`keel.error.multi_field` at `mask[i]`) and `fields` against `mask` (`keel.error.multi_unmasked` at `fields.<name>`); inside one transaction every row is read through `ui.read`, the masked fields are laid over it and the form runs per row as a nested invoke, so one failing row rolls the group back; above `batch_threshold` the call becomes a task answering `TaskRef` |
 | `kind: wizard` | `pages[].validate: <func>` validates a step on the server before the next page opens, with the values of the pages so far as its parameters; the helper is a `kind: action` in `mode: read` like `recompute`; `pages[].note: { text, command?, download?, download_label? }` puts a text, a command to copy and the download of a file above the fields of a page (the freeze checks that `download` names a `kind: download` function; `text` and `download_label` are i18n keys of the module) | `ui.result` after the final step: `redirect · task · download` |
@@ -819,7 +916,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     api: keel::types::DESCRIPTOR_VERSION,
     brand: Brand { logo: "product.dns.logo", hue: 264, chroma: 0.12 },
     modules: &[&keel_host::MODULE, &dns_zones::MODULE, &dns_records::MODULE, &dns_templates::MODULE],
-    menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "globe", order: 10 }],
+    menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "network", order: 20 }],
     levels: LevelLabels { labels: &[(Level::User, "product.dns.level.user")], disabled: &[] },
     account_kinds: &["user"],
     i18n: &[("en", include_str!("../i18n/en.json")), ("ru", include_str!("../i18n/ru.json"))],
@@ -886,7 +983,7 @@ manifest is `keel-plugin.json`.
 | `rights.patch` | functions whose descriptors the plugin may patch; a patch cannot weaken `access`, and an added field must declare `store` |
 | `functions` | the plugin's own functions with descriptors in the same shape as compiled ones; calls are forwarded to the process. `access` takes `level` and `permission` and nothing else. A column with a level needs a `result` schema that describes it, in `data[]` for a list and in `bands.<id>[]` for a report ([02-functions.md](02-functions.md)), or the plugin is refused |
 | `patches` | descriptor patches; `add_field` inserts `field` after the named one |
-| `settings`, `cron`, `menu`, `i18n` | the same contributions a compiled module registers: `SettingDef`, `CronJob`, menu nodes, message catalogues; `problems` and `widgets` sections exist as well |
+| `settings`, `cron`, `menu`, `i18n` | the same contributions a compiled module registers: `SettingDef`, `CronJob`, menu nodes, message catalogues; the path of a menu node is exactly `group/item`, so a plugin adds items to a group and neither sections, branches nor switchers; `problems` and `widgets` sections exist as well |
 
 A plugin found in its directory stays disabled until an admin enables it with `plugin.enable`,
 which records it in `plugin_state`, creates its principal and requests a restart. At start the
@@ -1016,21 +1113,26 @@ descriptors are cached under.
   "principal": { "id": "01J8…", "login": "res1", "level": "reseller", "account": "01J8A…",
                  "lang": "ru", "tz": "Europe/Belgrade", "actor": null, "totp": true },
   "menu": [
-    { "id": "dns", "product": "dns", "label": "menu.dns", "icon": "globe",
-      "items": [ { "path": "dns/zones", "label": "dns.zone.list.title", "func": "dns.zone.list",
-                   "kind": "list", "icon": "globe", "badge": { "problem": "dns.zone_stale" } } ] },
-    { "id": "panel", "product": "panel", "label": "menu.panel", "icon": "server",
+    { "id": "panel", "product": "panel", "label": "menu.panel", "icon": "globe",
       "items": [ { "path": "panel/sites", "label": "hosting.site.list.title",
                    "func": "hosting.site.list", "kind": "list" },
                  { "path": "panel/files", "label": "hosting.file-manager.title",
                    "func": "hosting.file-manager" } ] },
+    { "id": "dns", "product": "dns", "label": "menu.dns", "icon": "network",
+      "items": [ { "path": "dns/zones", "label": "dns.zone.list.title", "func": "dns.zone.list",
+                   "kind": "list", "icon": "globe", "badge": { "problem": "dns.zone_stale" } } ] },
     { "id": "access", "product": null, "label": "menu.access", "icon": "users",
       "items": [ { "path": "access/users", "label": "keel.menu.access", "func": "keel.principal.list", "kind": "list", "icon": "key", "order": 10,
                    "children": [ { "path": "access/users/principals", "label": "keel.principal.list.title", "func": "keel.principal.list", "kind": "list" },
                                  { "path": "access/users/accounts", "label": "keel.account.list.title", "func": "keel.account.list", "kind": "list" } ] } ] },
-    { "id": "system", "product": null, "label": "menu.system", "icon": "settings",
-      "items": [ { "path": "system/install", "label": "keel.menu.install", "func": "keel.product.list", "kind": "list", "icon": "package",
-                   "children": [ { "path": "system/install/products", "label": "keel.product.list.title", "func": "keel.product.list", "kind": "list" } ] } ] } ],
+    { "id": "monitor", "product": null, "label": "menu.monitor", "icon": "server",
+      "items": [ { "path": "monitor/problems", "label": "notify.problem.list.title", "func": "notify.problem.list", "kind": "list", "icon": "triangle-alert", "order": 10 },
+                 { "path": "monitor/tasks", "label": "task.list.title", "func": "task.list", "kind": "list", "icon": "list-checks", "order": 40, "divided": true },
+                 { "path": "monitor/audit", "label": "audit.list.title", "func": "audit.list", "kind": "list", "icon": "history", "order": 60, "divided": true } ] },
+    { "id": "system", "product": null, "label": "menu.system", "icon": "sliders-horizontal",
+      "items": [ { "path": "system/settings", "label": "keel.menu.settings", "func": "settings.list", "kind": "list", "icon": "sliders-horizontal", "order": 10,
+                   "children": [ { "path": "system/settings/general", "label": "settings.menu.general", "func": "settings.list", "kind": "list" },
+                                 { "path": "system/settings/webhooks", "label": "webhook.subscription.list.title", "func": "webhook.subscription.list", "kind": "list" } ] } ] } ],
   "dashboard": [ { "kind": "stat", "func": "dns.widget.zones" },
                  { "kind": "list", "func": "notify.problem.list", "limit": 5 },
                  { "kind": "stat", "func": "keel.widget.accounts", "hidden": true } ],
@@ -1043,9 +1145,9 @@ descriptors are cached under.
 |-------|---------|
 | `keel` | version of the installation, which is the version of every product on it, and the API version |
 | `products` | the enabled products in composition order: `id`, `name` (the brand name key) and the product's own `brand`, with its logo at `/brand/<id>/logo.svg` and, when it ships one, its `mark` at `/brand/<id>/mark.svg` |
-| `brand` | the effective brand: the leading enabled product's brand (the only one enabled, or the one whose `bridges` name every other enabled product) with its logo at `/brand/logo.svg`, otherwise the platform brand `keel.brand` with hue 264, chroma 0.18 and no `logo` member; `mark` is `/brand/mark.svg` for the platform brand and for a leading product that ships one, and is absent once a patch carries its own `logo`; brand name key, logo and mark paths and the theme hue and chroma the shell feeds to `PhxThemeService`; patched per hostname for white-label with the `ManifestPatch` the `ManifestSource` answers for the request's `Host` (`settings_brand`, [05-modules.md](05-modules.md)), every member optional, a patched `name` being literal text rather than a key; the socket boot carries no host and is never patched |
+| `brand` | the effective brand: the leading enabled product's brand (the only candidate, or the one whose `bridges` name every other candidate; the candidates are the enabled products that are not a `companion`, or all of them when every one is) with its logo at `/brand/logo.svg`, otherwise the platform brand `keel.brand` with hue 264, chroma 0.18 and no `logo` member; `mark` is `/brand/mark.svg` for the platform brand and for a leading product that ships one, and is absent once a patch carries its own `logo`; brand name key, logo and mark paths and the theme hue and chroma the shell feeds to `PhxThemeService`; patched per hostname for white-label with the `ManifestPatch` the `ManifestSource` answers for the request's `Host` (`settings_brand`, [05-modules.md](05-modules.md)), every member optional, a patched `name` being literal text rather than a key; the socket boot carries no host and is never patched |
 | `principal` | the effective principal with language and time zone from `settings_pref`, the `actor` when delegated (`su`, on-behalf) and whether TOTP is enrolled; `null` for a guest. `tz` is `null` while the principal has no `tz` preference and on the socket; `totp` is `false` for the owner and while no module provides a `SecondFactorSource`; a non-guest principal whose `actor` arrived without delegation is answered with `500 internal` and `keel.error.actor_not_delegated`, as a call would be |
-| `menu` | groups of the enabled bundles and the platform groups `access`, `monitor` and `system` in that order, each with `product` (`null` for the platform), `label` and `icon`, and items projected under the principal's level and permissions as `{ path, label, func, kind?, icon?, badge?, order?, children? }`: `path` is the shell route, `label` the node's own key or the screen title of `func`, `func` the function it opens, `kind` its screen kind, absent on the item of a view registered through `r.view`, which has no descriptor, `badge.problem` a problem key whose open count is shown on the item; `order` the `order` of the node or section, which the browser sorts the main block of the sidebar by, absent while 0 and read as 0 when absent; `children` is present on the item of a menu section only, the section's admitted tabs in the same shape, while `func` and `kind` of the section item are those of its first admitted tab, the section carries no badge, and a section without an admitted tab is omitted; the field is absent while empty, so a client that does not know it opens the first tab; a group without a visible item is omitted |
+| `menu` | groups of the enabled bundles by their `order` across the products ([05-modules.md](05-modules.md)), then the platform groups `access`, `monitor` and `system` in that order, each with `product` (`null` for the platform), `label` and `icon`, and items projected under the principal's level and permissions as `{ path, label, func, kind?, icon?, badge?, order?, own_menu?, switcher?, scoped?, narrowed?, divided?, children? }`: `path` is the shell route, `label` the node's own key or the screen title of `func`, `func` the function it opens, `kind` its screen kind, absent on the item of a view registered through `r.view`, which has no descriptor, `badge.problem` a problem key whose open count is shown on the item; `order` the `order` of the node or section, which the browser sorts the main block of the sidebar by, absent while 0 and read as 0 when absent; `children` is present on the item of a menu section only, the section's admitted tabs in the same shape, while `func` and `kind` of the section item are those of its first admitted tab, the section carries no badge, a section without an admitted tab is omitted, and a section without `own_menu` that has a single admitted tab is served as that tab, with its own `path`, `label` and `icon`, the `order` of the section and no `children`; the field is absent while empty, so a client that does not know it opens the first tab; `own_menu` marks a section whose children replace the left menu instead of becoming tabs, and among them may stand branches, sections with `children` of their own, a branch without an admitted entry being omitted and `func` and `kind` staying those of the first admitted entry at any depth; `switcher` on such a section is `{ label, func, param, all?, edit?, create?, narrow? }`, `func` the `kind: options` function of the choices, `param` the parameter a chosen value goes into and each of the three links `{ func, label }`, the whole omitted when the principal may not call `func` and each link when they may not open it; `narrow` is `{ label, func, param, also? }`, a second choice inside the first, `func` the `kind: options` function of its choices, called with `scope.<param of the switcher>`, and `param` the parameter the chosen values go into, omitted when the principal may not call its `func`: it only narrows what is shown and is not a right, and the function of the list checks by itself what the caller may read; `scoped` marks an entry whose function has a parameter named like `param` of the switcher served with its section, as the descriptor of this principal shows it, or is a list whose `ui.scope` names it; `narrowed` marks by the same rule an entry that takes the `param` of the `narrow` served with that switcher; `narrow.also` names, in alphabetical order and each once, the list functions of the module or the product of the switcher `func` that take both `param` of the switcher and `param` of `narrow`, that the principal may call and that no entry served in this section opens, absent while empty; `divided` asks for a line above the entry, and the line of an entry left out for this principal is on the next one served in the same menu unless that one is the first; the five are absent when false or empty; a group without a visible item is omitted |
 | `dashboard` | widgets, `BootWidget { kind, func, title?, limit?, query?, screen?, headerless?, aside?, stacked?, columns?, row_action?, hidden?, collapsed? }`, `kind` being `stat`, `list`, `props` or `chart`, `title` an i18n key that replaces the screen title of `func` as the card title, `query` a `WidgetQuery { filters, series }` (equality `filters` fixed on a `list` widget, whose keys must be columns of the list and whose `value` is one text or an array of which any matches, `DashboardWidget::filter_any`, and `series { key, label }` of a `chart`) `screen` the function or view the card's link opens when it is not `func` (kept only for a principal who may open it), `headerless` a `list` card whose table shows no column header (`DashboardWidget::headerless()`, absent means the header shows), `aside` a card of the right column, `stacked` a `props` card with the label above each value, `columns` the columns of a `list` card by name in the order shown and `row_action` its one row action shown as a button (each only when set), and `collapsed` the card the layout folds; one per `DashboardWidget` contribution whose level the principal meets and whose function it may call: in the stable order of the contributions' `order` (default 0) and then of registration, except that the ones the principal's preference `dashboard.layout { order, hidden, collapsed, shortcuts_hidden, refresh, aside }` names come first in its order, `aside`, when the layout has it, naming the cards of the right column in place of the `aside` flags of the modules, `hidden` set on those the layout hides so the shell can offer them back; names the layout carries that no longer exist are ignored. A `stat` widget's function is a `get` answering `StatValue` (below); empty without a contribution, so `/` redirects to the first menu item. The layout is not part of the metadata version |
 | `shortcuts` | tiles of the home screen, `BootShortcut { screen, label, icon, badge?, hidden? }`, one per `DashboardShortcut` contribution whose `screen` function or view the principal may open, in the stable order of its `order` and then of registration, `hidden` set on those `dashboard.layout.shortcuts_hidden` names so the shell can offer them back, and `badge` the `get` function without required parameters that a `DashboardShortcut::badge` names (kept only for a principal who may call it), answering `{ text: string | null }`: the shell shows the text as a pill on the tile, and an error or `null` leaves the tile without one; absent while empty |
 | `dashboard_aside` | the `aside` list of the principal's `dashboard.layout`, absent while the layout has none, so the shell knows to keep writing it |

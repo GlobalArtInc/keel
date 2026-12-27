@@ -1,0 +1,56 @@
+replica_set: Desired
+replica_set: Ready
+replication_controller: Desired
+replication_controller: Ready
+config_map: Data
+quota: Request
+quota: Limit
+autoscaler: Reference
+autoscaler: Targets
+autoscaler: MinPods
+autoscaler: MaxPods
+autoscaler: Replicas
+disruption_budget: Min Available
+disruption_budget: Max Unavailable
+disruption_budget: Allowed Disruptions
+priority_class: Value
+priority_class: Global-Default
+runtime_class: Handler
+lease: Holder
+mutating_webhook: Webhooks
+validating_webhook: Webhooks
+validating_admission_policy: ParamKind
+mutating_admission_policy: ParamKind
+validating_admission_policy_binding: PolicyName
+mutating_admission_policy_binding: PolicyName
+endpoint: AddressType
+endpoint: Ports
+endpoint: Endpoints
+endpoints: Endpoints
+ingress: Class
+ingress: Hosts
+ingress: Address
+ingress: Ports
+ingress_class: Controller
+network_policy: Pod-Selector
+volume_claim: Status
+volume_claim: Volume
+volume_claim: Capacity
+volume_claim: Access Modes
+volume_claim: StorageClass
+volume: Status
+volume: Capacity
+volume: Access Modes
+volume: Reclaim Policy
+volume: Claim
+volume: StorageClass
+storage_class: Provisioner
+storage_class: ReclaimPolicy
+storage_class: VolumeBindingMode
+storage_class: AllowVolumeExpansion
+resource_claim: State
+resource_slice: Node
+resource_slice: Driver
+resource_slice: Pool
+role_binding: Role
+cluster_role_binding: Role

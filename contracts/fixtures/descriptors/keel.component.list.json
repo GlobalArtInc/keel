@@ -49,6 +49,26 @@
           "string",
           "null"
         ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -72,7 +92,14 @@
             ]
           },
           "state": {
-            "$ref": "#/$defs/Switch"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Standing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stateText": {
             "type": [
@@ -100,20 +127,163 @@
           },
           "blocked": {
             "type": "boolean"
+          },
+          "startable": {
+            "type": "boolean"
+          },
+          "stoppable": {
+            "type": "boolean"
+          },
+          "program": {
+            "type": "boolean"
+          },
+          "openScreen": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removeId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "name",
-          "state",
-          "blocked"
+          "blocked",
+          "startable",
+          "stoppable"
         ]
       },
-      "Switch": {
+      "Standing": {
         "type": "string",
         "enum": [
           "on",
-          "off"
+          "off",
+          "hidden",
+          "running",
+          "stopped",
+          "installed",
+          "partial",
+          "absent"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
         ]
       }
     }
@@ -125,28 +295,31 @@
         "key": "name",
         "type": "text",
         "primary": true,
-        "icon_from": "icon"
+        "icon_from": "icon",
+        "nested_from": "program"
       },
       {
         "key": "state",
         "type": "status",
         "map": {
+          "absent": "neutral",
+          "hidden": "neutral",
+          "installed": "neutral",
           "off": "neutral",
-          "on": "success"
+          "on": "success",
+          "partial": "warning",
+          "running": "success",
+          "stopped": "neutral"
         },
         "beside": true,
         "text_from": "stateText"
-      },
-      {
-        "key": "sections",
-        "type": "text"
       },
       {
         "key": "facts",
         "type": "text"
       },
       {
-        "key": "needs",
+        "key": "sections",
         "type": "text"
       }
     ],
@@ -156,19 +329,9 @@
         "role": "group",
         "function": "keel.component.on",
         "hidden_if": {
-          "or": [
-            {
-              "eq": [
-                "state",
-                "on"
-              ]
-            },
-            {
-              "eq": [
-                "blocked",
-                true
-              ]
-            }
+          "eq": [
+            "startable",
+            false
           ]
         }
       },
@@ -181,8 +344,8 @@
         },
         "hidden_if": {
           "eq": [
-            "state",
-            "off"
+            "stoppable",
+            false
           ]
         }
       }
@@ -196,6 +359,9 @@
     },
     "invalidate_on": [
       "keel.component.*"
-    ]
+    ],
+    "fixed_if": {
+      "truthy": "program"
+    }
   }
 }

@@ -2,6 +2,7 @@ import type { Catalogue } from '@globalart/keel/client';
 import { lookup, type Envelope, type Messages } from '@globalart/keel/meta';
 import { API_PREFIX, expect, keelBaseUrl, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { areaLink, openArea } from './system-menu';
 
 type Lang = 'en' | 'ru';
 
@@ -75,6 +76,7 @@ async function switchLanguage(page: Page, lang: Lang): Promise<void> {
 async function expectWords(page: Page, lang: Lang): Promise<void> {
   const shown = words[lang];
   const sidebar = page.locator('phx-sidebar');
+  await openArea(areaLink(page, 'demo'));
   await expect(sidebar.getByRole('link', { name: shown.notes })).toBeVisible();
   await page.goto('/f/note.list');
   await expect(page.locator('[role="columnheader"][data-column="title"]')).toContainText(

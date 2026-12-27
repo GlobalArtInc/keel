@@ -7,7 +7,7 @@ use keel_sdk::runtime::{
     WithinHook,
 };
 use keel_sdk::{FunctionDef, MenuNode, MenuSection, ProductManifest};
-use keel_types::{Access, Descriptor, Platform};
+use keel_types::{Access, Descriptor, Kind, Platform};
 use serde_json::{Map, Value};
 
 use crate::components::Switches;
@@ -42,6 +42,7 @@ pub struct Group {
     pub id: String,
     pub label: String,
     pub icon: String,
+    pub order: i32,
     pub product: Option<String>,
 }
 
@@ -186,6 +187,15 @@ impl Function {
 
     pub fn patched(&self) -> &[PatchedField] {
         &self.patched
+    }
+
+    pub(crate) fn scoped_by(&self, name: &str) -> bool {
+        self.descriptor.kind == Kind::List
+            && self
+                .descriptor
+                .ui
+                .as_ref()
+                .is_some_and(|ui| ui.scope.iter().any(|declared| declared == name))
     }
 }
 

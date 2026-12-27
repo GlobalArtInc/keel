@@ -696,6 +696,53 @@ async fn the_same_key_with_another_body_answers_mismatch() {
 }
 
 #[tokio::test]
+async fn a_record_of_an_earlier_release_replays_and_a_new_one_carries_the_keyed_fingerprint() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    let body = json!({ "label": "elder", "amount": 5 });
+    let first = post(&http, Who::A1, ADD, Some("elder-1"), &body).await;
+    let answered = ok(&first);
+    let recorded = "SELECT request_hash FROM keel_idempotency WHERE key = 'elder-1'";
+    let keyed = count(&harness, recorded).await;
+    assert_eq!(keyed.len(), 1);
+    assert!(keyed[0].starts_with("v1:"), "{}", keyed[0]);
+
+    harness
+        .db()
+        .execute_unprepared(
+            r#"UPDATE keel_idempotency SET request_hash =
+               encode(sha256('{"level":"user","params":{"amount":5,"label":"elder"}}'), 'hex')
+               WHERE key = 'elder-1'"#,
+        )
+        .await
+        .expect("the record takes the fingerprint of an earlier release");
+    let plain = count(&harness, recorded).await;
+    assert_eq!(plain[0].len(), 64);
+    assert!(!keyed[0].contains(&plain[0]));
+
+    let repeat = post(&http, Who::A1, ADD, Some("elder-1"), &body).await;
+    assert_eq!(ok(&repeat), answered);
+    assert_eq!(repeat.header(IDEMPOTENT_REPLAY.as_str()), Some("true"));
+    let changed = post(
+        &http,
+        Who::A1,
+        ADD,
+        Some("elder-1"),
+        &json!({ "label": "elder", "amount": 6 }),
+    )
+    .await;
+    refused(
+        &changed,
+        409,
+        ErrorCode::IdempotencyMismatch,
+        "keel.error.idempotency_mismatch",
+    );
+    assert_eq!(entered("elder"), 1);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_required_key_missing_answers_validation() {
     let harness = boot().await;
     let http = harness.http().await;
@@ -936,6 +983,36 @@ async fn a_concurrent_repeat_waits_for_the_first_and_replays_its_response() {
     assert_eq!(entries(&harness, "rush").await, 1);
     assert_eq!(keys(&harness).await, ["rush-1"]);
     assert_eq!(waiting(&harness).await, 0);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_repeat_after_a_lost_connection_is_answered_by_the_first_call() {
+    let harness = boot().await;
+    let a1 = harness.principal(Who::A1).clone();
+    let gate = gate("lost");
+    let body = json!({ "label": "lost", "amount": 3 });
+    let call = || {
+        harness
+            .dispatcher()
+            .call(a1.clone(), ADD, body.clone(), keyed("lost-1"))
+    };
+    tokio::select! {
+        reply = call() => panic!("the first call ended early: {:?}", reply.envelope),
+        () = until("the first call runs", async || entered("lost") == 1) => {}
+    }
+    let release = async {
+        until("the repeat waits for the first call", async || {
+            waiting(&harness).await == 1
+        })
+        .await;
+        gate.add_permits(1);
+    };
+    let (repeat, ()) = tokio::join!(call(), release);
+    assert!(repeat.replay, "the repeat answers what the first committed");
+    assert_eq!(data(&repeat)["label"], json!("lost"));
+    assert_eq!(entered("lost"), 1, "the handler ran once");
+    assert_eq!(entries(&harness, "lost").await, 1);
     harness.finish().await;
 }
 

@@ -358,6 +358,8 @@ impl ListSource for Plans {
             heading: None,
             notes: Vec::new(),
             footer: None,
+            notice: None,
+            columns: None,
         })
     }
 }
@@ -398,6 +400,7 @@ pub(crate) fn list() -> FunctionDef {
         .key("id")
         .ui(List::new("import.object.list.title")
             .search(["name"])
+            .scope([PARENT])
             .column(
                 Column::new("name", ColumnType::Link)
                     .to(GET, [("id", "$id")])

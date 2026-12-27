@@ -18,6 +18,7 @@ const ERROR_ARGS: &str = "host.error.args";
 const ERROR_RESULT: &str = "host.error.io";
 const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
 const KEY_LIMIT: usize = 256;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub trait AgentScope {
     fn product(&self) -> &str;
@@ -27,6 +28,10 @@ pub trait AgentScope {
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError>;
 
     fn caller_uid(&self) -> u32;
+
+    fn timeout(&self, _tool: &str) -> Duration {
+        DEFAULT_TIMEOUT
+    }
 
     fn jobs(&self) -> &dyn AgentJobs {
         &NoJobs

@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TypeVar
 
 ROOT = Path(__file__).resolve().parent.parent
 TAG_PREFIX = "keel-v"
@@ -46,11 +46,19 @@ SEMVER = re.compile(
 )
 CHUNK = 1024 * 1024
 TIMEOUT = 120
+ARCHIVE_TIMEOUT = 240
+ARCHIVE_SUFFIX = ".tar.zst"
+RETRY_PAUSES = (2, 5, 15)
+RETRY_STATUSES = (429, 502, 503, 504)
+NETWORK_ERRORS = (OSError, http.client.HTTPException)
 CHANNELS = ("stable", "beta")
 EXPIRES_DAYS = 30
 EXPIRES_DAYS_MIN = 1
 EXPIRES_DAYS_MAX = 365
 SECONDS_PER_DAY = 86400
+
+
+Result = TypeVar("Result")
 
 
 class Failure(Exception):
@@ -327,29 +335,42 @@ class Directory:
         target = self.root / path
         return target.read_bytes() if target.is_file() else None
 
-    def put(self, path: str, data: bytes, content_type: str) -> None:
+    def put(self, path: str, data: bytes, content_type: str, overwrite: bool = False) -> None:
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         say(f"dry run: {path} -> {target} ({len(data)} bytes, {content_type})")
         say(f"dry run: a publish would PUT {self.publish_url}{path}")
 
-    def stream(self, path: str, sink: Callable[[bytes], None]) -> None:
-        with (self.root / path).open("rb") as handle:
-            for chunk in iter(lambda: handle.read(CHUNK), b""):
-                sink(chunk)
+    def sha256(self, path: str) -> str:
+        return sha256_of(self.root / path)
 
 
 class Http:
-    def __init__(self, base: str, user: str | None = None, password: str | None = None) -> None:
+    def __init__(
+        self,
+        base: str,
+        user: str | None = None,
+        password: str | None = None,
+        pauses: tuple[float, ...] = RETRY_PAUSES,
+    ) -> None:
         self.base = base if base.endswith("/") else base + "/"
+        self.pauses = pauses
         self.headers: dict[str, str] = {}
+        self.token: str | None = None
         if user is not None and password is not None:
-            token = base64.b64encode(f"{user}:{password}".encode()).decode()
-            self.headers["Authorization"] = f"Basic {token}"
+            self.token = base64.b64encode(f"{user}:{password}".encode()).decode()
+            self.headers["Authorization"] = f"Basic {self.token}"
 
     def describe(self, path: str) -> str:
         return self.base + path
+
+    def redact(self, text: str) -> str:
+        return text if self.token is None else text.replace(self.token, "[redacted]")
+
+    def reason(self, error: Exception) -> str:
+        cause = error.reason if isinstance(error, urllib.error.URLError) else error
+        return " ".join(self.redact(str(cause) or type(cause).__name__).split())
 
     def request(
         self,
@@ -357,6 +378,7 @@ class Http:
         path: str,
         data: bytes | None = None,
         content_type: str | None = None,
+        timeout: float = TIMEOUT,
     ) -> http.client.HTTPResponse:
         headers = dict(self.headers)
         if content_type is not None:
@@ -364,67 +386,134 @@ class Http:
         request = urllib.request.Request(
             self.base + path, data=data, method=method, headers=headers
         )
-        return urllib.request.urlopen(request, timeout=TIMEOUT)
+        return urllib.request.urlopen(request, timeout=timeout)
+
+    def retrying(
+        self,
+        method: str,
+        path: str,
+        action: Callable[[], Result],
+        arrived: Callable[[], bool] | None = None,
+    ) -> Result | None:
+        attempts = len(self.pauses) + 1
+        for attempt, pause in enumerate(self.pauses, start=1):
+            try:
+                return action()
+            except urllib.error.HTTPError as error:
+                if error.code not in RETRY_STATUSES:
+                    raise
+                why = f"answered {error.code}"
+            except NETWORK_ERRORS as error:
+                why = self.reason(error)
+            say(
+                f"{method} {self.base}{path}: attempt {attempt} of {attempts} failed "
+                f"({why}); retrying in {pause} s"
+            )
+            time.sleep(pause)
+            if arrived is not None and arrived():
+                return None
+        return action()
 
     def exists(self, path: str) -> bool:
-        try:
+        def head() -> bool:
             with self.request("HEAD", path):
                 return True
+
+        try:
+            return self.retrying("HEAD", path, head)
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return False
             raise Failure(f"HEAD {self.base}{path} answered {error.code}") from error
-        except urllib.error.URLError as error:
-            raise Failure(f"HEAD {self.base}{path} failed: {error.reason}") from error
+        except NETWORK_ERRORS as error:
+            raise Failure(f"HEAD {self.base}{path} failed: {self.reason(error)}") from error
 
     def get(self, path: str) -> bytes | None:
-        try:
+        def read() -> bytes:
             with self.request("GET", path) as response:
                 return response.read()
+
+        try:
+            return self.retrying("GET", path, read)
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return None
             raise Failure(f"GET {self.base}{path} answered {error.code}") from error
-        except urllib.error.URLError as error:
-            raise Failure(f"GET {self.base}{path} failed: {error.reason}") from error
+        except NETWORK_ERRORS as error:
+            raise Failure(f"GET {self.base}{path} failed: {self.reason(error)}") from error
 
-    def put(self, path: str, data: bytes, content_type: str) -> None:
-        try:
-            with self.request("PUT", path, data, content_type) as response:
+    def put(self, path: str, data: bytes, content_type: str, overwrite: bool = False) -> None:
+        timeout = ARCHIVE_TIMEOUT if path.endswith(ARCHIVE_SUFFIX) else TIMEOUT
+
+        def send() -> None:
+            with self.request("PUT", path, data, content_type, timeout) as response:
                 say(f"PUT {self.base}{path} ({len(data)} bytes) -> {response.status}")
+
+        def arrived() -> bool:
+            held = self.get(path)
+            if held == data:
+                say(
+                    f"PUT {self.base}{path} ({len(data)} bytes): the failed attempt arrived, "
+                    "the path holds the same bytes"
+                )
+                return True
+            if held is not None and not overwrite:
+                raise Failure(
+                    f"PUT {self.base}{path} failed and the path holds other content "
+                    f"(sha256 {hashlib.sha256(held).hexdigest()}, "
+                    f"not {hashlib.sha256(data).hexdigest()}); nothing was written over it"
+                )
+            return False
+
+        try:
+            self.retrying("PUT", path, send, arrived)
         except urllib.error.HTTPError as error:
-            detail = error.read().decode(errors="replace").strip()
+            try:
+                detail = self.redact(error.read().decode(errors="replace")).strip()
+            except NETWORK_ERRORS as unread:
+                detail = f"the body of the answer was not read: {self.reason(unread)}"
             raise Failure(
                 f"PUT {self.base}{path} answered {error.code}: {detail[:500]}"
             ) from error
-        except urllib.error.URLError as error:
-            raise Failure(f"PUT {self.base}{path} failed: {error.reason}") from error
+        except NETWORK_ERRORS as error:
+            raise Failure(f"PUT {self.base}{path} failed: {self.reason(error)}") from error
 
-    def stream(self, path: str, sink: Callable[[bytes], None]) -> None:
-        try:
+    def sha256(self, path: str) -> str:
+        def read() -> str:
+            digest = hashlib.sha256()
             with self.request("GET", path) as response:
                 for chunk in iter(lambda: response.read(CHUNK), b""):
-                    sink(chunk)
+                    digest.update(chunk)
+                if response.length:
+                    raise http.client.IncompleteRead(b"", response.length)
+            return digest.hexdigest()
+
+        try:
+            return self.retrying("GET", path, read)
         except urllib.error.HTTPError as error:
             raise Failure(f"GET {self.base}{path} answered {error.code}") from error
-        except urllib.error.URLError as error:
-            raise Failure(f"GET {self.base}{path} failed: {error.reason}") from error
+        except NETWORK_ERRORS as error:
+            raise Failure(f"GET {self.base}{path} failed: {self.reason(error)}") from error
 
 
 def reader_for(channel_url: str, repository: Http, probe: str) -> Http:
     channel = Http(channel_url)
-    try:
+
+    def open_probe() -> None:
         with channel.request("GET", probe):
             say(f"reading back through {channel.base}")
-            return channel
+
+    try:
+        channel.retrying("GET", probe, open_probe)
+        return channel
     except urllib.error.HTTPError as error:
         raise Failure(
             f"{channel.base}{probe} answered {error.code}; "
             "the route answers but does not serve the repository"
         ) from error
-    except urllib.error.URLError as error:
+    except NETWORK_ERRORS as error:
         say(
-            f"{channel.base} does not answer ({error.reason}); "
+            f"{channel.base} does not answer ({channel.reason(error)}); "
             f"reading back through {repository.base}"
         )
         return repository
@@ -617,7 +706,7 @@ def refresh(args: argparse.Namespace) -> int:
                 f"{store.describe(head_path)} changed while it was being refreshed; "
                 "nothing was uploaded, run the refresh again"
             )
-        store.put(head_path, head_bytes, "application/json")
+        store.put(head_path, head_bytes, "application/json", overwrite=True)
         if store.get(head_path) != head_bytes:
             raise Failure(f"{store.describe(head_path)} read back differs from what was uploaded")
         say(
@@ -721,11 +810,13 @@ def main(argv: list[str]) -> int:
         )
 
         sha256_bytes = f"{digest}  {name}\n".encode()
-        store.put(paths["archive"], archive.read_bytes(), "application/octet-stream")
-        store.put(paths["sha256"], sha256_bytes, "text/plain")
-        store.put(paths["manifest"], manifest_bytes, "application/json")
-        store.put(paths["head"], head_bytes, "application/json")
-        store.put(paths["installer"], installer, "text/x-shellscript")
+        store.put(
+            paths["archive"], archive.read_bytes(), "application/octet-stream", args.replace
+        )
+        store.put(paths["sha256"], sha256_bytes, "text/plain", args.replace)
+        store.put(paths["manifest"], manifest_bytes, "application/json", args.replace)
+        store.put(paths["head"], head_bytes, "application/json", overwrite=True)
+        store.put(paths["installer"], installer, "text/x-shellscript", overwrite=True)
 
         reader = store if args.dry_run else reader_for(args.channel_url, store, paths["manifest"])
         expectations = {
@@ -739,12 +830,11 @@ def main(argv: list[str]) -> int:
                 raise Failure(
                     f"{reader.describe(paths[label])} read back differs from what was uploaded"
                 )
-        hasher = hashlib.sha256()
-        reader.stream(paths["archive"], hasher.update)
-        if hasher.hexdigest() != digest:
+        read_back = reader.sha256(paths["archive"])
+        if read_back != digest:
             raise Failure(
                 f"{reader.describe(paths['archive'])} read back has sha256 "
-                f"{hasher.hexdigest()}, not {digest}"
+                f"{read_back}, not {digest}"
             )
         say(f"read back {len(expectations) + 1} objects")
         was = f" (was {previous})" if previous is not None else ""

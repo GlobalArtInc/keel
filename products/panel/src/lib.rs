@@ -26,6 +26,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_hosting_services::MODULE,
         &keel_import::MODULE,
     ],
+    companion: false,
     bridges: &[Bridge {
         to: "dns",
         local: &keel_dns_local::MODULE,
@@ -34,8 +35,8 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     menu: &[MenuGroup {
         id: "panel",
         label: "menu.panel",
-        icon: "server",
-        order: 20,
+        icon: "globe",
+        order: 10,
     }],
     levels: LevelLabels {
         labels: &[],
@@ -94,7 +95,7 @@ mod tests {
         assert_eq!(MANIFEST.menu.len(), 1);
         assert_eq!(MANIFEST.menu[0].id, "panel");
         assert_eq!(MANIFEST.menu[0].label, "menu.panel");
-        assert_eq!(MANIFEST.menu[0].icon, "server");
+        assert_eq!(MANIFEST.menu[0].icon, "globe");
         let logo = MANIFEST.logo().expect("the logo asset");
         assert_eq!(logo.id, LOGO);
         assert_eq!(logo.content_type, "image/svg+xml");

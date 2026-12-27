@@ -1,9 +1,11 @@
 import type { Choice, Descriptor, Page } from '@globalart/keel/meta';
 import type { PhxColumn } from '@globalart/phoenix-ui';
-import { MOMENT_FORMAT, emptyWordOf, usableZone, type ColumnScope } from '../columns';
+import { MOMENT_FORMAT, emptyWordOf, type ColumnScope } from '../columns';
+import { usableZone } from '../intl';
 import type { Row } from '../action/runner';
 import { bytesText } from './bytes';
 import { hasIcon, iconKindOf } from './dressed';
+import { isRelative } from './relative';
 
 export type CompactKind = 'text' | 'number' | 'moment' | 'relative' | 'status' | 'icon' | 'tag';
 
@@ -49,7 +51,7 @@ export function compactColumnsOf(
     let kind: CompactKind = 'text';
     if (source?.type === 'tag') {
       kind = 'tag';
-    } else if (source?.type === 'datetime' && source.relative === true) {
+    } else if (source !== undefined && isRelative(source)) {
       kind = 'relative';
     } else if (column.type === 'date') {
       kind = 'moment';

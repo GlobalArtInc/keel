@@ -136,6 +136,9 @@ pub(crate) fn job(bind: Arc<BindProvider>) -> CronJob {
 }
 
 async fn run_sync(bind: &BindProvider, run: &JobRun) -> Result<()> {
+    if bind.paused()? {
+        return Ok(());
+    }
     let db = run.db();
     let now = run.scheduled_at();
     let request = run.request_id();

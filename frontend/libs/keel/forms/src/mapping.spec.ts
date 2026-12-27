@@ -228,13 +228,47 @@ describe('mapControl', () => {
     expect(
       mappingOf({
         type: 'array',
+        maxItems: 5,
         items: {
           type: 'object',
-          properties: { host: { type: 'string' }, port: { type: 'integer' } },
+          properties: {
+            level: { $ref: '#/$defs/Level' },
+            port: { type: ['integer', 'null'], minimum: 1, maximum: 9 },
+          },
         },
         'x-ui': { control: 'list' },
       }),
-    ).toEqual({ component: 'phx-list-field', columns: ['host', 'port'], preset: null });
+    ).toEqual({
+      component: 'phx-list-field',
+      columns: [
+        { name: 'level', choices: ['user', 'admin'], numeric: false, min: null, max: null },
+        { name: 'port', choices: null, numeric: true, min: 1, max: 9 },
+      ],
+      blank: {},
+      maxRows: 5,
+      preset: null,
+    });
+  });
+
+  it('a new list row takes defaults, then the required values the schema can start from', () => {
+    const mapping = mappingOf({
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          level: { $ref: '#/$defs/Level' },
+          host: { type: 'string' },
+          ttl: { type: 'integer', default: 3600 },
+          note: { type: 'string' },
+          port: { type: ['integer', 'null'] },
+          alias: { type: ['string', 'null'] },
+        },
+        required: ['level', 'host', 'alias'],
+      },
+      'x-ui': { control: 'list' },
+    });
+    const blank = mapping.component === 'phx-list-field' ? mapping.blank : null;
+    expect(blank).toEqual({ level: 'user', host: '', ttl: 3600 });
   });
 
   it('a key-value field takes its key pattern from propertyNames', () => {

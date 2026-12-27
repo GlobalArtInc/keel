@@ -6,7 +6,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::{Guard, Registrar};
 use keel_system::auth::MODULE;
 use keel_testkit::{
-    Answer, Builder, Harness, PIPE_PROTOCOL, PipeFrame, TestHttp, TestPipe, Who, tokio,
+    Answer, Builder, Harness, HttpOptions, PIPE_PROTOCOL, PipeFrame, TestHttp, TestPipe, Who, tokio,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::Notify;
@@ -16,6 +16,7 @@ const JSON: (&str, &str) = ("content-type", "application/json");
 const SITE: (&str, &str) = ("host", "keel.test");
 const ORIGIN: (&str, &str) = ("origin", "https://keel.test");
 const OPEN: &str = "console.machine.open";
+const USE: &str = "console.machine.use";
 const ON_SUSPEND: &str = "barred-on-suspend";
 const ON_RESUME: &str = "barred-on-resume";
 
@@ -64,7 +65,7 @@ impl Guard for Doorman {
 fn init(r: &mut Registrar) -> Result<()> {
     r.pipe(
         function::<Which, PipeTicket>(OPEN)
-            .level(Level::User)
+            .access(Level::User, USE)
             .unowned(),
         |call: Call<Which>| async move {
             let (near, far) = tokio::io::duplex(1024);
@@ -72,6 +73,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             Ok(ByteStream::new(near))
         },
     )
+    .permission(USE, &[Level::User])
     .guard(Arc::new(Doorman))
     .contribute(
         AccountLifecycle::new()
@@ -89,7 +91,7 @@ fn init(r: &mut Registrar) -> Result<()> {
 }
 
 struct Console {
-    cookie: String,
+    caller: String,
     pipe: TestPipe,
     machine: DuplexStream,
 }
@@ -100,7 +102,7 @@ fn harness() -> Builder {
 
 async fn boot(harness: Builder) -> (Harness, TestHttp) {
     let harness = harness.boot().await;
-    for who in [Who::A1, Who::A2] {
+    for who in [Who::A1, Who::A2, Who::Admin] {
         let id = harness.principal(who).id;
         let password = json!({ "principal": id, "password": PASSWORD });
         let set = harness
@@ -112,12 +114,21 @@ async fn boot(harness: Builder) -> (Harness, TestHttp) {
     (harness, http)
 }
 
-async fn post(http: &TestHttp, cookie: &str, func: &str, params: Value) -> Answer {
+async fn checked_often(harness: &Harness) -> TestHttp {
+    let mut options = HttpOptions::default();
+    options.pipes.recheck = Duration::from_millis(50);
+    harness.http_with(options).await
+}
+
+async fn call(http: &TestHttp, caller: (&str, &str), func: &str, params: Value) -> Answer {
     let path = format!("/api/v1/call/{func}");
-    let headers = [("cookie", cookie), JSON];
-    let answer = http
-        .request("POST", &path, &headers, Some(&params.to_string()))
-        .await;
+    let params = params.to_string();
+    http.request("POST", &path, &[caller, JSON], Some(&params))
+        .await
+}
+
+async fn post(http: &TestHttp, cookie: &str, func: &str, params: Value) -> Answer {
+    let answer = call(http, ("cookie", cookie), func, params).await;
     assert_eq!(answer.status, 200, "{func}: {}", answer.body);
     answer
 }
@@ -147,23 +158,36 @@ async fn checked(name: &str, times: usize) {
         .expect("the stream does not wait for the minute");
 }
 
+async fn token(harness: &Harness, func: &str) -> (Value, String) {
+    let params = json!({ "name": func, "scope": { "functions": [func] } });
+    let reply = harness.call(Who::A1, "auth.token.create", params).await;
+    let issued = reply.data().expect("a token");
+    let secret = issued["token"].as_str().expect("the plaintext");
+    (issued["id"].clone(), format!("Bearer {secret}"))
+}
+
 async fn connected(http: &TestHttp, who: Who, name: &str) -> Console {
     let cookie = signed_in(http, "theme=dark", who).await;
-    let opened = post(http, &cookie, OPEN, json!({ "name": name })).await;
+    connected_by(http, "cookie", cookie, name).await
+}
+
+async fn connected_by(http: &TestHttp, header: &str, caller: String, name: &str) -> Console {
+    let opened = call(http, (header, &caller), OPEN, json!({ "name": name })).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
     let ticket = opened.json()["data"].clone();
     let secret = ticket["ticket"].as_str().expect("a ticket");
     let offered = format!("{PIPE_PROTOCOL}, {secret}");
     let headers = [
         SITE,
         ORIGIN,
-        ("cookie", cookie.as_str()),
+        (header, caller.as_str()),
         ("sec-websocket-protocol", offered.as_str()),
     ];
     let path = ticket["path"].as_str().expect("a path");
     let pipe = http.pipe_with(path, &headers).await.expect("a stream");
     let machine = locked(&MACHINES).remove(name).expect("the handler ran");
     Console {
-        cookie,
+        caller,
         pipe,
         machine,
     }
@@ -226,11 +250,24 @@ async fn an_account_marked_for_deletion_loses_its_open_streams_before_the_job_ru
 }
 
 #[tokio::test]
+async fn a_deleted_login_loses_its_open_streams_at_once_and_the_others_keep_theirs() {
+    let (harness, http) = boot(harness()).await;
+    let mut theirs = connected(&http, Who::A1, "login-deleted").await;
+    let mut kept = connected(&http, Who::A2, "login-kept").await;
+    let ids = json!({ "ids": [harness.principal(Who::A1).id] });
+    let reply = harness.call(Who::Admin, "keel.principal.delete", ids).await;
+    assert!(reply.data().is_some(), "{:?}", reply.error());
+    theirs.expires().await;
+    kept.answers().await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn signing_out_ends_the_open_streams_of_that_session_alone() {
     let (harness, http) = boot(harness()).await;
     let mut left = connected(&http, Who::A1, "signed-out").await;
     let mut kept = connected(&http, Who::A1, "signed-in").await;
-    post(&http, &left.cookie, "auth.logout", json!({})).await;
+    post(&http, &left.caller, "auth.logout", json!({})).await;
     left.expires().await;
     checked("signed-in", 3).await;
     kept.answers().await;
@@ -241,7 +278,64 @@ async fn signing_out_ends_the_open_streams_of_that_session_alone() {
 async fn signing_in_over_a_session_ends_the_streams_of_the_one_who_was_there() {
     let (harness, http) = boot(harness()).await;
     let mut before = connected(&http, Who::A1, "replaced").await;
-    signed_in(&http, &before.cookie, Who::A2).await;
+    signed_in(&http, &before.caller, Who::A2).await;
     before.expires().await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_permission_taken_away_or_another_level_ends_the_open_stream_at_the_next_check() {
+    let (harness, _) = boot(harness()).await;
+    let http = checked_often(&harness).await;
+    let mut barred = connected(&http, Who::A1, "permission").await;
+    let mut raised = connected(&http, Who::A2, "level").await;
+
+    let taken = json!({ "principal": harness.principal(Who::A1).id, "key": USE, "granted": false });
+    let reply = harness.call(Who::Admin, "auth.grant.set", taken).await;
+    assert!(reply.data().is_some(), "{:?}", reply.error());
+    barred.expires().await;
+    raised.answers().await;
+
+    let principal = harness.principal(Who::A2).id;
+    let level = format!(
+        "UPDATE keel_principal SET level = 'reseller' WHERE id = '{principal}' RETURNING id"
+    );
+    assert_eq!(harness.database().rows(&level).await.len(), 1);
+    raised.expires().await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_token_opens_a_stream_within_its_scope_alone_and_loses_it_once_revoked() {
+    let (harness, _) = boot(harness()).await;
+    let http = checked_often(&harness).await;
+    let (_, elsewhere) = token(&harness, "auth.token.list").await;
+    let params = json!({ "name": "out-of-scope" });
+    let refused = call(&http, ("authorization", &elsewhere), OPEN, params).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    assert_eq!(refused.json()["error"]["key"], "keel.error.token_scope");
+    assert!(!locked(&MACHINES).contains_key("out-of-scope"));
+
+    let (id, bearer) = token(&harness, OPEN).await;
+    let mut held = connected_by(&http, "authorization", bearer, "token").await;
+    held.answers().await;
+    let params = json!({ "id": id });
+    let revoked = harness.call(Who::A1, "auth.token.revoke", params).await;
+    assert!(revoked.data().is_some(), "{:?}", revoked.error());
+    held.expires().await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn leaving_the_session_of_another_user_ends_the_stream_opened_in_it() {
+    let (harness, _) = boot(harness()).await;
+    let http = checked_often(&harness).await;
+    let cookie = signed_in(&http, "theme=dark", Who::Admin).await;
+    let user = json!({ "principal": harness.principal(Who::A1).id });
+    post(&http, &cookie, "auth.su", user).await;
+    let mut entered = connected_by(&http, "cookie", cookie, "entered").await;
+    entered.answers().await;
+    post(&http, &entered.caller, "auth.su.exit", json!({})).await;
+    entered.expires().await;
     harness.finish().await;
 }

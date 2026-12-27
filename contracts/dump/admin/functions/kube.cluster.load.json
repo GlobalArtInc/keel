@@ -1,0 +1,98 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.load",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.read"
+  },
+  "key": "cluster",
+  "params": {
+    "title": "ClusterLoadPick",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id"
+      },
+      "period": {
+        "$ref": "#/$defs/ClusterLoadPeriod"
+      }
+    },
+    "required": [
+      "cluster",
+      "period"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "ClusterLoadPeriod": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "day",
+          "week",
+          "month"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ClusterLoad",
+    "type": "object",
+    "properties": {
+      "from": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "to": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "points": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterLoadPoint"
+        }
+      }
+    },
+    "required": [
+      "from",
+      "to",
+      "points"
+    ],
+    "$defs": {
+      "ClusterLoadPoint": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cpu": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        },
+        "required": [
+          "at"
+        ]
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
 mod backup;
 mod cli;
+mod command;
 mod doctor;
 mod error;
 mod notify;
@@ -17,9 +18,16 @@ pub use keel_sdk::prelude;
 pub use keel_sdk::{ModuleDef, ProductManifest};
 pub use keel_types as types;
 
+pub use command::Command;
 pub use error::Error;
 pub use products::{Change, ProductState};
 pub use runtime::{Running, Runtime};
+
+pub mod agent {
+    pub use keel_host_agent::{Policy, PolicyError, journal};
+
+    pub const POLICY: &str = crate::privileged::DEFAULT_POLICY;
+}
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

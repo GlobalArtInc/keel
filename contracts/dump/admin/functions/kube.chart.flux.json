@@ -1,0 +1,146 @@
+{
+  "keel": 1,
+  "name": "kube.chart.flux",
+  "module": "kube_chart",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.chart.manage"
+  },
+  "key": "cluster",
+  "params": {
+    "title": "KubeChartFluxPick",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "cluster"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "KubeChartFlux",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/KubeChartCluster"
+      },
+      "refusal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeChartRefusal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeChartFluxSource"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
+      "more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "cluster",
+      "items",
+      "total",
+      "more"
+    ],
+    "$defs": {
+      "KubeChartCluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "KubeChartRefusal": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "title",
+          "text"
+        ]
+      },
+      "KubeChartFluxSource": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/ChartRepositoryKind"
+          },
+          "url": {
+            "type": "string"
+          },
+          "added": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "namespace",
+          "object",
+          "kind",
+          "url",
+          "added"
+        ]
+      },
+      "ChartRepositoryKind": {
+        "type": "string",
+        "enum": [
+          "index",
+          "oci"
+        ]
+      }
+    }
+  }
+}

@@ -117,6 +117,7 @@ static UNITS_BUNDLE: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[&UNITS_PROBE],
+    companion: false,
     bridges: &[],
     menu: &[],
     levels: LevelLabels {

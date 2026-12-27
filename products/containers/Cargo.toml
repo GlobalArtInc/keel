@@ -1,0 +1,29 @@
+[package]
+name = "keel-containers"
+description = "The KeelContainers product bundle: the manifest, the brand and the dictionaries of the containers product and its module crates"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+clap = { workspace = true }
+keel = { workspace = true }
+keel-containers-agent = { workspace = true }
+keel-containers-core = { workspace = true }
+keel-containers-engine = { workspace = true }
+keel-containers-rules = { workspace = true }
+keel-containers-servers = { workspace = true }
+keel-containers-stacks = { workspace = true }
+keel-host = { workspace = true }
+rustix = { workspace = true }
+saphyr-parser = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+keel-system = { workspace = true, features = ["audit", "cron", "tasks"] }
+keel-testkit = { workspace = true }
+tempfile = { workspace = true }

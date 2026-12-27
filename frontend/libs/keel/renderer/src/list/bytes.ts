@@ -1,4 +1,5 @@
 import { lookup, type Messages } from '@globalart/keel/meta';
+import { numberFormatter } from '../intl';
 
 const UNITS = ['b', 'kib', 'mib', 'gib', 'tib'] as const;
 const STEP = 1024;
@@ -40,7 +41,7 @@ function decimalOf(value: number, places: number, locale: string): string {
     roundingMode: 'halfEven',
   };
   try {
-    return new Intl.NumberFormat(locale, options).format(value);
+    return numberFormatter(locale, options).format(value);
   } catch {
     return value.toFixed(places);
   }

@@ -86,11 +86,43 @@
             "items": {
               "type": "string"
             }
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Tone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "absent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "value",
           "label"
+        ]
+      },
+      "Tone": {
+        "type": "string",
+        "enum": [
+          "success",
+          "warning",
+          "danger",
+          "info",
+          "neutral"
         ]
       }
     }

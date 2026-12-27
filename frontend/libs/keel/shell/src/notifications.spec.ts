@@ -356,7 +356,7 @@ describe('the notification centre', () => {
         problem({ id: OTHER_PROBLEM, subject: OTHER_ACCOUNT }),
       ]),
     );
-    const { element, harness, stream } = await render(listing);
+    const { element, harness, stream } = await render(listing, '/f/dns.zone.list');
     const item = (): string | null =>
       element.querySelector('phx-sidebar-item[data-func="dns.zone.list"] .badge')?.textContent ??
       null;
@@ -379,7 +379,7 @@ describe('the notification centre', () => {
     TestBed.resetTestingModule();
 
     const blind = client([descriptor(MESSAGE_LIST, 'list')], boot);
-    const other = await render(blind);
+    const other = await render(blind, '/f/dns.zone.list');
     expect(
       other.element.querySelector('phx-sidebar-item[data-func="dns.zone.list"] .badge'),
     ).toBeNull();

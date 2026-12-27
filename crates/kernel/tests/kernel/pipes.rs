@@ -1,7 +1,11 @@
+mod envoy;
+mod http2;
+
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::poll_fn;
 use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -9,13 +13,14 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, to_bytes};
-use axum::http::Request;
+use axum::http::{Method, Request};
 use axum::serve::Listener;
 use futures::{SinkExt, StreamExt, stream};
 use keel_kernel::dispatcher::{PIPE_CLOSE, PIPE_ROUTE_KEY, PipeClosed};
 use keel_kernel::http::{
-    ON_BEHALF_OF, PIPE_PATH, PIPE_SHUTDOWN_GRACE, PipeOptions, REQUEST_ID, SESSION_COOKIE,
+    ON_BEHALF_OF, PIPE_PATH, PIPE_SHUTDOWN_GRACE, PipeOptions, REQUEST_ID, SESSION_COOKIE, Served,
 };
+use keel_kernel::tls::{Names, TlsMaterial};
 use keel_kernel::{CallOptions, Http, HttpOptions, Log, LogFormat, Reply, logging};
 use keel_sdk::chrono::Utc;
 use keel_sdk::prelude::*;
@@ -25,13 +30,17 @@ use keel_sdk::system::{
 };
 use keel_sdk::{Guard, Registrar, migrator};
 use keel_testkit::{
-    Answer, Harness, PIPE_PROTOCOL, PRINCIPAL_HEADER, PipeFrame, TestHttp, TestPipe, Who,
+    Answer, Harness, PIPE_PROTOCOL, PRINCIPAL_HEADER, PipeFrame, TestHttp, TestHttp2, TestPipe, Who,
 };
 use keel_types::{Envelope, ErrorCode, Principal, Scope};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, RootCertStore};
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
+use tokio_rustls::TlsConnector;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
@@ -40,6 +49,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
 use tower::ServiceExt;
 use tracing::Dispatch;
 use tracing::instrument::WithSubscriber;
+use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -47,14 +57,18 @@ const OPEN: &str = "desk.card.open";
 const TRANSACT: &str = "desk.card.transact";
 const LINGER: &str = "desk.card.linger";
 const CRASH: &str = "desk.card.crash";
+const GATED: &str = "desk.card.gated";
 const THROUGH: &str = "desk.card.through";
 const SOON: Duration = Duration::from_secs(5);
 const HELD: &str = "hold-";
 const BRIEF: &str = "brief";
+const UNREAD: &str = "unread";
 const TORN: &str = "torn";
 const DEAF: &str = "deaf";
 const SITE: &str = "keel.test";
 const ORIGIN: &str = "https://keel.test";
+const URL: &str = "https://keel.test/api/v1/pipe";
+const BEARER: (&str, &str) = ("authorization", "Bearer a1");
 const FRAME: usize = 64 * 1024;
 const MEGABYTE: usize = 1024 * 1024;
 
@@ -92,6 +106,8 @@ mod card {
 struct Pick {
     id: Id,
     view: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    rank: Option<String>,
 }
 
 #[derive(Default)]
@@ -124,6 +140,7 @@ static SESSIONS: LazyLock<Mutex<HashMap<String, Principal>>> = LazyLock::new(Mut
 static CHECKED: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 static BRIEFLY: AtomicUsize = AtomicUsize::new(0);
 static HOLDING: Notify = Notify::const_new();
+static GATE: Notify = Notify::const_new();
 static UNHEARD: Notify = Notify::const_new();
 
 static MIGRATIONS: migrator::Migrations =
@@ -190,6 +207,9 @@ impl Authenticator for Warden {
         let Credential::Session(secret) = credential else {
             return Ok(None);
         };
+        if secret.expose() == UNREAD {
+            std::future::pending::<()>().await;
+        }
         let principal = locked(&SESSIONS).get(secret.expose()).cloned();
         if secret.expose() == BRIEF && BRIEFLY.fetch_add(1, Ordering::SeqCst) == 1 {
             locked(&SESSIONS).remove(BRIEF);
@@ -233,7 +253,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .owned::<card::Entity>()
     };
     r.pipe(pipe(OPEN), |call: Call<Pick>| async move {
-        let Pick { id, view } = call.params();
+        let Pick { id, view, .. } = call.params();
         if view.as_deref() == Some(TORN) {
             return Ok(ByteStream::new(tokio::io::join(Torn, tokio::io::sink())));
         }
@@ -262,6 +282,11 @@ fn init(r: &mut Registrar) -> Result<()> {
     .pipe(pipe(CRASH), |call: Call<Pick>| async move {
         let stream = connect(call.params().id);
         assert!(call.params().view.is_some(), "the handler breaks");
+        Ok(stream)
+    })
+    .pipe(pipe(GATED), |call: Call<Pick>| async move {
+        let stream = connect(call.params().id);
+        GATE.notified().await;
         Ok(stream)
     })
     .function(
@@ -295,6 +320,7 @@ fn verdict(stage: &str, request_id: &str) -> Result<Before> {
         None => Ok(Before::Proceed),
         Some(("to", card)) => Ok(Before::Enrich(json!({ "id": card }))),
         Some(("view", view)) => Ok(Before::Enrich(json!({ "view": view }))),
+        Some(("rank", rank)) => Ok(Before::Enrich(json!({ "rank": rank }))),
         Some(_) => Err(KeelError::conflict(format!("doorman.error.{stage}"))),
     }
 }
@@ -342,6 +368,15 @@ fn machine(card: Id) -> Option<DuplexStream> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&card)
+}
+
+async fn reached(card: Id) -> DuplexStream {
+    loop {
+        if let Some(machine) = machine(card) {
+            break machine;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 async fn hangs_up(mut machine: DuplexStream) {
@@ -475,7 +510,7 @@ async fn a_pipe_is_refused_before_its_handler_runs() {
 }
 
 #[keel_testkit::tokio::test]
-async fn a_hook_may_veto_a_pipe_or_change_its_parameters_but_never_the_object_it_opens() {
+async fn a_hook_may_veto_a_pipe_or_change_its_parameters_as_far_as_its_caller_may() {
     let harness = Harness::new().module(&DESK).module(&DOORMAN).boot().await;
     let card = card_of(&harness, Who::A1).await;
     let other = card_of(&harness, Who::A1).await;
@@ -491,6 +526,10 @@ async fn a_hook_may_veto_a_pipe_or_change_its_parameters_but_never_the_object_it
             ),
             (format!("{stage}-to-{other}"), (ErrorCode::Internal, moved)),
             (format!("{stage}-to-{theirs}"), (ErrorCode::Internal, moved)),
+            (
+                format!("{stage}-rank-first"),
+                (ErrorCode::ForbiddenField, "keel.error.forbidden_field"),
+            ),
         ] {
             let reply = open(&harness, Who::A1, OPEN, card, &order).await;
             assert_eq!(refused(&reply), expected, "{order}");
@@ -558,14 +597,7 @@ async fn a_stream_does_not_outlive_a_call_that_fails_runs_out_of_time_or_is_drop
         reply = open(&harness, Who::A1, LINGER, card, "pipe-dropped") => {
             panic!("the call ended by itself: {reply:?}")
         }
-        machine = async {
-            loop {
-                if let Some(machine) = machine(card) {
-                    break machine;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        } => machine,
+        machine = reached(card) => machine,
     };
     hangs_up(machine).await;
     harness.finish().await;
@@ -802,16 +834,44 @@ async fn a_call_that_opens_no_stream_holds_no_place() {
     let crashed = tokio::spawn(send(CRASH, pick(card))).await;
     assert!(crashed.expect_err("the handler breaks").is_panic());
     machine(card).expect("the handler ran");
-    tokio::select! {
-        _ = send(LINGER, pick(card)) => panic!("the call ended by itself"),
-        () = async {
-            while machine(card).is_none() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        } => {}
-    }
     let opened = send(OPEN, pick(card)).await.expect("an answer");
     assert_eq!(opened.status().as_u16(), 200);
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_client_gone_while_its_stream_opens_frees_the_place_when_the_opening_ends_and_no_sooner()
+{
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let router = harness.router_with(with_pipes(PipeOptions {
+        per_principal: 1,
+        ..PipeOptions::default()
+    }));
+    let send = |func: &str, order: &str| {
+        let body = json!({ "id": card }).to_string();
+        router.clone().oneshot(posted(func, body, order))
+    };
+    let machine = tokio::select! {
+        _ = send(GATED, "ticket-left") => panic!("the call ended by itself"),
+        machine = reached(card) => machine,
+    };
+    let over = send(OPEN, "ticket-left-over").await.expect("an answer");
+    assert_eq!(over.status().as_u16(), 409, "the opening goes on");
+
+    GATE.notify_one();
+    hangs_up(machine).await;
+    let audited = trail("ticket-left").await;
+    assert_eq!(audited.len(), 2, "the opening and the end");
+    assert_eq!(audited[0].function, GATED);
+    assert!(audited[0].outcome.is_committed());
+    assert_eq!(audited[1].function, PIPE_CLOSE);
+    assert_eq!(
+        audited[1].params,
+        json!({ "function": GATED, "reason": "unclaimed", "sent": 0, "received": 0 })
+    );
+    let opened = send(OPEN, "ticket-left-again").await.expect("an answer");
+    assert_eq!(opened.status().as_u16(), 200, "the place is free again");
     harness.finish().await;
 }
 
@@ -957,6 +1017,10 @@ async fn offer(
     let answer = http
         .request("POST", &route(OPEN), &headers, Some(&body))
         .await;
+    offer_in(&answer)
+}
+
+fn offer_in(answer: &Answer) -> String {
     assert_eq!(answer.status, 200, "{}", answer.body);
     let ticket = answer.json()["data"]["ticket"].clone();
     format!("{PIPE_PROTOCOL}, {}", ticket.as_str().expect("a ticket"))
@@ -1015,6 +1079,85 @@ async fn echoes(pipe: &mut TestPipe, machine: &mut DuplexStream) {
     assert!(heard == said, "the echo differs");
 }
 
+struct Panel {
+    served: Served,
+    http: TestHttp2,
+    certificate: String,
+}
+
+impl Panel {
+    async fn start(harness: &Harness, options: HttpOptions) -> Self {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let material = TlsMaterial::generate(&Names::for_host(Some(SITE), addr)).expect("a pair");
+        let http = Http::new(harness.db().clone(), harness.readiness().clone(), options);
+        let dispatcher = harness.dispatcher().clone();
+        http.attach(dispatcher).expect("the kernel attaches once");
+        let served = http.bind_tls(addr, &material).await.expect("a server");
+
+        let wire = TcpStream::connect(served.addr()).await.expect("connected");
+        let name = ServerName::try_from(SITE).expect("a name");
+        let wire = TlsConnector::from(trusting(&material)).connect(name, wire);
+        let wire = wire.await.expect("a TLS handshake");
+        assert_eq!(wire.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+        let http = TestHttp2::over(wire).await;
+        let certificate = material.certificate_pem().to_owned();
+        Self {
+            served,
+            http,
+            certificate,
+        }
+    }
+
+    async fn offer(&self, card: Id, request_id: &str, holder: (&str, &str)) -> String {
+        let id_header = REQUEST_ID;
+        let headers = [(id_header.as_str(), request_id), holder];
+        let url = format!("{ORIGIN}{}", route(OPEN));
+        let body = json!({ "id": card }).to_string();
+        let asked = self
+            .http
+            .request(Method::POST, &url, &headers, Some(&body))
+            .await;
+        offer_in(&asked)
+    }
+
+    async fn connect(
+        &self,
+        url: &str,
+        offered: &str,
+        headers: &[(&str, &str)],
+    ) -> std::result::Result<TestPipe, Answer> {
+        let headers = [&[("sec-websocket-protocol", offered)][..], headers].concat();
+        self.http.pipe_with(url, "websocket", &headers).await
+    }
+
+    async fn opened(&self, card: Id, request_id: &str) -> (TestPipe, DuplexStream) {
+        let offered = self.offer(card, request_id, BEARER).await;
+        let pipe = self.connect(URL, &offered, &[BEARER]).await;
+        let pipe = pipe.expect("a stream");
+        (pipe, machine(card).expect("the handler ran"))
+    }
+}
+
+fn trusting(material: &TlsMaterial) -> Arc<ClientConfig> {
+    let mut roots = RootCertStore::empty();
+    for certificate in CertificateDer::pem_slice_iter(material.certificate_pem().as_bytes()) {
+        let certificate = certificate.expect("a certificate");
+        roots.add(certificate).expect("a trust anchor");
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("the protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Arc::new(config)
+}
+
+fn refusal(status: u16, key: &str) -> (u16, String) {
+    (status, format!("keel.error.{key}"))
+}
+
 #[keel_testkit::tokio::test]
 async fn a_ticket_turns_into_a_stream_that_carries_every_byte_both_ways_until_the_module_ends_it() {
     let harness = Harness::new().module(&DESK).boot().await;
@@ -1063,6 +1206,8 @@ async fn a_ticket_presented_by_another_caller_is_burnt_and_tells_nothing() {
     let (a1, a2) = (login(Who::A1), login(Who::A2));
     let own = vec![a1.clone()];
     let delegated = vec![a1.clone(), behalf("one")];
+    let (journal, logging) = journalled("warn");
+    let mut tickets = Vec::new();
     for (order, holder, thief) in [
         ("pipe-stolen-principal", &own, vec![a2]),
         ("pipe-stolen-session", &own, vec![session]),
@@ -1075,6 +1220,24 @@ async fn a_ticket_presented_by_another_caller_is_burnt_and_tells_nothing() {
             assert_eq!(declined(&refused.expect_err(order)), invalid(), "{order}");
         }
         ends_unused(card, order, "refused").await;
+        tickets.push(offered.rsplit(' ').next().expect("a ticket").to_owned());
+    }
+    drop(logging);
+    let journal = journal.text();
+    let warned: Vec<&str> = journal
+        .lines()
+        .filter(|line| line.contains("presented by another caller"))
+        .collect();
+    assert_eq!(warned.len(), 4, "{journal}");
+    let thief = harness.principal(Who::A2).id;
+    assert!(
+        warned[0].contains(&format!("principal={thief}")),
+        "{journal}"
+    );
+    assert!(warned[0].contains("ip=127.0.0.1"), "{journal}");
+    assert!(warned[0].contains("pipe-stolen-principal"), "{journal}");
+    for ticket in tickets {
+        assert!(!journal.contains(&ticket), "the ticket is logged");
     }
     harness.finish().await;
 }
@@ -1106,23 +1269,31 @@ async fn a_cookie_opens_a_stream_only_from_a_page_that_names_this_installation_a
     let cookie = session_of(&harness, Who::A1, "browser");
     let holder = [("cookie", cookie.clone())];
     let offered = offer(&http, card, "pipe-cookie", &holder).await;
-    let connect = |origin: Option<&'static str>| {
+    let connect = |origin: Option<&'static str>, site: Option<&'static str>| {
         let mut headers = vec![
             ("host", SITE),
             ("cookie", cookie.as_str()),
             ("sec-websocket-protocol", offered.as_str()),
         ];
         headers.extend(origin.map(|origin| ("origin", origin)));
+        headers.extend(site.map(|site| ("sec-fetch-site", site)));
         let http = &http;
         async move { http.pipe_with(PIPE_PATH, &headers).await }
     };
-    for origin in [None, Some("https://shop.keel.test"), Some("null")] {
-        let refused = connect(origin).await.expect_err("another origin");
+    for (origin, site) in [
+        (None, None),
+        (None, Some("same-origin")),
+        (Some("https://shop.keel.test"), None),
+        (Some("null"), None),
+        (Some(ORIGIN), Some("same-site")),
+        (Some(ORIGIN), Some("cross-site")),
+    ] {
+        let refused = connect(origin, site).await.expect_err("another origin");
         let cross_site = (403, "keel.error.cross_site".to_owned());
-        assert_eq!(declined(&refused), cross_site, "{origin:?}");
+        assert_eq!(declined(&refused), cross_site, "{origin:?} {site:?}");
     }
-    let pipe = connect(Some(ORIGIN)).await.expect("the ticket still works");
-    pipe.close().await;
+    let pipe = connect(Some(ORIGIN), Some("same-origin")).await;
+    pipe.expect("the ticket still works").close().await;
     ends(card, "pipe-cookie", "left", 0, 0).await;
     harness.finish().await;
 }
@@ -1524,6 +1695,90 @@ async fn a_client_that_vanishes_is_missed_even_when_the_machine_neither_reads_no
 }
 
 #[keel_testkit::tokio::test]
+async fn a_client_is_heard_while_the_machine_reads_nothing() {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let silence = Duration::from_secs(2);
+    let longer = silence + Duration::from_secs(1);
+    let pipes = PipeOptions {
+        ping: Duration::from_millis(50),
+        silence,
+        ..PipeOptions::default()
+    };
+    let http = serving(&harness, pipes).await;
+    let (mut pipe, mut machine) = opened(&http, card, "pipe-patient").await;
+    pipe.send(&[7; FRAME]).await;
+    pipe.send(b"key").await;
+    tokio::select! {
+        frame = pipe.next() => panic!("the stream did not last: {frame:?}"),
+        () = tokio::time::sleep(longer) => {}
+    }
+    let mut taken = vec![0; FRAME + 3];
+    machine.read_exact(&mut taken).await.expect("the input");
+    assert!(taken.ends_with(b"\x07key"));
+    pipe.close().await;
+    ends(card, "pipe-patient", "left", 0, FRAME + 3).await;
+
+    let (mut pipe, _machine) = opened(&http, card, "pipe-asleep").await;
+    pipe.send(&[7; FRAME]).await;
+    pipe.send(b"key").await;
+    tokio::time::sleep(longer).await;
+    drop(pipe);
+    ends(card, "pipe-asleep", "silent", 0, FRAME).await;
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn what_a_client_sent_before_it_left_still_reaches_a_machine_that_was_busy() {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let http = harness.http().await;
+    let (mut pipe, mut machine) = opened(&http, card, "pipe-parting").await;
+    pipe.send(&[7; FRAME]).await;
+    pipe.send(b"exit").await;
+    let busy = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let output = vec![7; 4 * FRAME];
+        machine.write_all(&output).await.expect("output for nobody");
+        let mut taken = Vec::new();
+        machine.read_to_end(&mut taken).await.expect("the input");
+        taken
+    };
+    let ((), taken) = tokio::join!(pipe.close(), busy);
+    assert_eq!(taken.len(), FRAME + 4);
+    assert!(taken.ends_with(b"exit"));
+    let end = trail("pipe-parting").await.remove(1).params;
+    assert_eq!(end["reason"], "left");
+    assert_eq!(end["received"], FRAME + 4);
+    harness.finish().await;
+}
+
+fn tight() -> PipeOptions {
+    PipeOptions {
+        backlog: 2 * FRAME,
+        ..PipeOptions::default()
+    }
+}
+
+async fn overruns(pipe: &mut TestPipe, card: Id, order: &str) {
+    for _ in 0..4 {
+        pipe.send(&[7; FRAME]).await;
+    }
+    assert_eq!(pipe.next().await, closed(1011, "failed"));
+    ends(card, order, "failed", 0, FRAME).await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_stream_fails_once_more_input_waits_than_it_may_hold() {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let http = serving(&harness, tight()).await;
+    let (mut pipe, _machine) = opened(&http, card, "pipe-overrun").await;
+    overruns(&mut pipe, card, "pipe-overrun").await;
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
 async fn a_stream_lasts_no_longer_than_its_lifetime() {
     let harness = Harness::new().module(&DESK).boot().await;
     let card = card_of(&harness, Who::A1).await;
@@ -1626,10 +1881,13 @@ impl io::Write for Journal {
     }
 }
 
-async fn logged(level: &str, order: &str) -> String {
-    let harness = Harness::new().module(&DESK).boot().await;
-    let card = card_of(&harness, Who::A1).await;
-    let http = harness.http().await;
+impl Journal {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&locked(&self.0)).into_owned()
+    }
+}
+
+fn journalled(level: &str) -> (Journal, DefaultGuard) {
     let journal = Journal::default();
     let writer = journal.clone();
     let log = Log {
@@ -1640,7 +1898,14 @@ async fn logged(level: &str, order: &str) -> String {
         .with_ansi(false)
         .with_writer(move || writer.clone());
     let filtered = logging::filtered(&log).expect("a filter");
-    let logging = filtered.with(lines).set_default();
+    (journal, filtered.with(lines).set_default())
+}
+
+async fn logged(level: &str, order: &str) -> String {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let http = harness.http().await;
+    let (journal, logging) = journalled(level);
     let secret = async {
         let issued = ticket(&http, Who::A1, card, order).await;
         let mut pipe = http.pipe(Who::A1, &issued).await.expect("a stream");
@@ -1660,7 +1925,7 @@ async fn logged(level: &str, order: &str) -> String {
     drop(logging);
     harness.finish().await;
 
-    let journal = String::from_utf8_lossy(&locked(&journal.0)).into_owned();
+    let journal = journal.text();
     let hex = |text: &str| -> String { text.bytes().map(|byte| format!("{byte:02x}")).collect() };
     for content in ["typed-by-hand", "shown-on-screen", "pasted-as-text"] {
         assert!(!journal.contains(content), "{content}");

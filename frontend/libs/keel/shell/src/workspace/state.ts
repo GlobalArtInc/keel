@@ -31,7 +31,7 @@ export function emptyState(): WorkspaceState {
   return { v: WORKSPACE_VERSION, tabs: [], active: null, lists: {} };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

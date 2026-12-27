@@ -1,6 +1,7 @@
 import type { Envelope, Id } from '@globalart/keel/meta';
 import { API_PREFIX, E2E_SCRIPT, expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { areaLink, menuItem, openArea } from './system-menu';
 
 interface ZoneRow {
   id: Id;
@@ -20,7 +21,7 @@ const ZONE_LIST = '/f/dns.zone.browse';
 const RECORD_LIST = '/f/dns.record.list';
 const PARENT = 'zone_id';
 const CLI_ZONE_VARIABLE = 'KEEL_E2E_DNS_ZONE';
-const MENU_ITEM = 'DNS';
+const MENU_AREA = 'dns/zones';
 const BROWSER_ZONE = 'browser.e2e.test';
 const TOKEN_ZONE = 'token.e2e.test';
 const TOKEN_NAME = 'dns over the API';
@@ -79,11 +80,10 @@ keelTest.describe('dns', () => {
     'alice creates a zone and its record through the list and the form',
     async ({ page, keel }) => {
       await keel.asUser();
-      const sidebar = page.locator('phx-sidebar');
-      const item = sidebar.getByRole('link', { name: MENU_ITEM, exact: true });
-      await expect(item).toBeVisible();
-      await item.click();
+      await openArea(areaLink(page, MENU_AREA));
       await expect(page).toHaveURL(new RegExp(`${ZONE_LIST.replace(/\./g, '\\.')}$`));
+      await expect(page.locator(`phx-sidebar[data-menu="${MENU_AREA}"]`)).toBeVisible();
+      await expect(menuItem(page, 'dns.zone.browse')).toHaveAttribute('aria-current', 'page');
       const zones = page.locator('keel-list[data-list="dns.zone.browse"]');
       await zones.locator('[data-action="create"]').click();
 

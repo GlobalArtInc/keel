@@ -13,6 +13,7 @@ use keel_kernel::http::{
     IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION, ON_BEHALF_OF, ON_BEHALF_REFUSED, REQUEST_ID,
     SESSION_COOKIE,
 };
+use keel_kernel::secret::Key;
 use keel_kernel::{Composition, Http, HttpError, HttpOptions, Kernel, Readiness, Storage};
 use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
@@ -375,6 +376,7 @@ async fn bench() -> Bench {
 async fn bench_with(composition: Composition, options: HttpOptions) -> Bench {
     let database = TestDatabase::create().await;
     let storage = database.storage().await;
+    let composition = composition.key(Key::generate().expect("entropy"));
     let kernel = Kernel::boot(composition, &storage)
         .await
         .expect("the kernel boots");
@@ -1323,7 +1325,7 @@ async fn i18n_serves_the_merged_catalogue_with_english_fallback() {
         messages["keel"]["error"]["validation"],
         json!("The request is not valid")
     );
-    assert_eq!(messages["menu"]["system"], json!("System"));
+    assert_eq!(messages["menu"]["system"], json!("Settings"));
     assert_eq!(en.header(CACHE_CONTROL), Some("private, no-store"));
     let etag = en.header(ETAG).expect("an ETag").to_owned();
     let ru = bench.get("/api/v1/i18n?lang=ru", None).await;
@@ -1817,6 +1819,45 @@ async fn every_request_without_a_bearer_token_is_checked_for_cross_site() {
         )
         .await;
     assert_eq!(bearer.status, StatusCode::OK, "{}", bearer.body);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_cookie_call_from_a_neighbouring_name_is_refused_unless_it_opens_a_page() {
+    let bench = bench().await;
+    let cookie = (COOKIE.as_str(), format!("{SESSION_COOKIE}={}", user()));
+    let bearer = (AUTHORIZATION.as_str(), format!("Bearer {}", user()));
+    for (method, credential, mode, dest, admitted) in [
+        (Method::GET, &cookie, "no-cors", "image", false),
+        (Method::GET, &cookie, "navigate", "iframe", false),
+        (Method::GET, &cookie, "navigate", "document", true),
+        (Method::POST, &cookie, "navigate", "document", false),
+        (Method::GET, &bearer, "no-cors", "image", true),
+    ] {
+        let case = format!("{method} {} {mode} {dest}", credential.0);
+        let request = Request::builder()
+            .method(method)
+            .uri("/api/v1/call/probe.ping")
+            .header(credential.0, credential.1.as_str())
+            .header("sec-fetch-site", "same-site")
+            .header("sec-fetch-mode", mode)
+            .header("sec-fetch-dest", dest)
+            .body(Body::empty())
+            .expect("a request");
+        let answer = bench.send(request).await;
+        if admitted {
+            assert_eq!(answer.status, StatusCode::OK, "{case}: {}", answer.body);
+            assert_eq!(answer.data()["level"], json!("user"), "{case}");
+        } else {
+            assert_eq!(
+                answer.status,
+                StatusCode::FORBIDDEN,
+                "{case}: {}",
+                answer.body
+            );
+            assert_eq!(answer.key(), "keel.error.cross_site", "{case}");
+        }
+    }
     bench.finish().await;
 }
 

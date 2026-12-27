@@ -238,6 +238,8 @@ mod tests {
                         component: None,
                         beside: false,
                         text_from: None,
+                        nested_from: None,
+                        pinned: None,
                     })
                     .collect(),
                 ..ScreenUi::default()

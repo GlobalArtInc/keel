@@ -20,4 +20,8 @@ impl Flush {
     pub fn dropped(&self) -> u64 {
         self.sink.dropped()
     }
+
+    pub fn stripped(&self) -> u64 {
+        self.sink.stripped()
+    }
 }

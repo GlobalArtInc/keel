@@ -624,7 +624,7 @@ async fn the_plan_writes_nothing_outside_its_own_tables() {
             "SELECT relname, (xpath('/row/c/text()', query_to_xml('SELECT count(*) AS c FROM ' \
              || quote_ident(relname), false, true, '')))[1]::text AS count \
              FROM pg_class WHERE relkind = 'r' AND relnamespace = current_schema()::regnamespace \
-             AND relname NOT LIKE 'import\\_%' AND relname !~ '(audit|task|outbox|event|idempotency)' \
+             AND relname NOT LIKE 'import\\_%' AND relname !~ '(audit|task|outbox|event|idempotency|notify_cursor)' \
              ORDER BY relname",
         )
         .await

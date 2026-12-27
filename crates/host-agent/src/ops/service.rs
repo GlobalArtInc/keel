@@ -6,19 +6,28 @@ use std::path::Path;
 
 use super::Call;
 use crate::policy::{is_pattern, service_matches, tool};
+use crate::postgres::{self, Cluster, State};
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_RELOAD_FAILED, ERROR_VALIDATE_FAILED, Failure};
+use crate::software::{self, FAILED, SHOW_STANDING, Standing, starts_with_the_host};
 
 const SERVICE_SUFFIX: &str = ".service";
 const TIMESTAMP_UNIX: &str = "--timestamp=unix";
-const PROPERTIES: &str = "--property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp";
+const PROPERTIES: &str =
+    "--property=LoadState,ActiveState,MemoryCurrent,ActiveEnterTimestamp,UnitFileState";
 const LOAD_STATE: &str = "LoadState";
 const ACTIVE_STATE: &str = "ActiveState";
 const MEMORY_CURRENT: &str = "MemoryCurrent";
 const ACTIVE_ENTER: &str = "ActiveEnterTimestamp";
+const UNIT_FILE_STATE: &str = "UnitFileState";
 const NOT_FOUND: &str = "not-found";
 const ACTIVE: &str = "active";
 const UNKNOWN: &str = "unknown";
+const RELOAD: &str = "reload";
+const START: &str = "start";
+const STOP: &str = "stop";
+const RESTART: &str = "restart";
+const NOW: &str = "--now";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,42 +39,111 @@ pub(super) struct Action {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Unit {
+pub(super) struct Start {
     name: String,
+    #[serde(default)]
+    validate: Option<String>,
+    #[serde(default)]
+    boot: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Stop {
+    name: String,
+    #[serde(default)]
+    boot: bool,
 }
 
 pub(super) fn reload(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
-    act(call, "reload", args)
+    checked(call, &args)?;
+    let reloaded =
+        refresh(call, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    Ok(json!({ "name": args.name, RELOAD: reloaded }))
 }
 
 pub(super) fn restart(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
-    act(call, "restart", args)
+    act(call, RESTART, &[RESTART], false, args)
 }
 
-pub(super) fn start(call: &Call<'_>, args: Action) -> Result<Value, Failure> {
-    act(call, "start", args)
+pub(super) fn start(call: &Call<'_>, args: Start) -> Result<Value, Failure> {
+    let command: &[&str] = if args.boot && args.name != postgres::SERVICE {
+        &["enable", NOW]
+    } else {
+        &[START]
+    };
+    let action = Action {
+        name: args.name,
+        validate: args.validate,
+    };
+    act(call, START, command, args.boot, action)
 }
 
-pub(super) fn stop(call: &Call<'_>, args: Unit) -> Result<Value, Failure> {
+pub(super) fn stop(call: &Call<'_>, args: Stop) -> Result<Value, Failure> {
     call.service(&args.name)?;
-    control(call, "stop", &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
-    Ok(json!({ "name": args.name, "stop": true }))
+    let clients = args.name == postgres::SERVICE;
+    if args.boot && clients {
+        Cluster::new(call.policy).set_start(postgres::Start::Disabled)?;
+    }
+    let command: &[&str] = if args.boot && !clients {
+        &["disable", NOW]
+    } else {
+        &[STOP]
+    };
+    systemctl(call, command, &args.name)
+        .and_then(|()| {
+            if args.boot {
+                settle(call, &args.name)
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    Ok(json!({ "name": args.name, STOP: true }))
 }
 
-fn act(call: &Call<'_>, verb: &str, args: Action) -> Result<Value, Failure> {
+fn act(
+    call: &Call<'_>,
+    verb: &str,
+    command: &[&str],
+    boot: bool,
+    args: Action,
+) -> Result<Value, Failure> {
+    checked(call, &args)?;
+    if args.name == postgres::SERVICE {
+        prepare_clients(call, verb, boot)?;
+    }
+    systemctl(call, command, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
+    Ok(json!({ "name": args.name, verb: true }))
+}
+
+fn checked(call: &Call<'_>, args: &Action) -> Result<(), Failure> {
     call.service(&args.name)?;
     if let Some(check) = &args.validate {
         let argv = call.check(check)?;
         check_passes(call, check, argv)
             .map_err(|failure| failure.rekeyed(ERROR_VALIDATE_FAILED))?;
     }
-    control(call, verb, &args.name).map_err(|failure| failure.rekeyed(ERROR_RELOAD_FAILED))?;
-    Ok(json!({ "name": args.name, verb: true }))
+    Ok(())
+}
+
+fn prepare_clients(call: &Call<'_>, verb: &str, boot: bool) -> Result<(), Failure> {
+    let cluster = Cluster::new(call.policy);
+    if boot {
+        return cluster.set_start(postgres::Start::Auto);
+    }
+    if [START, RESTART].contains(&verb) {
+        cluster.startable()?;
+    }
+    Ok(())
 }
 
 pub(super) fn list(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
     let systemctl = &call.policy.tools().systemctl;
-    let units = units(call)?;
+    let mut units = units(call)?;
+    if allowed_cluster(call)? == Some(State::Ours) {
+        units.push(postgres::SERVICE.to_owned());
+    }
     if units.is_empty() {
         return Ok(json!({ "services": [] }));
     }
@@ -96,7 +174,11 @@ pub(super) fn list(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
 
 pub(super) fn status(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
     let systemctl = &call.policy.tools().systemctl;
-    let units = units(call)?;
+    let mut units = units(call)?;
+    let cluster = allowed_cluster(call)?;
+    if cluster.is_some() {
+        units.push(postgres::SERVICE.to_owned());
+    }
     if units.is_empty() {
         return Ok(json!({ "services": [] }));
     }
@@ -123,12 +205,34 @@ pub(super) fn status(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
             ),
         ));
     }
-    let listed: Vec<Value> = units
+    let mut listed: Vec<Value> = units
         .iter()
         .zip(&blocks)
         .map(|(name, properties)| described(name, properties))
         .collect();
+    if let (Some(state), Some(last)) = (cluster, listed.last_mut()) {
+        let ours = state == State::Ours;
+        last["installed"] = json!(ours);
+        last["enabled"] = if ours {
+            json!(started_at_boot(call)?)
+        } else {
+            Value::Null
+        };
+    }
     Ok(json!({ "services": listed }))
+}
+
+fn started_at_boot(call: &Call<'_>) -> Result<Option<bool>, Failure> {
+    Ok(Cluster::new(call.policy)
+        .start_mode()?
+        .map(|start| start == postgres::Start::Auto))
+}
+
+fn allowed_cluster(call: &Call<'_>) -> Result<Option<State>, Failure> {
+    if software::permitted(call.policy, postgres::PROGRAM).is_err() {
+        return Ok(None);
+    }
+    Cluster::new(call.policy).state().map(Some)
 }
 
 fn units(call: &Call<'_>) -> Result<Vec<String>, Failure> {
@@ -144,6 +248,7 @@ fn units(call: &Call<'_>) -> Result<Vec<String>, Failure> {
             units.push(entry.clone());
         }
     }
+    units.retain(|unit| !unit.contains(postgres::PROGRAM));
     Ok(units)
 }
 
@@ -193,6 +298,7 @@ fn described(name: &str, properties: &BTreeMap<&str, &str>) -> Value {
         "installed": installed,
         "memory": memory,
         "since": since,
+        "enabled": starts_with_the_host(properties.get(UNIT_FILE_STATE).copied()),
     })
 }
 
@@ -240,15 +346,50 @@ pub(super) fn check_passes(call: &Call<'_>, name: &str, argv: &[String]) -> Resu
     }
 }
 
-pub(super) fn control(call: &Call<'_>, verb: &str, unit: &str) -> Result<(), Failure> {
+pub(super) fn refresh(call: &Call<'_>, unit: &str) -> Result<bool, Failure> {
+    let Err(failure) = systemctl(call, &[RELOAD], unit) else {
+        return Ok(true);
+    };
+    match standing(call, unit) {
+        Ok(Some(now)) if now.rests() => {
+            tracing::info!(
+                unit,
+                "the unit is stopped and does not start with the host, so its reload is left out"
+            );
+            Ok(false)
+        }
+        Ok(_) => Err(failure),
+        Err(unread) => {
+            tracing::warn!(unit, error = %unread.detail, "the state of a unit that did not reload is not known");
+            Err(failure)
+        }
+    }
+}
+
+fn settle(call: &Call<'_>, unit: &str) -> Result<(), Failure> {
+    if standing(call, unit)?.is_some_and(|now| now.state == FAILED) {
+        systemctl(call, &["reset-failed"], unit)?;
+    }
+    Ok(())
+}
+
+fn standing(call: &Call<'_>, unit: &str) -> Result<Option<Standing>, Failure> {
+    answer(call, &["show", SHOW_STANDING], unit).map(|shown| Standing::read(&shown))
+}
+
+fn systemctl(call: &Call<'_>, command: &[&str], unit: &str) -> Result<(), Failure> {
+    answer(call, command, unit).map(drop)
+}
+
+fn answer(call: &Call<'_>, command: &[&str], unit: &str) -> Result<String, Failure> {
     let systemctl = &call.policy.tools().systemctl;
     let output = process::run(
         systemctl,
-        [verb, unit],
+        command.iter().copied().chain([unit]),
         call.policy.timeout(tool::SYSTEMCTL),
     )?;
     if output.status.success() {
-        Ok(())
+        Ok(process::stdout(&output))
     } else {
         Err(Failure::new(
             ERROR_EXEC_FAILED,
@@ -262,21 +403,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_show_answer_reads_as_one_block_per_unit_with_memory_and_start_only_when_known() {
-        let text = "ActiveState=active\nLoadState=loaded\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\n\nLoadState=loaded\nActiveState=inactive\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\n\nActiveState=inactive\nLoadState=not-found\nMemoryCurrent=18446744073709551615\nActiveEnterTimestamp=\n";
+    fn a_show_answer_reads_as_one_block_per_unit_with_memory_start_and_autostart_only_when_known() {
+        let text = "ActiveState=active\nLoadState=loaded\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\nUnitFileState=enabled\n\nLoadState=loaded\nActiveState=inactive\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\nUnitFileState=disabled\n\nActiveState=inactive\nLoadState=not-found\nMemoryCurrent=18446744073709551615\nActiveEnterTimestamp=\nUnitFileState=\n";
         let blocks = blocks(text);
         assert_eq!(blocks.len(), 3);
         assert_eq!(
             described("nginx", &blocks[0]),
-            json!({ "name": "nginx", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000 })
+            json!({ "name": "nginx", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000, "enabled": true })
         );
         assert_eq!(
             described("postfix", &blocks[1]),
-            json!({ "name": "postfix", "state": "inactive", "installed": true, "memory": null, "since": null })
+            json!({ "name": "postfix", "state": "inactive", "installed": true, "memory": null, "since": null, "enabled": false })
         );
         assert_eq!(
             described("vsftpd", &blocks[2]),
-            json!({ "name": "vsftpd", "state": "inactive", "installed": false, "memory": null, "since": null })
+            json!({ "name": "vsftpd", "state": "inactive", "installed": false, "memory": null, "since": null, "enabled": null })
         );
     }
 
@@ -286,7 +427,7 @@ mod tests {
         assert_eq!(blocks.len(), 1);
         assert_eq!(
             described("dovecot", &blocks[0]),
-            json!({ "name": "dovecot", "state": "unknown", "installed": true, "memory": null, "since": null })
+            json!({ "name": "dovecot", "state": "unknown", "installed": true, "memory": null, "since": null, "enabled": null })
         );
     }
 }

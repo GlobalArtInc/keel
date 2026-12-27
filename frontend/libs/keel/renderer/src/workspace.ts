@@ -17,7 +17,10 @@ export interface KeelWorkspaceHost {
   retitle(func: string, title: string, failed?: boolean, replace?: boolean): void;
   leaveChild(): boolean;
   canLeave(): boolean;
+  agree?(): void;
+  confirmDiscard?(): Promise<boolean>;
   address?(url: string): string;
+  replace?(url: string): Promise<boolean>;
   readonly refreshes: Observable<void>;
   listState(tab: string, func: string): WorkspaceListState | null;
   saveListState(tab: string, func: string, state: WorkspaceListState): void;

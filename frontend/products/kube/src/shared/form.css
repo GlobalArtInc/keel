@@ -1,0 +1,62 @@
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--phx-form-row-gap, 28px);
+  container: kube-form / inline-size;
+}
+phx-form-section ::ng-deep .header {
+  gap: 12px;
+  height: auto;
+  padding: 0;
+  background-color: transparent;
+  border-radius: var(--phx-radius-small);
+}
+phx-form-section ::ng-deep .header:hover,
+phx-form-section ::ng-deep .header:focus-visible {
+  background-color: transparent;
+}
+phx-form-section ::ng-deep .title {
+  font: var(--phx-heading-18);
+}
+phx-form-section ::ng-deep .chevron {
+  order: -1;
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+}
+.address {
+  margin: 0;
+  padding-top: calc((var(--phx-control-height) - 18px) / 2);
+  font: var(--phx-text-14);
+  overflow-wrap: anywhere;
+}
+.toggle {
+  padding-block: calc((var(--phx-control-height) - 20px) / 2);
+}
+.help {
+  margin: 0;
+  font: var(--phx-text-14);
+  color: var(--phx-ink-muted);
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@container kube-form (min-width: 880px) {
+  .cell {
+    display: grid;
+    grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: start;
+  }
+  .cell .help {
+    padding-top: calc((var(--phx-control-height) - 18px) / 2);
+  }
+}

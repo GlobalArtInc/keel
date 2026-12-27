@@ -1,3 +1,4 @@
+import { ApplicationRef } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { KeelClient, KeelI18n } from '@globalart/keel/client';
 import {
@@ -25,6 +26,8 @@ const MESSAGES = {
       'value.mail': 'Mail',
       'value.web': 'Web',
       page: { main: 'Main' },
+      column: { kind: 'Kind', host: 'Host', ttl: 'TTL' },
+      'kind.mail': 'Mail server',
     },
     brand: { hue: 'Hue', 'hue.empty': 'From the product', chroma: 'Chroma' },
   },
@@ -172,6 +175,55 @@ function labelsOf(fixture: ComponentFixture<KeelFieldComponent>, side: string): 
 
 function element(fixture: ComponentFixture<KeelFieldComponent>): HTMLElement {
   return fixture.nativeElement;
+}
+
+const LIST_PROPERTY = {
+  type: 'array',
+  maxItems: 3,
+  items: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: ['web', 'mail'] },
+      host: { type: 'string' },
+      ttl: { type: 'integer', minimum: 60, default: 3600 },
+    },
+    required: ['kind', 'host'],
+  },
+  'x-ui': { control: 'list' },
+};
+
+const LIST_ROWS = [
+  { kind: 'web', host: 'a', ttl: 60 },
+  { kind: 'mail', host: 'b', ttl: 120 },
+];
+
+function listRowsOf(): Record<string, unknown>[] {
+  return LIST_ROWS.map((row) => ({ ...row }));
+}
+
+function wire(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value));
+}
+
+async function settle(fixture: ComponentFixture<KeelFieldComponent>): Promise<void> {
+  fixture.detectChanges();
+  TestBed.inject(ApplicationRef).tick();
+  await fixture.whenStable();
+  await new Promise((done) => setTimeout(done));
+  fixture.detectChanges();
+  TestBed.inject(ApplicationRef).tick();
+}
+
+function listRows(fixture: ComponentFixture<KeelFieldComponent>): HTMLElement[] {
+  return [...element(fixture).querySelectorAll<HTMLElement>('phx-list-field .body .row')];
+}
+
+function overlayOf<T extends HTMLElement>(selector: string): T {
+  const found = document.querySelector<T>(`.cdk-overlay-container ${selector}`);
+  if (found === null) {
+    throw new Error(`no ${selector} in the overlay`);
+  }
+  return found;
 }
 
 describe('keel-field', () => {
@@ -491,6 +543,54 @@ describe('keel-field', () => {
     const plain = element(chroma).querySelector<HTMLInputElement>('phx-number-field input');
     expect(plain?.value).toBe('No limit');
     expect(chroma.componentInstance.labels.unlimited).toBe('No limit');
+  });
+
+  it('a list column is headed by the column key of the entity', async () => {
+    const fixture = await render(fieldOf(LIST_PROPERTY, { value: listRowsOf() }));
+    const headers = [...element(fixture).querySelectorAll('phx-list-field .cell_header')].map(
+      (header) => header.textContent?.trim(),
+    );
+    expect(headers).toEqual(['Kind', 'Host', 'TTL']);
+    const kinds = listRows(fixture).map((row) =>
+      row.querySelector('[data-column="kind"]')?.textContent?.trim(),
+    );
+    expect(kinds).toEqual(['web', 'Mail server']);
+  });
+
+  it('editing a list cell changes that row alone and keeps a number a number', async () => {
+    const field = fieldOf(LIST_PROPERTY, { value: listRowsOf() });
+    const fixture = await render(field);
+    listRows(fixture)[1]
+      .querySelector<HTMLButtonElement>('[data-column="ttl"] button.edit')
+      ?.click();
+    await settle(fixture);
+    typeInto(overlayOf<HTMLInputElement>('phx-cell-edit-popup input'), '7200');
+    await settle(fixture);
+    overlayOf<HTMLButtonElement>('phx-cell-edit-popup button[type="submit"]').click();
+    await settle(fixture);
+    expect(wire(field.control.value)).toEqual([LIST_ROWS[0], { ...LIST_ROWS[1], ttl: 7200 }]);
+    const ttl = listRows(fixture)[1].querySelector('[data-column="ttl"]');
+    expect(ttl?.textContent?.trim()).toBe('7200');
+  });
+
+  it('Remove drops one list row', async () => {
+    const field = fieldOf(LIST_PROPERTY, { value: listRowsOf() });
+    const fixture = await render(field);
+    listRows(fixture)[0].querySelector<HTMLButtonElement>('.kebab')?.click();
+    await settle(fixture);
+    overlayOf('phx-dropdown-item').click();
+    await settle(fixture);
+    expect(wire(field.control.value)).toEqual([LIST_ROWS[1]]);
+  });
+
+  it('Add appends a list row started from the schema, up to maxItems', async () => {
+    const field = fieldOf(LIST_PROPERTY, { value: listRowsOf() });
+    const fixture = await render(field);
+    button(fixture, 'Add').click();
+    await settle(fixture);
+    expect(wire(field.control.value)).toEqual([...LIST_ROWS, { kind: 'web', host: '', ttl: 3600 }]);
+    expect(listRows(fixture)).toHaveLength(3);
+    expect(button(fixture, 'Add').disabled).toBe(true);
   });
 
   it('a_code_widget_renders_the_code_editor', async () => {

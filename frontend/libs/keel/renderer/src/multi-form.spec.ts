@@ -50,6 +50,7 @@ const MESSAGES = {
   },
   keel: {
     error: { request: '{message} (request {id})', multi_field: 'The field cannot be group-edited' },
+    action: { too_many: '{chosen} chosen, at most {max} at once. Clear some of them.' },
     shell: {
       multi: {
         cancel: 'Cancel',
@@ -68,10 +69,10 @@ function ok(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-ok' } };
 }
 
-function client(): KeelMockClient {
+function client(edit: Descriptor = MULTI): KeelMockClient {
   return new KeelMockClient({
     boot: BOOT,
-    descriptors: [LIST, MULTI],
+    descriptors: [LIST, edit],
     catalogue: { lang: 'en', messages: MESSAGES },
     answers: {
       'dns.zone.list': ok({ data: ZONES, total: ZONES.length }),
@@ -201,6 +202,40 @@ describe('the multi-row form', () => {
         .toasts()
         .map((toast) => toast.text),
     ).toEqual(['2 rows updated']);
+  });
+
+  it('more rows than the form takes say so, open no modal and stay selected', async () => {
+    const params = { type: 'object', properties: { ids: { type: 'array', maxItems: 1 } } };
+    const fixture = await render(client({ ...MULTI, params }));
+    fixture.componentInstance.selection.set(new Set(['z1', 'z2']));
+    await settle(fixture);
+    await fixture.componentInstance.editSelected();
+    expect(overlay('keel-multi-form')).toHaveLength(0);
+    expect(fixture.componentInstance.selection().size).toBe(2);
+    expect(
+      TestBed.inject(PhxToastService)
+        .toasts()
+        .map((toast) => [toast.title, toast.text]),
+    ).toEqual([['Edit 2 rows', '2 chosen, at most 1 at once. Clear some of them.']]);
+  });
+
+  it('the modal of a function that only reads posts no Idempotency-Key', async () => {
+    const mock = client({ ...MULTI, mode: 'read' }).answer('dns.zone.edit', ok({ updated: 2 }));
+    const fixture = await render(mock);
+    const modal = await openModal(fixture);
+    toggle(modal, 'ttl');
+    await settle(fixture);
+    const ttlInput = must(
+      modal.querySelector<HTMLInputElement>('[data-multi="ttl"] phx-number-field input'),
+      'ttl input',
+    );
+    ttlInput.value = '600';
+    ttlInput.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    must(modal.querySelector<HTMLButtonElement>('button.save'), 'save').click();
+    await settle(fixture);
+    await settle(fixture);
+    expect(mock.callsOf('dns.zone.edit').map((call) => call.options)).toEqual([{}]);
   });
 
   it('a 422 on mask lands on its row and a GroupResult reloads the table', async () => {

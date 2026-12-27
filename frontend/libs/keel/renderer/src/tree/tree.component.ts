@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { KeelBoot, KeelCallError, KeelClient, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import { unreachable } from '@globalart/keel/forms';
-import type { Action, CallError, Descriptor, Page } from '@globalart/keel/meta';
+import type { Action, CallError, Descriptor, Notice, Page } from '@globalart/keel/meta';
 import {
   PhxButtonComponent,
   PhxEmptyComponent,
@@ -43,16 +43,22 @@ import {
   type RowScope,
 } from '../list/actions';
 import { invalidations } from '../list/invalidate';
+import { KeelListNoticeComponent } from '../list/notice.component';
 import { describeError } from '../messages';
 import { KeelNavigation } from '../navigation';
 import { levelQuery, nodesOf, parentOf, rowOf } from './tree';
 
 type TreeRoots =
   | { phase: 'loading' }
-  | { phase: 'loaded'; nodes: PhxTreeNode[] }
+  | { phase: 'loaded'; nodes: PhxTreeNode[]; notice: Notice | null }
   | { phase: 'failed'; error: CallError };
 
 const LOADING: TreeRoots = { phase: 'loading' };
+
+interface TreeLevel {
+  rows: Row[];
+  notice: Notice | null;
+}
 
 @Component({
   selector: 'keel-tree',
@@ -65,6 +71,7 @@ const LOADING: TreeRoots = { phase: 'loading' };
     PhxLoaderComponent,
     PhxErrorComponent,
     PhxEmptyComponent,
+    KeelListNoticeComponent,
   ],
   template: `
     <phx-page-header [title]="title()">
@@ -99,9 +106,10 @@ const LOADING: TreeRoots = { phase: 'loading' };
         <phx-panel><phx-error [text]="failure()" /></phx-panel>
       }
       @case ('loaded') {
-        @if (nodes().length === 0) {
-          <phx-empty [title]="emptyTitle()" />
-        } @else {
+        @if (notice(); as shownNotice) {
+          <keel-list-notice [notice]="shownNotice" />
+        }
+        @if (nodes().length > 0) {
           <phx-tree
             [nodes]="nodes()"
             [loadChildren]="children"
@@ -110,6 +118,8 @@ const LOADING: TreeRoots = { phase: 'loading' };
             (nodeSelect)="choose($event)"
             (loadError)="refused($event.error)"
           />
+        } @else if (notice() === null) {
+          <phx-empty [title]="emptyTitle()" />
         }
       }
     }
@@ -158,7 +168,11 @@ export class KeelTreeComponent {
     ]).pipe(
       switchMap(([descriptor, params]) =>
         this.level(descriptor, params, null).pipe(
-          map((rows): TreeRoots => ({ phase: 'loaded', nodes: nodesOf(descriptor, rows) })),
+          map(({ rows, notice }): TreeRoots => ({
+            phase: 'loaded',
+            nodes: nodesOf(descriptor, rows),
+            notice,
+          })),
           catchError((error: unknown) =>
             of<TreeRoots>({
               phase: 'failed',
@@ -179,6 +193,10 @@ export class KeelTreeComponent {
   readonly nodes = computed(() => {
     const roots = this.roots();
     return roots.phase === 'loaded' ? roots.nodes : [];
+  });
+  readonly notice = computed(() => {
+    const roots = this.roots();
+    return roots.phase === 'loaded' ? roots.notice : null;
   });
   readonly toolbar = computed(() =>
     toolbarActionsOf(this.descriptor()).filter((action) => action.role !== 'export'),
@@ -216,7 +234,7 @@ export class KeelTreeComponent {
 
   readonly children: PhxTreeLoadChildren = (node) => {
     const descriptor = this.descriptor();
-    return firstValueFrom(this.level(descriptor, this.params(), node.id)).then((rows) =>
+    return firstValueFrom(this.level(descriptor, this.params(), node.id)).then(({ rows }) =>
       nodesOf(descriptor, rows),
     );
   };
@@ -295,17 +313,17 @@ export class KeelTreeComponent {
     descriptor: Descriptor,
     params: Record<string, unknown>,
     under: string | null,
-  ): Observable<Row[]> {
+  ): Observable<TreeLevel> {
     const parent = parentOf(descriptor);
     if (parent === null) {
-      return of([]);
+      return of({ rows: [], notice: null });
     }
     return this.client.call<Page<Row>>(descriptor.name, levelQuery(parent, under, params)).pipe(
       map((envelope) => {
         if (!envelope.ok) {
           throw new KeelCallError(envelope.error);
         }
-        return envelope.data.data;
+        return { rows: envelope.data.data, notice: envelope.data.notice ?? null };
       }),
     );
   }

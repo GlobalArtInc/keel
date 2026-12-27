@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.8.0-rc.1",
+    "version": "0.8.0-rc.35",
     "api": 1
   },
   "products": [
@@ -27,12 +27,34 @@
       }
     },
     {
+      "id": "kube",
+      "name": "product.kube.brand",
+      "brand": {
+        "name": "product.kube.brand",
+        "logo": "/brand/kube/logo.svg",
+        "mark": "/brand/kube/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
+    },
+    {
       "id": "panel",
       "name": "product.panel.brand",
       "brand": {
         "name": "product.panel.brand",
         "logo": "/brand/panel/logo.svg",
         "mark": "/brand/panel/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
+    },
+    {
+      "id": "containers",
+      "name": "product.containers.brand",
+      "brand": {
+        "name": "product.containers.brand",
+        "logo": "/brand/containers/logo.svg",
+        "mark": "/brand/containers/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }

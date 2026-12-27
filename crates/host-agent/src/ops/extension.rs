@@ -177,6 +177,10 @@ impl OperationCall<'_> {
         self.call.admitted
     }
 
+    pub fn timeout(&self, tool: &str) -> Duration {
+        self.call.policy.timeout(tool)
+    }
+
     pub fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, Failure> {
         self.call.resolve(&Dest {
             root: root.to_owned(),

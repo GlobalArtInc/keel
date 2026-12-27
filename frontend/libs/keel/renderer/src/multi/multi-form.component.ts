@@ -7,7 +7,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { KeelBoot, KeelClient, KeelI18n, isTaskRef } from '@globalart/keel/client';
+import { KeelBoot, KeelClient, KeelI18n, isTaskRef, keyedOptions } from '@globalart/keel/client';
 import {
   KeelFieldComponent,
   KeelFindingsComponent,
@@ -254,9 +254,11 @@ export class KeelMultiFormComponent {
     this.idempotencyKey ??= newIdempotencyKey();
     this.pending.set(true);
     const envelope = await firstValueFrom(
-      this.client.call(this.request.descriptor.name, body, {
-        idempotencyKey: this.idempotencyKey,
-      }),
+      this.client.call(
+        this.request.descriptor.name,
+        body,
+        keyedOptions(this.request.descriptor, this.idempotencyKey),
+      ),
     ).catch((error: unknown): Envelope => ({ ok: false, error: unreachable(error) }));
     this.pending.set(false);
     if (!envelope.ok) {

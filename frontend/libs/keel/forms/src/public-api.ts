@@ -17,7 +17,7 @@ export type {
   MatrixRowFinding,
   MatrixShape,
 } from './matrix';
-export type { ControlMapping, FieldSchema, InputType, PhxControl } from './mapping';
+export type { ControlMapping, FieldSchema, InputType, ListColumn, PhxControl } from './mapping';
 export { applyConditions, contextOf, holds } from './conditions';
 export type { ConditionScope } from './conditions';
 export {
@@ -71,6 +71,7 @@ export { KeelFindingsComponent, VALIDATION_KEY, bannerEntryOf } from './findings
 export type { BannerEntry } from './findings.component';
 export type { MatrixColumnLabel, MatrixRowError } from './matrix.component';
 export { KeelPageComponent } from './page.component';
+export { KeelNoteBodyComponent } from './note-body.component';
 export {
   CUT_KEY,
   KeelFieldComponent,
@@ -80,4 +81,4 @@ export {
 } from './field.component';
 export { KeelOnceComponent, ONCE_TITLE_KEY } from './once.component';
 
-export const KEEL_FORMS_VERSION = '0.8.0-rc.1';
+export const KEEL_FORMS_VERSION = '0.8.0-rc.35';

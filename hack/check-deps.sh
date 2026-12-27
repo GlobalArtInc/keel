@@ -265,6 +265,7 @@ print(" ".join(siblings))
 }
 shared_modules="keel-import"
 shared_bundles="keel-bin keel-dns keel-panel"
+keel_free="keel-containers-agent keel-containers-compose keel-containers-engine keel-containers-rules keel-kube-charts keel-kube-client keel-registry"
 for product in $products; do
   if grep -qx "$product" <<<"${shared_modules// /$'\n'}"; then
     direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
@@ -287,16 +288,32 @@ for product in $products; do
     echo "$product graph checked"
     continue
   fi
+  if grep -qx "$product" <<<"${keel_free// /$'\n'}"; then
+    known=""
+    if [ "$product" = "keel-containers-agent" ]; then
+      known="keel-containers-engine keel-containers-rules"
+    fi
+    if [ "$product" = "keel-kube-charts" ]; then
+      known="keel-kube-client"
+    fi
+    reached=$(cargo tree -p "$product" --all-features --target all -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | { grep -vx "${known// /$'\n'}" || true; } | sort -u | tr '\n' ' ')
+    if [ -n "$reached" ]; then
+      echo "$product is a library that knows nothing about Keel; it reaches $reached" >&2
+      fail=1
+    fi
+    echo "$product graph checked"
+    continue
+  fi
   rules=$(product_rules "$product")
   modules=$(sed -n 1p <<<"$rules")
   expected_dependants=$(sed -n 2p <<<"$rules")
   siblings=$(sed -n 3p <<<"$rules")
-  direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | { grep -vx -e keel-host -e keel-dbclient || true; } | sort -u | tr '\n' ' ')
+  direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | { grep -vx -e keel-host -e keel-dbclient -e keel-registry || true; } | sort -u | tr '\n' ' ')
   for module in $modules $siblings $shared_modules; do
     direct=$(tr ' ' '\n' <<<"$direct" | { grep -vx "$module" || true; } | { grep -v '^$' || true; } | tr '\n' ' ')
   done
   if [ "$direct" != "keel " ] && [ "$direct" != "keel keel-system " ]; then
-    echo "$product depends on more than the facade keel, the libraries keel-host and keel-dbclient, the api modules of keel-system, its own module crates and the other module crates of its bundle: $direct" >&2
+    echo "$product depends on more than the facade keel, the libraries keel-host, keel-dbclient and keel-registry, the api modules of keel-system, its own module crates and the other module crates of its bundle: $direct" >&2
     fail=1
   fi
   dependants=$(cargo tree -i "$product" -e normal --prefix none | awk 'NR > 1 {print $1}' | sort -u | tr '\n' ' ')

@@ -178,7 +178,11 @@ fn cards_init(r: &mut Registrar) -> Result<()> {
                     };
                     let mut data: Vec<Choice> = call.params().values.iter().map(named).collect();
                     data.push(Choice::new("unasked", "Unasked"));
-                    Ok(Choices { data, more: false })
+                    Ok(Choices {
+                        data,
+                        more: false,
+                        total: None,
+                    })
                 }),
         )
         .contribute(DashboardWidget::new(WidgetKind::Stat, "cards.count").screen("cards.rows"))
@@ -477,6 +481,7 @@ fn slow_init(r: &mut Registrar) -> Result<()> {
                 Ok(Choices {
                     data: vec![Choice::new("a", "Owner a")],
                     more: false,
+                    total: None,
                 })
             }),
     )

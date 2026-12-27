@@ -1,0 +1,137 @@
+{
+  "keel": 1,
+  "name": "hosting.site.php.module.save",
+  "module": "hosting_site",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Save",
+    "type": "object",
+    "properties": {
+      "versions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ReleaseTick"
+        },
+        "default": [],
+        "x-keel": {
+          "options": "hosting.site.php.release.options"
+        },
+        "x-ui": {
+          "control": "matrix",
+          "helpFrom": "only"
+        }
+      },
+      "modules": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ModuleTick"
+        },
+        "maxItems": 64,
+        "default": null,
+        "x-keel": {
+          "options": "hosting.site.php.module.options"
+        },
+        "x-ui": {
+          "control": "matrix"
+        }
+      }
+    },
+    "$defs": {
+      "ReleaseTick": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "installed": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "ModuleTick": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "installed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "installed"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "TaskRef",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      }
+    },
+    "required": [
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.site.php.title",
+    "read": "hosting.site.php.modules",
+    "pages": [
+      {
+        "id": "versions",
+        "fields": [
+          "versions"
+        ],
+        "hint_from": "used"
+      },
+      {
+        "id": "modules",
+        "fields": [
+          "modules"
+        ],
+        "note": {
+          "text": "hosting.site.php.module.note.removal",
+          "tone": "warning"
+        },
+        "hint_from": "restart"
+      }
+    ]
+  }
+}

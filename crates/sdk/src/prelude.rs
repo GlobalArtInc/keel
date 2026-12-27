@@ -2,11 +2,12 @@ pub use std::sync::Arc;
 
 pub use async_trait::async_trait;
 pub use keel_types::{
-    Access, ActionRole, AgentJob, Choice, Choices, ColumnType, ConfirmDetails, ConfirmInput,
-    ConfirmPreview, DownloadFile, DownloadRef, EventSubject, ExportFormat, FileAttrs, GroupResult,
-    Id, Idempotency, JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase,
-    JobState, JobUser, Kind, Level, ListQuery, LogLevel, LogLine, Mode, OptionsQuery, Page,
-    PipeTicket, Principal, ScreenResult, SortDir, TaskRef, Tone, Total, WidgetKind,
+    Access, ActionRole, AgentJob, Choice, Choices, ColumnType, ConfirmContent, ConfirmDetails,
+    ConfirmInput, ConfirmOption, ConfirmPreview, DownloadFile, DownloadRef, EventSubject,
+    ExportFormat, FileAttrs, GroupResult, Id, Idempotency, JobCredential, JobFile, JobFileMode,
+    JobLimits, JobNetwork, JobPhase, JobState, JobUser, Kind, Level, ListQuery, LogLevel, LogLine,
+    Mode, NoteTone, Notice, NoticeLink, NoticeTone, OptionsQuery, Page, PageColumn, PageColumnType,
+    PageColumns, PipeTicket, Principal, ScreenResult, SortDir, TaskRef, Tone, Total, WidgetKind,
 };
 pub use schemars::JsonSchema;
 pub use serde::{Deserialize, Serialize};
@@ -16,7 +17,10 @@ pub use crate::access::{AccountScope, Owned, ScopePolicy, scope_by_account};
 pub use crate::backup::{BackupDir, BackupSource};
 pub use crate::call::{AfterContext, Call};
 pub use crate::clock::Clock;
-pub use crate::component::{ComponentDef, ComponentFacts};
+pub use crate::component::{
+    ComponentDef, ComponentFacts, ComponentPrograms, ProgramNow, ProgramOpen, ProgramRemoval,
+    ProgramState, ProgramTarget,
+};
 pub use crate::config::ConfigSection;
 pub use crate::context::Context;
 pub use crate::dashboard::{DashboardShortcut, DashboardWidget};
@@ -30,11 +34,13 @@ pub use crate::host::{
 };
 pub use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 pub use crate::limit::{LimitDef, LimitUsage, UsageSource};
-pub use crate::list::{ListSource, ListSpec, entity_source, fetch_page};
+pub use crate::list::{ListSource, ListSpec, count_rows, entity_source, fetch_page};
 pub use crate::module::ModuleDef;
 pub use crate::multipart;
 pub use crate::product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
-pub use crate::registrar::{Before, DescriptorPatch, MenuNode, MenuSection, Registrar};
+pub use crate::registrar::{
+    Before, DescriptorPatch, MenuNode, MenuSection, MenuSwitcher, Registrar,
+};
 pub use crate::secret::Secret;
 pub use crate::settings::{SettingDef, SettingsSource};
 pub use crate::stream::{ByteStream, Lines};

@@ -1,0 +1,210 @@
+{
+  "Id": "06ba89f71bb4db868a08fec2bab4445177dc7ea351ce840b878acf6b5e32f7be",
+  "Created": "2026-12-25T17:51:47.083100017Z",
+  "Path": "sleep",
+  "Args": [
+    "600"
+  ],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 598,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-12-25T17:51:47.162525709Z",
+    "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "Image": "sha256:a820ce839666adbdb54a031b78aee98577c9156cafbe011c8fd0589b12ead7f5",
+  "ResolvConfPath": "/var/lib/docker/containers/06ba89f71bb4db868a08fec2bab4445177dc7ea351ce840b878acf6b5e32f7be/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/06ba89f71bb4db868a08fec2bab4445177dc7ea351ce840b878acf6b5e32f7be/hostname",
+  "HostsPath": "/var/lib/docker/containers/06ba89f71bb4db868a08fec2bab4445177dc7ea351ce840b878acf6b5e32f7be/hosts",
+  "LogPath": "/var/lib/docker/containers/06ba89f71bb4db868a08fec2bab4445177dc7ea351ce840b878acf6b5e32f7be/06ba89f71bb4db868a08fec2bab4445177dc7ea351ce840b878acf6b5e32f7be-json.log",
+  "Name": "/keel-test-volume",
+  "RestartCount": 0,
+  "Driver": "overlay2",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": [
+      "keel-test-data:/data"
+    ],
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "bridge",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "no",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": null,
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": null,
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 200,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": [],
+    "BlkioDeviceReadBps": [],
+    "BlkioDeviceWriteBps": [],
+    "BlkioDeviceReadIOps": [],
+    "BlkioDeviceWriteIOps": [],
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": [],
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": [],
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "MaskedPaths": [
+      "/proc/asound",
+      "/proc/acpi",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/sys/firmware",
+      "/sys/devices/virtual/powercap"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "GraphDriver": {
+    "Data": {
+      "LowerDir": "/var/lib/docker/overlay2/d868ef80138f62268ec996ea3c1d7802333b1b73353309a964c5a3620c59bf90-init/diff:/var/lib/docker/overlay2/6f4ecbb22bb79be3d63e8fa59851d2f69387b8706704621ac8b94ad82116425b/diff",
+      "MergedDir": "/var/lib/docker/overlay2/d868ef80138f62268ec996ea3c1d7802333b1b73353309a964c5a3620c59bf90/merged",
+      "UpperDir": "/var/lib/docker/overlay2/d868ef80138f62268ec996ea3c1d7802333b1b73353309a964c5a3620c59bf90/diff",
+      "WorkDir": "/var/lib/docker/overlay2/d868ef80138f62268ec996ea3c1d7802333b1b73353309a964c5a3620c59bf90/work"
+    },
+    "Name": "overlay2"
+  },
+  "Mounts": [
+    {
+      "Type": "volume",
+      "Name": "keel-test-data",
+      "Source": "/var/lib/docker/volumes/keel-test-data/_data",
+      "Destination": "/data",
+      "Driver": "local",
+      "Mode": "z",
+      "RW": true,
+      "Propagation": ""
+    }
+  ],
+  "Config": {
+    "Hostname": "06ba89f71bb4",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": false,
+    "AttachStderr": false,
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "Cmd": [
+      "sleep",
+      "600"
+    ],
+    "Image": "public.ecr.aws/docker/library/busybox:1.37",
+    "Volumes": null,
+    "WorkingDir": "",
+    "Entrypoint": null,
+    "OnBuild": null,
+    "Labels": {}
+  },
+  "NetworkSettings": {
+    "Bridge": "",
+    "SandboxID": "56b1b73c7f1310a5990b9f39831a20e69075118a2157afc6684bd97457f63dec",
+    "SandboxKey": "/var/run/docker/netns/56b1b73c7f13",
+    "Ports": {},
+    "HairpinMode": false,
+    "LinkLocalIPv6Address": "",
+    "LinkLocalIPv6PrefixLen": 0,
+    "SecondaryIPAddresses": null,
+    "SecondaryIPv6Addresses": null,
+    "EndpointID": "6bc179ca5045ba328126c3d8a5001f15b86361a30d61515c962016a02cb8ca33",
+    "Gateway": "172.17.0.1",
+    "GlobalIPv6Address": "",
+    "GlobalIPv6PrefixLen": 0,
+    "IPAddress": "172.17.0.4",
+    "IPPrefixLen": 16,
+    "IPv6Gateway": "",
+    "MacAddress": "02:42:ac:11:00:04",
+    "Networks": {
+      "bridge": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": null,
+        "MacAddress": "02:42:ac:11:00:04",
+        "NetworkID": "d184282f6cfb46bb6eeedca65a9238fbb964337c54f3c3e38d0cbb71a7cd83f1",
+        "EndpointID": "6bc179ca5045ba328126c3d8a5001f15b86361a30d61515c962016a02cb8ca33",
+        "Gateway": "172.17.0.1",
+        "IPAddress": "172.17.0.4",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DriverOpts": null,
+        "DNSNames": null
+      }
+    }
+  }
+}

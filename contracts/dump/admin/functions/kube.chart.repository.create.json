@@ -1,0 +1,111 @@
+{
+  "keel": 1,
+  "name": "kube.chart.repository.create",
+  "module": "kube_chart",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "kube.chart.manage"
+  },
+  "params": {
+    "title": "ChartRepositoryCreate",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "kind": {
+        "$ref": "#/$defs/ChartRepositoryKind"
+      },
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "minLength": 1,
+        "maxLength": 2048,
+        "x-ui": {
+          "placeholder": "kube.chart.repository.placeholder.url",
+          "help": "kube.chart.repository.help.url"
+        }
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 255,
+        "x-ui": {
+          "help": "kube.chart.repository.help.login"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "help": "kube.chart.repository.help.password"
+        },
+        "maxLength": 16384
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "name",
+      "kind",
+      "url"
+    ],
+    "$defs": {
+      "ChartRepositoryKind": {
+        "type": "string",
+        "enum": [
+          "index",
+          "oci"
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "ChartRepositorySaved",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "ui": {
+    "title": "kube.chart.repository.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "kind",
+          "url",
+          "login",
+          "password"
+        ]
+      }
+    ],
+    "submit": "kube.chart.repository.create.submit",
+    "submit_icon": "plus"
+  }
+}

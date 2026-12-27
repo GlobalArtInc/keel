@@ -4,9 +4,8 @@ import type { Locator, Page } from '@playwright/test';
 export type SystemView = 'list' | 'tree' | 'stream' | 'object';
 
 export interface SystemScreen {
-  group: string;
-  section: string;
-  tab?: string;
+  area: 'monitor' | 'system';
+  branch?: string;
   title: string;
   func: string;
   view: SystemView;
@@ -14,152 +13,129 @@ export interface SystemScreen {
 
 export const SYSTEM_SCREENS: readonly SystemScreen[] = [
   {
-    group: 'system',
-    section: 'Access',
-    tab: 'Accounts',
+    area: 'system',
+    branch: 'access/users',
     title: 'Accounts',
     func: 'keel.account.list',
     view: 'tree',
   },
   {
-    group: 'system',
-    section: 'Access',
-    tab: 'Users',
+    area: 'system',
+    branch: 'access/users',
     title: 'Users',
     func: 'keel.principal.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Access',
-    tab: 'API tokens',
+    area: 'system',
+    branch: 'access/users',
     title: 'API tokens',
     func: 'auth.token.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Access',
-    tab: 'Sessions',
+    area: 'system',
+    branch: 'access/users',
     title: 'Sessions',
     func: 'auth.session.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Access',
-    tab: 'IP rules',
+    area: 'system',
+    branch: 'access/users',
     title: 'IP rules',
     func: 'auth.ip_rule.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Access',
-    tab: 'Permission grants',
+    area: 'system',
+    branch: 'access/users',
     title: 'Permission grants',
     func: 'auth.grant.list',
     view: 'list',
   },
   {
-    group: 'monitor',
-    section: 'Problems',
+    area: 'monitor',
     title: 'Problems',
     func: 'notify.problem.list',
     view: 'list',
   },
   {
-    group: 'monitor',
-    section: 'Tasks',
-    tab: 'Queue',
+    area: 'monitor',
     title: 'Tasks',
     func: 'task.list',
     view: 'list',
   },
   {
-    group: 'monitor',
-    section: 'Tasks',
-    tab: 'Schedule',
+    area: 'monitor',
     title: 'Scheduled jobs',
     func: 'cron.job.list',
     view: 'list',
   },
   {
-    group: 'monitor',
-    section: 'Logs',
-    tab: 'Audit trail',
-    title: 'Audit trail',
+    area: 'monitor',
+    title: 'Audit log',
     func: 'audit.list',
     view: 'list',
   },
   {
-    group: 'monitor',
-    section: 'Logs',
-    tab: 'Server log',
+    area: 'monitor',
     title: 'Log',
     func: 'keel.logs.stream',
     view: 'stream',
   },
-  { group: 'monitor', section: 'Health', title: 'Health', func: 'keel.doctor.run', view: 'list' },
+  { area: 'monitor', title: 'Health', func: 'keel.doctor.run', view: 'list' },
   {
-    group: 'system',
-    section: 'Settings',
-    tab: 'General',
+    area: 'system',
+    branch: 'system/settings',
     title: 'Settings',
     func: 'settings.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Settings',
-    tab: 'Brand by host',
+    area: 'system',
+    branch: 'system/settings',
     title: 'White-label by host name',
     func: 'settings.brand.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Settings',
-    tab: 'Delivery channels',
+    area: 'system',
+    branch: 'system/settings',
     title: 'Delivery channels',
     func: 'notify.channel.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Settings',
-    tab: 'Webhooks',
+    area: 'system',
+    branch: 'system/settings',
     title: 'Webhooks',
     func: 'webhook.subscription.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Settings',
-    tab: 'Peers',
+    area: 'system',
+    branch: 'system/settings',
     title: 'Peers',
     func: 'peer.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Panel backups',
+    area: 'system',
     title: 'Backups',
     func: 'backup.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Installation',
-    tab: 'Products',
+    area: 'system',
+    branch: 'system/install',
     title: 'Products',
     func: 'keel.product.list',
     view: 'list',
   },
   {
-    group: 'system',
-    section: 'Installation',
-    tab: 'Updates',
+    area: 'system',
+    branch: 'system/install',
     title: 'Updates',
     func: 'update.check',
     view: 'object',
@@ -174,24 +150,41 @@ export function systemScreen(func: string): SystemScreen {
   return screen;
 }
 
-export function sectionTabs(page: Page): Locator {
-  return page.locator('phx-tab-group.section-tabs');
-}
-
 export function screenView(page: Page, screen: SystemScreen): Locator {
   return page.locator(`keel-${screen.view}[data-${screen.view}="${screen.func}"]`);
 }
 
-export function sidebarLink(page: Page, screen: SystemScreen): Locator {
-  return page
-    .locator(`phx-sidebar phx-sidebar-group.group[data-group="${screen.group}"]`)
-    .getByRole('link', { name: screen.section, exact: true });
+export function areaLink(page: Page, id: string): Locator {
+  return page.locator(`keel-areas a[data-area="${id}"]`);
+}
+
+export function menuItem(page: Page, func: string): Locator {
+  return page.locator(`phx-sidebar-item[data-func="${func}"] a`);
+}
+
+export function branchHeader(page: Page, branch: string): Locator {
+  return page.locator(`phx-sidebar-item[data-branch="${branch}"] > .row > button.item`);
+}
+
+export async function openArea(area: Locator): Promise<void> {
+  await area.click();
+  await expect(area).toHaveAttribute('aria-current', 'true');
+}
+
+export async function openMenuItem(page: Page, func: string, branch?: string): Promise<void> {
+  const item = menuItem(page, func);
+  await expect(item).toBeAttached();
+  if (branch !== undefined) {
+    const header = branchHeader(page, branch);
+    if ((await header.count()) > 0 && (await header.getAttribute('aria-expanded')) === 'false') {
+      await header.click();
+    }
+  }
+  await item.click();
 }
 
 export async function openSystemScreen(page: Page, screen: SystemScreen): Promise<void> {
-  await sidebarLink(page, screen).click();
-  if (screen.tab !== undefined) {
-    await sectionTabs(page).getByRole('tab', { name: screen.tab, exact: true }).click();
-  }
+  await openArea(areaLink(page, screen.area).or(areaLink(page, 'account')));
+  await openMenuItem(page, screen.func, screen.branch);
   await expect(page).toHaveURL(new RegExp(`/f/${screen.func.replaceAll('.', '\\.')}$`));
 }

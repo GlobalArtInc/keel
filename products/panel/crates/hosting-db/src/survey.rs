@@ -26,6 +26,15 @@ pub(crate) struct AgentDatabase {
 }
 
 impl AgentList {
+    pub(crate) fn holds(&self, name: &str) -> bool {
+        let ours = self
+            .databases
+            .iter()
+            .filter(|database| database.present != Some(false));
+        ours.chain(&self.unassigned)
+            .any(|database| database.name == name)
+    }
+
     pub(crate) fn outside(self) -> Vec<Database> {
         self.unassigned
             .into_iter()

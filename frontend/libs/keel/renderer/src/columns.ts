@@ -10,8 +10,10 @@ import {
   type Descriptor,
   type ErrorCode,
   type Messages,
+  type PageColumn,
   type Tone,
 } from '@globalart/keel/meta';
+import type { RemoteOptions } from '@globalart/keel/forms';
 import type {
   PhxColumn,
   PhxColumnEdit,
@@ -22,9 +24,13 @@ import type {
   PhxTableStatus,
 } from '@globalart/phoenix-ui';
 import type { Row } from './action/runner';
+import { dateFormatter, numberFormatter, usableZone } from './intl';
 import { FALSE_KEY, TRUE_KEY } from './messages';
 import { bytesText, widestBytes } from './list/bytes';
-import { CELL_ICON_GAP, CELL_ICON_SIZE, hasIcon } from './list/dressed';
+import { CELL_ICON_GAP, CELL_ICON_SIZE, CELL_NEST_INDENT, hasIcon, isNested } from './list/dressed';
+import { hasAlternatives, mayBePlain } from './list/links';
+import { offeredFilter } from './list/scope';
+import { isRelative, relativeText } from './list/relative';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
 export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
@@ -60,15 +66,17 @@ export const ACTIONS_WIDTH = 56;
 export const MOBILE_QUERY = '(max-width: 640px)';
 export const TEXT_MIN_WIDTH = 120;
 export const TEXT_MAX_NEED = 480;
+export const PAGE_LABEL_MAX_WIDTH = 240;
 const LATIN_GLYPH_WIDTH = 7.2;
 const CYRILLIC_GLYPH_WIDTH = 9;
 const WIDE_CYRILLIC_GLYPH_WIDTH = 12;
 const WIDE_CYRILLIC = 'ЖМШЩЮЫФДжмшщюыф';
 const CELL_PADDING = 24;
-const SORT_ALLOWANCE = 28;
-const FILTER_ALLOWANCE = 28;
-const EDIT_ALLOWANCE = 28;
-const STATUS_MARK_WIDTH = 16;
+export const SORT_ALLOWANCE = 28;
+export const FILTER_ALLOWANCE = 28;
+export const EDIT_ALLOWANCE = 28;
+export const STATUS_MARK_WIDTH = 16;
+const STATUS_GLYPH_WIDTH = 8.4;
 const STATUS_DEFAULT_LENGTH = 12;
 const NUMBER_LENGTH = 8;
 const ICON_WIDTH = 16;
@@ -76,6 +84,9 @@ const CHIP_PADDING = 18;
 const CHIP_GAP = 4;
 const TOGGLE_WIDTH = 36;
 const SAMPLE_MONTHS = 12;
+const SAMPLE_AGES = [
+  0, 3540, 82_800, 86_400, 172_800, 2_505_600, 2_592_000, 28_512_000, 31_536_000, 315_360_000,
+];
 const CYRILLIC = /\p{Script=Cyrillic}/u;
 const MESSAGE_KEY = /^[^\s.]+(\.[^\s.]+)+$/;
 const PLACEHOLDERS = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -112,15 +123,19 @@ export const MOMENT_FORMAT: Intl.DateTimeFormatOptions = {
   timeStyle: 'short',
 };
 
+export type RemoteState = Pick<RemoteOptions, 'loading' | 'more'>;
+
 export interface ColumnScope {
   messages: Messages;
   zone: string;
   locale: string;
   choices(func: string): readonly Choice[] | null;
+  remote?(func: string): RemoteState | null;
   label?(func: string, value: string): string | null;
   needs?: Readonly<Record<string, number>>;
   dense?: boolean;
   narrow?: boolean;
+  params?: Readonly<Record<string, unknown>>;
 }
 
 export interface ColumnTotal {
@@ -153,7 +168,7 @@ export function toColumn(
   if (words !== null) {
     mapped.type = 'status';
   }
-  if (column.links !== undefined && column.links.length > 0) {
+  if (mayBePlain(column)) {
     mapped.type = 'text';
   }
   if (column.sortable) {
@@ -211,13 +226,22 @@ export function toColumn(
     default:
       break;
   }
-  const filter = column.filter ?? null;
+  const filter = offeredFilter(column, scope.params);
   if (filter !== null) {
     mapped.filterable = true;
-    mapped.filterOptions =
-      'options' in filter
-        ? filter.options.map((value) => staticOption(prefix, column.key, value, scope.messages))
-        : (scope.choices(filter.remote) ?? []).map(remoteOption);
+    if ('options' in filter) {
+      mapped.filterOptions = filter.options.map((value) =>
+        staticOption(prefix, column.key, value, scope.messages),
+      );
+    } else {
+      mapped.filterOptions = (scope.choices(filter.remote) ?? []).map(remoteOption);
+      const state = scope.remote?.(filter.remote) ?? null;
+      if (state !== null) {
+        mapped.filterRemote = true;
+        mapped.filterLoading = state.loading();
+        mapped.filterMore = state.more();
+      }
+    }
   }
   const edit = cellEditOf(column, prefix, scope.messages);
   if (edit !== null) {
@@ -225,6 +249,31 @@ export function toColumn(
     mapped.edit = edit;
   }
   return mapped;
+}
+
+export function pageColumnOf(
+  descriptor: Descriptor,
+  column: PageColumn,
+  scope: ColumnScope,
+): PhxColumn<Row> {
+  const mapped: PhxColumn<Row> = {
+    key: column.key,
+    label: column.label,
+    type: COLUMN_TYPES[column.type],
+  };
+  const label = Math.min(textWidthOf(column.label) + CELL_PADDING, PAGE_LABEL_MAX_WIDTH);
+  if (column.type === 'text') {
+    return {
+      ...mapped,
+      ...sharedOf(Math.ceil(Math.max(TEXT_MIN_WIDTH, label)), undefined),
+      value: (row) => compactOf(row[column.key]),
+    };
+  }
+  const width = Math.ceil(Math.max(contentWidthOf(descriptor, column, scope), label));
+  const sized = { ...mapped, width, minWidth: width };
+  return column.type === 'boolean'
+    ? { ...sized, value: (row) => flagOf(row[column.key], scope.messages) }
+    : sized;
 }
 
 export interface ColumnSizing {
@@ -288,7 +337,7 @@ export function needsOf(
   for (const column of descriptor.ui?.columns ?? []) {
     if (column.type === 'status' && column.text_from) {
       const longest = rows.reduce(
-        (most, row) => Math.max(most, textWidthOf(ownWordOf(column, row) ?? '')),
+        (most, row) => Math.max(most, statusWordWidthOf(ownWordOf(column, row) ?? '')),
         0,
       );
       needs[column.key] = Math.ceil(longest + STATUS_MARK_WIDTH + CELL_PADDING);
@@ -303,15 +352,15 @@ export function needsOf(
         : textValueOf(column, prefix, scope.messages, scope.label?.bind(scope));
     const word = emptyWordOf(column, scope.messages) ?? '';
     const icon = hasIcon(column) ? CELL_ICON_SIZE + CELL_ICON_GAP : 0;
-    let longest = 0;
+    let longest = icon;
     for (const row of rows) {
       const width =
         column.type === 'tags' && !joinsTags(scope)
           ? chipsWidthOf(row[column.key])
           : textWidthOf(shownOf(value?.(row)) || word);
-      longest = Math.max(longest, width);
+      longest = Math.max(longest, width + (isNested(column, row) ? CELL_NEST_INDENT : icon));
     }
-    needs[column.key] = Math.ceil(longest + icon + CELL_PADDING);
+    needs[column.key] = Math.ceil(longest + CELL_PADDING);
   }
   return needs;
 }
@@ -320,7 +369,7 @@ function joinsTags(scope: Pick<ColumnScope, 'dense' | 'narrow'>): boolean {
   return scope.dense === true || scope.narrow === true;
 }
 
-function chipsWidthOf(value: unknown): number {
+export function chipsWidthOf(value: unknown): number {
   if (!Array.isArray(value) || value.length === 0) {
     return 0;
   }
@@ -341,6 +390,9 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
     case 'date':
       return sampleWidthOf(scope.locale, DAY_FORMAT) + editing;
     case 'datetime':
+      if (isRelative(column) && !hasAlternatives(column)) {
+        return ageWidthOf(scope.locale) + editing;
+      }
       return (
         sampleWidthOf(scope.locale, scope.dense === true ? SHORT_MOMENT_FORMAT : MOMENT_FORMAT) +
         editing
@@ -356,7 +408,7 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
       return words === null
         ? ICON_WIDTH + CELL_PADDING
         : STATUS_MARK_WIDTH +
-            Math.max(textWidthOf(words.yes), textWidthOf(words.no)) +
+            Math.max(statusWordWidthOf(words.yes), statusWordWidthOf(words.no)) +
             CELL_PADDING +
             editing;
     }
@@ -393,7 +445,7 @@ function bytesWidthOf(scope: Pick<ColumnScope, 'messages' | 'locale'>): number {
 }
 
 function sampleWidthOf(locale: string, format: Intl.DateTimeFormatOptions): number {
-  const formatter = new Intl.DateTimeFormat(locale, { ...format, timeZone: UTC });
+  const formatter = dateFormatter(locale, { ...format, timeZone: UTC });
   let widest = 0;
   for (let month = 0; month < SAMPLE_MONTHS; month += 1) {
     widest = Math.max(widest, textWidthOf(formatter.format(Date.UTC(2026, month, 28, 23, 58))));
@@ -401,7 +453,12 @@ function sampleWidthOf(locale: string, format: Intl.DateTimeFormatOptions): numb
   return widest + CELL_PADDING;
 }
 
-function textWidthOf(text: string): number {
+function ageWidthOf(locale: string): number {
+  const widths = SAMPLE_AGES.map((age) => textWidthOf(relativeText(age * 1000, 0, locale)));
+  return Math.max(...widths) + CELL_PADDING;
+}
+
+export function textWidthOf(text: string): number {
   let width = 0;
   for (const glyph of text) {
     if (WIDE_CYRILLIC.includes(glyph)) {
@@ -411,6 +468,10 @@ function textWidthOf(text: string): number {
     }
   }
   return width;
+}
+
+function statusWordWidthOf(word: string): number {
+  return Math.max(textWidthOf(word), word.length * STATUS_GLYPH_WIDTH);
 }
 
 function statusWidthOf(descriptor: Descriptor, column: Column, messages: Messages): number {
@@ -424,7 +485,7 @@ function statusWidthOf(descriptor: Descriptor, column: Column, messages: Message
   }
   let longest = values.size === 0 ? STATUS_DEFAULT_LENGTH * LATIN_GLYPH_WIDTH : 0;
   for (const value of values) {
-    longest = Math.max(longest, textWidthOf(lookup(messages, `${prefix}.${value}`) ?? value));
+    longest = Math.max(longest, statusWordWidthOf(lookup(messages, `${prefix}.${value}`) ?? value));
   }
   return STATUS_MARK_WIDTH + longest + CELL_PADDING;
 }
@@ -723,15 +784,6 @@ export function flagOf(value: unknown, messages: Messages): PhxIconValue | null 
     : { icon: 'minus', color: 'muted', label: lookup(messages, FALSE_KEY) ?? FALSE_KEY };
 }
 
-export function usableZone(zone: string): string {
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: zone });
-    return zone;
-  } catch {
-    return UTC;
-  }
-}
-
 function staticOption(
   prefix: string,
   key: string,
@@ -748,7 +800,7 @@ function remoteOption(choice: Choice): PhxColumnFilterOption {
 function formatTotal(value: unknown, locale: string): string {
   if (typeof value === 'number') {
     try {
-      return new Intl.NumberFormat(locale).format(value);
+      return numberFormatter(locale).format(value);
     } catch {
       return String(value);
     }

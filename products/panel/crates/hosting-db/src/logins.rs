@@ -298,6 +298,8 @@ impl ListSource for Listing {
             heading,
             notes: page.notes,
             footer: page.footer,
+            notice: page.notice,
+            columns: page.columns,
         })
     }
 }
@@ -361,6 +363,7 @@ pub(crate) fn list() -> FunctionDef {
         .owned::<login::Entity>()
         .ui(List::new("hosting.database.user.list.title")
             .search(["name"])
+            .scope([SCOPE_DATABASE])
             .column(
                 Column::new("name", ColumnType::Link)
                     .to(EDIT, [("id", "$id")])
@@ -971,7 +974,11 @@ pub(crate) fn options() -> FunctionDef {
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
             let data = choices::login_choices(&call, rows, server.is_some()).await?;
-            Ok(Choices { data, more })
+            Ok(Choices {
+                data,
+                more,
+                total: None,
+            })
         })
 }
 

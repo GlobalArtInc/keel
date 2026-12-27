@@ -14,6 +14,7 @@ use crate::policy::UidRange;
 use crate::protocol::{ERROR_EXEC_FAILED, Failure};
 
 const PROC: &str = "/proc";
+const SELF: &str = "self";
 
 #[derive(Clone, Copy)]
 pub(super) struct Grace {
@@ -46,8 +47,40 @@ pub(super) fn stop_user(
             "{name} has the id {uid} of the agent itself, whose processes the agent does not stop"
         )));
     }
+    stop_all(Path::new(PROC), uid, stopped)
+}
+
+pub(super) fn stop_account(proc_root: &Path, uid: u32, name: &str) -> Result<(), Failure> {
+    let own = uid == Uid::current().as_raw() && proc_root == Path::new(PROC);
+    if uid == 0 || own {
+        return Err(Failure::policy(format!(
+            "{name} has the id {uid}, and the agent does not stop the processes of root or its own"
+        )));
+    }
+    if !proc_root.join(SELF).exists() {
+        return Err(Failure::new(
+            ERROR_EXEC_FAILED,
+            format!(
+                "{} shows no processes, so nobody knows whether {name} has any",
+                proc_root.display()
+            ),
+        ));
+    }
+    let mut stopped = Stopped::default();
+    let outcome = stop_all(proc_root, uid, &mut stopped);
+    if stopped != Stopped::default() {
+        tracing::info!(
+            account = name,
+            terminated = stopped.terminated,
+            killed = stopped.killed,
+            "the processes of the account were stopped"
+        );
+    }
+    outcome
+}
+
+fn stop_all(proc_root: &Path, uid: u32, stopped: &mut Stopped) -> Result<(), Failure> {
     let own = Pid::this().as_raw();
-    let proc_root = Path::new(PROC);
     escalate(
         GRACE,
         &mut || processes_of(proc_root, uid, own),
@@ -504,5 +537,23 @@ mod tests {
             failure.detail
         );
         assert_eq!(stopped, Stopped::default());
+    }
+
+    #[test]
+    fn an_account_of_the_system_is_quiet_only_when_the_process_table_says_so() {
+        let root = tempfile::tempdir().unwrap();
+        let quiet = |uid| stop_account(root.path(), uid, "keel-panel-pg");
+        assert_eq!(quiet(TARGET).unwrap_err().key, ERROR_EXEC_FAILED);
+        fs::create_dir(root.path().join(SELF)).unwrap();
+        quiet(TARGET).unwrap();
+        assert_eq!(quiet(0).unwrap_err().key, ERROR_POLICY);
+        let own = stop_account(Path::new(PROC), Uid::current().as_raw(), "keel-panel-pg");
+        assert_eq!(own.unwrap_err().key, ERROR_POLICY);
+        let left = i32::MAX.to_string();
+        let alive = status(TARGET, TARGET, "D (disk sleep)", 1);
+        fabricate(root.path(), &left, Some(&alive));
+        let failure = quiet(TARGET).unwrap_err();
+        assert_eq!(failure.key, ERROR_EXEC_FAILED);
+        assert!(failure.detail.contains("still alive"), "{}", failure.detail);
     }
 }

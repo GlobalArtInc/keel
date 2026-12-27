@@ -16,6 +16,14 @@
       "id": {
         "$ref": "#/$defs/Id"
       },
+      "target": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64,
+        "default": null
+      },
       "aliases": {
         "type": "array",
         "items": {
@@ -31,10 +39,14 @@
         }
       },
       "root": {
-        "type": "string",
+        "type": [
+          "string",
+          "null"
+        ],
         "minLength": 1,
         "maxLength": 200,
         "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
+        "default": null,
         "x-ui": {
           "help": "hosting.site.hint.root"
         }
@@ -52,8 +64,7 @@
       }
     },
     "required": [
-      "id",
-      "root"
+      "id"
     ],
     "$defs": {
       "Id": {
@@ -90,6 +101,12 @@
         "type": "string"
       },
       "php": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "target": {
         "type": [
           "string",
           "null"
@@ -142,11 +159,40 @@
       {
         "id": "main",
         "fields": [
+          "target",
           "aliases",
           "root",
           "php"
         ]
       }
-    ]
+    ],
+    "fields": {
+      "php": {
+        "show_if": {
+          "empty": "target"
+        }
+      },
+      "root": {
+        "show_if": {
+          "empty": "target"
+        },
+        "required_if": {
+          "empty": "target"
+        }
+      },
+      "target": {
+        "show_if": {
+          "not": {
+            "empty": "target"
+          }
+        },
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      }
+    }
   }
 }

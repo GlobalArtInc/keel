@@ -1,0 +1,12 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 4,
+    "column": 1,
+    "key": "containers.compose.second_document",
+    "params": {}
+  }
+]

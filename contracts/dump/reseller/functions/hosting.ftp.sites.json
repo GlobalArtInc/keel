@@ -52,6 +52,14 @@
       },
       "more": {
         "type": "boolean"
+      },
+      "total": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0
       }
     },
     "required": [
@@ -91,11 +99,43 @@
             "items": {
               "type": "string"
             }
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Tone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "absent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "value",
           "label"
+        ]
+      },
+      "Tone": {
+        "type": "string",
+        "enum": [
+          "success",
+          "warning",
+          "danger",
+          "info",
+          "neutral"
         ]
       }
     }

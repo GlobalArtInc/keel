@@ -4,11 +4,11 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
-use keel::sdk::system::{TaskRunner, TaskSpec};
+use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio;
 
 use crate::config::BackupConfig;
-use crate::run::{self, NOT_READY, Restored};
+use crate::run::{self, APPLY, NOT_READY, Restored};
 use crate::{
     CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, names, schedule,
 };
@@ -17,13 +17,16 @@ pub(crate) const LIST: &str = "hosting.backup.list";
 pub(crate) const SITES: &str = "hosting.backup.sites";
 pub(crate) const DUE: &str = "hosting.backup.due";
 
-const CREATE: &str = "hosting.backup.create";
+pub(crate) const CREATE: &str = "hosting.backup.create";
 const RESTORE: &str = "hosting.backup.restore";
+const PREVIEW: &str = "hosting.backup.preview";
 const DELETE: &str = "hosting.backup.delete";
 const DOWNLOAD: &str = "hosting.backup.download";
 const RUN: &str = "hosting.backup.run";
 const SITE_LIST: &str = "hosting.site.list";
 const GONE: &str = "hosting.backup.error.gone";
+const RESTORES: &str = "hosting.backup.confirm.restore";
+const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 const CONTENT_TYPE: &str = "application/zstd";
 const CHOICES: u32 = 20;
 
@@ -121,7 +124,7 @@ pub(crate) fn list() -> FunctionDef {
                         destructive: true,
                         items: Some("domain".to_owned()),
                         input: None,
-                        ..ConfirmDetails::default()
+                        from: Some(PREVIEW.to_owned()),
                     }),
             )
             .action(
@@ -159,16 +162,58 @@ pub(crate) fn create() -> FunctionDef {
 }
 
 pub(crate) fn restore() -> FunctionDef {
-    function::<Pick, Restored>(RESTORE)
+    function::<Pick, TaskRef>(RESTORE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
         .owned::<backup::Entity>()
+        .ui(ActionScreen::new("hosting.backup.restore.title"))
+        .handler(|call: Call<Pick>| async move {
+            let id = call.params().id;
+            run::queue_restore(&call, &id).await
+        })
+}
+
+pub(crate) fn apply() -> FunctionDef {
+    function::<Pick, Restored>(APPLY)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .access(Level::User, MANAGE)
+        .owned::<backup::Entity>()
+        .internal()
         .class(CLASS)
-        .ui(ActionScreen::new("hosting.backup.restore.title").result(ScreenResult::Task))
         .handler(|call: Call<Pick>| async move {
             let id = call.params().id;
             run::restore(&call, &id).await
         })
+}
+
+pub(crate) fn preview() -> FunctionDef {
+    function::<Pick, ConfirmPreview>(PREVIEW)
+        .kind(Kind::Get)
+        .access(Level::User, MANAGE)
+        .owned::<backup::Entity>()
+        .handler(|call: Call<Pick>| async move {
+            let row = run::load(call.db(), &call.params().id).await?;
+            let texts = call.require::<dyn Texts>()?;
+            let lang = &call.principal().lang;
+            Ok(previewed(row, |key| texts.text(lang, key, &Value::Null)))
+        })
+}
+
+fn previewed(row: backup::Model, say: impl Fn(&str) -> Option<String>) -> ConfirmPreview {
+    let mut keys = vec![RESTORES];
+    if !row.postgres.0.is_empty() {
+        keys.push(RESTORES_POSTGRES);
+    }
+    let text: Vec<String> = keys
+        .into_iter()
+        .map(|key| say(key).unwrap_or_else(|| key.to_owned()))
+        .collect();
+    ConfirmPreview {
+        text: Some(text.join(" ")),
+        items: vec![row.domain],
+        ..ConfirmPreview::default()
+    }
 }
 
 pub(crate) fn delete() -> FunctionDef {
@@ -234,6 +279,7 @@ pub(crate) fn sites() -> FunctionDef {
                     .map(|site| Choice::new(site.id, site.domain))
                     .collect(),
                 more: false,
+                total: None,
             })
         })
 }
@@ -261,6 +307,14 @@ pub(crate) fn due() -> FunctionDef {
         .handler(|call: Call<Nothing>| async move {
             let now = call.require::<dyn Clock>()?.now();
             let tx = call.tx()?;
+            let taking = call.require::<run::Taking>()?;
+            let left = run::interrupt(tx, now, &taking).await?;
+            if left > 0 {
+                tracing::warn!(
+                    rows = left,
+                    "site backups whose tasks are over were still pending; their outcome could not be written"
+                );
+            }
             let due = schedule::Entity::find()
                 .filter(schedule::Column::NextAt.lte(now))
                 .order_by_asc(schedule::Column::NextAt)
@@ -277,10 +331,48 @@ pub(crate) fn due() -> FunctionDef {
                     .await?;
                 sites.push(row.site_id);
             }
+            if call.require::<dyn Components>()?.paused(DUE) {
+                tracing::info!(
+                    skipped = sites.len(),
+                    "the site backups are turned off, so the scheduled ones that came due are left out"
+                );
+                return Ok(Started { started: 0 });
+            }
+            let sites = ready(&call, sites).await?;
             let started = u64::try_from(sites.len()).unwrap_or(u64::MAX);
             spawn_after_commit(&call, sites)?;
             Ok(Started { started })
         })
+}
+
+async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
+    if sites.is_empty() || !run::databases_paused(call)? {
+        return Ok(sites);
+    }
+    let mut ready = Vec::with_capacity(sites.len());
+    for site in sites {
+        let held = match site.parse::<Id>() {
+            Ok(id) => run::databases_of(call, &id).await,
+            Err(_) => Err(KeelError::internal(run::SITE_ROW).param("site", site.as_str())),
+        };
+        match held {
+            Ok(databases) if databases.is_empty() => ready.push(site),
+            Ok(databases) => tracing::info!(
+                site,
+                databases = databases.len(),
+                "the databases are turned off, so the scheduled backup of a site with databases on this server is left out"
+            ),
+            Err(error) => {
+                tracing::warn!(
+                    site,
+                    error = %error,
+                    "the databases of a site could not be read; its scheduled backup starts and says why itself"
+                );
+                ready.push(site);
+            }
+        }
+    }
+    Ok(ready)
 }
 
 fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {
@@ -312,13 +404,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_restore_is_a_write_task_and_a_backup_a_read_task() {
-        let restore = restore();
-        assert_eq!(restore.mode(), Mode::Write);
-        assert_eq!(restore.class(), CLASS);
-        for def in [create(), scheduled_run()] {
+    fn a_restore_is_asked_for_in_a_write_and_nothing_that_waits_for_the_host_holds_one() {
+        assert_eq!(restore().mode(), Mode::Write);
+        assert!(apply().is_internal());
+        for def in [create(), scheduled_run(), apply()] {
             assert_eq!(def.mode(), Mode::Read, "{}", def.name());
             assert_eq!(def.class(), CLASS, "{}", def.name());
         }
+    }
+
+    #[test]
+    fn a_restore_names_the_rights_it_leaves_out_only_where_the_backup_holds_postgres() {
+        let now = keel::sdk::chrono::Utc::now();
+        let shown = |postgres: &[&str]| {
+            let row = backup::Model {
+                id: "b1".to_owned(),
+                account_id: "a1".to_owned(),
+                site_id: "s1".to_owned(),
+                domain: "a.org".to_owned(),
+                file: "keel-panel-b1.tar.zst".to_owned(),
+                bytes: None,
+                databases: backup::Names(vec!["wp".to_owned()]),
+                postgres: backup::Names(postgres.iter().map(|name| (*name).to_owned()).collect()),
+                mailboxes: backup::Names::default(),
+                scheduled: false,
+                state: STATE_ACTIVE.to_owned(),
+                error: None,
+                created_at: now,
+                updated_at: now,
+            };
+            previewed(row, |key| Some(format!("<{key}>")))
+        };
+        let plain = shown(&[]);
+        assert_eq!(plain.text, Some(format!("<{RESTORES}>")));
+        assert_eq!(plain.items, ["a.org"]);
+        assert_eq!(
+            shown(&["shop"]).text,
+            Some(format!("<{RESTORES}> <{RESTORES_POSTGRES}>"))
+        );
     }
 }

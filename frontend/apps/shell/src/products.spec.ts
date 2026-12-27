@@ -8,8 +8,14 @@ import { SHELL_PRODUCTS } from './products';
 const DEMO_VIEWS = resolve(__dirname, '../../../products/demo/views.json');
 
 describe('the products of the shell application', () => {
-  it('lists demo, dns and panel, the dns chunk resolving no custom view and the panel chunk the file manager and the configuration editor', async () => {
-    expect(SHELL_PRODUCTS.map((product) => product.id)).toEqual(['demo', 'dns', 'panel']);
+  it('lists demo, dns, kube, panel and containers, the dns chunk resolving no custom view, the kube and containers chunks their own screens and the panel chunk the file manager and the configuration editor', async () => {
+    expect(SHELL_PRODUCTS.map((product) => product.id)).toEqual([
+      'demo',
+      'dns',
+      'kube',
+      'panel',
+      'containers',
+    ]);
     const resolved: string[][] = [];
     for (const product of SHELL_PRODUCTS.slice(1)) {
       const providers = await product.load();
@@ -21,7 +27,31 @@ describe('the products of the shell application', () => {
           .map((view) => view.func),
       );
     }
-    expect(resolved).toEqual([[], ['hosting.file-manager', 'hosting.site.config-editor']]);
+    expect(resolved).toEqual([
+      [],
+      [
+        'kube.cluster.create',
+        'kube.cluster.edit',
+        'kube.cluster.overview',
+        'kube.workload.get',
+        'kube.object.get',
+        'kube.cluster.rights',
+        'kube.autoscaling.overview',
+        'kube.flux.overview',
+        'kube.secret.get',
+        'kube.chart.get',
+        'kube.chart.repository.create',
+        'kube.chart.repository.edit',
+        'kube.object.create',
+      ],
+      ['hosting.file-manager', 'hosting.site.config-editor'],
+      [
+        'containers.container.create',
+        'containers.container.get',
+        'containers.stack.save',
+        'containers.stack.get',
+      ],
+    ]);
   });
 
   it('lists demo, whose chunk resolves the views its views.json names', async () => {

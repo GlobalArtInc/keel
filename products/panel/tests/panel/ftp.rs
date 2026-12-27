@@ -3,11 +3,13 @@ use std::os::unix::fs::PermissionsExt;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::{ErrorCode, TaskState};
+use keel::types::{ErrorCode, Scope, TaskState};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
-use crate::support::{PATIENCE, Site, create, data, eventually, panel, rows, state_becomes};
+use crate::support::{
+    PATIENCE, Site, composed_ftp, create, data, eventually, panel, rows, state_becomes,
+};
 
 const CREATE: &str = "hosting.ftp.create";
 const EDIT: &str = "hosting.ftp.edit";
@@ -429,5 +431,86 @@ async fn a_failing_vsftpd_check_keeps_the_previous_files_and_marks_the_account()
     state_is(&harness, &second, "active").await;
     assert_eq!(logins(&site), ["hp_deploy", "hp_upload"]);
     assert!(user_file(&site, "hp_deploy").is_some_and(|text| text.ends_with("/public/releases\n")));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn turning_ftp_off_stops_vsftpd_in_a_task_until_it_is_turned_on_again() {
+    let site = Site::new();
+    let harness = composed_ftp(&site).boot().await;
+    let (off, on) = ("keel.component.off", "keel.component.on");
+    let mut token = harness.principal(Who::Admin).clone();
+    token.scope = Scope::Functions(vec![off.to_owned(), on.to_owned()]);
+    let press = async |func: &str| {
+        let ids = json!({ "ids": ["hosting.ftp"] });
+        data(&harness.call_as_principal(&token, func, ids).await).clone()
+    };
+    let ended = async |state: &str, times: usize| {
+        let sql = format!(
+            "SELECT count(*)::text FROM task_job WHERE function = 'keel.component.settle' AND state = '{state}'"
+        );
+        eventually(&format!("{times} tasks {state}"), async || {
+            rows(&harness, &sql).await == [times.to_string()]
+        })
+        .await;
+    };
+    let commands = || -> Vec<String> {
+        let mut calls = site.calls();
+        calls.retain(|call| call.contains("--now"));
+        calls
+    };
+    let rests = || ["stopped-vsftpd", "disabled-vsftpd"].map(|mark| site.path(mark).exists());
+    let state = async || {
+        let page = harness
+            .call(Who::Admin, "keel.component.list", json!({}))
+            .await;
+        let rows = data(&page)["data"].as_array().expect("rows").clone();
+        let row = rows.iter().find(|row| row["id"] == "hosting.ftp");
+        let row = row.expect("the FTP server");
+        [row["state"].clone(), row["stateText"].clone()]
+    };
+
+    let pressed = json!({ "ids": ["hosting.ftp"], "changed": true, "services": ["vsftpd"] });
+    assert_eq!(press(off).await, pressed);
+    ended("done", 1).await;
+    assert_eq!(commands(), ["systemctl disable --now vsftpd"]);
+    assert_eq!(state().await, [json!("off"), Value::Null]);
+    assert_eq!(press(on).await, pressed);
+    ended("done", 2).await;
+    assert_eq!(commands()[1..], ["systemctl enable --now vsftpd"]);
+    assert_eq!(rests(), [false, false]);
+
+    for func in [off, on, off] {
+        press(func).await;
+    }
+    ended("done", 5).await;
+    assert_eq!(rests(), [true, true]);
+    press(on).await;
+    ended("done", 6).await;
+
+    fs::write(site.path("stuck-vsftpd"), "").expect("vsftpd does not stop");
+    press(off).await;
+    ended("failed", 1).await;
+    assert_eq!(
+        state().await,
+        [json!("off"), json!("Off, vsftpd is still running")]
+    );
+    let failed = "SELECT id || ' ' || (error_json->>'key') FROM task_job WHERE state = 'failed'";
+    let failed = rows(&harness, failed).await;
+    let (id, key) = failed[0].split_once(' ').expect("an id and a key");
+    assert_eq!(key, "keel.component.error.not_stopped");
+    let log = harness.data_dir().join("tasks").join(format!("{id}.log"));
+    let log = fs::read_to_string(log).expect("the log of the task");
+    let reason = "vsftpd did not stop: host.error.reload_failed: Job for vsftpd.service canceled.";
+    assert!(log.contains(reason), "{log}");
+
+    let audited = "SELECT function || ' ' || (after->'services')::text FROM audit_call WHERE function LIKE 'keel.component.%' AND status = 'committed'";
+    eventually("one action per press", async || {
+        rows(&harness, audited).await.len() == 7
+    })
+    .await;
+    let kept = format!("{off} [\"vsftpd\"]");
+    let offs = rows(&harness, audited).await;
+    assert_eq!(offs.iter().filter(|row| **row == kept).count(), 4);
     harness.finish().await;
 }

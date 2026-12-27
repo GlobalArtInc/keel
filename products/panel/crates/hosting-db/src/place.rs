@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel_dbclient::api::ClientHost;
 
+use crate::names::bare_name;
 use crate::road::Engine;
 use crate::server::{self, VIA_NETWORK};
 use crate::servers::{self, Own};
@@ -33,6 +34,12 @@ const MARIADB_DATABASES: [&str; 5] = [
 ];
 const MARIADB_LOGINS: [&str; 4] = ["root", "mariadb.sys", "mysql", "debian-sys-maint"];
 
+pub(crate) fn plain_database(name: &str) -> bool {
+    bare_name(name, PG_DATABASE_MAX)
+        && !name.starts_with(SYSTEM_PREFIX)
+        && !PG_DATABASES.contains(&name)
+}
+
 pub(crate) struct Place {
     pub(crate) row: server::Model,
     pub(crate) engine: Engine,
@@ -49,6 +56,7 @@ impl Place {
                     .field("server")
                     .param("server", id)
             })?;
+        server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
         Self::of(row)
     }
 

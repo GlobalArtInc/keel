@@ -17,6 +17,7 @@ use keel::sdk::tokio::sync::Mutex;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
 
 use crate::api::{RecordLine, ZoneRecords};
+use crate::component::ID;
 use crate::config::DnsConfig;
 use crate::primary::{self, Source};
 use crate::provider::DnsProvider;
@@ -42,7 +43,7 @@ pub(crate) const PRIMARY_TEXT: &str = include_str!("../templates/bind/replicas.c
 pub(crate) const CHECK: &str = "named.check";
 const SECONDARIES: &str = "keel-secondaries";
 
-const SERVICE: &str = "named";
+pub(crate) const SERVICE: &str = "named";
 const ZONES_ROOT: &str = "zones";
 const NAMED_ROOT: &str = "named";
 const INDEX: &str = "keel-dns-zones.conf";
@@ -76,6 +77,7 @@ struct Attached {
     links: Option<Arc<dyn PeerLinks>>,
     clock: Arc<dyn Clock>,
     settings: Arc<dyn SettingsSource>,
+    components: Arc<dyn Components>,
 }
 
 pub(crate) struct Seams {
@@ -86,6 +88,7 @@ pub(crate) struct Seams {
     pub(crate) links: Option<Arc<dyn PeerLinks>>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) settings: Arc<dyn SettingsSource>,
+    pub(crate) components: Arc<dyn Components>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +140,7 @@ impl BindProvider {
             links: seams.links,
             clock: seams.clock,
             settings: seams.settings,
+            components: seams.components,
         });
     }
 
@@ -148,6 +152,10 @@ impl BindProvider {
 
     pub(crate) fn questions(&self) -> &Questions {
         &self.questions
+    }
+
+    pub(crate) fn paused(&self) -> Result<bool> {
+        Ok(self.attached()?.components.paused(ID))
     }
 
     pub(crate) fn links(&self) -> Result<Option<&dyn PeerLinks>> {

@@ -1,34 +1,59 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::FutureExt;
 use futures::future::join_all;
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::CallBuilder;
-use keel_sdk::system::Texts;
-use keel_sdk::{ComponentDef, ComponentFacts, MenuNode};
+use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSpec, Texts};
+use keel_sdk::{ComponentDef, ComponentFacts, MenuNode, ServiceNow, ServiceTarget};
+use keel_types::ui::{Action as WireAction, ColumnLink, Confirm, ScreenUi};
+use keel_types::{Expr, Scope};
+use serde_json::Map;
 use tokio::time::timeout;
 
 use super::lifecycle;
-use crate::components::{ComponentState, ComponentsError, Switches};
-use crate::dispatcher::CallerHandle;
+use crate::components::{ComponentState, ComponentsError, Outlook, Switches};
+use crate::dispatcher::{CallerHandle, Unit};
 use crate::home::reason;
 use crate::menu;
 use crate::registry::Registry;
 
-pub(super) const LIST: &str = "keel.component.list";
+pub(crate) const LIST: &str = "keel.component.list";
 pub(super) const ON: &str = "keel.component.on";
 pub(super) const OFF: &str = "keel.component.off";
 pub(super) const PREVIEW: &str = "keel.component.preview";
+pub(super) const REMOVAL: &str = "keel.component.removal";
+pub(super) const SETTLE: &str = "keel.component.settle";
 const CHANGED: &str = "keel.component.changed";
-const FACTS_TIMEOUT: Duration = Duration::from_secs(3);
+const SETTLED: &str = "keel.component.settled";
+const CLASS: &str = "component";
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
+const PROGRAMS_TIMEOUT: Duration = Duration::from_secs(4);
+const FACTS: &str = "facts";
+const OPEN: &str = "openScreen";
+const STATE: &str = "state";
+const PROGRAM: &str = "program";
+const REMOVE_ID: &str = "removeId";
+const HIDE: &str = "hide";
+const INSTALL: &str = "install";
+const MODULES: &str = "modules";
+const REMOVE: &str = "remove";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-enum Switch {
+enum Standing {
     On,
     Off,
+    Hidden,
+    Running,
+    Stopped,
+    Installed,
+    Partial,
+    Absent,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -37,13 +62,22 @@ struct ComponentRow {
     id: String,
     name: String,
     icon: Option<String>,
-    state: Switch,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<Standing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     state_text: Option<String>,
     sections: Option<String>,
     facts: Option<String>,
     needs: Option<String>,
     blocked: bool,
+    startable: bool,
+    stoppable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    program: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_screen: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -53,9 +87,39 @@ struct Pick {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
+struct Removing {
+    id: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct TurnOff {
+    #[schemars(length(min = 1))]
+    ids: Vec<String>,
+    #[serde(default)]
+    hide: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Settle {
+    #[schemars(length(min = 1))]
+    ids: Vec<String>,
+    #[serde(default)]
+    raise: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
 struct Switched {
     ids: Vec<String>,
     changed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    services: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Settled {
+    ids: Vec<String>,
+    stopped: Vec<String>,
+    started: Vec<String>,
 }
 
 pub(super) fn list() -> FunctionDef {
@@ -67,21 +131,30 @@ pub(super) fn list() -> FunctionDef {
             .column(
                 Column::new("name", ColumnType::Text)
                     .primary()
-                    .icon_from("icon"),
+                    .icon_from("icon")
+                    .nested_from(PROGRAM),
             )
             .column(
                 Column::new("state", ColumnType::Status)
-                    .map([("on", Tone::Success), ("off", Tone::Neutral)])
+                    .map([
+                        ("on", Tone::Success),
+                        ("off", Tone::Neutral),
+                        ("hidden", Tone::Neutral),
+                        ("running", Tone::Success),
+                        ("stopped", Tone::Neutral),
+                        ("installed", Tone::Neutral),
+                        ("partial", Tone::Warning),
+                        ("absent", Tone::Neutral),
+                    ])
                     .beside()
                     .text_from("stateText"),
             )
+            .column(Column::new(FACTS, ColumnType::Text))
             .column(Column::new("sections", ColumnType::Text))
-            .column(Column::new("facts", ColumnType::Text))
-            .column(Column::new("needs", ColumnType::Text))
             .action(
                 Action::new("on", ActionRole::Group)
                     .function(ON)
-                    .hidden_if("state == 'on' || blocked == true"),
+                    .hidden_if("startable == false"),
             )
             .action(
                 Action::new("off", ActionRole::Group)
@@ -90,12 +163,93 @@ pub(super) fn list() -> FunctionDef {
                         from: Some(PREVIEW.to_owned()),
                         ..ConfirmDetails::default()
                     })
-                    .hidden_if("state == 'off'"),
+                    .hidden_if("stoppable == false"),
             )
             .row_actions(["on", "off"])
             .empty("keel.component.empty", None)
             .invalidate_on(["keel.component.*"]))
         .handler(|call: Call<ListQuery>| async move { listed(&call).await })
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ProgramLinks {
+    pub install: Option<String>,
+    pub modules: Option<String>,
+    pub remove: Option<String>,
+}
+
+pub(crate) fn link_programs(ui: &mut ScreenUi, links: &ProgramLinks) {
+    let screens: BTreeSet<&String> = links.install.iter().chain(&links.modules).collect();
+    for column in ui.columns.iter_mut().filter(|column| column.key == FACTS) {
+        column.links = screens
+            .iter()
+            .map(|screen| ColumnLink {
+                when: Expr::Eq(OPEN.to_owned(), json!(screen)),
+                screen: Some((*screen).clone()),
+                params: Map::new(),
+            })
+            .collect();
+    }
+    let absent = json!(Standing::Absent);
+    let elsewhere = |screen: &str| Expr::Ne(OPEN.to_owned(), json!(screen));
+    let opens = |id: &str, screen: &str, unless: Expr| WireAction {
+        screen: Some(screen.to_owned()),
+        params: Map::from_iter([("id".to_owned(), json!("$screen.params.id"))]),
+        hidden_if: Some(Expr::Or(vec![elsewhere(screen), unless])),
+        ..button(id)
+    };
+    let mut actions = Vec::new();
+    if let Some(screen) = &links.modules {
+        let absent = Expr::Eq(STATE.to_owned(), absent.clone());
+        actions.push(WireAction {
+            row_only: true,
+            ..opens(MODULES, screen, absent)
+        });
+    }
+    if let Some(screen) = &links.install {
+        let there = Expr::And(vec![
+            Expr::Ne(STATE.to_owned(), absent),
+            Expr::Ne(STATE.to_owned(), json!(Standing::Partial)),
+        ]);
+        actions.push(opens(INSTALL, screen, there));
+    }
+    if let Some(function) = &links.remove {
+        actions.push(WireAction {
+            function: Some(function.clone()),
+            params: Map::from_iter([("id".to_owned(), json!(format!("${REMOVE_ID}")))]),
+            hidden_if: Some(Expr::Empty(REMOVE_ID.to_owned())),
+            confirm: Some(Confirm::Detailed(ConfirmDetails {
+                destructive: true,
+                input: Some(ConfirmInput::Name),
+                from: Some(REMOVAL.to_owned()),
+                ..ConfirmDetails::default()
+            })),
+            ..button(REMOVE)
+        });
+    }
+    ui.fixed_if = (links.install.is_none() && links.remove.is_none())
+        .then(|| Expr::Truthy(PROGRAM.to_owned()));
+    ui.row_actions
+        .extend(actions.iter().map(|action| action.id.clone()));
+    ui.actions.extend(actions);
+}
+
+fn button(id: &str) -> WireAction {
+    WireAction {
+        id: id.to_owned(),
+        role: ActionRole::Button,
+        screen: None,
+        function: None,
+        icon: None,
+        default: false,
+        params: Map::new(),
+        confirm: None,
+        hidden_if: None,
+        formats: Vec::new(),
+        disabled: None,
+        count_from: None,
+        row_only: false,
+    }
 }
 
 pub(super) fn on() -> FunctionDef {
@@ -104,16 +258,24 @@ pub(super) fn on() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .key("ids")
-        .handler(|call: Call<Pick>| async move { switch(&call, Switch::On).await })
+        .audit_result()
+        .handler(|call: Call<Pick>| async move {
+            let ids = call.params().ids.clone();
+            switch(&call, ids, ServiceTarget::Running, false).await
+        })
 }
 
 pub(super) fn off() -> FunctionDef {
-    function::<Pick, Switched>(OFF)
+    function::<TurnOff, Switched>(OFF)
         .kind(Kind::Action)
         .level(Level::Admin)
         .unowned()
         .key("ids")
-        .handler(|call: Call<Pick>| async move { switch(&call, Switch::Off).await })
+        .audit_result()
+        .handler(|call: Call<TurnOff>| async move {
+            let TurnOff { ids, hide } = call.params();
+            switch(&call, ids.clone(), ServiceTarget::Stopped, *hide).await
+        })
 }
 
 pub(super) fn preview() -> FunctionDef {
@@ -122,6 +284,60 @@ pub(super) fn preview() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .handler(|call: Call<Pick>| async move { previewed(&call).await })
+}
+
+pub(super) fn removal() -> FunctionDef {
+    function::<Removing, ConfirmPreview>(REMOVAL)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .unowned()
+        .handler(|call: Call<Removing>| async move {
+            let registry = registry_of(&call)?;
+            let switches = call.require::<Switches>()?;
+            let removal = Linked::of(&registry).remove.and_then(|function| {
+                let sources = switches.definitions().iter();
+                sources
+                    .filter_map(ComponentDef::program_source)
+                    .flat_map(|programs| programs.removals())
+                    .find(|removal| removal.function == function)
+            });
+            let Some(removal) = removal else {
+                return Err(unknown(&call.params().id));
+            };
+            let texts = call.require::<dyn Texts>()?;
+            let words = Words {
+                texts: texts.as_ref(),
+                lang: &call.principal().lang,
+            };
+            Ok(ConfirmPreview {
+                text: Some(words.say(&removal.confirm_key, Value::Null)),
+                ..ConfirmPreview::default()
+            })
+        })
+}
+
+pub(super) async fn learn(call: Call<Value>) -> Result<Before> {
+    let TurnOff { ids, hide } = serde_json::from_value(call.params().clone())?;
+    if hide {
+        return Ok(Before::Proceed);
+    }
+    let switches = call.require::<Switches>()?;
+    let registry = registry_of(&call)?;
+    let leaning = switches.leaning(&ids);
+    join_all(leaning.map(|def| looked(&call, &registry, def))).await;
+    Ok(Before::Proceed)
+}
+
+pub(super) fn settle() -> FunctionDef {
+    function::<Settle, Settled>(SETTLE)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
+        .class(CLASS)
+        .resumable()
+        .handler(|call: Call<Settle>| async move { settled(&call).await })
 }
 
 struct Words<'a> {
@@ -156,18 +372,67 @@ impl Words<'_> {
             .unwrap_or_else(|| self.say(key, params))
     }
 
-    fn kept(&self, key: &str, count: u64) -> Option<String> {
+    fn fate(&self, key: &str, count: u64, fate: &str) -> Option<String> {
         if count == 0 {
             return None;
         }
         let params = json!({ "count": count });
         (count == 1)
-            .then(|| self.find(&format!("{key}_kept_one"), &params))
+            .then(|| self.find(&format!("{key}_{fate}_one"), &params))
             .flatten()
-            .or_else(|| self.find(&format!("{key}_kept"), &params))
+            .or_else(|| self.find(&format!("{key}_{fate}"), &params))
     }
 
-    fn facts(&self, facts: &ComponentFacts) -> String {
+    fn fates<'f>(
+        &self,
+        facts: impl IntoIterator<Item = &'f ComponentFacts>,
+        fate: &str,
+    ) -> Vec<String> {
+        facts
+            .into_iter()
+            .flat_map(ComponentFacts::held)
+            .filter_map(|(key, count)| self.fate(key, *count, fate))
+            .collect()
+    }
+
+    fn fates_while_hidden<'f>(
+        &self,
+        facts: impl IntoIterator<Item = &'f ComponentFacts>,
+    ) -> Vec<String> {
+        facts
+            .into_iter()
+            .flat_map(ComponentFacts::held)
+            .filter_map(|(key, count)| {
+                self.fate(key, *count, "hidden")
+                    .or_else(|| self.fate(key, *count, "kept"))
+            })
+            .collect()
+    }
+
+    fn listing(&self, mut names: Vec<String>) -> Option<String> {
+        let last = names.pop()?;
+        if names.is_empty() {
+            return Some(last);
+        }
+        Some(self.say(
+            "keel.component.preview.and",
+            json!({ "first": names.join(", "), "last": last }),
+        ))
+    }
+
+    fn told(&self, key: &str, services: &[String]) -> Option<String> {
+        self.told_of(key, "", services)
+    }
+
+    fn told_of(&self, key: &str, name: &str, services: &[String]) -> Option<String> {
+        let form = if services.len() > 1 { "_many" } else { "" };
+        let services = self.listing(services.to_vec())?;
+        let params = json!({ "name": name, "services": services });
+        self.find(&format!("{key}{form}"), &params)
+            .or_else(|| Some(self.say(key, params)))
+    }
+
+    fn facts(&self, facts: &ComponentFacts, versions: bool) -> String {
         let lacking = facts
             .packages()
             .iter()
@@ -175,6 +440,7 @@ impl Words<'_> {
         let packages = facts
             .packages()
             .iter()
+            .filter(|_| versions)
             .map(|(name, version)| match version {
                 Some(version) => format!("{name} {version}"),
                 None => self.say("keel.component.facts.missing", json!({ "name": name })),
@@ -188,10 +454,50 @@ impl Words<'_> {
     }
 }
 
-fn registry_of<P>(call: &Call<P>) -> Result<std::sync::Arc<Registry>> {
+fn registry_of<P>(call: &Call<P>) -> Result<Arc<Registry>> {
     call.require::<CallerHandle>()?.registry().ok_or_else(|| {
         KeelError::unavailable("keel.error.caller_unavailable").param("function", LIST)
     })
+}
+
+fn asking<P>(call: &Call<P>, registry: &Registry) -> Call<()> {
+    CallBuilder::new(call.principal().clone(), call.request_id())
+        .services(registry.services().clone())
+        .tz(call.tz())
+        .with_db(Mode::Read, call.db().clone())
+        .call(())
+}
+
+async fn answered<T>(
+    def: &ComponentDef,
+    asked: &'static str,
+    patience: Duration,
+    answer: impl Future<Output = Result<T>>,
+) -> Option<T> {
+    match timeout(patience, AssertUnwindSafe(answer).catch_unwind()).await {
+        Ok(Ok(Ok(answer))) => Some(answer),
+        Ok(Ok(Err(error))) => {
+            tracing::warn!(component = def.id(), asked, error = %error, "a component failed to answer");
+            None
+        }
+        Ok(Err(panic)) => {
+            tracing::error!(
+                component = def.id(),
+                asked,
+                reason = reason(&*panic),
+                "a component panicked"
+            );
+            None
+        }
+        Err(_) => {
+            tracing::warn!(
+                component = def.id(),
+                asked,
+                "a component did not answer in time"
+            );
+            None
+        }
+    }
 }
 
 async fn gathered<P>(
@@ -199,68 +505,222 @@ async fn gathered<P>(
     registry: &Registry,
     def: &ComponentDef,
 ) -> Option<ComponentFacts> {
-    let asking: Call<()> = CallBuilder::new(call.principal().clone(), call.request_id())
-        .services(registry.services().clone())
-        .tz(call.tz())
-        .with_db(Mode::Read, call.db().clone())
-        .call(());
-    let gathering = AssertUnwindSafe(def.gather(asking)).catch_unwind();
-    match timeout(FACTS_TIMEOUT, gathering).await {
-        Ok(Ok(Ok(facts))) => Some(facts.unwrap_or_default()),
-        Ok(Ok(Err(error))) => {
-            tracing::warn!(component = def.id(), error = %error, "the facts of a component failed");
-            None
-        }
-        Ok(Err(panic)) => {
-            tracing::error!(
-                component = def.id(),
-                reason = reason(&*panic),
-                "the facts of a component panicked"
-            );
-            None
-        }
-        Err(_) => {
-            tracing::warn!(
-                component = def.id(),
-                "the facts of a component did not come in time"
-            );
-            None
+    let gathering = def.gather(asking(call, registry));
+    let facts = answered(def, "facts", ANSWER_TIMEOUT, gathering).await?;
+    Some(facts.unwrap_or_default())
+}
+
+async fn looked<P>(
+    call: &Call<P>,
+    registry: &Registry,
+    def: &ComponentDef,
+) -> Option<Vec<ServiceNow>> {
+    let Some(services) = def.services() else {
+        return Some(Vec::new());
+    };
+    let looking = services.look(asking(call, registry));
+    let found = answered(def, "services", ANSWER_TIMEOUT, looking).await?;
+    let names = found.iter().map(|now| now.name.clone()).collect();
+    registry.components().learn(def.id(), names);
+    Some(found)
+}
+
+async fn surveyed<P>(call: &Call<P>, registry: &Registry, def: &ComponentDef) -> Vec<ProgramNow> {
+    let Some(programs) = def.program_source() else {
+        return Vec::new();
+    };
+    let asking = asking(call, registry);
+    answered(def, "programs", PROGRAMS_TIMEOUT, programs.list(&asking))
+        .await
+        .unwrap_or_default()
+}
+
+#[derive(Default)]
+struct Linked<'a> {
+    screens: BTreeSet<&'a str>,
+    remove: Option<&'a str>,
+}
+
+impl<'a> Linked<'a> {
+    fn of(registry: &'a Registry) -> Self {
+        let list = registry.function(LIST);
+        let Some(ui) = list.and_then(|list| list.descriptor().ui.as_ref()) else {
+            return Self::default();
+        };
+        let links = ui.columns.iter().flat_map(|column| &column.links);
+        let remove = ui.actions.iter().find(|action| action.id == REMOVE);
+        Self {
+            screens: links.filter_map(|link| link.screen.as_deref()).collect(),
+            remove: remove.and_then(|action| action.function.as_deref()),
         }
     }
 }
 
-fn menu_place<'a>(registry: &'a Registry, node: &'a MenuNode) -> (usize, i32, &'a str, i32) {
+fn program_row(
+    words: &Words<'_>,
+    def: &ComponentDef,
+    on: bool,
+    linked: &Linked<'_>,
+    program: ProgramNow,
+) -> ComponentRow {
+    let covers = format!("{}.component.program.{}", def.id(), program.id);
+    let open = program
+        .open
+        .filter(|open| on && linked.screens.contains(open.screen.as_str()));
+    let remove_id = program
+        .removal
+        .filter(|removal| on && linked.remove == Some(removal.function.as_str()))
+        .map(|removal| removal.id);
+    let (label, screen) = match open {
+        Some(open) => (
+            Some(match program.count {
+                Some(count) => words.held(&open.label_key, count),
+                None => words.say(&open.label_key, Value::Null),
+            }),
+            Some(open.screen),
+        ),
+        None => (None, None),
+    };
+    ComponentRow {
+        id: format!("{}:{}", def.id(), program.id),
+        name: program.title,
+        icon: None,
+        state: match program.state {
+            ProgramState::Running => Some(Standing::Running),
+            ProgramState::Stopped => Some(Standing::Stopped),
+            ProgramState::Installed => Some(Standing::Installed),
+            ProgramState::Partial => Some(Standing::Partial),
+            ProgramState::Absent => Some(Standing::Absent),
+            ProgramState::Unknown => None,
+        },
+        state_text: None,
+        sections: words.find(&covers, &Value::Null),
+        facts: joined(
+            [program.version, program.note, label]
+                .into_iter()
+                .flatten()
+                .collect(),
+        ),
+        needs: None,
+        blocked: false,
+        startable: false,
+        stoppable: false,
+        program: true,
+        open_screen: screen,
+        remove_id,
+    }
+}
+
+fn labelled<'n>(def: &ComponentDef, names: impl IntoIterator<Item = &'n String>) -> Vec<String> {
+    names
+        .into_iter()
+        .map(|name| match def.services() {
+            Some(services) => services.label(name),
+            None => name.clone(),
+        })
+        .collect()
+}
+
+fn named<'n>(
+    def: &ComponentDef,
+    services: impl IntoIterator<Item = &'n ServiceNow>,
+) -> Vec<String> {
+    labelled(def, services.into_iter().map(|now| &now.name))
+}
+
+fn presumed(switches: &Switches, def: &ComponentDef) -> Vec<String> {
+    let found = switches.services_of(def);
+    if !found.is_empty() {
+        return found;
+    }
+    def.services()
+        .map(|services| services.names())
+        .unwrap_or_default()
+}
+
+fn mismatch(
+    words: &Words<'_>,
+    switches: &Switches,
+    def: &ComponentDef,
+    services: Option<&[ServiceNow]>,
+    target: ServiceTarget,
+    heading: Option<ServiceTarget>,
+) -> Option<String> {
+    let (moving, unknown, wrong, later) = match target {
+        ServiceTarget::Stopped => (
+            "keel.component.state.stopping",
+            "keel.component.state.offUnknown",
+            "keel.component.state.offRunning",
+            "keel.component.state.offBoot",
+        ),
+        ServiceTarget::Running => (
+            "keel.component.state.starting",
+            "keel.component.state.onUnknown",
+            "keel.component.state.onStopped",
+            "keel.component.state.onNoBoot",
+        ),
+    };
+    let underway = heading == Some(target);
+    let Some(services) = services else {
+        let key = if underway { moving } else { unknown };
+        return words.told(key, &labelled(def, &presumed(switches, def)));
+    };
+    let due: Vec<&ServiceNow> = services.iter().filter(|now| !now.is(target)).collect();
+    if underway {
+        return words.told(moving, &named(def, due));
+    }
+    let running = target == ServiceTarget::Running;
+    let against = named(
+        def,
+        due.iter().copied().filter(|now| now.running != running),
+    );
+    words
+        .told(wrong, &against)
+        .or_else(|| words.told(later, &named(def, due)))
+}
+
+fn section_at<'a>(registry: &'a Registry, path: &str) -> Option<&'a MenuSection> {
+    let mut sections = registry.sections().iter();
+    sections.find(|section| section.path() == path)
+}
+
+fn menu_place<'a>(registry: &'a Registry, node: &'a MenuNode) -> (usize, Vec<(i32, &'a str)>) {
     let group = registry
         .groups()
         .iter()
         .position(|group| group.id == menu::group_of(node.path()))
         .unwrap_or(usize::MAX);
-    let (order, path) = menu::section_of(node.path())
-        .and_then(|path| {
-            registry
-                .sections()
-                .iter()
-                .find(|section| section.path() == path)
-        })
-        .map_or((node.order_value(), node.path()), |section| {
-            (section.order_value(), section.path())
-        });
-    (group, order, path, node.order_value())
+    let mut place = vec![(node.order_value(), node.path())];
+    let mut path = node.path();
+    while let Some(parent) = menu::parent_of(path) {
+        if let Some(section) = section_at(registry, parent) {
+            place.push((section.order_value(), section.path()));
+        }
+        path = parent;
+    }
+    place.reverse();
+    (group, place)
+}
+
+fn placed(registry: &Registry) -> impl Iterator<Item = (&MenuNode, &ComponentDef)> {
+    let mut nodes: Vec<&MenuNode> = registry.menu().iter().collect();
+    nodes.sort_by_cached_key(|node| menu_place(registry, node));
+    nodes
+        .into_iter()
+        .filter_map(|node| Some((node, registry.components().covering(node.func())?)))
+}
+
+fn label_of<'a>(registry: &'a Registry, node: &'a MenuNode) -> Option<&'a str> {
+    match registry.function(node.func()) {
+        Some(function) => menu::label_of(node, function),
+        None => node.label_key(),
+    }
 }
 
 fn sections(registry: &Registry, words: &Words<'_>) -> BTreeMap<String, Vec<String>> {
-    let mut nodes: Vec<&MenuNode> = registry.menu().iter().collect();
-    nodes.sort_by_key(|node| (menu_place(registry, node), node.path()));
     let mut sections: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for node in nodes {
-        let Some(def) = registry.components().covering(node.func()) else {
-            continue;
-        };
-        let label = match registry.function(node.func()) {
-            Some(function) => menu::label_of(node, function),
-            None => node.label_key(),
-        };
-        let Some(label) = label else {
+    for (node, def) in placed(registry) {
+        let Some(label) = label_of(registry, node) else {
             continue;
         };
         let label = words.say(label, Value::Null);
@@ -270,6 +730,34 @@ fn sections(registry: &Registry, words: &Words<'_>) -> BTreeMap<String, Vec<Stri
         }
     }
     sections
+}
+
+fn entries(registry: &Registry, words: &Words<'_>, leaving: &BTreeSet<&str>) -> Vec<String> {
+    let leaves = |node: &MenuNode| {
+        registry
+            .components()
+            .covering(node.func())
+            .is_some_and(|def| leaving.contains(def.id()))
+    };
+    let emptied = |node: &MenuNode| {
+        let above = [menu::section_of(node.path()), menu::parent_of(node.path())];
+        let emptied = above.into_iter().flatten().find(|path| {
+            let mut entries = registry.menu().iter();
+            !entries.any(|entry| menu::is_under(entry.path(), path) && !leaves(entry))
+        })?;
+        section_at(registry, emptied).map(MenuSection::label_key)
+    };
+    let mut entries: Vec<String> = Vec::new();
+    for (node, _) in placed(registry).filter(|(node, _)| leaves(node)) {
+        let Some(label) = emptied(node).or_else(|| label_of(registry, node)) else {
+            continue;
+        };
+        let label = words.say(label, Value::Null);
+        if !entries.contains(&label) {
+            entries.push(label);
+        }
+    }
+    entries
 }
 
 fn missing_note(
@@ -310,11 +798,22 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
         .await
         .map_err(|error| refused(&switches, &words, error))?;
     let defs = switches.definitions();
-    let facts = join_all(defs.iter().map(|def| gathered(call, &registry, def))).await;
+    let asked = Instant::now();
+    let headings: Vec<Option<ServiceTarget>> = defs
+        .iter()
+        .map(|def| switches.heading(def.id(), asked))
+        .collect();
+    let (facts, services, programs) = tokio::join!(
+        join_all(defs.iter().map(|def| gathered(call, &registry, def))),
+        join_all(defs.iter().map(|def| looked(call, &registry, def))),
+        join_all(defs.iter().map(|def| surveyed(call, &registry, def))),
+    );
     let sections = sections(&registry, &words);
+    let linked = Linked::of(&registry);
     let mut rows = Vec::with_capacity(defs.len());
     let mut notes = Vec::new();
-    for (def, facts) in defs.iter().zip(facts) {
+    let answers = defs.iter().zip(facts).zip(services).zip(headings);
+    for ((((def, facts), services), heading), programs) in answers.zip(programs) {
         let name = words.say(def.title_key(), Value::Null);
         let state = states.get(def.id()).unwrap_or(&ComponentState::On);
         if *state == ComponentState::On
@@ -322,26 +821,59 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
         {
             notes.extend(missing_note(&words, &name, sections.get(def.id()), facts));
         }
+        let standing =
+            |target| mismatch(&words, &switches, def, services.as_deref(), target, heading);
+        let reached = |target| {
+            services
+                .as_ref()
+                .map(|services| services.iter().all(|now| now.is(target)))
+        };
+        let blocked = def.needed().iter().any(|needed| {
+            states
+                .get(needed)
+                .is_some_and(|state| *state != ComponentState::On)
+        });
+        let hidden = matches!(
+            state,
+            ComponentState::Hidden | ComponentState::HiddenWith(_)
+        );
+        if hidden {
+            let running = named(def, services.iter().flatten().filter(|now| now.running));
+            notes.extend(words.told_of("keel.component.note.running", &name, &running));
+        }
+        let repeated = !programs.is_empty()
+            && programs
+                .iter()
+                .all(|program| program.state != ProgramState::Unknown);
         rows.push(ComponentRow {
             id: def.id().to_owned(),
             name,
             icon: def.icon_name().map(str::to_owned),
-            state: match state {
-                ComponentState::On => Switch::On,
-                _ => Switch::Off,
-            },
+            state: Some(match state {
+                ComponentState::On => Standing::On,
+                ComponentState::Off | ComponentState::OffWith(_) => Standing::Off,
+                ComponentState::Hidden | ComponentState::HiddenWith(_) => Standing::Hidden,
+            }),
             state_text: match state {
-                ComponentState::OffWith(needed) => Some(words.say(
-                    "keel.component.state.offWith",
+                ComponentState::On => standing(ServiceTarget::Running),
+                ComponentState::Off => standing(ServiceTarget::Stopped),
+                ComponentState::OffWith(needed) => standing(ServiceTarget::Stopped).or_else(|| {
+                    Some(words.say(
+                        "keel.component.state.offWith",
+                        json!({ "name": words.name(&switches, needed) }),
+                    ))
+                }),
+                ComponentState::Hidden => None,
+                ComponentState::HiddenWith(needed) => Some(words.say(
+                    "keel.component.state.hiddenWith",
                     json!({ "name": words.name(&switches, needed) }),
                 )),
-                _ => None,
             },
             sections: sections
                 .get(def.id())
                 .and_then(|listed| joined(listed.clone())),
             facts: match &facts {
-                Some(facts) => Some(words.facts(facts)).filter(|text| !text.is_empty()),
+                Some(facts) => Some(words.facts(facts, !repeated)).filter(|text| !text.is_empty()),
                 None => Some(words.say("keel.component.facts.unknown", Value::Null)),
             },
             needs: joined(
@@ -350,26 +882,44 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
                     .map(|needed| words.name(&switches, needed))
                     .collect(),
             ),
-            blocked: def.needed().iter().any(|needed| {
-                states
-                    .get(needed)
-                    .is_some_and(|state| *state != ComponentState::On)
-            }),
+            blocked,
+            startable: !blocked
+                && (*state != ComponentState::On || reached(ServiceTarget::Running) == Some(false)),
+            stoppable: match state {
+                ComponentState::On => true,
+                ComponentState::Hidden | ComponentState::HiddenWith(_) => def.stops(),
+                ComponentState::Off | ComponentState::OffWith(_) => {
+                    reached(ServiceTarget::Stopped) != Some(true)
+                }
+            },
+            program: false,
+            open_screen: None,
+            remove_id: None,
         });
+        let on = *state == ComponentState::On;
+        rows.extend(
+            programs
+                .into_iter()
+                .map(|program| program_row(&words, def, on, &linked, program)),
+        );
     }
     let total = rows.len() as u64;
     Ok(Page::new(rows, total).notes(notes))
 }
 
-async fn switch(call: &Call<Pick>, to: Switch) -> Result<Switched> {
+async fn switch<P>(
+    call: &Call<P>,
+    ids: Vec<String>,
+    target: ServiceTarget,
+    hide: bool,
+) -> Result<Switched> {
     let switches = call.require::<Switches>()?;
-    let ids = call.params().ids.clone();
-    let turned = match to {
-        Switch::On => switches.turn_on(call, &ids).await,
-        Switch::Off => switches.turn_off(call, &ids).await,
+    let turned = match target {
+        ServiceTarget::Running => switches.turn_on(call, &ids).await,
+        ServiceTarget::Stopped => switches.turn_off(call, &ids, hide).await,
     };
-    let changed = match turned {
-        Ok(changed) => changed,
+    let turned = match turned {
+        Ok(turned) => turned,
         Err(error) => {
             let texts = call.require::<dyn Texts>()?;
             let words = Words {
@@ -379,17 +929,186 @@ async fn switch(call: &Call<Pick>, to: Switch) -> Result<Switched> {
             return Err(refused(&switches, &words, error));
         }
     };
-    if !changed.is_empty() {
-        call.emit(CHANGED, &json!({ "ids": changed, "state": to }))?;
-        if to == Switch::Off {
+    if !turned.changed.is_empty() {
+        let state = match target {
+            ServiceTarget::Running => Standing::On,
+            ServiceTarget::Stopped => Standing::Off,
+        };
+        call.emit(CHANGED, &json!({ "ids": turned.changed, "state": state }))?;
+        if target == ServiceTarget::Stopped {
             let dispatcher = lifecycle::dispatcher(call, OFF)?;
             call.on_commit(move || dispatcher.standing_changed());
         }
     }
-    Ok(Switched {
+    let switched = Switched {
         ids,
-        changed: !changed.is_empty(),
-    })
+        changed: !turned.changed.is_empty(),
+        services: turned.services.clone(),
+    };
+    if !turned.settling.is_empty() {
+        let ticket = settle_after(call, &turned.settling, target).await?;
+        call.on_commit(move || switches.queued(&turned, &ticket, target, Instant::now()));
+    }
+    Ok(switched)
+}
+
+async fn settle_after<P>(call: &Call<P>, ids: &[String], target: ServiceTarget) -> Result<String> {
+    let params = json!({ "ids": ids, "raise": target == ServiceTarget::Running });
+    let request_id = Some(call.request_id().to_owned());
+    let mut principal = call.principal().clone();
+    principal.scope = Scope::Functions(vec![SETTLE.to_owned()]);
+    if let Some(runner) = registry_of(call)?.services().get::<dyn TaskRunner>() {
+        let spec = TaskSpec {
+            function: SETTLE.to_owned(),
+            params,
+            principal,
+            class: CLASS.to_owned(),
+            sequence: Vec::new(),
+            resumable: true,
+            request_id,
+        };
+        let id = runner.enqueue(call.db(), spec).await?;
+        call.after_commit(move |_| async move { runner.wake(id).await });
+        return Ok(id.to_string());
+    }
+    let caller = call.require::<CallerHandle>()?;
+    call.after_commit(move |_| async move {
+        let options = CallerOptions {
+            request_id,
+            task: None,
+        };
+        caller
+            .call(principal, SETTLE, params, options)
+            .await
+            .map(drop)
+    });
+    Ok(call.request_id().to_owned())
+}
+
+async fn settled(call: &Call<Settle>) -> Result<Settled> {
+    let Settle { ids, raise } = call.params();
+    let switches = call.require::<Switches>()?;
+    let registry = registry_of(call)?;
+    let texts = call.require::<dyn Texts>()?;
+    let words = Words {
+        texts: texts.as_ref(),
+        lang: &call.principal().lang,
+    };
+    let underway = switches.underway(match call.task() {
+        Some(task) => task.id().to_string(),
+        None => call.request_id().to_owned(),
+    });
+    let _alone = switches.settling().lock().await;
+    let targets = switches
+        .targets(call.db(), ids, *raise)
+        .await
+        .map_err(|error| refused(&switches, &words, error))?;
+    let mut settled = Settled {
+        ids: ids.clone(),
+        stopped: Vec::new(),
+        started: Vec::new(),
+    };
+    let mut running = Vec::new();
+    let mut resting = Vec::new();
+    let mut stopped = None;
+    for (def, target) in targets {
+        let Some(services) = def.services() else {
+            continue;
+        };
+        if let Some(task) = call.task()
+            && let Some(stop) = task.stop()
+        {
+            stopped = Some(task.stopped(stop));
+            break;
+        }
+        let (reached, missed) = match target {
+            ServiceTarget::Stopped => (&mut settled.stopped, &mut running),
+            ServiceTarget::Running => (&mut settled.started, &mut resting),
+        };
+        match services.bring(asking(call, &registry), target).await {
+            Ok(outcomes) => {
+                for outcome in outcomes {
+                    let done = outcome.is(target);
+                    note(call, def, &outcome.now.name, target, done, outcome.error).await?;
+                    if done {
+                        reached.push(outcome.now.name);
+                    } else {
+                        missed.extend(labelled(def, [&outcome.now.name]));
+                    }
+                }
+            }
+            Err(error) => {
+                let names = presumed(&switches, def);
+                note(call, def, &names.join(", "), target, false, Some(error)).await?;
+                missed.extend(labelled(def, &names));
+            }
+        }
+    }
+    drop(underway);
+    announce(call, &settled).await?;
+    if let Some(stopped) = stopped {
+        return Err(stopped);
+    }
+    for (key, services) in [
+        ("keel.component.error.not_stopped", running),
+        ("keel.component.error.not_started", resting),
+    ] {
+        if let Some(services) = words.listing(services) {
+            return Err(KeelError::unavailable(key).param("services", services));
+        }
+    }
+    Ok(settled)
+}
+
+async fn note(
+    call: &Call<Settle>,
+    def: &ComponentDef,
+    service: &str,
+    target: ServiceTarget,
+    done: bool,
+    error: Option<KeelError>,
+) -> Result<()> {
+    let verdict = match (target, done) {
+        (ServiceTarget::Stopped, true) => "is stopped and stays stopped after a restart",
+        (ServiceTarget::Stopped, false) => "did not stop",
+        (ServiceTarget::Running, true) => "runs and starts with the server",
+        (ServiceTarget::Running, false) => "did not start",
+    };
+    let mut line = format!("{service} {verdict}");
+    if let Some(error) = &error {
+        line.push_str(&format!(": {}", error.key()));
+        if let Some(detail) = error.params().get("detail").and_then(Value::as_str) {
+            line.push_str(&format!(": {detail}"));
+        }
+    }
+    if !done || error.is_some() {
+        tracing::warn!(component = def.id(), "{line}");
+    }
+    match call.task() {
+        Some(task) => task.log(&line).await,
+        None => Ok(()),
+    }
+}
+
+async fn announce(call: &Call<Settle>, settled: &Settled) -> Result<()> {
+    let dispatcher = call
+        .require::<CallerHandle>()?
+        .dispatcher()
+        .ok_or_else(|| {
+            KeelError::unavailable("keel.error.caller_unavailable").param("function", SETTLE)
+        })?;
+    let unit = Unit {
+        module: "keel",
+        principal: call.principal(),
+        request_id: call.request_id(),
+        task: None,
+    };
+    let data = serde_json::to_value(settled)?;
+    dispatcher
+        .unit(unit, (), |call: Call<()>| async move {
+            call.emit(SETTLED, &data)
+        })
+        .await
 }
 
 fn refused(switches: &Switches, words: &Words<'_>, error: ComponentsError) -> KeelError {
@@ -399,8 +1118,20 @@ fn refused(switches: &Switches, words: &Words<'_>, error: ComponentsError) -> Ke
             .param("name", words.name(switches, &id))
             .param("needs", words.name(switches, &needs))
             .param("component", needs),
+        ComponentsError::CarriesPanel { id, proxy } => {
+            KeelError::conflict("keel.component.error.carries_panel")
+                .param("name", words.name(switches, &id))
+                .param("id", id)
+                .param("proxy", proxy.to_string())
+        }
+        ComponentsError::Addresses { reason } => {
+            KeelError::internal("keel.component.error.addresses").param("reason", reason)
+        }
         ComponentsError::Stored { reason } => {
             KeelError::internal("keel.component.error.stored").param("reason", reason)
+        }
+        ComponentsError::Unreadable { reason } => {
+            KeelError::internal("keel.component.error.unreadable").param("reason", reason)
         }
         ComponentsError::Database(error) => KeelError::from(error),
         ComponentsError::Call(error) => error,
@@ -429,62 +1160,58 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
     {
         return Err(unknown(id));
     }
-    let states = switches
-        .states(call.db())
+    let Outlook {
+        before,
+        after,
+        settling,
+        barred,
+    } = switches
+        .outlook(call.db(), &call.params().ids)
         .await
         .map_err(|error| refused(&switches, &words, error))?;
-    let defs = switches.definitions();
-    let chosen: Vec<&ComponentDef> = defs
+    let picked = |def: &ComponentDef| call.params().ids.iter().any(|id| id == def.id());
+    let (chosen, followers): (Vec<&ComponentDef>, Vec<&ComponentDef>) = switches
+        .definitions()
         .iter()
-        .filter(|def| call.params().ids.iter().any(|id| id == def.id()))
-        .collect();
-    let mut going: BTreeSet<&str> = chosen.iter().map(|def| def.id()).collect();
-    loop {
-        let before = going.len();
-        for def in defs {
-            if states.get(def.id()) == Some(&ComponentState::On)
-                && def
-                    .needed()
-                    .iter()
-                    .any(|needed| going.contains(needed.as_str()))
-            {
-                going.insert(def.id());
-            }
-        }
-        if going.len() == before {
-            break;
-        }
-    }
-    let followers: Vec<&ComponentDef> = defs
+        .filter(|def| picked(def) || before.get(def.id()) != after.get(def.id()))
+        .partition(|def| picked(def));
+    let parts: Vec<&ComponentDef> = switches
+        .definitions()
         .iter()
-        .filter(|def| going.contains(def.id()) && !chosen.iter().any(|one| one.id() == def.id()))
+        .filter(|def| {
+            let mut going = chosen.iter().chain(&followers);
+            going.any(|other| other.id() == def.id())
+        })
         .collect();
-    let facts = join_all(
-        defs.iter()
-            .filter(|def| going.contains(def.id()))
-            .map(|def| gathered(call, &registry, def)),
-    )
-    .await;
-    let sections = sections(&registry, &words);
-    let shown = |def: &ComponentDef| {
-        sections.get(def.id()).map_or_else(
-            || words.name(&switches, def.id()),
-            |listed| listed.join(", "),
-        )
-    };
-    let mut items: Vec<String> = chosen.iter().map(|def| shown(def)).collect();
-    items.extend(followers.iter().map(|def| {
-        let needs: Vec<String> = def
-            .needed()
-            .iter()
-            .filter(|needed| going.contains(needed.as_str()))
-            .map(|needed| words.name(&switches, needed))
-            .collect();
-        words.say(
-            "keel.component.preview.goes",
-            json!({ "sections": shown(def), "needs": needs.join(", ") }),
-        )
-    }));
+    let served: Vec<&ComponentDef> = switches
+        .definitions()
+        .iter()
+        .filter(|def| def.services().is_some())
+        .filter(|def| {
+            let mut going = parts.iter().map(|part| part.id());
+            going.any(|id| id == def.id()) || settling.iter().any(|id| id == def.id())
+        })
+        .collect();
+    let (facts, looks) = tokio::join!(
+        join_all(parts.iter().map(|def| gathered(call, &registry, def))),
+        join_all(served.iter().map(|def| looked(call, &registry, def))),
+    );
+    let facts: BTreeMap<&str, ComponentFacts> = parts
+        .iter()
+        .zip(facts)
+        .filter_map(|(def, facts)| Some((def.id(), facts?)))
+        .collect();
+    let falling: BTreeMap<&str, Vec<String>> = served
+        .iter()
+        .zip(looks)
+        .map(|(def, look)| (def.id(), falling(&switches, def, look)))
+        .collect();
+    let resting = |id: &str| falling.get(id).is_some_and(Vec::is_empty);
+    let services: BTreeMap<&str, &Vec<String>> = settling
+        .iter()
+        .filter_map(|id| Some((id.as_str(), falling.get(id.as_str())?)))
+        .filter(|(_, services)| !services.is_empty())
+        .collect();
     let title = match chosen.as_slice() {
         [one] => words.say(
             "keel.component.preview.title",
@@ -495,39 +1222,350 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
             json!({ "count": chosen.len() }),
         ),
     };
-    let kept: Vec<String> = facts
-        .iter()
-        .flatten()
-        .flat_map(ComponentFacts::held)
-        .filter_map(|(key, count)| words.kept(key, *count))
-        .collect();
-    let again = if chosen.len() == 1 {
-        "keel.component.preview.again"
-    } else {
-        "keel.component.preview.again_many"
+    let off = |states: &BTreeMap<String, ComponentState>, def: &ComponentDef| {
+        matches!(
+            states.get(def.id()),
+            Some(ComponentState::Off | ComponentState::OffWith(_))
+        )
     };
-    let banner = [
-        Some(words.say("keel.component.preview.safe", Value::Null)),
-        sentence(&words, kept),
-        Some(words.say(again, Value::Null)),
-    ];
+    let falls = |def: &ComponentDef| {
+        let pauses = def.services().is_none() && off(&after, def) && !off(&before, def);
+        pauses || services.contains_key(def.id())
+    };
+    let needs = |def: &ComponentDef| {
+        let going = |id: &str| parts.iter().any(|part| part.id() == id);
+        let needed = def.needed().iter().filter(|needed| going(needed));
+        let names: Vec<String> = needed.map(|needed| words.name(&switches, needed)).collect();
+        names.join(", ")
+    };
+    let sections = sections(&registry, &words);
+    let concealed = |kept: Vec<String>| {
+        let mut items: Vec<String> = chosen
+            .iter()
+            .map(|def| shown(&sections, &words, def).join(", "))
+            .collect();
+        items.extend(followers.iter().map(|def| {
+            words.say(
+                "keel.component.preview.goes",
+                json!({ "sections": shown(&sections, &words, def).join(", "), "needs": needs(def) }),
+            )
+        }));
+        let again = if chosen.len() == 1 {
+            "keel.component.preview.again"
+        } else {
+            "keel.component.preview.again_many"
+        };
+        let safe = if settling.iter().any(|id| resting(id)) {
+            "keel.component.preview.undeleted"
+        } else {
+            "keel.component.preview.safe"
+        };
+        let banner = [
+            Some(words.say(safe, Value::Null)),
+            sentence(&words, kept),
+            Some(words.say(again, Value::Null)),
+        ];
+        ConfirmContent {
+            banner: Some(banner.into_iter().flatten().collect::<Vec<_>>().join(" ")),
+            banner_status: None,
+            text: Some(words.say("keel.component.preview.text", Value::Null)),
+            items,
+        }
+    };
+    let working = parts
+        .iter()
+        .filter(|def| !off(&after, def) && !resting(def.id()));
+    let kept = words.fates(working.filter_map(|def| facts.get(def.id())), "kept");
+    if parts.iter().any(|def| falls(def)) {
+        let names: Vec<String> = switches
+            .definitions()
+            .iter()
+            .filter_map(|def| services.get(def.id()))
+            .copied()
+            .flatten()
+            .cloned()
+            .collect();
+        let keeps = chosen
+            .iter()
+            .filter(|def| off(&after, def))
+            .filter_map(|def| def.keeps_key())
+            .map(|key| words.say(key, Value::Null));
+        let banner = words
+            .told("keel.component.preview.stops", &names)
+            .into_iter()
+            .chain(keeps)
+            .chain(sentence(&words, kept));
+        let mut items = Vec::new();
+        for def in parts.iter().filter(|def| falls(def)) {
+            let affected = facts
+                .get(def.id())
+                .into_iter()
+                .flat_map(ComponentFacts::affected);
+            for (key, count) in affected {
+                let Some(text) = words.fate(key, *count, "lost") else {
+                    continue;
+                };
+                if picked(def) {
+                    items.push(text);
+                    continue;
+                }
+                let form = if *count == 1 { "_one" } else { "" };
+                items.push(words.say(
+                    &format!("keel.component.preview.lost{form}"),
+                    json!({ "text": text, "needs": needs(def) }),
+                ));
+            }
+        }
+        let leaving: BTreeSet<&str> = parts
+            .iter()
+            .map(|def| def.id())
+            .filter(|id| before.get(*id) == Some(&ComponentState::On))
+            .collect();
+        let entries = entries(&registry, &words, &leaving);
+        let form = if entries.len() > 1 { "_many" } else { "" };
+        if let Some(sections) = words.listing(entries) {
+            items.push(words.say(
+                &format!("keel.component.preview.leaves{form}"),
+                json!({ "sections": sections }),
+            ));
+            items.push(words.say(&format!("keel.component.preview.silent{form}"), Value::Null));
+        }
+        let banner = banner.collect::<Vec<_>>().join(" ");
+        let still = words.fates_while_hidden(
+            parts
+                .iter()
+                .filter(|def| falls(def))
+                .filter_map(|def| facts.get(def.id())),
+        );
+        let everything = words.fates(
+            parts
+                .iter()
+                .filter(|def| !resting(def.id()))
+                .filter_map(|def| facts.get(def.id())),
+            "kept",
+        );
+        let banner_status = (!names.is_empty()).then_some(NoteTone::Warning);
+        let form = if chosen.len() > 1 { "_many" } else { "" };
+        let again = chosen.iter().any(|def| off(&before, def));
+        let services = words.listing(names).filter(|_| !again);
+        let option = services.map(|services| ConfirmOption {
+            param: HIDE.to_owned(),
+            label: words.say(
+                &format!("keel.component.preview.hide{form}"),
+                json!({ "services": services }),
+            ),
+            hint: capitalized(&words, still),
+            always: false,
+            content: concealed(everything),
+        });
+        return Ok(ConfirmPreview {
+            title: Some(title),
+            banner: Some(banner),
+            banner_status,
+            text: (!items.is_empty())
+                .then(|| words.say("keel.component.preview.changes", Value::Null)),
+            items,
+            option,
+        });
+    }
+    let mut content = concealed(kept);
+    let option = barred.map(|(id, proxy)| {
+        let form = if chosen.len() > 1 { "_many" } else { "" };
+        let name = words.name(&switches, &id);
+        let only = words.say(
+            &format!("keel.component.preview.only_hidden{form}"),
+            json!({ "name": name }),
+        );
+        let why = words.say(
+            "keel.component.preview.carries_panel",
+            json!({ "name": name, "proxy": proxy.to_string() }),
+        );
+        let said = [Some(why), Some(only.clone()), content.banner.take()];
+        content.banner = Some(said.into_iter().flatten().collect::<Vec<_>>().join(" "));
+        content.banner_status = Some(NoteTone::Warning);
+        ConfirmOption {
+            param: HIDE.to_owned(),
+            label: only,
+            hint: None,
+            always: true,
+            content: content.clone(),
+        }
+    });
     Ok(ConfirmPreview {
         title: Some(title),
-        banner: Some(banner.into_iter().flatten().collect::<Vec<_>>().join(" ")),
-        text: Some(words.say("keel.component.preview.text", Value::Null)),
-        items,
+        banner: content.banner,
+        banner_status: content.banner_status,
+        text: content.text,
+        items: content.items,
+        option,
     })
 }
 
-fn sentence(words: &Words<'_>, mut phrases: Vec<String>) -> Option<String> {
-    let mut joined = phrases.pop()?;
-    if !phrases.is_empty() {
-        joined = words.say(
-            "keel.component.preview.and",
-            json!({ "first": phrases.join(", "), "last": joined }),
-        );
+fn shown(
+    sections: &BTreeMap<String, Vec<String>>,
+    words: &Words<'_>,
+    def: &ComponentDef,
+) -> Vec<String> {
+    match sections.get(def.id()) {
+        Some(listed) => listed.clone(),
+        None => vec![words.say(def.title_key(), Value::Null)],
     }
+}
+
+fn falling(switches: &Switches, def: &ComponentDef, look: Option<Vec<ServiceNow>>) -> Vec<String> {
+    match look {
+        Some(services) => named(
+            def,
+            services
+                .iter()
+                .filter(|now| !now.is(ServiceTarget::Stopped)),
+        ),
+        None => labelled(def, &presumed(switches, def)),
+    }
+}
+
+fn capitalized(words: &Words<'_>, phrases: Vec<String>) -> Option<String> {
+    let joined = words.listing(phrases)?;
     let mut chars = joined.chars();
     let first = chars.next()?;
-    Some(format!("{}{}.", first.to_uppercase(), chars.as_str()))
+    Some(format!("{}{}", first.to_uppercase(), chars.as_str()))
+}
+
+fn sentence(words: &Words<'_>, phrases: Vec<String>) -> Option<String> {
+    capitalized(words, phrases).map(|text| format!("{text}."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loader::testing::{get, module};
+    use crate::loader::{Composition, Frozen};
+
+    fn dock_init(r: &mut Registrar) -> Result<()> {
+        r.section(MenuSection::new("system/dock", "dock.menu.dock", "users").own_menu())
+            .section(MenuSection::new("system/dock/cargo", "dock.menu.cargo", "boxes").order(20))
+            .section(MenuSection::new("system/dock/yard", "dock.menu.yard", "boxes").order(10));
+        for (path, func, label, order) in [
+            ("cargo/ships", "dock.sea.ships", "dock.menu.ships", 1),
+            ("cargo/crews", "dock.sea.crews", "dock.menu.crews", 2),
+            ("yard/desk", "dock.office.desk", "dock.menu.desk", 1),
+            ("yard/cranes", "dock.land.cranes", "dock.menu.cranes", 9),
+            ("trucks", "dock.land.trucks", "dock.menu.trucks", 15),
+        ] {
+            r.function(get(func)).menu(
+                MenuNode::new(&format!("system/dock/{path}"), func)
+                    .label(label)
+                    .order(order),
+            );
+        }
+        for id in ["dock.sea", "dock.land", "dock.office"] {
+            r.contribute(ComponentDef::new(id, "dock.menu.dock"));
+        }
+        r.i18n(
+            "en",
+            r#"{ "dock": { "menu": { "dock": "Dock", "cargo": "Cargo", "yard": "Yard", "ships": "Ships",
+                                     "crews": "Crews", "desk": "Desk", "cranes": "Cranes", "trucks": "Trucks" } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(DOCK, "dock", [], dock_init);
+
+    static DOCK_BUNDLE: ProductManifest = ProductManifest {
+        id: "dock",
+        name: "dock.menu.dock",
+        version: "0.1.0",
+        api: keel_types::DESCRIPTOR_VERSION,
+        brand: Brand {
+            logo: "dock.logo",
+            hue: 30,
+            chroma: 0.1,
+        },
+        modules: &[&DOCK],
+        companion: false,
+        bridges: &[],
+        menu: &[],
+        levels: LevelLabels {
+            labels: &[],
+            disabled: &[],
+        },
+        account_kinds: &[],
+        i18n: &[],
+        assets: &[],
+    };
+
+    fn dock() -> Frozen {
+        Composition::new()
+            .product(&DOCK_BUNDLE)
+            .resolve()
+            .unwrap()
+            .init()
+            .unwrap()
+            .freeze()
+            .unwrap()
+    }
+
+    #[test]
+    fn entries_stand_in_the_order_of_the_branches_above_them() {
+        let frozen = dock();
+        let order: Vec<&str> = placed(frozen.registry())
+            .map(|(node, _)| node.func())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "dock.office.desk",
+                "dock.land.cranes",
+                "dock.land.trucks",
+                "dock.sea.ships",
+                "dock.sea.crews"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_leaves_the_menu_is_named_by_the_highest_part_that_is_left_empty() {
+        let frozen = dock();
+        let registry = frozen.registry();
+        let texts = registry.services().get::<dyn Texts>().unwrap();
+        let words = Words {
+            texts: texts.as_ref(),
+            lang: "en",
+        };
+        let left = |ids: &[&str]| entries(registry, &words, &ids.iter().copied().collect());
+        assert_eq!(left(&["dock.land"]), ["Cranes", "Trucks"]);
+        assert_eq!(left(&["dock.sea"]), ["Cargo"]);
+        assert_eq!(left(&["dock.sea", "dock.land", "dock.office"]), ["Dock"]);
+    }
+
+    #[test]
+    fn a_program_row_is_picked_only_while_a_program_can_be_installed_or_removed() {
+        let target = || Some("yard.site.list".to_owned());
+        let fixed = |links: ProgramLinks| {
+            let mut ui = ScreenUi::default();
+            link_programs(&mut ui, &links);
+            ui.fixed_if
+        };
+        let held = Some(Expr::Truthy(PROGRAM.to_owned()));
+        assert_eq!(fixed(ProgramLinks::default()), held);
+        assert_eq!(
+            fixed(ProgramLinks {
+                modules: target(),
+                ..ProgramLinks::default()
+            }),
+            held
+        );
+        for links in [
+            ProgramLinks {
+                install: target(),
+                ..ProgramLinks::default()
+            },
+            ProgramLinks {
+                remove: target(),
+                ..ProgramLinks::default()
+            },
+        ] {
+            assert_eq!(fixed(links), None);
+        }
+    }
 }

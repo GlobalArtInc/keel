@@ -1,0 +1,17 @@
+services:
+  a:
+    image: app
+    depends_on: [b] # refused: dependency_loop
+  b:
+    image: app
+    depends_on:
+      - ready
+      - c
+  c:
+    image: app
+    depends_on: [a]
+  alone:
+    image: app
+    depends_on: [alone] # refused: dependency_loop
+  ready:
+    image: app

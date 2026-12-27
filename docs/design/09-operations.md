@@ -57,22 +57,24 @@ every first-party product, with the one shell build embedded:
 - Translation bundles are exported from OwnLate at build time and baked into the binary; the
   customer's server is assumed to be offline with respect to the translation service.
 - The M2 acceptance criterion caps the binary with the embedded frontend at 40 MB
-  ([../plan.md](../plan.md)); the Build workflow prints the size of the musl release build with
-  the `demo` bundle and fails at 40,000,000 bytes. The M2 closing build measures 19.8 MB,
-  19,822,864 bytes, as a stripped `x86_64-unknown-linux-musl` release with thin LTO
+  ([../plan.md](../plan.md)); the Build workflow prints the size of the musl release build with the
+  `demo` bundle and fails at 40,000,000 bytes. The M2 closing build measures 19.8 MB, 19,822,864
+  bytes, as a stripped `x86_64-unknown-linux-musl` release with thin LTO
   ([11-decisions.md](11-decisions.md)). M5 set the cap for the release binary carrying `dns` and
   `panel` at its start, 42,000,000 bytes; the secondary DNS servers raised it to 45,000,000, and
   0.7.0 to 48,000,000: its candidates grew by about 0.3 MB each, from 42,757,392 bytes at rc.5 to
   45,150,928 at rc.8, with databases on servers of their own, the home page and the workspace tabs
   and without a new dependency; sign-in through outside services and passkeys added no crate either,
-  and `keel-system` is compiled for size (`opt-level = "s"`) as the crates of the products are. The
-  virtual machines raised it to the 60,000,000 bytes `hack/size-cap` holds. `hack/check-size.sh`
-  measures the stripped musl binary against it with `wc -c`, in the Build workflow after
-  `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a cap given as an
-  argument and a cap file without a number, and in the release workflow in place of its 40 MB
-  limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes; the
-  secondary DNS servers brought it from 41,774,352 to 43,187,472 bytes, code of `dns-zones` and of
-  the generics it uses rather than a new dependency.
+  and `keel-system` is compiled for size (`opt-level = "s"`) as the crates of the products are.
+  0.8.0 raised it to 60,000,000 for containers and Kubernetes, which took it to 59,636,560 bytes at
+  rc.15, and then to the 66,000,000 bytes `hack/size-cap` holds: PostgreSQL for the clients brought
+  rc.16 to 60,517,680, and the rest of the Kubernetes sections and charts follow.
+  `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
+  workflow after `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
+  cap given as an argument and a cap file without a number, and in the release workflow in place of
+  its 40 MB limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes;
+  the secondary DNS servers brought it from 41,774,352 to 43,187,472 bytes, code of `dns-zones` and
+  of the generics it uses rather than a new dependency.
 
 The binary exposes the following subcommands:
 
@@ -152,7 +154,9 @@ One installation per host; nothing is namespaced by product:
 | `/run/keel-agent/`          | credentials of a job while it starts, root's alone                |
 | `/run/systemd/system/keel-job-.service.d/` | the step that records how a job ended                             |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
+| `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
+| cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
 Products on one host share the unix user, the sockets, the listen port, the session cookie
 `__Host-keel_session` and the database. What remains per product is the drop-in prefix
@@ -172,7 +176,11 @@ installed on the customer's own server, Postgres becomes part of what is deliver
   — a managed service or a shared server — is the same `database` parameter with a TCP URL and
   the password taken from `${KEEL_DB_PASS}`. The pool holds 20 connections, connect and acquire
   timeouts are 10 s, and `search_path` is set to the installation's schema `keel`.
-- Keel never manages a server it does not own: it touches only its own role and database.
+- Keel never manages a server it does not own: it touches only its own role and database. The one
+  server it does own is the cluster `17/clients`, which an administrator installs from the panel for
+  the databases of clients. It runs beside the server above under its own user, port and unit, and
+  the agent refuses to stop, restart or remove any other PostgreSQL of the host
+  ([06-host.md](06-host.md), "PostgreSQL for clients"). `keel backup` does not hold it.
 - An update does not touch Postgres at all.
 - Leadership for cron and the single task worker are taken with `pg_advisory_lock`; migrations
   run under a session lock before the port opens.
@@ -182,7 +190,7 @@ installed on the customer's own server, Postgres becomes part of what is deliver
 This is a recognised risk: one more service on the customer's server, with a version chosen by the
 distribution, its own memory footprint, possibly a pre-existing server configured by someone else,
 and a major Postgres upgrade arriving together with an operating-system upgrade. The measures are
-the minimum version check in `doctor`, the rule that Keel manages only its own role and database,
+the minimum version check in `doctor`, the rule that Keel manages only its own role and database there,
 the logical dump before every update, and the dashboard problem when the database is unavailable.
 Whether to keep installing from distribution packages or to ship a private Postgres under
 `/opt/keel/pg` is an open question (see the end of this document).
@@ -242,6 +250,31 @@ MemoryMax=50%
 `READY=1` once the migrations ran and the port answers, `WATCHDOG=1` every half of
 `WATCHDOG_USEC`, `STOPPING=1` when it drains. `TimeoutStartSec=300` leaves the migrations of a
 large installation time before the first `READY=1`.
+
+A stop goes from the outside in, within the 30 seconds of the unit's `TimeoutStopSec`:
+
+1. The control socket and the listener take no new connection and give the open ones 5 seconds, both at
+   once. No byte stream is opened any more, and every open one is closed with the code 1012, which
+   tells the browser to connect again; within the same 5 seconds the clients are told and the ends
+   are audited, and a stream that has not closed by then is counted in a warning in the log
+   ([10-contracts.md](10-contracts.md), "Byte streams").
+2. The calls that run apart from their request, whether their client waits or left
+   ([02-functions.md](02-functions.md)), and the `after_commit` callbacks have what remains of these 5
+   seconds. A write over it is cut and rolled back, with a warning that names its function and request
+   id, and the stop gives the cut ones 250 ms to end. A callback goes on, and so does a `mode: read`
+   call: one that holds a question open is released only by the stop of its module.
+3. The modules stop in reverse order, the task worker giving its running jobs 20 seconds.
+4. Those `mode: read` calls and what the jobs left behind, callbacks and calls through the `Caller`,
+   have 5 seconds more, but not past the 28th second of the stop; what still runs is cut with the same
+   warning and the same 250 ms, which these limits include, and nothing new starts. What they write
+   after the audit has stopped has no audit row, and the log says so.
+5. The pool closes.
+
+With every limit used up that is 5 seconds, 250 ms, the worker's 20 and 2.75 seconds: 28 of the 30.
+A plugin that does not end when told to adds up to 5 seconds of its own to step 3, outside this sum.
+
+A write that was cut leaves no audit row, only the warning. One cut while its `COMMIT` was on its way
+may stand in the database all the same; the warning is then its only trace.
 
 `keel-privileged.service`, always installed; it serves the host catalogue only while an enabled
 product names `host` and the `update` policy otherwise:
@@ -319,8 +352,9 @@ M0 acceptance criterion.
 
 A product that drives daemons of its own is prepared by the installer between the policy and the
 units: for `panel` the step `prepare_products` answers the mailer question of postfix, installs
-`nginx`, `php-fpm`, `mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`,
-`dovecot-imapd`, `dovecot-lmtpd`, `vsftpd` and `libpam-pwdfile` in one `apt-get install`,
+`nginx`, `php-fpm` with the modules `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml` and `zip`,
+`mariadb-server`, `mariadb-client`, `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`,
+`vsftpd` and `libpam-pwdfile` in one `apt-get install`,
 creates the roots of the policy's `panel` section (`/var/www` and `/var/lib/keel-panel-acme`
 root's with `0755`, `/var/lib/keel-panel-dumps` and `/var/lib/keel-panel-backups` root's with
 `0711`, `/etc/ssl/keel` root's with `0700`, `/var/lib/keel-panel-transfer` keel's with `0700`, the
@@ -401,7 +435,7 @@ generated one; pinning the certificate of a neighbour in its link is left to a l
 `keel-client` already offers `Trust::Pinned` for it. A link's webhook subscription and the hook
 address pairing accepts obey the setting `webhook.private_targets`, so two installations on one
 private network turn it on for the side that delivers. `hack/peers-e2e.sh target/debug/keel`, a
-step of the job `check` after the browser suite, proves the "Done when" of M6 on two binaries,
+step of the job `browser` after the browser suite, proves the "Done when" of M6 on two binaries,
 `dns` alone and `panel` alone, each on a database, a `data_dir`, a port and a host agent of its own,
 paired by code over the CLI; they reach each other through two relays on plain HTTP, one in each
 direction, since neither trusts the other's self-signed certificate, the public address of the
@@ -423,10 +457,12 @@ address standing for its `/32` or `/128`, a bad entry failing the start naming i
 peer address lies inside one of them, the client address is the rightmost `X-Forwarded-For` entry
 that is not itself a trusted proxy, and the authority for the brand patch, `/boot` and the
 `Origin` comparison of the cross-site check comes from `X-Forwarded-Host` when it is a single
-`host[:port]`; the peer address and the `Host` header stand otherwise, an entry of
-`X-Forwarded-For` that is not a bare IP address leaves the peer address, and a malformed header
-is logged at debug level. The IP rules, the lockout and the audit record follow through the
-client address the transport resolved.
+`host[:port]`; the peer address and the `Host` header, or the `:authority` of HTTP/2 when there is no
+`Host`, stand otherwise, an entry of `X-Forwarded-For` that is not a bare IP address leaves the peer
+address, and a malformed header is logged at debug level. The IP rules, the lockout and the audit record follow through the
+client address the transport resolved. A proxy may speak HTTP/1.1 or HTTP/2 to the installation: a
+WebSocket passes over either, over HTTP/2 as an extended `CONNECT` ("Byte streams" in
+[10-contracts.md](10-contracts.md)).
 
 Sign-in through an outside service and passkeys need the setting `auth.shell_url`: an `https`
 address, the only source of the return address a provider is given and of the relying party of a
@@ -474,8 +510,10 @@ a message naming the file and the key. An empty file is the same as no file. The
 port of the installation is open ([11-decisions.md](11-decisions.md)); the value above is only an
 example, and M0 keeps the provisional default `127.0.0.1:1500` while the port is undecided. The
 body limit of a request is a kernel constant, 1 MiB, not a key of this file; the multipart body
-of an `upload` is bounded by its file fields instead ([10-contracts.md](10-contracts.md)). The
-runtime binds
+of an `upload` is bounded by its file fields instead ([10-contracts.md](10-contracts.md)). Two more
+constants bound what an HTTP/2 connection takes in before anybody reads it: 1 MiB for a stream and
+16 MiB for the connection, so a request that is read slowly holds up no other that a proxy sends
+through the same connection. The runtime binds
 the listener before the kernel boots and attaches the dispatcher after it, so `/healthz` answers
 `{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and later `draining`,
 or `database` when `SELECT 1` fails) with `503` until it reports `ready`, and `/api/v1/*`
@@ -604,6 +642,10 @@ under `deploy/`, writes the `.sha256`, signs the manifest of the version and the
 `expires_at` through `keel-release sign`, verifies both against the compiled keys (the head with
 `verify --head`) and uploads the archive, its digest, the version's manifest and the head in that
 order, then `install.sh` to the channel root. A
+request that a network error breaks off or that is answered 429, 502, 503 or 504 is made up to
+four times, and before an upload is repeated the path is read: the same bytes there count as
+uploaded, and other bytes at a path under `versions/` stop the publication unless `--replace` is
+given. A
 version with a pre-release suffix lands on `beta`, any other on `stable`; the release notes are
 the tag's annotation; a version the channel already carries is refused without `--replace`, and a
 head never moves backwards. `contract` and `min_upgrade_from` of the next release live in
@@ -681,13 +723,9 @@ An update runs in two halves separated by the privilege boundary:
 5. The new binary starts, runs its migrations before opening the port, marks tasks that were
    running as `interrupted` and restarts only those declared resumable.
 
-The service stops in the same order for an update, a restart and a shutdown. It begins to drain:
-`/readyz` answers `draining`, no byte stream is opened any more, and every open one, the terminals
-and the screens of machines, is closed with the code 1012, which tells the browser to connect
-again; the machines run on. Requests in flight and the streams have 5 seconds together, and only
-then the modules stop, the audit among them, and the database closes, so the end of every console
-is in the trail. A stream that has not closed by then is counted in a warning in the log
-([10-contracts.md](10-contracts.md), "Byte streams").
+The service stops in the same order for an update, a restart and a shutdown, the one given above:
+`/readyz` answers `draining`, and the byte streams end before the modules stop, the audit among
+them, so the end of every stream is in the trail. What a stream was connected to runs on.
 
 There is one release train: the channel manifest carries one `version`, and an update moves every
 enabled product at once; rollback moves all of them back; the pre-update dump covers every loaded
@@ -735,14 +773,52 @@ with local archives only, so remote targets wait for a later milestone. The per-
 carries the module's two tables like every other table and none of the site archives, and its
 sources `hosting_database.dumps` and `hosting_mail.maildirs` read their configuration from
 `BackupDir` and reach the host agent through the attach hook, so `keel backup` carries them
-without starting any module. A site backup is taken by `hosting.backup.create` and by the cron job
-`hosting.backup.scheduled` as read-mode tasks, a restore by the write-mode task
-`hosting.backup.restore`: a write-mode task commits or rolls back with its outcome, which would
-hide the pending row while the host packs, erase the error row of a failed run and leave the
-archive of a rolled-back run without its row. A site backup is therefore not recorded in
-`audit_call`, though the task row and the agent's journal record it; a restore is audited and takes
-an idempotency key. API tokens and sessions are stored as
-SHA-256 hashes, so an archive contains no usable keys. `secret.key` is included only with
+without starting any module.
+
+While `mariadb` is `inactive` or still stopping (`deactivating`), and it does not start with the
+server or its component is turned off, `hosting_database.dumps` leaves the databases of this server
+out, logs a warning and writes `databases.json`,
+`{"reason":"turned_off","databases":[{"id","name"}]}`, into the directory of the source
+`hosting_database.undumped`, which is empty otherwise. The state of the service is asked of the
+agent, because `keel backup` does not load the state of the components. A MariaDB in the state
+`failed`, or one that does not answer for another reason, fails the backup even while its component
+is off. When MariaDB is turned off in the middle, the dumps already made stay in the archive and the
+list names the rest. The list is a source of its own because dumps have no
+restore hook, and `keel restore` goes on to say that they are left in the archive. The restore of the
+list marks the rows (`undumped`, a column the restore forgets first) and touches no database. When the
+component is turned on, and in the hourly job, the marked names are compared with the databases of the
+server: one that is there loses the mark, one that is not becomes `error` with
+`hosting.database.error.no_dump`. Nothing is created or dropped; Retry creates an empty database.
+
+A site backup is taken by `hosting.backup.create` and by the cron job
+`hosting.backup.scheduled` as read-mode tasks: a write-mode task commits or rolls back with its
+outcome, which would hide the pending row while the host packs, erase the error row of a failed run
+and leave the archive of a rolled-back run without its row. A site backup is therefore not recorded
+in `audit_call`, though the task row and the agent's journal record it. The dispatcher refuses a
+read-only token only on a write, so `hosting.backup.create` refuses one itself
+(`403 keel.error.token_read_only`) before a task is made. A restore is asked for in a write,
+`hosting.backup.restore`, which is audited and takes an idempotency key; it checks the backup and its
+site and enqueues `hosting.backup.apply`, an internal read-mode function, whose task the answer
+names. So no transaction of the panel is open while the host works, for hours at worst, and the
+outcome of a restore is in its task, not in `audit_call`.
+
+What the panel holds may therefore change under a running task, and the task looks again before each
+step. A backup writes its outcome only over its own row while that is still `pending`; when the row
+was deleted, with the site, the account or by hand, the archive is removed and the task fails. When
+the database refuses that write, the task makes it once more after a second. When the database stays
+away for longer, the row is left `pending`: the hourly job of the schedules, which runs with the
+part turned off as well, turns every `pending` row this process is not making a backup for into the
+error a restart gives it, `hosting.backup.error.interrupted`. A
+database deleted meanwhile is left out with a line in the log. A restore stops once the site is gone,
+and after each PostgreSQL database it sends the rights that changed since it read them again, so
+neither a right given nor one taken in between is lost to the exchange. A start turns every backup
+still `pending` into an error, since its task ended with the process, and then removes from the root
+`dumps` the files `keel-panel-<run>-<n>.sql` and `keel-panel-<run>-pg<n>.dump` whose run is older than
+the start; the dumps of `keel backup` and of the mail have other names and stay. A dump the agent is
+still writing when the panel comes back may appear after that and stays until the next start. The
+half of a dump an agent left when it was killed carries a hidden name and is removed by the agent
+itself when it starts ([06-host.md](06-host.md)). API tokens and sessions are
+stored as SHA-256 hashes, so an archive contains no usable keys. `secret.key` is included only with
 `--with-secret-key`, protected by a passphrase; values of type `Secret` in the dump are readable on
 another host only with that key. The M4 acceptance test is a backup taken on one VM and restored on
 another with two-factor authentication still working.
@@ -769,7 +845,9 @@ of the index; one that bind refuses after that leaves the index as before. Witho
 `--with-secret-key` the wrapped data key of the dump is kept when this host's `secret.key` opens it
 and dropped otherwise, so a restore on another host boots with a new data key while the sealed
 values of the dump do not open: a sign-in method reads `broken` until its secret is entered again,
-while linked identities and passkeys hold nothing sealed and work at the same address. The instance
+while linked identities and passkeys hold nothing sealed and work at the same address, and a repeat
+of a call recorded before the restore gets `409 idempotency_mismatch` until its record expires
+([04-storage.md](04-storage.md)). The instance
 key, sealed under that data key, is dropped with it, so a copy restored on another host comes up
 under the instance id of the dump with a new instance key and with the dump's links, whose sealed
 tokens do not open: before it pairs again with a neighbour, an administrator on each side deletes

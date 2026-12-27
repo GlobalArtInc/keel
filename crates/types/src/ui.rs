@@ -14,6 +14,8 @@ pub struct ScreenUi {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub search: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<Column>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
@@ -24,6 +26,8 @@ pub struct ScreenUi {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invalidate_on: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paging: Option<Paging>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<ScreenPage>,
@@ -33,6 +37,8 @@ pub struct ScreenUi {
     pub multi: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<ScreenResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<AfterAction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bands: Vec<Band>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -90,6 +96,10 @@ pub struct Column {
     pub beside: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -143,8 +153,24 @@ pub enum Total {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ColumnFilter {
-    Options { options: Vec<String> },
-    Remote { remote: String },
+    Options {
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless: Option<String>,
+    },
+    Remote {
+        remote: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless: Option<String>,
+    },
+}
+
+impl ColumnFilter {
+    pub fn unless(&self) -> Option<&str> {
+        match self {
+            Self::Options { unless, .. } | Self::Remote { unless, .. } => unless.as_deref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -228,6 +254,32 @@ pub struct ConfirmPreview {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_status: Option<NoteTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<ConfirmOption>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfirmOption {
+    pub param: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub always: bool,
+    pub content: ConfirmContent,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfirmContent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_status: Option<NoteTone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub items: Vec<String>,
@@ -316,6 +368,17 @@ pub enum ScreenResult {
     Download,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AfterAction {
+    pub function: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Paging {
+    Scroll,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Band {
     pub id: String,
@@ -378,6 +441,50 @@ mod tests {
     }
 
     #[test]
+    fn a_list_names_its_scope_only_when_it_has_one() {
+        let list = ScreenUi {
+            title: "t".into(),
+            scope: vec!["cluster".into()],
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&list).unwrap();
+        assert_eq!(wire, json!({ "title": "t", "scope": ["cluster"] }));
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), list);
+        let bare: ScreenUi = serde_json::from_value(json!({ "title": "t" })).unwrap();
+        assert!(bare.scope.is_empty());
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({ "title": "t" })
+        );
+    }
+
+    #[test]
+    fn a_list_without_pages_and_a_screen_after_an_action_travel_by_their_names() {
+        let list = ScreenUi {
+            title: "t".into(),
+            paging: Some(Paging::Scroll),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&list).unwrap();
+        assert_eq!(wire, json!({ "title": "t", "paging": "scroll" }));
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), list);
+        assert!(serde_json::from_value::<Paging>(json!("pages")).is_err());
+        let action = ScreenUi {
+            title: "t".into(),
+            after: Some(AfterAction {
+                function: "m.w.list".into(),
+            }),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&action).unwrap();
+        assert_eq!(
+            wire,
+            json!({ "title": "t", "after": { "function": "m.w.list" } })
+        );
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), action);
+    }
+
+    #[test]
     fn layouts_name_their_parent_field_or_detail_screen() {
         let tree = ScreenUi {
             title: "keel.account.list.title".into(),
@@ -435,6 +542,8 @@ mod tests {
             component: None,
             beside: false,
             text_from: None,
+            nested_from: None,
+            pinned: None,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -510,6 +619,8 @@ mod tests {
             component: None,
             beside: false,
             text_from: None,
+            nested_from: None,
+            pinned: None,
         };
         assert_eq!(
             serde_json::to_value(moment(false)).unwrap(),
@@ -571,6 +682,32 @@ mod tests {
     }
 
     #[test]
+    fn a_nesting_column_a_banner_tone_and_an_option_of_a_confirmation_travel_by_their_names() {
+        let wire = json!({ "key": "name", "type": "text", "nested_from": "program" });
+        let column = serde_json::from_value::<Column>(wire.clone()).unwrap();
+        assert_eq!(column.nested_from.as_deref(), Some("program"));
+        assert_eq!(serde_json::to_value(&column).unwrap(), wire);
+        let wire = json!({
+            "banner": "vsftpd stops now.",
+            "banner_status": "warning",
+            "items": ["4 FTP accounts can no longer sign in"],
+            "option": {
+                "param": "keep",
+                "label": "Only hide it",
+                "hint": "FTP accounts keep signing in",
+                "content": { "items": [] }
+            }
+        });
+        let preview = serde_json::from_value::<ConfirmPreview>(wire.clone()).unwrap();
+        assert_eq!(preview.banner_status, Some(NoteTone::Warning));
+        assert_eq!(
+            preview.option.as_ref().map(|option| &option.content),
+            Some(&ConfirmContent::default())
+        );
+        assert_eq!(serde_json::to_value(&preview).unwrap(), wire);
+    }
+
+    #[test]
     fn a_column_of_bytes_and_a_column_of_tags_travel_by_their_wire_names() {
         for (kind, name) in [(ColumnType::Bytes, "bytes"), (ColumnType::Tags, "tags")] {
             assert_eq!(serde_json::to_value(kind).ok(), Some(json!(name)));
@@ -612,6 +749,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_column_carries_the_key_of_its_words_and_no_other_column_has_the_member() {
+        let wire = json!({
+            "title": "t",
+            "columns": [
+                { "key": "place", "type": "text", "filter": { "remote": "m.places" }, "pinned": "m.r.anywhere" },
+                { "key": "name", "type": "text" }
+            ]
+        });
+        let screen: ScreenUi = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(screen.columns[0].pinned.as_deref(), Some("m.r.anywhere"));
+        assert_eq!(screen.columns[1].pinned, None);
+        assert_eq!(serde_json::to_value(&screen).unwrap(), wire);
+    }
+
+    #[test]
+    fn a_filter_names_the_parameter_it_gives_way_to_and_one_without_it_stays_as_it_was() {
+        for wire in [
+            json!({ "remote": "m.places", "unless": "cluster" }),
+            json!({ "options": ["a"], "unless": "cluster" }),
+        ] {
+            let filter: ColumnFilter = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(filter.unless(), Some("cluster"));
+            assert_eq!(serde_json::to_value(&filter).unwrap(), wire);
+        }
+        for wire in [json!({ "remote": "m.places" }), json!({ "options": ["a"] })] {
+            let filter: ColumnFilter = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(filter.unless(), None);
+            assert_eq!(serde_json::to_value(&filter).unwrap(), wire);
+        }
+    }
+
+    #[test]
     fn report_ui_round_trips() {
         let report = ScreenUi {
             title: "dns.report.zones.title".into(),
@@ -637,6 +806,8 @@ mod tests {
                     component: None,
                     beside: false,
                     text_from: None,
+                    nested_from: None,
+                    pinned: None,
                 }],
                 formats: vec![ExportFormat::Csv],
             }],

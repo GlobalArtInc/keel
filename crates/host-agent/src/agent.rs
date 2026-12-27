@@ -142,6 +142,7 @@ impl Agent {
                 "could not delete the credentials of jobs an earlier agent left"
             );
         }
+        ops::clear_unfinished(&self.context);
         tracing::info!(
             socket = %socket.display(),
             admitted_uid = self.context.admitted(),
@@ -351,7 +352,7 @@ async fn execute(
     started: Instant,
 ) -> Outcome {
     let claim = context.claim(request)?;
-    let limit = context.answer_limit(&request.op);
+    let limit = context.answer_limit(request);
     let mut expired = pin!(tokio::time::sleep(limit));
     let held = claim.hold(limit, expired.as_mut()).await?;
     let (sender, mut receiver) = oneshot::channel();

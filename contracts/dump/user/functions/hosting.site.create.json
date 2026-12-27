@@ -121,6 +121,12 @@
           "null"
         ]
       },
+      "target": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "suspended": {
         "type": "boolean"
       },

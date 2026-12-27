@@ -266,7 +266,7 @@ describe('the boolean columns with their own words', () => {
     expect(worded.value?.({ open: true })).toEqual({ status: 'default', label: 'Open' });
     expect(worded.value?.({ open: false })).toEqual({ status: 'default', label: 'Resolved' });
     expect(worded.value?.({ open: null })).toEqual({ status: 'none', label: '' });
-    expect(worded.minWidth).toBe(Math.ceil(16 + 8 * 7.2 + 24));
+    expect(worded.minWidth).toBe(Math.ceil(16 + 8 * 8.4 + 24));
 
     const half = {
       dns: { zone: { column: { open: 'On' }, open: { true: 'Open' } } },
@@ -368,5 +368,26 @@ describe('a column of messages', () => {
     expect(needsOf(descriptor, scope, rows)).toEqual({
       error: Math.ceil('The host did not answer'.length * 7.2 + 24),
     });
+  });
+});
+
+describe('a state column whose words come from the row', () => {
+  const columns: Column[] = [{ key: 'scope', type: 'status', text_from: 'scope_name' }];
+  const descriptor: Descriptor = { ...LIST, ui: { ...must(LIST.ui, 'ui'), columns } };
+  const scope = { messages: MESSAGES, zone: 'UTC', locale: 'en', choices: () => null };
+
+  it('gives the column room for its longest word, not for the font average', () => {
+    const rows: Row[] = [{ scope_name: 'Namespaced' }];
+    expect(needsOf(descriptor, scope, rows)).toEqual({ scope: 16 + 84 + 24 });
+  });
+});
+
+describe('the width of a column of ages', () => {
+  it('is measured by an age and not by the full moment', () => {
+    const scope = { messages: MESSAGES, zone: 'UTC', locale: 'en', choices: () => null };
+    const moment: Column = { key: 'records', type: 'datetime' };
+    const full = toColumn(LIST, moment, scope).minWidth ?? 0;
+    const age = toColumn(LIST, { ...moment, relative: true }, scope).minWidth ?? 0;
+    expect(age).toBeLessThan(full);
   });
 });

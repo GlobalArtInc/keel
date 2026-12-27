@@ -85,7 +85,8 @@ Transactions are opened by the kernel, not by handlers. The rules, in full in
 - A function with `mode: write` runs inside a transaction that the kernel opens in `Call`. Modules
   never call `begin()` themselves. A nested `call.invoke` reuses the transaction of the outer call.
   The outbox row and the idempotency record are written in the same transaction, and `within` hooks
-  (quotas, limits, invariant checks) run inside it.
+  (quotas, limits, invariant checks) run inside it. The transaction does not end with the request:
+  the call runs in a task of its own, so a client that goes away cancels neither it nor its commit.
 - A function with `mode: read` has no transaction: it takes one connection from the pool, with no
   idempotency and no outbox.
 - `before` hooks run outside the transaction with a timeout. Operations on the operating system and
@@ -225,6 +226,12 @@ regenerated key, or a database restored next to the wrong data directory) fails 
 instead of silently starting an installation that cannot read its own secrets. A `secret.key`
 readable by group or others is refused the same way.
 
+The data key also yields the key of the request fingerprints in `keel_idempotency`: HMAC-SHA-256 of
+the fixed label `keel idempotency fingerprint v1` under the data key. The derived key lives only in
+memory, is wiped when its last holder, the dispatcher or the kernel's service registry, drops it,
+and is never printed; the data key itself signs no fingerprint, and another use derives its own key
+under its own label.
+
 A module seals a value under the data key through the hidden service `SecretCipher` of
 `keel_sdk::system`, whose sealed form is the same JSON text as the wrapped key above, so a `TEXT`
 column holds it; the `auth` module keeps TOTP secrets that way, and sealing `Secret` columns by
@@ -321,12 +328,16 @@ are `orphaned`. The set lives in `keel_kv` rather than in a ninth table because 
 instance-level value consulted once at boot, like the instance id.
 
 `components` holds the components a person turned off, `{ "<id>": { "at": "<RFC 3339>", "by":
-"<login>" } }`, and nothing about the ones that are off only because they need one of those
-([05-modules.md](05-modules.md)). Turning on or off is one read-modify-write in the transaction of
-the call under the `keelinst` lock. The kernel reads the value once at start. No row means that
-everything is turned on; an id no loaded module declares is kept and ignored, so disabling a product
-does not lose its choice. A value that cannot be read is logged as an error and counts as everything
-turned on, because it decides only what is shown, and the next change writes over it.
+"<login>", "mode": "stopped" | "hidden", "stopped": ["<service>"] } }`, and nothing about the ones
+that are off only because they need one of those ([05-modules.md](05-modules.md)). `stopped` names
+the services that were told to stop with it, its own and those of the components that need it, and
+is left out when there are none. A record without `mode`, as 0.8.0-rc.2 wrote it, is `hidden`, and
+that version reads a newer record and ignores both fields. Turning on or off is one
+read-modify-write in the transaction of the call under the `keelinst` lock. The kernel reads the
+value once at start. No row means that everything is turned on; an id no loaded module declares is
+kept and ignored, so disabling a product does not lose its choice. A value that cannot be read is
+logged as an error and counts as everything turned on for what is shown, and the next change writes
+over it; the task that stops and starts services refuses to act on it.
 
 ### keel_outbox
 
@@ -364,11 +375,20 @@ the principal and the key, so concurrent repeats wait for the first and the hand
 ([02-functions.md](02-functions.md)). A repeat with the same body is answered from `response_json`,
 which holds the response masked like every stored copy, with the header `X-Keel-Idempotent-Replay`;
 a repeat with a different body or from the same principal at another level, detected through
-`request_hash`, the hash of the caller's level and the canonical parameters, is rejected with `409
-idempotency_mismatch`. `expires_at` is the time of the write plus the hours of the kernel's setting
-`keel.idempotency.hours` (1 to 720, 24 by default); the internal function `keel.idempotency.prune`
-deletes the expired records, run hourly by the job `cron.idempotency.prune` of the `cron` module,
-and an expired record is never replayed and is taken over by the next call with its key.
+`request_hash`, the fingerprint of the principal, the key, the function, the caller's level and the
+canonical parameters, is rejected with `409 idempotency_mismatch`. The column holds `v1:` and 64 hex
+characters, HMAC-SHA-256 under the key derived from the data key (see "Secrets"), so neither a copy
+of the database without `secret.key` nor the record of another call is an oracle for a password
+among the parameters; a value without the mark is the plain SHA-256 an earlier release took of the
+level and the parameters alone, still compared as such until its record expires. When the data key
+changes, as after a restore on another host without `--with-secret-key`, a repeat of a call recorded
+before gets `409 idempotency_mismatch` until the record expires: the call is not run again, and the
+caller checks the outcome and sends a new key. An earlier release does not know the mark, so after a
+rollback a repeat of a marked call gets the same answer. `expires_at` is the time of the write plus
+the hours of the kernel's setting `keel.idempotency.hours` (1 to 720, 24 by default); the internal
+function `keel.idempotency.prune` deletes the expired records, run hourly by the job
+`cron.idempotency.prune` of the `cron` module, and an expired record is never replayed and is taken
+over by the next call with its key.
 
 ## Testing against Postgres
 

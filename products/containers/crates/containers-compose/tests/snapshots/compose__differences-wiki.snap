@@ -1,0 +1,60 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: found
+---
+[
+  {
+    "kind": "changed",
+    "service": "app",
+    "field": "ports",
+    "name": "3000/tcp",
+    "file": "127.0.0.1:3000",
+    "running": "3000",
+    "line": 7
+  },
+  {
+    "kind": "only_running",
+    "service": "app",
+    "field": "volumes",
+    "name": "/wiki/data",
+    "file": null,
+    "running": "/opt/wiki:ro",
+    "line": 2
+  },
+  {
+    "kind": "changed",
+    "service": "app",
+    "field": "environment",
+    "name": "DB_PASS",
+    "file": null,
+    "running": null,
+    "line": 12
+  },
+  {
+    "kind": "only_running",
+    "service": "app",
+    "field": "environment",
+    "name": "EXTRA",
+    "file": null,
+    "running": null,
+    "line": 8
+  },
+  {
+    "kind": "only_in_file",
+    "service": "db",
+    "field": "services",
+    "name": null,
+    "file": "db",
+    "running": null,
+    "line": 14
+  },
+  {
+    "kind": "only_running",
+    "service": "database",
+    "field": "services",
+    "name": null,
+    "file": null,
+    "running": "database",
+    "line": 1
+  }
+]

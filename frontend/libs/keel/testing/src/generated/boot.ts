@@ -1,7 +1,7 @@
 import type { Boot } from '@globalart/keel/meta';
 
 export const BOOT_NONE: Boot = {
-  keel: { version: '0.8.0-rc.1', api: 1 },
+  keel: { version: '0.8.0-rc.35', api: 1 },
   products: [],
   brand: { name: 'keel.brand', mark: '/brand/mark.svg', hue: 264, chroma: 0.18 },
   principal: {
@@ -53,33 +53,23 @@ export const BOOT_NONE: Boot = {
       id: 'monitor',
       product: null,
       label: 'menu.monitor',
-      icon: 'activity',
+      icon: 'server',
       items: [
-        {
-          path: 'monitor/logs',
-          label: 'keel.menu.logs',
-          func: 'keel.logs.stream',
-          kind: 'stream',
-          icon: 'history',
-          order: 30,
-          children: [
-            {
-              path: 'monitor/logs/server',
-              label: 'keel.menu.server_log',
-              func: 'keel.logs.stream',
-              kind: 'stream',
-              icon: 'file-text',
-              order: 20,
-            },
-          ],
-        },
         {
           path: 'monitor/health',
           label: 'keel.doctor.run.title',
           func: 'keel.doctor.run',
           kind: 'list',
-          icon: 'activity',
-          order: 40,
+          icon: 'gauge',
+          order: 30,
+        },
+        {
+          path: 'monitor/server-log',
+          label: 'keel.menu.server_log',
+          func: 'keel.logs.stream',
+          kind: 'stream',
+          icon: 'file-text',
+          order: 70,
         },
       ],
     },
@@ -87,7 +77,7 @@ export const BOOT_NONE: Boot = {
       id: 'system',
       product: null,
       label: 'menu.system',
-      icon: 'settings',
+      icon: 'sliders-horizontal',
       items: [
         {
           path: 'system/install',
@@ -121,12 +111,12 @@ export const BOOT_NONE: Boot = {
   dashboard: [{ kind: 'stat', func: 'keel.widget.accounts' }],
   dashboard_refresh: 60,
   views: [],
-  meta: 'm-eb0429991b221062',
+  meta: 'm-9b2252b63cf35a3c',
   problems: null,
 };
 
 export const BOOT_ONE: Boot = {
-  keel: { version: '0.8.0-rc.1', api: 1 },
+  keel: { version: '0.8.0-rc.35', api: 1 },
   products: [
     {
       id: 'demo',
@@ -269,7 +259,7 @@ export const BOOT_ONE: Boot = {
       id: 'monitor',
       product: null,
       label: 'menu.monitor',
-      icon: 'activity',
+      icon: 'server',
       items: [
         {
           path: 'monitor/problems',
@@ -280,64 +270,62 @@ export const BOOT_ONE: Boot = {
           order: 10,
         },
         {
-          path: 'monitor/tasks',
-          label: 'keel.menu.tasks',
-          func: 'task.list',
+          path: 'monitor/services',
+          label: 'hosting.service.list.title',
+          func: 'hosting.service.list',
           kind: 'list',
-          icon: 'list-checks',
+          icon: 'activity',
+          badge: { problem: 'hosting.service.down' },
           order: 20,
-          children: [
-            {
-              path: 'monitor/tasks/queue',
-              label: 'task.menu.queue',
-              func: 'task.list',
-              kind: 'list',
-              icon: 'list-checks',
-              order: 10,
-            },
-            {
-              path: 'monitor/tasks/cron',
-              label: 'cron.menu.schedule',
-              func: 'cron.job.list',
-              kind: 'list',
-              icon: 'timer',
-              order: 20,
-            },
-          ],
-        },
-        {
-          path: 'monitor/logs',
-          label: 'keel.menu.logs',
-          func: 'audit.list',
-          kind: 'list',
-          icon: 'history',
-          order: 30,
-          children: [
-            {
-              path: 'monitor/logs/audit',
-              label: 'audit.list.title',
-              func: 'audit.list',
-              kind: 'list',
-              icon: 'history',
-              order: 10,
-            },
-            {
-              path: 'monitor/logs/server',
-              label: 'keel.menu.server_log',
-              func: 'keel.logs.stream',
-              kind: 'stream',
-              icon: 'file-text',
-              order: 20,
-            },
-          ],
         },
         {
           path: 'monitor/health',
           label: 'keel.doctor.run.title',
           func: 'keel.doctor.run',
           kind: 'list',
-          icon: 'activity',
+          icon: 'gauge',
+          order: 30,
+        },
+        {
+          path: 'monitor/tasks',
+          label: 'task.list.title',
+          func: 'task.list',
+          kind: 'list',
+          icon: 'list-checks',
           order: 40,
+          divided: true,
+        },
+        {
+          path: 'monitor/schedule',
+          label: 'cron.menu.schedule',
+          func: 'cron.job.list',
+          kind: 'list',
+          icon: 'timer',
+          order: 50,
+        },
+        {
+          path: 'monitor/audit',
+          label: 'audit.list.title',
+          func: 'audit.list',
+          kind: 'list',
+          icon: 'history',
+          order: 60,
+          divided: true,
+        },
+        {
+          path: 'monitor/server-log',
+          label: 'keel.menu.server_log',
+          func: 'keel.logs.stream',
+          kind: 'stream',
+          icon: 'file-text',
+          order: 70,
+        },
+        {
+          path: 'monitor/config',
+          label: 'hosting.site.config-editor.title',
+          func: 'hosting.site.config-editor',
+          icon: 'file-code',
+          order: 80,
         },
       ],
     },
@@ -345,7 +333,7 @@ export const BOOT_ONE: Boot = {
       id: 'system',
       product: null,
       label: 'menu.system',
-      icon: 'settings',
+      icon: 'sliders-horizontal',
       items: [
         {
           path: 'system/settings',

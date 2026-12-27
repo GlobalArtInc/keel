@@ -1,0 +1,1 @@
+ALTER TABLE kube_cluster ADD COLUMN terminal BOOLEAN NOT NULL DEFAULT false;

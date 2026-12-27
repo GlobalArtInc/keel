@@ -1,0 +1,139 @@
+{
+  "keel": 1,
+  "name": "kube.object.create.start",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.create"
+  },
+  "key": "cluster",
+  "params": {
+    "title": "KubeObjectCreateStart",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id"
+      },
+      "kind": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "namespaces": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 3200
+      }
+    },
+    "required": [
+      "cluster"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "KubeObjectCreateStarted",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/KubeObjectCluster"
+      },
+      "text": {
+        "type": "string"
+      },
+      "namespace": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "refusal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeObjectRefusal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "limits": {
+        "$ref": "#/$defs/KubeObjectCreateLimits"
+      }
+    },
+    "required": [
+      "cluster",
+      "text",
+      "limits"
+    ],
+    "$defs": {
+      "KubeObjectCluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "KubeObjectRefusal": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "title",
+          "text"
+        ]
+      },
+      "KubeObjectCreateLimits": {
+        "type": "object",
+        "properties": {
+          "objects": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "kib": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "objects",
+          "kib"
+        ]
+      }
+    }
+  }
+}

@@ -33,6 +33,8 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary")]
     pub databases: Names,
     #[sea_orm(column_type = "JsonBinary")]
+    pub postgres: Names,
+    #[sea_orm(column_type = "JsonBinary")]
     pub mailboxes: Names,
     pub scheduled: bool,
     pub state: String,

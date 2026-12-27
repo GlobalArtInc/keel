@@ -151,6 +151,7 @@ mod tests {
             installed,
             memory: (state == ACTIVE).then_some(7_340_032),
             since: (state == ACTIVE).then_some(1_790_000_000),
+            enabled: None,
         }
     }
 

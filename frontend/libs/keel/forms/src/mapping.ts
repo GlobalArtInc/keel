@@ -1,6 +1,15 @@
 import type { Check, Control, KeelAttrs, UiAttrs } from '@globalart/keel/meta';
 import { matrixShapeOf, type MatrixShape } from './matrix';
-import { enumOf, isObject, numberOf, propertiesOf, resolveSchema, type JsonObject } from './schema';
+import {
+  enumOf,
+  isObject,
+  numberOf,
+  propertiesOf,
+  requiredOf,
+  resolveSchema,
+  type JsonObject,
+  type ResolvedSchema,
+} from './schema';
 
 export interface FieldSchema {
   name: string;
@@ -13,6 +22,20 @@ export interface FieldSchema {
 }
 
 export type InputType = 'text' | 'email' | 'url';
+
+export interface ListColumn {
+  name: string;
+  choices: string[] | null;
+  numeric: boolean;
+  min: number | null;
+  max: number | null;
+}
+
+interface ListShape {
+  columns: ListColumn[];
+  blank: JsonObject;
+  maxRows: number | null;
+}
 
 export type ControlMapping = { preset: Check | null } & (
   | { component: 'phx-input'; type: InputType }
@@ -34,7 +57,7 @@ export type ControlMapping = { preset: Check | null } & (
   | { component: 'phx-datetime-field' }
   | { component: 'phx-time-field' }
   | { component: 'phx-file-field'; accept: string[]; maxSize: number | null }
-  | { component: 'phx-list-field'; columns: string[] }
+  | ({ component: 'phx-list-field' } & ListShape)
   | { component: 'phx-code-editor' }
   | { component: 'phx-tags-field' }
   | { component: 'phx-key-value-field'; keyPattern: string | null }
@@ -116,7 +139,7 @@ export function mapControl(field: FieldSchema): ControlMapping {
         preset,
       };
     case 'list':
-      return { component: 'phx-list-field', columns: columnsOf(field), preset };
+      return { component: 'phx-list-field', ...listShapeOf(field), preset };
     case 'code':
       return { component: 'phx-code-editor', preset };
     case 'tags':
@@ -197,6 +220,43 @@ function itemsOf(field: FieldSchema) {
   return resolveSchema(field.schema['items'], field.defs);
 }
 
-function columnsOf(field: FieldSchema): string[] {
-  return Object.keys(propertiesOf(itemsOf(field).schema));
+function listShapeOf(field: FieldSchema): ListShape {
+  const items = itemsOf(field).schema;
+  const required = requiredOf(items);
+  const columns: ListColumn[] = [];
+  const blank: JsonObject = {};
+  for (const [name, property] of Object.entries(propertiesOf(items))) {
+    const resolved = resolveSchema(property, field.defs);
+    const column = listColumnOf(name, resolved);
+    columns.push(column);
+    const initial = initialCellOf(column, resolved, required.includes(name));
+    if (initial !== undefined) {
+      blank[name] = initial;
+    }
+  }
+  return { columns, blank, maxRows: numberOf(field.schema, 'maxItems') };
+}
+
+function listColumnOf(name: string, { schema, type }: ResolvedSchema): ListColumn {
+  const listed = enumOf(schema);
+  return {
+    name,
+    choices: listed?.length ? listed : null,
+    numeric: type === 'integer' || type === 'number',
+    min: numberOf(schema, 'minimum'),
+    max: numberOf(schema, 'maximum'),
+  };
+}
+
+function initialCellOf(column: ListColumn, resolved: ResolvedSchema, required: boolean): unknown {
+  if (resolved.schema['default'] !== undefined) {
+    return resolved.schema['default'];
+  }
+  if (!required || resolved.nullable) {
+    return undefined;
+  }
+  if (column.choices !== null) {
+    return column.choices[0];
+  }
+  return resolved.type === 'string' ? '' : undefined;
 }

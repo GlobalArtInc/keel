@@ -50,6 +50,26 @@
           "string",
           "null"
         ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -65,6 +85,33 @@
           },
           "state": {
             "type": "string"
+          },
+          "component": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "componentOff": {
+            "type": "boolean"
+          },
+          "stoppedByComponent": {
+            "type": "boolean"
+          },
+          "componentIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "turnsOn": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "installed": {
             "type": "boolean"
@@ -88,7 +135,124 @@
         "required": [
           "name",
           "state",
+          "componentOff",
+          "stoppedByComponent",
           "installed"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
         ]
       }
     }
@@ -126,6 +290,21 @@
         }
       },
       {
+        "key": "component",
+        "type": "text",
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "stoppedByComponent",
+                true
+              ]
+            },
+            "screen": "keel.component.list"
+          }
+        ]
+      },
+      {
         "key": "installed",
         "type": "boolean"
       },
@@ -148,6 +327,12 @@
         "icon": "play",
         "params": {
           "name": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
         }
       },
       {
@@ -161,6 +346,12 @@
         "confirm": {
           "destructive": true,
           "items": "name"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
         }
       },
       {
@@ -171,7 +362,13 @@
         "params": {
           "name": "$id"
         },
-        "confirm": true
+        "confirm": true,
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
+        }
       },
       {
         "id": "reload",
@@ -180,6 +377,29 @@
         "icon": "refresh-cw",
         "params": {
           "name": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            true
+          ]
+        }
+      },
+      {
+        "id": "turnOn",
+        "role": "button",
+        "function": "keel.component.on",
+        "params": {
+          "ids": "$componentIds"
+        },
+        "confirm": {
+          "items": "turnsOn"
+        },
+        "hidden_if": {
+          "eq": [
+            "componentOff",
+            false
+          ]
         }
       },
       {
@@ -191,13 +411,15 @@
       "start",
       "stop",
       "restart",
-      "reload"
+      "reload",
+      "turnOn"
     ],
     "empty": {
       "title": "hosting.service.empty"
     },
     "invalidate_on": [
-      "hosting.service.*"
+      "hosting.service.*",
+      "keel.component.*"
     ]
   }
 }

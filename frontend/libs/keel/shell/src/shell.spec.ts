@@ -42,7 +42,12 @@ const MESSAGES = {
     product: { list: { title: 'Products' } },
     doctor: { run: { title: 'Health' } },
     logs: { stream: { title: 'Log' } },
-    menu: { access: 'Access', logs: 'Logs', install: 'Installation' },
+    menu: {
+      access: 'Access',
+      principals: 'Users',
+      server_log: 'Server log',
+      install: 'Installation',
+    },
     shell: { boot_failed: 'The installation did not answer; reload the page' },
   },
   auth: { error: { su_ended: 'You are back in your own session' } },
@@ -217,36 +222,47 @@ describe('KeelShellComponent', () => {
     expect(theme.chroma()).toBeCloseTo(BOOT.brand.chroma / BASE_CHROMA);
     expect(chromaScale(BASE_CHROMA)).toBe(1);
 
-    const items = [...element.querySelectorAll('keel-layout phx-sidebar-item')];
-    expect(items.map((item) => item.querySelector('.label')?.textContent)).toEqual([
-      'Logs',
-      'Health',
-      'Access',
-      'Installation',
+    const areas = [...element.querySelectorAll<HTMLAnchorElement>('keel-areas a[data-area]')];
+    expect(areas.map((area) => area.querySelector('.label')?.textContent)).toEqual([
+      'Monitoring',
+      'System',
     ]);
-    expect(items.map((item) => item.querySelector('a')?.getAttribute('href'))).toEqual([
-      '/f/keel.logs.stream',
+    expect(areas.map((area) => area.getAttribute('href'))).toEqual([
       '/f/keel.doctor.run',
       '/f/keel.principal.list',
-      '/f/keel.component.list',
     ]);
-    expect(items.map((item) => item.querySelector('a')?.classList.contains('item_active'))).toEqual(
-      [false, false, true, false],
-    );
+    expect(areas.map((area) => area.getAttribute('aria-current'))).toEqual([null, 'true']);
+    const branches = [...element.querySelectorAll('phx-sidebar-item.branch > .row .label')];
+    expect(branches.map((label) => label.textContent)).toEqual(['Access', 'Installation']);
+    const users = element.querySelector('phx-sidebar-item[data-func="keel.principal.list"] a');
+    expect(users?.classList.contains('item_active')).toBe(true);
     expect(element.querySelector('phx-sidebar nav.menu')?.getAttribute('aria-label')).toBe(
       'System',
     );
 
-    const link = items[0].querySelector<HTMLAnchorElement>('a');
     const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
-    link?.dispatchEvent(click);
+    areas[0]?.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
     await settle(fixture);
+    expect(router.url).toBe('/f/keel.doctor.run');
+
+    const items = [...element.querySelectorAll('keel-layout phx-sidebar-item')];
+    expect(items.map((item) => item.querySelector('.label')?.textContent)).toEqual([
+      'Health',
+      'Server log',
+    ]);
+    expect(items.map((item) => item.querySelector('a')?.getAttribute('href'))).toEqual([
+      '/f/keel.doctor.run',
+      '/f/keel.logs.stream',
+    ]);
+
+    items[1]?.querySelector<HTMLAnchorElement>('a')?.click();
+    await settle(fixture);
     expect(router.url).toBe('/f/keel.logs.stream');
-    expect(items[0].querySelector('a')?.classList.contains('item_active')).toBe(true);
+    expect(items[1]?.querySelector('a')?.classList.contains('item_active')).toBe(true);
 
     const withKey = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
-    items[2].dispatchEvent(withKey);
+    items[0]?.dispatchEvent(withKey);
     expect(withKey.defaultPrevented).toBe(false);
     await settle(fixture);
     expect(router.url).toBe('/f/keel.logs.stream');

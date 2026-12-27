@@ -19,6 +19,7 @@ import {
   PhxFormSectionComponent,
   PhxFormSheetComponent,
   PhxToastService,
+  type PhxFormSheetCanClose,
 } from '@globalart/phoenix-ui';
 import { KeelFindingsComponent } from './findings.component';
 import type { FormField, FormPage, KeelForm } from './model';
@@ -59,6 +60,7 @@ const FOCUSABLE = [
     <phx-form-sheet
       [title]="title()"
       [closable]="closable()"
+      [canClose]="canClose()"
       [loading]="form().pending()"
       (closed)="closed.emit()"
       (submitted)="submit()"
@@ -169,6 +171,7 @@ const FOCUSABLE = [
 export class KeelFormComponent {
   readonly form = input.required<KeelForm>();
   readonly closable = input(true, { transform: booleanAttribute });
+  readonly canClose = input<PhxFormSheetCanClose | null>(null);
 
   readonly closed = output<void>();
   readonly submitted = output<Saved>();

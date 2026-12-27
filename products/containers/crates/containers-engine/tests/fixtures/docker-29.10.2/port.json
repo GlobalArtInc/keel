@@ -1,0 +1,204 @@
+{
+  "AppArmorProfile": "",
+  "Args": [
+    "600"
+  ],
+  "Config": {
+    "AttachStderr": false,
+    "AttachStdin": false,
+    "AttachStdout": false,
+    "Cmd": [
+      "sleep",
+      "600"
+    ],
+    "Domainname": "",
+    "Entrypoint": null,
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "ExposedPorts": {
+      "80/tcp": {}
+    },
+    "Hostname": "8a9e93da4dd4",
+    "Image": "public.ecr.aws/docker/library/busybox:1.37",
+    "Labels": {},
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Tty": false,
+    "User": "",
+    "Volumes": null,
+    "WorkingDir": ""
+  },
+  "Created": "2026-12-25T17:51:43.883156704Z",
+  "Driver": "overlayfs",
+  "ExecIDs": null,
+  "GraphDriver": {
+    "Data": null,
+    "Name": "overlayfs"
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": null,
+    "BlkioDeviceReadBps": [],
+    "BlkioDeviceReadIOps": [],
+    "BlkioDeviceWriteBps": [],
+    "BlkioDeviceWriteIOps": [],
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": [],
+    "CapAdd": null,
+    "CapDrop": null,
+    "Cgroup": "",
+    "CgroupParent": "",
+    "CgroupnsMode": "private",
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "ContainerIDFile": "",
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpuShares": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "Devices": [],
+    "Dns": null,
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": null,
+    "GroupAdd": null,
+    "IOMaximumBandwidth": 0,
+    "IOMaximumIOps": 0,
+    "IpcMode": "private",
+    "Isolation": "",
+    "Links": null,
+    "LogConfig": {
+      "Config": {},
+      "Type": "json-file"
+    },
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "Memory": 0,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "NanoCpus": 0,
+    "NetworkMode": "bridge",
+    "OomKillDisable": null,
+    "OomScoreAdj": 200,
+    "PidMode": "",
+    "PidsLimit": null,
+    "PortBindings": {
+      "80/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "18080"
+        }
+      ]
+    },
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ],
+    "ReadonlyRootfs": false,
+    "RestartPolicy": {
+      "MaximumRetryCount": 0,
+      "Name": "no"
+    },
+    "Runtime": "runc",
+    "SecurityOpt": null,
+    "ShmSize": 67108864,
+    "UTSMode": "",
+    "Ulimits": [],
+    "UsernsMode": "",
+    "VolumeDriver": "",
+    "VolumesFrom": null
+  },
+  "HostnamePath": "/var/lib/docker/containers/8a9e93da4dd45171f1cf21284453dbe0b5c7e6cdc0da1555e753499dc346a837/hostname",
+  "HostsPath": "/var/lib/docker/containers/8a9e93da4dd45171f1cf21284453dbe0b5c7e6cdc0da1555e753499dc346a837/hosts",
+  "Id": "8a9e93da4dd45171f1cf21284453dbe0b5c7e6cdc0da1555e753499dc346a837",
+  "Image": "sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028",
+  "LogPath": "/var/lib/docker/containers/8a9e93da4dd45171f1cf21284453dbe0b5c7e6cdc0da1555e753499dc346a837/8a9e93da4dd45171f1cf21284453dbe0b5c7e6cdc0da1555e753499dc346a837-json.log",
+  "MountLabel": "",
+  "Mounts": [],
+  "Name": "/keel-test-port",
+  "NetworkSettings": {
+    "EndpointID": "1376609681e8216744a843944d820e7921e623f26415310c993bdbb0ddec89fd",
+    "Gateway": "172.17.0.1",
+    "GlobalIPv6Address": "",
+    "GlobalIPv6PrefixLen": 0,
+    "IPAddress": "172.17.0.5",
+    "IPPrefixLen": 16,
+    "IPv6Gateway": "",
+    "MacAddress": "2a:a1:6e:1a:99:5d",
+    "Networks": {
+      "bridge": {
+        "Aliases": null,
+        "DNSNames": null,
+        "DriverOpts": null,
+        "EndpointID": "1376609681e8216744a843944d820e7921e623f26415310c993bdbb0ddec89fd",
+        "Gateway": "172.17.0.1",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "GwPriority": 0,
+        "IPAMConfig": null,
+        "IPAddress": "172.17.0.5",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "Links": null,
+        "MacAddress": "2a:a1:6e:1a:99:5d",
+        "NetworkID": "d49bfe8c9e6d917a3ec84708eef55767628485abd7990dc5e9da05a61cdd53b4"
+      }
+    },
+    "Ports": {
+      "80/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "18080"
+        }
+      ]
+    },
+    "SandboxID": "8112682aff99fbe47dd778fa166f6c8ac7918941fa9ff095b9695306ab75dc4f",
+    "SandboxKey": "/var/run/docker/netns/8112682aff99"
+  },
+  "Path": "sleep",
+  "Platform": "linux",
+  "ProcessLabel": "",
+  "ResolvConfPath": "/var/lib/docker/containers/8a9e93da4dd45171f1cf21284453dbe0b5c7e6cdc0da1555e753499dc346a837/resolv.conf",
+  "RestartCount": 0,
+  "State": {
+    "Dead": false,
+    "Error": "",
+    "ExitCode": 0,
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "OOMKilled": false,
+    "Paused": false,
+    "Pid": 683,
+    "Restarting": false,
+    "Running": true,
+    "StartedAt": "2026-12-25T17:51:43.901446028Z",
+    "Status": "running"
+  }
+}

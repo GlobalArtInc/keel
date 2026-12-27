@@ -3,7 +3,7 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::types::ErrorCode;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
-use crate::support::{Site, composed, data, panel, rows, run_job};
+use crate::support::{Site, composed, composed_ftp, data, eventually, panel, rows, run_job};
 
 const LIST: &str = "hosting.service.list";
 const POLL_JOB: &str = "notify.problems.poll";
@@ -170,5 +170,100 @@ async fn the_memory_and_uptime_of_every_running_service_are_sampled_per_service(
         .await,
         ["hosting.service.memory 7340032", "hosting.service.uptime 208300"]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_service_of_a_turned_off_part_is_started_only_by_turning_the_part_on() {
+    let site = Site::new();
+    let harness = composed_ftp(&site).boot().await;
+    let vsftpd = async || {
+        let page = harness.call(Who::Admin, LIST, json!({})).await;
+        let rows = data(&page)["data"].as_array().expect("the rows").clone();
+        let row = rows.into_iter().find(|row| row["name"] == "vsftpd");
+        let row = row.expect("vsftpd is listed");
+        [
+            "state",
+            "component",
+            "componentOff",
+            "stoppedByComponent",
+            "componentIds",
+            "turnsOn",
+        ]
+        .map(|key| row[key].clone())
+    };
+    let turn = async |func: &str, params: Value, rests: bool| {
+        data(&harness.call(Who::Admin, func, params).await);
+        eventually("vsftpd follows its part", async || {
+            site.path("stopped-vsftpd").exists() == rests
+        })
+        .await;
+    };
+    let act = async |verb: &str| {
+        let func = format!("hosting.service.{verb}");
+        harness
+            .call(Who::Admin, &func, json!({ "name": "vsftpd" }))
+            .await
+    };
+    let ftp = json!(["hosting.ftp"]);
+
+    turn("keel.component.off", json!({ "ids": ftp }), true).await;
+    assert_eq!(
+        vsftpd().await,
+        [
+            json!("inactive"),
+            json!("FTP server is turned off"),
+            json!(true),
+            json!(true),
+            ftp.clone(),
+            json!("FTP server"),
+        ]
+    );
+    let before = systemctl(&site);
+    for verb in ["start", "restart", "reload"] {
+        let refused = act(verb).await;
+        let error = refused.error().expect("the part is turned off");
+        assert_eq!(error.code, ErrorCode::Conflict, "{verb}: {error:?}");
+        assert_eq!(error.key, "hosting.service.error.component_off");
+        assert_eq!(error.params["name"], "FTP server");
+    }
+    assert_eq!(systemctl(&site), before);
+    data(&act("stop").await);
+
+    turn(
+        "keel.component.off",
+        json!({ "ids": ["hosting.site"] }),
+        true,
+    )
+    .await;
+    let both = vsftpd().await;
+    assert_eq!(
+        [both[4].clone(), both[5].clone()],
+        [
+            json!(["hosting.site", "hosting.ftp"]),
+            json!("Web server, FTP server")
+        ]
+    );
+    let php = json!({ "name": "php8.4-fpm" });
+    let refused = harness.call(Who::Admin, "hosting.service.start", php).await;
+    let error = refused.error().expect("the web server is turned off");
+    assert_eq!(error.key, "hosting.service.error.component_off");
+    assert_eq!(error.params["name"], "Web server");
+    turn("keel.component.on", json!({ "ids": both[4] }), false).await;
+    let on = [
+        json!("active"),
+        json!("FTP server"),
+        json!(false),
+        json!(false),
+        Value::Null,
+        Value::Null,
+    ];
+    assert_eq!(vsftpd().await, on);
+    data(&act("restart").await);
+
+    let hide = json!({ "ids": ftp, "hide": true });
+    turn("keel.component.off", hide, false).await;
+    assert_eq!(vsftpd().await, on);
+    data(&act("restart").await);
     harness.finish().await;
 }

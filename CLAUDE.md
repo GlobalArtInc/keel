@@ -11,10 +11,12 @@ the order of work. When code and design disagree, fix one of them in the same ch
   to an RFC next to the code that implements it.
 - The project's own vocabulary only. Do not name other control-panel products in code, docs, or
   commit messages, and do not borrow their identifiers.
-- Push straight to `main`. One task is one change; do not split a task across branches.
-- Verify with the same commands CI runs before pushing: `cargo fmt --check`,
-  `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` against a local
-  Postgres, and the frontend `pnpm lint && pnpm test && pnpm build` once `frontend/` exists.
+- One task is one branch from `dev` and one pull request into `dev`; CI checks the pull request, a
+  green one is squashed. `main` only fast-forwards to a `dev` commit CI has passed, and release tags
+  are cut on `main`. Do not push to `main` directly.
+- Before pushing run `cargo fmt --check`, `cargo clippy` and the tests of what the change touches,
+  against a local Postgres, and for the frontend `pnpm lint && pnpm test`. CI runs the whole set;
+  push once per round, not once per commit.
 - Postgres is the only database. Tests get a database per test from a template; no in-memory
   substitutes.
 

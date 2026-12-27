@@ -41,16 +41,19 @@ fn expected(items: &[(&str, &[&str])]) -> Vec<Item> {
 }
 
 #[tokio::test]
-async fn the_panel_menu_gathers_the_screens_into_sections_and_a_user_never_sees_the_server_section()
-{
+async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administrator_finds_services_and_config_files_under_the_server()
+ {
     let site = Site::new();
     let harness = panel(&site).await;
     let http = harness.http().await;
     let mut seen = Vec::new();
+    let mut server = Vec::new();
     for who in [Who::Admin, Who::A1, Who::Reseller] {
         let answer = http.get(who, "/api/v1/boot").await;
         assert_eq!(answer.status, 200, "{}", answer.body);
-        seen.push(items_of(&answer.json(), "panel"));
+        let boot = answer.json();
+        seen.push(items_of(&boot, "panel"));
+        server.push(items_of(&boot, "monitor"));
     }
     http.stop().await.expect("the server stops");
     harness.finish().await;
@@ -78,11 +81,24 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_a_user_never_sees_
                 &["panel/backup/backups", "panel/backup/backup-schedules"]
             ),
             ("panel/users", &[]),
-            (
-                "panel/server",
-                &["panel/server/services", "panel/server/config"]
-            ),
         ])
+    );
+    let below: &[(&str, &[&str])] = &[("monitor/problems", &[]), ("monitor/tasks", &[])];
+    assert_eq!(
+        server,
+        [
+            expected(&[
+                ("monitor/problems", &[]),
+                ("monitor/services", &[]),
+                ("monitor/health", &[]),
+                ("monitor/tasks", &[]),
+                ("monitor/schedule", &[]),
+                ("monitor/server-log", &[]),
+                ("monitor/config", &[]),
+            ]),
+            expected(below),
+            expected(below),
+        ]
     );
     let paths: Vec<&str> = user.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(

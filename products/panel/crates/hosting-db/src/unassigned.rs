@@ -334,11 +334,19 @@ async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
     let query = call.params();
     if !query.values.is_empty() {
         let data = named(call, &query.values).await?;
-        return Ok(Choices { data, more: false });
+        return Ok(Choices {
+            data,
+            more: false,
+            total: None,
+        });
     }
     if split_server(&query.search).0.is_some() {
         let data = named(call, std::slice::from_ref(&query.search)).await?;
-        return Ok(Choices { data, more: false });
+        return Ok(Choices {
+            data,
+            more: false,
+            total: None,
+        });
     }
     let Gathered {
         servers,
@@ -372,7 +380,11 @@ async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
             },
         )
         .collect();
-    Ok(Choices { data, more })
+    Ok(Choices {
+        data,
+        more,
+        total: None,
+    })
 }
 
 async fn named<P>(call: &Call<P>, keys: &[String]) -> Result<Vec<Choice>> {
@@ -579,6 +591,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
     if row.via == VIA_AGENT {
         return Err(KeelError::forbidden(ERROR_LOCAL).field("server"));
     }
+    server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
     if row.updated_at != found.seen {
         return Err(KeelError::conflict(ERROR_CHANGED).param("name", row.name.as_str()));
     }
@@ -684,6 +697,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             error: Set(None),
             detail: Set(None),
             on_host: Set(Some(true)),
+            undumped: Set(false),
             owner_role: Set(held.owner.clone()),
             encoding: Set(held.encoding.clone()),
             size_bytes: Set(held.size_bytes.and_then(|size| i64::try_from(size).ok())),
@@ -1195,6 +1209,8 @@ mod tests {
             detail: None,
             checked_at: None,
             unassigned_count: None,
+            cluster: None,
+            socket: None,
             created_at: now,
             updated_at: now,
         })

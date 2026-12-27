@@ -1,4 +1,5 @@
 mod caller;
+mod flights;
 mod group;
 pub(crate) mod guards;
 pub(crate) mod idempotency;
@@ -23,9 +24,10 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use futures::future::BoxFuture;
+use futures::future::{Aborted, BoxFuture};
 use keel_sdk::runtime::{
     AfterCommitHook, Before, CallBuilder, CallHandle, CommitHook, Invoked, Invoker, Stored,
+    natural_mode,
 };
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, Client, SessionChange, TaskRunner};
 use keel_sdk::{
@@ -41,6 +43,7 @@ use serde_json::{Map, Value};
 use tokio::sync::watch;
 
 use crate::clock::{Clock, SystemClock};
+use crate::http::Projection;
 use crate::registry::{Function, Registry};
 
 pub use caller::CallerHandle;
@@ -63,10 +66,12 @@ pub use task::BATCH_LOG_PREFIX;
 pub(crate) use unit::Unit;
 pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, NUL_KEY, SchemaError};
 
+use flights::{Errand, Flights, PLACE_WAIT, Place};
 pub(crate) use strip::Plan;
 pub(crate) use validate::{ParamsValidator, file_encoding, file_too_large, file_type};
 
 pub const GROUP_READ_KEY: &str = "keel.error.group_read";
+const UNAVAILABLE_KEY: &str = "keel.error.unavailable";
 
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -83,8 +88,10 @@ struct Inner {
     runner: Option<Arc<dyn TaskRunner>>,
     outbox: Option<Arc<OutboxFeed>>,
     settings: Option<Arc<dyn SettingsSource>>,
+    fingerprints: Option<Arc<idempotency::Fingerprints>>,
     clock: Arc<dyn Clock>,
     hook_timeout: Duration,
+    flights: Flights,
     standing: watch::Sender<u64>,
 }
 
@@ -185,6 +192,11 @@ struct Performed {
     lines: Option<Lines>,
 }
 
+enum Stage {
+    Ended(Box<Executed>),
+    Performed(CallHandle, Result<Performed, KeelError>),
+}
+
 fn audited(def: &FunctionDef) -> bool {
     def.mode() == Mode::Write || matches!(def.kind(), Kind::Download | Kind::Upload | Kind::Stream)
 }
@@ -230,7 +242,9 @@ impl Recorded {
             params = size::refused(params);
         }
         let result = match outcome {
-            Ok(executed) if def.kind() == Kind::Form && def.key().is_some() => {
+            Ok(executed)
+                if def.audits_result() || (def.kind() == Kind::Form && def.key().is_some()) =>
+            {
                 let mut result = executed.data.clone();
                 target.prepared.result.mask_once(&mut result);
                 Some(result)
@@ -389,6 +403,7 @@ impl Dispatcher {
         let runner = registry.services().get::<dyn TaskRunner>();
         let outbox = registry.services().get::<OutboxFeed>();
         let settings = registry.services().get::<dyn SettingsSource>();
+        let fingerprints = registry.services().get::<idempotency::Fingerprints>();
         let clock = registry
             .services()
             .get::<dyn Clock>()
@@ -402,8 +417,10 @@ impl Dispatcher {
                 runner,
                 outbox,
                 settings,
+                fingerprints,
                 clock,
                 hook_timeout: HOOK_TIMEOUT,
+                flights: Flights::new(),
                 standing: watch::Sender::new(0),
             }),
         })
@@ -445,6 +462,14 @@ impl Dispatcher {
         &self.inner.db
     }
 
+    pub async fn drain(&self, grace: Duration) {
+        self.inner.flights.drain(grace).await;
+    }
+
+    pub async fn close(&self, grace: Duration) {
+        self.inner.flights.close(grace).await;
+    }
+
     pub(crate) fn standing_changed(&self) {
         self.inner
             .standing
@@ -460,9 +485,52 @@ impl Dispatcher {
         principal: Principal,
         func: &str,
         params: Value,
+        mut options: CallOptions,
+    ) -> Reply {
+        let request_id = options
+            .request_id
+            .take()
+            .unwrap_or_else(generate_request_id);
+        let (errand, place) = match self.inner.apart(func, &principal, &options).await {
+            Ok(Some(apart)) => apart,
+            Ok(None) => {
+                return self
+                    .conduct(principal, func, params, request_id, options)
+                    .await;
+            }
+            Err(error) => return error_reply(error, &request_id),
+        };
+        let dispatcher = self.clone();
+        let function = func.to_owned();
+        let id = request_id.clone();
+        let work = async move {
+            let reply = dispatcher
+                .conduct(principal, &function, params, id, options)
+                .await;
+            drop(place);
+            reply
+        };
+        let Some(flight) = self.inner.flights.spawn(errand, func, &request_id, work) else {
+            return error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id);
+        };
+        match flight.await {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(Aborted)) => error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id),
+            Err(error) => match error.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(_) => error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id),
+            },
+        }
+    }
+
+    async fn conduct(
+        &self,
+        principal: Principal,
+        func: &str,
+        params: Value,
+        request_id: String,
         options: CallOptions,
     ) -> Reply {
-        let request_id = options.request_id.unwrap_or_else(generate_request_id);
         let started = Instant::now();
         let meta_principal = match meta_principal(&principal) {
             Ok(meta_principal) => meta_principal,
@@ -516,13 +584,16 @@ impl Dispatcher {
         }
         match outcome {
             Ok(mut executed) => {
+                if executed.session.is_some() {
+                    self.standing_changed();
+                }
                 if let Some(hidden) = self.inner.hidden(&principal, outside) {
                     target.prepared.result.cut(&hidden, &mut executed.data);
                 }
                 if let Some(context) = executed.context
                     && !executed.after.is_empty()
                 {
-                    spawn_after_commit(executed.after, context);
+                    self.inner.spawn_after_commit(func, executed.after, context);
                 }
                 let meta = Meta {
                     request_id,
@@ -579,21 +650,82 @@ fn error_reply(error: KeelError, request_id: &str) -> Reply {
     }
 }
 
-fn spawn_after_commit(hooks: Vec<AfterCommitHook>, context: AfterContext) {
-    tokio::spawn(async move {
-        for hook in hooks {
-            if let Err(error) = hook(context.clone()).await {
-                tracing::error!(
-                    request_id = context.request_id(),
-                    error = %error,
-                    "after_commit hook failed"
-                );
-            }
-        }
-    });
-}
-
 impl Inner {
+    async fn apart(
+        &self,
+        func: &str,
+        principal: &Principal,
+        options: &CallOptions,
+    ) -> Result<Option<(Errand, Option<Place>)>, KeelError> {
+        let Some(target) = self.resolve(func) else {
+            return Ok(None);
+        };
+        if options.task.is_some() {
+            return Ok(None);
+        }
+        let def = target.function.def();
+        if def.is_pipe() {
+            return Ok(Some((Errand::Outside, None)));
+        }
+        let guest = principal.level == Level::Guest;
+        let inside = principal.via == Via::Internal;
+        Ok(match (def.mode(), natural_mode(def.kind())) {
+            (Mode::Write, _) if inside => {
+                Some((Errand::Inside, self.flights.free_write_place(guest)))
+            }
+            (Mode::Write, _) => {
+                let Some(place) = self.flights.write_place(guest, PLACE_WAIT).await else {
+                    tracing::warn!(
+                        function = func,
+                        guest,
+                        "no place for the write became free in time; it is refused"
+                    );
+                    return Err(KeelError::unavailable(UNAVAILABLE_KEY));
+                };
+                Some((Errand::Outside, Some(place)))
+            }
+            (Mode::Read, Mode::Write) if guest => None,
+            (Mode::Read, Mode::Write) if inside => {
+                Some((Errand::Inside, self.flights.free_reach_place()))
+            }
+            (Mode::Read, Mode::Write) => self
+                .flights
+                .free_reach_place()
+                .map(|place| (Errand::Reach, Some(place))),
+            (Mode::Read, Mode::Read) => None,
+        })
+    }
+
+    fn spawn_after_commit(
+        &self,
+        function: &str,
+        hooks: Vec<AfterCommitHook>,
+        context: AfterContext,
+    ) {
+        let request_id = context.request_id().to_owned();
+        let work = async move {
+            for hook in hooks {
+                if let Err(error) = hook(context.clone()).await {
+                    tracing::error!(
+                        request_id = context.request_id(),
+                        error = %error,
+                        "after_commit hook failed"
+                    );
+                }
+            }
+        };
+        let spawned = self
+            .flights
+            .spawn(Errand::Hooks, function, &request_id, work);
+        if spawned.is_none() {
+            tracing::error!(
+                function,
+                request_id,
+                "the dispatcher is closed; the after_commit hooks of the call are dropped"
+            );
+        }
+    }
+
     fn resolve(&self, func: &str) -> Option<Target<'_>> {
         let function = self.registry.function(func)?;
         let prepared = self.prepared.get(func)?;
@@ -652,15 +784,22 @@ impl Inner {
             match key {
                 Some(key) => {
                     idempotency::admit(key)?;
-                    let hash = idempotency::hash(principal.level, &params);
+                    let fingerprint = idempotency::fingerprint(
+                        self.fingerprints.as_deref(),
+                        principal.id,
+                        key,
+                        def.name(),
+                        principal.level,
+                        &params,
+                    )?;
                     if let Some(record) =
                         idempotency::lookup(&self.db, principal.id, key, self.clock.now()).await?
                     {
-                        return replay(record, def.name(), &hash);
+                        return replay(record, def.name(), &fingerprint);
                     }
                     idempotency = Some(idempotency::Keyed {
                         key: key.to_owned(),
-                        hash,
+                        fingerprint,
                         ttl: self.idempotency_ttl().await?,
                     });
                 }
@@ -716,12 +855,12 @@ impl Inner {
                     )
                     .await?
             {
-                return Ok(spawned);
+                return Ok(Stage::Ended(Box::new(spawned)));
             }
             match def.mode() {
                 Mode::Read => {
                     let performed = self.perform(target, &pool, params, &after).await?;
-                    Ok(Executed {
+                    Ok(Stage::Ended(Box::new(Executed {
                         data: performed.data,
                         replay: false,
                         after: Vec::new(),
@@ -730,7 +869,7 @@ impl Inner {
                         download: performed.download,
                         lines: performed.lines,
                         pipe: None,
-                    })
+                    })))
                 }
                 Mode::Write => {
                     let transaction = self.db.begin().await?;
@@ -744,7 +883,8 @@ impl Inner {
                         .await?
                     {
                         transaction.rollback().await?;
-                        return replay(record, def.name(), &keyed.hash);
+                        return replay(record, def.name(), &keyed.fingerprint)
+                            .map(|replayed| Stage::Ended(Box::new(replayed)));
                     }
                     let handle = CallBuilder::new(principal.clone(), request_id)
                         .services(self.registry.services().clone())
@@ -759,11 +899,16 @@ impl Inner {
                         Some(group) => Work::Group(group),
                         None => Work::Single(params),
                     };
-                    self.commit(target, handle, work, idempotency, &after).await
+                    let performed = self.work(target, &handle, work, idempotency, &after).await;
+                    Ok(Stage::Performed(handle, performed))
                 }
             }
         };
-        timed(def, body).await
+        let stage = timed(def.limits().timeout, body).await?;
+        match stage {
+            Stage::Ended(executed) => Ok(*executed),
+            Stage::Performed(handle, performed) => self.settle(handle, performed, &after).await,
+        }
     }
 
     async fn idempotency_ttl(&self) -> Result<chrono::Duration, KeelError> {
@@ -782,47 +927,43 @@ impl Inner {
         Ok(idempotency::ttl(setting))
     }
 
-    async fn commit(
+    async fn work(
         self: &Arc<Self>,
         target: &Target<'_>,
-        handle: CallHandle,
+        handle: &CallHandle,
         work: Work,
         idempotency: Option<idempotency::Keyed>,
         after: &Shared,
-    ) -> Result<Executed, KeelError> {
-        let principal = handle.principal().clone();
-        let performed = async {
-            let Performed {
-                data,
-                download,
-                lines,
-            } = match work {
-                Work::Single(params) => self.perform(target, &handle, params, after).await?,
-                Work::Group(group) => self.perform_group(target, &handle, group, after).await?,
-            };
-            if let Some(keyed) = idempotency {
-                let mut stored = data.clone();
-                target.prepared.result.mask_once(&mut stored);
-                if let idempotency::Recorded::Taken = idempotency::record(
-                    handle.db(),
-                    principal.id,
-                    &keyed,
-                    target.function.name(),
-                    &stored,
-                    self.clock.now(),
-                )
-                .await?
-                {
-                    return Err(KeelError::conflict(idempotency::RACE_KEY));
-                }
+    ) -> Result<Performed, KeelError> {
+        let performed = match work {
+            Work::Single(params) => self.perform(target, handle, params, after).await?,
+            Work::Group(group) => self.perform_group(target, handle, group, after).await?,
+        };
+        if let Some(keyed) = idempotency {
+            let mut stored = performed.data.clone();
+            target.prepared.result.mask_once(&mut stored);
+            if let idempotency::Recorded::Taken = idempotency::record(
+                handle.db(),
+                handle.principal().id,
+                &keyed,
+                target.function.name(),
+                &stored,
+                self.clock.now(),
+            )
+            .await?
+            {
+                return Err(KeelError::conflict(idempotency::RACE_KEY));
             }
-            Ok::<Performed, KeelError>(Performed {
-                data,
-                download,
-                lines,
-            })
         }
-        .await;
+        Ok(performed)
+    }
+
+    async fn settle(
+        &self,
+        handle: CallHandle,
+        performed: Result<Performed, KeelError>,
+        after: &Shared,
+    ) -> Result<Executed, KeelError> {
         let outcome = match performed {
             Ok(Performed {
                 data,
@@ -1205,7 +1346,7 @@ impl Inner {
                 shared.wrote(seq);
             }
         }
-        self.project(target, handle.principal().level, &mut data);
+        self.project(target, handle.principal(), &mut data);
         Ok(Performed {
             data,
             download,
@@ -1213,12 +1354,17 @@ impl Inner {
         })
     }
 
-    fn project(&self, target: &Target<'_>, level: Level, data: &mut Value) {
+    fn project(&self, target: &Target<'_>, principal: &Principal, data: &mut Value) {
+        let level = principal.level;
         target.prepared.result.strip(level, data);
         target.prepared.result.mask(data);
         if let Some(spec) = target.function.def().list_spec() {
             let result = &target.prepared.result;
             list::totals(spec, |key| result.row_visible(key, level), data);
+        }
+        if target.function.def().kind() == Kind::List {
+            let projection = Projection::new(&self.registry, principal);
+            list::notice(data, |screen| projection.callable(screen));
         }
     }
 
@@ -1284,10 +1430,10 @@ impl Inner {
 }
 
 async fn timed<T>(
-    def: &FunctionDef,
+    limit: Option<Duration>,
     body: impl Future<Output = Result<T, KeelError>>,
 ) -> Result<T, KeelError> {
-    match def.limits().timeout {
+    match limit {
         Some(limit) => tokio::time::timeout(limit, body)
             .await
             .map_err(|_| KeelError::unavailable("keel.error.timeout"))?,
@@ -1299,8 +1445,12 @@ fn take(after: &Shared) -> Vec<AfterCommitHook> {
     std::mem::take(&mut *after.after.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-fn replay(record: idempotency::Record, func: &str, hash: &str) -> Result<Executed, KeelError> {
-    if record.func == func && record.request_hash == hash {
+fn replay(
+    record: idempotency::Record,
+    func: &str,
+    fingerprint: &idempotency::Fingerprint,
+) -> Result<Executed, KeelError> {
+    if record.func == func && fingerprint.matches(&record.request_hash) {
         Ok(Executed {
             data: record.response,
             replay: true,
@@ -1443,17 +1593,30 @@ mod tests {
 
     #[test]
     fn a_replay_needs_the_same_function_and_the_same_body() {
+        let key = crate::secret::Key::from_slice(&[1; 32]).unwrap();
+        let fingerprints = idempotency::Fingerprints::new(&key);
+        let of = |params: Value| {
+            fingerprints.of(
+                Id::ROOT_ACCOUNT,
+                "order-1",
+                "t.item.edit",
+                Level::User,
+                &params,
+            )
+        };
+        let body = of(json!({ "title": "x" }));
+        let other = of(json!({ "title": "y" }));
         let record = || idempotency::Record {
             func: "t.item.edit".into(),
-            request_hash: "abc".into(),
+            request_hash: body.recorded().to_owned(),
             response: json!({ "id": 1 }),
         };
-        let executed = replay(record(), "t.item.edit", "abc").unwrap();
+        let executed = replay(record(), "t.item.edit", &body).unwrap();
         assert!(executed.replay);
         assert_eq!(executed.data, json!({ "id": 1 }));
-        for (func, hash) in [("t.item.edit", "xyz"), ("t.item.delete", "abc")] {
-            let Err(error) = replay(record(), func, hash) else {
-                panic!("{func} with body {hash} must not replay");
+        for (func, fingerprint) in [("t.item.edit", &other), ("t.item.delete", &body)] {
+            let Err(error) = replay(record(), func, fingerprint) else {
+                panic!("{func} must not replay");
             };
             assert_eq!(error.code(), ErrorCode::IdempotencyMismatch);
         }

@@ -1,0 +1,323 @@
+{
+  "keel": 1,
+  "name": "kube.backend_tls_policy.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_KubeObjectRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "KubeObjectRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": true
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.backend_tls_policy.list.title",
+    "search": [
+      "name",
+      "namespace"
+    ],
+    "scope": [
+      "cluster",
+      "namespaces"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "kube.object.get",
+          "params": {
+            "id": "$object",
+            "cluster": "$screen.params.cluster"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "namespace",
+        "type": "text",
+        "sortable": true,
+        "filter": {
+          "remote": "kube.namespace.options",
+          "unless": "cluster"
+        },
+        "pinned": "kube.object.anywhere"
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "open",
+        "role": "child",
+        "screen": "kube.object.get",
+        "icon": "folder-open",
+        "default": true,
+        "params": {
+          "id": "$object",
+          "cluster": "$screen.params.cluster"
+        },
+        "hidden_if": {
+          "eq": [
+            "object",
+            null
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "kube.object.create",
+        "icon": "plus",
+        "params": {
+          "cluster": "$screen.params.cluster",
+          "namespaces": "$screen.params.namespaces",
+          "kind": "backend_tls_policy"
+        }
+      }
+    ],
+    "row_actions": [
+      "open"
+    ],
+    "empty": {
+      "title": "kube.backend_tls_policy.empty"
+    },
+    "invalidate_on": [
+      "kube.object.*",
+      "kube.workload.*",
+      "kube.cluster.*"
+    ],
+    "paging": "scroll",
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$object",
+        "cluster": "$screen.params.cluster"
+      }
+    }
+  }
+}

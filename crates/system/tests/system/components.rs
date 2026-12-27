@@ -36,6 +36,7 @@ static PRODUCT: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[&YARD, &super::svc::DEPOT],
+    companion: false,
     bridges: &[],
     menu: &[],
     levels: LevelLabels {

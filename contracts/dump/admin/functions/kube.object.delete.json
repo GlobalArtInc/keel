@@ -1,0 +1,123 @@
+{
+  "keel": 1,
+  "name": "kube.object.delete",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.delete"
+  },
+  "key": "ids",
+  "params": {
+    "title": "KubeObjectDelete",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 50
+      },
+      "managed": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "required": [
+      "ids"
+    ]
+  },
+  "result": {
+    "title": "KubeObjectsDeleted",
+    "type": "object",
+    "properties": {
+      "deleted": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
+      "results": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectDeleted"
+        }
+      },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      }
+    },
+    "required": [
+      "deleted",
+      "results",
+      "notices"
+    ],
+    "$defs": {
+      "KubeObjectDeleted": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/$defs/KubeObjectFate"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "kind",
+          "name",
+          "outcome"
+        ]
+      },
+      "KubeObjectFate": {
+        "type": "string",
+        "enum": [
+          "deleted",
+          "gone",
+          "replaced",
+          "managed",
+          "refused",
+          "unsent",
+          "lost"
+        ]
+      }
+    }
+  }
+}

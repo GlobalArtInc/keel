@@ -22,6 +22,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Transport for S {}
 pub struct TestPipe {
     socket: WebSocketStream<Box<dyn Transport>>,
     protocol: Option<String>,
+    accept: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,8 +53,37 @@ impl TestPipe {
         within("the handshake", handshake(Box::new(stream), path, headers)).await
     }
 
+    pub(crate) async fn upgraded<S>(
+        stream: S,
+        protocol: Option<String>,
+        accept: Option<String>,
+    ) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::speaking(Box::new(stream), Vec::new(), protocol, accept).await
+    }
+
+    async fn speaking(
+        stream: Box<dyn Transport>,
+        heard: Vec<u8>,
+        protocol: Option<String>,
+        accept: Option<String>,
+    ) -> Self {
+        let socket = WebSocketStream::from_partially_read(stream, heard, Role::Client, None).await;
+        Self {
+            socket,
+            protocol,
+            accept,
+        }
+    }
+
     pub fn protocol(&self) -> Option<&str> {
         self.protocol.as_deref()
+    }
+
+    pub fn accept(&self) -> Option<&str> {
+        self.accept.as_deref()
     }
 
     pub async fn send(&mut self, bytes: &[u8]) {
@@ -176,15 +206,21 @@ async fn handshake(
         return Err(answer);
     }
 
+    let accepts: Vec<&str> = answer
+        .headers
+        .iter()
+        .filter(|(name, _)| name == "sec-websocket-accept")
+        .map(|(_, value)| value.as_str())
+        .collect();
     assert_eq!(
-        answer.header("sec-websocket-accept"),
-        Some(ACCEPT),
+        accepts,
+        [ACCEPT],
         "the server accepted {path} with a wrong key"
     );
     let protocol = answer.header("sec-websocket-protocol").map(str::to_owned);
+    let accept = Some(ACCEPT.to_owned());
     let rest = raw.split_off(body_start);
-    let socket = WebSocketStream::from_partially_read(stream, rest, Role::Client, None).await;
-    Ok(TestPipe { socket, protocol })
+    Ok(TestPipe::speaking(stream, rest, protocol, accept).await)
 }
 
 async fn read_more(stream: &mut Box<dyn Transport>, raw: &mut Vec<u8>, path: &str) {

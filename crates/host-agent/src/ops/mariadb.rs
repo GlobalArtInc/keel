@@ -135,6 +135,13 @@ enum Mode<'a> {
     Bare,
 }
 
+pub(super) fn copies(args: &Value) -> bool {
+    matches!(
+        args.get("statement").and_then(Value::as_str),
+        Some("dump" | "import")
+    )
+}
+
 pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
     let scope = Scope::of(call)?;
     match statement {

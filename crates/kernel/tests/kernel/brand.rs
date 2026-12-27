@@ -25,6 +25,7 @@ static DEMO_BUNDLE: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[],
+    companion: false,
     bridges: &[],
     menu: &[],
     levels: LevelLabels {
@@ -58,6 +59,7 @@ static BARE_BUNDLE: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[],
+    companion: false,
     bridges: &[],
     menu: &[],
     levels: LevelLabels {
@@ -98,6 +100,7 @@ static FRONT_BUNDLE: ProductManifest = ProductManifest {
         chroma: 0.12,
     },
     modules: &[],
+    companion: false,
     bridges: &[Bridge {
         to: "bare",
         local: &FRONT_LOCAL,

@@ -55,6 +55,7 @@ impl Remote {
             kind: self.kind,
             host: self.target.host.clone(),
             port: self.target.port,
+            socket: None,
             login: self.target.login.clone(),
             password: Password::new(self.target.password.clone()),
             maintenance_db: "postgres".to_owned(),

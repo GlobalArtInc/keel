@@ -122,7 +122,7 @@ async fn linked(bind: &BindProvider, following: &Following, db: &Db) -> Result<H
     let Some(links) = bind.links()? else {
         return Ok(HashSet::new());
     };
-    if following.is_paused() {
+    if following.is_paused() || bind.paused()? {
         return Ok(HashSet::new());
     }
     let rows = primary::linked(db).await?;

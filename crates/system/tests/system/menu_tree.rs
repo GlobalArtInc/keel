@@ -55,8 +55,7 @@ fn expected(groups: Spec<'_>) -> Tree {
 }
 
 #[tokio::test]
-async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_section_without_tabs_is_dropped()
- {
+async fn the_platform_menu_is_three_groups_cut_by_level_and_a_section_with_one_tab_is_that_tab() {
     let harness = Harness::new()
         .module(&auth::MODULE)
         .module(&settings::MODULE)
@@ -103,15 +102,11 @@ async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_sectio
                 "monitor",
                 &[
                     ("monitor/problems", &[]),
-                    (
-                        "monitor/tasks",
-                        &["monitor/tasks/queue", "monitor/tasks/cron"]
-                    ),
-                    (
-                        "monitor/logs",
-                        &["monitor/logs/audit", "monitor/logs/server"]
-                    ),
                     ("monitor/health", &[]),
+                    ("monitor/tasks", &[]),
+                    ("monitor/schedule", &[]),
+                    ("monitor/audit", &[]),
+                    ("monitor/server-log", &[]),
                 ]
             ),
             (
@@ -161,8 +156,8 @@ async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_sectio
                 "monitor",
                 &[
                     ("monitor/problems", &[]),
-                    ("monitor/tasks", &["monitor/tasks/queue"]),
-                    ("monitor/logs", &["monitor/logs/audit"]),
+                    ("monitor/tasks", &[]),
+                    ("monitor/audit", &[]),
                 ]
             ),
             (
@@ -192,14 +187,11 @@ async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_sectio
                 "monitor",
                 &[
                     ("monitor/problems", &[]),
-                    ("monitor/tasks", &["monitor/tasks/queue"]),
-                    ("monitor/logs", &["monitor/logs/audit"]),
+                    ("monitor/tasks", &[]),
+                    ("monitor/audit", &[]),
                 ]
             ),
-            (
-                "system",
-                &[("system/settings", &["system/settings/webhooks"])]
-            ),
+            ("system", &[("system/settings/webhooks", &[])]),
         ])
     );
 }

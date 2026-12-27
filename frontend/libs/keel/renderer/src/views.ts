@@ -14,6 +14,20 @@ export interface KeelView {
   func: string;
   component: Type<unknown>;
   title?: string;
+  aside?: boolean;
+}
+
+export interface KeelUnsaved {
+  unsaved(): boolean;
+}
+
+export function isKeelUnsaved(value: unknown): value is KeelUnsaved {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'unsaved' in value &&
+    typeof value.unsaved === 'function'
+  );
 }
 
 export interface KeelViewContext {

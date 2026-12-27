@@ -1,0 +1,254 @@
+{
+  "keel": 1,
+  "name": "containers.stack.get",
+  "module": "containers_stack",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.stack.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersStackPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersStack",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      },
+      "serverName": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "revision": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "applied": {
+        "type": "boolean"
+      },
+      "file": {
+        "type": "string"
+      },
+      "appliedFile": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "variables": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackVariable"
+        }
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackFile"
+        }
+      },
+      "containers": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackMember"
+        }
+      },
+      "volumes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "operation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ContainersStackOperation"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "canStart": {
+        "type": "boolean"
+      },
+      "canStop": {
+        "type": "boolean"
+      },
+      "canRestart": {
+        "type": "boolean"
+      },
+      "canRemove": {
+        "type": "boolean"
+      },
+      "canDelete": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "server",
+      "serverName",
+      "name",
+      "state",
+      "revision",
+      "applied",
+      "file",
+      "variables",
+      "files",
+      "containers",
+      "volumes",
+      "canStart",
+      "canStop",
+      "canRestart",
+      "canRemove",
+      "canDelete"
+    ],
+    "$defs": {
+      "ContainersStackVariable": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "secret",
+          "set"
+        ]
+      },
+      "ContainersStackFile": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "secret",
+          "set"
+        ]
+      },
+      "ContainersStackMember": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "health": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "memoryUsed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ]
+      },
+      "ContainersStackOperation": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "function": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task",
+          "function"
+        ]
+      }
+    }
+  }
+}

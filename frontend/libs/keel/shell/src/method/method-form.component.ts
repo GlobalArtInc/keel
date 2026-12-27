@@ -17,6 +17,7 @@ import {
   KeelCallError,
   KeelDescriptors,
   KeelI18n,
+  keyedOptions,
   type CallOptions,
 } from '@globalart/keel/client';
 import {
@@ -510,9 +511,8 @@ export class KeelMethodFormComponent {
     }
     this.idempotencyKey ??= newIdempotencyKey();
     this.busy.set('save');
-    const envelope = await this.call(this.func, this.body(form), {
-      idempotencyKey: this.idempotencyKey,
-    });
+    const options = keyedOptions(form.descriptor, this.idempotencyKey);
+    const envelope = await this.call(this.func, this.body(form), options);
     this.busy.set(null);
     if (!envelope.ok) {
       if (!this.destroyed) {

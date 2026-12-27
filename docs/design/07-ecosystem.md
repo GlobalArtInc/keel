@@ -339,7 +339,9 @@ header no contribution accepts, which is the case of any credential other than a
 declines a token without `onBehalf` before it parses the header or looks anything up, so such a
 token probes neither the grammar nor the external ids. The same resolution serves the call route,
 the raw routes, the event stream and the function streams, and a stream re-resolves the header at
-each keep-alive and closes on a refusal.
+each keep-alive and closes on a refusal. A byte stream wants the same header again in the handshake
+that presents its ticket and re-resolves it at every check of its access
+([10-contracts.md](10-contracts.md), "Byte streams").
 
 On-behalf is restricted by origin. An origin names the calling peer when its instance part equals
 the instance id pinned for the link; the name part is a label the peer chooses, by convention the
@@ -421,7 +423,7 @@ The browser navigates to `/login?key=…`. That request is a `GET` and does not 
 returns a page which, from the installation's own origin, performs `POST auth.key.redeem`. The
 detour is required by the CSRF policy: every request without a Bearer token is checked by
 `Sec-Fetch-Site` and `Origin` ([10-contracts.md](10-contracts.md)), and a navigation arriving
-from the peer's site would fail that check if the navigation itself created the session. The key
+from a peer of another domain would fail that check if the navigation itself created the session. The key
 is consumed at first use, with one conditional update so that two concurrent redeems end with
 one session, and is bound to the `redirect` given at issue time; the redeem answers `{ redirect,
 principal, issuedBy }`. The session that results is an ordinary `ks_` session; the audit record
@@ -1047,6 +1049,31 @@ to the error code `peer` (`502`) in the caller's envelope. Because errors travel
 field paths, a validation error from the DNS side is shown on the matching field of the hosting
 form; M6 is accepted only when a DNS error reaches the hosting form as a key on a field.
 
+## An application to hosting: a published site
+
+A module that runs applications gives one of them a domain through `hosting-web` and never writes a
+server block itself. It calls `hosting.site.publish`, `hosting.site.retarget` and
+`hosting.site.unpublish` ([05-modules.md](05-modules.md)) through the hidden `Caller`, under the
+principal of the customer, whose level, permissions, account and limits therefore apply; the functions
+are `internal`, so the same customer cannot call them. The calling module answers for two things the
+functions cannot see:
+
+- the address belongs to an application of that account. `hosting-web` knows which networks and ports
+  are admitted and not who listens there;
+- an address that was given up is not handed to another application while a server block may still
+  name it. After `hosting.site.unpublish`, which answers `{ state: "removing" }` before the block is
+  replaced, the port is free when the row of the site is gone, and not before; after
+  `hosting.site.retarget` the old port is free when the site is `active` with the new address. The
+  processes nginx had before the reload still finish the requests they have begun, so the port goes to
+  another application no sooner than 60 seconds after the answer that showed it free.
+
+`origin` ties the site to the application: a call with another `origin` does not find it. One
+application may have several domains, each a site of its own.
+
+A zone asked for with `dnsZone` goes through `DnsProvider` as for any site. With `dns-peer` its
+pre-check before the transaction is a hook of `hosting.site.create` alone, so what the neighbour
+refuses for a published site shows as the DNS error of the site after the commit.
+
 ## DNS to DNS: secondary servers
 
 An installation with `dns` enabled, KeelDNS alone or KeelPanel with its own `dns`, may hand its
@@ -1620,14 +1647,14 @@ zones raises one warning:
 A sync that succeeds after one that failed clears `error` and `error_params`, so an `error` without
 `failed_at` is the check's.
 
-The menu group `dns` reads as one section: the section `dns/zones` is the single sidebar item
-"DNS" (icon `network`, order 45) and holds the tabs `dns/zones/list`, which opens
-`dns.zone.browse`, `dns/zones/report` and `dns/zones/templates`, after the report. A level that
-sees one tab of a section gets a plain item without the tab strip. There is no section for servers:
-the Zones list carries the buttons Settings (`dns.settings.edit`), Secondary servers
-(`dns.secondary.list`) and Primary servers (`dns.primary.list`) above the table, each opening its
-screen as a child with a back arrow, and the projection drops the ones the caller cannot call, so a
-user and a reseller see none. `dns.replica.list` and `dns.replica.get` stay as API without a menu
+The menu group `dns` reads as one section: the section `dns/zones` is the area "DNS" of the menu
+(icon `network`), whose entries are `dns/zones/list`, which
+opens `dns.zone.browse`, `dns/zones/templates`, `dns/zones/secondary` (`dns.secondary.list`),
+`dns/zones/report` and `dns/zones/nameservers`, the form `dns.settings.edit` under the label
+"Name servers". A user and a reseller see Zones, Templates and Report. The Zones list carries the
+buttons Settings (`dns.settings.edit`), Secondary servers (`dns.secondary.list`) and Primary servers
+(`dns.primary.list`) above the table, each opening its screen as a child with a back arrow, and the
+projection drops the ones the caller cannot call, so a user and a reseller see none. `dns.replica.list` and `dns.replica.get` stay as API without a menu
 node; the received zones are rows of the Zones list.
 
 **The Zones and records screens.** The list is full width, without a detail panel. The name of an own

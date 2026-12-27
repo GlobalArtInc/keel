@@ -18,6 +18,15 @@ pub(crate) const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
 pub(crate) const ERROR_EXISTS: &str = "host.error.exists";
 pub(crate) const ERROR_TIMEOUT: &str = "host.error.timeout";
 pub(crate) const ERROR_BUSY: &str = "host.error.busy";
+pub(crate) const ERROR_CONFLICT: &str = "host.error.conflict";
+pub(crate) const ERROR_INTERRUPTED: &str = "host.error.interrupted";
+pub(crate) const ERROR_NO_SPACE: &str = "host.error.no_space";
+pub(crate) const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
+pub(crate) const ERROR_CONFIG_BROKEN: &str = "host.error.config_broken";
+pub(crate) const ERROR_PORT: &str = "host.error.port";
+pub(crate) const ERROR_HELD: &str = "host.error.held";
+pub(crate) const ERROR_FOREIGN: &str = "host.error.foreign";
+pub(crate) const ERROR_STOPPED: &str = "host.error.stopped";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

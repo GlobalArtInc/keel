@@ -2,15 +2,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keel_types::expr::ParseError;
 use keel_types::ui::{
-    Action as WireAction, Band as WireBand, Chart as WireChart, ChartType, Column as WireColumn,
-    ColumnFilter, ColumnType, Confirm, ConfirmDetails, Empty, ExportFormat, FieldUi, InlineEdit,
-    Layout, Link, NoteTone, PageNote, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
+    Action as WireAction, AfterAction, Band as WireBand, Chart as WireChart, ChartType,
+    Column as WireColumn, ColumnFilter, ColumnType, Confirm, ConfirmDetails, Empty, ExportFormat,
+    FieldUi, InlineEdit, Layout, Link, NoteTone, PageNote, Paging, ScreenPage, ScreenResult,
+    ScreenUi, Tone, Total,
 };
 use keel_types::ui::{ColumnLink, HUE_MAX, HUE_MIN};
 use keel_types::{Access, Expr, Level, MemberAccess};
 use serde_json::{Map, Value};
 
 use crate::registrar::MenuNode;
+
+const RESERVED_SCOPE: &str = "search";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiDef {
@@ -169,6 +172,9 @@ impl UiDef {
         if let Some(mistake) = self.mistakes.first() {
             return Err(UiError::Misuse(mistake.clone()));
         }
+        check_scope(&self.screen.scope)?;
+        check_pinned(&self.screen)?;
+        check_unless(&self.screen)?;
         let mut screen = self.screen.clone();
         let row_known: BTreeSet<String> = known.union(row_fields).cloned().collect();
         for source in &self.links {
@@ -222,7 +228,7 @@ impl UiDef {
                         &format!("column {} link param {key}", column.key),
                         value,
                         LINK_VARIABLES,
-                        |token| token == "$id",
+                        |token| link_token(token, row_fields),
                     )?;
                 }
             }
@@ -232,19 +238,26 @@ impl UiDef {
                         &format!("column {} link {index} param {key}", column.key),
                         value,
                         LINK_VARIABLES,
-                        |token| token == "$id",
+                        |token| link_token(token, row_fields),
                     )?;
                 }
             }
         }
         if let Some(link) = &screen.detail {
+            let keyed = screen.layout == Some(Layout::MasterDetail);
+            let allowed = if keyed {
+                DETAIL_VARIABLES
+            } else {
+                LINK_VARIABLES
+            };
             for (key, value) in &link.params {
-                check_token(
-                    &format!("detail param {key}"),
-                    value,
-                    LINK_VARIABLES,
-                    |token| token == "$id",
-                )?;
+                check_token(&format!("detail param {key}"), value, allowed, |token| {
+                    if keyed {
+                        token == "$id" || linked_screen_token(token)
+                    } else {
+                        link_token(token, row_fields)
+                    }
+                })?;
             }
         }
         for (target, expr) in attached(&screen) {
@@ -294,6 +307,54 @@ impl UiDef {
         }
         self.screen.actions.push(action.inner);
     }
+}
+
+fn check_scope(names: &[String]) -> Result<(), UiError> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        let mistake = if name.trim().is_empty() {
+            "the scope of the list has an empty name".to_owned()
+        } else if name == RESERVED_SCOPE {
+            format!("the scope of the list names {name}, which is the search text of the list")
+        } else if !seen.insert(name) {
+            format!("the scope of the list names {name} twice")
+        } else {
+            continue;
+        };
+        return Err(UiError::Misuse(mistake));
+    }
+    Ok(())
+}
+
+fn check_pinned(screen: &ScreenUi) -> Result<(), UiError> {
+    let banded = screen.bands.iter().flat_map(|band| &band.columns);
+    match screen
+        .columns
+        .iter()
+        .chain(banded)
+        .find(|column| column.pinned.is_some() && column.filter.is_none())
+    {
+        Some(column) => Err(UiError::Misuse(format!(
+            "column {} is pinned but has no filter",
+            column.key
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn check_unless(screen: &ScreenUi) -> Result<(), UiError> {
+    let banded = screen.bands.iter().flat_map(|band| &band.columns);
+    for column in screen.columns.iter().chain(banded) {
+        if let Some(param) = column.filter.as_ref().and_then(ColumnFilter::unless)
+            && !screen.scope.iter().any(|name| name == param)
+        {
+            return Err(UiError::Misuse(format!(
+                "the filter of column {} gives way to {param}, which the scope of the list does not name",
+                column.key
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn check(
@@ -461,7 +522,8 @@ const CONDITION_VARIABLES: &str = "$mode, $principal.level and $screen.params.<n
 pub const SELECTED_TOKEN: &str = "$selected";
 
 const ACTION_VARIABLES: &str = "$id, $selected, $<row field> and $screen.params.<name>";
-const LINK_VARIABLES: &str = "$id";
+const LINK_VARIABLES: &str = "$id, $<row field>, $screen.params.<name> and $screen.params.<name>?";
+const DETAIL_VARIABLES: &str = "$id, $screen.params.<name> and $screen.params.<name>?";
 
 fn check_token(
     target: &str,
@@ -490,10 +552,18 @@ fn row_token(token: &str, row_fields: &BTreeSet<String>) -> bool {
             .is_some_and(|name| row_fields.contains(name))
 }
 
+fn link_token(token: &str, row_fields: &BTreeSet<String>) -> bool {
+    token != SELECTED_TOKEN && (row_token(token, row_fields) || linked_screen_token(token))
+}
+
+fn linked_screen_token(token: &str) -> bool {
+    screen_token(token.strip_suffix('?').unwrap_or(token))
+}
+
 fn screen_token(token: &str) -> bool {
     token
         .strip_prefix("$screen.params.")
-        .is_some_and(|name| !name.is_empty())
+        .is_some_and(|name| !name.is_empty() && !name.ends_with('?'))
 }
 
 fn root_segment(variable: &str) -> &str {
@@ -822,6 +892,13 @@ impl ActionScreen {
         self.def.screen.result = Some(result);
         self
     }
+
+    pub fn after(mut self, func: &str) -> Self {
+        self.def.screen.after = Some(AfterAction {
+            function: func.to_owned(),
+        });
+        self
+    }
 }
 
 impl From<ActionScreen> for UiDef {
@@ -887,7 +964,17 @@ impl List {
         self
     }
 
+    pub fn scope<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.def.screen.scope = names.into_iter().map(Into::into).collect();
+        self
+    }
+
     pub fn column(mut self, column: Column) -> Self {
+        let column = column.settled();
         self.def.screen.columns.push(column.inner);
         self.def.links.extend(column.links);
         self.def.mistakes.extend(column.mistakes);
@@ -930,6 +1017,11 @@ impl List {
         self
     }
 
+    pub fn continuous(mut self) -> Self {
+        self.def.screen.paging = Some(Paging::Scroll);
+        self
+    }
+
     pub fn tree(mut self, parent: &str) -> Self {
         self.def.screen.layout = Some(Layout::Tree);
         self.def.screen.parent = Some(parent.to_owned());
@@ -941,6 +1033,25 @@ impl List {
         I: IntoIterator<Item = (&'a str, &'a str)>,
     {
         self.def.screen.layout = Some(Layout::MasterDetail);
+        self.detail(screen, params)
+    }
+
+    pub fn aside<'a, I>(self, screen: &str, params: I) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        self.detail(screen, params)
+    }
+
+    fn detail<'a, I>(mut self, screen: &str, params: I) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        if self.def.screen.detail.is_some() {
+            self.def.mistakes.push(format!(
+                "detail {screen:?} follows another: a list takes one aside or master_detail"
+            ));
+        }
         self.def.screen.detail = Some(Link {
             screen: screen.to_owned(),
             params: string_map(params),
@@ -1018,6 +1129,7 @@ impl Band {
     }
 
     pub fn column(mut self, column: Column) -> Self {
+        let column = column.settled();
         self.inner.columns.push(column.inner);
         self.links.extend(column.links);
         self.mistakes.extend(column.mistakes);
@@ -1062,6 +1174,7 @@ impl Chart {
 #[derive(Clone, Debug)]
 pub struct Column {
     inner: WireColumn,
+    unless: Option<String>,
     links: Vec<LinkSource>,
     mistakes: Vec<String>,
 }
@@ -1069,6 +1182,7 @@ pub struct Column {
 impl Column {
     pub fn new(key: &str, kind: ColumnType) -> Self {
         Self {
+            unless: None,
             links: Vec::new(),
             mistakes: Vec::new(),
             inner: WireColumn {
@@ -1091,6 +1205,8 @@ impl Column {
                 component: None,
                 beside: false,
                 text_from: None,
+                nested_from: None,
+                pinned: None,
             },
         }
     }
@@ -1186,6 +1302,17 @@ impl Column {
         self
     }
 
+    pub fn nested_from(mut self, field: &str) -> Self {
+        if !matches!(self.inner.kind, ColumnType::Text | ColumnType::Link) {
+            self.mistakes.push(format!(
+                "column {} nests rows but is not a text or link column",
+                self.inner.key
+            ));
+        }
+        self.inner.nested_from = Some(field.to_owned());
+        self
+    }
+
     pub fn empty_text(mut self, key: &str) -> Self {
         if !matches!(
             self.inner.kind,
@@ -1262,6 +1389,7 @@ impl Column {
     {
         self.inner.filter = Some(ColumnFilter::Options {
             options: options.into_iter().map(Into::into).collect(),
+            unless: None,
         });
         self
     }
@@ -1269,7 +1397,34 @@ impl Column {
     pub fn filter_remote(mut self, func: &str) -> Self {
         self.inner.filter = Some(ColumnFilter::Remote {
             remote: func.to_owned(),
+            unless: None,
         });
+        self
+    }
+
+    pub fn filter_unless(mut self, param: &str) -> Self {
+        self.unless = Some(param.to_owned());
+        self
+    }
+
+    fn settled(mut self) -> Self {
+        let Some(param) = self.unless.take() else {
+            return self;
+        };
+        match &mut self.inner.filter {
+            Some(ColumnFilter::Options { unless, .. } | ColumnFilter::Remote { unless, .. }) => {
+                *unless = Some(param);
+            }
+            None => self.mistakes.push(format!(
+                "column {} names {param} for its filter but has no filter",
+                self.inner.key
+            )),
+        }
+        self
+    }
+
+    pub fn pinned(mut self, empty: &str) -> Self {
+        self.inner.pinned = Some(empty.to_owned());
         self
     }
 
@@ -1518,6 +1673,36 @@ mod tests {
     }
 
     #[test]
+    fn a_list_opens_its_rows_beside_itself_without_a_layout() {
+        let beside: UiDef = List::new("dns.zone.list.title")
+            .aside("dns.zone.get", [("id", "$id")])
+            .into();
+        assert_eq!(
+            serde_json::to_value(beside.compile(&BTreeSet::new()).expect("compiles"))
+                .expect("json"),
+            json!({
+                "title": "dns.zone.list.title",
+                "detail": { "screen": "dns.zone.get", "params": { "id": "$id" } }
+            })
+        );
+    }
+
+    #[test]
+    fn a_list_takes_one_detail() {
+        let list = || List::new("t");
+        for twice in [
+            list().aside("m.r.get", []).master_detail("m.r.list", []),
+            list().master_detail("m.r.list", []).aside("m.r.get", []),
+        ] {
+            let def: UiDef = twice.into();
+            assert!(matches!(
+                def.compile(&BTreeSet::new()),
+                Err(UiError::Misuse(_))
+            ));
+        }
+    }
+
+    #[test]
     fn form_conditions_are_kept_as_sources_until_compiled() {
         let def = zone_edit();
         assert_eq!(
@@ -1705,7 +1890,7 @@ mod tests {
     }
 
     #[test]
-    fn link_alternatives_keep_their_order_and_take_only_the_row_id_as_a_token() {
+    fn link_alternatives_keep_their_order_and_a_refused_param_names_its_link() {
         let list = |value: &str| -> UiDef {
             List::new("t")
                 .column(
@@ -1845,6 +2030,25 @@ mod tests {
     }
 
     #[test]
+    fn a_text_or_link_column_nests_rows_by_a_field_and_no_other_kind_does() {
+        let list = |kind| -> UiDef {
+            List::new("t")
+                .column(Column::new("name", kind).nested_from("program"))
+                .into()
+        };
+        for kind in [ColumnType::Text, ColumnType::Link] {
+            let def = list(kind);
+            let screen = def.compile(&def.column_keys()).expect("admitted");
+            assert_eq!(screen.columns[0].nested_from.as_deref(), Some("program"));
+        }
+        let def = list(ColumnType::Status);
+        assert!(matches!(
+            def.compile(&def.column_keys()),
+            Err(UiError::Misuse(message)) if message.contains("nests rows but is not a text or link column")
+        ));
+    }
+
+    #[test]
     fn a_column_names_its_component_and_only_a_status_stands_beside_the_name_or_takes_its_word() {
         let state = |kind| Column::new("state", kind).component("m.e");
         let def: UiDef = List::new("t")
@@ -1871,6 +2075,31 @@ mod tests {
     }
 
     #[test]
+    fn the_scope_of_a_list_is_a_set_of_names_without_an_empty_or_the_reserved_one() {
+        let compiled = |names: &[&str]| {
+            let def: UiDef = List::new("t").scope(names.iter().copied()).into();
+            let built = def.compile(&def.column_keys());
+            let given = UiDef::compiled(def.screen().clone()).compile(&BTreeSet::new());
+            assert_eq!(built.is_ok(), given.is_ok());
+            built
+        };
+        assert_eq!(
+            compiled(&["cluster", "server"]).unwrap().scope,
+            ["cluster", "server"]
+        );
+        for (names, mistake) in [
+            (&["cluster", " "][..], "an empty name"),
+            (&["cluster", "cluster"][..], "names cluster twice"),
+            (&["search"][..], "names search"),
+        ] {
+            assert!(matches!(
+                compiled(names),
+                Err(UiError::Misuse(message)) if message.contains(mistake)
+            ));
+        }
+    }
+
+    #[test]
     fn a_relative_column_must_hold_moments() {
         let def: UiDef = List::new("t")
             .column(Column::new("seen", ColumnType::Datetime).relative())
@@ -1886,6 +2115,57 @@ mod tests {
                 Err(UiError::Misuse(message)) if message.contains("not a datetime column")
             ));
         }
+    }
+
+    #[test]
+    fn a_pinned_column_must_have_a_filter_in_whatever_order_the_two_are_declared() {
+        let pinned = || Column::new("place", ColumnType::Text).pinned("m.r.anywhere");
+        for column in [
+            pinned().filter_remote("m.places"),
+            Column::new("place", ColumnType::Text)
+                .filter_options(["a"])
+                .pinned("m.r.anywhere"),
+        ] {
+            let def: UiDef = List::new("t").column(column).into();
+            let screen = def.compile(&def.column_keys()).unwrap();
+            assert_eq!(screen.columns[0].pinned.as_deref(), Some("m.r.anywhere"));
+        }
+        let def: UiDef = List::new("t").column(pinned()).into();
+        for def in [UiDef::compiled(def.screen().clone()), def] {
+            assert!(matches!(
+                def.compile(&def.column_keys()),
+                Err(UiError::Misuse(message)) if message.contains("is pinned but has no filter")
+            ));
+        }
+    }
+
+    #[test]
+    fn a_filter_gives_way_only_to_a_name_in_the_scope_of_its_list() {
+        let place = || Column::new("place", ColumnType::Text).filter_unless("cluster");
+        let list = |column: Column| List::new("t").column(column);
+        for column in [
+            place().filter_remote("m.places").pinned("m.r.anywhere"),
+            place().filter_options(["a"]),
+        ] {
+            let def: UiDef = list(column).scope(["cluster"]).into();
+            let screen = def.compile(&def.column_keys()).unwrap();
+            let filter = screen.columns[0].filter.as_ref().unwrap();
+            assert_eq!(filter.unless(), Some("cluster"));
+        }
+        let def: UiDef = list(place().filter_remote("m.places"))
+            .scope(["server"])
+            .into();
+        for def in [UiDef::compiled(def.screen().clone()), def] {
+            assert!(matches!(
+                def.compile(&def.column_keys()),
+                Err(UiError::Misuse(message)) if message.contains("gives way to cluster")
+            ));
+        }
+        let def: UiDef = list(place()).scope(["cluster"]).into();
+        assert!(matches!(
+            def.compile(&def.column_keys()),
+            Err(UiError::Misuse(message)) if message.contains("but has no filter")
+        ));
     }
 
     #[test]
@@ -1955,7 +2235,13 @@ mod tests {
         for (id, action) in actions {
             let def = list(action.clone(), "$screen.params.zone_id");
             assert!(def.compile(&def.column_keys()).is_ok(), "{id}");
-            for value in ["$screen.params.", "$screen.params", "$scope.x", "$mode"] {
+            for value in [
+                "$screen.params.",
+                "$screen.params",
+                "$screen.params.zone_id?",
+                "$scope.x",
+                "$mode",
+            ] {
                 let def = list(action.clone(), value);
                 match def.compile(&def.column_keys()) {
                     Err(error @ UiError::UnknownVariable { .. }) => {
@@ -1994,10 +2280,19 @@ mod tests {
     }
 
     #[test]
-    fn a_column_link_and_a_detail_link_take_only_the_row_id() {
-        let column = |value: &str| -> UiDef {
+    fn a_link_and_an_aside_take_a_row_field_and_a_master_detail_does_not() {
+        let to = |value: &str| -> UiDef {
             List::new("t")
                 .column(Column::new("name", ColumnType::Link).to("m.r.edit", [("id", value)]))
+                .into()
+        };
+        let to_if = |value: &str| -> UiDef {
+            List::new("t")
+                .column(Column::new("name", ColumnType::Link).to_if(
+                    "name == 'a'",
+                    "m.r.edit",
+                    [("id", value)],
+                ))
                 .into()
         };
         let detail = |value: &str| -> UiDef {
@@ -2006,22 +2301,39 @@ mod tests {
                 .master_detail("m.r.list", [("zone_id", value)])
                 .into()
         };
-        let makers: [&dyn Fn(&str) -> UiDef; 2] = [&column, &detail];
-        for make in makers {
-            for value in ["$id", "literal"] {
+        let aside = |value: &str| -> UiDef {
+            List::new("t")
+                .column(Column::new("name", ColumnType::Text))
+                .aside("m.r.get", [("id", value)])
+                .into()
+        };
+        let row = known(["id", "name", "object", "selected"]);
+        let makers: [&dyn Fn(&str) -> UiDef; 4] = [&to, &to_if, &detail, &aside];
+        for (make, takes_fields) in makers.into_iter().zip([true, true, false, true]) {
+            for (value, admitted) in [
+                ("$id", true),
+                ("literal", true),
+                ("$screen.params.cluster", true),
+                ("$screen.params.cluster?", true),
+                ("$object", takes_fields),
+                ("$ghost", false),
+                ("$selected", false),
+                ("$screen.params.", false),
+                ("$screen.params.?", false),
+                ("$screen.params.cluster??", false),
+                ("$object?", false),
+            ] {
                 let def = make(value);
-                assert!(def.compile(&def.column_keys()).is_ok(), "{value}");
-            }
-            for value in ["$name", "$screen.params.zone_id"] {
-                let def = make(value);
-                match def.compile(&def.column_keys()) {
+                match def.compile_in(&def.column_keys(), &row) {
+                    Ok(_) => assert!(admitted, "{value}"),
                     Err(UiError::UnknownVariable {
                         variable, allowed, ..
                     }) => {
+                        assert!(!admitted, "{value}");
                         assert_eq!(variable, value);
-                        assert_eq!(allowed, "$id");
+                        assert_eq!(allowed.contains("$<row field>"), takes_fields);
                     }
-                    other => panic!("{value}: {other:?}"),
+                    Err(other) => panic!("{value}: {other}"),
                 }
             }
         }
@@ -2232,6 +2544,22 @@ mod tests {
         let bare: UiDef = ActionScreen::new("note.export.title").into();
         assert_eq!(bare.screen().result, None);
         assert!(bare.field_names().is_empty());
+    }
+
+    #[test]
+    fn an_action_names_the_screen_after_it_and_a_list_asks_for_no_pages() {
+        let action: UiDef = ActionScreen::new("note.export.title")
+            .after("note.list")
+            .into();
+        assert_eq!(
+            serde_json::to_value(action.compile(&known([])).unwrap()).unwrap(),
+            json!({ "title": "note.export.title", "after": { "function": "note.list" } })
+        );
+        let list: UiDef = List::new("note.list.title").continuous().into();
+        assert_eq!(
+            serde_json::to_value(list.compile(&known([])).unwrap()).unwrap(),
+            json!({ "title": "note.list.title", "paging": "scroll" })
+        );
     }
 
     #[test]

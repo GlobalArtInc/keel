@@ -1,0 +1,46 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.text {
+  margin: 0;
+}
+.scroll {
+  max-height: min(50vh, 420px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--phx-ground-deep);
+  border-radius: var(--phx-radius-compact);
+}
+.scroll:focus-visible {
+  outline: var(--phx-focus-ring);
+}
+.lines {
+  margin: 0;
+  padding: 10px 14px;
+  font: var(--phx-mono-14);
+  list-style: none;
+  counter-reset: line;
+}
+.lines li {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  gap: 14px;
+  counter-increment: line;
+}
+.lines li::before {
+  content: counter(line);
+  color: var(--phx-ink-muted);
+  text-align: end;
+}
+.code {
+  display: block;
+  direction: ltr;
+  overflow-wrap: anywhere;
+  unicode-bidi: bidi-override;
+  white-space: break-spaces;
+}
+.mark {
+  color: color-mix(in srgb, var(--phx-warning) 60%, var(--phx-ink));
+}

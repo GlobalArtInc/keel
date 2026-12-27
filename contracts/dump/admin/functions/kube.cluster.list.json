@@ -1,0 +1,387 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_Cluster",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Cluster"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "Cluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "server"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.cluster.list.title",
+    "search": [
+      "name",
+      "server"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "kube.cluster.overview",
+          "params": {
+            "cluster": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "connected": "success",
+          "error": "danger",
+          "new": "neutral",
+          "refused": "danger",
+          "silent": "warning"
+        },
+        "filter": {
+          "options": [
+            "new",
+            "connected",
+            "silent",
+            "refused",
+            "error"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "server",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "version",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "nodes",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "cpu",
+        "type": "text"
+      },
+      {
+        "key": "memory",
+        "type": "text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "connect",
+        "role": "new",
+        "screen": "kube.cluster.create",
+        "icon": "plus"
+      },
+      {
+        "id": "open",
+        "role": "child",
+        "screen": "kube.cluster.overview",
+        "icon": "folder-open",
+        "default": true,
+        "params": {
+          "cluster": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "kube.cluster.edit",
+        "icon": "pencil",
+        "params": {
+          "id": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "access",
+        "role": "child",
+        "screen": "kube.cluster.access",
+        "icon": "shield",
+        "params": {
+          "id": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "recheck",
+        "role": "button",
+        "function": "kube.cluster.recheck",
+        "icon": "refresh-cw",
+        "params": {
+          "id": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "disconnect",
+        "role": "button",
+        "function": "kube.cluster.delete",
+        "icon": "unlink",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        }
+      }
+    ],
+    "row_actions": [
+      "open",
+      "edit",
+      "access",
+      "recheck",
+      "disconnect"
+    ],
+    "empty": {
+      "title": "kube.cluster.empty",
+      "action": "connect"
+    },
+    "invalidate_on": [
+      "kube.cluster.*"
+    ],
+    "paging": "scroll"
+  }
+}

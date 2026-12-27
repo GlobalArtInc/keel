@@ -91,6 +91,50 @@ describe('listFetch', () => {
     expect([fetch.heading(), fetch.notes(), fetch.total()]).toEqual([null, [], PAGE.total]);
   });
 
+  it('the notice of the page follows each answer and is gone after a failed call', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const fetch = TestBed.runInInjectionContext(() => listFetch('dns.record.list'));
+    const notice = { tone: 'info', title: 'No host yet' };
+    expect(fetch.notice()).toBeNull();
+    const first = firstValueFrom(fetch(TABLE_QUERY));
+    http
+      .expectOne('/api/v1/call/dns.record.list')
+      .flush({ ok: true, data: { ...PAGE, notice }, meta: {} });
+    await first;
+    expect(fetch.notice()).toEqual(notice);
+    const second = firstValueFrom(fetch(TABLE_QUERY));
+    http.expectOne('/api/v1/call/dns.record.list').flush(load('envelope-403.json'), {
+      status: 403,
+      statusText: 'Forbidden',
+    });
+    await expect(second).rejects.toBeInstanceOf(KeelCallError);
+    expect(fetch.notice()).toBeNull();
+  });
+
+  it('the columns come from the first page of a query and stay over its further pages', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const fetch = TestBed.runInInjectionContext(() => listFetch('dns.record.list'));
+    const columnsOf = (label: string) => ({
+      before: null,
+      items: [{ key: 'c0', label, type: 'text', hidden: false }],
+    });
+    const read = async (query: Partial<PhxDataTableQuery>, columns?: unknown) => {
+      const pending = firstValueFrom(fetch({ ...TABLE_QUERY, ...query }));
+      http
+        .expectOne('/api/v1/call/dns.record.list')
+        .flush({ ok: true, data: { ...PAGE, columns }, meta: {} });
+      await pending;
+      return fetch.columns()?.items[0]?.label ?? null;
+    };
+
+    expect(fetch.columns()).toBeNull();
+    expect(await read({ page: 1 }, columnsOf('Ready'))).toBe('Ready');
+    expect(await read({ page: 2 }, columnsOf('Other'))).toBe('Ready');
+    expect(await read({ page: 2, search: 'ftp' }, columnsOf('Issuer'))).toBe('Issuer');
+    expect(await read({ page: 1, search: 'ftp' })).toBeNull();
+    expect(await read({ page: 1 }, { before: null, items: [] })).toBeNull();
+  });
+
   it('an empty search, sort, filters and scope are left out of the body', () => {
     const query: PhxDataTableQuery = {
       page: 1,

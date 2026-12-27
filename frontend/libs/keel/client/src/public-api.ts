@@ -13,6 +13,7 @@ export {
   UNAUTHENTICATED_KEY,
   callHeaders,
   isEnvelope,
+  keyedOptions,
   requestIdOf,
   sessionExpired,
 } from './client';
@@ -151,8 +152,8 @@ export type { ReadyProbe } from './restart';
 export { KEEL_WEB_SOCKET } from './socket';
 export type { WebSocketFactory } from './socket';
 export { KeelPipe, KeelPipes, PIPE_PROTOCOL } from './pipes';
-export type { PipePhase, PipeState } from './pipes';
+export type { PipeOptions, PipePhase, PipeState } from './pipes';
 export { KeelToastService } from './toasts';
 export { provideKeelClient } from './provide';
 
-export const KEEL_CLIENT_VERSION = '0.8.0-rc.1';
+export const KEEL_CLIENT_VERSION = '0.8.0-rc.35';

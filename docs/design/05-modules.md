@@ -48,6 +48,7 @@ product's lib crate as `pub static MANIFEST`:
 | `brand`         | `Brand { logo, hue, chroma }` for the shell: the logo is the id of an entry of `assets`, served as `/brand/<id>/logo.svg`; the brand of the leading enabled product is the brand of the installation ([08-frontend.md](08-frontend.md)). |
 | `assets`        | `&[Asset { id, content_type, bytes }]`: the files the bundle ships, embedded at compile time, the logo `Brand.logo` names among them; `ProductManifest::asset(id)` and `logo()` read them, the kernel serves the logo at `/brand/<id>/logo.svg` for every compiled-in bundle, enabled or not, since the products screen lists disabled bundles with their logo, and the freeze refuses an id shipped twice. A leading enabled product without the asset its brand names answers `404` on `/brand/logo.svg`; the kernel's own logo and mark stand for the platform brand alone. The optional asset `product.<id>.mark` is the product's sign, a single-colour drawing the shell paints in the accent colour and sets beside the name; `ProductManifest::mark()` reads it and the kernel serves it at `/brand/<id>/mark.svg`. A product without it is shown by its logo. |
 | `modules`       | `&[&ModuleDef]`: the definitions of the modules the product enables, `host` included when its modules need the agent; the composition learns a bundle's modules from here and lists only the platform modules itself. |
+| `companion`     | `true` for a product that goes along with another one, as `kube` and `containers` do: while a product that is not a companion is enabled, companions take no part in choosing the leading product ([08-frontend.md](08-frontend.md)). |
 | `bridges`       | `Bridge { to, local, remote }`: the pair of modules through which this product reaches product `to`; `local` is loaded when `to` is enabled on the same installation, `remote` otherwise. The sides are `&ModuleDef`s rather than ids, so a side cannot name a module the binary lacks, and they stay out of `modules`; the loader attributes the chosen side to the bridging bundle. The first bridge is the `panel` bundle's bridge to `dns`, since M5. |
 | `menu`          | Menu groups (`id`, `label`, `icon`, `order`) under which the modules' `MenuNode`s are placed; group ids are unique across enabled bundles and differ from the platform groups `access`, `monitor` and `system`. |
 | `levels`        | `LevelLabels { labels, disabled }`: level labels and disabled levels ([03-access.md](03-access.md)). |
@@ -131,8 +132,10 @@ Between process start and the first served request the kernel runs these steps, 
    or a menu group names is in the embedded icon set of `contracts/icons.json`, that a view's
    permission is registered and its menu node carries a label of its own and a declared group,
    that no bundle ships an asset id twice, and that no `ConfigTemplate` id is contributed twice
-   across the loaded set. Menu groups are ordered by product in composition order, then by
-   `order` within a bundle, with the platform groups last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is exactly `group/section` under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section; a node path has no empty segment and no more than three segments. Every problem is collected and reported
+   across the loaded set. Menu groups are ordered by their `order` across all enabled bundles, whatever
+   the composition; equal ones stand by product in composition order, then as declared. The first-party
+   groups take `panel` 10, `dns` 20, `containers` 30, `kube` 40 and `demo` 90, and the platform groups
+   come last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is `group/section`, or `group/section/branch` for a branch, under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section, one of four, `group/section/branch/item`, a declared branch; a node path has no empty segment and no more than four segments, and no node takes the path of a section or a branch. The section above a branch has `own_menu()`, and a branch has neither `own_menu()` nor a switcher. A switcher stands on a section with `own_menu()`, its choices come from a registered `options` function, its `all`, `edit` and `create` are registered functions, at least one entry of the section, in a branch or not, takes its parameter and, when it has `.narrow`, at least one takes the parameter of that, and its labels exist at least for `en`. Every problem is collected and reported
    in one error, which fails the boot when it comes from a compiled module.
 7. `attach(ctx)` and `start(ctx)`: in graph order each module's attach hook runs before its start
    hook. An attach hook only records what its module needs later (its configuration section, the
@@ -140,8 +143,9 @@ Between process start and the first served request the kernel runs these steps, 
    modules and nothing else, so a backup source finds that state with the service stopped. The
    start hooks registered in `init` run in graph order; background work is spawned through
    `ctx.spawn`. `stop` runs in reverse order: a module's stop hook runs first, then the tasks it
-   spawned are cancelled and awaited. An attach or start hook that fails stops the modules
-   already started and fails the boot.
+   spawned are cancelled and awaited. The writes of the transports have ended by then
+   ([09-operations.md](09-operations.md)), so the audit still takes their events. An attach or start
+   hook that fails stops the modules already started and fails the boot.
 8. `ready(ctx)`: once every module has started and the runtime has filled the caller and the
    outbox, the ready hooks run in the order of the starts. They spawn the background loops that
    read the state of other modules, such as the cron leader, the task worker and the consumers of
@@ -169,14 +173,19 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   whatever the mode; the lines are served as server-sent events on the raw route
   `GET /api/v1/x/<module>/<name>` ([10-contracts.md](10-contracts.md)), and a call of a stream
   over the call route, the socket or a nested `invoke` answers `keel.error.stream_route`.
-- Byte streams, `r.pipe(function::<P, PipeTicket>("vm.machine.console.open")…, open)`: the
+- Byte streams, `r.pipe(function::<P, PipeTicket>("<module>.<entity>.<verb>")…, open)`: the
   builder carries the access, ownership and screen of any function, and `open` answers a
-  `ByteStream`, for example the one `Host::stream` gives ([06-host.md](06-host.md)). `open` runs
-  after the whole pipeline, outside a transaction, and opens the stream at once, so a machine that
-  is off is an ordinary error of the call. The function is always a write action; what it may not
-  declare is in [02-functions.md](02-functions.md), and a stream that breaks the rule fails the
-  start. A call over the socket, from a plugin, in a job or by a nested `invoke` answers
-  `keel.error.pipe_route`.
+  `ByteStream`, made of anything that reads and writes bytes: the one `Host::stream` gives
+  ([06-host.md](06-host.md)), a socket, a pipe of a child process.
+  `open` runs after the whole pipeline, outside a transaction, and opens the stream at once, so a
+  far side that is off is an ordinary error of the call. The function is always a write action; what
+  it may not declare is in [02-functions.md](02-functions.md), and a stream that breaks the rule
+  fails the start. A call over the socket, from a plugin, in a job or by a nested `invoke` answers
+  `keel.error.pipe_route`. A stream that is a terminal reads what the screen sends with
+  `keel_sdk::terminal::Decoder`: a frame is `0`, a length of two bytes and that many bytes of input,
+  or `1`, the columns and the rows, two bytes each and from 1 to 500, the higher byte first. The
+  decoder takes the bytes cut anywhere, holds one frame at most and does not go on after a frame it
+  does not know; the bytes to the screen have no frames.
 - Raw routes under `/api/v1/x/<module>/…`, behind authentication and the guards of the pipeline
   and with an audit event. They exist for upload, download and streams of lines, not as a second
   way to expose functions, and are the kernel's own projection: a function of kind `download` or
@@ -201,15 +210,59 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 - Migrations, through `ModuleDef.migrations`.
 - Menu nodes, `r.menu(MenuNode::new("dns/zones", "dns.zone.list").icon("globe").order(10))`; the
   first path segment names a menu group declared by a bundle or one of the platform groups
-  `access`, `monitor` and `system`. `.level(Level::Reseller)` hides the node from the menu of a
+  `access`, `monitor` and `system`. `monitor` is read as Server and gathers in one flat list, without
+  sections, what an administrator watches on the machine: `monitor/problems`, `monitor/services`,
+  `monitor/health`, a line, `monitor/tasks`, `monitor/schedule`, a line, `monitor/audit`,
+  `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
+  into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
+  and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
   lower level and changes nothing about who may call its function. A node of three segments,
-  `system/settings/webhooks`, is a tab of the menu section `system/settings` declared with
+  `system/settings/webhooks`, belongs to the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
-  the shell shows a section as one sidebar item and its nodes as the tabs of one screen. The label
-  key of a section carries the declaring module's prefix. The `order` of a node or
-  a section travels in `/boot` and the shell sorts the main block of the sidebar by it across the
-  products ([08-frontend.md](08-frontend.md)), so the orders of one installation's products share one
-  scale: the sections of `panel` take 10 to 80 and the `dns/zones` section 45.
+  the shell shows a section without `own_menu()` as a branch of the menu of its area, its nodes the
+  entries of the branch, which share one workspace tab. A section without `own_menu()` of which the
+  caller may see a single node is served as that node, with the label, icon and path of the node and
+  the `order` of the section, so a customer whose `system/settings` holds only Webhooks finds
+  Webhooks in the menu. The label key of a section and the labels of its switcher carry the
+  declaring module's prefix. The `order` of a node or a section travels in `/boot` and places it
+  among the items of its menu group; across the products it is the `order` of the groups that places
+  the areas of the menu ([08-frontend.md](08-frontend.md)).
+- The menu of a product, `MenuSection::own_menu()`: the section is an area of the menu of its own
+  ([08-frontend.md](08-frontend.md)) that lists its children, and it stands where its menu group
+  does. Its label is the name under its icon in the strip of areas, 78 px wide, so it is short, 10
+  or 11 letters at most; the label of a menu group, which names the area of the plain items of the
+  group, keeps to the same length. Only such a section has branches of its own and a switcher:
+
+  ```rust
+  r.section(MenuSection::new("dock/yard", "dock.menu.title", "boxes").order(10)
+          .own_menu()
+          .switcher(MenuSwitcher::new("dock.menu.pier", "dock.pier.options", "pier")
+              .all("dock.pier.list", "dock.menu.all_piers")
+              .edit("dock.pier.edit", "dock.menu.edit_pier")
+              .create("dock.pier.create", "dock.menu.add_pier")))
+      .section(MenuSection::new("dock/yard/cargo", "dock.menu.cargo", "layers").order(50))
+      .menu(MenuNode::new("dock/yard/piers", "dock.pier.list").order(20))
+      .menu(MenuNode::new("dock/yard/cargo/crates", "dock.crate.list").order(20))
+      .menu(MenuNode::new("dock/yard/settings", "dock.settings.edit").order(60).divided());
+  ```
+
+  A section of three segments is a branch, which opens and closes in the menu, and a node of four
+  segments is an entry of it; `.divided()` draws a line above an entry. `MenuSwitcher::new(label,
+  func, param)` puts a choice above the entries: `func` is the `options` function the choices come
+  from, whose `Choice` may carry `tone` and `absent` ([10-contracts.md](10-contracts.md)), and
+  `param` the parameter a chosen value goes into. The kernel marks as `scoped` every entry whose
+  function has a parameter of that name; a list, whose parameters are those of every list, has it
+  when its `List::scope` names it ([02-functions.md](02-functions.md)). The node itself declares
+  nothing. `.all`, `.edit` and `.create` take a function and a label and stand under the choices;
+  `edit` is opened with `id` set to the value of the present choice, and its label may use `{name}`.
+  `.narrow(label, func, param)` puts a second choice under the first, of any number of the things
+  inside the chosen one: `func` is an `options` function that takes the parameter of the switcher in
+  its `scope`, and every entry whose function has the parameter `param` is marked `narrowed`. It
+  narrows what is shown and is not a right ([02-functions.md](02-functions.md)).
+  A plugin declares plain nodes only
+  ([10-contracts.md](10-contracts.md)). When a divided entry is left out for a caller, its line moves
+  to the next shown entry or branch of the same menu, and is dropped when that one comes first or
+  there is none.
 - i18n dictionaries per language, `r.i18n("en", ...)`; key names follow the convention in
   [08-frontend.md](08-frontend.md).
 - Permission keys with their default levels,
@@ -268,7 +321,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
 | `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
 | `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
-| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs and the names it covers ([Components](#components)) | the kernel |
+| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs, the names it covers, the services it stops and the programs it runs on ([Components](#components)) | the kernel |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
@@ -321,11 +374,161 @@ r.contribute(
 - `facts` gathers what the page of components shows: the packages it runs on with their versions and
   how much of what it holds. It gets a reading call without `invoke`, so it asks the database and the
   services and not other functions. A package the server cannot tell about is logged and left out,
-  and the counts stay. [08-frontend.md](08-frontend.md) lists the keys that word a count.
+  and the counts stay. `affects(key, count)` counts something only the dialog of Turn off tells, such
+  as the certificates that are no longer renewed. [08-frontend.md](08-frontend.md) lists the keys that
+  word a count.
 - The guard of a component is described in [02-functions.md](02-functions.md): people and their
   tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
   of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave
-  something out of its own answer.
+  something out of its own answer. `owner_of(service)` answers the component a service belongs to, the
+  one whose `services` cover its name (below), with its title key and whether its services are meant
+  to be stopped: off in the mode `stopped`, by itself or through a need. A hidden component stops
+  nothing. It also answers what has to be turned on for the component to run: itself
+  and every component it needs, at any depth, that is not on, hidden ones included, the needed first.
+- `paused(key)` of the same service is true while the component of the key is off and false while it
+  is only hidden. The scheduler runs the job either way and the job asks, by its own name. The renewal
+  of certificates orders nothing while it is paused, and an order that was already queued fails with
+  `hosting.certificate.error.paused` and leaves the installed pair alone. When the web server is back,
+  `hosting-web` runs the renewal at once, and that orders what came due and what failed that way. The
+  hourly job of backups moves a schedule that came due to its next run and takes no backup, so
+  nothing piles up for the moment the component is on again; a backup that was already queued ends.
+- `switch(keeps, services)` names the services that stop when the component is turned off and the
+  sentence of the dialog that says what is kept. `pause(keeps)` is for a component that has no service
+  of its own and still has work to pause, such as the backups of sites. A component with neither only
+  hides its sections. `services` is a `ComponentServices`: `names` lists the declared services in the
+  order they stop, `look` and `bring` answer the ones found on the server at that moment, `label` is
+  the name people read and `covers` says whether a name is one of them. The kernel knows nothing about
+  a host. The implementation for units of the operating system is
+  `keel_host::api::component_services`:
+
+  ```rust
+  .switch(
+      "hosting.site.component.keeps",
+      component_services(
+          "panel",
+          [
+              ServiceUnit::new("nginx"),
+              ServiceUnit::new("php*-fpm").label("PHP *"),
+          ],
+      ),
+  )
+  ```
+
+  A `*` stands for a version of digits and dots, as in the policy of the agent, and takes every
+  installed unit that matches, by the same rule in `look` and in `covers`, so `php8.4-fpm` belongs to
+  the component and `php8.4-fpm-exporter` does not. People read `php8.4-fpm` as "PHP 8.4" in the
+  dialog, in the list and in an error; the record, the audit trail and the log of the task keep its own
+  name. The implementation goes through `host.service.stop` and `host.service.start` with `boot`
+  ([06-host.md](06-host.md)), the operations of the Services screen, skips a service that is not
+  installed, leaves alone one that is already where it should be, starts in the reverse order, goes on
+  after a failure and answers what each service does afterwards.
+- `programs(programs)` names the programs the list of components shows in rows of their own under
+  the component. `programs` is a `ComponentPrograms`: `list` answers a `ProgramNow` for each, with an
+  id, a title, a `ProgramState` (`Running`, `Stopped`, `Installed`, `Partial`, `Absent` or
+  `Unknown`), a version, an optional `note` shown beside the version, an optional `ProgramOpen` (the
+  state it is for, the label and the screen of the link of its row), an optional `count` for that
+  label and an optional `ProgramTarget`, the function that removes the program and the `id` it is
+  called with. `opens` and `removals` answer every link and every removal it may give, so that
+  the kernel knows them when the registry is frozen. The implementation for the software
+  catalogue of the host agent is `keel_host::api::component_programs`. Databases, the one part of the
+  bundles with an installation and a removal, says:
+
+  ```rust
+  .programs(
+      component_programs("panel", ["mariadb", "postgresql"])
+          .open(
+              "postgresql",
+              ProgramState::Absent,
+              "hosting.database.component.install",
+              "hosting.database.postgresql.install",
+          )
+          .open(
+              "postgresql",
+              ProgramState::Partial,
+              "hosting.database.component.install",
+              "hosting.database.postgresql.install",
+          )
+          .remove(
+              "postgresql",
+              "hosting.database.postgresql.remove",
+              "hosting.database.server.confirm.remove",
+              |db| async move { local_postgres(&db).await },
+          ),
+  )
+  ```
+
+  The last argument of `remove` answers the `id` for the call, or `None` when there is nothing to
+  remove; it is asked only for a program that is `Running`, `Stopped` or `Installed`, and a failure
+  is logged and leaves the row without a removal. The confirm key is the text of the dialog.
+  `count_modules("php")` hands the number of installed modules of the program to the label of its
+  link: the key itself with `{count}`, `<key>_one` for one and `<key>_zero` for none.
+
+  At the freeze the kernel adds to the list the actions Install (the screen of a link for `Absent`),
+  Modules (the screen of any other link) and Remove (the function). There is one of each, so a second
+  screen or function for the same action fails the freeze. A screen that opens for `Absent` is Install
+  for `Partial` as well when a link names it for that state, so an installation that broke off is
+  carried on where it was begun. A row gives its link and its removal only while its component is on.
+
+  Databases wraps that source for PostgreSQL. A server the panel has no row of, or whose row is
+  leaving, is shown as `Partial` whatever the agent says, and every `Partial` one gets both Install and
+  Remove. The `id` of the removal is the row, or `postgresql` when there is none. While a task of the
+  panel installs the server, up to its registration, or removes it, the row is `Unknown` with the note
+  "being installed" or "being removed" and offers neither: between two steps of the agent a server that
+  is only half registered would look like a broken one.
+
+  One list of components asks the agent once for all the parts, `host.software.list` with
+  `host.software.progress` for a job that is not finished, and `host.service.status`, and waits 3 s. A
+  program the running job installs or removes as a whole is `Unknown` with the same notes. A program
+  whose package is there takes `Running` or `Stopped` from its services and is `Installed` without
+  one. One the agent calls `foreign` is `Unknown`, so neither its link nor its removal is offered, and its note says why the panel leaves it
+  alone. An agent that does not answer or does not know the operation leaves `Unknown`: the row stays,
+  without a state. A link to a screen, or a removal by a function, that no loaded module registers is
+  left out, with a warning at start. The words under "Covers" are the module's, under `<component id>.component.program.<program id>`.
+- Off has two modes. `stopped` hides the sections, stops the services and keeps them from starting
+  with the server; `hidden` only hides the sections. `keel.component.off` stops a component that has a
+  `switch` or a `pause` and hides one that has neither or that is called with `hide: true`, which the
+  dialog of a component that stops something offers as a checkbox that starts unticked. A component that is off
+  only through a need takes the mode of the need, so one that needs a hidden component is hidden with
+  it and its services run on; a choice of its own comes before that. An off without `hide` over a
+  hidden component stops it. An off with `hide: true` over a component that is stopped, by its own
+  record or through a need, changes nothing: it stays stopped and its background work stays paused.
+  The dialog does not offer the checkbox when a chosen component is already off and its services did
+  not stop, so the press stops them again.
+- The call changes the record and queues the internal task `keel.component.settle` in the same
+  transaction, since a transaction never waits for the agent. The names it records are asked for
+  before that transaction, in a `before` hook with 3 s for each component, and kept in memory; without
+  an answer they are the last ones found or the declared ones. The task takes the one lock of this
+  work, reads the record again and brings the services of the components it names to what the record
+  says, so of several quick presses the last one wins whatever order their tasks run in. The services
+  of a hidden component are left alone, except by a task that Turn on queued (`raise: true`): when the
+  component was hidden before that task ran, it still starts what an earlier Turn off had stopped,
+  unless a later Turn off stopped it again. The task is resumable, so a restart in between runs it
+  again. Its principal is the caller with a scope of that one function, because a token limited to
+  `keel.component.off` does not name it. A composition without `tasks` runs the same function after
+  the commit of the call and logs its failure.
+- A service that does not follow fails the task with `keel.component.error.not_stopped` or
+  `not_started`, the reason of each service being in its log. The record keeps the choice, the list
+  says "Off, vsftpd is still running" or "On, vsftpd is stopped" from what the services answer at
+  that moment, and the same press tries again. A difference only in the start with the server reads
+  "Off, vsftpd starts again with the server" or "On, vsftpd does not start with the server", and
+  services that do not answer within 3 s read "Off, the state of vsftpd is unknown", by the names
+  found last or, when there were none, the declared ones. Between the
+  press and the end of its task the list says "Stopping vsftpd" or "Starting vsftpd": a mark in the
+  memory of the process, set when the press commits, removed when its task ends and ignored after
+  15 s when the task has not started. When the task ends it emits
+  `keel.component.settled` with `{ ids, stopped, started }`. Nothing watches a service afterwards:
+  one that root starts by hand runs on.
+- `may_carry_panel()` marks a component whose service may stand in front of the panel itself, as nginx
+  does when somebody proxies the panel through it. While an entry of `trusted_proxies` in the
+  configuration is a loopback (`::1` or anything inside `127.0.0.0/8`) or the exact address of this
+  server, alone, as a `/32` or as a `/128`, stopping such a component is refused with
+  `keel.component.error.carries_panel` by the call, and hiding it is not. The dialog then says why it
+  cannot be stopped and offers hiding alone: its `option` is `always`, so the call goes with
+  `hide: true`. When the component is hidden already the dialog answers the refusal too. A wider
+  network says nothing about where the proxy runs, so `10.0.0.0/8` refuses nothing even when this
+  server is in it. The addresses are read from the kernel of the operating system at that moment,
+  without the agent and only when an entry is a single address; when they cannot be read, the component
+  is not stopped.
 - `x-keel.component` on a property and `Column::component(key)` name the component a field or a
   column of another module belongs to; a key no loaded component covers is always shown.
 - The state changes between the commit of the call and its reply, so the metadata version of that
@@ -333,11 +536,45 @@ r.contribute(
   again. If the request is cancelled while the commit is on its way, the memory may stay behind the
   database until the next change or a restart.
 
+Databases, Mail server and DNS stop their services as well, and each keeps its own work in step with
+that:
+
+- `hosting.database` stops `mariadb` and a cluster `postgresql@*-clients` when the server has one. The
+  PostgreSQL of the panel is not in the list and never stops. While the component is paused the hourly
+  job asks no remote server, except one that still owes a lock or an unlock, and does one thing on each
+  of the local ones: it sends the locks to the logins that are `behind` or in `error` and ends at the
+  first call that server does not answer. The record alone does not prove that a server rests: it may
+  not have stopped yet or not at all, or root started it. So a suspension tries the lock at once as
+  well; a failure of any kind leaves the login owed, not in `error`, and is written to the log only. An
+  unlock is not sent and stays owed. When the component is turned on, `bring` sends what is owed,
+  locks first, to each server whose own unit runs, and to both when the state of the services could
+  not be read after the start; what fails there goes with the hourly job. Sizes are measured by that
+  job. Deleting an account that has databases or logins on this server, taken over ones too, is
+  refused with `hosting.database.error.account_turned_off` before any module starts to erase it; only
+  rows the server never made (`on_host = false`) do not count. The backup of the panel is taken
+  without the dumps of this server and names what it left out
+  ([09-operations.md](09-operations.md#backup-and-restore)).
+- `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
+  backup when the user of the site has databases on this server, since an archive without them would
+  push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
+  are refused with `hosting.backup.error.databases_off`.
+- `hosting.mail` stops `postfix` and then `dovecot`. Suspending, resuming and deleting go on in the
+  maps and the passwd-file, and the services start with what was written. The dialog says that mail sites
+  send through `sendmail` waits in the queue while port 25 refuses them, and that the mail of the panel
+  stops too when an enabled `email` channel leads to an address of this server.
+- `dns` stops `named`. While it is paused the server asks no other server for zones: `dns.primary.sync`
+  ends at once, the standing question is not asked and a restored backup adopts no links. The answer to
+  other servers, `dns.secondary.pull`, goes on. Zone files are written and checked without a reload.
+  When `named` runs again, `bring` starts `dns.primary.sync`. The dialog says that secondary servers
+  cannot update their zones and that zones of the same BIND outside the panel stop too. It warns when
+  `/etc/resolv.conf`, read as the user of the panel, names `127.0.0.1` or `::1` or names no server,
+  because then the server resolves names through this BIND.
+
 The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
 covers no registered function or view, a prefix of a module outside the product bundles, so the
 platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
-and a title key without `en`. A prefix of a module that is not loaded is allowed, because of the two
-sides of a bridge only one exists.
+and a title key, a `keeps` key or the label key of a program link without `en`. A prefix of a module
+that is not loaded is allowed, because of the two sides of a bridge only one exists.
 
 ## Isolation rules
 
@@ -382,7 +619,8 @@ What module code sees is `ModuleDef`, `Registrar`, `Context` and `Call<P>` with 
 `TaskHandle` of a call running as a job, `None` otherwise) and `spawn_self_as_task()` (the call
 re-entered as a job, answering its `TaskRef`); `Principal`, `Account` and `Level`; `KeelError` with
 an i18n key, an optional field and a source; `ListQuery`, `Page` and `ListSource`, with `fetch_page`
-for a module source that narrows its own query; `MenuNode`; `Secret`; `Id`; the `Owned` trait with
+for a module source that narrows its own query and `count_rows` for one that needs only the number of
+rows the same search and filters leave, without reading them; `MenuNode`, `MenuSection` and `MenuSwitcher`; `Secret`; `Id`; the `Owned` trait with
 `scope_by_account`, `resolve_account`, `LimitDef`, `AccountLifecycle` and `PrincipalLifecycle`; `SettingDef`,
 `SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup` and `LevelLabels`; `Download` and `DownloadOutcome` for the handler of a `download` function and
 `keel_sdk::multipart` with `FileAttrs` for the file fields of an `upload`; `DashboardWidget`, the
@@ -461,7 +699,8 @@ of `keel_limit` the service kinds make, refused for an undeclared key and for `n
 definition admits no unlimited; `InstanceInfo`, the handshake the kernel folds at freeze;
 `SecretCipher { seal, open }` over the data key the kernel opens from `keel_kv.secret_key`, whose
 sealed form is the same JSON text as the wrapped key, so a `TEXT` column holds nothing the key does
-not unlock and a composition without a key provides no cipher; `LanguageSource`, the languages the
+not unlock and a composition without a key provides no cipher and refuses a write that carries
+an `Idempotency-Key`; `LanguageSource`, the languages the
 frozen catalogue serves; `Texts { text }`, the message of a key in a language filled with the
 parameters by the rules of the frontend (`{name}` placeholders, a placeholder without a parameter
 stays as written, a `keel.` shared key as the fallback), the requested language over `en`, `None`
@@ -671,7 +910,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   enabled; the `__Host-` prefix is why the installation listens on TLS only from its first start
   ([09-operations.md](09-operations.md)).
 - `auth.login` is a function of level `guest`, so rate limiting, audit and hooks apply to it
-  like to any other function. Passwords are argon2id PHC strings in `auth_password`; an unknown
+  like to any other function. A login goes on when its client closes the connection
+  ([02-functions.md](02-functions.md)): it still ends the session the request came with, and the
+  cookie of the new one reaches nobody. Passwords are argon2id PHC strings in `auth_password`; an unknown
   login and a wrong password are one answer, `auth.error.credentials`, after the same argon2
   work, since a login without a row is verified against a decoy hash. `LoginMethod` in
   `auth::api` is the module's own extension point of `auth.login` alone, `local` being the
@@ -700,7 +941,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   clears the pairs of a login. A wrong current password or second-factor code given to change one's
   own password, address or second factor is counted by the same policy per login with no address, so
   a stolen session cannot try them without end and the sign-in form stays open; attempts under way
-  count with the failures, so sending many at once gains nothing, and time or `auth.unlock` clears
+  count with the failures until they end, also when their client has closed its connection, so sending
+  many at once gains nothing, and time or `auth.unlock` clears
   that count, a right answer does not. The rate limit gives every guest call
   from one address, an IPv6 one counted by its `/64`, `auth.rate.guest_per_minute` tokens a minute,
   `429` beyond; it counts `auth.provider.*`, `auth.passkey.challenge`, `auth.passkey.verify`,
@@ -944,13 +1186,26 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   a bounded channel of 10 000 events and returns at once, the worker writes batches of up to 200
   rows or every 250 milliseconds with one multi-row insert into `audit_call`, and waits for no more
   rows while the channel holds half of its budget of bytes, a full channel
-  drops the event and counts it in the log rather than slowing a call, and `stop` drains the
-  channel; `api::Flush` awaits the worker for tests and for the support bundle. One row never
+  drops the event and counts it in the log rather than slowing a call, and `stop` closes the channel
+  and writes everything it took, so an event is either in the last batch or refused and counted;
+  `api::Flush` awaits the worker for tests, for the support bundle and for a call that
+  answers only once its own record is written. One row never
   costs another: U+0000 is written as U+FFFD in every text and in the JSON of a row, and a batch
   the database refuses is written again row by row, so only a row that fails alone is dropped,
   with its function and request id in the log and never its parameters. When the connection itself
   is lost, the rest of that batch is dropped without waiting for each row, with one line in the log
   that says how many. Functions with `mode: read` are not audited by default.
+- `api::Flush::dropped` counts what the trail lost since the process started: an event the full or
+  closed channel did not take, and a row the database did not take, each once. Every line of the log
+  about such a loss carries that total as `dropped`. `flush` succeeds when the worker is through with
+  what was recorded before it, whether or not the database took it, and fails when the worker is
+  gone; a lost row is counted before the `flush` behind it is answered. `stripped` counts the events
+  the channel took without their details because its byte budget, described below, was spent; each
+  has a warning in the log with that total. An event the channel refused counts as dropped alone, and
+  a value cut to the limit of one event is not counted at all. So a call that must not
+  answer without its record reads both numbers before `record` and again after `flush`, under a time
+  limit, and refuses when either grew. The loss of a neighbour in that time refuses the call too: the
+  counts do not say whose row it was, and a needless refusal is the safe mistake.
 - The size of an event never costs another one. Before it enters the channel, `params`, `after` and
   `subject` are held to 8 KiB for a guest and to 64 KiB for everyone else, and the dispatcher holds
   the parameters of a call refused before its handler ran to 8 KiB. What the three take in memory is
@@ -973,7 +1228,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
 - Masking follows the `secret` attribute in the schema; the same flag drives logs and the
   support bundle. Failed calls are recorded too, with the password masked.
 - The dispatcher fills `subject` with the key parameter of a keyed function and `after` with
-  the masked result of a committed form function that has a key, `once` fields masked as well,
+  the masked result of a committed form function that has a key, or of a function that asks for it
+  ([02-functions.md](02-functions.md)), `once` fields masked as well,
   so an object edit records what it left behind while the results of key-less forms — the
   plaintext of a token, recovery codes, a login key — never reach the trail; the `before`
   snapshot stays `NULL` at M1, since it costs a read before the handler and nothing reads it
@@ -984,7 +1240,7 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
 - `audit.list`, owned by `account_id` under `audit.read` for user and reseller, sorted by `at`
   descending and filterable on function, principal, status, request id and `at` under the
   day-boundary rule ([10-contracts.md](10-contracts.md)), and `audit.get`; the menu node
-  `monitor/logs/audit`. A guest's failed login lands in the root account and is therefore visible to
+  `monitor/audit`. A guest's failed login lands in the root account and is therefore visible to
   admins alone.
 - Home card "Sign-ins": `audit.list` filtered on `function` being `auth.login`,
   `auth.provider.finish` or `auth.passkey.verify`, for admins only, for the same reason: a login is recorded under the guest and the root account, so no user or reseller
@@ -1050,7 +1306,7 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   it is in the error of a `cron_run`, so a job or a run always ends.
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
-  `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks/queue`.
+  `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks`.
 - `ui.result = task` opens the progress modal in the frontend; progress travels as the
   `task.progress` SSE event ([08-frontend.md](08-frontend.md)), a `TaskProgress` frame the
   worker publishes on `LiveEvents` for every report and state change.
@@ -1070,8 +1326,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   object from job id to schedule at admin level, changes a job's schedule without a build.
   Functions, all admin-level and unowned: `cron.job.list` over the contributions joined with
   their last run, `cron.job.run { id }` starting a job now, `cron.run.list`; the menu node
-  `monitor/tasks/cron`. `cron.job.list` leaves out a job whose id belongs to a component that is
-  off, while the scheduler goes on running it, so certificates are still renewed and backups made. Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
+  `monitor/schedule`. `cron.job.list` leaves out a job whose id belongs to a component that is
+  off, while the scheduler goes on running it; a job that has to rest while its component is off asks
+  `Components::paused` itself ([Components](#components)). Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
   minute 25, which calls the kernel's internal `keel.idempotency.prune` as the owner, since the
   kernel cannot depend on the module that runs jobs ([02-functions.md](02-functions.md)).
 - Home card "Tasks": the first five rows of `task.list`, which keeps its scope (own account
@@ -1117,7 +1374,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   through `OutboxSubscriber` and creates one `notify_delivery` per enabled channel; the sender
   retries on the ladder 1m, 5m, 30m, 2h, 12h and raises `notify.delivery_failed` for the channel
   after the last rung. `notify.channel.test` sends a test message to the caller on that channel
-  alone.
+  alone. `Channels::email_hosts` of `notify::api` answers the host names of the enabled `email`
+  channels and nothing else of them, for a module that has to know where the mail of the panel goes.
 - A delivery never stops the others. U+0000 in a reason is stored as U+FFFD, and when the outcome
   of an attempt cannot be written at all, the failure is logged and the sender goes on with the next
   row. The row is left out of its queries for a pause of the same ladder, counted in the memory of the
@@ -1352,6 +1610,10 @@ A `Server` holds the kind, the host, the port, the login, a `Password` that neve
   IPv6 address judged as its IPv4 one; the client connects to the checked addresses, never to a
   fresh resolution of the name.
 
+`socket`, the directory of a Unix socket, takes the place of the address for PostgreSQL: nothing is
+resolved and nothing is dialled over TCP, and the port only names the file in the directory. A MariaDB
+server with a socket is refused. The one caller that sets it is the server for clients of this host.
+
 In both modes the name is resolved first, and a host with a link-local, unspecified, multicast or
 broadcast address is refused; loopback stays allowed. `Verify` hands the name to the driver, which
 checks the certificate against it and resolves it once more, so a name that changes its answer
@@ -1531,13 +1793,13 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 
 | Crate | Module | What it keeps |
 |-------|--------|---------------|
-| `hosting-users` | `hosting` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
-| `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problem `hosting.site.outdated`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats` |
+| `hosting-users` | `hosting` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` or left `pending` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
+| `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problems `hosting.site.outdated` and `hosting.site.stuck`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; a site that forwards to an application, by the internal `hosting.site.publish`, `.retarget` and `.unpublish` (see below); the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats`; the modules of PHP, `hosting.site.php.*` (see below), which makes it require `task` |
 | `hosting-ssl` | `hosting_certificate` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
 | `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
 | `hosting-mail` | `hosting_mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
 | `hosting-ftp` | `hosting_ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
-| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
+| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user on the local MariaDB and on the PostgreSQL cluster the panel installed, and the mailboxes of the site's mail domain, with a schedule per site and retention |
 | `hosting-services` | `hosting_service` | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
@@ -1563,6 +1825,92 @@ the site `active` even if its root is still missing.
 
 A site restored from a backup gets the files of the archive over the page: an `index.html` of the
 archive replaces it, and the page stays when the archive has none.
+
+**A site that forwards.** A row of `hosting_site` with `target`, `http://<address>:<port>`, passes the
+requests of its domain to an application instead of serving its root and running PHP; `origin`, such
+as `containers:<id>`, names the application and is never sent to a client. There is no column for the
+kind of a site: `target` is the kind, and such a row has no `php`. The site keeps its hosting user, its
+folder, its certificate, its overrides and its place in `hosting.site.max`. Three functions write the
+pair, all `internal`, so only a module reaches them, through the hidden `Caller`, and a person, a
+token, the control socket, a plugin and a peer get `keel.error.internal_only`; the level, the
+permission and the account of the principal passed are checked on top.
+
+| Function | What it does |
+|----------|--------------|
+| `hosting.site.publish` | makes the site for `account`, `domain`, `aliases`, `target` and `origin`, with `dnsZone` and `letsEncrypt` as in the wizard; `user` names the hosting user and may be left out where the account has exactly one. A repeat with the same `origin`, domain, aliases and address answers the site that is there, at the limit too: one in `error` is rendered again, and a zone or a certificate asked for the first time is made then, once, as the columns `zone_asked` and `certificate_asked` remember, and a zone the account already has counts as made while one of another account is refused; the domain with anything else is refused as taken |
+| `hosting.site.retarget` | moves the site `id` of `origin` to another address |
+| `hosting.site.unpublish` | deletes the site `id` of `origin` through `hosting.site.delete`, so its certificate, its FTP accounts and its backups go with it, and answers `{ state: "removing" }`; a repeat is allowed until the site is gone and tries again |
+
+The last two answer `not_found` for a site without `target` or of another `origin`, so an ordinary
+site never becomes a forwarding one. The edit form shows the address of such a site read-only,
+without the root and PHP, and the function refuses another address and a PHP version. A person may
+delete the site.
+
+A site that forwards is deleted in two steps, whether by `hosting.site.unpublish`, by
+`hosting.site.delete` or with its account, since a server block left behind would go on sending the
+domain of one customer to a port that another one has by then. The first step commits the state
+`removing` and renders the block without an address, with `503` for every request. Only when the
+agent has accepted that block is `target` cleared, and the second step, a `hosting.site.delete` of
+the installation itself, removes the row, the certificate and the block; a block that stays after
+that forwards nowhere. While the agent does not answer or refuses the block, the row stays in
+`removing` with the error, and its certificate stays too; the module tries again by itself, after 30
+seconds and then more rarely, up to once an hour, and at every start. The problem
+`hosting.site.stuck`, critical and for the admins alone, names the site and the error until the row
+is gone. Its FTP accounts and backups go with the first step. A site in `removing` keeps its domain
+and its place in the limit, and refuses an edit, own lines, another address and a repeat of
+`publish` with `hosting.site.error.removing`. The deletion of an account does the first step before
+the certificates go and fails, to be repeated, when a block was refused.
+
+A render records its outcome only for the address it was made with, compared in the same `UPDATE`; a
+row that has another one by then, or is being removed, is rendered again. A site is therefore never
+`active` with an address its block does not have.
+
+Which addresses are admitted is a rule of [06-host.md](06-host.md), and it is checked again at every
+render, so an address that came into the table past the panel puts the site into `error` and leaves
+its server block as it was. A backup of the site holds its files and not its address, and a restore
+leaves the address the site has now: the port of an older one may serve another customer.
+
+**PHP modules.** The page is the form `hosting.site.php.module.save`, for administrators, with two
+sections that fold. "Versions" counts the sites on the PHP version of the server next to its title
+and holds a table with that one version, its exact build and the system the agent reports
+(`host.system.info`), with the box "Installed" locked; under it stands that the server carries this
+version only and that another needs one more package source, which only root can allow. "Modules of
+PHP" is the table of the modules of the program `php` in the catalogue of the agent
+(`host.software.list`, [06-host.md](06-host.md)), a box per module and what it is for. A box is
+locked when the module can be neither installed nor removed, and its row then says why: the line
+root has to add to `agent.yaml`, or that it is a part of PHP. The form reads
+`hosting.site.php.modules` and takes the rows from `hosting.site.php.release.options` and
+`hosting.site.php.module.options`. The panel holds no list of its own: the agent checks the names,
+the packages and the policy again. The page is behind the number of installed modules in the row of
+PHP in the components, while PHP is installed, whether it runs, rests or is there only in part.
+
+Save compares the boxes with what is installed and changes only the difference. It is refused while
+the installer has a job, so the same press twice makes one task, and when nothing would change, so
+PHP is not restarted for nothing. The answer of `hosting.site.php.modules` carries, inside the
+locked row of the version, the modules installed at that moment; a save made after they changed is
+refused with `hosting.site.error.php_changed` and changes nothing. The form sends only the ticked
+rows, so in a save that carries that list (`versions[].seen`) a module that is not named is one
+whose tick was taken away, and it is removed. A call without the list, through the API or
+`keel ctl`, changes only the modules it names: `installed: true` installs one, `installed: false`
+removes it, and the others stay as they are. Taking a tick away removes the module
+without a further question, the forms having no confirmation; a warning on the page says that the
+sites needing it stop working and that sites may not answer while PHP restarts. The agent either installs or removes
+in one job, so when both are asked the panel starts the removal and the internal task
+`hosting.site.php.module.follow` starts the installation after it, both in one task. A policy that
+does not allow a module to be installed refuses the whole save before anything is removed. A failed
+removal ends the task and nothing is installed. The task is resumable and limited to its own name in
+scope. A silent agent is borne for a minute, as while following a job, and an agent busy with another
+job is waited for. When the task fails or is cancelled before the second job starts, its log names
+the modules that are not installed. It follows a job by its id. Before it starts the second job it records in its checkpoint that
+it is about to, and after the start the id. After a restart of the panel it follows the recorded id;
+with the intention alone it asks for the whole second part again, which the agent takes for modules
+already there too; with neither it installs what is still missing.
+
+The functions belong to the web server, so a turned off or hidden web server refuses them with
+`keel.error.component_off`, while a task that already runs goes on. After the packages change the
+agent checks the configuration of every installed php-fpm and restarts the ones that ran, not
+reloads them: requests in flight are cut and the sites answer with errors until the new processes
+listen. A php-fpm that was stopped stays stopped. When both are asked PHP restarts twice.
 
 **Database servers.** Every database and database user of `hosting-db` belongs to a row of
 `hosting_database_server` by `server_id`. The migration that brought the table inserts the row
@@ -1610,6 +1958,69 @@ the stored one is refused while databases or users of the panel are on the serve
 new server is added, its databases taken over there and released here; with no rows the edit goes
 through and stores the new identity. On the panel's own PostgreSQL (the same identity) the role of
 the panel itself is refused as the login.
+
+**PostgreSQL on this host.** `hosting.database.postgresql.install { port, php }`, for administrators,
+puts a PostgreSQL cluster of its own for the clients on the host; the cluster of the panel is never
+touched. The form reads `hosting.database.postgresql.defaults`: a free port from 5433 on, the port of
+the cluster when there is one, and whether PHP is installed without its `pgsql` module, which the
+form then offers to add. A program the policy of the host agent does not allow is refused by both
+with `hosting.database.postgresql.error.not_allowed`, which names the setting and what root has to
+add, so the form shows the reason and no button. The submission only queues the internal
+`hosting.database.postgresql.setup`. It and the removal share one task class, so two submissions run
+one after the other, and it goes by what it finds: it follows a change of the software that is still
+running, has the agent install the cluster, which on a ready one only writes the files of the panel
+anew, registers the server, and adds the module last, when asked and missing. So a module that fails, or a task cancelled before it, leaves a server the panel
+uses and can remove; the task ends as failed or cancelled and its log says that only the module is
+missing. Repeating the installation after a failure, a cancellation or a restart of the panel finishes
+it, whichever step was the last. A cluster that is already there keeps its port, and the log names
+both ports when the form asked for another one.
+
+The registration writes an ordinary network row with `cluster` set to `17/clients`; a unique index
+allows one such row, and `api::local_postgres` gives its id. `host.postgres().login()` sets a new
+random password with every call and names the directory of the socket. The panel signs in through that
+socket only, never at the port on the loopback: while the server is down any local process may listen
+there, and the driver answers a request for a clear-text password. The directory is in the column
+`socket`, which is set exactly when `cluster` is, comes from the agent alone and is no parameter of
+any function. Wherever the panel names the address of this server, in the list of servers, in the
+answers of `hosting.database.server.get` and in the log of the installation, it names that directory
+as the host together with the port, `host=/run/keel-panel-pg port=5433`, since the clients are safe
+on the same road only. The screens of the clients name the server and no address. The panel takes the password only for a loopback address, seals it into the
+row and puts it nowhere else: not into the parameters or the log of the task, the audit or an error.
+One lock around the call and the write, in a task of its own that a cancelled request does not
+cancel, keeps the stored password the last one set. When the server refuses the sign-in, a check and
+the hourly job ask for a new password once and look again.
+
+The row works like any other server, for databases, logins, rights, sizes, taking over, suspension
+and deletion of an account. It cannot be edited, deleted or forgotten
+(`hosting.database.server.error.cluster`). `hosting.database.postgresql.remove { id }` refuses while
+a database or a database user of the panel is on it, marks the row with
+`hosting.database.postgresql.error.leaving`, so nothing new is put there, and queues
+`hosting.database.postgresql.dismantle`. The `id` is that of the row, or `postgresql` for what an
+installation left behind before it had one; that id is refused with
+`hosting.database.postgresql.error.changed` once there is a row. A `before` hook takes down the
+state of the program the removal is asked for in, and the task, which may have waited for an
+installation, compares it before it touches anything: another state than that one or `absent`, a row
+that has appeared, or one whose mark an installation has taken off ends it with the same error, so a
+removal never deletes a server that was made after it was asked for. A removal that goes on after a
+restart of the panel takes the `partial` state it has made itself as well. The task goes by the
+state of the program in the software list: unless that is `absent` it asks the agent to remove it,
+and the row goes only when the list says `absent`. A `null` from `host.postgres.cluster` is not
+taken for that, since an unfinished cluster answers it too. A cluster that is `foreign`, one that
+was spoiled by hand, refuses the removal with `host.error.foreign` and the reason of the agent,
+asked in a `before` hook and again in the task, so the row and a mark an earlier removal has left
+stay as they are. A removal that fails while the program is still `installed` takes the mark off and
+checks the server. One that leaves it `partial` keeps the mark, and removing again finishes the
+removal, or installing again undoes it; but when the job of the agent has not got past its step
+`check`, or never started, nothing was changed, and the removal takes back the mark if it has set it
+itself. So a configuration that is not of root, which the agent does not remove, does not close the
+server to new databases. The mark also stays when the answer of the agent leaves open whether the
+job began, and when a restart of the panel came in between. While Databases is turned off both the
+installation and the removal are refused. A removal already queued when the part is turned off asks
+the agent for nothing, takes the mark off without a look at the server and raises no problem. While
+the part is stopped the server counts as one of this host, as the local MariaDB does: the hourly job
+sends it nothing but the locks it owes, a lock it does not take waits and so does every unlock, both
+are sent when the part is on again, an account with rows on it cannot be deleted, and a site whose
+user has databases there is neither backed up nor restored.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
@@ -1710,10 +2121,11 @@ login while the server answers the lock or the unlock, so a later change of the 
 that row and marks it anew. The job begins with the accounts: a login that is still `active` while its
 account is not in service, or `suspended` while it is, missed the call of the module, and is turned
 and marked there. Then, between the question to a server and the stored answer, the job sends again to
-every login that is `behind` or in `error`, on `local` too, save a login of a network server in
-`error` with `on_host = NULL`, whose name may be a role of somebody else there, and the account as it
-is while the row is held decides between lock and unlock.
-A server that does not answer, or answers with another identity, gets none. After three silences in a
+every login that is `behind` or in `error`, locks before unlocks, on `local` too, save a login of a
+network server in `error` with `on_host = NULL`, whose name may be a role of somebody else there, and
+the account as it is while the row is held decides between lock and unlock.
+A server that does not answer, or answers with another identity, gets none. The client on this host
+that finds no MariaDB (errors 2002, 2003, 2006 and 2013) is a silence too. After three silences in a
 row the rest of its logins waits for the next hour. A refusal is an answer: it
 turns the login `error` with its key, and a login in `error` is tried every hour. A refused lock
 takes the mark. A refused unlock leaves it, as the login is still locked there and may not be
@@ -1834,10 +2246,23 @@ place of the hooks; when the pauses of a login are spent the server turns `error
 there. When the database of the panel
 refuses that mark, the repeats log it and go on, and a server whose repeats end in any way, a panic
 included, is free for the next lock. A lock refuses new sessions,
-while those already open stay. Dumps, imports and the
-backups of sites cover the local server only; a backup names the databases of other servers it
-left out and why in its task. The `detail` of a client error is kept in a column apart and shown
-to administrators only; no password reaches an answer, an error, a task, the audit or a log line.
+while those already open stay. The backups of sites cover the databases of this host: the local
+MariaDB and the PostgreSQL cluster the panel installed, which `local_postgres` of the `api` names. A
+backup names the databases of other servers it left out and why in its task, and so it does with a
+database of that cluster that does not belong to `<name>_owner`, taken over from another role, or
+whose name the panel would not give. A restore names the same way each PostgreSQL database of the
+backup it leaves alone. A database that cannot be dumped, of either engine, fails the backup, whose
+row turns `error`; the older archives of the site are removed only after a backup that succeeded. The
+databases of that cluster are kept apart from those of MariaDB in the row (`postgres`), in
+`manifest.json`, which also states the size of each, and in the archive (`postgresql/`), which a
+version without them skips. A restore puts a PostgreSQL database back as a whole, what was made in it
+after the backup included, and gives its logins the rights they have in the panel at that moment,
+those changed while the host worked among them, through `catch_up_postgres` of the `api`; rights
+granted or revoked with SQL inside the database are lost, and the confirmation, read from
+`hosting.backup.preview`, says so when the backup holds such a database. The backup source
+`hosting_database.dumps` covers the local MariaDB only. The `detail` of a client error is kept in a
+column apart and shown to administrators only; no password reaches an answer, an error, a task, the
+audit or a log line.
 
 `hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
 `hosting.user.manage` before it calls anything. In the caller's transaction it calls, each through
@@ -1913,8 +2338,12 @@ the login of the row; anything else rolls back the whole call. `ownAccount` of t
 hint that picks the action, from one query per page. "Delete" of a single row leaves its login in
 the account, and its confirmation says so.
 
-"Retry" (`hosting.user.repair`) acts only on a row in `error` of an account in service and never
-takes over an account the host already has: its `before` hook asks `host.user.check` once, before
+"Retry" (`hosting.user.repair`) acts only on a row in `error`, or `pending` for over a minute, of an
+account in service and never takes over an account the host already has. The optional flag
+`retryable` of `hosting.user.list` and `hosting.user.get` names such a row and shows the action. A
+`pending` row that is being made at that moment, or a row of either state whose account the panel
+remembers the agent made for it, goes straight to the create, which settles it by the rules of
+[06-host.md](06-host.md). For every other row its `before` hook asks `host.user.check` once, before
 the transaction and so never under the lock of the row, and the handler sets the row back to
 `pending` only when that answer found no account of that name on the host and every home of it
 free, whichever answer the failed attempt left in `on_host`; a row that changed meanwhile is
@@ -1929,6 +2358,15 @@ caught by the create hook, which, after it marked the row `active`, reads the ac
 it is `active`, moves the row to `suspended` and locks the account on the host, as a suspension
 does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
 the customer's, so the panel adopts none.
+
+The list of services names in its column "Component" the part a service belongs to, as
+`Components::owner_of` answers it. While that part is off with its services stopped, the row offers
+"Turn on the component", which calls `keel.component.on` for the part and for what it needs that
+is not on, after a confirmation that names them, in place of start, stop, restart and
+reload, and once the service rests the column reads "FTP server is turned off" and leads to the page
+of components. `hosting.service.start`, `.restart` and `.reload` of such a service answer
+`hosting.service.error.component_off` with the name of the part; `.stop` goes through. A hidden part
+changes nothing here but the column, which still names it.
 
 The tiles "New user", "New site" and "New database" and the counters "Sites" and "Databases" come from `hosting`, `hosting_site` and `hosting_database`: a counter names its own series for an account and the installation total for an administrator, and none for a reseller.
 
@@ -1978,7 +2416,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     api: keel::types::DESCRIPTOR_VERSION,
     brand: Brand { logo: "product.dns.logo", hue: 264, chroma: 0.12 },
     modules: &[&keel_host::MODULE, &dns_zones::MODULE, &dns_records::MODULE, &dns_templates::MODULE],
-    menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "globe", order: 10 }],
+    menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "network", order: 20 }],
     levels: LevelLabels { labels: &[], disabled: &[] },
     account_kinds: &["user"],
     i18n: &[("en", include_str!("../i18n/en.json")), ("ru", include_str!("../i18n/ru.json"))],

@@ -20,9 +20,9 @@ pub mod ui;
 
 pub use boot::{
     Badge, Boot, BootBrand, BootMenuGroup, BootMenuItem, BootPrincipal, BootProblems, BootProduct,
-    BootShortcut, BootWidget, DASHBOARD_REFRESH_DEFAULT, DASHBOARD_REFRESH_MAX,
-    DASHBOARD_REFRESH_MIN, DashboardLayout, Platform, StatValue, WidgetKind, WidgetQuery,
-    WidgetSeries,
+    BootShortcut, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow, BootWidget,
+    DASHBOARD_REFRESH_DEFAULT, DASHBOARD_REFRESH_MAX, DASHBOARD_REFRESH_MIN, DashboardLayout,
+    Platform, StatValue, WidgetKind, WidgetQuery, WidgetSeries,
 };
 pub use check::{Check, quote_text};
 pub use decode::without_value;
@@ -50,7 +50,10 @@ pub use job::{
     JobUser,
 };
 pub use level::Level;
-pub use list::{Filter, FilterOp, FilterValue, ListQuery, Page, Sort, SortDir};
+pub use list::{
+    Filter, FilterOp, FilterValue, ListQuery, Notice, NoticeLink, NoticeTone, Page, PageColumn,
+    PageColumnType, PageColumns, Sort, SortDir,
+};
 pub use log::{LogLevel, LogLine};
 pub use options::{Choice, Choices, OptionsQuery};
 pub use pipe::PipeTicket;
@@ -63,9 +66,10 @@ pub use task::{
     TaskProgress, TaskRef, TaskState, UnknownTaskState,
 };
 pub use ui::{
-    Action, ActionRole, ChartType, Column, ColumnFilter, ColumnType, Confirm, ConfirmDetails,
-    ConfirmInput, ConfirmPreview, Empty, ExportFormat, FieldUi, InlineEdit, Layout, Link, NoteTone,
-    PageNote, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
+    Action, ActionRole, AfterAction, ChartType, Column, ColumnFilter, ColumnType, Confirm,
+    ConfirmContent, ConfirmDetails, ConfirmInput, ConfirmOption, ConfirmPreview, Empty,
+    ExportFormat, FieldUi, InlineEdit, Layout, Link, NoteTone, PageNote, Paging, ScreenPage,
+    ScreenResult, ScreenUi, Tone, Total,
 };
 
 pub const PROTOCOL: u32 = 1;

@@ -1,0 +1,38 @@
+.facts {
+  display: grid;
+  align-self: stretch;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  margin: 0;
+}
+.facts dt,
+.facts dd {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--phx-line);
+}
+.facts dt {
+  color: var(--phx-ink-muted);
+}
+.facts dt:last-of-type,
+.facts dd:last-of-type {
+  border-bottom: 0;
+}
+.state::before {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  content: '';
+  border-radius: var(--phx-radius-full);
+}
+.state[data-tone='success']::before {
+  background-color: var(--phx-success);
+}
+.state[data-tone='warning']::before {
+  background-color: var(--phx-warning);
+}
+.state[data-tone='danger']::before {
+  background-color: var(--phx-danger);
+}

@@ -190,6 +190,7 @@ where
             kind: ServerKind::Mariadb,
             host: admin.get_host().to_owned(),
             port: admin.get_port(),
+            socket: None,
             login: service,
             password: Password::new(SERVICE_PASSWORD),
             maintenance_db: String::new(),

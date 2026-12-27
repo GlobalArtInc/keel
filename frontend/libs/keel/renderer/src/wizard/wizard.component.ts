@@ -28,6 +28,7 @@ import {
   PhxLoaderComponent,
   PhxPanelComponent,
   PhxWizardComponent,
+  type PhxFormSheetCanClose,
   type PhxWizardStep,
 } from '@globalart/phoenix-ui';
 import { formLoader } from '../form/loader';
@@ -66,6 +67,7 @@ const NO_PAGES: readonly FormPage[] = [];
         <phx-form-sheet
           [title]="title()"
           [closable]="closable()"
+          [canClose]="canClose()"
           [loading]="form().pending()"
           (closed)="closed.emit()"
           (submitted)="next()"
@@ -143,6 +145,7 @@ export class KeelWizardComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
   readonly closable = input(true, { transform: booleanAttribute });
+  readonly canClose = input<PhxFormSheetCanClose | null>(null);
 
   readonly done = output<Saved>();
   readonly closed = output<void>();

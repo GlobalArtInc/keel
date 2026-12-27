@@ -11,6 +11,7 @@ use keel_types::descriptor::{
     Access, DESCRIPTOR_VERSION, Descriptor, Idempotency, Kind, Mode, POST_ONLY, X_KEEL,
     is_post_only,
 };
+use keel_types::ui::Paging;
 use keel_types::{DownloadFile, Level, ListQuery, LogLine, Page, PipeTicket, Sort, SortDir};
 use schemars::{JsonSchema, Schema, json_schema, schema_for};
 use sea_orm::{IdenStatic, Iterable, PrimaryKeyToColumn};
@@ -22,7 +23,7 @@ use crate::access::Owned;
 use crate::call::Call;
 use crate::download::DownloadOutcome;
 use crate::error::{KeelError, Result};
-use crate::list::{ListSource, ListSpec};
+use crate::list::{CONTINUOUS_MAX_PAGE_SIZE, ListSource, ListSpec};
 use crate::stream::{ByteStream, Lines};
 use crate::ui::{UiDef, UiError};
 
@@ -122,9 +123,21 @@ struct Definition {
     sequence: Sequence,
     resumable: bool,
     internal: bool,
+    audits_result: bool,
     post_only: bool,
     pipe: bool,
     idempotency: Idempotency,
+}
+
+impl Definition {
+    fn settled_limits(&self) -> Limits {
+        let mut limits = self.limits.clone();
+        let paging = self.ui.as_ref().and_then(|ui| ui.screen().paging);
+        if paging == Some(Paging::Scroll) && limits.max_page_size.is_none() {
+            limits.max_page_size = Some(CONTINUOUS_MAX_PAGE_SIZE);
+        }
+        limits
+    }
 }
 
 pub struct FunctionBuilder<P, R> {
@@ -150,6 +163,7 @@ pub fn function<P, R>(name: &str) -> FunctionBuilder<P, R> {
             sequence: Sequence::default(),
             resumable: false,
             internal: false,
+            audits_result: false,
             post_only: false,
             pipe: false,
             idempotency: Idempotency::Optional,
@@ -263,6 +277,11 @@ where
         self
     }
 
+    pub fn audit_result(mut self) -> Self {
+        self.def.audits_result = true;
+        self
+    }
+
     pub fn idempotent(mut self, idempotency: Idempotency) -> Self {
         self.def.idempotency = idempotency;
         self
@@ -299,6 +318,7 @@ where
 
     fn finish(self, handler: ErasedHandler, list: Option<Arc<ListSpec>>) -> FunctionDef {
         let def = self.def;
+        let limits = def.settled_limits();
         let params = if TypeId::of::<P>() == TypeId::of::<ListQuery>() {
             json_schema!({ "$ref": LIST_QUERY_REF })
         } else {
@@ -315,11 +335,12 @@ where
             params,
             result: embedded(schema_for!(R)),
             ui: def.ui,
-            limits: def.limits,
+            limits,
             class: def.class,
             sequence: def.sequence,
             resumable: def.resumable,
             internal: def.internal,
+            audits_result: def.audits_result,
             post_only: def.post_only,
             pipe: def.pipe,
             idempotency: def.idempotency,
@@ -446,7 +467,10 @@ where
         S: ListSource<Row = Row> + 'static,
     {
         let source = Arc::new(source);
-        let spec = Arc::new(ListSpec::new(self.def.ui.as_ref(), &self.def.limits));
+        let spec = Arc::new(ListSpec::new(
+            self.def.ui.as_ref(),
+            &self.def.settled_limits(),
+        ));
         let enforced = spec.clone();
         let erased: ErasedHandler = Arc::new(move |call: Call<Value>| {
             let source = source.clone();
@@ -481,6 +505,7 @@ pub struct FunctionDef {
     sequence: Sequence,
     resumable: bool,
     internal: bool,
+    audits_result: bool,
     post_only: bool,
     pipe: bool,
     idempotency: Idempotency,
@@ -507,6 +532,7 @@ impl FunctionDef {
             sequence: Sequence::default(),
             resumable: false,
             internal: false,
+            audits_result: false,
             post_only,
             pipe: false,
             idempotency: descriptor.idempotency,
@@ -597,6 +623,10 @@ impl FunctionDef {
 
     pub fn is_internal(&self) -> bool {
         self.internal
+    }
+
+    pub fn audits_result(&self) -> bool {
+        self.audits_result
     }
 
     pub fn is_post_only(&self) -> bool {
@@ -723,6 +753,7 @@ impl fmt::Debug for FunctionDef {
             .field("class", &self.class)
             .field("resumable", &self.resumable)
             .field("internal", &self.internal)
+            .field("audits_result", &self.audits_result)
             .field("post_only", &self.post_only)
             .field("pipe", &self.pipe)
             .field("idempotency", &self.idempotency)
@@ -921,6 +952,7 @@ mod tests {
         let descriptor = serde_json::to_value(hidden.descriptor().unwrap()).unwrap();
         assert!(descriptor.get("internal").is_none());
         assert!(format!("{hidden:?}").contains("internal: true"));
+        assert!(!hidden.audits_result());
     }
 
     #[test]
@@ -1078,6 +1110,30 @@ mod tests {
             .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
             .descriptor()
             .expect("a handler list enforces no spec");
+    }
+
+    #[test]
+    fn a_continuous_list_gives_a_thousand_rows_at_once_unless_it_declares_its_cap() {
+        let list = || function::<ListQuery, Page<Pong>>("m.e.list").kind(Kind::List);
+        let screen = || List::new("m.e.list.title").continuous();
+        let caps = |def: FunctionDef| {
+            (
+                def.limits().max_page_size,
+                def.list_spec().map(|spec| spec.max_page_size),
+            )
+        };
+        assert_eq!(
+            caps(list().ui(screen()).source(Nothing)),
+            (Some(1000), Some(1000))
+        );
+        assert_eq!(
+            caps(list().max_page_size(50).ui(screen()).source(Nothing)),
+            (Some(50), Some(50))
+        );
+        assert_eq!(
+            caps(list().ui(screen()).max_page_size(50).source(Nothing)),
+            (Some(50), Some(50))
+        );
     }
 
     #[tokio::test]

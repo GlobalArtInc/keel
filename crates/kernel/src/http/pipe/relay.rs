@@ -1,5 +1,6 @@
+use std::future::pending;
 use std::io;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::time::Duration;
 
 use axum::BoxError;
@@ -10,10 +11,12 @@ use futures::{SinkExt, StreamExt};
 use keel_sdk::ByteStream;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::watch;
-use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout};
+use tokio::task::yield_now;
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout, timeout_at};
 use tokio_tungstenite::tungstenite;
 use tokio_tungstenite::tungstenite::error::ProtocolError;
 
+use super::backlog::Backlog;
 use super::tickets::Journey;
 use super::warrant::Warrant;
 use super::{PipeOptions, Reason};
@@ -21,6 +24,7 @@ use crate::http::events::draining;
 
 const CHUNK: usize = 32 * 1024;
 const PARTING: Duration = Duration::from_secs(2);
+const UNTAKEN: &str = "the program does not take its input";
 
 type Outgoing = SplitSink<WebSocket, Message>;
 type Incoming = SplitStream<WebSocket>;
@@ -95,14 +99,33 @@ async fn exchange(
     journey: &Journey,
     options: &PipeOptions,
 ) -> End {
-    let mut down = pin!(down(reader, outgoing, journey, options.ping));
-    let deaf = tokio::select! {
-        end = &mut down => return end,
-        end = up(incoming, writer, journey, options.silence) => match end {
-            Ok(end) => return end,
-            Err(error) => error,
-        },
+    let backlog = Backlog::new(options.backlog);
+    let mut ears = Ears::new(incoming, options.silence);
+    let mut up = pin!(up(writer, &backlog, journey));
+    let end = {
+        let mut down = pin!(down(reader, outgoing, journey, options.ping));
+        let met = tokio::select! {
+            Err(deaf) = &mut up => Err(deaf),
+            end = &mut down => Ok(end),
+            end = ears.listen(&backlog) => Ok(end),
+        };
+        match met {
+            Ok(end) => end,
+            Err(deaf) => return outlast(down, &mut ears, deaf, journey).await,
+        }
     };
+    if matches!(end.reason, Reason::Left | Reason::Misused) {
+        settle(up, &backlog, reader, ears.incoming, journey).await;
+    }
+    end
+}
+
+async fn outlast(
+    down: Pin<&mut impl Future<Output = End>>,
+    ears: &mut Ears<'_>,
+    deaf: io::Error,
+    journey: &Journey,
+) -> End {
     tracing::debug!(
         request_id = journey.passage().request_id(),
         function = journey.passage().function(),
@@ -110,12 +133,39 @@ async fn exchange(
         "a byte stream takes no more input"
     );
     let last = tokio::select! {
-        end = &mut down => Some(end),
-        end = ignore(incoming, options.silence) => Some(end),
+        end = down => Some(end),
+        end = ears.ignore() => Some(end),
         () = sleep(PARTING) => None,
     };
     last.filter(|end| end.reason != Reason::Failed)
         .unwrap_or_else(|| End::by(Reason::Failed, deaf))
+}
+
+async fn settle(
+    up: Pin<&mut impl Future<Output = io::Result<()>>>,
+    backlog: &Backlog,
+    reader: &mut ReadHalf<ByteStream>,
+    incoming: &mut Incoming,
+    journey: &Journey,
+) {
+    backlog.close();
+    let unwanted = async {
+        tokio::join!(discard(reader), swallow(incoming));
+        pending::<()>().await
+    };
+    let settled = tokio::select! {
+        biased;
+        settled = timeout(PARTING, up) => matches!(settled, Ok(Ok(()))),
+        () = unwanted => false,
+    };
+    if !settled {
+        tracing::debug!(
+            request_id = journey.passage().request_id(),
+            function = journey.passage().function(),
+            untaken = backlog.untaken(),
+            "a byte stream ended before the program took all of its input"
+        );
+    }
 }
 
 async fn down(
@@ -144,43 +194,94 @@ async fn down(
 }
 
 async fn up(
-    incoming: &mut Incoming,
     writer: &mut WriteHalf<ByteStream>,
+    backlog: &Backlog,
     journey: &Journey,
-    silence: Duration,
-) -> io::Result<End> {
+) -> io::Result<()> {
     loop {
-        let bytes = match hear(incoming, silence).await {
-            Ok(bytes) => bytes,
-            Err(end) => return Ok(end),
-        };
-        writer.write_all(&bytes).await?;
-        writer.flush().await?;
-        journey.received(bytes.len());
-    }
-}
-
-async fn ignore(incoming: &mut Incoming, silence: Duration) -> End {
-    loop {
-        if let Err(end) = hear(incoming, silence).await {
-            return end;
+        let piece = backlog.piece().await;
+        if piece.is_empty() {
+            return Ok(());
+        }
+        let mut rest = &piece[..];
+        while !rest.is_empty() {
+            let taken = writer.write(rest).await?;
+            if taken == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            writer.flush().await?;
+            journey.received(taken);
+            backlog.taken(taken);
+            rest = &rest[taken..];
         }
     }
 }
 
-async fn hear(incoming: &mut Incoming, silence: Duration) -> Result<Bytes, End> {
-    loop {
-        let Ok(message) = timeout(silence, incoming.next()).await else {
-            return Err(End::of(Reason::Silent));
-        };
-        return match message {
-            Some(Ok(Message::Binary(bytes))) => Ok(bytes),
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-            Some(Ok(Message::Text(_))) => Err(End::of(Reason::Misused)),
-            Some(Ok(Message::Close(_))) | None => Err(End::of(Reason::Left)),
-            Some(Err(error)) => Err(broken(error.into_inner())),
-        };
+struct Ears<'a> {
+    incoming: &'a mut Incoming,
+    silence: Duration,
+    until: Instant,
+}
+
+impl<'a> Ears<'a> {
+    fn new(incoming: &'a mut Incoming, silence: Duration) -> Self {
+        Self {
+            incoming,
+            silence,
+            until: Instant::now() + silence,
+        }
     }
+
+    async fn listen(&mut self, backlog: &Backlog) -> End {
+        let mut heard = 0;
+        loop {
+            let bytes = match self.hear().await {
+                Ok(bytes) => bytes,
+                Err(end) => return end,
+            };
+            if !backlog.try_add(&bytes) {
+                return End::by(Reason::Failed, UNTAKEN);
+            }
+            heard += bytes.len();
+            if heard >= CHUNK {
+                heard = 0;
+                yield_now().await;
+            }
+        }
+    }
+
+    async fn ignore(&mut self) -> End {
+        loop {
+            if let Err(end) = self.hear().await {
+                return end;
+            }
+        }
+    }
+
+    async fn hear(&mut self) -> Result<Bytes, End> {
+        loop {
+            let Ok(message) = timeout_at(self.until, self.incoming.next()).await else {
+                return Err(End::of(Reason::Silent));
+            };
+            self.until = Instant::now() + self.silence;
+            return match message {
+                Some(Ok(Message::Binary(bytes))) => Ok(bytes),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                Some(Ok(Message::Text(_))) => Err(End::of(Reason::Misused)),
+                Some(Ok(Message::Close(_))) | None => Err(End::of(Reason::Left)),
+                Some(Err(error)) => Err(broken(error.into_inner())),
+            };
+        }
+    }
+}
+
+async fn discard(reader: &mut ReadHalf<ByteStream>) {
+    let mut buffer = vec![0; CHUNK];
+    while matches!(reader.read(&mut buffer).await, Ok(1..)) {}
+}
+
+async fn swallow(incoming: &mut Incoming) {
+    while let Some(Ok(_)) = incoming.next().await {}
 }
 
 fn broken(cause: BoxError) -> End {
@@ -210,7 +311,7 @@ async fn part(
         };
         outgoing.send(Message::Close(Some(frame))).await?;
     }
-    while let Some(Ok(_)) = incoming.next().await {}
+    swallow(incoming).await;
     Ok(())
 }
 

@@ -23,6 +23,7 @@ pub mod secret;
 pub mod settings;
 pub mod svc;
 pub mod task;
+pub mod terminal;
 pub mod ui;
 
 mod call;
@@ -54,7 +55,10 @@ pub use access::{AccountScope, DefaultScopePolicy, Owned, ScopePolicy, scope_by_
 pub use backup::{BackupDir, BackupSource};
 pub use call::{AfterContext, Call};
 pub use clock::Clock;
-pub use component::{ComponentDef, ComponentFacts};
+pub use component::{
+    ComponentDef, ComponentFacts, ComponentPrograms, ComponentServices, ProgramNow, ProgramOpen,
+    ProgramRemoval, ProgramState, ProgramTarget, ServiceNow, ServiceOutcome, ServiceTarget,
+};
 pub use config::ConfigSection;
 pub use context::Context;
 pub use dashboard::{DashboardShortcut, DashboardWidget};
@@ -72,17 +76,21 @@ pub use keel_types::{
     JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Level, ListQuery,
     OptionsQuery, Page, Principal,
 };
-pub use list::{EntitySource, ListSource, ListSpec, entity_source, escape_like, fetch_page};
+pub use list::{
+    EntitySource, ListSource, ListSpec, count_rows, entity_source, escape_like, fetch_page,
+};
 pub use mail::{MailTemplate, MailText};
 pub use module::ModuleDef;
 pub use product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
-pub use registrar::{Before, DescriptorPatch, MenuNode, MenuSection, Registrar};
+pub use registrar::{
+    Before, DescriptorPatch, MenuNarrow, MenuNode, MenuSection, MenuSwitcher, Registrar,
+};
 pub use secret::Secret;
 pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
 pub use stream::{ByteStream, Lines};
 pub use svc::{ServiceKind, ServiceKindDef};
-pub use system::Components;
+pub use system::{Components, ServiceOwner};
 pub use task::{TaskHandle, TaskOutput, TaskStop};
 pub use ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 

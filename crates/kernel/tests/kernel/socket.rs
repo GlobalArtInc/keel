@@ -5,6 +5,7 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Method, Request};
 use keel_kernel::ctl::{self, Out};
 use keel_kernel::dispatcher::{CallOptions, Dispatcher};
+use keel_kernel::secret::Key;
 use keel_kernel::socket::{Client, ClientError, FRAME_LIMIT, OWNER_LOGIN, Socket, owner};
 use keel_kernel::{Composition, Http, HttpOptions, Kernel, Readiness, Storage};
 use keel_sdk::Registrar;
@@ -116,6 +117,7 @@ struct Bench {
 async fn bench(composition: Composition) -> Bench {
     let database = TestDatabase::create().await;
     let storage = database.storage().await;
+    let composition = composition.key(Key::generate().expect("entropy"));
     let kernel = Kernel::boot(composition, &storage)
         .await
         .expect("the kernel boots");

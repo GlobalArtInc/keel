@@ -120,7 +120,13 @@ describe('KeelMockClient', () => {
     const boot = TestBed.inject(KeelBoot);
     expect(await boot.load()).toEqual(expected);
     expect(boot.principal()).toEqual(KEEL_PRINCIPALS.admin);
-    expect(boot.products().map((product) => product.id)).toEqual(['demo', 'dns', 'panel']);
+    expect(boot.products().map((product) => product.id)).toEqual([
+      'demo',
+      'dns',
+      'kube',
+      'panel',
+      'containers',
+    ]);
 
     const names = readdirSync(join(DUMP, 'admin', 'functions'))
       .map((file) => file.slice(0, -'.json'.length))
@@ -140,7 +146,7 @@ describe('KeelMockClient', () => {
     const i18n = TestBed.inject(KeelI18n);
     await i18n.load('en');
     expect(i18n.t('note.list.title')).toBe('Notes');
-    expect(i18n.t('menu.system')).toBe('System');
+    expect(i18n.t('menu.system')).toBe('Settings');
     expect(() => client.call('note.list')).toThrow('no canned answer for note.list');
   });
 

@@ -467,6 +467,7 @@ static PROBE_BUNDLE: ProductManifest = ProductManifest {
         chroma: 0.12,
     },
     modules: &[&PROBE],
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "probe",
@@ -682,7 +683,7 @@ async fn boot_over_the_socket_as_the_owner_carries_the_enabled_product_its_brand
         [
             (Some("probe"), vec!["probe/public", "probe/items"]),
             (None, vec!["access/users"]),
-            (None, vec!["monitor/logs", "monitor/health"]),
+            (None, vec!["monitor/health", "monitor/server-log"]),
             (None, vec!["system/install"]),
         ]
     );
@@ -759,7 +760,7 @@ async fn boot_without_a_product_shows_the_platform_brand_and_the_platform_group_
         paths(&boot),
         [
             (None, vec!["access/users"]),
-            (None, vec!["monitor/logs", "monitor/health"]),
+            (None, vec!["monitor/health", "monitor/server-log"]),
             (None, vec!["system/install"]),
         ]
     );
@@ -801,15 +802,10 @@ async fn boot_as_a_guest_returns_no_principal_and_no_node_above_the_guest_level(
         paths(&user),
         [
             (Some("probe"), vec!["probe/public", "probe/items"]),
-            (None, vec!["access/users"]),
+            (None, vec!["access/users/principals"]),
         ]
     );
-    let tabs: Vec<&str> = user.menu[1].items[0]
-        .children
-        .iter()
-        .map(|tab| tab.path.as_str())
-        .collect();
-    assert_eq!(tabs, ["access/users/principals"]);
+    assert!(user.menu[1].items[0].children.is_empty());
     assert_ne!(guest.meta, user.meta);
     bench.finish().await;
     let bare = start(Composition::new()).await;
@@ -886,7 +882,7 @@ async fn the_catalogue_merges_the_bundle_dictionaries_and_ru_falls_back_to_en_pe
         json!("Customer")
     );
     assert_eq!(messages["menu"]["probe"], json!("Probe"));
-    assert_eq!(messages["menu"]["system"], json!("System"));
+    assert_eq!(messages["menu"]["system"], json!("Settings"));
     assert_eq!(messages["keel"]["brand"], json!("Keel"));
     let ru = bench.get("/api/v1/i18n?lang=ru", None, None).await;
     assert_eq!(ru.body["data"]["lang"], json!("ru"));
@@ -903,7 +899,7 @@ async fn the_catalogue_merges_the_bundle_dictionaries_and_ru_falls_back_to_en_pe
     assert_eq!(messages["probe"]["item"]["empty"], json!("No items"));
     let kernel_ru: Value = serde_json::from_str(KERNEL_RU).expect("the kernel ru dictionary");
     assert_eq!(messages["menu"]["system"], kernel_ru["menu"]["system"]);
-    assert_ne!(messages["menu"]["system"], json!("System"));
+    assert_ne!(messages["menu"]["system"], json!("Settings"));
     assert_eq!(messages["phx"]["close"], kernel_ru["phx"]["close"]);
     assert_ne!(messages["phx"]["close"], json!("Close"));
     assert_eq!(

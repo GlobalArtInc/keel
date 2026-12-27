@@ -231,6 +231,9 @@ sent SIGTERM and SIGKILL, summed over the rounds, and the number of rounds:
   and never as a pattern or a trailing `+` or `-` action, and only for the packages listed under
   `packages.allow`: a request naming another package is refused with `host.error.policy` before
   any tool runs, and a policy without the section allows no package;
+- `host.software.*` over a catalogue built into the agent, today the modules of PHP: the agent writes
+  a job into `/var/lib/keel-software`, a directory of root with mode `0700`, and starts the transient
+  unit `keel-software` that installs or removes the packages and outlives a restart of the panel;
 - `host.cron.*` writing the product's drop-ins under `/etc/cron.d`, whose jobs run an entry of
   `exec_allow` as `keel` or as the product's own users;
 - `host.quota.*` over `setquota` and `repquota`, answering `host.error.unavailable` on a host
@@ -267,22 +270,25 @@ agent runs, `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`,
 `journalctl`; a name the policy does not know, a limit of zero and one over 86400 seconds are refused when the policy is read. The
 limit holds for each process, so an operation that runs several may take their sum. `answer_seconds`
 of the same section bounds the answer of an operation, the wait for the lock included, by default the
-longest limit of a process plus 60 seconds: past it a call that did not start answers
-`host.error.busy`, and one that did answers `host.error.timeout`, goes on under its lock and leaves a
-second journal line, `outcome=returned_late`, when it returns. The release ships:
+longest limit of a process plus 60 seconds, and 24 hours 30 minutes for a copy of a database or of a
+site: past it a call that did not start answers `host.error.busy`, and one that did answers
+`host.error.timeout`, goes on under its lock and leaves a second journal line,
+`outcome=returned_late`, when it returns. The release ships:
 
 | Tool | Seconds | Used by |
 |---|---|---|
-| `apt_get` | 1800 | `host.pkg.install`, `host.pkg.remove`, `host.pkg.refresh` |
+| `apt_get` | 1800 | `host.pkg.install`, `host.pkg.remove`, `host.pkg.refresh`, and the job of `host.software.*`, which takes at least 1800 seconds |
 | `certbot` | 600 | `host.exec` of the entry `certbot` |
 | `keel` | 600 | `host.home.*`, the helper that lists, reads and writes a hosting user's files for the file manager |
 | `mariadb` | 3600 | the statements and the `import` of `mariadb.exec` |
-| `mariadb-dump` | 3600 | the `dump` statement of `mariadb.exec` |
+| `mariadb-dump` | 3600 | the `dump` statement of `mariadb.exec`; the whole of `host.postgres.dump` and `host.postgres.import`, where a small database gets less; packing and unpacking the archive of a site |
 | `mail.archive` | 3600 | `host.exec` of the entry `mail.archive`, the archive of the maildirs |
 | every other tool, check and entry | 120 | `default_seconds` |
 
 The kernel's own `host.timeout_seconds` (60 by default, at most 3600) also bounds how long a
-caller waits for an answer, whatever the limit of a tool in this table.
+caller waits for an answer, whatever the limit of a tool in this table. The dumps and imports of
+databases and the packing and unpacking of site archives are the exception: the caller waits until
+the agent answers, so `mariadb` and `mariadb-dump` are the limits to raise for them.
 
 A tool whose output, stdout and stderr together, exceeds 16 MiB, the frame limit of the client, is
 killed and answers `host.error.io`. A tool that exits while a descendant still holds its output
@@ -298,12 +304,15 @@ limit can leave work half-applied: a killed `apt-get` may need `dpkg --configure
 `agent.yaml` is the operator's file: the installer writes it from the release's
 `deploy/agent.yaml` with the allotted `uid_range`, keeps an existing one, and an update never
 touches it. Its shared keys are `uid_range`, `file_roots`, `services`, `checks`, `exec_allow`,
-`timeouts` and `packages`; under `products`, one section per product id carries `user_prefix`,
+`timeouts`, `packages` and `software`; under `products`, one section per product id carries `user_prefix`,
 `drop_in_prefix` and `classes`. `packages: { allow: [...] }` lists the packages `host.pkg.*` may
 install, remove or read, and the release lists exactly those `install.sh` installs: `curl`,
 `ca-certificates`, `openssl`, `zstd`, `postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the
-packages of `panel` named above. The file has no secret and travels verbatim in the support
-bundle.
+packages of `panel` named above. `software: { allow: [...] }` lists the programs `host.software.*`
+may change; a file without the key allows all of them while its `packages` are a list a release
+shipped, and otherwise only those whose packages it names. An agent of an earlier release does not
+read a file with the key `software`, so take the key out before going back to one. The file has no
+secret and travels verbatim in the support bundle.
 
 ## Running KeelDNS
 
@@ -347,8 +356,9 @@ A zone whose check fails turns to `error` with the tool's output, raises the pro
 
 `--product panel` installs the bundle and the daemons it drives. Before the units of keel are
 installed, the installer answers the mailer question of postfix with `Internet Site`, installs
-`nginx php-fpm mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd
-vsftpd libpam-pwdfile` from the distribution in one `apt-get install`, and prepares what the
+`nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server
+mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile` from the
+distribution in one `apt-get install`, and prepares what the
 roots of `file_roots` in `/etc/keel/agent.yaml` need: `/var/www`, `/var/lib/keel-panel-acme`,
 `/var/lib/keel-panel-dumps` and `/var/lib/keel-panel-backups` for root, `/etc/ssl/keel` for root
 alone and `/var/lib/keel-panel-transfer` for `keel` alone. The kernel unit is sandboxed with
@@ -551,11 +561,11 @@ MariaDB.
 The file manager, under "Files" of the panel group, works in the home of a hosting user as that
 user: every operation runs through `keel agent-home` under the user's uid, and uploads and
 downloads pass through `/var/lib/keel-panel-transfer`, the root `transfer`, which only `keel`
-may enter. The configuration editor, under "Site configuration" and for administrators only, adds
+may enter. The configuration editor, "Config files" under Server and for administrators only, adds
 lines to a site's server block and pool: listed nginx directives without files, sockets or names,
 `location` and `if` blocks two deep, and process-manager and `php_value` lines; a save is
 checked with `nginx -t` or `php-fpm -t` before it is stored, and a refused check shows its
-output on the field. The screen "Services" of the panel group lists the units of the policy's
+output on the field. The screen "Services" under Server lists the units of the policy's
 `services` with their state, memory and start and lets an administrator start, stop, restart and
 reload them; a failed unit raises `hosting.service.down`. `hack/panel-vm.sh files`,
 `hack/panel-vm.sh config` and `hack/panel-vm.sh services` prove the three on a machine.
@@ -760,13 +770,14 @@ the directories every loaded module contributes through `BackupSource`. A source
 configuration of its module from the context it runs in. The command runs the attach hooks of
 the modules, never their start hooks, so the archive is written with the service running or
 stopped. The sources of the panel product reach the agent socket the same way, without any
-module starting. The kernel's `host.timeout_seconds` (60 by default) also bounds the database
-dump and the mail archive of a CLI backup, so a large database or mailbox needs it raised in the
-`host` section of `config.yaml`. A CLI backup must not run at the same time as a backup of the
-running service. `secret.key` is included only with `--with-secret-key`, sealed under a passphrase read from
-`KEEL_BACKUP_PASSPHRASE` or asked for on the terminal; API tokens and sessions are stored as
-hashes, so an archive without the key holds nothing that opens a session, and only `Secret`
-values (the second factor's seed, channel passwords) need it. `keel backup inspect <archive>`
+module starting. The kernel's `host.timeout_seconds` (60 by default) also bounds the mail archive
+of a CLI backup, so a large mailbox needs it raised in the `host` section of `config.yaml`; the dump
+of a database is bounded by the limit `mariadb-dump` of `agent.yaml` alone. A CLI backup must not
+run at the same time as a backup of the running service. `secret.key` is included only with
+`--with-secret-key`, sealed under a passphrase read from `KEEL_BACKUP_PASSPHRASE` or asked for on the
+terminal; API tokens and sessions are stored as hashes, so an archive without the key holds nothing
+that opens a session, and only `Secret` values (the second factor's seed, channel passwords) need it.
+`keel backup inspect <archive>`
 prints the manifest. The same backup runs from the screen "Backups" of the system group or with
 `keel ctl backup.create` as a task that writes under `/var/lib/keel/backups/` and offers the
 archive for download. Archives stay in that local directory; copying them off the host is the
@@ -827,12 +838,17 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-agent, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
 Both ask for confirmation unless `--yes` is passed. Without `--purge` nothing in Postgres is
-touched. The Postgres server itself is never removed. The daemons the panel installed with
+touched. On a server prepared by `keel containers setup` both also stop the containers of keel and
+remove `keel-containers.service`, `keel-podman.service`, `keel-containers.slice` and, last, the
+nftables table `keel_containers`; the containers, their images, volumes and `/var/lib/keel-containers`
+stay, and the script prints what removes them. `/etc/containers/containers.conf.d/10-keel.conf` stays
+too: it names the port of the name server of Podman, and the containers left on the server find each
+other through it. The Postgres server itself is never removed. The daemons the panel installed with
 `--product panel`, their packages and their configuration are left in place as well.
 
 ## Trying the installer in a container

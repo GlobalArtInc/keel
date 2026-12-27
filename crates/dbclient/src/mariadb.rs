@@ -448,6 +448,12 @@ fn parse_version(version: &str) -> (u32, u32) {
 impl<'a> Session<'a> {
     async fn open(server: &'a Server) -> Result<Session<'a>> {
         name::startup(&server.login, "login")?;
+        if server.socket.is_some() {
+            return Err(error::failure(
+                UNSUPPORTED,
+                "a MariaDB server is reached over the network and not through a socket",
+            ));
+        }
         let targets = network::targets(server).await?;
         let (mode, ca) = match &server.tls {
             Tls::Verify { ca } => (MySqlSslMode::VerifyIdentity, ca.as_deref()),

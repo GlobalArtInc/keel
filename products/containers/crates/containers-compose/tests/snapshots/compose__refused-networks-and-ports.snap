@@ -1,0 +1,196 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 8,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "7",
+      "port": "8080"
+    }
+  },
+  {
+    "line": 9,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "7",
+      "port": "8080"
+    }
+  },
+  {
+    "line": 12,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "10",
+      "port": "7000"
+    }
+  },
+  {
+    "line": 13,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "11",
+      "port": "7000"
+    }
+  },
+  {
+    "line": 14,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "host:80"
+    }
+  },
+  {
+    "line": 15,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "70000:80"
+    }
+  },
+  {
+    "line": 16,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "80-90:80"
+    }
+  },
+  {
+    "line": 17,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "80/sctp"
+    }
+  },
+  {
+    "line": 18,
+    "column": 9,
+    "key": "containers.compose.too_many_ports",
+    "params": {
+      "limit": "100"
+    }
+  },
+  {
+    "line": 20,
+    "column": 9,
+    "key": "containers.compose.undeclared_network",
+    "params": {
+      "name": "away"
+    }
+  },
+  {
+    "line": 23,
+    "column": 1,
+    "key": "containers.compose.duplicate_name",
+    "params": {
+      "field": "container_name",
+      "first": "5",
+      "name": "same"
+    }
+  },
+  {
+    "line": 25,
+    "column": 23,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "mode"
+    }
+  },
+  {
+    "line": 28,
+    "column": 9,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "ipv4_address"
+    }
+  },
+  {
+    "line": 29,
+    "column": 19,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "aliases",
+      "value": "a b"
+    }
+  },
+  {
+    "line": 31,
+    "column": 9,
+    "key": "containers.compose.unknown_service",
+    "params": {
+      "name": "nobody"
+    }
+  },
+  {
+    "line": 36,
+    "column": 20,
+    "key": "containers.compose.bad_condition",
+    "params": {
+      "field": "condition",
+      "value": "ready"
+    }
+  },
+  {
+    "line": 37,
+    "column": 45,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "required"
+    }
+  },
+  {
+    "line": 38,
+    "column": 3,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "services",
+      "value": "bad key"
+    }
+  },
+  {
+    "line": 42,
+    "column": 16,
+    "key": "containers.compose.reserved_network",
+    "params": {
+      "name": "host"
+    }
+  },
+  {
+    "line": 43,
+    "column": 16,
+    "key": "containers.compose.reserved_network",
+    "params": {
+      "name": "podman"
+    }
+  },
+  {
+    "line": 44,
+    "column": 18,
+    "key": "containers.compose.reserved_network",
+    "params": {
+      "name": "container:db"
+    }
+  },
+  {
+    "line": 45,
+    "column": 3,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "networks",
+      "value": "a b"
+    }
+  }
+]

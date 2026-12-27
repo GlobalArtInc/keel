@@ -20,11 +20,16 @@ files it owns in shared include directories, the prefix of the operating-system 
 one update. Installing a product means enabling its bundle on that installation
 ([05-modules.md](05-modules.md), [09-operations.md](09-operations.md)).
 
-| Brand     | Product id | Module crates                               | Files in shared include directories |
-|-----------|------------|---------------------------------------------|-------------------------------------|
-| KeelDNS   | `dns`      | `dns-zones`, `dns-records`, `dns-templates` | `keel-dns-*`                        |
-| KeelPanel | `panel`    | `hosting-*`, `dns-local`, `dns-peer`        | `keel-panel-*`                      |
-| KeelBill  | `bill`     | later                                       | none: no host access                |
+| Brand          | Product id   | Module crates                                                | Files in shared include directories |
+|----------------|--------------|--------------------------------------------------------------|-------------------------------------|
+| KeelDNS        | `dns`        | `dns-zones`, `dns-records`, `dns-templates`                  | `keel-dns-*`                        |
+| KeelPanel      | `panel`      | `hosting-*`, `dns-local`, `dns-peer`                         | `keel-panel-*`                      |
+| KeelContainers | `containers` | `containers-servers`, `containers-core`, `containers-stacks` | `keel-containers-*`                 |
+| KeelKube       | `kube`       | `kube-clusters`, `kube-releases`, `kube-chart-store`         | none: no host access                |
+| KeelBill       | `bill`       | later                                                        | none: no host access                |
+
+KeelContainers is specified in [15-containers.md](15-containers.md) and KeelKube in
+[16-kubernetes.md](16-kubernetes.md).
 
 What belongs to the installation is the same on every host, whatever products are enabled:
 
@@ -252,7 +257,7 @@ lists them with the product they belong to, not as a fixed path.
 | `deploy/` | `install.sh`, `uninstall.sh`, the four systemd units under `systemd/`, `config-sample.yaml` and `agent.yaml` with a section per first-party product; `README.md`, the operator's manual of the installer |
 | `hack/` | `check-deps.sh`, `check-test-databases.sh` and `prove-binary.sh` from M0; `conformance.sh`, `check-docs.sh` and `check-install.sh` from M1; `descriptors.sh` and `e2e.sh` from M2; `check-release.sh`, `release.py` and `rehearsal.sh` from M4, with `agent.sh` (the in-process agent the scripts start) and the operator's proofs on a virtual machine: `install-vm.sh`, `update-vm.sh`, `backup-vm.sh`, `doctor-vm.sh`, `product-vm.sh`, `host-vm.sh` and `dns-vm.sh`; `check-size.sh`, `check-size-test.sh` and `size-cap` from M5, with `panel-vm.sh` and `bridge-vm.sh`; `peers-e2e.sh` from M6, two installations end to end in CI, with `peers-vm.sh`, the same on two machines |
 | `docs/` | operator, module developer, plugin protocol, descriptor and migration documentation |
-| `.github/workflows/` | `ci.yml`, `build.yml` (the musl artifact and the size check), `publish-npm.yml`, and from M4 `release.yml`, which publishes a `keel-v*` tag to the channel |
+| `.github/workflows/` | `ci.yml` (parallel jobs behind the one job `ci`, their shared steps in `.github/actions/`), `build.yml` (the musl artifact and the size check on a push, the dictionaries on a pull request too), `publish-npm.yml`, and from M4 `release.yml`, which publishes a `keel-v*` tag to the channel |
 
 Crates are created lazily: about fourteen in total, seven at M0, which needs `keel-types`,
 `keel-sdk`, `keel-kernel`, `keel-testkit`, the facade `keel`, `products/demo` and `bin/keel`, plus

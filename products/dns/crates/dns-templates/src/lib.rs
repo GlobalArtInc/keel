@@ -35,7 +35,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new("dns/zones/templates", "dns.template.list")
                 .icon("layers")
-                .order(30),
+                .order(20),
         )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));

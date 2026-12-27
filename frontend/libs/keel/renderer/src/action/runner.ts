@@ -10,16 +10,31 @@ import {
   KeelRestart,
   announcesRestart,
   isTaskRef,
+  keyedOptions,
 } from '@globalart/keel/client';
-import { newIdempotencyKey, noticeOf, tellNotice, unreachable } from '@globalart/keel/forms';
+import {
+  defsOf,
+  newIdempotencyKey,
+  noticeOf,
+  propertiesOf,
+  resolveSchema,
+  tellNotice,
+  unreachable,
+} from '@globalart/keel/forms';
 import {
   entityPrefix,
   type Action,
+  type ConfirmOption,
   type ConfirmPreview,
   type Descriptor,
   type Envelope,
 } from '@globalart/keel/meta';
-import { PhxConfirmService, PhxToastService, type PhxConfirmOptions } from '@globalart/phoenix-ui';
+import {
+  PhxConfirmService,
+  PhxToastService,
+  type PhxConfirmCheckbox,
+  type PhxConfirmOptions,
+} from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
 import {
   CONFIRM_COUNT_KEY,
@@ -28,14 +43,18 @@ import {
   CONFIRM_ONE_KEY,
   NOTE_LOST_KEY,
   TARGET_KEY,
+  TOO_MANY_KEY,
   describeError,
 } from '../messages';
 import { KeelDownloads } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
 import { KEEL_WORKSPACE } from '../workspace';
+import { KeelFollowedActions } from './arrival';
+import { confirmKeyOf, filledText, type Facts } from './facts';
 
 export const ROW_PLACEHOLDER = '$id';
 export const SCREEN_PARAM_PREFIX = '$screen.params.';
+const OPTIONAL_MARK = '?';
 export const DEFAULT_KEY = 'id';
 
 export type Row = Record<string, unknown>;
@@ -45,6 +64,8 @@ export interface ActionRequest {
   action: Action;
   rows?: readonly Row[];
   screen?: Record<string, unknown>;
+  facts?: Facts;
+  patient?: boolean;
 }
 
 export type ActionOutcome<T = unknown> = Envelope<T> | null;
@@ -64,6 +85,7 @@ export type SessionSwitch = () => Promise<void>;
 export const KEEL_SESSION_SWITCH = new InjectionToken<SessionSwitch>('KEEL_SESSION_SWITCH');
 
 const ADDRESS = /^https?:\/\//i;
+const PREVIEW_ITEMS_SHOWN = 6;
 
 export function isLocalPath(url: string): boolean {
   return url.startsWith('/') && !url.startsWith('//') && !url.includes('\\');
@@ -93,10 +115,6 @@ export function keyOf(descriptor: Descriptor): string {
 
 export function labelKeyOf(descriptor: Descriptor, action: Action): string {
   return `${entityPrefix(descriptor.name)}.action.${action.id}`;
-}
-
-function confirmKeyOf(descriptor: Descriptor, action: Action): string {
-  return `${entityPrefix(descriptor.name)}.confirm.${action.id}`;
 }
 
 export function nameOf(request: ActionRequest): string {
@@ -151,9 +169,32 @@ export function resolveTokens(
   return body;
 }
 
+export function completeParams(
+  params: Record<string, unknown>,
+  scope: TokenScope,
+): Record<string, unknown> | null {
+  const resolved = resolveTokens(params, scope);
+  const lacking = Object.entries(params).some(
+    ([name, value]) => isToken(value) && !isOptional(value) && isBlank(resolved[name]),
+  );
+  return lacking ? null : resolved;
+}
+
+export function isToken(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('$');
+}
+
+function isOptional(token: string): boolean {
+  return token.startsWith(SCREEN_PARAM_PREFIX) && token.endsWith(OPTIONAL_MARK);
+}
+
 function tokenValue(value: unknown, scope: TokenScope): unknown {
-  if (typeof value !== 'string' || !value.startsWith('$')) {
+  if (!isToken(value)) {
     return value;
+  }
+  if (isOptional(value)) {
+    const current = scope.screen[value.slice(SCREEN_PARAM_PREFIX.length, -OPTIONAL_MARK.length)];
+    return isBlank(current) ? undefined : current;
   }
   if (value.startsWith(SCREEN_PARAM_PREFIX)) {
     const current = scope.screen[value.slice(SCREEN_PARAM_PREFIX.length)];
@@ -193,6 +234,26 @@ export function bodyOf(request: ActionRequest): Record<string, unknown> {
   });
 }
 
+export function idsLimitOf(descriptor: Descriptor | null): number {
+  const params = descriptor?.params;
+  const limit = resolveSchema(propertiesOf(params)['ids'], defsOf(params)).schema['maxItems'];
+  return typeof limit === 'number' ? limit : Infinity;
+}
+
+function checkboxOf(option: ConfirmOption): PhxConfirmCheckbox {
+  const { content } = option;
+  return {
+    label: option.label,
+    ...(option.hint ? { hint: option.hint } : {}),
+    whenChecked: {
+      text: content.text ?? '',
+      items: content.items,
+      banner: content.banner || null,
+      bannerStatus: content.banner_status ?? 'info',
+    },
+  };
+}
+
 function holdsList(data: unknown): boolean {
   if (Array.isArray(data)) {
     return data.length > 0;
@@ -208,13 +269,14 @@ export class KeelActionRunner {
   private readonly confirms = inject(PhxConfirmService);
   private readonly toasts = inject(PhxToastService);
   private readonly tasks = inject(KeelTasks);
+  private readonly followed = inject(KeelFollowedActions);
   private readonly downloads = inject(KeelDownloads);
   private readonly router = inject(Router);
   private readonly restart = inject(KeelRestart);
   private readonly openExternal = inject(KEEL_OPEN_EXTERNAL);
   private readonly switchSession = inject(KEEL_SESSION_SWITCH, { optional: true });
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
-  private previewing = false;
+  private preparing = false;
 
   label(request: ActionRequest): string {
     return this.i18n.t(labelKeyOf(request.descriptor, request.action));
@@ -229,11 +291,20 @@ export class KeelActionRunner {
       return null;
     }
     const confirm = request.action.confirm ?? false;
-    if (confirm !== false && this.previewing) {
+    if (confirm !== false && this.preparing) {
       return null;
     }
     const label = this.label(request);
     const source = typeof confirm === 'object' ? (confirm.from ?? null) : null;
+    const role = request.action.role;
+    const count = request.rows?.length ?? 0;
+    if ((role === 'delete' || role === 'group') && count > 1) {
+      const functions = source === null ? [func] : [func, source];
+      const limit = await this.idsLimit(request.descriptor, functions, confirm !== false);
+      if (this.refusesCount(count, limit, label)) {
+        return null;
+      }
+    }
     let preview: ConfirmPreview | null = null;
     if (source !== null) {
       const answer = await this.preview(source, bodyOf(request));
@@ -243,22 +314,28 @@ export class KeelActionRunner {
       }
       preview = answer.data;
     }
-    if (!(await this.confirmed(request, label, preview))) {
+    const chosen = await this.confirmed(request, label, preview);
+    if (chosen === null) {
       return null;
     }
+    const body = { ...bodyOf(request), ...chosen };
     if (request.action.role === 'download') {
-      await this.downloads.save({ function: func, params: bodyOf(request) }, label);
+      await this.downloads.save({ function: func, params: body }, label);
       return null;
     }
+    const callee = await this.callee(request.descriptor, func);
     const envelope = await firstValueFrom(
-      this.client.call<T>(func, bodyOf(request), { idempotencyKey: newIdempotencyKey() }),
+      this.client.call<T>(func, body, keyedOptions(callee, newIdempotencyKey())),
     ).catch((error: unknown): Envelope<T> => ({ ok: false, error: unreachable(error) }));
     if (!envelope.ok) {
       this.toasts.danger(describeError(this.i18n, envelope.error), { title: label });
       return envelope;
     }
     if (isTaskRef(envelope.data)) {
-      const finished = await this.tasks.follow<T>(envelope.data, { title: label });
+      const finished = await this.followed.during(
+        func,
+        this.tasks.follow<T>(envelope.data, { title: label, patient: request.patient }),
+      );
       this.expectRestart(finished);
       if (finished?.ok) {
         await this.tell(request.descriptor, func, finished.data, label);
@@ -274,6 +351,39 @@ export class KeelActionRunner {
       await this.open(envelope.data, label);
     }
     return envelope;
+  }
+
+  refusesCount(chosen: number, max: number, title: string): boolean {
+    if (chosen <= max) {
+      return false;
+    }
+    this.toasts.danger(this.i18n.t(TOO_MANY_KEY, { chosen, max }), { title });
+    return true;
+  }
+
+  private async idsLimit(
+    screen: Descriptor,
+    functions: readonly string[],
+    guarded: boolean,
+  ): Promise<number> {
+    if (guarded) {
+      this.preparing = true;
+    }
+    try {
+      const callees = await Promise.all(functions.map((func) => this.callee(screen, func)));
+      return Math.min(...callees.map(idsLimitOf));
+    } finally {
+      if (guarded) {
+        this.preparing = false;
+      }
+    }
+  }
+
+  private callee(screen: Descriptor, func: string): Promise<Descriptor | null> {
+    if (func === screen.name) {
+      return Promise.resolve(screen);
+    }
+    return this.descriptors.get(func).catch(() => null);
   }
 
   private async tell(
@@ -326,13 +436,13 @@ export class KeelActionRunner {
     func: string,
     params: Record<string, unknown>,
   ): Promise<Envelope<ConfirmPreview>> {
-    this.previewing = true;
+    this.preparing = true;
     try {
       return await firstValueFrom(this.client.call<ConfirmPreview>(func, params));
     } catch (error: unknown) {
       return { ok: false, error: unreachable(error) };
     } finally {
-      this.previewing = false;
+      this.preparing = false;
     }
   }
 
@@ -340,10 +450,10 @@ export class KeelActionRunner {
     request: ActionRequest,
     label: string,
     preview: ConfirmPreview | null,
-  ): Promise<boolean> {
+  ): Promise<Record<string, unknown> | null> {
     const confirm = request.action.confirm ?? false;
     if (confirm === false) {
-      return true;
+      return {};
     }
     const rows = request.rows ?? [];
     const count = rows.length;
@@ -380,19 +490,38 @@ export class KeelActionRunner {
       options.text = preview.text ?? '';
       options.items = preview.items ?? [];
       options.itemsWrap = true;
+      options.itemsShown = PREVIEW_ITEMS_SHOWN;
       if (preview.banner) {
         options.banner = preview.banner;
-        options.bannerStatus = 'info';
+        options.bannerStatus = preview.banner_status ?? 'info';
       }
     }
-    return this.confirms.confirm(options);
+    const option = preview?.option ?? null;
+    const always = option?.always === true;
+    if (option !== null && !always) {
+      options.checkbox = checkboxOf(option);
+    }
+    const result = await this.confirms.open(options).afterClosed;
+    if (!result.confirmed) {
+      return null;
+    }
+    return option !== null && (always || result.checked) ? { [option.param]: true } : {};
   }
 
   private confirmText(request: ActionRequest, label: string, count: number): string {
-    const own = confirmKeyOf(request.descriptor, request.action);
+    const own = confirmKeyOf(request.descriptor.name, request.action.id);
+    const id = idsOf(request.descriptor, request.rows ?? []).join(', ');
+    const params = { action: label, count, id };
+    const known = filledText(this.i18n, `${own}_known`, {
+      ...params,
+      ...request.facts,
+      action: label,
+    });
+    if (known !== null) {
+      return known;
+    }
     if (this.i18n.has(own)) {
-      const ids = idsOf(request.descriptor, request.rows ?? []);
-      return this.i18n.t(own, { action: label, count, id: ids.join(', ') });
+      return this.i18n.t(own, params);
     }
     return count > 1
       ? this.i18n.t(CONFIRM_MANY_KEY, { action: label, count })

@@ -1,0 +1,322 @@
+use std::collections::{BTreeMap, HashMap};
+
+use keel::prelude::*;
+use keel::sdk::serde::de::DeserializeOwned;
+use keel::sdk::serde_json::Map;
+use keel::types::ErrorCode;
+use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen};
+use keel_host::api::{Host, SystemInfo, Ticks};
+
+use crate::ops;
+use crate::wire::{
+    Container, EngineInfo, Image, Listing, Network, Problem, Sample, Told, Usage, Volume,
+};
+
+const ENGINES: [&str; 2] = ["docker", "podman"];
+const SAMPLES_AT_ONCE: usize = 256;
+const NO_ANSWER: &str = "containers.server.error.no_answer";
+const BAD_ANSWER: &str = "containers.server.error.answer";
+const NO_SECTION: &str = "containers.server.error.policy";
+
+pub(crate) struct Reading {
+    pub(crate) engine: EngineInfo,
+    pub(crate) listing: Listing,
+    pub(crate) images: Option<Vec<Image>>,
+    pub(crate) volumes: Option<Vec<Volume>>,
+    pub(crate) networks: Option<Vec<Network>>,
+    pub(crate) usage: Option<Usage>,
+    pub(crate) problems: Option<Vec<Problem>>,
+    pub(crate) load: HashMap<String, Load>,
+    pub(crate) seen: Seen,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Load {
+    pub(crate) cpu: Option<f32>,
+    pub(crate) memory: Option<i64>,
+    pub(crate) limit: Option<i64>,
+}
+
+#[derive(Default)]
+pub(crate) struct Former {
+    samples: BTreeMap<String, Sample>,
+    ticks: Option<Ticks>,
+    problems: Vec<Told>,
+}
+
+pub(crate) async fn read(
+    host: &Host<'_>,
+    former: &mut Former,
+) -> std::result::Result<Reading, Fault> {
+    let engine: EngineInfo = ask(host, ops::ENGINE_INFO, json!({}))
+        .await
+        .map_err(|error| fault(&error))?;
+    if !ENGINES.contains(&engine.kind.as_str()) {
+        return Err(plain(FaultKind::Broken, BAD_ANSWER));
+    }
+    if former.problems != engine.problems {
+        for problem in &engine.problems {
+            let params = Value::Object(problem.params.clone());
+            tracing::warn!(key = problem.key, %params, "the engine of containers has a problem");
+        }
+        former.problems.clone_from(&engine.problems);
+    }
+    let listing: Listing = ask(host, ops::LIST, json!({}))
+        .await
+        .map_err(|error| fault(&error))?;
+    for broken in &listing.broken {
+        tracing::warn!(
+            file = broken.file,
+            reason = broken.reason,
+            "a record of a container is not read"
+        );
+    }
+    let mut rest = Rest { host, lost: false };
+    let machine = rest.machine().await;
+    let images = rest.ask(ops::IMAGE_LIST, json!({})).await;
+    let volumes = rest.ask(ops::VOLUME_LIST, json!({})).await;
+    let networks = rest.ask(ops::NETWORK_LIST, json!({})).await;
+    let usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
+    let problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
+    let samples = rest.samples(&listing.containers).await;
+    let load = samples
+        .iter()
+        .map(|(id, sample)| (id.clone(), load_of(former.samples.get(id), sample)))
+        .collect();
+    let seen = seen(
+        &engine,
+        &listing,
+        usage.as_ref(),
+        machine.as_ref(),
+        former.ticks.as_ref(),
+        problems.as_deref(),
+    );
+    former.samples = samples;
+    former.ticks = machine.and_then(|machine| machine.ticks);
+    Ok(Reading {
+        engine,
+        listing,
+        images,
+        volumes,
+        networks,
+        usage,
+        problems,
+        load,
+        seen,
+    })
+}
+
+pub(crate) async fn ask<R: DeserializeOwned>(host: &Host<'_>, op: &str, args: Value) -> Result<R> {
+    host.op(op, &args).await
+}
+
+struct Rest<'a> {
+    host: &'a Host<'a>,
+    lost: bool,
+}
+
+impl Rest<'_> {
+    async fn ask<R: DeserializeOwned>(&mut self, op: &str, args: Value) -> Option<R> {
+        if self.lost {
+            return None;
+        }
+        let answer = ask(self.host, op, args).await;
+        self.kept(op, answer)
+    }
+
+    async fn machine(&mut self) -> Option<SystemInfo> {
+        let answer = self.host.system_info().await;
+        self.kept("host.system.info", answer)
+    }
+
+    async fn samples(&mut self, containers: &[Container]) -> BTreeMap<String, Sample> {
+        let running: Vec<&str> = containers
+            .iter()
+            .filter(|one| one.running && !one.is_previous)
+            .map(|one| one.id.as_str())
+            .collect();
+        let mut samples = BTreeMap::new();
+        for ids in running.chunks(SAMPLES_AT_ONCE) {
+            let answer: Option<BTreeMap<String, Sample>> =
+                self.ask(ops::SAMPLES, json!({ "ids": ids })).await;
+            samples.extend(answer.into_iter().flatten());
+        }
+        samples
+    }
+
+    fn kept<R>(&mut self, op: &str, answer: Result<R>) -> Option<R> {
+        answer
+            .inspect_err(|error| {
+                self.lost |= error.code() == ErrorCode::Unavailable;
+                tracing::warn!(
+                    op,
+                    error = %error,
+                    "a part of the containers was not read; the former rows stay"
+                );
+            })
+            .ok()
+    }
+}
+
+pub(crate) fn fault(error: &KeelError) -> Fault {
+    let Some(told) = Told::by_the_agent(error) else {
+        return match error.key() {
+            "host.error.policy" => plain(FaultKind::NoPolicy, NO_SECTION),
+            _ if error.code() == ErrorCode::Unavailable => plain(FaultKind::Silent, NO_ANSWER),
+            _ => plain(FaultKind::Broken, BAD_ANSWER),
+        };
+    };
+    let kind = match told.key.as_str() {
+        "containers.failed.no_engine" => FaultKind::NoEngine,
+        "containers.failed.two_engines"
+        | "containers.failed.other_engine"
+        | "containers.failed.engine_old"
+        | "containers.failed.no_site_users"
+        | "containers.failed.policy" => FaultKind::Misconfigured,
+        _ => FaultKind::Broken,
+    };
+    Fault {
+        kind,
+        key: told.key,
+        params: told.params,
+    }
+}
+
+fn plain(kind: FaultKind, key: &str) -> Fault {
+    Fault {
+        kind,
+        key: key.to_owned(),
+        params: Map::new(),
+    }
+}
+
+fn load_of(former: Option<&Sample>, sample: &Sample) -> Load {
+    Load {
+        cpu: former.and_then(|former| {
+            let busy = sample.cpu_total.checked_sub(former.cpu_total)?;
+            let whole = sample.cpu_system.checked_sub(former.cpu_system)?;
+            (whole > 0)
+                .then(|| (busy as f64 / whole as f64 * sample.online_cpus as f64 * 100.0) as f32)
+        }),
+        memory: Some(whole(
+            sample
+                .memory_usage
+                .saturating_sub(sample.memory_inactive_file),
+        )),
+        limit: (sample.memory_limit > 0).then(|| whole(sample.memory_limit)),
+    }
+}
+
+fn seen(
+    engine: &EngineInfo,
+    listing: &Listing,
+    usage: Option<&Usage>,
+    machine: Option<&SystemInfo>,
+    former: Option<&Ticks>,
+    problems: Option<&[Problem]>,
+) -> Seen {
+    let counted = |running: bool| {
+        let found = listing
+            .containers
+            .iter()
+            .filter(|one| !one.is_previous && (one.running || !running))
+            .count();
+        i32::try_from(found).unwrap_or(i32::MAX)
+    };
+    let memory = machine.and_then(|machine| machine.memory);
+    let disk = machine.and_then(|machine| {
+        machine
+            .disks
+            .iter()
+            .filter(|disk| is_inside(&engine.root_dir, &disk.mount))
+            .max_by_key(|disk| disk.mount.len())
+    });
+    Seen {
+        engine: engine.kind.clone(),
+        engine_version: engine.version.clone(),
+        shared_ids: engine.shares_ids && !engine.accepts_shared_ids,
+        cores: machine
+            .and_then(|machine| machine.cpu.cores)
+            .and_then(|cores| i32::try_from(cores).ok()),
+        cpu: machine
+            .and_then(|machine| machine.ticks)
+            .zip(former)
+            .and_then(|(now, former)| {
+                let busy = now.busy.checked_sub(former.busy)?;
+                let total = now.total.checked_sub(former.total)?;
+                (total > 0 && busy <= total).then(|| (busy as f64 * 100.0 / total as f64) as f32)
+            }),
+        memory_total: memory.map(|memory| whole(memory.total)),
+        memory_used: memory.map(|memory| whole(memory.used)),
+        disk_total: disk.map(|disk| whole(disk.total)),
+        disk_used: disk.map(|disk| whole(disk.used)),
+        images_size: usage.map(|usage| usage.layers),
+        containers_total: counted(false),
+        containers_running: counted(true),
+        problems: problems.map(|problems| of_the_server(&engine.problems, problems)),
+    }
+}
+
+fn of_the_server(engine: &[Told], service: &[Problem]) -> Vec<Cause> {
+    let service = service
+        .iter()
+        .filter(|problem| problem.container.is_none())
+        .map(|problem| &problem.failure);
+    let mut causes = Vec::new();
+    for told in engine.iter().chain(service) {
+        let cause = Cause {
+            key: told.key.clone(),
+            params: told.params.clone(),
+        };
+        if !causes.contains(&cause) {
+            causes.push(cause);
+        }
+    }
+    causes
+}
+
+fn is_inside(path: &str, mount: &str) -> bool {
+    let mount = mount.trim_end_matches('/');
+    path.strip_prefix(mount)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn whole(bytes: u64) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_load_is_counted_between_two_samples_and_without_the_file_cache() {
+        let sample = |cpu_total, cpu_system| Sample {
+            cpu_total,
+            cpu_system,
+            online_cpus: 4,
+            memory_usage: 500,
+            memory_inactive_file: 100,
+            memory_limit: 0,
+        };
+        let first = load_of(None, &sample(100, 1000));
+        assert_eq!(
+            (first.cpu, first.memory, first.limit),
+            (None, Some(400), None)
+        );
+        let second = load_of(Some(&sample(100, 1000)), &sample(150, 1400));
+        assert_eq!(second.cpu, Some(50.0));
+        assert_eq!(
+            load_of(Some(&sample(200, 1000)), &sample(1, 2000)).cpu,
+            None
+        );
+    }
+
+    #[test]
+    fn the_folder_of_the_engine_belongs_to_the_longest_mount_by_whole_segments() {
+        assert!(is_inside("/var/lib/docker", "/"));
+        assert!(is_inside("/var/lib/docker", "/var/lib"));
+        assert!(is_inside("/var/lib/docker", "/var/lib/docker"));
+        assert!(!is_inside("/var/lib/docker", "/var/li"));
+    }
+}

@@ -1,13 +1,13 @@
 import type { Envelope } from '@globalart/keel/meta';
 import { API_PREFIX, E2E_SCRIPT, expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page, Response } from '@playwright/test';
+import { areaLink, openArea } from './system-menu';
 
 const TAG = '@panel';
 const HOSTING_USER_VARIABLE = 'KEEL_E2E_HOSTING_USER';
 const TAKEN_ZONE_VARIABLE = 'KEEL_E2E_DNS_ZONE';
 const WIZARD_SITE_VARIABLE = 'KEEL_E2E_WIZARD_SITE';
-const PLATFORM_BRAND = 'Keel';
-const PRODUCT_ITEMS = ['DNS', 'Sites'] as const;
+const PRODUCT_AREAS = ['panel', 'dns/zones'] as const;
 const SITE_LIST = '/f/hosting.site.list';
 const ZONE_LIST = '/f/dns.zone.list';
 const SITE_CREATE = 'hosting.site.create';
@@ -66,18 +66,16 @@ keelTest.describe('panel beside dns', { tag: TAG }, () => {
   keelTest.describe.configure({ mode: 'serial' });
 
   keelTest(
-    'one login sees both products under the platform brand, their items in one block without captions',
+    'one login sees an area for each product and no row of sections stands over the page',
     async ({ page, keel }) => {
       await keel.asUser();
-      const layout = page.locator('keel-layout');
-      await expect(layout.locator('phx-brand-logo .brand')).toHaveText(PLATFORM_BRAND);
-      const main = layout.locator('phx-sidebar-group.group[data-group="main"]');
-      await expect(main).toHaveCount(1);
-      for (const item of PRODUCT_ITEMS) {
-        await expect(main.getByRole('link', { name: item, exact: true })).toBeVisible();
+      for (const area of PRODUCT_AREAS) {
+        await expect(areaLink(page, area)).toBeVisible();
       }
-      await expect(layout.locator('phx-sidebar .eyebrow')).toHaveCount(0);
-      await expect(layout.locator('phx-sidebar-group.section')).toHaveCount(0);
+      await openArea(areaLink(page, 'panel'));
+      await expect(
+        page.locator('phx-layout .phx-layout__content > .page > phx-tab-group'),
+      ).toHaveCount(0);
     },
   );
 

@@ -59,33 +59,65 @@ integrations/
 
 ## Building and running
 
-The checks below are the ones CI runs, in the same order; run them before pushing. The job
-`check` builds the shell first, since `cargo build -p keel-bin` embeds `frontend/dist/shell`
-through `embed_frontend!`; the tests, `hack/prove-binary.sh`, `hack/conformance.sh`,
-`hack/descriptors.sh`, `hack/e2e.sh` and `hack/peers-e2e.sh` use the Postgres superuser connection
-in `KEEL_TEST_DATABASE_URL`, from which every test creates and drops a database of its own; when
-the variable is unset, `keel-testkit` starts the container `keel-testkit-postgres` from
-`postgres:16` through the local Docker socket, keeps it running for the next test process and
-prints the URL it uses, which is the path the `env -u` command below proves. The frontend
-commands run in `frontend/` with the credentials of the private registry
-`@globalart/phoenix-ui` comes from in the user's `~/.npmrc`, the line
+The checks below are the ones CI runs; run them before pushing. CI runs them as parallel jobs, and
+the job `ci` is green only when every other job passed or was skipped by design. A push to `dev`
+runs all of them; a pull request leaves out the job `rehearsal` and runs the job `system` over the
+single modules alone. `main` only takes a `dev` commit that passed, so CI does not run there again. Every job that compiles `bin/keel` builds the shell first, since
+`cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`; the tests,
+`hack/prove-binary.sh`, `hack/conformance.sh`, `hack/descriptors.sh`, `hack/e2e.sh` and
+`hack/peers-e2e.sh` use the Postgres superuser connection in `KEEL_TEST_DATABASE_URL`, from which
+every test creates and drops a database of its own; when the variable is unset, `keel-testkit`
+starts the container `keel-testkit-postgres` from `postgres:16` through the local Docker socket,
+keeps it running for the next test process and prints the URL it uses, which is the path the
+`env -u` command below proves. The frontend commands run in `frontend/` with the credentials of the
+private registry `@globalart/phoenix-ui` comes from in the user's `~/.npmrc`, the line
 `//astrum.globalart.hu/repository/npm-hosted/:_auth=<base64 of user:password>`, which CI writes
 from the secrets `ASTRUM_NPM_USERNAME` and `ASTRUM_NPM_PASSWORD`; `pnpm exec playwright install chromium`
-is needed once for the browser suite:
+is needed once for the browser suite.
+
+The job `lint` needs no database:
 
 ```
-export KEEL_TEST_DATABASE_URL=postgres://keel:keel@127.0.0.1:5432/postgres
 cargo fmt --all --check
 pnpm install --frozen-lockfile
 pnpm build
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
 cargo run -p keel-dev -- types --out contracts/schema --check
+hack/check-deps.sh
+```
+
+The job `test` splits the tests of the workspace into eight parts, the last one naming what it
+leaves out, so that a new crate falls into it; `cargo test --workspace` runs all of them at once.
+`keel-system` makes two parts: the tests whose name contains the word in `SYSTEM_SPLIT`, and all the
+others.
+
+```
+export KEEL_TEST_DATABASE_URL=postgres://keel:keel@127.0.0.1:5432/postgres
+export SYSTEM_SPLIT=auth_
+cargo test -p keel-panel
+cargo test -p keel-system -- "$SYSTEM_SPLIT"
+cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"
+cargo test -p keel-dns
+cargo test -p keel-import
+cargo test -p 'keel-kube*' -p 'keel-containers*'
+cargo test -p keel-kernel -p keel-types -p keel-sdk -p keel-client -p keel-host -p keel-host-agent
+cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz
+env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
+hack/check-test-databases.sh
+```
+
+The job `bundles` builds the binary with other feature sets:
+
+```
 cargo test -p keel-bin --no-default-features
 cargo build -p keel-bin --no-default-features --features demo
 cargo build -p keel-bin --no-default-features --features dns
 cargo build -p keel-bin --no-default-features --features panel
+```
+
+The job `build` builds the binary once, and the jobs `binary` and `browser` run it:
+
+```
 cargo build -p keel-bin
 hack/prove-binary.sh target/debug/keel
 hack/check-install.sh target/debug/keel
@@ -93,15 +125,22 @@ hack/check-release.sh target/debug/keel
 hack/conformance.sh target/debug/keel
 hack/descriptors.sh target/debug/keel
 cargo run -p keel-dev -- i18n missing --dump contracts/dump
+hack/check-docs.sh target/debug/keel
 pnpm exec playwright install chromium
 hack/e2e.sh target/debug/keel
 hack/peers-e2e.sh target/debug/keel
 hack/check-test-databases.sh
-hack/check-deps.sh
-hack/check-docs.sh target/debug/keel
 ```
 
-The job `frontend` runs the workspace's own checks in `frontend/`, the last command in
+The job `frontend-tests` runs the Jest tests in `frontend/` in two halves:
+
+```
+pnpm install --frozen-lockfile
+pnpm test --shard=1/2
+pnpm test --shard=2/2
+```
+
+The job `frontend` runs the other checks of the workspace in `frontend/`, the last command in
 `frontend/dist/keel` after the version stamp:
 
 ```
@@ -110,7 +149,6 @@ pnpm generate
 git diff --exit-code
 pnpm lint
 pnpm format
-pnpm test
 pnpm build
 pnpm build-storybook
 pnpm exec http-server storybook-static --port 6006 --silent &
@@ -167,11 +205,11 @@ builder. `hack/check-docs.sh` holds the documents to the code: the names M1 to M
 found under `docs/design/` and under `crates/`, `products/` or `frontend/libs/keel`, every Rust
 test, Jest and Playwright spec and command the M1 to M6 exit checklists of `docs/plan.md` cite
 exists, and the lists above, the "How we work" section of the plan and `ci.yml` name the same
-commands. CI ends with `cargo-semver-checks` against the facade crate `keel`, and a second job runs
-the `keel-system` matrix, `cargo clippy` and `cargo test -p keel-system --no-default-features
---features <set>` over twenty-one sets: each of the twelve modules alone (`auth`, `settings`,
-`audit`, `tasks`, `cron`, `notify`, `webhooks`, `update`, `backup`, `stats`, `peers`,
-`svc`), `tasks,cron,notify,update` and
+commands. The job `lint` ends with `cargo-semver-checks` against the facade crate `keel`, and the job
+`system` runs the `keel-system` matrix, `cargo clippy` and `cargo test -p keel-system
+--no-default-features --features <set>` over twenty-two sets: each of the thirteen modules alone
+(`auth`, `settings`, `audit`, `tasks`, `cron`, `notify`, `webhooks`, `update`, `backup`, `stats`,
+`peers`, `svc`, `plugins`), `tasks,cron,notify,update` and
 `tasks,backup`, the seven modules of M3 without each of `auth`, `settings`, `audit` and `tasks` in
 turn, and the nested prefixes `auth,settings,audit,tasks`, `…,cron` and `…,cron,notify`, against
 Postgres and the mail catcher;
@@ -179,8 +217,8 @@ every integration test of the crate is a module of the one test binary `tests/sy
 with `#[cfg(feature = ...)]` on the modules it needs, so a test is skipped when they are off. The
 job `rehearsal` proves that the `dns` module crates build and pass their tests when `bin/keel` takes
 them from a git revision instead of the workspace, and that a module crate reaching another
-workspace path is refused. The Build workflow builds the musl release of the binary with the
-frontend, measures it with `hack/check-size.sh` against the cap of 60,000,000 bytes in
+workspace path is refused. On a push to `dev` or `main` the Build workflow
+builds the musl release of the binary with the frontend, measures it with `hack/check-size.sh` against the cap of 45,000,000 bytes in
 `hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
 refreshed the dictionaries when the translation token is present; `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
@@ -252,6 +290,8 @@ of the kernel under `contracts/fixtures/descriptors/` are refreshed with
 - `docs/design/09-operations.md` — delivery, systemd, updates, backups, support
 - `docs/design/10-contracts.md` — wire contracts with examples
 - `docs/design/11-decisions.md` — decisions, alternatives, risks, open questions
+- `docs/design/15-containers.md` — KeelContainers: Docker and Podman, the rules of the agent
+- `docs/design/16-kubernetes.md` — KeelKube: Kubernetes clusters
 - `docs/plan.md` — milestones, the M0 to M6 work breakdowns and their exit checklists
 
 ## License

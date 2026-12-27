@@ -10,7 +10,15 @@ export const SHELL_PRODUCTS: readonly KeelProduct[] = [
     load: () => import('./chunks/dns').then((chunk) => chunk.provideKeelDns()),
   },
   {
+    id: 'kube',
+    load: () => import('./chunks/kube').then((chunk) => chunk.provideKeelKube()),
+  },
+  {
     id: 'panel',
     load: () => import('./chunks/panel').then((chunk) => chunk.provideKeelPanel()),
+  },
+  {
+    id: 'containers',
+    load: () => import('./chunks/containers').then((chunk) => chunk.provideKeelContainers()),
   },
 ];

@@ -1,0 +1,28 @@
+.age {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--phx-control-height);
+  font: var(--phx-text-14);
+  color: var(--phx-ink-muted);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  phx-page-header ::ng-deep .heading {
+    flex-wrap: wrap;
+  }
+  .place {
+    flex-basis: 100%;
+  }
+  phx-tab-group ::ng-deep [role='tablist'] {
+    overflow-x: auto;
+  }
+  phx-tab-group ::ng-deep [role='tablist']::after {
+    content: none;
+  }
+  phx-tab-group ::ng-deep [role='tab'] {
+    flex: 1 0 auto;
+  }
+  phx-tab-group ::ng-deep [role='tab'][aria-selected='true'] {
+    box-shadow: inset 0 -2px var(--phx-accent);
+  }
+}

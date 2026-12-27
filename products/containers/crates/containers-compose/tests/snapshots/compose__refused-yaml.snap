@@ -1,0 +1,52 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 4,
+    "column": 5,
+    "key": "containers.compose.repeated_key",
+    "params": {
+      "first": "3",
+      "key": "image"
+    }
+  },
+  {
+    "line": 5,
+    "column": 7,
+    "key": "containers.compose.bad_key",
+    "params": {}
+  },
+  {
+    "line": 7,
+    "column": 14,
+    "key": "containers.compose.tag",
+    "params": {
+      "tag": "tag:yaml.org,2002:!binary"
+    }
+  },
+  {
+    "line": 8,
+    "column": 13,
+    "key": "containers.compose.tag",
+    "params": {
+      "tag": "!reset"
+    }
+  },
+  {
+    "line": 10,
+    "column": 7,
+    "key": "containers.compose.bad_merge",
+    "params": {}
+  },
+  {
+    "line": 12,
+    "column": 7,
+    "key": "containers.compose.repeated_key",
+    "params": {
+      "first": "11",
+      "key": "A"
+    }
+  }
+]

@@ -8,8 +8,10 @@ pub mod journal;
 mod ops;
 mod peer;
 mod policy;
+mod postgres;
 mod process;
 mod protocol;
+pub mod software;
 #[cfg(test)]
 mod stub;
 

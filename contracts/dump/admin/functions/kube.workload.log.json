@@ -1,0 +1,99 @@
+{
+  "keel": 1,
+  "name": "kube.workload.log",
+  "module": "kube",
+  "kind": "stream",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.workload.logs"
+  },
+  "key": "id",
+  "params": {
+    "title": "WorkloadLog",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "pod": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "container": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "tail": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 1,
+        "maximum": 5000
+      },
+      "since": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "previous": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "required": [
+      "id",
+      "pod",
+      "container"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "LogLine",
+    "type": "object",
+    "properties": {
+      "at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "level": {
+        "$ref": "#/$defs/LogLevel"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "level",
+      "text"
+    ],
+    "$defs": {
+      "LogLevel": {
+        "type": "string",
+        "enum": [
+          "trace",
+          "debug",
+          "info",
+          "warn",
+          "error"
+        ]
+      }
+    }
+  }
+}

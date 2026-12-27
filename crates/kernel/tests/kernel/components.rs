@@ -6,7 +6,7 @@ use std::time::Duration;
 use futures::stream;
 use keel_kernel::components::{ComponentState, Switches};
 use keel_kernel::dispatcher::{CallOptions, MULTI_FIELD_KEY};
-use keel_kernel::http::{END_EVENT, HttpOptions};
+use keel_kernel::http::{END_EVENT, HttpOptions, PipeOptions};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskSink};
 use keel_sdk::ui::{Band, Report};
@@ -14,12 +14,13 @@ use keel_sdk::{Registrar, TaskHandle, TaskStop};
 use keel_testkit::{Answer, Harness, PRINCIPAL_HEADER, PipeFrame, TestHttp, Who, tokio};
 use keel_types::{Boot, CallError, ErrorCode, PeerScope, Scope, Via};
 use serde_json::json;
-use tokio::io::{copy, duplex, sink};
+use tokio::io::AsyncReadExt;
 
 const EN: &str = r#"{
     "yard": {
         "brand": "Yard",
         "component": { "site": "Web server", "ftp": "FTP server", "mail": "Mail server" },
+        "func": "Function", "params": "Parameters",
         "list": { "title": "People" }, "edit": { "title": "Person" },
         "page": { "main": "Main" }, "site": { "sites": "Sites" },
         "person": { "sites": "Sites", "column": { "sites": "Sites" }, "action": { "drop": "Drop" }, "band": { "people": "People" } },
@@ -167,12 +168,12 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
         |_: Call<Nothing>| async { Ok(Lines::new(stream::pending())) },
     )
     .pipe(
-        function::<Nothing, PipeTicket>("yard.site.console")
+        function::<Nothing, PipeTicket>("yard.site.enter")
             .level(Level::User)
             .unowned(),
         |_: Call<Nothing>| async {
-            let (near, mut far) = duplex(64);
-            tokio::spawn(async move { copy(&mut far, &mut sink()).await });
+            let (near, mut far) = tokio::io::duplex(1);
+            tokio::spawn(async move { drop(far.read_u8().await) });
             Ok(ByteStream::new(near))
         },
     )
@@ -250,6 +251,7 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
             .kind(Kind::Action)
             .level(Level::User)
             .unowned()
+            .ui(ActionScreen::new("yard.list.title").after("yard.site.list"))
             .handler(|call: Call<Relay>| async move {
                 let Relay { func, params } = call.params();
                 call.invoke(func, params.clone()).await
@@ -263,8 +265,8 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
             .handler(|call: Call<Turn>| async move {
                 let switches = call.require::<Switches>()?;
                 let params = call.params();
-                let changed = if params.off {
-                    switches.turn_off(&call, &params.ids).await
+                let turned = if params.off {
+                    switches.turn_off(&call, &params.ids, false).await
                 } else {
                     switches.turn_on(&call, &params.ids).await
                 }
@@ -274,7 +276,9 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
                 if params.fail {
                     return Err(KeelError::conflict("yard.failed"));
                 }
-                Ok(Turned { changed })
+                Ok(Turned {
+                    changed: turned.changed,
+                })
             }),
     )
     .view("yard.site.map", ViewSpec::new(Level::Reseller))
@@ -313,6 +317,7 @@ static PRODUCT: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[&YARD],
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "yard",
@@ -421,6 +426,7 @@ async fn a_commit_replaces_the_state_before_the_reply_and_the_next_start_reads_i
         "{stored}"
     );
     assert!(record["at"].is_string(), "{stored}");
+    assert_eq!(record["mode"], "hidden", "{stored}");
     assert_eq!(stored.as_object().map(|stored| stored.len()), Some(1));
 
     let failing = json!({ "ids": ids, "off": false, "fail": true });
@@ -459,10 +465,10 @@ async fn a_commit_replaces_the_state_before_the_reply_and_the_next_start_reads_i
         .states(harness.db())
         .await
         .expect("the states");
-    assert_eq!(states["yard.mail"], ComponentState::Off);
+    assert_eq!(states["yard.mail"], ComponentState::Hidden);
     assert_eq!(
         states["yard.ftp"],
-        ComponentState::OffWith("yard.site".to_owned())
+        ComponentState::HiddenWith("yard.site".to_owned())
     );
     assert_eq!(turn(&harness, site(false)).await, Ok(ids));
     assert_eq!(off(&harness), ["yard.mail"]);
@@ -726,8 +732,15 @@ async fn a_field_and_a_column_of_a_component_leave_with_it_and_a_saved_form_keep
         listed["ui"]["actions"][0]["confirm"]["from"],
         "yard.site.preview"
     );
+    let relay = describe("yard.relay").await;
+    assert_eq!(
+        relay["ui"]["after"],
+        json!({ "function": "yard.site.list" })
+    );
 
     turn(&harness, site(true)).await.expect("turned off");
+    let relay = describe("yard.relay").await;
+    assert_eq!(relay["ui"], json!({ "title": "yard.list.title" }));
     let cut = describe("yard.person.edit").await;
     for part in ["params", "result"] {
         let properties = cut[part]["properties"].as_object().expect("properties");
@@ -846,15 +859,38 @@ async fn an_open_stream_ends_at_the_next_keep_alive_after_its_component_is_turne
     harness.finish().await;
 }
 
-async fn console(http: &TestHttp) -> Answer {
-    http.post(Who::A1, "/api/v1/call/yard.site.console", &json!({}))
-        .await
+#[tokio::test]
+async fn an_open_byte_stream_ends_at_the_next_check_after_its_component_is_turned_off() {
+    let harness = boot().await;
+    let http = harness
+        .http_with(HttpOptions {
+            pipes: PipeOptions {
+                recheck: KEEP_ALIVE,
+                ..PipeOptions::default()
+            },
+            ..HttpOptions::default()
+        })
+        .await;
+    let opened = http
+        .post(Who::A1, "/api/v1/call/yard.site.enter", &json!({}))
+        .await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let pipe = http.pipe(Who::A1, &opened.json()["data"]).await;
+    let mut pipe = pipe.expect("a stream");
+    turn(&harness, site(true)).await.expect("turned off");
+    let expired = PipeFrame::Closed {
+        code: 4001,
+        reason: "expired".to_owned(),
+    };
+    assert_eq!(pipe.next().await, expired);
+    drop(pipe);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
 }
 
-async fn ticket(http: &TestHttp) -> Value {
-    let answer = console(http).await;
-    assert_eq!(answer.status, 200, "{}", answer.body);
-    answer.json()["data"].clone()
+async fn enter(http: &TestHttp) -> Answer {
+    http.post(Who::A1, "/api/v1/call/yard.site.enter", &json!({}))
+        .await
 }
 
 async fn turn_off(harness: &Harness) {
@@ -867,10 +903,12 @@ async fn turn_off(harness: &Harness) {
 async fn a_component_that_is_off_opens_no_byte_stream_not_even_for_a_ticket_it_gave_before() {
     let harness = boot().await;
     let http = harness.http().await;
-    let given = ticket(&http).await;
+    let given = enter(&http).await;
+    assert_eq!(given.status, 200, "{}", given.body);
     turn_off(&harness).await;
-    let late = http.pipe(Who::A1, &given).await.expect_err("turned off");
-    for refused in [console(&http).await, late] {
+    let late = http.pipe(Who::A1, &given.json()["data"]).await;
+    let late = late.expect_err("turned off");
+    for refused in [enter(&http).await, late] {
         assert_eq!(refused.status, 403, "{}", refused.body);
         assert_eq!(refused.json()["error"]["key"], OFF);
     }
@@ -881,8 +919,9 @@ async fn a_component_that_is_off_opens_no_byte_stream_not_even_for_a_ticket_it_g
 async fn an_open_byte_stream_ends_as_soon_as_its_component_is_turned_off() {
     let harness = boot().await;
     let http = harness.http().await;
-    let ticket = ticket(&http).await;
-    let mut pipe = http.pipe(Who::A1, &ticket).await.expect("a stream");
+    let opened = enter(&http).await;
+    let pipe = http.pipe(Who::A1, &opened.json()["data"]).await;
+    let mut pipe = pipe.expect("a stream");
     turn_off(&harness).await;
     let expired = PipeFrame::Closed {
         code: 4001,

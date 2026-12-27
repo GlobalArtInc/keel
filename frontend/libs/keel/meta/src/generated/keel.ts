@@ -68,9 +68,11 @@ export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 export type ColumnFilter =
   | {
       options: string[];
+      unless?: string | null;
     }
   | {
       remote: string;
+      unless?: string | null;
     };
 export type Kind =
   | 'list'
@@ -114,6 +116,7 @@ export type Check =
   | 'path'
   | 'quoted'
   | 'caa';
+export type NoteTone = 'info' | 'warning';
 export type Control =
   | 'input'
   | 'password'
@@ -134,7 +137,7 @@ export type Control =
   | 'checkbox';
 export type Mode = 'read' | 'write';
 export type Idempotency = 'optional' | 'required';
-export type NoteTone = 'info' | 'warning';
+export type Paging = 'scroll';
 export type ScreenResult = 'redirect' | 'task' | 'download';
 export type Layout = 'tree' | 'master-detail';
 export type Envelope =
@@ -170,6 +173,8 @@ export type HomeBody =
       lines: HomeLine[];
       kind: 'chart';
     };
+export type NoticeTone = 'warning' | 'info' | 'danger';
+export type PageColumnType = 'text' | 'number' | 'boolean';
 export type HomeRange = 'today' | 'week' | 'month';
 export type HomeState =
   | {
@@ -240,6 +245,9 @@ export interface ConfirmDetails {
   input?: ConfirmInput | null;
   from?: string | null;
 }
+export interface AfterAction {
+  function: string;
+}
 export interface Badge {
   problem: string;
 }
@@ -272,6 +280,8 @@ export interface Column {
   component?: string | null;
   beside?: boolean;
   text_from?: string | null;
+  nested_from?: string | null;
+  pinned?: string | null;
 }
 export interface Link {
   screen: string;
@@ -350,7 +360,31 @@ export interface BootMenuItem {
   icon?: string | null;
   badge?: Badge | null;
   order?: number;
+  own_menu?: boolean;
+  switcher?: BootSwitcher | null;
+  scoped?: boolean;
+  narrowed?: boolean;
+  divided?: boolean;
   children?: BootMenuItem[];
+}
+export interface BootSwitcher {
+  label: string;
+  func: string;
+  param: string;
+  all?: BootSwitcherLink | null;
+  edit?: BootSwitcherLink | null;
+  create?: BootSwitcherLink | null;
+  narrow?: BootSwitcherNarrow | null;
+}
+export interface BootSwitcherLink {
+  func: string;
+  label: string;
+}
+export interface BootSwitcherNarrow {
+  label: string;
+  func: string;
+  param: string;
+  also?: string[];
 }
 export interface BootWidget {
   kind: WidgetKind;
@@ -423,16 +457,35 @@ export interface Choice {
   icon?: string | null;
   group?: string | null;
   locked?: string[];
+  tone?: Tone | null;
+  absent?: string[];
+  tag?: string | null;
 }
 export interface Choices {
   data: Choice[];
   more: boolean;
+  total?: number | null;
+}
+export interface ConfirmContent {
+  banner?: string | null;
+  banner_status?: NoteTone | null;
+  text?: string | null;
+  items: string[];
+}
+export interface ConfirmOption {
+  param: string;
+  label: string;
+  hint?: string | null;
+  always?: boolean;
+  content: ConfirmContent;
 }
 export interface ConfirmPreview {
   title?: string | null;
   banner?: string | null;
+  banner_status?: NoteTone | null;
   text?: string | null;
   items: string[];
+  option?: ConfirmOption | null;
 }
 export interface Context {
   fields?: Record<string, unknown>;
@@ -470,11 +523,13 @@ export interface Descriptor {
 export interface ScreenUi {
   title: string;
   search?: string[];
+  scope?: string[];
   columns?: Column[];
   actions?: Action[];
   row_actions?: string[];
   empty?: Empty | null;
   invalidate_on?: string[];
+  paging?: Paging | null;
   read?: string | null;
   pages?: ScreenPage[];
   fields?: {
@@ -482,6 +537,7 @@ export interface ScreenUi {
   };
   multi?: string[];
   result?: ScreenResult | null;
+  after?: AfterAction | null;
   bands?: Band[];
   charts?: Chart[];
   layout?: Layout | null;
@@ -582,6 +638,30 @@ export interface Page {
   heading?: string | null;
   notes?: string[];
   footer?: string | null;
+  notice?: Notice | null;
+  columns?: PageColumns | null;
+}
+export interface Notice {
+  tone: NoticeTone;
+  title: string;
+  text?: string | null;
+  command?: string | null;
+  open?: NoticeLink | null;
+}
+export interface NoticeLink {
+  label: string;
+  screen: string;
+  params?: Record<string, unknown>;
+}
+export interface PageColumns {
+  before?: string | null;
+  items: PageColumn[];
+}
+export interface PageColumn {
+  key: string;
+  label: string;
+  type: PageColumnType;
+  hidden: boolean;
 }
 export interface HomeLine {
   key: string;

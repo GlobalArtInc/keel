@@ -67,6 +67,7 @@ check "bash -n hack/check-release.sh" bash -n hack/check-release.sh
 check "hack/release.py is executable" test -x hack/release.py
 check "hack/release.py parses" python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' hack/release.py
 check "hack/release.py --help prints the usage" bash -c 'python3 hack/release.py --help | grep -q "^usage: hack/release.py"'
+check "hack/release.py repeats a transfer that a network error cut and no refused one" python3 hack/check-release-retry.py
 if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck" shellcheck -s bash -S warning hack/check-release.sh
 else
@@ -351,7 +352,7 @@ install_from_request() {
 check "the root runner installs the dry run's $other_channel release $other_version over $version" install_from_request
 check "bin/current points at the installed $other_channel release" test "$(readlink "$tree/opt/bin/current")" = "$tree/opt/versions/$other_version/keel"
 check "the installed version carries its signed manifest" cmp -s "$tree/opt/versions/$other_version/manifest.json" "$out/versions/$other_version/manifest.json"
-check "the unit files were refreshed from the release" test "$(ls "$tree/units" | sort | tr '\n' ' ')" = "keel-privileged.service keel-update.path keel-update.service keel.service "
+check "the unit files were refreshed from the release" test "$(ls "$tree/units" | sort | tr '\n' ' ')" = "keel-containers.service keel-podman.service keel-privileged.service keel-update.path keel-update.service keel.service "
 check "systemctl was told to reload and restart the two units" test "$(cat "$tree/stub/calls")" = "$(printf 'daemon-reload\nrestart keel-privileged.service\nrestart keel.service')"
 
 check "a second dry run of $version refuses to publish over it" fails_with "is published, --replace publishes over it" dry_run --tag "keel-v$version"

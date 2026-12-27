@@ -1,0 +1,21 @@
+---
+source: products/containers/crates/containers-rules/tests/ports.rs
+expression: "table(&published, &remote)"
+---
+add table inet keel_containers
+flush table inet keel_containers
+table inet keel_containers {
+    chain prerouting {
+        type filter hook prerouting priority -310; policy accept;
+        iifname != "lo" ip daddr 127.0.0.0/8 drop
+        ip daddr 10.20.0.5 tcp dport 8080 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
+        ip daddr 10.20.0.5 tcp dport 9000 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
+        ip daddr 10.20.0.5 udp dport 9000 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
+    }
+    chain output {
+        type filter hook output priority -310; policy accept;
+        ip daddr 10.20.0.5 tcp dport 8080 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
+        ip daddr 10.20.0.5 tcp dport 9000 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
+        ip daddr 10.20.0.5 udp dport 9000 ip saddr != { 10.20.0.1, 10.20.0.2 } drop
+    }
+}

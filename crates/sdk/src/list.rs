@@ -21,6 +21,7 @@ use crate::function::Limits;
 use crate::ui::{UiDef, UiError};
 
 pub const DEFAULT_MAX_PAGE_SIZE: u32 = 200;
+pub const CONTINUOUS_MAX_PAGE_SIZE: u32 = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListSpec {
@@ -145,15 +146,11 @@ where
     }
 }
 
-pub async fn fetch_page<E>(
+fn narrowed<E: EntityTrait>(
     mut select: Select<E>,
     call: &Call<ListQuery>,
     spec: &ListSpec,
-) -> Result<Page<E::Model>>
-where
-    E: EntityTrait,
-    E::Model: Send + Sync,
-{
+) -> Result<Select<E>> {
     let query = call.params();
     if !query.search.is_empty() && !spec.search.is_empty() {
         let pattern = format!("%{}%", escape_like(&query.search));
@@ -167,6 +164,32 @@ where
     for (index, filter) in query.filters.iter().enumerate() {
         select = select.filter(filter_expr::<E>(filter, index, call.tz())?);
     }
+    Ok(select)
+}
+
+pub async fn count_rows<E>(
+    select: Select<E>,
+    call: &Call<ListQuery>,
+    spec: &ListSpec,
+) -> Result<u64>
+where
+    E: EntityTrait,
+    E::Model: Send + Sync,
+{
+    Ok(narrowed(select, call, spec)?.count(call.db()).await?)
+}
+
+pub async fn fetch_page<E>(
+    select: Select<E>,
+    call: &Call<ListQuery>,
+    spec: &ListSpec,
+) -> Result<Page<E::Model>>
+where
+    E: EntityTrait,
+    E::Model: Send + Sync,
+{
+    let query = call.params();
+    let mut select = narrowed(select, call, spec)?;
     if let Some(sort) = &query.sort {
         let order = match sort.dir {
             SortDir::Asc => Order::Asc,
@@ -188,6 +211,8 @@ where
         heading: None,
         notes: Vec::new(),
         footer: None,
+        notice: None,
+        columns: None,
     })
 }
 

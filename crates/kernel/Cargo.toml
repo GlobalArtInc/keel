@@ -17,6 +17,7 @@ chrono = { workspace = true }
 chrono-tz = { workspace = true }
 ed25519-dalek = { workspace = true }
 futures = { workspace = true }
+hmac = { workspace = true }
 hostname = { workspace = true }
 ipnet = { workspace = true }
 jsonschema = { workspace = true }
@@ -38,14 +39,17 @@ subtle = { workspace = true }
 tar = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-tokio-tungstenite = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }
 zstd = { workspace = true }
 
 [dev-dependencies]
 keel-testkit = { workspace = true }
 reqwest = { workspace = true }
 tempfile = { workspace = true }
+testcontainers = { workspace = true }
+tokio-rustls = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 ulid = { workspace = true }

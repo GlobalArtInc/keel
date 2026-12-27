@@ -15,6 +15,7 @@ use super::{
 
 pub const PIPE_CLOSE: &str = "keel.pipe.close";
 const PIPE_CLOSE_MODULE: &str = "keel";
+const OPENING: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub struct OpenedPipe {
@@ -73,6 +74,10 @@ pub struct PipeClosed {
     pub elapsed: Duration,
 }
 
+fn bound(def: &FunctionDef) -> Duration {
+    def.limits().timeout.unwrap_or(OPENING)
+}
+
 fn unmoved(def: &FunctionDef, asked: Option<&Value>, params: &Value) -> Result<(), KeelError> {
     if def.key().and_then(|key| params.get(key)) == asked {
         return Ok(());
@@ -91,7 +96,6 @@ impl Inner {
     ) -> CallHandle {
         CallBuilder::new(principal, request_id)
             .services(self.registry.services().clone())
-            .signed_in(after.signed_in.clone())
             .invoker(self.invoker(after))
             .client(client)
             .tz(tz)
@@ -124,12 +128,13 @@ impl Inner {
         let mut declared = params.clone();
         target.prepared.drop_undeclared(def.key(), &mut declared);
         let subject = subject(def, &declared);
-        timed(def, async {
-            let params = self.before(function, &pool, params).await?;
+        timed(Some(bound(def)), async {
+            let enriched = self.before(function, &pool, params.clone()).await?;
+            unmoved(def, asked.as_ref(), &enriched)?;
+            let touched = enriched != params;
+            let (mut params, changed) = self.consult(function, &pool, enriched).await?;
             unmoved(def, asked.as_ref(), &params)?;
-            let (mut params, changed) = self.consult(function, &pool, params).await?;
-            unmoved(def, asked.as_ref(), &params)?;
-            if changed {
+            if touched || changed {
                 self.admit(target, &pool, &params, true).await?;
             }
             after.entered(def.name());
@@ -210,5 +215,21 @@ impl Dispatcher {
             at: self.inner.clock.now(),
             elapsed: closed.elapsed,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use keel_sdk::{Call, function};
+
+    use super::*;
+
+    #[test]
+    fn an_opening_ends_in_time_even_when_its_function_names_none() {
+        let named = Duration::from_secs(3);
+        let opens = || function::<Value, Value>("probe.open");
+        let handler = |_: Call<Value>| async { Ok(Value::Null) };
+        assert_eq!(bound(&opens().timeout(named).handler(handler)), named);
+        assert_eq!(bound(&opens().handler(handler)), OPENING);
     }
 }

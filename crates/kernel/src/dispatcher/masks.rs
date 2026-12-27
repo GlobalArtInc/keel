@@ -32,7 +32,7 @@ impl ParamsMask {
     }
 
     pub fn apply(&self, params: &mut Value) {
-        self.plan.mask(params);
+        self.plan.mask_sent(params);
         if let (Some(key), Value::Object(object)) = (&self.group_key, params)
             && group::is_body(key, object)
         {

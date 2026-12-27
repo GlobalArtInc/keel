@@ -1,0 +1,213 @@
+{
+  "Id": "f6686b6b3cb818ca1d76d78ef6c3ef0c0f41abc5359c26632cd501d7e6ec49eb",
+  "Created": "2026-12-25T17:51:49.272388595Z",
+  "Path": "sleep",
+  "Args": [
+    "600"
+  ],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 159,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-12-25T17:51:49.316122388Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "Health": {
+      "Status": "starting",
+      "FailingStreak": 0,
+      "Log": null
+    }
+  },
+  "Image": "sha256:a820ce839666adbdb54a031b78aee98577c9156cafbe011c8fd0589b12ead7f5",
+  "ResolvConfPath": "/run/containers/storage/overlay-containers/f6686b6b3cb818ca1d76d78ef6c3ef0c0f41abc5359c26632cd501d7e6ec49eb/userdata/resolv.conf",
+  "HostnamePath": "/run/containers/storage/overlay-containers/f6686b6b3cb818ca1d76d78ef6c3ef0c0f41abc5359c26632cd501d7e6ec49eb/userdata/hostname",
+  "HostsPath": "/run/containers/storage/overlay-containers/f6686b6b3cb818ca1d76d78ef6c3ef0c0f41abc5359c26632cd501d7e6ec49eb/userdata/hosts",
+  "LogPath": "",
+  "Name": "/keel-test-privileged",
+  "RestartCount": 0,
+  "Driver": "overlay",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "",
+  "ExecIDs": [],
+  "HostConfig": {
+    "Binds": [],
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "journald",
+      "Config": null
+    },
+    "NetworkMode": "bridge",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "no",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "Annotations": {
+      "io.container.manager": "libpod",
+      "io.podman.annotations.privileged": "TRUE",
+      "org.opencontainers.image.stopSignal": "15",
+      "org.systemd.property.KillSignal": "15",
+      "org.systemd.property.TimeoutStopUSec": "uint64 10000000"
+    },
+    "CapAdd": [],
+    "CapDrop": [],
+    "CgroupnsMode": "",
+    "Dns": [],
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": [],
+    "GroupAdd": [],
+    "IpcMode": "shareable",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "private",
+    "Privileged": true,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": [
+      "unmask=all"
+    ],
+    "UTSMode": "private",
+    "UsernsMode": "",
+    "ShmSize": 65536000,
+    "Runtime": "oci",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": null,
+    "BlkioDeviceWriteBps": null,
+    "BlkioDeviceReadIOps": null,
+    "BlkioDeviceWriteIOps": null,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": [],
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": 0,
+    "OomKillDisable": false,
+    "PidsLimit": 0,
+    "Ulimits": [
+      {
+        "Name": "RLIMIT_NOFILE",
+        "Hard": 524288,
+        "Soft": 524288
+      },
+      {
+        "Name": "RLIMIT_NPROC",
+        "Hard": 23567,
+        "Soft": 23567
+      }
+    ],
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "MaskedPaths": null,
+    "ReadonlyPaths": null
+  },
+  "GraphDriver": {
+    "Data": {
+      "LowerDir": "/var/lib/containers/storage/overlay/df66155d4f1f65e195a273728549ad7b47673c2ff65db55147a8cc034934c61d/diff",
+      "MergedDir": "/var/lib/containers/storage/overlay/80d8e779807827608129daf7b398bf0c35b127ecd4f1b59c75783d38f2a364e0/merged",
+      "UpperDir": "/var/lib/containers/storage/overlay/80d8e779807827608129daf7b398bf0c35b127ecd4f1b59c75783d38f2a364e0/diff",
+      "WorkDir": "/var/lib/containers/storage/overlay/80d8e779807827608129daf7b398bf0c35b127ecd4f1b59c75783d38f2a364e0/work"
+    },
+    "Name": "overlay"
+  },
+  "SizeRootFs": 0,
+  "Mounts": [],
+  "Config": {
+    "Hostname": "f6686b6b3cb8",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": false,
+    "AttachStderr": false,
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "container=podman",
+      "HOME=/root",
+      "HOSTNAME=f6686b6b3cb8"
+    ],
+    "Cmd": [
+      "sleep",
+      "600"
+    ],
+    "Healthcheck": {},
+    "Image": "public.ecr.aws/docker/library/busybox:1.37",
+    "Volumes": null,
+    "WorkingDir": "/",
+    "Entrypoint": [],
+    "OnBuild": null,
+    "Labels": {},
+    "StopSignal": "15",
+    "StopTimeout": 10
+  },
+  "NetworkSettings": {
+    "Bridge": "",
+    "SandboxID": "",
+    "SandboxKey": "/run/user/0/netns/netns-90d7b107-b7ad-149c-a604-dc4d80572da8",
+    "Ports": {},
+    "HairpinMode": false,
+    "LinkLocalIPv6Address": "",
+    "LinkLocalIPv6PrefixLen": 0,
+    "SecondaryIPAddresses": null,
+    "SecondaryIPv6Addresses": null,
+    "EndpointID": "",
+    "Gateway": "10.88.0.1",
+    "GlobalIPv6Address": "",
+    "GlobalIPv6PrefixLen": 0,
+    "IPAddress": "10.88.0.3",
+    "IPPrefixLen": 16,
+    "IPv6Gateway": "",
+    "MacAddress": "72:ce:30:58:e5:d1",
+    "Networks": {
+      "podman": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": [
+          "f6686b6b3cb8"
+        ],
+        "MacAddress": "72:ce:30:58:e5:d1",
+        "DriverOpts": null,
+        "NetworkID": "2f259bab93aaaaa2542ba43ef33eb990d0999ee1b9924b557b7be53c0b7a1bb9",
+        "EndpointID": "",
+        "Gateway": "10.88.0.1",
+        "IPAddress": "10.88.0.3",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": null
+      }
+    }
+  }
+}

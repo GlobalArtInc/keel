@@ -1,0 +1,37 @@
+{
+  "keel": 1,
+  "name": "containers.server.create",
+  "module": "containers_server",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.server.manage"
+  },
+  "params": {
+    "title": "ContainersServerCreate",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      }
+    }
+  },
+  "result": {
+    "title": "ContainersServerCreate",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      }
+    }
+  }
+}

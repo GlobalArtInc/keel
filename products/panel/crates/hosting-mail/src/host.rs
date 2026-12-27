@@ -19,8 +19,8 @@ pub(crate) const PASSWD_TEMPLATE: &str = "panel/dovecot-passwd.j2";
 pub(crate) const POSTFIX_CHECK: &str = "postfix.check";
 pub(crate) const DOVECOT_CHECK: &str = "dovecot.check";
 
-const POSTFIX: &str = "postfix";
-const DOVECOT: &str = "dovecot";
+pub(crate) const POSTFIX: &str = "postfix";
+pub(crate) const DOVECOT: &str = "dovecot";
 const POSTMAP: &str = "postmap";
 const ARCHIVE: &str = "mail.archive";
 const MAPS_ROOT: &str = "mail";
@@ -211,7 +211,9 @@ async fn render(
     }
     if maps_stale.load(Ordering::SeqCst) {
         host.exec(POSTMAP).await?;
-        host.services().reload(POSTFIX, Some(POSTFIX_CHECK)).await?;
+        host.services()
+            .refresh(POSTFIX, Some(POSTFIX_CHECK))
+            .await?;
         maps_stale.store(false, Ordering::SeqCst);
     }
     host.template(PASSWD_TEMPLATE)

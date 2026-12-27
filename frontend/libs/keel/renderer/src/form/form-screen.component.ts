@@ -24,6 +24,7 @@ import {
   PhxLoaderComponent,
   PhxPanelComponent,
   PhxToastService,
+  type PhxFormSheetCanClose,
 } from '@globalart/phoenix-ui';
 import { RETRY_KEY, describeError } from '../messages';
 import { KeelTasks } from '../tasks/follow';
@@ -48,6 +49,7 @@ import { formLoader } from './loader';
         <keel-form
           [form]="form()"
           [closable]="closable()"
+          [canClose]="canClose()"
           (closed)="closed.emit()"
           (submitted)="submitted($event)"
         />
@@ -76,6 +78,7 @@ export class KeelFormScreenComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
   readonly closable = input(true, { transform: booleanAttribute });
+  readonly canClose = input<PhxFormSheetCanClose | null>(null);
 
   readonly saved = output<Saved>();
   readonly closed = output<void>();

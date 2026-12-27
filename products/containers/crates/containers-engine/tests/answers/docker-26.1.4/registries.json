@@ -1,0 +1,23 @@
+{
+  "AllowNondistributableArtifactsCIDRs": null,
+  "AllowNondistributableArtifactsHostnames": null,
+  "InsecureRegistryCIDRs": [
+    "10.20.0.0/16",
+    "127.0.0.0/8"
+  ],
+  "IndexConfigs": {
+    "docker.io": {
+      "Name": "docker.io",
+      "Mirrors": [],
+      "Secure": true,
+      "Official": true
+    },
+    "registry.test:5000": {
+      "Name": "registry.test:5000",
+      "Mirrors": [],
+      "Secure": false,
+      "Official": false
+    }
+  },
+  "Mirrors": null
+}

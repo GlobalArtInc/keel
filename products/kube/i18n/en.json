@@ -1,0 +1,10 @@
+{
+  "menu": {
+    "kube": "Kubernetes"
+  },
+  "product": {
+    "kube": {
+      "brand": "KeelKube"
+    }
+  }
+}

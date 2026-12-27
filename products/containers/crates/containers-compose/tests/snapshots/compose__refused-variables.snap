@@ -1,0 +1,95 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 3,
+    "column": 12,
+    "key": "containers.compose.unknown_variable",
+    "params": {
+      "name": "TAG"
+    }
+  },
+  {
+    "line": 4,
+    "column": 15,
+    "key": "containers.compose.secret_not_allowed",
+    "params": {
+      "field": "hostname"
+    }
+  },
+  {
+    "line": 5,
+    "column": 11,
+    "key": "containers.compose.required_variable",
+    "params": {
+      "message": "say who runs it",
+      "name": "UID"
+    }
+  },
+  {
+    "line": 6,
+    "column": 21,
+    "key": "containers.compose.bad_substitution",
+    "params": {
+      "near": "${BROKEN"
+    }
+  },
+  {
+    "line": 8,
+    "column": 7,
+    "key": "containers.compose.unknown_variable",
+    "params": {
+      "name": "ABSENT"
+    }
+  },
+  {
+    "line": 9,
+    "column": 14,
+    "key": "containers.compose.bad_substitution",
+    "params": {
+      "near": "${"
+    }
+  },
+  {
+    "line": 10,
+    "column": 15,
+    "key": "containers.compose.unknown_variable",
+    "params": {
+      "name": "NOWHERE"
+    }
+  },
+  {
+    "line": 13,
+    "column": 1,
+    "key": "containers.compose.unknown_variable",
+    "params": {
+      "name": "SECOND"
+    }
+  },
+  {
+    "line": 15,
+    "column": 12,
+    "key": "containers.compose.secret_not_allowed",
+    "params": {
+      "field": "image"
+    }
+  },
+  {
+    "line": 17,
+    "column": 9,
+    "key": "containers.compose.secret_not_allowed",
+    "params": {
+      "field": "environment"
+    }
+  },
+  {
+    "line": 18,
+    "column": 9,
+    "key": "containers.compose.unknown_variable",
+    "params": {
+      "name": "NOT_GIVEN"
+    }
+  }
+]

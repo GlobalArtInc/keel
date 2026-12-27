@@ -598,6 +598,26 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageColumns"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -708,6 +728,121 @@
             "updatedAt",
             "local",
             "users"
+          ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
+          ]
+        },
+        "PageColumns": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PageColumn"
+              }
+            }
+          },
+          "required": [
+            "items"
+          ]
+        },
+        "PageColumn": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "$ref": "#/$defs/PageColumnType"
+            },
+            "hidden": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type",
+            "hidden"
+          ]
+        },
+        "PageColumnType": {
+          "type": "string",
+          "enum": [
+            "text",
+            "number",
+            "boolean"
           ]
         }
       }
@@ -997,11 +1132,43 @@
               "items": {
                 "type": "string"
               }
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "absent": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tag": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "value",
             "label"
+          ]
+        },
+        "Tone": {
+          "type": "string",
+          "enum": [
+            "success",
+            "warning",
+            "danger",
+            "info",
+            "neutral"
           ]
         }
       }
@@ -1741,6 +1908,26 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageColumns"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1786,6 +1973,12 @@
               "format": "uint64",
               "minimum": 0
             },
+            "cluster": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "state": {
               "type": "string"
             },
@@ -1813,6 +2006,121 @@
             "databases",
             "state"
           ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
+          ]
+        },
+        "PageColumns": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PageColumn"
+              }
+            }
+          },
+          "required": [
+            "items"
+          ]
+        },
+        "PageColumn": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "$ref": "#/$defs/PageColumnType"
+            },
+            "hidden": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type",
+            "hidden"
+          ]
+        },
+        "PageColumnType": {
+          "type": "string",
+          "enum": [
+            "text",
+            "number",
+            "boolean"
+          ]
         }
       }
     },
@@ -1837,9 +2145,18 @@
           "links": [
             {
               "when": {
-                "eq": [
-                  "via",
-                  "agent"
+                "or": [
+                  {
+                    "eq": [
+                      "via",
+                      "agent"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "empty": "cluster"
+                    }
+                  }
                 ]
               }
             }
@@ -1869,6 +2186,7 @@
           "map": {
             "agent": "neutral",
             "ca": "success",
+            "machine": "neutral",
             "off": "warning",
             "verify": "success"
           }
@@ -1918,9 +2236,18 @@
           "screen": "hosting.database.server.edit",
           "default": true,
           "hidden_if": {
-            "eq": [
-              "via",
-              "agent"
+            "or": [
+              {
+                "eq": [
+                  "via",
+                  "agent"
+                ]
+              },
+              {
+                "not": {
+                  "empty": "cluster"
+                }
+              }
             ]
           }
         },
@@ -1949,9 +2276,18 @@
             "input": "count"
           },
           "hidden_if": {
-            "eq": [
-              "via",
-              "agent"
+            "or": [
+              {
+                "eq": [
+                  "via",
+                  "agent"
+                ]
+              },
+              {
+                "not": {
+                  "empty": "cluster"
+                }
+              }
             ]
           }
         },
@@ -1968,10 +2304,35 @@
             "input": "name"
           },
           "hidden_if": {
-            "eq": [
-              "via",
-              "agent"
+            "or": [
+              {
+                "eq": [
+                  "via",
+                  "agent"
+                ]
+              },
+              {
+                "not": {
+                  "empty": "cluster"
+                }
+              }
             ]
+          }
+        },
+        {
+          "id": "remove",
+          "role": "button",
+          "function": "hosting.database.postgresql.remove",
+          "icon": "trash-2",
+          "params": {
+            "id": "$id"
+          },
+          "confirm": {
+            "destructive": true,
+            "input": "name"
+          },
+          "hidden_if": {
+            "empty": "cluster"
           }
         },
         {
@@ -1986,10 +2347,12 @@
         "edit",
         "check",
         "delete",
-        "forget"
+        "forget",
+        "remove"
       ],
       "invalidate_on": [
-        "hosting.database.server.*"
+        "hosting.database.server.*",
+        "hosting.database.postgresql.*"
       ]
     }
   },
@@ -2045,6 +2408,26 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageColumns"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2099,6 +2482,121 @@
             "serverId",
             "name",
             "takeOver"
+          ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
+          ]
+        },
+        "PageColumns": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PageColumn"
+              }
+            }
+          },
+          "required": [
+            "items"
+          ]
+        },
+        "PageColumn": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "$ref": "#/$defs/PageColumnType"
+            },
+            "hidden": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type",
+            "hidden"
+          ]
+        },
+        "PageColumnType": {
+          "type": "string",
+          "enum": [
+            "text",
+            "number",
+            "boolean"
           ]
         }
       }
@@ -2223,6 +2721,14 @@
         },
         "more": {
           "type": "boolean"
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -2262,11 +2768,43 @@
               "items": {
                 "type": "string"
               }
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "absent": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tag": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "value",
             "label"
+          ]
+        },
+        "Tone": {
+          "type": "string",
+          "enum": [
+            "success",
+            "warning",
+            "danger",
+            "info",
+            "neutral"
           ]
         }
       }
@@ -2984,6 +3522,26 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageColumns"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3079,6 +3637,121 @@
             "databases",
             "count"
           ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
+          ]
+        },
+        "PageColumns": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PageColumn"
+              }
+            }
+          },
+          "required": [
+            "items"
+          ]
+        },
+        "PageColumn": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "$ref": "#/$defs/PageColumnType"
+            },
+            "hidden": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "label",
+            "type",
+            "hidden"
+          ]
+        },
+        "PageColumnType": {
+          "type": "string",
+          "enum": [
+            "text",
+            "number",
+            "boolean"
+          ]
         }
       }
     },
@@ -3086,6 +3759,9 @@
       "title": "hosting.database.user.list.title",
       "search": [
         "name"
+      ],
+      "scope": [
+        "database"
       ],
       "columns": [
         {

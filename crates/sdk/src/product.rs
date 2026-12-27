@@ -11,6 +11,7 @@ pub struct ProductManifest {
     pub api: u32,
     pub brand: Brand,
     pub modules: &'static [&'static ModuleDef],
+    pub companion: bool,
     pub bridges: &'static [Bridge],
     pub menu: &'static [MenuGroup],
     pub levels: LevelLabels,
@@ -107,6 +108,7 @@ impl fmt::Debug for ProductManifest {
             .field("api", &self.api)
             .field("brand", &self.brand)
             .field("modules", &self.module_ids().collect::<Vec<_>>())
+            .field("companion", &self.companion)
             .field("bridges", &self.bridges)
             .field("menu", &self.menu)
             .field("levels", &self.levels)
@@ -170,6 +172,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[&NOTE],
+        companion: false,
         bridges: &[Bridge {
             to: "dns",
             local: &LOCAL,

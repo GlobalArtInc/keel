@@ -53,6 +53,9 @@ cross-bumping six to eight separate npm packages. The whole library is released 
 | `@globalart/keel/client`   | `call()`, list adapter, download and upload, SSE, notifications and problems, auth and idempotency, dates | yes  |
 | `@globalart/keel/forms`    | schema + `ui` to a reactive form; pages, conditions, wizard       | yes     |
 | `@globalart/keel/renderer` | renderers by `kind`, the object renderer; view registry with generic fallback | yes |
+| `@globalart/keel/log`      | a live log: search, period, pause, wrap, download                 | yes     |
+| `@globalart/keel/diff`     | the difference of two texts, line by line                         | yes     |
+| `@globalart/keel/terminal` | a terminal over a byte stream the host provides                   | yes     |
 | `@globalart/keel/shell`    | `bootstrapKeel()`, layout, navigation, login, theme, system screens | yes   |
 | `@globalart/keel/testing`  | mock client, principal fixtures, Storybook decorators, Playwright | yes     |
 
@@ -148,16 +151,24 @@ The HTTP and SSE client.
   a `401` a function answers on its own, such as `auth.error.credentials` for a wrong current
   password on the security page, is returned as its envelope and shown in place. Every request
   without a `Bearer` token, the cookie session and the guest login form alike, is checked by the
-  server against `Sec-Fetch-Site` and `Origin`; `Bearer` requests are not, so the same client
-  serves both the browser session and integration tokens. Writes may carry an `Idempotency-Key`;
-  a retry with the same body is replayed with `X-Keel-Idempotent-Replay`, a retry with a different
-  body gets `409 idempotency_mismatch`.
+  server against `Sec-Fetch-Site` and `Origin`, so a call from another
+  site, or from a neighbouring name of the same domain, is refused unless that name only opens the
+  address as a page ([10-contracts.md](10-contracts.md));
+  `Bearer` requests are not checked, so the same client serves both the browser session and
+  integration tokens. Writes may carry an `Idempotency-Key`; a retry with the same body is replayed
+  with `X-Keel-Idempotent-Replay`, a retry with a different body gets `409 idempotency_mismatch`.
 - Response headers. `X-Keel-Request-Id` is kept for error display and support; `X-Keel-Meta-Version`
   is watched on every response, and a changed value tells the shell that its descriptor cache is
   stale.
 - Dates. The wire carries RFC3339 UTC; the client converts to `Date` using the principal's `tz` from
   `/boot`. Date filters are computed by the server with the day boundary taken in the principal's
-  time zone.
+  time zone. While the principal has no `tz`, `KeelDates.zone()` is the zone the browser names, and
+  UTC when it names none or one `Intl` cannot format in. The shell then writes that zone once per
+  page and principal with `settings.pref.set { key: "tz" }`, so that the server takes the same day
+  boundary, and puts it into the held `/boot` payload when the server accepts it; calls answered
+  before that are computed in UTC. Nothing is written for a guest, for the owner, who keeps no
+  preferences, or in a session entered with `su`, and a chosen zone is never overwritten. A refused
+  or failed write is not reported and not repeated until the page is reloaded.
 - In-flight calls are counted into the global progress indicator of phoenix-ui
   (`PhxGlobalProgressService`).
 - Byte streams. `KeelPipes.open(func, params)` gives a screen such as a remote display or a serial
@@ -168,10 +179,18 @@ The HTTP and SSE client.
   stream. Close codes `1012`, `1011` and `1006`, a call that throws and an `unavailable` envelope
   lead to `waiting`: after a delay that doubles from `MIN_BACKOFF_MS` to `MAX_BACKOFF_MS`, and
   starts over only after a connection that lasted ten seconds, `KEEL_READY_PROBE` is asked and, once
-  it says ready, the function is called again for a new ticket. Any other close code ends in `closed`
-  with the reason of the close frame, and any other error envelope in `closed` with `error`; after
-  `done` the screen offers to connect again through `retry()`. The screen calls `close()` when it is
+  it says ready, the function is called again for a new ticket. Three sockets in a row that closed
+  or failed before they opened, as behind a proxy that lets no WebSocket through, end in `closed`
+  with the error `keel.error.pipe_unreachable`, since every attempt opens a stream on the server; a
+  socket that opens and `retry()` start the count over. Any other close code ends in `closed` with
+  the reason of the close frame, and any other error envelope in `closed` with `error`; after `done`
+  the screen offers to connect again through `retry()`. The screen calls `close()` when it is
   destroyed, and closing a console that has had no input is its job too, through `close()`.
+  `open(func, params, { once: true })` is for what only a person may start, such as a shell in a
+  terminal: the pipe never connects again by itself. A refusal of any code, a call that throws and a
+  socket that closed before it opened end in `closed` with `error` at the first attempt, and an open
+  socket that closes with any code ends in `closed` with the reason of the close frame, or with none.
+  `retry()` works as before, so such a terminal never opens without a press.
 
 ### `/forms`
 
@@ -232,7 +251,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `date` | `phx-date-field` | the value stays the wire's `YYYY-MM-DD` |
 | `time` | `phx-time-field` | |
 | `file` | `phx-file-field` | |
-| `list` | `phx-list-field` | the columns from the properties of `items` |
+| `list` | `phx-list-field` | the columns from the properties of `items`, headed by `<module>.<entity>.column.<property>`; an `enum` is a select whose labels are `<module>.<entity>.<property>.<value>`, the value itself without one; an `integer` or `number` is a number cell with `minimum` and `maximum` that stays a number and can be emptied; a new row takes each `default`, the first value of a required `enum` and an empty required string, leaving the rest out; `maxItems` stops the Add button |
 | `code` | `phx-code-editor` of `@globalart/phoenix-ui/code`, inside a `@defer (on immediate)` block so CodeMirror stays in its own lazy chunk | the language stays plain: the vocabulary has no attribute for it, and the configuration editor of `panel` is a custom view that sets its own |
 | `key_value` | `phx-key-value-field` | an object; the key pattern from `propertyNames.pattern`, the field keeping the control invalid while a key is empty, refused or repeated; an untouched map is submitted as `{}` |
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
@@ -368,8 +387,11 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 stays off until the typed text equals it, Enter before that sends nothing; an action with the role
 `delete` and `name` asks for the name when one row is selected and for the count when several are;
 `from` names a read function that is called with exactly the parameters of the action before the
-dialog opens, and the `ConfirmPreview` it answers fills the title, the `info` banner, the text and
-the items, the button keeping the label of the action; when the call fails the failure is shown as
+dialog opens, and the `ConfirmPreview` it answers fills the title, the banner (in the tone
+`banner_status`, `info` unless it says `warning`), the text and the items, the first six of them in
+sight and the rest one press away, the button keeping the label of the action; an `option` in the
+answer is drawn as a checkbox with its hint, or without one when it is `always` and its parameter
+goes with every confirmation, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
 a failed action's and the action does not run, and while it is pending no other confirmation
 opens), `hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
 names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
@@ -412,12 +434,69 @@ Active column filters show as chips under the actions (`chipsOf` in `list/chips.
 filters and the static options of a column onto chips; a removed option shows its stored value);
 removing a chip drops the column's filter, the reset chip clears all of them, and a round reset
 button with the count of active filters appears in front of the pill only while a filter is
-active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
+active.
+
+A column with `pinned` keeps its filter in sight: after the search and sort buttons stands a pill
+"<column>: <words>", the words of the `pinned` key while nothing is chosen, else the label of the
+chosen value, else the first label and the number of the others ("memo +2"). A press opens the same
+choice of values as the header of the column, `phx-column-filter` over the same filters of the table,
+so both show one state, which is kept with the tab as every filter is; its reset button clears it
+and Escape closes it with the focus back on the pill. At 640 px and below the pills take a line of
+their own under the search button. The pill stands for the chip of its filter, so there is none
+beside it. A column cut from the descriptor has no pill.
+
+A filter with `unless` gives way to a choice made elsewhere: while the `scope` the list was opened
+with has a value for the parameter it names, the header of the column offers no filter and the pill
+of `pinned` is not drawn. The column and its sorting stay, and a list opened without the parameter
+has its filter as any other.
+
+A filter whose options come from a function, in the pill and in the header of its column alike, has a
+search field and loads further pages; a chosen value that is not among the options shown stays in
+the popup, ticked, under its value when the popup has no name for it, so that it can be unticked,
+while the pill and the chip keep its name when the function tells it. Options that failed to load or came back empty are asked for again
+when the popup opens and when the person reloads the list, never by a refresh that events set off.
+The filter stays such a choice while its options are missing and does not turn into a text field.
+
+A list with `ui.paging: "scroll"` is read by scrolling: no page numbers and no choice of the page
+size. The table asks for the first page with a `pageSize` of 200 and grows it by 200 as the end of
+the shown rows comes near, up to 1000; with more rows than that the foot of the list says how many
+are shown of how many there are and asks to narrow the search. The cap of the function on
+`pageSize` still holds, 1000 unless the list declares `max_page_size`; under a smaller one no more
+rows are read. A refresh asks for as many rows as are shown and keeps the scroll, the selection and
+the current row, and the rows stay when it fails. "Select all" takes the loaded rows, and while not
+every row is loaded the foot tells how many of the total are selected. The search field stands open
+among the actions of the header, on a line of its own on a narrow screen; `/` puts the cursor into
+it unless the focus is in a field or a window is open, Escape clears it and a second Escape leaves
+it. No page number is saved with the tab or restored from it. Beside a panel, walking down loads
+further rows up to the limit, and there are none above the first. The compact list and the picking
+list ignore the member, and a shell that does not know it draws the paginator.
+
+A page with a `notice` draws it where the table stands: the title, search and actions of the header
+stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
+note of a form with a command is drawn in (`KeelNoteBodyComponent`): icon and colour by `tone`,
+title, text, the command with its copy button and the button of `open`, which opens the screen as an
+action with a `screen` does. A notice wins over `empty`; the notes of such a page stay above it.
+When the answer has rows as well, they are drawn and the notice stands above them. The compact list
+of the home screen draws the notice in the place of its rows. The panel is a status for a screen
+reader. A failed load drops the notice, so the
+table shows its failure.
+
+The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
-column cannot be hidden, and the export still carries every column.
+column cannot be hidden, and the export still carries every column. It names the columns of the
+descriptor alone, the only ones the server knows: a column a page brings is never exported.
 
 A column with `icon_from` draws before its value the icon whose name the row holds in that field,
 and a column with `empty_text` shows the word of that key, muted, where a row has no value.
+
+The primary column, of type `text` or `link`, may carry `nested_from`, the name of a boolean member
+of the row. A row where it is `true` is drawn under the row above it: its main value is indented, in
+the normal weight and without the icon, and while the loaded page holds such a row the main values
+of the other rows are bold. The narrow list shows the same on its cards. The order of the rows is the
+server's, so a list that nests rows answers them in the order they are read; nothing is added to the
+value itself, which search, sorting and the export see as it is. The compact list of the home screen
+draws no indent. The freeze refuses `nested_from` on a column that is not the primary one and a name
+the row schema does not have as a boolean.
 
 A `message` column is left out while no row of the loaded page has a value in it and comes back with
 one, on a narrow screen and in the card of the home screen too; the decision is made on loaded rows
@@ -426,12 +505,19 @@ column menu lists it unchecked meanwhile; switching it on there shows it empty f
 list is open, a column the person switched off stays off, and only what the person chose is written
 to the preference.
 
-The primary column asks for
-at least 220 px and every other text column for at least 120 px, and each of them shares the free
-width in proportion to its longest value among the loaded rows (the text width plus the cell
-padding, at most 480 px, the minimum while there are no rows), so nothing is cut while everything
-fits; a text column that is not sortable, filtered, edited or remote wraps like the primary one up
-to six lines. A text cell prints a non-empty array of strings and numbers as its items
+A column of the full list that shares the free width (a `text`, `link` or `tags` column and the
+primary column of any type) is as wide as what it shows (`list/widths.ts`): the longest shown value
+is remembered while the list is open with these columns and never shrinks, so a refresh does not
+move them. Up to 16 characters the column holds its value whole, at 8 px a character plus the cell
+padding and what stands beside the value, and takes one share of the free room; a longer one asks
+for 160 px and takes two shares up to 32 characters, three up to 48 and four beyond that. The pill
+of a `tag` and the pills of `tags` are measured with their padding. The header does not count
+towards the length: it only sets the width the column never goes below, measured glyph by glyph with
+room for the sort and the filter. A column of a set width, a width set by the person and the card of
+the home screen are not measured this way. The primary column stays on one line with an ellipsis; a
+text column that is not sortable, filtered, edited or remote wraps to two lines; on a narrow screen
+both wrap up to six. The
+whole text is in the title of the cell. A text cell prints a non-empty array of strings and numbers as its items
 separated by commas (`host, dns`) and any other object or array as compact JSON, and a text column
 with static filter options prints the same label as its filter, the raw value when there is none. A
 text column whose filter is remote prints the label of its options function the same way: after
@@ -442,6 +528,16 @@ the cell shows the raw value, which the title of the cell holds in every case, a
 carries the raw value. The list renderer resolves the labels in its compact mode and under a
 master-detail layout too, since both render through it; the report and tree renderers print the
 raw value.
+
+A list in the full view whose screen has `ui.detail` and no `ui.layout` takes `KeelAside` from its
+injector when a panel provides one. A click on a row, and on any link of the row,
+goes to `KeelAside.open`, which opens a tab for a screen that cannot stand beside; with Ctrl, Cmd, Shift or the middle button it opens a browser tab. The row
+named by `KeelAside.row` is marked with `aria-current` and scrolled into view. The list attaches
+`KeelAsideRows`: the target of a row is the detail filled from the row and the parameters of the
+screen, none while a value of the row is empty, and such a row does not look openable; `beside` walks
+the shown order past those rows, loading the next or the previous page when the shown one has no
+other; a walk that finds none on any page answers only once the page it started from is shown again;
+`has` answers from the shown rows, the page number and the total without a request.
 
 A root list, the one at depth 0 of the screen tree (`KEEL_SCREEN_DEPTH`), keeps its search, sort,
 filters and page in the workspace tab it was opened in (`KeelWorkspace.listState` and
@@ -460,13 +556,25 @@ drawn through its own cell template in B, KiB, MiB, GiB and TiB (the units are `
 summary of the server does), with the raw number in the title of the cell, the same text in the card
 of the home screen and in the sum, average, minimum and maximum of the column, a count staying a
 count, and the raw number in an export; `tags` onto `chips`, joined by a comma into plain text in
-the card of the home screen and on a narrow screen, with no sorting, editing, total or filter; a `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by `Intl.RelativeTimeFormat` in the language of the page) in the compact list of a home card, with the full moment for the pointer and the age renewed every 30 seconds while the page is open. A `status` value is mapped through `map` onto the tone and labelled through
+the card of the home screen and on a narrow screen, with no sorting, editing, total or filter; a `datetime` column that is `relative` is told as an age, as
+described below. A `status` value is mapped through `map` onto the tone and labelled through
 `<module>.<entity>.<column>.<value>`; on a narrow screen a `status` column with `beside` whose tone
 is not `success` also draws its value as a small tag beside the value of the primary `text` or
 `link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
 word of a cell from that member of the row when it is a non-empty string, the tone still coming from
 `map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
-`PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
+`PhxTabsService`, the anchor of the cell carrying the address of that screen so that a click with
+Ctrl, Cmd or Shift and a middle click open a browser tab, and a column with a `total` shows the
+page's footer aggregate.
+
+A `datetime` column that is `relative` is told as an age (`now`, `4 hr. ago`, `3 days ago`, by
+`Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
+screen alike, the full moment being the title of the cell and the text a screen reader reads.
+Sorting, filtering and the export keep the moment. The age is renewed every 30 seconds by one timer
+of the list, which asks the server for nothing and does not run while no such column is shown. The
+age is counted from the clock of the browser, and a moment ahead of that clock shows `now`. The
+width of the column is measured by an age, not by the full moment. A column with `links` keeps the
+cell of its links.
 
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
 the names of the task functions do. A key is a dotted word without spaces, resolved as every label
@@ -506,15 +614,18 @@ span where it does not, both with the whole value in the `title`. The server alr
 alternative whose screen the caller cannot call down to a plain one, so the browser never has to
 guess permissions.
 
-A list that declares `fixed_if` has rows the user cannot act on. A row for which the condition
-holds has no checkbox, no row menu (and no context menu), no default action and no part in a
-selection: the list drops its key from every change of the selection, so "select all" takes the
+A list that declares `fixed_if` has rows the user cannot pick. A row for which the condition
+holds has no checkbox, no default action and no part in a selection, and its row menu and context
+menu hold only its `row_only` actions; with none of them it has no menu. The list drops its key from every change of the selection, so "select all" takes the
 other rows and a toolbar action never receives it. phoenix-ui has no per-row switch for the
 checkbox and the kebab yet, so the list marks the row element with `data-fixed` after each render
 (`markFixedRows` in `list/fixed.ts`, run after every render of the list and on every change of the
-table's DOM), sets `inert` on the checkbox and on the menu button and hides both with a style; a
+table's DOM), sets `inert` on the checkbox and hides it with a style; a
 `rowSelectable` input in phoenix-ui would replace the marking, and the header checkbox stays
 unchecked while a fixed row is on the page.
+
+A row whose every action is hidden has no row menu and no context menu, and it keeps its checkbox
+unless it is fixed: the same pass marks it with `data-bare` and sets `inert` on the menu button.
 
 A click anywhere on a row runs the default action. A list without a default action, and a fixed row
 of any list, opens the link of the primary column instead, the same one the click on the cell opens;
@@ -532,10 +643,24 @@ wraps on a narrow screen; it is drawn without totals too and not on an empty lis
 widget of the home screen prints the `note` of a `StatValue` under its number when it is not
 empty.
 
-A root list whose workspace tab can be left (not a menu section, not pinned) shows the back
+A page may bring columns of its own, for a list whose columns only the answer knows:
+`columns: { before, items: [{ key, label, type, hidden }] }`, with the values of a row under
+`key` (`c0` to `c31`) and `type` one of `text`, `number` and `boolean`. They stand before the
+column of the descriptor that `before` names, or at the end when there is none. A `label` is drawn
+as the text it is, never looked up in the dictionaries, and does not widen its column past 240 px.
+A value is drawn as in any column of its type, and these columns have no sorting and no filter.
+`hidden` switches a column off and leaves it in the column menu. What the user does to them with
+the menu or a drag lives no longer than the set itself, a resized width no longer than the open
+table, and none of it is written to the preference, since under the same key another view has
+another column; the preference keeps the choice about the columns of the descriptor alone. `listFetch` takes the set from the first page of
+a query (search, sort, filters and scope) and keeps it over its further pages, and it changes
+together with the rows, so columns of one query never stand over rows of another. The compact list
+of the home screen draws none of them.
+
+A root list whose workspace tab can be left (not the tab of a menu section, not pinned) shows the back
 arrow (`leading="back"` of `phx-page-header`) before its title, and the arrow leaves the tab the way
 the cross of a form does: `KeelNavigation.leave()` closes the tab and returns to the opener. A list
-of a menu section, one nested in a screen and one without a workspace show none.
+in the tab of a menu section, one nested in a screen and one without a workspace show none.
 
 The object renderer shows a `get` from its result schema on `phx-prop-list`: the properties in
 schema order, nested objects flattened to dotted paths, a date-time in the principal's language
@@ -590,7 +715,8 @@ stands in place of the cards.
 
 `keel-tree` loads one level at a time through the list function and
 draws `phx-tree` with the primary column as the node label, the list's toolbar actions above it
-and the row actions of the chosen node in a selection bar; `keel-master-detail` shows the list in
+and the row actions of the chosen node in a selection bar. A `notice` of the first level stands in
+the place of an empty tree and above a tree that has nodes; `keel-master-detail` shows the list in
 a picking mode, where a row click selects instead of running the default action, beside the
 detail through `keel-screen` and showing by default only the primary and the status columns of
 the list, the others staying in the column menu, the selection kept in the query parameter `selected` when the
@@ -614,11 +740,49 @@ given by a host) is handled by `keel-screen`: a saved envelope shows the success
 `keel.action.done` with the title of the screen, unless the result carries a notice, and then
 leaves, unless the result carries a
 `x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
-or the wizard leaves without a toast. Leaving is `KeelNavigation.leave()`: with a workspace
+or the wizard leaves without a toast, after the question about unsaved input when there is some,
+while the Cancel button of the form leaves without asking. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
-by id), or behaves as closing the tab when that one is gone, and does nothing on a screen of a menu
+by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
 it goes back in the history. A host that passes `params` receives the outputs only.
+
+An action whose descriptor has `ui.after` names in `after.function` the screen the shell goes to once
+the action has succeeded, the task it started included; that screen takes the place of the address of
+the action, so a reload of the page does not ask to run the action again. The success is told by the
+toast described below, unless the result carries a notice. Such an
+action runs only when it was opened from inside the panel, by a navigation of the router from the
+home screen or from another screen: on a first load, a reload, a move through the history or the
+return from signing in it neither asks nor runs, and the address is replaced with that of
+`after.function` at once. Going back to the tab of such an action, by a click on it or by the closing
+of a neighbour, asks and runs nothing either: the screen waits with the button of the action, unless
+the task of the action still runs, and then it leaves for `after.function` as on a reload. A result
+with a `x-keel.once` value keeps the screen open, so that the person can copy it. With a workspace
+the screen after it is shown in the tab that already holds it or in its own, and once it is shown the
+tab of the action is closed, unless it is the tab of a menu section, so no second tab appears. All of this holds on the screen a route opened; a host that passes `params` keeps the
+action as it is. `update.apply` and `update.rollback` name `update.check`. The projection drops the
+member for a caller who may not open the screen, a component turned off included, and without it, or
+in a shell that does not know it, the action ends as described above.
+
+The message of success an action screen shows is the text of `<prefix>.done.<action id>`, the prefix
+being that of its confirmation key, filled with the string and number members of the result; without
+the key, or when the result lacks a member the text names, it is `keel.action.done` with the label of
+the action.
+
+A button of a `get` screen or a row action of a list that opens a screen looks up
+`<confirmation key>_known` of that screen, and hands it, in the state of that router navigation and
+never in the address, only the string and number members of its data, or of its row, that the text
+names; without the key, or without any such member, the state is left alone, since the browser keeps
+it in its history. The action screen gives them to its confirmation: when every placeholder of that
+text is filled it is asked, otherwise the usual one. They word the
+question and nothing else, and they are drawn as text. `update.confirm.apply_known` and
+`update.confirm.rollback_known` name the two versions this way.
+
+Once an action screen has its task, a poll of `task.get` that gets no answer, or a 502, 503 or 504
+that is not a call envelope, is not a failure: the progress stays and the poll is repeated at its
+usual step, and the error is shown after 60 seconds without an answer. Cancel ends that wait. An
+error the server answers is shown at once, and so is a connection lost while the action is being
+started.
 
 The role `external`, named in the vocabulary since M2, is an action whose function answers `{ url
 }`, as `hosting.site.open_zone` answers the address the zone of a site opens at
@@ -646,6 +810,138 @@ view is judged by `/boot.views`: a link to a view that is not listed asks for it
 shows the same refusal, and an open view is checked again when the refetched boot stops or starts
 listing it; unsaved input inside a view is not kept.
 
+#### Beside a list
+
+A list whose descriptor has `ui.detail` and no `ui.layout` (`List::aside`) opens the object of a row
+in a panel over itself. The panel stands at the right edge of the window, from its top to its bottom,
+and the whole window behind it is dimmed and does not work: the list, the line of the namespaces
+shown, the menu with its strip of areas, the header with its tabs, the right rail, the banner of
+acting as and the top bar of a phone. Menus, confirmations, toasts and tooltips open over the panel.
+The query parameter `selected` holds the key of the chosen row and `_at` the step shown inside the
+panel. A shell built before the panel does not read a `detail` that comes without a `layout` and
+opens the object as a page.
+
+The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
+gives it `KeelAsideRows` with `attach` and calls `open(row, target, label?)` for a link of a row. A
+core screen of a `get` or a `form` descriptor stands beside, and so does a custom view registered
+with `aside: true`; an action, any other target and one whose `_at` would be longer than 2048
+characters get a tab named `label`. `open` answers `false` only when the person chose "Stay". The
+arrows of the header walk the rows: `has` answers without a request, `beside` may load another page,
+and `null` from it keeps the row and turns that arrow off until the row changes. When the walk ends
+without a new row, on "Stay" for one, the list goes back to the page it was on. A screen inside the
+panel may say what it shows with `about(name, kind)`: the header then shows the kind, and the
+region, the announcement and the crumb take the name, until the row or the step changes.
+
+The address has `_at`, `function?params`, when the panel shows something else than the row gives by
+default. When `ui.detail.params` name a field of the row the address always has it, so a reload or a
+link needs no list; without it the panel waits for the list and drops `selected` when the row is not
+there. `_at` is external input: a name that is not a function, more than 2048 characters, a screen
+that does not exist, is not open to the person or cannot stand beside, or a blank param taken from
+the row drops `selected` and `_at`. Neither of the two is a param of a function, a part of the id of
+a tab, or a reason to take a kept screen for another one.
+
+Inside the panel `KeelNavigation` is its own. `screen` and `object` to a screen that stands beside
+are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the
+current step without a history entry, and closes the panel and opens a tab when the target cannot
+stand beside. These calls from a content the panel no longer shows do nothing. A screen may move
+between its own tabs by the fragment with no `state`: the panel puts its own back.
+
+Opening and stepping push a history entry, another row replaces it, so Back closes the panel from
+the first level and returns from a step. The cross unwinds the entries the panel pushed, and
+replaces the address of a panel opened by a link. The path of steps and the full width live in
+`history.state`: a reload keeps them and a link does not carry them. The screen of a list without
+unsaved input is not kept over another tab of the workspace: coming back finds `_at`, without the
+path of steps and the full width.
+
+While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil,
+as is the rest of the window. Another row, a step, a step back, the cross, Escape, a click anywhere
+on the veil, "open in a tab", the browser's Back and any other way to the list itself or to other
+namespaces ask the question of unsaved input, once. Another tab of the workspace asks nothing and
+keeps the screen with the panel. Another row makes the content anew, 250 ms after the last turn, and
+closing destroys it. Other namespaces close the panel as another cluster does; after "Stay" the old
+choice is kept.
+
+The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
+drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
+at 480 px or more and 440 px of the list in sight, and a double click gives the usual width back. The
+chosen share of the area is one for every panel of a person, in other tabs of the browser too, and is
+stored under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual
+width.
+"Full width", and `KeelAside.widen()`, give the panel everything to the right of the menu, the
+right rail included, with a link back to the list in its header, and do not make the content anew.
+A working area under 1010 px is taken in the same way, with nothing to drag; the area is measured,
+not the window. On a phone the panel takes the whole window.
+
+Opening moves the focus into the panel and closing gives it back to the row with
+`KeelAsideRows.focus`, unless the person has put it elsewhere; a row that is no longer shown,
+deleted or filtered out, gives the focus to the table of the list instead. Escape belongs first to a
+field, a menu or a dialog inside, and closes the panel only when none of them has taken it. The panel
+is a modal dialog named by the label of the step and the title of the screen, or by the title alone,
+and says once that it has opened when the screen is named. Its header shows the same title, with the
+icon of the menu entry of the list, until there are steps. It appears with a short movement, which
+`prefers-reduced-motion` turns off.
+
+### `/log`, `/diff` and `/terminal`
+
+Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
+machine place them on their own screens, each is an entry point of its own so that a screen pays
+only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `keel.terminal.*`.
+
+- `keel-log` takes `lines`, an observable of `{ time?, source?, level?, text }` or of arrays of
+  them, and `state`, one of `live`, `waiting`, `ended` and `broken`; a source that completes or
+  fails says so itself. A broken log offers Retry, which leaves as the `retry` output, and `waiting`
+  is how the host says that it is connecting again. An ended log has nothing to pause. It asks for
+  nothing: a chosen period leaves as the `period` output and the host answers with a new `lines`.
+  Lines are gathered and drawn once per frame, the last 10 000 are kept, one line is kept up to
+  16 384 characters, ANSI and other control sequences are removed, invisible and direction-changing
+  characters are spelled out (`<U+202E>`), and only the rows around the visible ones are in the
+  document. Download and Copy give what is shown, cut lines marked as such. `levels` names the
+  choices of the level filter, `all`, `warn` and `error` unless the host asks for others.
+- `keel-diff` takes `before`, `after`, `language` (`yaml` is coloured, anything else is plain),
+  `marks` of `{ line, tone, text }` against the lines of `after`, and `mode`, `whole` or `changes`
+  with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the
+  line is hidden. A side over 256 KiB, or two sides more than 3 000 line edits apart, are not
+  compared: `after` is shown whole, with the reason. At most 5 000 lines are drawn, and the widget
+  says out of how many. A change past that opens `changes`, the changed lines left out of the view
+  are counted, and `reveal(line)` moves the drawn lines to the one asked for. Two sides that differ
+  only in line endings are reported as such.
+- `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
+  signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
+  the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when
+  the first terminal is drawn. What the terminal prints is hostile: the operating system commands
+  that set the title, write the clipboard (OSC 52) or hide a link behind other text (OSC 8) are
+  swallowed, and a link opens only for `http` and `https`, in a new tab without an opener.
+
+  A session has an xterm.js instance of its own, which speaks to its `KeelDuplex` and to no other. A
+  new `duplex` and `retry()` dispose of the instance with its queue of unparsed output and start a
+  clean one, and an open question about a paste is withdrawn. A host that restarts a session without
+  being asked by `retry()` hands over a new `KeelDuplex`.
+
+  Pasted text loses its control characters except tabs and line breaks. Text with a line break is
+  confirmed first: the dialog shows all of it, wrapped and scrolled but never cut, with ↵ after each
+  line that runs and with invisible and direction-changing characters spelled out (`<U+202E>`); what
+  is shown and what is sent are made from one string, and the focus is on Cancel. More than 200 lines
+  or 64 KiB are refused with the reason. Text that a phone keyboard, a composition or a drop brings
+  past the paste event meets the same rule when it holds a control character; keys do not.
+
+  A terminal also answers some output with input. The reports of colours (OSC 4, 10, 11, 12, 104,
+  110, 111, 112), of settings (DECRQSS), of modes (DECRQM) and of the version (DA2) are swallowed;
+  the last one holds `>`, so after Enter a shell would write a file. DSR 5 and 6 and DA1 are
+  answered, because editors, shells and inline prompts wait for them. Answering only on the
+  alternate screen or under bracketed paste does not help: hostile output switches both on itself,
+  while line editors that ask from the main screen without either, the one of BusyBox among them,
+  would lose track of the cursor. What remains does not run by itself: printing a file that asks can
+  leave text like `[24;80R` at the prompt, but the text is made of the terminal's own numbers and
+  holds neither a line break nor an output redirection. Focus reports and mouse reports in the SGR
+  encoding (1006), which output can switch on too, are of the same kind. Mouse reports in the old
+  encoding are not sent: it writes coordinates as characters, and `>` can be one of them, so the
+  mouse works only in programs that ask for SGR.
+
+  Tab and Shift+Tab belong to the shell while the session lives. Ctrl+Shift+Enter moves the keyboard
+  to the status line under the terminal, which does nothing by itself, and Tab goes on from there.
+  When the session ends under the keyboard, the focus moves to Try again; the rest of a line that was
+  being typed does not press it.
+
 ### `/shell`
 
 The application frame. The shell application is a call to
@@ -664,42 +960,61 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   their brands, the effective brand, the principal with `lang`, `tz`, `actor` and
   `totp`, the menu already cut to the principal's level
   with a `product` on every group, the dashboard, the list of custom views, the meta version and
-  the count of open problems. The effective brand is the brand of the leading product: the only
-  product enabled, or else the one of several whose `bridges` name every other enabled product
+  the count of open problems. The effective brand is the brand of the leading product, chosen
+  among the enabled products that are not a `companion`, or among all of them when every one is: the
+  only candidate, or else the one of several whose `bridges` name every other candidate
   (`Bridge::to`); with several and no such product, the effective brand is the platform brand; with
-  none, the shell shows the platform brand and the platform groups only. `phx-layout` and `phx-sidebar` are
-  built from `menu` by `sidebarOf`, which merges the groups into at most three blocks whatever the
-  number of products: the main block holds the items of every enabled product, with no line
-  between products, sorted by the item's `order` (a missing one counts as 0), then by the position
-  of the product in `/boot.products`, then by the position in the group; the `monitor` block;
-  and the system block, the items of the group `access` followed by those of the group `system`
-  (a platform group of another id follows them, so no item is lost). A block without a visible
-  item is not shown, so a user with neither monitor nor system items sees the main block and the
-  access item with one line between them. No caption is printed at any width: the blocks keep
-  accessible names (`ariaLabel`: the effective brand for the main block, the group's label for
-  the others) and are separated by the line of `phx-sidebar-group` (`divided`). A `badge` on a menu
-  item is bound to a problem key and shows the count of open problems with that key from
-  `KeelProblems`. The level label is `product.<id>.level.<level>` while one product
-  is enabled and `keel.level.<level>` otherwise, a product key without a translation falling back
-  to the platform key.
+  none, the shell shows the platform brand and the platform groups only. `phx-layout` and
+  `phx-sidebar` are built from `menu` by `areasOf`, which cuts it into areas: the menu of the shell is
+  a strip of areas and, beside it, the menu of the one that is open. An area is a menu group the
+  server already declares, so `/boot` carries nothing new for it. The group of a product is one area,
+  and a section with `own_menu` is an area of its own that lists the children of the section, so the
+  DNS section `dns/zones` is the area "DNS" and Containers and Kubernetes are areas too; a group that
+  holds nothing besides such sections gives no other area. The areas of the products come first, in
+  the order of their groups in `/boot` (`MenuGroup.order`, one scale across the products: `panel` 10,
+  `dns` 20, `containers` 30, `kube` 40, `demo` 90), the plain items of a group before the areas of its
+  sections. The platform comes last. For `admin` and `owner` the group `monitor` is the area Server,
+  and the groups `access` and `system` are the one area Settings, `access` first; the ids and the menu
+  paths stay `access/…` and `system/…`, and a platform group of another id goes to Settings, so no
+  item is lost. Below `admin` the whole platform menu is one area Account
+  (`keel.shell.areas.account`), what would be Server above what would be Settings with a line between
+  them, and when there is exactly one area of a product the entries of Account are appended to it
+  below a line. With one area there is no strip. An area without a visible item is not there. Inside
+  an area the items keep the order the server gives them, a line stands where an item is `divided`,
+  and no caption is printed at any width. A `badge` on a menu item is bound to a problem key and shows
+  the count of open problems with that key from `KeelProblems`, a branch the sum over its entries. The
+  item that opens the list of problems (`notify.problem.list`) and the area that holds it show all
+  open problems instead: the number of an area is not summed from the badges of its items, which would
+  count the problem of a service twice, and no other area has a number. The level label is
+  `product.<id>.level.<level>` while one product is enabled and `keel.level.<level>` otherwise, a
+  product key without a translation falling back to the platform key.
 - The workspace of open pages is `KeelWorkspace` over `PhxTabsService`, the source of truth of the
   tab strip (`phx-tab-bar`). Every `NavigationEnd` on `/f/:func` opens or activates a tab whose id
-  is the path and the query parameters sorted by key, without `selected` (that is the master-detail
-  choice, not another page); the full last URL, `selected` included, is the tab's `url`. The root
+  is the path and the query parameters sorted by key, without `selected` and `_at` (the choice of a
+  row and the step beside it, not another page); the full last URL, both included, is the tab's
+  `url`. The root
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
-  the drawers create none. A tab is titled by its menu entry (the function name when the menu has
-  none); a function that is a tab of a menu section lives in one workspace tab whose id is the
-  section's path (with its `_tab` number, below) and whose title is the section's label, so moving
-  between the section's tabs replaces the route of that workspace tab, and the saved list state of
-  such a screen is kept per function; an object tab is titled by the label `KeelNavigation.object`
-  gives it; a tab that still carries the function name takes the title of its screen (`ui.title`,
-  through `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab
-  with a label of its own keeping it. When the function of such a tab is unknown or refused, the
-  tab is titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the
-  heading of a refusal on the page too), is marked as `failed` in the stored state, and takes the
-  title of the screen, or the function name when it has none, once the screen loads. A screen of a
-  turned off component renames its tab even when it had a label. A tab whose section has left the
-  menu is still the tab of its last URL, so activating it does not open a second one.
+  the drawers create none. A tab is titled by its menu entry; a function of a menu section, an entry
+  of it at any depth or the `all` list of its switcher, lives in one workspace
+  tab whose id is the section's
+  path (with its `_tab` number, below) and whose title is the section's label, so moving inside the
+  section replaces the route of that workspace tab, and the saved list state of such a screen is
+  kept per function; an object
+  tab is titled by the label `KeelNavigation.object` gives it; a function the menu does not hold is
+  titled by its own `ui.title` (the title of its component for a view), without one by the name of
+  its list, and by the function name only when there is neither. The list is `<prefix>.list`,
+  `<prefix>` being the function name without its last segment, and its name is the label of the
+  menu item that opens it (a section headed by the list included), else of the entry of a section,
+  at any depth, that opens it, so nothing is requested for it (`titleKeyOf`, the one rule of the screen and the
+  workspace); a tab that still carries the function name takes that title (through
+  `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab with a
+  label of its own keeping it. When the function of such a tab is unknown or refused, the tab is
+  titled "Not found" (`keel.error.not_found`) or "No access" (`keel.screen.forbidden`, the heading
+  of a refusal on the page too), is marked as `failed` in the stored state, and takes the title of
+  the screen, by the same rule, once the screen loads. A stored tab that carries the function name
+  is renamed on restore by the same rule. A screen of a turned off component renames its tab even
+  when it had a label. A tab whose section has left the menu is still the tab of its last URL, so
+  activating it does not open a second one.
 - A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
   carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
@@ -707,8 +1022,17 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   one group form a block, a chain with at most one child per tab. Another screen opened from the
   same tab replaces the child in place, which closes the old child, everything behind it and their
   saved list states. A pinned tab has no children: a page opened from the home screen stands alone
-  and still keeps its opener, so its arrow or cross leads back home. A page opened from the menu,
-  the address bar or the history stands alone. A screen that is already open is activated where it
+  and still keeps its opener, so its arrow or cross leads back home. A screen of a section goes into
+  the tab of the section, with one exception: the section has `own_menu` and the opener, or a tab
+  before it in its block, belongs to that section (Settings and Secondary servers pressed inside
+  DNS). Such a screen is a child tab of its own, with the identity and the title (`ui.title`) of any
+  other screen, and its arrow or cross returns to the opener, while the menu and the address bar
+  still lead to the tab of the section, a click there while the child is on the same address
+  included. From the home screen, from another product and inside a section without `own_menu` the
+  tab of the section is used. A page opened from the menu,
+  the address bar or the history stands alone, except the `edit` and `create` of a switcher: picked
+  while the active tab, or one before it in its block, belongs to the section, they are children of
+  the active tab, so leaving them returns there. A screen that is already open is activated where it
   stands and is not opened or moved.
 - Closing a tab closes everything behind it in its block; when the open screen was among them the
   shell goes to the tab before the closed one in the block, else to the neighbour, and the last one
@@ -721,7 +1045,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the smallest free number from 2 (`TAB_PARAM` of the renderer). It is part of the tab id and stays
   while the user moves inside the section: `KeelWorkspaceHost.address` adds it to the address of a
   screen of the section that the active tab, or a tab before it in its block, belongs to, and the
-  section strip, `KeelNavigation`, the `redirect` of an action and the link of a notification
+  menu of an area, `KeelNavigation`, the `redirect` of an action and the link of a notification
   navigate to that address. It never becomes a screen parameter,
   so no function receives it, and "Copy link" drops it; a change of it alone resolves the screen
   again, so each tab keeps its own search, page, sort and filters. A value that is not a number
@@ -734,39 +1058,166 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   there joins the block of the opener (the one used last, when several share an opener), and the
   others stand alone. On restore the tab of the current URL becomes the active one. Nothing is
   synchronised between browser tabs and nothing is sent to the server.
+- A screen says it holds unsaved input through `unsaved(): boolean`: the form, the wizard and the
+  master-detail of the renderer, and the component of a custom view when it has that method
+  (`KeelUnsaved`). Switching the workspace tab with such a screen asks nothing: its route is detached
+  (`KeelRouteReuse`, the `RouteReuseStrategy` of the shell) and kept in memory under the tab and its
+  address, and going back to the tab attaches it as it was, scroll positions excepted. A screen
+  without unsaved input is destroyed and loaded again, as before. Nothing of the input is serialised
+  or written to storage or the address, since forms hold passwords. A kept screen does not rename
+  tabs and its `KeelNavigation` calls do nothing; one that tried to leave, having saved meanwhile,
+  is loaded anew when its tab is opened again. It is destroyed when its tab is closed or goes to
+  another address, when the principal changes, when the boot is dropped (sign-out, expired session,
+  a shell that starts again) and when `/boot.meta` changes.
+- The shell asks before unsaved input is lost, with one `PhxConfirmService` question per action
+  (`keel.shell.unsaved.*`, naming the number of tabs when it is more than one): leaving for another
+  address within the same tab (a menu entry of the section, a link, the browser's back button, the
+  choice of the switcher), "close", "close others", "close all", a child replaced by another, a tab
+  evicted by the limit, which takes a block without unsaved input while there is one, a kept tab
+  sent to another address from elsewhere, the X of a form or a wizard, choosing another row of a
+  master-detail while the detail holds input, before the detail is loaded anew, and sign-out from
+  the user menu, which asks once about every tab holding input, a kept one too. "Stay" leaves the
+  address, the active tab, the chosen row and the session as they were. `KeelNavigation.leave()` is
+  a leave the screen has agreed to and asks nothing about that screen; a screen that has asked and
+  goes elsewhere instead passes `agreed` to `KeelNavigation.screen`. An expired session and a change
+  of principal ask nothing. A question asked by a navigation that another one overtakes is closed
+  unanswered, so there is one question at a time. The router restores a refused step through the
+  history by moving in it (`canceledNavigationResolution: 'computed'`), so the entries and their
+  `history.state` survive "Stay". A custom view that would open a dialog after an awaited call opens
+  none while its screen is not shown, as Apply of a stack does; the person presses it again. While
+  any open or kept screen holds unsaved input, `beforeunload` holds the browser tab.
 - On a wide screen a page starts right where the strip ends, so every screen begins with a surface
-  block and none carries a top margin of its own. The strip of a menu section is the top of that
-  block: it has the surface colour and the rounded top corners, and its background reaches under the
-  header of the screen below. Below 640 px the strip is hidden, the navigation goes through the
-  menu, and 16 px stay between the top of the page and its first element. The refresh button stands
-  at the end of the strip; only the list renderer is refreshed by it for now; `tree`, `report` and
-  `object` follow later. The strip, its context menu and the list of the tabs that do not fit close
-  tabs by the rules above.
-- A menu section is one sidebar item, active while the open function is its own or one of its tabs';
-  opened from the sidebar it always opens the section's first tab, in the tab of the section that
-  was active last; if that tab is already on it, it keeps the same address and selected row; its badge is the count of open problems summed over its
-  tabs. Over the screen of a section with two or more tabs the shell draws a strip of tabs,
-  `phx-tab-group` used as navigation with empty tabs, each tab keeping its natural width: the strip
-  scrolls sideways inside the screen and brings the selected tab into view; with one tab there is no
-  strip.
-- The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px, rows of 32 px, item
-  text of 14 px). The header is one row of 56 px: the brand on the left, the search and
-  the pin on the right as 32 px buttons. The brand is the 19 px sign, painted through a CSS mask
-  in the accent colour, 5 px from the name in semibold 14 px; without a sign it is the logo picture,
-  and without either the name alone. A long name is cut with an ellipsis and its full text is
-  its `title`, and the opened search field takes the row and hides the name while it is open. In
-  the rail the header is a column, an accent square with the sign, or the initial of the name
-  without one, above the pin and no search. The same holds on a narrow
-  screen, where the menu slides over the page. The header belongs to `phx-sidebar`, whose sources
-  are not here, so `KeelLayoutComponent` restyles it with `::ng-deep` on `phx-sidebar.dense`;
-  in phoenix-ui this is to become a variant of `density="compact"` (a one-row header with 32 px
-  controls, a name that shrinks, a search that fills the row), after which the styles go. The
-  menu says one thing once: the section of `access/users` is "Access" (`keel.menu.access`, icon
-  `key`) with the tab Users inside, the system backups are "Panel backups" (`backup.menu.title`,
-  icon `save`) beside the hosting "Backups", `panel/server` has the icon `server` and `activity`
-  stays with Health, and the DNS section `dns/zones` is the single item "DNS" (icon `network`,
-  order 45, between Databases and Mail) with the tabs Zones, Zone report and Templates
-  (`dns/zones/templates`).
+  block and none carries a top margin of its own. Below 640 px the strip is hidden, the navigation
+  goes through the menu, and 16 px stay between the top of the page and its first element. The refresh
+  button stands at the end of the strip; only the list renderer is refreshed by it for now; `tree`,
+  `report` and `object` follow later. The strip, its context menu and the list of the tabs that do not
+  fit close tabs by the rules above.
+- The menu of the shell is, from the left, the strip of areas and the menu of the open area. The
+  strip, `keel-areas`, is a column of keel's own inside the sidebar slot of `phx-layout`, beside
+  `phx-sidebar` and under one wrapper with it: the sign of the panel on top, then the areas as links
+  with an icon and a short name, a line above the first area of the platform. The menu of an area is,
+  from the top, its name and the search, the switcher if the section of the area has one, then the
+  entries and branches, a line standing above an entry that is `divided`.
+- The open area is that of the function of the active workspace tab; else that of the nearest earlier
+  tab of its block; else the one whose functions share the longest beginning of the name with the
+  active one, so `hosting.site.edit` stands in the area of `hosting.site.list`. When nothing says so,
+  on the home screen above all, the area shown last stays, and after a reload it is the first. An area
+  is a link to its first screen, with the remembered value of its switcher, so Ctrl, Cmd, Shift and
+  the middle button open it in a browser tab, and an item keeps "Open in a new tab". A plain click
+  does nothing when the area is open and the screen belongs to it. Otherwise it goes to the workspace
+  tab of the area that was active last, a child such as the records of a zone included, as that tab
+  stands, and without one opens the first entry, with the value of the switcher. A tab counts as one of
+  the area when its function, or that of an earlier tab of its block, is in the menu of the area, so a
+  screen that was turned off is not returned to. The highlighted entry
+  is that of the active function, else of the nearest earlier tab of the block. The sign, or the name
+  in the header when there is no strip, is a link to `/`. On the home screen the sign has
+  `aria-current="page"`, and the area whose menu is shown is marked by its background alone, without
+  `aria-current`.
+- A section without `own_menu` of which the caller sees two or more entries is a branch of the menu of
+  its area, and so is a section of a section with `own_menu`; `/boot` serves a section without
+  `own_menu` that has one visible entry as that entry. A branch header opens and closes the branch and
+  opens no screen. Branches are closed by default and at most one is open: opening another closes it.
+  Arriving at a screen opens the branch of its highlighted entry, and a screen outside the branches
+  closes them all. The branch of the current screen may be closed by hand, and its header then stays
+  marked as the current section. Which branch is open is not remembered, so after a reload it is the
+  one of the current screen. When a branch above the clicked header closes, the menu is scrolled by
+  the difference, as far as it can scroll, so that the header stays where it was.
+  `localStorage['keel.menu.v1.' + principal.id]` keeps per principal and section the choices of the
+  two switchers, read as defensively as the workspace; it is read again right before a write, which
+  changes the own section only, so two browser tabs do not undo each other, and drops what an older
+  version kept there about branches. An entry that is `divided` and hidden hands its line to the next
+  one shown.
+- The search of the menu looks through every area at once, and through nothing but `/boot`, so the
+  server has applied the rights already: the leaves of every area and the `all` list of every
+  switcher. Every word of the query must be found in the name, the branch or the area. Names that
+  begin with the query come first, then names that hold it, then the matches of the place alone, in
+  the order of the menu inside each. Under the name stands the place, such as "Hosting, Databases",
+  without the area when there is one area, and the icon is that of the branch, else of the entry.
+  While there is a query the found entries (`keel.shell.menu.found`) stand in place of the menu; Enter
+  opens the first and the down arrow moves to it. An entry that needs a cluster is found and not
+  disabled while none is chosen: following it takes the remembered cluster or the first, else goes to
+  `all` or `create`, by the same code that opens the area. What the chosen cluster lacks (`absent`) is
+  not found, and the lists of clusters are read when the first text is typed. Following a result
+  clears the query, closes the sliding menu of a phone and, from the keyboard, puts the focus on the
+  highlighted entry. The query is also cleared whenever the shown area changes.
+- The strip is a `nav` named "Sections" (`keel.shell.areas.label`) with links in it: the open area
+  that holds the screen has `aria-current="true"`, the entry of the screen `aria-current="page"`, and
+  the `nav` of the menu is named after the area. The number of open problems on an area is read out in
+  words (`keel.shell.areas.problems`) and shown as "99+" above 99. Tab goes from the sign through the
+  areas, the search and the pin to the menu and the workspace tabs; the arrows, Home and End walk the
+  areas as they walk the menu. An area pressed from the keyboard keeps the focus.
+- The switcher names the thing the entries work on, a cluster or a server. Its choices are the
+  `options` function `switcher.func`, every page of them up to ten, read when the menu is first
+  shown, again when the list opens and on a `data.invalidate` of the entity of that function. A
+  choice has a dot in the colour of its `tone`, a `hint` on the right and `absent`, the menu paths
+  it does not have: those entries and branches, and whatever lies under them, are left out. The value
+  is the query parameter `switcher.param` of the address of the active tab, else that of the nearest
+  earlier tab of its block, else the last one this workspace tab had (kept until the page is
+  reloaded), else the one remembered, else the first choice. Once the choices are read, a value seen
+  in an address is remembered and a remembered one that is no longer among them is dropped. When the active tab is on a scoped entry whose address has no
+  such parameter, the shell adds it once the choices are read, replacing the address and keeping the
+  rest of the query. An entry is `scoped` when its function has the parameter or its list names it
+  in `ui.scope`. A link of a `scoped` entry carries `param=<value>`, so a
+  second tab of the section keeps its own value; without any choice the scoped entries are disabled
+  and opening its area opens `all`, or `create`, which it also does when the choices cannot be
+  read and nothing is remembered. With a remembered value the area opens at once, without waiting
+  for the choices. Choosing another value reopens the highlighted
+  entry with it, or else the first scoped one, replacing the address in the same workspace tab.
+  The `all` list belongs to the section: it opens in the workspace tab of the product, highlights no
+  entry, and a value chosen there opens the first scoped entry.
+  Under a line the list links `all`, `edit` for the present choice (`id=<value>`, `{name}` in its
+  label) and `create`, each only when `/boot` names it.
+- `switcher.narrow` puts a second choice under the switcher, of any number of values, such as the
+  namespaces of the chosen cluster. Its choices are the `options` function `narrow.func`, called
+  with `scope.<switcher.param>` set to the present choice; `total` of the answer is the number the
+  chosen are counted against and `tag` of a choice the key of the word beside its label. The value
+  goes into the query parameter `narrow.param`, and only to the entries marked `narrowed` and the
+  screens named in `narrow.also`; on any other screen the choice has no effect. A screen of
+  `narrow.also` opened without the parameter takes, before the rest of the order below, what an
+  earlier tab of its block showed, so a link followed from a screen without the choice keeps it. It
+  only narrows what is shown and is not a right: nothing is hidden from a caller by it, and what the
+  caller may read is decided by the function of the screen on every call. The value is that of the
+  address, else what the workspace tab had, else that of an earlier tab of its block, else the one
+  remembered for the present choice of the switcher, which only an apply by the person changes. What
+  a tab showed is kept until the page is reloaded, the default included, so the remembered value
+  reaches a tab only when the person goes there through the menu or opens the section in a tab that
+  has no value of its own: a change of the memory, another window or a branch of the menu does not
+  change the address, and after "back" or "forward" the address is taken as it is. An address and
+  the memory are untrusted input, so anything but a DNS-1123 name is dropped. While the address of a
+  narrowed screen holds names, a line above the screen lists up to five of them and the number of
+  the others, with a button that drops the choice from the address and the memory and moves the
+  focus to the second choice in the menu, or to the active workspace tab when the menu is collapsed
+  or hidden.
+- The sidebar is compact (`density="compact"`, rows of 32 px, item text of 14 px); the names of the
+  areas in the strip are 14 px too, never smaller. An icon is 18 px in the menu and 24 px in the
+  strip. With a strip it is 300 px wide, 100 of the strip and 200 of the menu; without one it is
+  264 px. The width cannot be changed, and only the pin is remembered, in
+  `localStorage['keel-sidebar-collapsed']`. With the pin taken out, as on a screen of 900 px, the
+  strip stands alone at 100 px and the menu takes no width: it slides over the page while the
+  pointer is on the strip or on the menu, or the focus comes into it with Tab, and a press outside
+  closes it, a tablet having no hover. Without a strip the collapsed sidebar is the rail of 56 px.
+  On a phone both columns are in the sliding menu, 100 and 222 px: a tap on an area keeps it open,
+  a tap on an entry, a result, the sign or the name closes it, a branch and the switcher leave it
+  open. While a card covers the page the wrapper of the two columns is `inert`. At this width the
+  list of a switcher is as wide as its button.
+- The header of the menu is one row of 56 px, drawn by `keel-menu-head` in the logo slot of
+  `phx-sidebar`: the name of the area, or the brand when there is no strip, then the search, then the
+  pin of `phx-sidebar`, the last two as 32 px buttons; on a phone the name, the search and a button
+  that closes the menu. The brand is the 19 px sign, painted through a CSS mask in the accent colour,
+  5 px from the name in semibold 14 px; without a sign it is the logo picture, and without either the
+  name alone. A long name is cut with an ellipsis and its full text is its `title`, and the opened
+  search field takes the row and hides the name while it is open. In the rail the header is a column,
+  an accent square with the sign, or the initial of the name without one, above the pin and no search.
+  The header belongs to `phx-sidebar`, whose sources are not here, so `KeelLayoutComponent` restyles
+  it with `::ng-deep` on `phx-sidebar.dense`; in phoenix-ui this is to become a variant of
+  `density="compact"` (a one-row header with 32 px controls, a name that shrinks, a search that fills
+  the row), after which the styles go. The menu says one thing once: the section of `access/users` is
+  the branch "Access" (`keel.menu.access`, icon `key`) of Settings with Users inside,
+  `system/settings` is the branch "General" (`keel.menu.settings`) with Parameters
+  (`settings.menu.general`) inside, the system backups are "Panel backups" (`backup.menu.title`, icon
+  `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and `activity`
+  belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the area "DNS"
+  (icon `network`), where Zones, the zone report and Templates (`dns/zones/templates`) are entries.
 - The rail carries notifications, tasks, help and the user menu: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
   and reloading the catalogue in place; the theme switch on `phx-theme-settings`, writing
@@ -847,14 +1298,14 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   support. Every installation has them, without writing any UI: every screen of a system module
   that exists as a descriptor is rendered generically, reached from the menu nodes the modules
   register — the kernel's `access/users/principals`, `access/users/accounts`,
-  `system/install/components`, `system/install/products`, `monitor/health` and `monitor/logs/server`, the `auth` tabs `access/users/sessions`,
+  `system/install/components`, `system/install/products`, `monitor/health` and `monitor/server-log`, the `auth` tabs `access/users/sessions`,
   `access/users/tokens`, `access/users/ip-rules` and `access/users/grants`,
-  `system/settings/general` and `system/settings/brand` of `settings`, `monitor/logs/audit` of
-  `audit`, `monitor/tasks/queue` of `tasks`, `monitor/tasks/cron` of `cron`, `monitor/problems`
+  `system/settings/general` and `system/settings/brand` of `settings`, `monitor/audit` of
+  `audit`, `monitor/tasks` of `tasks`, `monitor/schedule` of `cron`, `monitor/problems`
   and `system/settings/channels` of `notify`, `system/settings/webhooks` of `webhooks`,
   `system/settings/peers` of `peers`, `system/backups` of `backup`, `system/install/updates` and
   `system/install/plugins` of `update` and `plugins`. The
-  five sections `access/users`, `monitor/tasks`, `monitor/logs`, `system/settings` and
+  three sections `access/users`, `system/settings` and
   `system/install` are declared by the kernel. The shell adds a
   screen of its own only where a descriptor cannot say it, and registers it through
   `provideKeelViews` like a product's view, listed in `frontend/apps/shell/views.json` and counted
@@ -871,13 +1322,34 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   they arrive, and the mail address.
 - Components is the kernel's `keel.component.list`, a generic list and the first tab of
   `system/install`, so Installation opens on it. A row is a component with its icon, its state (a
-  `beside` status that shows `stateText`, "Off with {name}", when only a needed component holds it
-  off), the sections it hides (the labels of its menu nodes, in menu order), what is on this server
-  and what it needs. `keel.component.on` and `keel.component.off` are `group` actions over
-  `{ ids }`: Turn on is hidden for a row that is on or whose needed component is off, Turn off for a
-  row that is off. Turn off is confirmed from `keel.component.preview`. Both emit
-  `keel.component.changed`, which refreshes the list; the menu and the descriptors reload through
-  the meta version.
+  `beside` status, `on`, `off` for a component whose services were stopped or `hidden` for one that
+  only left the screens; it shows `stateText` when only a needed component holds it there, "Off with
+  {name}" or "Hidden with {name}", and when a service does not match, does not answer or is on its
+  way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides
+  (the labels of its menu nodes, in menu order) and what is on this server. The programs of a component are rows of their own under it,
+  drawn nested (`nested_from`): the name, the state ("Running", "Stopped", "Installed", "Partly installed",
+  "Not installed", or nothing when it is not known), under "On this server" the version and the words
+  of its link, such as "8.4.29, 6 modules", and under "Covers" what it does for the component. The
+  kernel adds to that column one `links` alternative for each screen the programs of the loaded
+  components may open. Turn on and Turn off are not for a program row. While no
+  program offers Install or Remove such a row is fixed (`fixed_if`) and cannot be selected, so
+  selecting every row takes the components alone. Otherwise it can be selected, and with one
+  such row selected Install opens the installation of a program that is not installed (`openScreen`)
+  and Remove calls the function that removes an installed one with the `removeId` of the row, after a
+  dialog that takes its text from `keel.component.removal` and asks to type the name of the program.
+  The menu of the row holds the same two and Modules, as far as they are for this program; a program
+  with none of them has no menu. While the component is off or hidden, its programs have no link and no
+  removal, and the words of the link are not shown. While the
+  state of every program of a component is known, the row of the component leaves their packages out
+  of "On this server". The list counts the rows of programs in its total and offers neither search
+  nor sorting, so a program stays under its component. `keel.component.on` and `keel.component.off` are
+  `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
+  one that is on with its services running, Turn off for a row that is off with its services stopped
+  and for a hidden one that has nothing to stop or pause; the row says so in `startable` and `stoppable`. Turn
+  off is confirmed from `keel.component.preview`. Both emit `keel.component.changed`, and
+  `keel.component.settled` follows when the services have stopped or started; each refreshes the
+  list, and the menu and the descriptors reload through the meta version. A hidden component whose
+  service runs gets a note over the list that says so and how to stop it.
   "On this server" is what the `facts` of each component answer, all asked at once with 3 s each; a
   component whose facts fail, panic or do not come reads "Unknown" and the list still arrives. The
   words of a held count are the module's, under the key it passes to `holds`: the key itself with
@@ -885,7 +1357,21 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   and the zero counts beside it are left out. A component that is on, has none of its packages and
   holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
   `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
-  counts above zero make up the banner, and the kernel adds none of its own.
+  counts above zero make up the banner, and the kernel adds none of its own. The dialog of a
+  component that stops services names them and what is kept in a `warning` banner and lists the
+  consequences
+  under "What this changes": `<key>_lost` and `<key>_lost_one`, such as "4 FTP accounts can no longer
+  sign in", with "they need Web server" behind those of a component that goes only because of a need,
+  then what leaves the menu, a section by its own name when all of its tabs leave. `<key>_kept` is told
+  only of a component that ends up hidden, and not of one whose services are not installed or already
+  stopped, because nothing of it works. Under the consequences the dialog offers "Only hide it, keep
+  {services} running": ticked, it shows the dialog of hiding and sends `hide: true`. It is not offered
+  when a chosen component is already off and its services still run. For a component the panel itself is
+  reached through, the dialog says in a `warning` banner why it cannot be stopped and that it will only be hidden, and its
+  confirmation sends `hide: true`. The hint under it
+  is made of `<key>_hidden`, such as "FTP accounts keep signing in", or of the `_kept` clause when a
+  module has none, for everything that would stop or pause. When no service would stop, there is no
+  checkbox and the banner has no tone.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
@@ -978,8 +1464,9 @@ protocol, is code of `/renderer` and `/forms`:
 - the link between table selection and the bulk-action panel;
 - export.
 
-What goes into neither is a custom view of the product: the file manager, the terminal (xterm) and
-the permission matrix.
+What goes into neither is a custom view of the product: the file manager and the permission matrix.
+The terminal, the log and the difference of two texts are shared by several products and are entry
+points of `@globalart/keel` (above).
 
 Eleven components in another repository sit on the critical path of forms already in M2. The
 measures are batches bound to milestones, phoenix-ui versions pinned in `peerDependencies`, and the
@@ -1008,6 +1495,9 @@ name through `provideKeelViews([{ func, component }])`, and the component receiv
 ```
 KeelViewContext { descriptor?, params, client, principal, tabs }
 ```
+
+A view that takes input implements `unsaved(): boolean`; the shell then keeps it alive across the
+workspace tabs and asks before the input is lost.
 
 `descriptor` is optional: a view registered through `r.view` has no screen descriptor, while a
 component that replaces the generic screen of a function through `provideKeelViews` (the M2
@@ -1052,7 +1542,7 @@ exactly those two for `panel` within that share. M5 closed with two views over 6
   internal read-mode task `hosting.file.apply`, since the transaction never waits for the agent,
   and the view follows it through `task.get`. An upload is one part of at most 32 MiB, marked
   secret; a mode is three octal digits; a listing stops at 5000 entries and says so.
-- `hosting.site.config-editor` (module `hosting_site`, menu node `panel/server/config`, a tab of the section `panel/server`, `Level::Admin`) edits the overrides of a site's server block and php-fpm pool in
+- `hosting.site.config-editor` (module `hosting_site`, menu node `monitor/config`, "Config files" under Server, `Level::Admin`) edits the overrides of a site's server block and php-fpm pool in
   `phx-code-editor` beside the installed files, read-only, through `hosting.site.config.get` and
   `hosting.site.config.set`. The plan's names `hosting.config.set` and `hosting.config-editor`
   would not carry the prefix of `hosting_site`, the module of `hosting-web`, and a second module
@@ -1078,7 +1568,7 @@ a manual list.
 | `<module>.<entity>.<field>.<enum>`    | label of an enum value; derived for every value of an enum field |
 | `<module>.<entity>.action.<id>`       | action label; derived for every action    |
 | `<module>.<entity>.page.<id>`         | page or tab label; derived for every page |
-| `<module>.<entity>.column.<key>`      | column header; derived for every column, with `<key>` the wire name (`createdAt`) |
+| `<module>.<entity>.column.<key>`      | column header; derived for every column, of a list screen and of a `list` field, with `<key>` the wire name (`createdAt`) |
 | `<module>.<entity>.<column>.<value>`  | label of a filter option or status value of a column; derived for every value in `filter.options` and `map` |
 | `<module>.<entity>.<field>.hint`, `.placeholder` | field hint and placeholder; the schema names them explicitly in `x-ui.help` and `x-ui.placeholder`, and only a named key is checked |
 | `<module>.<entity>.<field>.hint.<value>` | hint of a field that depends on another by `checkBy`, chosen by the current value of that field (`dns.record.value.hint.MX` follows the type of the record); a missing key falls back to the general hint, and a dictionary writes it as a flat key beside the label of the field |
@@ -1143,7 +1633,8 @@ Translations are managed in OwnLate: one project for the core (the kernel, the s
 the frontend runtime, the `phx.*` keys) and one project per product, recorded in
 `contracts/i18n.json` with the dictionary directories and the key prefixes each project holds.
 `keel-dev i18n pull` fetches every first-party project and rewrites the committed dictionaries,
-`<directory>/<lang>.json` nested by key and sorted, so the pull of a synced tree changes nothing;
+`<directory>/<lang>.json` nested by key and sorted, so the pull of a synced tree changes nothing,
+and asks up to three times when the connection breaks or the answer is 429 or 5xx;
 the Build workflow runs it before the build when the service token is present and fails on a
 difference, and the bundles are compiled into the binary, because the server Keel is installed
 on may have no outbound access and cannot fetch translations at runtime. `keel-dev i18n missing`
@@ -1153,8 +1644,9 @@ translate in a served language, a derived key satisfied by its own entry or by `
 `keel-dev i18n extract` writes the catalogue of the dump split per project, the file that seeds
 a project. The dictionaries in the repository are the per-language source, edited there between
 pulls; the freeze's `en` check catches a key without any entry.
-A prefix or a key listed in `retired` belongs to a module that left the build or moved to another
-project; the pull skips its keys, so older versions can still be rebuilt.
+A prefix or a key listed in `retired` left the build or moved to another project; it may lie inside
+a prefix a directory still holds, but may not equal one. The pull always skips its keys, so older
+versions can still be rebuilt.
 
 `phx.*` is the namespace reserved for `PHX_LABELS`: the labels phoenix-ui components render
 themselves (table chrome, pagination, dialogs) come through the same bundles and are bridged into

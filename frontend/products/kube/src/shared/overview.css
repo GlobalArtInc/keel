@@ -1,0 +1,22 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.good,
+.summary,
+.shown {
+  color: var(--phx-ink-muted);
+}
+.link {
+  padding: 0;
+  font: inherit;
+  color: var(--phx-accent-text);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.link:focus-visible {
+  outline: var(--phx-focus-ring);
+}

@@ -177,6 +177,17 @@
         "peer"
       ]
     },
+    "AfterAction": {
+      "type": "object",
+      "properties": {
+        "function": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "function"
+      ]
+    },
     "Badge": {
       "type": "object",
       "properties": {
@@ -411,6 +422,28 @@
           "type": "integer",
           "format": "int32"
         },
+        "own_menu": {
+          "type": "boolean"
+        },
+        "switcher": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcher"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scoped": {
+          "type": "boolean"
+        },
+        "narrowed": {
+          "type": "boolean"
+        },
+        "divided": {
+          "type": "boolean"
+        },
         "children": {
           "type": "array",
           "items": {
@@ -535,6 +568,105 @@
         "screen",
         "label",
         "icon"
+      ]
+    },
+    "BootSwitcher": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "func": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "all": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "edit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "create": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "narrow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherNarrow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "func",
+        "param"
+      ]
+    },
+    "BootSwitcherLink": {
+      "type": "object",
+      "properties": {
+        "func": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "func",
+        "label"
+      ]
+    },
+    "BootSwitcherNarrow": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "func": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "also": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "label",
+        "func",
+        "param"
       ]
     },
     "BootWidget": {
@@ -738,6 +870,28 @@
           "items": {
             "type": "string"
           }
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "absent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -756,6 +910,14 @@
         },
         "more": {
           "type": "boolean"
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -887,6 +1049,18 @@
             "string",
             "null"
           ]
+        },
+        "nested_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pinned": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -904,6 +1078,12 @@
               "items": {
                 "type": "string"
               }
+            },
+            "unless": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -915,6 +1095,12 @@
           "properties": {
             "remote": {
               "type": "string"
+            },
+            "unless": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -970,6 +1156,42 @@
         }
       ]
     },
+    "ConfirmContent": {
+      "type": "object",
+      "properties": {
+        "banner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "banner_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoteTone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
     "ConfirmDetails": {
       "type": "object",
       "properties": {
@@ -1007,6 +1229,34 @@
         "name"
       ]
     },
+    "ConfirmOption": {
+      "type": "object",
+      "properties": {
+        "param": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "always": {
+          "type": "boolean"
+        },
+        "content": {
+          "$ref": "#/$defs/ConfirmContent"
+        }
+      },
+      "required": [
+        "param",
+        "label",
+        "content"
+      ]
+    },
     "ConfirmPreview": {
       "type": "object",
       "properties": {
@@ -1022,6 +1272,16 @@
             "null"
           ]
         },
+        "banner_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoteTone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "text": {
           "type": [
             "string",
@@ -1033,6 +1293,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "option": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfirmOption"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2451,6 +2721,70 @@
         "warning"
       ]
     },
+    "Notice": {
+      "type": "object",
+      "properties": {
+        "tone": {
+          "$ref": "#/$defs/NoticeTone"
+        },
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "open": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoticeLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tone",
+        "title"
+      ]
+    },
+    "NoticeLink": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "screen": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "label",
+        "screen"
+      ]
+    },
+    "NoticeTone": {
+      "type": "string",
+      "enum": [
+        "warning",
+        "info",
+        "danger"
+      ]
+    },
     "NotificationFrame": {
       "type": "object",
       "properties": {
@@ -2559,11 +2893,82 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageColumns"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "data",
         "total"
+      ]
+    },
+    "PageColumn": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/PageColumnType"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "type",
+        "hidden"
+      ]
+    },
+    "PageColumnType": {
+      "type": "string",
+      "enum": [
+        "text",
+        "number",
+        "boolean"
+      ]
+    },
+    "PageColumns": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PageColumn"
+          }
+        }
+      },
+      "required": [
+        "items"
       ]
     },
     "PageNote": {
@@ -2613,6 +3018,12 @@
       },
       "required": [
         "text"
+      ]
+    },
+    "Paging": {
+      "type": "string",
+      "enum": [
+        "scroll"
       ]
     },
     "PeerScope": {
@@ -2904,6 +3315,12 @@
             "type": "string"
           }
         },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "columns": {
           "type": "array",
           "items": {
@@ -2938,6 +3355,16 @@
             "type": "string"
           }
         },
+        "paging": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Paging"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "read": {
           "type": [
             "string",
@@ -2966,6 +3393,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ScreenResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AfterAction"
             },
             {
               "type": "null"

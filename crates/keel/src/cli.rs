@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use keel_host_agent::exec::{self, Target};
-use keel_host_agent::home;
 use keel_host_agent::{DEFAULT_TEMPLATES, DEFAULT_USER, Policy};
+use keel_host_agent::{home, journal, software};
 use keel_kernel::ctl::{self, Out};
 use keel_kernel::doctor::{self, Layout};
 use keel_kernel::{Config, logging, restart};
@@ -30,6 +30,7 @@ const UPDATE_APPLY: &str = "update.apply";
 const UPDATE_ROLLBACK: &str = "update.rollback";
 const TASK_GET: &str = "task.get";
 const TASK_POLL: Duration = Duration::from_millis(500);
+const HELP: &str = "help";
 const EXIT_CANNOT_EXECUTE: u8 = 126;
 
 #[derive(Debug, Parser)]
@@ -84,6 +85,19 @@ pub(crate) enum Command {
         about = "Run one file operation inside a home as the account agent-exec became; the agent's operations on a home re-execute the binary through this subcommand"
     )]
     AgentHome(AgentHomeArgs),
+    #[command(
+        hide = true,
+        about = "Carry out one software job the agent has written down; the agent starts this subcommand in a transient unit of its own"
+    )]
+    AgentSoftware(AgentSoftwareArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AgentSoftwareArgs {
+    #[arg(long, default_value = privileged::DEFAULT_POLICY, value_name = "PATH")]
+    pub(crate) policy: PathBuf,
+    #[arg(long, value_name = "ID")]
+    pub(crate) job: String,
 }
 
 #[derive(Debug, Args)]
@@ -424,12 +438,28 @@ impl Runtime {
         I: IntoIterator<Item = T>,
         T: Into<OsString> + Clone,
     {
-        let cli = match Cli::try_parse_from(args) {
-            Ok(cli) => cli,
+        let mut known = match self.known() {
+            Ok(known) => known,
             Err(error) => {
-                let _ = error.print();
-                return ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2));
+                eprintln!("error: {}", describe(&error));
+                return ExitCode::FAILURE;
             }
+        };
+        let wrong = |error: clap::Error| {
+            let _ = error.print();
+            ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+        };
+        let matches = match known.try_get_matches_from_mut(args) {
+            Ok(matches) => matches,
+            Err(error) => return wrong(error),
+        };
+        let mut commands = self.commands.iter();
+        if let Some(code) = commands.find_map(|command| command.answer(&matches)) {
+            return code;
+        }
+        let cli = match Cli::from_arg_matches(&matches) {
+            Ok(cli) => cli,
+            Err(error) => return wrong(error.format(&mut known)),
         };
         match self.execute(cli) {
             Ok(code) => code,
@@ -440,10 +470,22 @@ impl Runtime {
         }
     }
 
+    fn known(&self) -> Result<clap::Command, Error> {
+        let mut known = Cli::command();
+        for command in &self.commands {
+            if command.name == HELP || known.find_subcommand(command.name).is_some() {
+                return Err(Error::TakenCommand(command.name));
+            }
+            known = known.subcommand(command.clap());
+        }
+        Ok(known)
+    }
+
     fn execute(&self, cli: Cli) -> Result<ExitCode, Error> {
         let command = match cli.command {
             Command::AgentExec(args) => return Ok(agent_exec(args)),
             Command::AgentHome(args) => return Ok(ExitCode::from(home::serve(&args.args))),
+            Command::AgentSoftware(args) => return Ok(agent_software(args)),
             command => command,
         };
         let executor = tokio::runtime::Builder::new_multi_thread()
@@ -523,6 +565,7 @@ impl Runtime {
                 },
                 Command::AgentExec(args) => Ok(agent_exec(args)),
                 Command::AgentHome(args) => Ok(ExitCode::from(home::serve(&args.args))),
+                Command::AgentSoftware(args) => Ok(agent_software(args)),
                 Command::Ctl(args) => {
                     let socket = match args.socket {
                         Some(socket) => socket,
@@ -912,6 +955,20 @@ fn agent_exec(args: AgentExecArgs) -> ExitCode {
     ExitCode::from(EXIT_CANNOT_EXECUTE)
 }
 
+fn agent_software(args: AgentSoftwareArgs) -> ExitCode {
+    if let Err(error) = journal::init() {
+        eprintln!("error: {}", describe(&error));
+        return ExitCode::from(EXIT_CANNOT_EXECUTE);
+    }
+    match Policy::load(&args.policy) {
+        Ok(policy) => ExitCode::from(software::serve(&policy, &args.job)),
+        Err(error) => {
+            eprintln!("error: {}", describe(&error));
+            ExitCode::from(EXIT_CANNOT_EXECUTE)
+        }
+    }
+}
+
 fn units_line(units: &[String]) -> String {
     if units.is_empty() {
         String::new()
@@ -963,6 +1020,8 @@ async fn signals() {
 
 #[cfg(test)]
 mod tests {
+    use crate::command::Command as ProductCommand;
+
     use super::*;
 
     #[test]
@@ -1306,6 +1365,26 @@ mod tests {
     }
 
     #[test]
+    fn agent_software_takes_the_policy_and_the_job_and_nothing_else() {
+        let cli = Cli::try_parse_from([
+            "keel",
+            "agent-software",
+            "--policy",
+            "/tmp/agent.yaml",
+            "--job",
+            "00676c0f2a1b2c3d",
+        ])
+        .unwrap();
+        let Command::AgentSoftware(args) = cli.command else {
+            panic!("expected agent-software");
+        };
+        assert_eq!(args.policy, PathBuf::from("/tmp/agent.yaml"));
+        assert_eq!(args.job, "00676c0f2a1b2c3d");
+        assert!(Cli::try_parse_from(["keel", "agent-software"]).is_err());
+        assert!(Cli::try_parse_from(["keel", "agent-software", "--job", "1", "php-gd"]).is_err());
+    }
+
+    #[test]
     fn backup_takes_its_output_and_key_flags_and_restore_takes_the_archive() {
         let cli = Cli::try_parse_from(["keel", "backup"]).unwrap();
         let Command::Backup(args) = cli.command else {
@@ -1469,5 +1548,44 @@ mod tests {
         assert_eq!(code, ExitCode::from(2));
         let help = Runtime::new().run_from(["keel", "--version"]);
         assert_eq!(help, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn a_command_of_a_product_gets_its_arguments_as_they_are() {
+        static ECHO: ProductCommand = ProductCommand {
+            name: "echo",
+            about: "Count the arguments",
+            run: |args| match args.iter().map(|arg| arg.to_str()).collect::<Vec<_>>()[..] {
+                [Some("setup"), Some("--check"), Some("--help")] => ExitCode::from(7),
+                _ => ExitCode::from(8),
+            },
+        };
+        let run = |args: &[&str]| Runtime::new().command(&ECHO).run_from(args.to_vec());
+        assert_eq!(
+            run(&["keel", "echo", "setup", "--check", "--help"]),
+            ExitCode::from(7)
+        );
+        assert_eq!(run(&["keel", "echo"]), ExitCode::from(8));
+        assert_eq!(run(&["keel", "nothing"]), ExitCode::from(2));
+    }
+
+    #[test]
+    fn a_command_of_a_product_with_a_name_that_is_taken_stops_every_call() {
+        const fn named(name: &'static str) -> ProductCommand {
+            ProductCommand {
+                name,
+                about: "Do nothing",
+                run: |_| ExitCode::SUCCESS,
+            }
+        }
+        static OWN: ProductCommand = named("own");
+        static SERVE: ProductCommand = named("serve");
+        static HELP: ProductCommand = named("help");
+        for taken in [&SERVE, &HELP, &OWN] {
+            let runtime = Runtime::new().command(&OWN).command(taken);
+            assert_eq!(runtime.run_from(["keel", "own"]), ExitCode::FAILURE);
+        }
+        let runtime = Runtime::new().command(&OWN);
+        assert_eq!(runtime.run_from(["keel", "own"]), ExitCode::SUCCESS);
     }
 }

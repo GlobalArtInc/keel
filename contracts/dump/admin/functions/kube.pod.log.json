@@ -1,0 +1,95 @@
+{
+  "keel": 1,
+  "name": "kube.pod.log",
+  "module": "kube",
+  "kind": "stream",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.workload.logs"
+  },
+  "key": "id",
+  "params": {
+    "title": "PodLog",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "container": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "previous": {
+        "type": "boolean",
+        "default": false
+      },
+      "tail": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 1,
+        "maximum": 5000
+      },
+      "since": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "follow": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "LogLine",
+    "type": "object",
+    "properties": {
+      "at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "level": {
+        "$ref": "#/$defs/LogLevel"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "level",
+      "text"
+    ],
+    "$defs": {
+      "LogLevel": {
+        "type": "string",
+        "enum": [
+          "trace",
+          "debug",
+          "info",
+          "warn",
+          "error"
+        ]
+      }
+    }
+  }
+}

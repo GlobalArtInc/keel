@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.8.0-rc.1",
+    "version": "0.8.0-rc.35",
     "api": 1
   },
   "products": [],
@@ -59,33 +59,23 @@
       "id": "monitor",
       "product": null,
       "label": "menu.monitor",
-      "icon": "activity",
+      "icon": "server",
       "items": [
-        {
-          "path": "monitor/logs",
-          "label": "keel.menu.logs",
-          "func": "keel.logs.stream",
-          "kind": "stream",
-          "icon": "history",
-          "order": 30,
-          "children": [
-            {
-              "path": "monitor/logs/server",
-              "label": "keel.menu.server_log",
-              "func": "keel.logs.stream",
-              "kind": "stream",
-              "icon": "file-text",
-              "order": 20
-            }
-          ]
-        },
         {
           "path": "monitor/health",
           "label": "keel.doctor.run.title",
           "func": "keel.doctor.run",
           "kind": "list",
-          "icon": "activity",
-          "order": 40
+          "icon": "gauge",
+          "order": 30
+        },
+        {
+          "path": "monitor/server-log",
+          "label": "keel.menu.server_log",
+          "func": "keel.logs.stream",
+          "kind": "stream",
+          "icon": "file-text",
+          "order": 70
         }
       ]
     },
@@ -93,7 +83,7 @@
       "id": "system",
       "product": null,
       "label": "menu.system",
-      "icon": "settings",
+      "icon": "sliders-horizontal",
       "items": [
         {
           "path": "system/install",
@@ -132,6 +122,6 @@
   ],
   "dashboard_refresh": 60,
   "views": [],
-  "meta": "m-eb0429991b221062",
+  "meta": "m-9b2252b63cf35a3c",
   "problems": null
 }

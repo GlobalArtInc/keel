@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::futures::future::BoxFuture;
 use keel_host::api::Origin;
@@ -66,6 +68,8 @@ pub struct SiteTls {
 pub trait SiteCertificates: Send + Sync {
     async fn tls(&self, db: &Db, site: &Id) -> Result<SiteTls>;
     async fn request(&self, invoke: &Invoke<'_>, site: &Id) -> Result<()>;
+    async fn renewed(&self, db: &Db) -> Result<u64>;
+    async fn resume(&self) -> Result<()>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +85,8 @@ pub trait Sites: Send + Sync {
     async fn render(&self, db: &Db, origin: Origin, site: &Id) -> Result<()>;
     async fn document_root(&self, db: &Db, site: &Id) -> Result<Option<DocumentRoot>>;
     async fn taken(&self, db: &Db, names: &[String]) -> Result<Option<String>>;
+    async fn forwarding(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>>;
+    async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()>;
     async fn zone_failed(&self, db: &Db, site: &Id, error: Option<&str>) -> Result<()>;
     async fn zone_failures(&self, db: &Db) -> Result<Vec<ZoneFailure>>;
 }

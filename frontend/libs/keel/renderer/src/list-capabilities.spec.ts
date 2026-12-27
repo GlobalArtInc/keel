@@ -9,7 +9,7 @@ import {
   KeelEvents,
   KeelI18n,
 } from '@globalart/keel/client';
-import type { Boot, Column, Descriptor, Envelope } from '@globalart/keel/meta';
+import type { Boot, Column, Descriptor, Envelope, Expr } from '@globalart/keel/meta';
 import {
   KeelListComponent,
   NEUTRAL_SLOT,
@@ -80,6 +80,17 @@ function withoutDefault(): Descriptor {
   return { ...descriptor, ui: { ...ui, actions } };
 }
 
+function linkedByObject(): Descriptor {
+  const descriptor = withoutDefault();
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  const params = { id: '$object', cluster: '$screen.params.cluster' };
+  const name: Column = { ...LINKED, links: [], to: { screen: 'dns.zone.edit', params } };
+  return { ...descriptor, ui: { ...ui, columns: [name, TAGGED] } };
+}
+
 function fixedOnHeld(): Descriptor {
   const descriptor = capable();
   const ui = descriptor.ui;
@@ -87,6 +98,29 @@ function fixedOnHeld(): Descriptor {
     throw new Error('the descriptor has no ui');
   }
   return { ...descriptor, ui: { ...ui, fixed_if: { eq: ['held', true] } } };
+}
+
+function withRowOnlySuspend(): Descriptor {
+  const descriptor = capable();
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  const actions = (ui.actions ?? []).map((action) =>
+    action.id === 'suspend' ? { ...action, row_only: true, hidden_if: null } : action,
+  );
+  return { ...descriptor, ui: { ...ui, actions } };
+}
+
+function withoutActionsOnHeld(): Descriptor {
+  const descriptor = capable();
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  const held: Expr = { eq: ['held', true] };
+  const actions = (ui.actions ?? []).map((action) => ({ ...action, hidden_if: held }));
+  return { ...descriptor, ui: { ...ui, actions, fixed_if: null } };
 }
 
 const ROWS: Row[] = [
@@ -130,6 +164,7 @@ const MESSAGES = {
 async function render(
   answer: Envelope,
   descriptor: Descriptor = capable(),
+  params: Record<string, unknown> = {},
 ): Promise<ComponentFixture<KeelListComponent>> {
   const mock = new KeelMockClient({
     boot: BOOT,
@@ -153,6 +188,7 @@ async function render(
   await TestBed.inject(KeelI18n).load('en');
   const fixture = TestBed.createComponent(KeelListComponent);
   fixture.componentRef.setInput('descriptor', descriptor);
+  fixture.componentRef.setInput('params', params);
   fixture.detectChanges();
   await settle(fixture);
   return fixture;
@@ -291,6 +327,23 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     expect(TestBed.inject(Router).url).toBe('/f/dns.replica.records?id=z2');
   });
 
+  it('a link passes a field of the row and a parameter of the screen, and a row without the field has no link', async () => {
+    const rows = [
+      { ...ROWS[0], object: 'web-1' },
+      { ...ROWS[2], object: null },
+    ];
+    const fixture = await render(page({}, rows), linkedByObject(), { cluster: 'c1' });
+    const [linked, bare] = rowsOf(fixture.nativeElement);
+    expect(bare.querySelector('[data-column="name"] a')).toBeNull();
+    expect(bare.querySelector('[data-column="name"] .plain')?.textContent?.trim()).toBe('c.org');
+    bare.click();
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/');
+    must(linked.querySelector<HTMLElement>('[data-column="name"] a'), 'link').click();
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=web-1&cluster=c1');
+  });
+
   it('a_fixed_row_has_no_checkbox_and_no_row_actions', async () => {
     const fixture = await render(page());
     const element: HTMLElement = fixture.nativeElement;
@@ -316,6 +369,28 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     rows[0].click();
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
+  });
+
+  it('a_fixed_row_keeps_its_row_only_action_in_the_menu_and_stays_out_of_the_selection', async () => {
+    const fixture = await render(page(), withRowOnlySuspend());
+    const list = fixture.componentInstance;
+    const fixed = rowsOf(fixture.nativeElement)[1];
+    expect(fixed.hasAttribute('data-fixed')).toBe(true);
+    expect(fixed.hasAttribute('data-bare')).toBe(false);
+    expect(fixed.querySelector('.cell_check > *')?.hasAttribute('inert')).toBe(true);
+    expect(fixed.querySelector('.kebab')?.hasAttribute('inert')).toBe(false);
+    const offered = list.rowActions().filter((action) => action.hidden?.(ROWS[1]) !== true);
+    expect(offered.map((action) => action.id)).toEqual(['suspend']);
+  });
+
+  it('a_row_whose_actions_are_all_hidden_keeps_its_checkbox_and_shows_no_menu', async () => {
+    const fixture = await render(page(), withoutActionsOnHeld());
+    const rows = rowsOf(fixture.nativeElement);
+    expect(rows.map((row) => row.hasAttribute('data-bare'))).toEqual([false, false, true]);
+    const inert = (selector: string) =>
+      rows.map((row) => row.querySelector(selector)?.hasAttribute('inert'));
+    expect(inert('.kebab')).toEqual([false, false, true]);
+    expect(inert('.cell_check > *')).toEqual([false, false, false]);
   });
 
   it('a_row_without_a_default_action_opens_the_link_of_its_primary_column', async () => {

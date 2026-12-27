@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::files::{Kind, Placement, Previous, place, rollback};
-use super::service::{check_passes, control};
+use super::service::{check_passes, refresh};
 use super::{Call, Dest};
 use crate::protocol::{ERROR_RELOAD_FAILED, ERROR_RENDER_FAILED, ERROR_VALIDATE_FAILED, Failure};
 
@@ -66,16 +66,21 @@ pub(super) fn apply(call: &Call<'_>, args: Apply) -> Result<Value, Failure> {
         rollback(&target, previous.as_ref())?;
         return Err(failure.rekeyed(ERROR_VALIDATE_FAILED));
     }
-    if let Some(service) = &args.reload
-        && let Err(failure) = control(call, "reload", service)
+    match args
+        .reload
+        .as_deref()
+        .map(|unit| (unit, refresh(call, unit)))
     {
-        rollback(&target, previous.as_ref())?;
-        if let Err(again) = control(call, "reload", service) {
-            tracing::warn!(service, error = %again.detail, "the reload after the rollback failed too");
+        Some((service, Err(failure))) => {
+            rollback(&target, previous.as_ref())?;
+            if let Err(again) = refresh(call, service) {
+                tracing::warn!(service, error = %again.detail, "the reload after the rollback failed too");
+            }
+            Err(failure.rekeyed(ERROR_RELOAD_FAILED))
         }
-        return Err(failure.rekeyed(ERROR_RELOAD_FAILED));
+        Some((_, Ok(false))) => Ok(json!({ "changed": true, "reload": false })),
+        Some((_, Ok(true))) | None => Ok(json!({ "changed": true })),
     }
-    Ok(json!({ "changed": true }))
 }
 
 fn plain_id(id: &str) -> Result<&Path, Failure> {

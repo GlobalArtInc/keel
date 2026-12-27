@@ -1,0 +1,7 @@
+services:
+  app:
+    image: app
+--- # refused: second_document
+services:
+  other:
+    image: app

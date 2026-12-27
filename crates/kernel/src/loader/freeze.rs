@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use keel_sdk::runtime::{
     Contributions, Guard, HookDef, Invoker, Ownership, PermissionDef, ServiceKey, Services,
-    StartHook, StopHook, UiError, ViewDef,
+    StartHook, StopHook, UiError, ViewDef, property_names,
 };
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, Components, EventRelay, Extension, Extensions,
@@ -14,7 +14,8 @@ use keel_sdk::system::{
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
     BackupSource, ComponentDef, ConfigSection, ConfigTemplate, DashboardShortcut, DashboardWidget,
-    FunctionDef, MenuNode, MenuSection, ProductManifest, SettingsSource, StatCollector,
+    FunctionDef, MenuNode, MenuSection, MenuSwitcher, ProductManifest, ProgramState,
+    SettingsSource, StatCollector,
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
 use keel_types::ui::{
@@ -35,14 +36,18 @@ use crate::backup;
 use crate::clock::Clock;
 use crate::components::{self, Switches};
 use crate::dispatcher::guards::RegisteredPermissions;
+use crate::dispatcher::idempotency::Fingerprints;
 use crate::dispatcher::strip::{Plan, describes_band_row, describes_row};
 use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
-use crate::keel::{SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals};
+use crate::keel::{
+    COMPONENT_LIST, ProgramLinks, SetupHandle, StoredAccounts, StoredLimits, StoredPrincipals,
+    link_programs,
+};
 use crate::menu::{
-    PLATFORM_GROUPS, SECTION_DEPTH, TAB_DEPTH, depth_of, group_of, has_empty_segment, label_of,
-    section_of,
+    BRANCH_DEPTH, ENTRY_DEPTH, PLATFORM_GROUPS, SECTION_DEPTH, depth_of, group_of,
+    has_empty_segment, is_under, label_of, parent_of,
 };
 use crate::products::Composed;
 use crate::registry::{Function, Group, Hook, ModuleInfo, Registry, View};
@@ -53,6 +58,13 @@ use crate::texts::Dictionaries;
 
 const PLATFORM: &str = "the platform";
 const READ_BY_ITS_VIEW: &str = "settings.set";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkPlace {
+    Install,
+    Modules,
+    Remove,
+}
 
 pub struct Frozen {
     pub(super) graph: Graph,
@@ -319,6 +331,15 @@ pub enum FreezeProblem {
         function: String,
         member: String,
         column: String,
+    },
+    #[error(
+        "function {function}: column {column} nests rows by {member} in nested_from, but {problem}"
+    )]
+    NestedFrom {
+        function: String,
+        column: String,
+        member: String,
+        problem: &'static str,
     },
     #[error(
         "function {function}: page {page} takes its hint from {member} in hint_from, but {problem}"
@@ -600,8 +621,84 @@ pub enum FreezeProblem {
         first: String,
         second: String,
     },
-    #[error("module {module}: menu section {path} is not a path of the form group/section")]
+    #[error(
+        "module {module}: menu section {path} is not a path of the form group/section or group/section/branch"
+    )]
     MenuSectionPath { module: String, path: String },
+    #[error(
+        "module {module}: menu section {path} is a branch of {section}, which is not a section with a menu of its own"
+    )]
+    MenuBranchParent {
+        module: String,
+        path: String,
+        section: String,
+    },
+    #[error(
+        "module {module}: menu section {path} is a branch, which cannot have a menu of its own"
+    )]
+    MenuBranchOwnMenu { module: String, path: String },
+    #[error("module {module}: menu section {path} is a branch, which cannot have a switcher")]
+    MenuBranchSwitcher { module: String, path: String },
+    #[error("module {module}: menu section {path} has a switcher but no menu of its own")]
+    MenuSwitcherWithoutOwnMenu { module: String, path: String },
+    #[error(
+        "module {module}: the switcher of menu section {path} takes its choices from {function}, which is not a registered options function"
+    )]
+    MenuSwitcherFunction {
+        module: String,
+        path: String,
+        function: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} names {function} for {link}, which is not a registered function"
+    )]
+    MenuSwitcherLink {
+        module: String,
+        path: String,
+        link: &'static str,
+        function: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} chooses the parameter {param}, which no entry of the section takes"
+    )]
+    MenuSwitcherUnscoped {
+        module: String,
+        path: String,
+        param: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} narrows by {function}, which is not a registered options function"
+    )]
+    MenuNarrowFunction {
+        module: String,
+        path: String,
+        function: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} narrows by the parameter {param}, which it already chooses"
+    )]
+    MenuNarrowParam {
+        module: String,
+        path: String,
+        param: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} narrows by {function}, which does not take scope.{param}"
+    )]
+    MenuNarrowUnscoped {
+        module: String,
+        path: String,
+        function: String,
+        param: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} narrows by the parameter {param}, which no entry of the section takes"
+    )]
+    MenuNarrowUntaken {
+        module: String,
+        path: String,
+        param: String,
+    },
     #[error(
         "module {module}: menu section {path} names the group {group}, which no enabled product declares"
     )]
@@ -612,7 +709,7 @@ pub enum FreezeProblem {
     },
     #[error("module {module}: menu node {path} has an empty path segment")]
     MenuPathEmptySegment { module: String, path: String },
-    #[error("module {module}: menu node {path} is deeper than three segments")]
+    #[error("module {module}: menu node {path} is deeper than four segments")]
     MenuPathDepth { module: String, path: String },
     #[error(
         "module {module}: menu node {path} is a tab of the section {section}, which no module declares"
@@ -621,6 +718,14 @@ pub enum FreezeProblem {
         module: String,
         path: String,
         section: String,
+    },
+    #[error(
+        "module {module}: menu node {path} is an entry of the branch {branch}, which no module declares"
+    )]
+    MenuNodeBranchUnknown {
+        module: String,
+        path: String,
+        branch: String,
     },
     #[error("module {module}: menu node {path} takes the path of a menu section")]
     MenuNodeIsSection { module: String, path: String },
@@ -668,6 +773,27 @@ pub enum FreezeProblem {
     },
     #[error("function {function}: {problem}")]
     Layout { function: String, problem: String },
+    #[error("function {function}: ui.scope needs a list function, not {kind}")]
+    ScopeWithoutList {
+        function: String,
+        kind: &'static str,
+    },
+    #[error("function {function}: ui.paging needs a list function, not {kind}")]
+    PagingWithoutList {
+        function: String,
+        kind: &'static str,
+    },
+    #[error("function {function}: ui.after needs an action function, not {kind}")]
+    AfterWithoutAction {
+        function: String,
+        kind: &'static str,
+    },
+    #[error("function {function}: ui.after names {target}, which {problem}")]
+    After {
+        function: String,
+        target: String,
+        problem: &'static str,
+    },
 }
 
 fn access(access: &Access) -> String {
@@ -1102,6 +1228,7 @@ impl Initialised {
         for group in &PLATFORM_GROUPS {
             freezer.group(PLATFORM, None, group);
         }
+        freezer.groups.sort_by_key(|group| group.order);
         freezer.references();
         freezer.components(&self.graph);
         freezer.tasks();
@@ -1143,6 +1270,7 @@ impl Freezer {
         )));
         if let Some(key) = graph.key() {
             services.provide::<dyn SecretCipher>(Arc::new(DataKeyCipher::new(key.clone())));
+            services.provide(Arc::new(Fingerprints::new(key)));
         }
         let caller = Arc::new(CallerHandle::new());
         services.provide::<dyn Caller>(caller.clone());
@@ -1158,7 +1286,9 @@ impl Freezer {
         services.provide::<dyn ParamMasker>(self.masks.clone());
         services.provide::<dyn Backups>(self.backups.clone());
         services.provide::<backup::Handle>(self.backups.clone());
-        self.components = Arc::new(Switches::new(self.contributions.of::<ComponentDef>()));
+        self.components = Arc::new(
+            Switches::new(self.contributions.of::<ComponentDef>()).behind(graph.trusted_proxies()),
+        );
         services.provide::<dyn Components>(self.components.clone());
         services.provide::<Switches>(self.components.clone());
         services.provide(Arc::new(doctor::Handle::new()));
@@ -1416,7 +1546,8 @@ impl Freezer {
         }
         self.menu_section_owners
             .insert(section.path().to_owned(), module.to_owned());
-        if depth_of(section.path()) != SECTION_DEPTH || has_empty_segment(section.path()) {
+        let depth = depth_of(section.path());
+        if !(SECTION_DEPTH..=BRANCH_DEPTH).contains(&depth) || has_empty_segment(section.path()) {
             self.problems.push(FreezeProblem::MenuSectionPath {
                 module: module.to_owned(),
                 path: section.path().to_owned(),
@@ -1480,9 +1611,7 @@ impl Freezer {
                 }),
             }
         }
-        let mut groups: Vec<&keel_sdk::MenuGroup> = bundle.menu.iter().collect();
-        groups.sort_by_key(|group| group.order);
-        for group in groups {
+        for group in bundle.menu {
             self.group(&owner, Some(bundle.id), group);
         }
         let mut assets = BTreeSet::new();
@@ -1518,6 +1647,7 @@ impl Freezer {
             id: group.id.to_owned(),
             label: group.label.to_owned(),
             icon: group.icon.to_owned(),
+            order: group.order,
             product: product.map(str::to_owned),
         });
     }
@@ -1691,6 +1821,136 @@ impl Freezer {
         faults
     }
 
+    fn branch_faults(&self, module: &str, branch: &MenuSection) -> Vec<FreezeProblem> {
+        let module = module.to_owned();
+        let path = branch.path().to_owned();
+        let mut faults = Vec::new();
+        if let Some(parent) = parent_of(branch.path())
+            && !self
+                .menu_sections
+                .iter()
+                .any(|section| section.path() == parent && section.has_own_menu())
+        {
+            faults.push(FreezeProblem::MenuBranchParent {
+                module: module.clone(),
+                path: path.clone(),
+                section: parent.to_owned(),
+            });
+        }
+        if branch.has_own_menu() {
+            faults.push(FreezeProblem::MenuBranchOwnMenu {
+                module: module.clone(),
+                path: path.clone(),
+            });
+        }
+        if branch.switcher_value().is_some() {
+            faults.push(FreezeProblem::MenuBranchSwitcher { module, path });
+        }
+        faults
+    }
+
+    fn narrow_faults(
+        &self,
+        module: &str,
+        section: &MenuSection,
+        switcher: &MenuSwitcher,
+    ) -> Vec<FreezeProblem> {
+        let Some(narrow) = switcher.narrow_value() else {
+            return Vec::new();
+        };
+        let mut faults = Vec::new();
+        let options = self
+            .functions
+            .get(narrow.func())
+            .filter(|function| function.descriptor.kind == Kind::Options);
+        match options {
+            None => faults.push(FreezeProblem::MenuNarrowFunction {
+                module: module.to_owned(),
+                path: section.path().to_owned(),
+                function: narrow.func().to_owned(),
+            }),
+            Some(function) if !admits_scope(&function.descriptor.params, switcher.param()) => {
+                faults.push(FreezeProblem::MenuNarrowUnscoped {
+                    module: module.to_owned(),
+                    path: section.path().to_owned(),
+                    function: narrow.func().to_owned(),
+                    param: switcher.param().to_owned(),
+                });
+            }
+            Some(_) => {}
+        }
+        if narrow.param() == switcher.param() {
+            faults.push(FreezeProblem::MenuNarrowParam {
+                module: module.to_owned(),
+                path: section.path().to_owned(),
+                param: narrow.param().to_owned(),
+            });
+        }
+        if !self.has_entry_taking(section, narrow.param()) {
+            faults.push(FreezeProblem::MenuNarrowUntaken {
+                module: module.to_owned(),
+                path: section.path().to_owned(),
+                param: narrow.param().to_owned(),
+            });
+        }
+        faults
+    }
+
+    fn has_entry_taking(&self, section: &MenuSection, param: &str) -> bool {
+        self.menu
+            .iter()
+            .filter(|node| is_under(node.path(), section.path()))
+            .filter_map(|node| self.functions.get(node.func()))
+            .any(|function| {
+                function.scoped_by(param)
+                    || property_names(&function.descriptor.params).contains(param)
+            })
+    }
+
+    fn section_faults(&self, module: &str, section: &MenuSection) -> Vec<FreezeProblem> {
+        if depth_of(section.path()) == BRANCH_DEPTH {
+            return self.branch_faults(module, section);
+        }
+        let mut faults = Vec::new();
+        let Some(switcher) = section.switcher_value() else {
+            return faults;
+        };
+        let module = module.to_owned();
+        let path = section.path().to_owned();
+        if !section.has_own_menu() {
+            faults.push(FreezeProblem::MenuSwitcherWithoutOwnMenu {
+                module: module.clone(),
+                path: path.clone(),
+            });
+        }
+        if self.known.get(switcher.func()) != Some(&Kind::Options) {
+            faults.push(FreezeProblem::MenuSwitcherFunction {
+                module: module.clone(),
+                path: path.clone(),
+                function: switcher.func().to_owned(),
+            });
+        }
+        for (link, function, _) in switcher.links() {
+            if !self.known.contains_key(function) {
+                faults.push(FreezeProblem::MenuSwitcherLink {
+                    module: module.clone(),
+                    path: path.clone(),
+                    link,
+                    function: function.to_owned(),
+                });
+            }
+        }
+        faults.extend(self.narrow_faults(&module, section, switcher));
+        if !self.has_entry_taking(section, switcher.param()) {
+            faults.push(FreezeProblem::MenuSwitcherUnscoped {
+                module,
+                path,
+                param: switcher.param().to_owned(),
+            });
+        }
+        faults
+    }
+
     fn references(&mut self) {
         let mut problems = Vec::new();
         for function in self.functions.values() {
@@ -1833,39 +2093,51 @@ impl Freezer {
                     module,
                     path: node.path().to_owned(),
                 });
-            } else if depth_of(node.path()) > TAB_DEPTH {
+            } else if depth_of(node.path()) > ENTRY_DEPTH {
                 problems.push(FreezeProblem::MenuPathDepth {
                     module,
                     path: node.path().to_owned(),
                 });
-            } else if let Some(section) = section_of(node.path()) {
-                if !self.menu_section_owners.contains_key(section) {
-                    problems.push(FreezeProblem::MenuNodeSectionUnknown {
-                        module,
-                        path: node.path().to_owned(),
-                        section: section.to_owned(),
-                    });
-                }
             } else if self.menu_section_owners.contains_key(node.path()) {
                 problems.push(FreezeProblem::MenuNodeIsSection {
                     module,
                     path: node.path().to_owned(),
                 });
+            } else if let Some(parent) = parent_of(node.path())
+                && !self.menu_section_owners.contains_key(parent)
+            {
+                let path = node.path().to_owned();
+                let parent = parent.to_owned();
+                problems.push(if depth_of(&parent) == BRANCH_DEPTH {
+                    FreezeProblem::MenuNodeBranchUnknown {
+                        module,
+                        path,
+                        branch: parent,
+                    }
+                } else {
+                    FreezeProblem::MenuNodeSectionUnknown {
+                        module,
+                        path,
+                        section: parent,
+                    }
+                });
             }
         }
         for section in &self.menu_sections {
+            let module = self
+                .menu_section_owners
+                .get(section.path())
+                .cloned()
+                .unwrap_or_default();
             let group = group_of(section.path());
             if !self.group_owners.contains_key(group) {
                 problems.push(FreezeProblem::MenuSectionGroupUnknown {
-                    module: self
-                        .menu_section_owners
-                        .get(section.path())
-                        .cloned()
-                        .unwrap_or_default(),
+                    module: module.clone(),
                     path: section.path().to_owned(),
                     group: group.to_owned(),
                 });
             }
+            problems.extend(self.section_faults(&module, section));
         }
         self.problems.extend(problems);
     }
@@ -1904,11 +2176,62 @@ impl Freezer {
                 ));
             }
         }
+        let mut links = ProgramLinks::default();
+        for def in &defs {
+            let Some(programs) = def.program_source() else {
+                continue;
+            };
+            let opens = programs.opens();
+            let installs: BTreeSet<String> = opens
+                .iter()
+                .filter(|open| open.when == ProgramState::Absent)
+                .map(|open| open.screen.clone())
+                .collect();
+            let opens = opens.into_iter().map(|open| {
+                let place = if installs.contains(&open.screen) {
+                    LinkPlace::Install
+                } else {
+                    LinkPlace::Modules
+                };
+                (place, open.screen)
+            });
+            let removals = programs.removals().into_iter();
+            let removals = removals.map(|removal| (LinkPlace::Remove, removal.function));
+            for (place, target) in opens.chain(removals) {
+                let screen = place != LinkPlace::Remove && self.views.contains_key(&target);
+                if !screen && !self.known.contains_key(&target) {
+                    tracing::warn!(
+                        component = def.id(),
+                        missing = %target,
+                        "a program names a screen or a function that is not registered, so its row does not offer it"
+                    );
+                    continue;
+                }
+                let (taken, action) = match place {
+                    LinkPlace::Install => (&mut links.install, "Install"),
+                    LinkPlace::Modules => (&mut links.modules, "Modules"),
+                    LinkPlace::Remove => (&mut links.remove, "Remove"),
+                };
+                match taken {
+                    Some(other) if *other != target => faults.push((
+                        def.id().to_owned(),
+                        format!(
+                            "names {target} for {action} of a program, while the list of components already has {other} there"
+                        ),
+                    )),
+                    _ => *taken = Some(target),
+                }
+            }
+        }
         self.problems.extend(
             faults
                 .into_iter()
                 .map(|(component, problem)| FreezeProblem::Component { component, problem }),
         );
+        let list = self.functions.get_mut(COMPONENT_LIST);
+        if let Some(ui) = list.and_then(|list| list.descriptor.ui.as_mut()) {
+            link_programs(ui, &links);
+        }
     }
 
     fn tasks(&mut self) {
@@ -1989,6 +2312,21 @@ impl Freezer {
                 section.label_key().to_owned(),
                 None,
             ));
+            let Some(switcher) = section.switcher_value() else {
+                continue;
+            };
+            let owner = format!("menu switcher {}", section.path());
+            required.push((owner.clone(), switcher.label_key().to_owned(), None));
+            for (link, _, label) in switcher.links() {
+                required.push((format!("{owner} {link}"), label.to_owned(), None));
+            }
+            if let Some(narrow) = switcher.narrow_value() {
+                required.push((
+                    format!("{owner} narrow"),
+                    narrow.label_key().to_owned(),
+                    None,
+                ));
+            }
         }
         for group in &self.groups {
             let owner = match &group.product {
@@ -2003,6 +2341,35 @@ impl Freezer {
                 def.title_key().to_owned(),
                 None,
             ));
+            if let Some(keeps) = def.keeps_key() {
+                required.push((
+                    format!("component {} when it stops", def.id()),
+                    keeps.to_owned(),
+                    None,
+                ));
+            }
+            for open in def
+                .program_source()
+                .iter()
+                .flat_map(|source| source.opens())
+            {
+                required.push((
+                    format!("component {} program link", def.id()),
+                    open.label_key,
+                    None,
+                ));
+            }
+            for removal in def
+                .program_source()
+                .iter()
+                .flat_map(|source| source.removals())
+            {
+                required.push((
+                    format!("component {} program removal", def.id()),
+                    removal.confirm_key,
+                    None,
+                ));
+            }
         }
         for bundle in products {
             required.push((
@@ -2133,11 +2500,15 @@ impl References<'_> {
         if let Some(ui) = &descriptor.ui {
             self.screen(ui);
             self.column_levels(descriptor, ui);
+            self.nested_rows(descriptor, ui);
             self.selected_rows(descriptor, ui);
             self.action_counts(descriptor, ui);
             self.read_key(descriptor, ui);
             self.multi(descriptor, ui);
             self.layout(descriptor.kind, ui);
+            self.scope(descriptor.kind, ui);
+            self.paging(descriptor.kind, ui);
+            self.after(descriptor, ui);
         }
         if descriptor.kind == Kind::Upload && descriptor.ui.is_none() {
             self.problems.push(FreezeProblem::UploadWithoutForm {
@@ -2249,14 +2620,15 @@ impl References<'_> {
     }
 
     fn layout(&mut self, kind: Kind, ui: &ScreenUi) {
-        let Some(layout) = ui.layout else {
-            return;
+        let subject = match ui.layout {
+            Some(layout) => format!("ui.layout {}", layout.as_str()),
+            None if ui.detail.is_some() => "ui.detail".to_owned(),
+            None => return,
         };
         let mut problems = Vec::new();
         if kind != Kind::List {
             problems.push(format!(
-                "ui.layout {} needs a list function, not {}",
-                layout.as_str(),
+                "{subject} needs a list function, not {}",
                 self::kind(kind)
             ));
         }
@@ -2268,6 +2640,9 @@ impl References<'_> {
             ));
         }
         if let Some(detail) = &ui.detail {
+            if ui.layout == Some(Layout::Tree) {
+                problems.push("ui.detail does not go with ui.layout tree".to_owned());
+            }
             match self.known.get(&detail.screen) {
                 None => self.function("ui.detail screen", &detail.screen, None),
                 Some(Kind::Get | Kind::List) => {}
@@ -2284,6 +2659,59 @@ impl References<'_> {
                 problem,
             });
         }
+    }
+
+    fn scope(&mut self, kind: Kind, ui: &ScreenUi) {
+        if !ui.scope.is_empty() && kind != Kind::List {
+            self.problems.push(FreezeProblem::ScopeWithoutList {
+                function: self.function.to_owned(),
+                kind: self::kind(kind),
+            });
+        }
+    }
+
+    fn paging(&mut self, kind: Kind, ui: &ScreenUi) {
+        if ui.paging.is_some() && kind != Kind::List {
+            self.problems.push(FreezeProblem::PagingWithoutList {
+                function: self.function.to_owned(),
+                kind: self::kind(kind),
+            });
+        }
+    }
+
+    fn after(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let Some(after) = &ui.after else {
+            return;
+        };
+        if descriptor.kind != Kind::Action {
+            self.problems.push(FreezeProblem::AfterWithoutAction {
+                function: self.function.to_owned(),
+                kind: kind(descriptor.kind),
+            });
+        }
+        self.function("ui.after", &after.function, None);
+        let Some(target) = self.functions.get(&after.function) else {
+            return;
+        };
+        let screen = &target.descriptor;
+        let problem = if target.def().is_internal() {
+            "is internal"
+        } else if !matches!(screen.kind, Kind::List | Kind::Get | Kind::Form) {
+            "is not a list, get or form function"
+        } else if screen.ui.is_none() {
+            "has no screen description"
+        } else if takes_parameters(&screen.params) {
+            "takes parameters"
+        } else if !opens_to_callers(&descriptor.access, &screen.access) {
+            "is closed to some who may call the action"
+        } else {
+            return;
+        };
+        self.problems.push(FreezeProblem::After {
+            function: self.function.to_owned(),
+            target: after.function.clone(),
+            problem,
+        });
     }
 
     fn notices(&mut self, descriptor: &Descriptor) {
@@ -2945,6 +3373,39 @@ impl References<'_> {
         }
     }
 
+    fn nested_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let result = descriptor.result.as_value();
+        let defs = result.get("$defs");
+        let row = result
+            .get("properties")
+            .and_then(|members| members.get("data"))
+            .and_then(|data| dereferenced(data, defs))
+            .and_then(|data| data.get("items"))
+            .and_then(|items| dereferenced(items, defs))
+            .and_then(|row| row.get("properties"));
+        for column in &ui.columns {
+            let Some(member) = &column.nested_from else {
+                continue;
+            };
+            let problem = match row.and_then(|members| members.get(member)) {
+                _ if !column.primary => Some("it is not the primary column"),
+                None => Some("the row schema has no member of that name"),
+                Some(found) if !has_plain_type(found, defs, "boolean") => {
+                    Some("that member of the row is not a boolean")
+                }
+                Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                self.problems.push(FreezeProblem::NestedFrom {
+                    function: self.function.to_owned(),
+                    column: column.key.clone(),
+                    member: member.clone(),
+                    problem,
+                });
+            }
+        }
+    }
+
     fn selected_rows(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
         for action in &ui.actions {
             let passed: Vec<&str> = action.params.values().filter_map(Value::as_str).collect();
@@ -3126,7 +3587,7 @@ impl References<'_> {
                 None,
             );
         }
-        if let Some(ColumnFilter::Remote { remote }) = &column.filter {
+        if let Some(ColumnFilter::Remote { remote, .. }) = &column.filter {
             self.function(
                 &format!("{member} {} filter", column.key),
                 remote,
@@ -3258,7 +3719,9 @@ mod tests {
     use keel_sdk::prelude::*;
     use keel_sdk::runtime::{CallHandle, Invoker, UiError};
     use keel_sdk::ui::{Band, Chart, Report};
-    use keel_sdk::{DescriptorPatch, Registrar};
+    use keel_sdk::{
+        ComponentServices, DescriptorPatch, Registrar, ServiceNow, ServiceOutcome, ServiceTarget,
+    };
     use keel_types::{ChartType, Principal};
     use schemars::json_schema;
 
@@ -3311,6 +3774,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[&BASE],
+        companion: false,
         bridges: &[],
         menu: &[MenuGroup {
             id: "base",
@@ -3464,6 +3928,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[],
+        companion: false,
         bridges: &[],
         menu: &[
             MenuGroup {
@@ -3492,8 +3957,8 @@ mod tests {
     };
 
     #[test]
-    fn groups_follow_the_products_in_composition_order_and_their_own_order_with_the_platform_last()
-    {
+    fn groups_follow_their_order_across_the_products_whatever_the_composition_with_the_platform_last()
+     {
         let frozen = freeze(&[], &[&ORDERED_BUNDLE, &BASE_BUNDLE]).unwrap();
         let ids: Vec<&str> = frozen
             .registry()
@@ -3503,7 +3968,7 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["early", "late", "base", "access", "monitor", "system"]
+            ["early", "base", "late", "access", "monitor", "system"]
         );
         assert_eq!(frozen.registry().product_ids(), ["ordered", "base"]);
         assert_eq!(frozen.graph().ids(), ["keel", "base"]);
@@ -3520,6 +3985,7 @@ mod tests {
             chroma: 0.0,
         },
         modules: &[],
+        companion: false,
         bridges: &[],
         menu: &[
             MenuGroup {
@@ -3716,7 +4182,7 @@ mod tests {
     fn flat_init(r: &mut Registrar) -> Result<()> {
         r.section(MenuSection::new("system", "flat.menu.one", "users"))
             .section(MenuSection::new(
-                "system/area/extra",
+                "system/area/extra/deep",
                 "flat.menu.two",
                 "users",
             ))
@@ -3731,13 +4197,13 @@ mod tests {
     module!(FLAT, "flat", [], flat_init);
 
     #[test]
-    fn a_section_path_is_exactly_a_group_and_a_section() {
+    fn a_section_path_is_a_group_and_a_section_with_at_most_a_branch() {
         assert_eq!(
             problems(&[&FLAT], &[]),
             [
-                "module flat: menu section system is not a path of the form group/section",
-                "module flat: menu section system/area/extra is not a path of the form group/section",
-                "module flat: menu section system/ is not a path of the form group/section",
+                "module flat: menu section system is not a path of the form group/section or group/section/branch",
+                "module flat: menu section system/area/extra/deep is not a path of the form group/section or group/section/branch",
+                "module flat: menu section system/ is not a path of the form group/section or group/section/branch",
             ]
         );
     }
@@ -3746,7 +4212,10 @@ mod tests {
         sectioned(
             r,
             MenuSection::new("system/area", "deep.menu.area", "users"),
-            &[("system/area/tab/deeper", "deep.tab")],
+            &[
+                ("system/area/tab/deeper", "deep.tab"),
+                ("system/area/tab/deeper/still", "deep.tab"),
+            ],
         );
         r.i18n(
             "en",
@@ -3758,10 +4227,416 @@ mod tests {
     module!(DEEP, "deep", [], deep_init);
 
     #[test]
-    fn a_menu_path_longer_than_three_segments_fails_freeze() {
+    fn a_four_segment_node_needs_a_declared_branch_and_a_longer_path_fails_freeze() {
         assert_eq!(
             problems(&[&DEEP], &[]),
-            ["module deep: menu node system/area/tab/deeper is deeper than three segments"]
+            [
+                "module deep: menu node system/area/tab/deeper is an entry of the branch system/area/tab, which no module declares",
+                "module deep: menu node system/area/tab/deeper/still is deeper than four segments",
+            ]
+        );
+    }
+
+    fn twig_init(r: &mut Registrar) -> Result<()> {
+        r.section(MenuSection::new("system/area", "twig.menu.one", "users").own_menu())
+            .section(MenuSection::new("system/plain", "twig.menu.one", "users"))
+            .section(MenuSection::new(
+                "system/area/good",
+                "twig.menu.one",
+                "users",
+            ))
+            .section(MenuSection::new(
+                "system/plain/lone",
+                "twig.menu.one",
+                "users",
+            ))
+            .section(MenuSection::new("system/area/own", "twig.menu.one", "users").own_menu())
+            .section(
+                MenuSection::new("system/area/pick", "twig.menu.one", "users")
+                    .switcher(MenuSwitcher::new("twig.menu.one", "twig.options", "place")),
+            )
+            .function(options("twig.options"))
+            .function(get("twig.tab"))
+            .menu(MenuNode::new("system/area/good/one", "twig.tab").label("twig.menu.one"))
+            .menu(MenuNode::new("system/area/good", "twig.tab").label("twig.menu.one"))
+            .i18n("en", r#"{ "twig": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(TWIG, "twig", [], twig_init);
+
+    #[test]
+    fn a_branch_belongs_to_a_section_with_its_own_menu_and_has_neither_a_menu_nor_a_switcher() {
+        assert_eq!(
+            problems(&[&TWIG], &[]),
+            [
+                "module twig: menu node system/area/good takes the path of a menu section",
+                "module twig: menu section system/plain/lone is a branch of system/plain, which is not a section with a menu of its own",
+                "module twig: menu section system/area/own is a branch, which cannot have a menu of its own",
+                "module twig: menu section system/area/pick is a branch, which cannot have a switcher",
+            ]
+        );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Placed {
+        place: Option<String>,
+        rows: Option<String>,
+    }
+
+    fn placed(name: &str) -> FunctionDef {
+        function::<Placed, Nothing>(name)
+            .kind(Kind::Get)
+            .handler(|_: Call<Placed>| async { Ok(Nothing {}) })
+    }
+
+    fn listed(name: &str, ui: List) -> FunctionDef {
+        function::<ListQuery, Page<Item>>(name)
+            .kind(Kind::List)
+            .unowned()
+            .ui(ui)
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+    }
+
+    fn pick_init(r: &mut Registrar) -> Result<()> {
+        r.section(
+            MenuSection::new("system/flat", "pick.menu.one", "users").switcher(MenuSwitcher::new(
+                "pick.menu.one",
+                "pick.options",
+                "place",
+            )),
+        )
+        .section(
+            MenuSection::new("system/wild", "pick.menu.one", "users")
+                .own_menu()
+                .switcher(
+                    MenuSwitcher::new("pick.menu.one", "pick.tab", "place")
+                        .all("pick.tab", "pick.menu.one")
+                        .edit("pick.gone", "pick.menu.one"),
+                ),
+        )
+        .function(options("pick.options"))
+        .function(placed("pick.placed"))
+        .function(listed(
+            "pick.listed",
+            List::new("pick.menu.one").scope(["row"]),
+        ))
+        .function(get("pick.tab"))
+        .menu(MenuNode::new("system/flat/one", "pick.placed").label("pick.menu.one"))
+        .menu(MenuNode::new("system/wild/one", "pick.tab").label("pick.menu.one"))
+        .menu(MenuNode::new("system/wild/two", "pick.listed").label("pick.menu.one"))
+        .i18n("en", r#"{ "pick": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(PICK, "pick", [], pick_init);
+
+    #[test]
+    fn a_switcher_needs_a_menu_of_its_section_options_registered_links_and_a_scoped_entry() {
+        assert_eq!(
+            problems(&[&PICK], &[]),
+            [
+                "module pick: menu section system/flat has a switcher but no menu of its own",
+                "module pick: the switcher of menu section system/wild takes its choices from pick.tab, which is not a registered options function",
+                "module pick: the switcher of menu section system/wild names pick.gone for edit, which is not a registered function",
+                "module pick: the switcher of menu section system/wild chooses the parameter place, which no entry of the section takes",
+            ]
+        );
+    }
+
+    fn hold_init(r: &mut Registrar) -> Result<()> {
+        r.section(
+            MenuSection::new("system/hold", "hold.menu.one", "users")
+                .own_menu()
+                .switcher(MenuSwitcher::new("hold.menu.one", "hold.options", "place")),
+        )
+        .function(options("hold.options"))
+        .function(listed(
+            "hold.listed",
+            List::new("hold.menu.one").scope(["place"]),
+        ))
+        .menu(MenuNode::new("system/hold/one", "hold.listed"))
+        .i18n("en", r#"{ "hold": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(HOLD, "hold", [], hold_init);
+
+    #[test]
+    fn a_list_with_the_parameter_of_the_switcher_in_its_scope_is_a_scoped_entry() {
+        freeze(&[&HOLD], &[]).expect("the list takes the parameter");
+    }
+
+    fn options_named(name: &str) -> FunctionDef {
+        function::<OptionsQuery, Choices>(name)
+            .kind(Kind::Options)
+            .unowned()
+            .handler(|_: Call<OptionsQuery>| async { Ok(Choices::default()) })
+    }
+
+    fn thin_init(r: &mut Registrar) -> Result<()> {
+        let narrows = [
+            ("system/good", "thin.options", "rows"),
+            ("system/lone", "thin.options", "shelves"),
+            ("system/lost", "thin.gone", "rows"),
+            ("system/other", "thin.placed", "rows"),
+            ("system/same", "thin.options", "place"),
+            ("system/shut", "thin.shut", "rows"),
+        ];
+        for (path, func, param) in narrows {
+            r.section(
+                MenuSection::new(path, "thin.menu.one", "users")
+                    .own_menu()
+                    .switcher(
+                        MenuSwitcher::new("thin.menu.one", "thin.options", "place").narrow(
+                            "thin.menu.one",
+                            func,
+                            param,
+                        ),
+                    ),
+            )
+            .menu(MenuNode::new(&format!("{path}/one"), "thin.placed").label("thin.menu.one"));
+        }
+        r.function(options_named("thin.options"))
+            .function(options("thin.shut"))
+            .function(placed("thin.placed"))
+            .i18n("en", r#"{ "thin": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(THIN, "thin", [], thin_init);
+
+    #[test]
+    fn a_narrowing_choice_needs_options_that_take_the_scope_and_an_own_parameter_an_entry_takes() {
+        assert_eq!(
+            problems(&[&THIN], &[]),
+            [
+                "module thin: the switcher of menu section system/lone narrows by the parameter shelves, which no entry of the section takes",
+                "module thin: the switcher of menu section system/lost narrows by thin.gone, which is not a registered options function",
+                "module thin: the switcher of menu section system/other narrows by thin.placed, which is not a registered options function",
+                "module thin: the switcher of menu section system/same narrows by the parameter place, which it already chooses",
+                "module thin: the switcher of menu section system/shut narrows by thin.shut, which does not take scope.place",
+            ]
+        );
+    }
+
+    fn astray_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Nothing, Nothing>("astray.item.get")
+                .kind(Kind::Get)
+                .ui(List::new("astray.item.get.title").scope(["place"]))
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .i18n(
+            "en",
+            r#"{ "astray": { "item": { "get": { "title": "Item" } } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(ASTRAY, "astray", [], astray_init);
+
+    #[test]
+    fn a_scope_on_a_function_that_is_not_a_list_fails_freeze() {
+        assert_eq!(
+            problems(&[&ASTRAY], &[]),
+            ["function astray.item.get: ui.scope needs a list function, not get"]
+        );
+    }
+
+    async fn nothing_listed(_: Call<ListQuery>) -> Result<Page<Item>> {
+        Ok(Page::new(Vec::new(), 0))
+    }
+
+    fn departing_init(r: &mut Registrar) -> Result<()> {
+        let action = |name: &str, level: Level, screen: &str| {
+            function::<Nothing, Nothing>(name)
+                .kind(Kind::Action)
+                .level(level)
+                .unowned()
+                .ui(ActionScreen::new("departing.title").after(screen))
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) })
+        };
+        let list = |name: &str| {
+            function::<ListQuery, Page<Item>>(name)
+                .kind(Kind::List)
+                .unowned()
+                .ui(List::new("departing.title")
+                    .column(Column::new("title", ColumnType::Text))
+                    .continuous())
+        };
+        r.permission("departing.item.read", &[Level::User])
+            .function(
+                list("departing.item.all")
+                    .level(Level::User)
+                    .handler(nothing_listed),
+            )
+            .function(
+                list("departing.item.high")
+                    .level(Level::Admin)
+                    .handler(nothing_listed),
+            )
+            .function(
+                list("departing.item.kept")
+                    .access(Level::User, "departing.item.read")
+                    .handler(nothing_listed),
+            )
+            .function(
+                list("departing.item.inner")
+                    .level(Level::User)
+                    .internal()
+                    .handler(nothing_listed),
+            )
+            .function(form("departing.item.edit", Form::new("departing.title")))
+            .function(
+                function::<Nothing, Nothing>("departing.item.bare")
+                    .kind(Kind::Get)
+                    .level(Level::User)
+                    .unowned()
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("departing.item.paged")
+                    .kind(Kind::Get)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(List::new("departing.title").continuous())
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("departing.go.form")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(ActionScreen::new("departing.title").after("departing.item.all"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(action(
+                "departing.go.fine",
+                Level::User,
+                "departing.item.all",
+            ))
+            .function(action(
+                "departing.go.trusted",
+                Level::Admin,
+                "departing.item.kept",
+            ))
+            .function(action(
+                "departing.go.action",
+                Level::User,
+                "departing.go.fine",
+            ))
+            .function(action(
+                "departing.go.bare",
+                Level::User,
+                "departing.item.bare",
+            ))
+            .function(action(
+                "departing.go.edit",
+                Level::User,
+                "departing.item.edit",
+            ))
+            .function(action(
+                "departing.go.high",
+                Level::User,
+                "departing.item.high",
+            ))
+            .function(action(
+                "departing.go.inner",
+                Level::User,
+                "departing.item.inner",
+            ))
+            .function(action(
+                "departing.go.kept",
+                Level::User,
+                "departing.item.kept",
+            ))
+            .function(action(
+                "departing.go.lost",
+                Level::User,
+                "departing.item.gone",
+            ))
+            .i18n(
+                "en",
+                r#"{ "departing": { "title": "T", "item": { "column": { "title": "T" } } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(DEPARTING, "departing", [], departing_init);
+
+    #[test]
+    fn a_screen_after_an_action_opens_without_parameters_to_everyone_who_may_call_the_action() {
+        let listed: Vec<String> = problems(&[&DEPARTING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("ui.after"))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "function departing.go.action: ui.after names departing.go.fine, which is not a list, get or form function",
+                "function departing.go.bare: ui.after names departing.item.bare, which has no screen description",
+                "function departing.go.edit: ui.after names departing.item.edit, which takes parameters",
+                "function departing.go.form: ui.after needs an action function, not form",
+                "function departing.go.high: ui.after names departing.item.high, which is closed to some who may call the action",
+                "function departing.go.inner: ui.after names departing.item.inner, which is internal",
+                "function departing.go.kept: ui.after names departing.item.kept, which is closed to some who may call the action",
+                "function departing.go.lost: ui.after names departing.item.gone, which is not registered",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_screen_without_pages_is_a_list() {
+        let listed: Vec<String> = problems(&[&DEPARTING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("ui.paging"))
+            .collect();
+        assert_eq!(
+            listed,
+            ["function departing.item.paged: ui.paging needs a list function, not get"]
+        );
+    }
+
+    fn mute_init(r: &mut Registrar) -> Result<()> {
+        r.section(
+            MenuSection::new("system/area", "mute.menu.area", "users")
+                .own_menu()
+                .switcher(
+                    MenuSwitcher::new("mute.menu.pick", "mute.options", "place")
+                        .all("mute.placed", "mute.menu.all")
+                        .edit("mute.placed", "mute.menu.edit")
+                        .create("mute.placed", "mute.menu.create")
+                        .narrow("mute.menu.narrow", "mute.chosen", "rows"),
+                ),
+        )
+        .section(MenuSection::new(
+            "system/area/more",
+            "mute.menu.more",
+            "users",
+        ))
+        .function(options("mute.options"))
+        .function(options_named("mute.chosen"))
+        .function(placed("mute.placed"))
+        .menu(MenuNode::new("system/area/more/one", "mute.placed").label("mute.menu.area"))
+        .i18n("en", r#"{ "mute": { "menu": { "area": "Area" } } }"#);
+        Ok(())
+    }
+
+    module!(MUTE, "mute", [], mute_init);
+
+    #[test]
+    fn the_labels_of_a_branch_of_a_switcher_and_of_its_links_need_an_en_entry() {
+        assert_eq!(
+            problems(&[&MUTE], &[]),
+            [
+                "menu switcher system/area: the en dictionary has no entry for mute.menu.pick",
+                "menu switcher system/area all: the en dictionary has no entry for mute.menu.all",
+                "menu switcher system/area edit: the en dictionary has no entry for mute.menu.edit",
+                "menu switcher system/area create: the en dictionary has no entry for mute.menu.create",
+                "menu switcher system/area narrow: the en dictionary has no entry for mute.menu.narrow",
+                "menu section system/area/more: the en dictionary has no entry for mute.menu.more",
+            ]
         );
     }
 
@@ -3912,6 +4787,7 @@ mod tests {
             chroma: 0.0,
         },
         modules: &[&SHOUTING],
+        companion: false,
         bridges: &[],
         menu: &[],
         levels: LevelLabels {
@@ -4652,6 +5528,23 @@ mod tests {
         Ok(())
     }
 
+    struct Idle;
+
+    #[async_trait]
+    impl ComponentServices for Idle {
+        fn names(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn look(&self, _: Call<()>) -> Result<Vec<ServiceNow>> {
+            Ok(Vec::new())
+        }
+
+        async fn bring(&self, _: Call<()>, _: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+            Ok(Vec::new())
+        }
+    }
+
     fn torn_init(r: &mut Registrar) -> Result<()> {
         let part = |id: &str| ComponentDef::new(id, "yard.component.title");
         r.function(get("torn.site.get"))
@@ -4666,7 +5559,9 @@ mod tests {
             .contribute(part("torn.back").covers(["keel.component", "hall.way.door"]))
             .contribute(part("torn.loop").needs(["torn.ring", "torn.gone"]))
             .contribute(
-                ComponentDef::new("torn.ring", "torn.component.title").needs(["torn.loop"]),
+                ComponentDef::new("torn.ring", "torn.component.title")
+                    .needs(["torn.loop"])
+                    .switch("torn.component.keeps", Idle),
             );
         Ok(())
     }
@@ -4696,6 +5591,7 @@ mod tests {
                 chroma: 0.1,
             },
             modules,
+            companion: false,
             bridges: &[],
             menu: &[],
             levels: LevelLabels {
@@ -4743,6 +5639,49 @@ mod tests {
                 "the component torn.ring needs itself through torn.loop",
                 "the component torn.log names the icon no-such-icon, which is outside the phoenix icon set",
                 "component torn.ring: the en dictionary has no entry for torn.component.title",
+                "component torn.ring when it stops: the en dictionary has no entry for torn.component.keeps",
+            ]
+        );
+    }
+
+    struct Installer(&'static str);
+
+    #[async_trait]
+    impl ComponentPrograms for Installer {
+        fn opens(&self) -> Vec<ProgramOpen> {
+            vec![ProgramOpen {
+                when: ProgramState::Absent,
+                label_key: "yard.component.title".to_owned(),
+                screen: self.0.to_owned(),
+            }]
+        }
+
+        async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn twin_init(r: &mut Registrar) -> Result<()> {
+        let part = |id: &str, screen| {
+            ComponentDef::new(id, "yard.component.title").programs(Installer(screen))
+        };
+        r.function(get("twin.one.get"))
+            .function(get("twin.two.get"))
+            .contribute(part("twin.one", "twin.one.get"))
+            .contribute(part("twin.two", "twin.two.get"));
+        Ok(())
+    }
+
+    module!(TWIN, "twin", [], twin_init);
+
+    static TWIN_YARD: &[&keel_sdk::ModuleDef] = &[&YARD, &TWIN];
+
+    #[test]
+    fn the_list_of_components_has_one_install_so_a_second_screen_for_it_fails_freeze() {
+        assert_eq!(
+            problems(&[&HALL_WAY], &[yard_bundle(TWIN_YARD)]),
+            [
+                "the component twin.two names twin.two.get for Install of a program, while the list of components already has twin.one.get there"
             ]
         );
     }
@@ -4839,6 +5778,38 @@ mod tests {
                 .column(Column::new("title", ColumnType::Text))
                 .master_detail("layered.item.nowhere", []),
         ))
+        .function(list(
+            "layered.item.aside",
+            List::new("layered.item.aside.title")
+                .column(Column::new("title", ColumnType::Text))
+                .aside("layered.item.list", [("parent", "$id")]),
+        ))
+        .function(list(
+            "layered.item.both",
+            List::new("layered.item.both.title")
+                .column(Column::new("parentId", ColumnType::Text))
+                .tree("parentId")
+                .aside("layered.item.list", []),
+        ))
+        .function(list(
+            "layered.item.gone",
+            List::new("layered.item.gone.title")
+                .column(Column::new("title", ColumnType::Text))
+                .aside("layered.item.nowhere", []),
+        ))
+        .function(list(
+            "layered.item.odd",
+            List::new("layered.item.odd.title")
+                .column(Column::new("title", ColumnType::Text))
+                .aside("layered.item.save", []),
+        ))
+        .function(
+            function::<Nothing, Nothing>("layered.item.write")
+                .kind(Kind::Form)
+                .unowned()
+                .ui(List::new("layered.item.write.title").aside("layered.item.list", []))
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
         .function(
             function::<Nothing, Nothing>("layered.item.save")
                 .kind(Kind::Form)
@@ -4852,6 +5823,8 @@ mod tests {
             "en",
             r#"{ "layered": { "item": { "list": { "title": "L" }, "split": { "title": "S" }, "orphan": { "title": "O" },
                                           "stray": { "title": "St" }, "lost": { "title": "Lo" }, "save": { "title": "Sa" },
+                                          "aside": { "title": "A" }, "both": { "title": "B" }, "gone": { "title": "G" },
+                                          "odd": { "title": "Od" }, "write": { "title": "W" },
                                           "column": { "title": "T", "parentId": "P" } } } }"#,
         );
         Ok(())
@@ -4864,10 +5837,14 @@ mod tests {
         assert_eq!(
             problems(&[&LAYERED], &[]),
             [
+                "function layered.item.both: ui.detail does not go with ui.layout tree",
+                "function layered.item.gone: ui.detail screen names layered.item.nowhere, which is not registered",
                 "function layered.item.lost: ui.detail screen names layered.item.nowhere, which is not registered",
+                "function layered.item.odd: ui.detail screen names layered.item.save, which is a form function, not get or list",
                 "function layered.item.orphan: ui.parent names parentId, which is not a column of the list",
                 "function layered.item.save: ui.layout tree needs a list function, not form",
                 "function layered.item.stray: ui.detail screen names layered.item.save, which is a form function, not get or list",
+                "function layered.item.write: ui.detail needs a list function, not form",
             ]
         );
     }
@@ -4917,6 +5894,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[&ICONIC],
+        companion: false,
         bridges: &[],
         menu: &[MenuGroup {
             id: "iconic",
@@ -6705,6 +7683,51 @@ mod tests {
 
     module!(SHADED, "shaded", [], shaded_init);
 
+    #[derive(Serialize, JsonSchema)]
+    struct Nestable {
+        name: String,
+        program: bool,
+    }
+
+    fn nested_init(r: &mut Registrar) -> Result<()> {
+        let list = |name: &str, field: &str, primary: bool| {
+            let column = Column::new("name", ColumnType::Text).nested_from(field);
+            function::<ListQuery, Page<Nestable>>(name)
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .ui(List::new("nested.item.list.title").column(if primary {
+                    column.primary()
+                } else {
+                    column
+                }))
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+        };
+        r.function(list("nested.item.list", "program", true))
+            .function(list("nested.missing.list", "gone", true))
+            .function(list("nested.word.list", "name", true))
+            .function(list("nested.aside.list", "program", false));
+        Ok(())
+    }
+
+    module!(NESTED, "nested", [], nested_init);
+
+    #[test]
+    fn a_nesting_column_is_the_primary_one_and_names_a_boolean_of_the_row() {
+        let found: Vec<String> = problems(&[&NESTED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("nested_from"))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "function nested.aside.list: column name nests rows by program in nested_from, but it is not the primary column",
+                "function nested.missing.list: column name nests rows by gone in nested_from, but the row schema has no member of that name",
+                "function nested.word.list: column name nests rows by name in nested_from, but that member of the row is not a boolean",
+            ]
+        );
+    }
+
     #[test]
     fn a_column_with_a_level_is_described_by_the_row_schema() {
         let found: Vec<String> = problems(&[&SHADED], &[])
@@ -6975,6 +7998,32 @@ fn list_problem(kind: Kind, ui: &ScreenUi) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn admits_scope(params: &Schema, name: &str) -> bool {
+    let params = params.as_value();
+    let defs = params.get("$defs");
+    let Some(scope) = params
+        .get("properties")
+        .and_then(|properties| properties.get("scope"))
+        .and_then(|scope| dereferenced(scope, defs))
+    else {
+        return false;
+    };
+    let named = scope
+        .get("properties")
+        .is_some_and(|properties| properties.get(name).is_some());
+    let open = scope
+        .get("additionalProperties")
+        .is_some_and(|rest| rest != &Value::Bool(false));
+    named || open
+}
+
+fn opens_to_callers(action: &Access, screen: &Access) -> bool {
+    action.level >= screen.level
+        && (action.level >= Level::Admin
+            || screen.permission.is_none()
+            || screen.permission == action.permission)
 }
 
 fn takes_parameters(params: &Schema) -> bool {

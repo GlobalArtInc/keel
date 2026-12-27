@@ -96,9 +96,30 @@ EOF
   cat >"$dir/bin/systemctl" <<EOF
 #!/bin/sh
 echo "\$@" >>"$dir/systemctl.calls"
-if [ "\$1" = is-active ]; then
-  echo active
-fi
+verb=\$1
+shift
+for unit; do
+  case "\$unit" in -*) continue ;; esac
+  mark="$dir/stopped-\$unit"
+  state=active
+  boot=enabled
+  if [ -e "\$mark" ]; then
+    state=inactive
+    boot=disabled
+  fi
+  case "\$verb" in
+    is-active) echo "\$state" ;;
+    show) printf 'LoadState=loaded\nActiveState=%s\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1790000000\nUnitFileState=%s\n\n' "\$state" "\$boot" ;;
+    stop | disable) : >"\$mark" ;;
+    start | restart | enable) rm -f "\$mark" ;;
+    reload)
+      if [ "\$state" = inactive ]; then
+        echo "\$unit.service is not active, cannot reload." >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
 exit 0
 EOF
   cat >"$dir/bin/named-checkconf" <<EOF
@@ -123,7 +144,7 @@ EOF
 policy:
 $range_line
   file_roots: { notes: $dir/notes, zones: $dir/zones, named: $dir/named, www: $dir/www, transfer: $dir/transfer, vhosts: $dir/vhosts }
-  services: [named, nginx]
+  services: [named, nginx, vsftpd]
   checks: { named.check: ["$dir/bin/named-checkconf", "-z"], nginx.test: ["$dir/bin/nginx", "-t"] }
   products:
     demo: { user_prefix: dm_, drop_in_prefix: keel-demo-, classes: { note: { root: notes } } }

@@ -1,0 +1,284 @@
+{
+  "keel": 1,
+  "name": "kube.object.create",
+  "module": "kube",
+  "kind": "form",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.create"
+  },
+  "params": {
+    "title": "KubeObjectCreate",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "kube.cluster.options"
+        }
+      },
+      "namespace": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 63,
+        "x-ui": {
+          "help": "kube.object.create.help.namespace"
+        }
+      },
+      "text": {
+        "$ref": "#/$defs/Secret",
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "kube.object.create.help.text"
+        },
+        "maxLength": 524288
+      },
+      "agreed": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "help": "kube.object.create.help.agreed"
+        }
+      }
+    },
+    "required": [
+      "cluster",
+      "text"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "KubeObjectsMade",
+    "type": "object",
+    "properties": {
+      "created": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
+      "objects": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectMade"
+        }
+      },
+      "checkedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "created",
+      "objects",
+      "checkedAt"
+    ],
+    "$defs": {
+      "KubeObjectMade": {
+        "type": "object",
+        "properties": {
+          "line": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "endLine": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/$defs/KubeObjectCreateOutcome"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/KubeObjectCreateReason"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/KubeObjectRisk"
+            }
+          },
+          "manager": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KubeObjectOpening"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "line",
+          "endLine",
+          "kind",
+          "name",
+          "outcome",
+          "reasons",
+          "warnings",
+          "risks",
+          "leftOut"
+        ]
+      },
+      "KubeObjectCreateOutcome": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "later",
+          "exists",
+          "refused",
+          "closed",
+          "unchecked",
+          "created",
+          "unsent",
+          "lost"
+        ]
+      },
+      "KubeObjectCreateReason": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ]
+      },
+      "KubeObjectRisk": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/KubeObjectRiskCode"
+          },
+          "container": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "KubeObjectRiskCode": {
+        "type": "string",
+        "enum": [
+          "privileged",
+          "all_capabilities",
+          "sys_admin",
+          "host_path",
+          "host_process",
+          "host_pid",
+          "host_ipc",
+          "host_network",
+          "rights",
+          "admission",
+          "relay"
+        ]
+      },
+      "KubeObjectOpening": {
+        "type": "object",
+        "properties": {
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "screen",
+          "params"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.object.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "cluster",
+          "namespace",
+          "text",
+          "agreed"
+        ]
+      }
+    ],
+    "submit": "kube.object.create.submit"
+  }
+}

@@ -152,6 +152,8 @@ impl ListSource for PeerSource {
             heading: page.heading,
             notes: page.notes,
             footer: page.footer,
+            notice: page.notice,
+            columns: page.columns,
         })
     }
 }

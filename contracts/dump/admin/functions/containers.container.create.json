@@ -1,0 +1,324 @@
+{
+  "keel": 1,
+  "name": "containers.container.create",
+  "module": "containers",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.container.manage"
+  },
+  "params": {
+    "title": "ContainersContainerCreate",
+    "type": "object",
+    "properties": {
+      "image": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "x-ui": {
+          "help": "containers.image.hint.reference"
+        }
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63,
+        "x-ui": {
+          "help": "containers.container.hint.name"
+        }
+      },
+      "network": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 63,
+        "default": null,
+        "x-keel": {
+          "options": "containers.network.options"
+        },
+        "x-ui": {
+          "help": "containers.container.hint.network"
+        }
+      },
+      "port": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": null,
+        "x-ui": {
+          "unlimited": false,
+          "help": "containers.container.hint.port"
+        }
+      },
+      "serverPort": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint16",
+        "minimum": 1024,
+        "maximum": 65535,
+        "default": null,
+        "x-ui": {
+          "unlimited": false,
+          "help": "containers.container.hint.server_port"
+        }
+      },
+      "variables": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersNewVariable"
+        },
+        "maxItems": 256,
+        "default": [],
+        "x-ui": {
+          "control": "list",
+          "help": "containers.container.hint.variables"
+        }
+      },
+      "secrets": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersNewSecret"
+        },
+        "maxItems": 256,
+        "default": [],
+        "x-ui": {
+          "control": "list",
+          "help": "containers.container.hint.secrets"
+        }
+      },
+      "volumes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersNewMount"
+        },
+        "maxItems": 256,
+        "default": [],
+        "x-ui": {
+          "control": "list",
+          "help": "containers.container.hint.volumes"
+        }
+      },
+      "memory": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 6,
+        "maximum": 16777216,
+        "default": null,
+        "x-ui": {
+          "help": "containers.container.hint.memory"
+        }
+      },
+      "cpu": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double",
+        "minimum": 0.01,
+        "maximum": 1024.0,
+        "default": null,
+        "x-ui": {
+          "help": "containers.container.hint.cpu"
+        }
+      },
+      "restart": {
+        "$ref": "#/$defs/ContainersRestartWhen",
+        "default": "always"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "image",
+      "name"
+    ],
+    "$defs": {
+      "ContainersNewVariable": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 32768,
+            "default": "",
+            "x-keel": {
+              "secret": true
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "ContainersNewSecret": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "$ref": "#/$defs/Secret",
+            "x-keel": {
+              "secret": true
+            },
+            "x-ui": {
+              "control": "password"
+            },
+            "maxLength": 32768
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "ContainersNewMount": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "target"
+        ]
+      },
+      "ContainersRestartWhen": {
+        "type": "string",
+        "enum": [
+          "always",
+          "on-failure",
+          "no"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ContainersAccepted",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      },
+      "operation": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "task",
+      "operation",
+      "name",
+      "server"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.container.create.title",
+    "pages": [
+      {
+        "id": "container",
+        "fields": [
+          "image",
+          "name"
+        ]
+      },
+      {
+        "id": "access",
+        "fields": [
+          "network",
+          "port",
+          "serverPort"
+        ]
+      },
+      {
+        "id": "settings",
+        "fields": [
+          "variables",
+          "secrets"
+        ]
+      },
+      {
+        "id": "files",
+        "fields": [
+          "volumes"
+        ]
+      },
+      {
+        "id": "limits",
+        "fields": [
+          "memory",
+          "cpu",
+          "restart"
+        ]
+      }
+    ],
+    "fields": {
+      "serverPort": {
+        "show_if": {
+          "truthy": "port"
+        }
+      }
+    },
+    "submit": "containers.container.create.submit"
+  }
+}

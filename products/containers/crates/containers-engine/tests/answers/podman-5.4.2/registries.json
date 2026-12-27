@@ -1,0 +1,40 @@
+{
+  "mirrored.test": {
+    "Prefix": "mirrored.test",
+    "Location": "mirrored.test",
+    "Insecure": false,
+    "PullFromMirror": "",
+    "Mirrors": [
+      {
+        "Location": "mirror.test:5000",
+        "Insecure": true,
+        "PullFromMirror": ""
+      }
+    ],
+    "Blocked": false,
+    "MirrorByDigestOnly": false
+  },
+  "registry.test:5000": {
+    "Prefix": "registry.test:5000",
+    "Location": "registry.test:5000",
+    "Insecure": true,
+    "PullFromMirror": "",
+    "Mirrors": null,
+    "Blocked": false,
+    "MirrorByDigestOnly": false
+  },
+  "safe.test": {
+    "Prefix": "safe.test",
+    "Location": "safe.test",
+    "Insecure": false,
+    "PullFromMirror": "",
+    "Mirrors": null,
+    "Blocked": false,
+    "MirrorByDigestOnly": false
+  },
+  "search": [
+    "registry.fedoraproject.org",
+    "registry.access.redhat.com",
+    "docker.io"
+  ]
+}

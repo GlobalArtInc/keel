@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use keel_sdk::{ByteStream, KeelError};
-use keel_types::{Id, Level, PipeTicket, Principal};
+use keel_types::{Id, Level, PipeTicket, Principal, Via};
 use rand::TryRng;
 use rand::rngs::SysRng;
 use sha2::{Digest, Sha256};
@@ -68,8 +68,9 @@ impl Pipes {
         if self.readiness.is_draining() {
             return Err(KeelError::unavailable(ERROR_DRAINING));
         }
+        let person = person(principal);
         let mut state = self.state();
-        let held = state.held.get(&principal.id).copied().unwrap_or_default();
+        let held = state.held.get(&person).copied().unwrap_or_default();
         if held >= self.options.per_principal {
             return Err(
                 KeelError::limit_exceeded(ERROR_LIMIT).param("limit", self.options.per_principal)
@@ -90,11 +91,11 @@ impl Pipes {
             }
             return Err(KeelError::unavailable(ERROR_FULL));
         }
-        state.held.insert(principal.id, held + 1);
+        state.held.insert(person, held + 1);
         self.open.send_modify(|open| *open += 1);
         Ok(Place {
             pipes: self.clone(),
-            principal: principal.id,
+            person,
         })
     }
 
@@ -186,13 +187,13 @@ impl Pipes {
 
 pub(super) struct Place {
     pipes: Arc<Pipes>,
-    principal: Id,
+    person: Id,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         let mut state = self.pipes.state();
-        if let Entry::Occupied(mut held) = state.held.entry(self.principal) {
+        if let Entry::Occupied(mut held) = state.held.entry(self.person) {
             if *held.get() > 1 {
                 *held.get_mut() -= 1;
             } else {
@@ -309,6 +310,14 @@ impl Drop for Keeper {
     }
 }
 
+fn person(principal: &Principal) -> Id {
+    principal
+        .actor
+        .as_deref()
+        .filter(|actor| matches!(actor.via, Via::Su))
+        .map_or(principal.id, |actor| actor.id)
+}
+
 fn issue() -> Result<String, KeelError> {
     let mut bytes = [0u8; TICKET_LEN];
     SysRng.try_fill_bytes(&mut bytes).map_err(|error| {
@@ -369,5 +378,44 @@ mod tests {
         let early = pipes.claim("early").expect("a ticket in time");
         assert_eq!(*early.journey.reason.lock().unwrap(), Reason::Failed);
         assert!(pipes.claim("early").is_none());
+    }
+
+    #[test]
+    fn who_entered_other_sessions_has_the_places_of_one_and_each_client_of_a_neighbour_its_own() {
+        let options = PipeOptions {
+            per_principal: 1,
+            ..PipeOptions::default()
+        };
+        let pipes = Arc::new(Pipes::new(Readiness::new(), options));
+        let someone = || Principal {
+            id: Id::generate(),
+            ..auth::guest("en")
+        };
+        let (admin, first, second) = (someone(), someone(), someone());
+        let through = |via: Via, principal: &Principal| Principal {
+            actor: Some(Box::new(Principal {
+                via,
+                ..admin.clone()
+            })),
+            ..principal.clone()
+        };
+        let entered = |principal: &Principal| through(Via::Su, principal);
+        let place = pipes.reserve(&entered(&first)).expect("a place");
+        for over in [entered(&second), admin.clone()] {
+            let refused = pipes.reserve(&over).err().expect("no second place");
+            assert_eq!(refused.key(), ERROR_LIMIT);
+        }
+        assert!(pipes.reserve(&first).is_ok(), "the user keeps their own");
+        drop(place);
+        assert!(pipes.reserve(&entered(&second)).is_ok());
+
+        let link = Id::generate();
+        let asked = |principal: &Principal| through(Via::Peer(link), principal);
+        let place = pipes.reserve(&asked(&first)).expect("a place");
+        assert!(pipes.reserve(&asked(&second)).is_ok(), "another client");
+        let refused = pipes.reserve(&asked(&first)).err();
+        assert_eq!(refused.expect("no second place").key(), ERROR_LIMIT);
+        drop(place);
+        assert!(pipes.reserve(&asked(&first)).is_ok());
     }
 }

@@ -1,0 +1,83 @@
+{
+  "keel": 1,
+  "name": "containers.image.pull",
+  "module": "containers",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.image.manage"
+  },
+  "params": {
+    "title": "ContainersImagePull",
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "x-ui": {
+          "help": "containers.image.hint.reference"
+        }
+      }
+    },
+    "required": [
+      "reference"
+    ]
+  },
+  "result": {
+    "title": "ContainersAccepted",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      },
+      "operation": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "task",
+      "operation",
+      "name",
+      "server"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.image.pull.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "reference"
+        ]
+      }
+    ],
+    "submit": "containers.image.pull.submit"
+  }
+}

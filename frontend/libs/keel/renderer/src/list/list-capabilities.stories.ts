@@ -10,7 +10,7 @@ import {
   type KeelDecorator,
 } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
-import { expect, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { KeelScreenComponent } from '../screen';
 
 interface ListArgs {
@@ -25,6 +25,7 @@ const MESSAGES: Messages = {
     record: {
       list: { title: 'DNS records' },
       empty: 'No records yet',
+      anyType: 'any',
       column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL' },
       action: { delete: 'Delete' },
     },
@@ -33,6 +34,18 @@ const MESSAGES: Messages = {
       never: 'Never',
       column: { name: 'Method', state: 'State', linked: 'Linked', lastSignIn: 'Last sign-in' },
       action: { enable: 'Turn on' },
+    },
+    custom: {
+      list: { title: 'Certificates' },
+      column: { name: 'Name', namespace: 'Namespace', createdAt: 'Age' },
+    },
+    program: {
+      list: { title: 'Components' },
+      column: { name: 'Component', state: 'State', covers: 'Covers' },
+    },
+    workload: {
+      list: { title: 'Workloads' },
+      column: { name: 'Name', address: 'Address', external: 'External', image: 'Image' },
     },
   },
 };
@@ -69,6 +82,24 @@ const DESCRIPTOR: Descriptor = {
   },
 };
 
+const PINNED: Descriptor = {
+  ...DESCRIPTOR,
+  ui: {
+    title: 'story.record.list.title',
+    columns: [
+      { key: 'name', type: 'text', primary: true },
+      {
+        key: 'type',
+        type: 'tag',
+        hues: HUES,
+        filter: { options: Object.keys(HUES) },
+        pinned: 'story.record.anyType',
+      },
+      { key: 'value', type: 'text' },
+    ],
+  },
+};
+
 function row(id: string, name: string, type: string, value: string, fixed = false) {
   return { id, name, type, value, ttl: 300, fixed };
 }
@@ -85,6 +116,44 @@ const RECORDS = [
   row('r7', 'webhooks.live', 'CAA', '0 issue "letsencrypt.org"'),
   row('r8', 'webhooks.live', 'SOA', 'ns1.globalart.dev tech.globalart.dev 2026122401'),
   row('r9', '_tlsa', 'TLSA', '3 1 1 abcdef'),
+];
+
+const PROGRAMS_FUNC = 'story.program.list';
+
+const PROGRAMS: Descriptor = {
+  ...DESCRIPTOR,
+  name: PROGRAMS_FUNC,
+  ui: {
+    title: 'story.program.list.title',
+    columns: [
+      {
+        key: 'name',
+        type: 'text',
+        primary: true,
+        icon_from: 'icon',
+        nested_from: 'program',
+      },
+      { key: 'state', type: 'status', map: { on: 'success', off: 'neutral' } },
+      { key: 'covers', type: 'text' },
+    ],
+  },
+};
+
+function component(id: string, icon: string, name: string, state: string, covers: string) {
+  return { id, icon, name, state, covers, program: false };
+}
+
+function program(id: string, name: string, state: string, covers: string) {
+  return { id, icon: null, name, state, covers, program: true };
+}
+
+const PROGRAM_ROWS = [
+  component('web', 'globe', 'Web server', 'on', 'Sites, Certificates'),
+  program('nginx', 'nginx', 'on', 'Serves the sites'),
+  program('php', 'PHP 8.4', 'on', 'Runs the scripts of the sites'),
+  component('files', 'folder', 'Files', 'on', 'Files'),
+  component('ftp', 'upload', 'FTP server', 'off', 'FTP accounts'),
+  program('vsftpd', 'vsftpd', 'off', 'Serves the FTP accounts'),
 ];
 
 const METHODS_FUNC = 'story.method.list';
@@ -136,6 +205,56 @@ const METHOD_ROWS = [
   method('facebook', 'facebook', 'Facebook', 'off', null),
 ];
 
+const WORKLOADS_FUNC = 'story.workload.list';
+
+const WORKLOADS: Descriptor = {
+  ...DESCRIPTOR,
+  name: WORKLOADS_FUNC,
+  ui: {
+    title: 'story.workload.list.title',
+    columns: [
+      {
+        key: 'name',
+        type: 'link',
+        primary: true,
+        to: { screen: 'story.workload.get', params: { id: '$id' } },
+      },
+      { key: 'address', type: 'text' },
+      { key: 'external', type: 'text' },
+      { key: 'image', type: 'text' },
+    ],
+  },
+};
+
+function workload(id: string, name: string, address: string, external: string, image: string) {
+  return { id, name, address, external, image };
+}
+
+const WORKLOAD_ROWS = [
+  workload(
+    'w1',
+    'ingress-nginx-controller-admission-webhook',
+    '10.96.214.187',
+    '192.168.100.200',
+    '…/ingress-nginx/controller:v1.11.2@sha256:d5f8217feeac',
+  ),
+  workload(
+    'w2',
+    'checkout',
+    '10.96.0.10',
+    '89.235.182.84',
+    '…/shop/checkout-service-with-a-long-name:1.4.2',
+  ),
+  workload('w3', 'redis', '10.96.33.7', '', 'redis:7.4'),
+];
+
+function workloadRows(): KeelDecorator {
+  return withStoryList(
+    okEnvelope({ data: WORKLOAD_ROWS, total: WORKLOAD_ROWS.length, totals: null }),
+    WORKLOADS,
+  );
+}
+
 function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): KeelDecorator {
   return (story) => {
     const dump = keelDump('admin');
@@ -158,6 +277,57 @@ function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): Ke
       },
     };
   };
+}
+
+const CUSTOM_FUNC = 'story.custom.list';
+
+const CUSTOM: Descriptor = {
+  ...DESCRIPTOR,
+  name: CUSTOM_FUNC,
+  ui: {
+    title: 'story.custom.list.title',
+    columns: [
+      { key: 'name', type: 'text', primary: true },
+      { key: 'namespace', type: 'text' },
+      { key: 'createdAt', type: 'datetime', relative: true },
+    ],
+  },
+};
+
+function certificate(id: string, name: string, ready: boolean, issuer: string) {
+  return {
+    id,
+    name,
+    namespace: 'shop',
+    createdAt: '2026-12-01T10:00:00Z',
+    c0: ready,
+    c1: issuer,
+    c2: 3,
+  };
+}
+
+const CERTIFICATE_ROWS = [
+  certificate('c1', 'checkout-tls', true, 'letsencrypt-production'),
+  certificate('c2', 'docs-tls', false, ''),
+];
+
+function broughtColumns(): KeelDecorator {
+  return withStoryList(
+    okEnvelope({
+      data: CERTIFICATE_ROWS,
+      total: CERTIFICATE_ROWS.length,
+      totals: null,
+      columns: {
+        before: 'createdAt',
+        items: [
+          { key: 'c0', label: 'Ready', type: 'boolean', hidden: false },
+          { key: 'c1', label: 'Issuer', type: 'text', hidden: false },
+          { key: 'c2', label: 'Renewals', type: 'number', hidden: true },
+        ],
+      },
+    }),
+    CUSTOM,
+  );
 }
 
 const meta: Meta<ListArgs> = {
@@ -242,5 +412,208 @@ export const IconsEmptyWordsAndRowActions: Story = {
       METHOD_ROWS.length,
     );
     await expect(canvas.queryByRole('button', { name: 'Turn on' })).toBeNull();
+  },
+};
+
+export const NestedRows: Story = {
+  name: 'Rows nested under the rows they belong to',
+  args: { func: PROGRAMS_FUNC },
+  decorators: [
+    withStoryList(
+      okEnvelope({ data: PROGRAM_ROWS, total: PROGRAM_ROWS.length, totals: null }),
+      PROGRAMS,
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('nginx')).toBeInTheDocument();
+    await expect(canvasElement.querySelectorAll('.dressed_nested')).toHaveLength(3);
+    await expect(canvasElement.querySelectorAll('.dressed_parent')).toHaveLength(3);
+    await expect(canvasElement.querySelectorAll('keel-method-icon')).toHaveLength(3);
+  },
+};
+
+export const NoticeInThePlaceOfTheTable: Story = {
+  name: 'A notice in the place of the table',
+  decorators: [
+    withStoryList(
+      okEnvelope({
+        data: [],
+        total: 0,
+        totals: null,
+        notice: {
+          tone: 'warning',
+          title: 'The name server does not answer',
+          text: 'Start it on the server, then refresh the list.',
+          command: 'systemctl start named',
+          open: { label: 'Edit the server', screen: 'story.record.edit' },
+        },
+      }),
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('The name server does not answer')).toBeInTheDocument();
+    await expect(canvas.getByText('systemctl start named')).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Edit the server' })).toBeInTheDocument();
+    await expect(canvasElement.querySelector('phx-data-table')).not.toBeVisible();
+  },
+};
+
+export const PinnedFilter: Story = {
+  name: 'A filter that stays in sight',
+  decorators: [
+    withStoryList(okEnvelope({ data: RECORDS, total: RECORDS.length, totals: null }), PINNED),
+  ],
+  play: async ({ canvasElement }) => {
+    const pill = await within(canvasElement).findByRole('button', { name: /Type:\s?any/ });
+    pill.focus();
+    await userEvent.keyboard('{Enter}');
+    await expect(
+      await within(document.body).findByRole('dialog', { name: 'Type' }),
+    ).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await expect(pill).toHaveFocus();
+  },
+};
+
+export const LongNamesAddressesAndImages: Story = {
+  name: 'Long names, addresses and images at 1440',
+  args: { func: WORKLOADS_FUNC },
+  globals: { viewport: { value: 'desktop' } },
+  parameters: {
+    viewport: {
+      options: { desktop: { name: 'Desktop', styles: { width: '1440px', height: '900px' } } },
+    },
+  },
+  decorators: [workloadRows()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const name = await canvas.findByRole('link', {
+      name: 'ingress-nginx-controller-admission-webhook',
+    });
+    await expect(name).toHaveAttribute('href', expect.stringContaining('story.workload.get?id=w1'));
+    for (const address of ['10.96.214.187', '192.168.100.200']) {
+      const cell = canvas.getByText(address);
+      await expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+    }
+  },
+};
+
+export const LongNamesAddressesAndImagesOnAPhone: Story = {
+  name: 'Long names, addresses and images at 390',
+  args: { func: WORKLOADS_FUNC },
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+  decorators: [workloadRows()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByText('ingress-nginx-controller-admission-webhook'),
+    ).toBeInTheDocument();
+  },
+};
+
+const SCROLLED_FUNC = 'story.scrolled.list';
+
+const SCROLLED: Descriptor = {
+  ...DESCRIPTOR,
+  name: SCROLLED_FUNC,
+  ui: { ...WORKLOADS.ui!, search: ['name'], paging: 'scroll' },
+};
+
+const SCROLLED_ROWS = Array.from({ length: 300 }, (_, index) => ({
+  id: `s${index + 1}`,
+  name: `worker-${index + 1}`,
+  address: `10.96.0.${(index % 250) + 1}`,
+  external: '',
+  image: 'registry.example.com/worker:1.4',
+}));
+
+function scrolledRows(): KeelDecorator {
+  const pageOf = (count: number) =>
+    okEnvelope({ data: SCROLLED_ROWS.slice(0, count), total: SCROLLED_ROWS.length, totals: null });
+  return withStoryList([pageOf(200), pageOf(300)], SCROLLED);
+}
+
+async function readByScrolling(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  const last = await canvas.findByText('worker-200');
+  const search = canvas.getByRole('searchbox');
+  await expect(search).toBeVisible();
+  await expect(canvasElement.querySelector('phx-pagination')).toBeNull();
+  await userEvent.keyboard('/');
+  await expect(search).toHaveFocus();
+  await expect(search).toHaveValue('');
+  last.scrollIntoView();
+  await waitFor(() => expect(canvas.getByText('worker-300')).toBeInTheDocument(), {
+    timeout: 5000,
+  });
+}
+
+export const ReadByScrolling: Story = {
+  name: 'Read by scrolling at 1440',
+  args: { func: SCROLLED_FUNC },
+  globals: { viewport: { value: 'desktop' } },
+  parameters: {
+    viewport: {
+      options: { desktop: { name: 'Desktop', styles: { width: '1440px', height: '900px' } } },
+    },
+  },
+  decorators: [scrolledRows()],
+  play: async ({ canvasElement }) => readByScrolling(canvasElement),
+};
+
+export const ReadByScrollingOnAPhone: Story = {
+  name: 'Read by scrolling at 390',
+  args: { func: SCROLLED_FUNC },
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+  decorators: [scrolledRows()],
+  play: async ({ canvasElement }) => readByScrolling(canvasElement),
+};
+
+export const ColumnsBroughtByThePage: Story = {
+  name: 'Columns brought by the page at 1440',
+  args: { func: CUSTOM_FUNC },
+  globals: { viewport: { value: 'desktop' } },
+  parameters: {
+    viewport: {
+      options: { desktop: { name: 'Desktop', styles: { width: '1440px', height: '900px' } } },
+    },
+  },
+  decorators: [broughtColumns()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('letsencrypt-production')).toBeInTheDocument();
+    const headers = [
+      ...canvasElement.querySelectorAll<HTMLElement>('[role="columnheader"][data-column]'),
+    ].map((header) => header.dataset['column']);
+    await expect(headers).toEqual(['name', 'namespace', 'c0', 'c1', 'createdAt']);
+  },
+};
+
+export const ColumnsBroughtByThePageOnAPhone: Story = {
+  name: 'Columns brought by the page at 390',
+  args: { func: CUSTOM_FUNC },
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+  decorators: [broughtColumns()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('checkout-tls')).toBeInTheDocument();
+    await expect(canvas.queryByText('Renewals')).toBeNull();
   },
 };

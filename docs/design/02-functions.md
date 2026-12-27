@@ -100,10 +100,10 @@ What the `ui` block carries, as seen in the two examples in this document set:
 
 | Screen kind | Members                                                                                               |
 |-------------|-------------------------------------------------------------------------------------------------------|
-| list        | `title`, `search` (fields), `columns[]` (`key`, `type`, `to`, `links`, `hues`, `sortable`, `primary`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `fixed_if`, `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`, `count_from`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
+| list        | `title`, `search` (fields), `scope` (names), `columns[]` (`key`, `type`, `to`, `links`, `hues`, `sortable`, `primary`, `nested_from`, `total`, `map`, `filter` with `options` or `remote`, `pinned`, inline `edit` naming a function, per-column `access`), `fixed_if`, `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`, `count_from`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns), `paging` (`scroll` for a list without page numbers) |
 | form        | `title`, `read` (the `get` function that supplies current values), `pages[]` with field lists and `show_if`, drawn as sections of one page when there is more than one, each with an optional `hint` (an i18n key) or `hint_from` (a string member of the answer of `read`) shown beside its title and with notes: `note` before the fields and `note_after` under them, each `{ text, tone?, show_if?, command?, download?, download_label? }` with the tone `info` (default) or `warning`; per-field `readonly_if` / `required_if` / `recompute`, `multi` (fields allowed in group editing); `submit` and `submit_icon`, the text (an i18n key) and the icon of the button that sends the form |
 | wizard      | `pages[]`, each with `validate` naming the function that checks the step on the server and an optional `note` (`text` an i18n key, `command` literal text that is not translated and is shown with a copy button, `download` a `kind: download` function without parameters with `download_label` its i18n key, required with it), shown above the fields of the page; `result` after the final step: `redirect`, `task` or `download` |
-| action      | `title`; `result` when the call does not answer inline: `task` opens the progress modal on the `TaskRef` the dispatcher answers ([10-contracts.md](10-contracts.md)) |
+| action      | `title`; `result` when the call does not answer inline: `task` opens the progress modal on the `TaskRef` the dispatcher answers ([10-contracts.md](10-contracts.md)); `after`, `{ function }`, the screen to go to once the action has succeeded, set by `ActionScreen::after(func)` |
 
 A form is therefore a pair: the `get` function named in `ui.read` supplies the values, and the
 form function itself performs the write. A form with a key is read by that key. A form without a key may still name a `ui.read`, when that `get` has no required parameters (the settings form of a server, one per installation): the screen then calls it once, without parameters, when it opens, and the freeze refuses a keyless form whose reader is not a `get` or has required parameters, with the same message as a missing key. Parameters that the screen needs from the URL
@@ -144,7 +144,7 @@ What each kind means for the pipeline and the renderer:
 | `action`    | A write invoked from an action of a list or object screen, usually with `confirm`; in `mode: read` also the kind of a `recompute` or `pages[].validate` helper, which has no screen. |
 | `wizard`    | A write split into server-validated steps with a `result` after the last one.                                      |
 | `report`    | Bands and charts for the report renderer: `{ bands, charts }` with the parameters form above them.                 |
-| `options`   | `OptionsQuery { search, scope, limit, cursor, values? }` → `Choices { data: [Choice { value, label, hint?, icon?, group?, locked? }], more }` from `keel-types`, `limit` 20 by default and `value` a string; the source for remote selects and filters. `values` (at most 100, omitted when empty) asks for the choices of exactly those values as far as the caller may see them, under the same reach and level as the search and without `search` and `cursor`; a value the caller may not see is absent from the answer. Only an options function named by a `filter.remote` honours `values`, the others ignore it, so a client takes from the answer the values it asked for and copes with an answer that lacks them. |
+| `options`   | `OptionsQuery { search, scope, limit, cursor, values? }` → `Choices { data: [Choice { value, label, hint?, icon?, group?, locked?, tone?, absent?, tag? }], more, total? }` from `keel-types`, `limit` 20 by default and `value` a string; `total` is the number of all the choices the caller may see whatever the search and `limit`, and `tag` the key of a word shown beside the label, both given only by a function that has them; the source for remote selects and filters. `values` (at most 100, omitted when empty) asks for the choices of exactly those values as far as the caller may see them, under the same reach and level as the search and without `search` and `cursor`; a value the caller may not see is absent from the answer. Only an options function named by a `filter.remote` honours `values`, the others ignore it, so a client takes from the answer the values it asked for and copes with an answer that lacks them. |
 | `stream`    | `LogLine` frames over server-sent events on the raw route, for example a log tail; registered with `r.stream`.     |
 | `download`  | Returns `{ filename, content_type }` and streams a body; always behind a guard and an audit event.                  |
 | `upload`    | Multipart parameters; always behind a guard and an audit event.                                                    |
@@ -169,9 +169,10 @@ call that failed. Four things set it apart from other writes:
 
 The `before` hooks and the hooks of plugins speak at the opening alone; an open stream is not put
 to them again. They may change any parameter but the key: a hook that names another object fails
-the call with `keel.error.pipe_moved` before the handler runs. What a `before` hook adds is not
-validated at the opening, so a field above the caller's level or outside the schema is refused only
-when the access to the stream is checked again.
+the call with `keel.error.pipe_moved` before the handler runs. Unlike in other calls, what a
+`before` hook adds is admitted again as what a plugin adds is, the guards, the levels of the fields
+and the schema: a field above the caller's level or a value outside the schema fails the call before
+the handler runs, since every later check of the open stream would refuse it.
 
 The request and response shapes for `options`, `recompute`, group editing, wizard steps and
 download / upload / stream are tabulated in [10-contracts.md](10-contracts.md); how each kind is
@@ -205,18 +206,25 @@ only.
 
 ### List capabilities
 
-Four members of the list builder, all optional and left out of the descriptor while unused, so a
-list that does not use them has the descriptor it had before:
+The members of the list builder and of its page below are all optional and left out while unused, so
+a list that does not use them has the descriptor and the answer it had before:
 
 | Builder | Wire | What it does |
 |---------|------|--------------|
 | `Column::new(key, ColumnType::Tag).hues([(value, 1..=10)])` | `type: "tag"`, `hues` | a coloured pill with the value as its text; a hue outside 1 to 10, or `hues` on a column of another type, fails the registration |
-| `Column::to_if(condition, screen, params)` and `Column::plain_if(condition)` | `links: [{ when, screen?, params? }]` | ordered alternatives to `to`: the first whose condition holds for the row wins, `plain_if` shows the cell as text, none holding falls back to `to`; the screen names are checked when the registries are frozen like `to`, and `params` admit the same `$id` token as `to` |
-| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no row actions and no default action, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
+| `Column::to_if(condition, screen, params)` and `Column::plain_if(condition)` | `links: [{ when, screen?, params? }]` | ordered alternatives to `to`: the first whose condition holds for the row wins, `plain_if` shows the cell as text, none holding falls back to `to`; the screen names are checked when the registries are frozen like `to`, and `params` admit the same tokens as `to`: `$id`, `$<row field>` and `$screen.params.<name>`, but not `$selected`; a field the row schema lacks fails the registration |
+| `List::scope(["cluster"])` | `ui.scope` | the names of `scope` the source of the list reads, so that a menu whose switcher chooses one of them passes its value to the list ([05-modules.md](05-modules.md)); a name outside it is not refused, and a source that selects by a column still answers for a caller who is not shown it. An empty name, a name given twice and the reserved `search` fail the registration, a scope on a function that is not a list fails the freeze |
+| `MenuSwitcher::narrow(label, func, param)` | `switcher.narrow` of the menu item | a second choice under the switcher of a menu ([05-modules.md](05-modules.md)), of any number of the things inside the chosen one. `func` is a registered `options` function that takes the parameter of the switcher in its `scope`, and `param` is not that parameter, else the freeze fails; what the freeze can see is the schema of the parameters, and the open `scope` of `OptionsQuery` takes every name, so reading it is on the function. **A narrowing only narrows what is shown and is not a right**: the value comes from the address and the caller may write anything there, so a function that takes it checks by itself what the caller may read, exactly as it does without the parameter |
+| `List::continuous()` | `ui.paging: "scroll"` | the list is read by scrolling, without page numbers; the calls stay the same pages of the list query. On a function that is not a list it fails the freeze, and a shell that does not know the member draws the pages as before |
+| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no default action and no row actions but the `row_only` ones, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
 | `Action::params([(name, "$selected")])` | `params.<name>: "$selected"` | a button of the toolbar with the role `button` and a `screen` hands the form it opens the array of the keys of the selected rows; it is off with nothing selected and carries their number in its label; the freeze refuses it anywhere else (see [10-contracts.md](10-contracts.md)) |
 | `Action::count_from(func)` | `count_from` | the button shows the number `{ count }` that the `get` function answers, drawn like a count of the menu; the function takes no parameters and the button is one of the toolbar of a list (role `new` or `button`), else the freeze fails |
 | `Page::new(rows, total).heading(text).notes(lines)` | `heading`, `notes` of the page | `heading` replaces the title of the screen, `notes` are plain text lines shown above the table, or under the empty title when there is no row; both are absent from the answer when empty |
 | `Page::footer(text)` | `footer` of the page | one line, translated by the function, drawn after the totals at the foot of the list and not on an empty one; absent from the answer when unset |
+| `Page::notice(Notice::new(title).tone(tone).text(text).command(command).open(label, screen, params))` | `notice` of the page | why there is nothing to show: drawn in the place of the table, or above it when the answer has rows as well, and before `empty`. The texts are translated by the function, `command` is shown literally; `tone` is `warning` unless given. The kernel drops `open` for a caller who may not open its screen, as it does an action with a `screen`, and a screen that is not registered is dropped for everyone. An export takes the rows alone. A function puts into the title and text of a notice only what every level that may call it may read, and never a raw answer of a cluster or a server |
+| `Page::columns(PageColumns { before, items })` | `columns` of the page | columns the descriptor cannot know, because only the answer names them: each has a key of the row, a label shown as it is, a type (`text`, `number` or `boolean`) and whether it is hidden at first; `before` is the declared column they stand in front of. They take no sorting and no filter ([10-contracts.md](10-contracts.md)); absent from the answer when unset |
+| `Column::pinned(empty)` | `pinned` of the column | the filter of the column also stands in the header of the list as a pill; `empty` is the key of the words for "nothing chosen", which must exist like any key of the screen. On a column without a `filter` it fails the registration, and a column cut for the caller takes its pill along |
+| `Column::filter_unless(param)` | `unless` of the `filter` of the column | the list offers no filter for the column while the `scope` of the screen has a value for that parameter, because the same choice then stands elsewhere, in the menu; the pill of `pinned` goes by the same rule, while the column and its sorting stay. The parameter must be one `List::scope` names and the column must have a filter, else the registration fails. It is a rule of the screen: the server accepts the filter as before |
 | `Column::new(key, ColumnType::Bytes)` | `type: "bytes"` | a whole number of bytes, told in B to TiB; sorting and totals use the number |
 | `Column::new(key, ColumnType::Tags)` | `type: "tags"` | an array of strings as chips; `sortable`, `edit`, `total` and `filter` on it fail the registration |
 
@@ -340,7 +348,7 @@ the kernel:
   property of the items; every field whose control is `textarea` is a string; every `x-ui.helpFrom`
   names a string member of the result of the `ui.read` function, which the form must have, as does
   every `hint_from` of a page; every field whose control is `checkbox` is a boolean and every
-  `x-ui.caption` belongs to a `checkbox`; every `x-ui.beside` stands on a checkbox with a caption and names an earlier checkbox of the same page that is not beside another; every `select` on an array of strings has an options function or an `enum`; `x-ui.notice` stands only in the result of a `form` or an `action`, outside any list, on an array of strings, and on no parameter; `submit_icon` is in the icon set, and the condition of a
+  `x-ui.caption` belongs to a `checkbox`; every `x-ui.beside` stands on a checkbox with a caption and names an earlier checkbox of the same page that is not beside another; every `select` on an array of strings has an options function or an `enum`; `x-ui.notice` stands only in the result of a `form` or an `action`, outside any list, on an array of strings, and on no parameter; `submit_icon` is in the icon set; `ui.after` stands on an `action` and names a `list`, `get` or `form` function that has a screen, is not internal, has no required parameters and asks for no higher level and no other permission than the action, so whoever may call the action may open it (from the level `admin` up every permission is held); `ui.paging` stands on a list; and the condition of a
   note names fields of the form only; an
   action whose confirmation has `input: name` is a row action or has the role `delete`, is not
   `group`, and belongs to a list with a primary column.
@@ -420,6 +428,8 @@ A function declares `mode: read | write`, and the mode decides which stages exis
 4. **Idempotency.** Write mode only: a repeated `Idempotency-Key` is either replayed or
    rejected with `409`. A replay ends the call here; nothing below runs again. A function that
    requires the key refuses a call without one here, after its parameters were validated.
+   The browser repeats a call by itself only when it carries a key, so it sends one for a
+   `write` function alone, and none when it cannot read the description of the function.
 5. **Before hooks.** Outside the transaction, with a timeout; they may read, enrich the
    parameters, veto, or wait on the network. This is the stage open to plugins.
 6. **Transaction.** Write mode only: the kernel opens the transaction that `call.tx()` exposes; a
@@ -450,6 +460,49 @@ connection from the pool without a transaction.
 
 There is no read-only mode of an installation.
 
+### A write that began runs to its end
+
+The dispatcher runs a call of a `mode: write` function in a task of its own, from the guards to the
+hand-over of its `after_commit` callbacks, and the request only waits for the answer. A client that
+closes its connection therefore loses the answer and nothing else: the change is committed or rolled
+back whole, its audit event is raised and its callbacks run. Without this a request dropped while
+`COMMIT` was on its way to the database left the change without its audit row and its callbacks. A
+panic of the handler reaches whoever waits as it would without the task.
+
+- A `form`, `action`, `wizard` or `upload` declared `mode: read` changes the world without a
+  transaction of its own: through the `Caller`, on a cluster, at a neighbour. It runs apart as well,
+  so a lost connection does not stop it between two steps. A call of a guest stays in the request,
+  since a stranger must not pile up work that outlives its connection.
+- Every other `mode: read` call stays in the request, so closing the connection cancels a long read;
+  so do a `download` and a `stream`, which are audited and open no transaction.
+- A nested `call.invoke` shares the transaction of the outer call and stays in its task. A write
+  through the `Caller` has its own transaction and its own task, awaited in place, so the order of the
+  steps does not change. It is committed or rolled back on its own: a parent that is cut, fails or
+  runs out of its time afterwards takes nothing of it back, and the answer of the parent does not tell
+  that it stands.
+- A call that runs as a job stays in the task of its worker: the grace of the worker's stop relies on
+  cutting it, since the job is then marked `interrupted` and may run again.
+- At most 128 writes from outside run apart at once, and guests hold at most 32 of these places, so
+  strangers cannot stop the writes of the people inside. A call waits for a free place in its own
+  request, so a client that goes away leaves the queue, and connections opened and dropped cannot pile
+  up more writes than that. After 10 seconds without a place the call is refused with
+  `503 keel.error.unavailable`, and nothing of it has run. A call through the `Caller` takes a place
+  when one is free and never waits for it, because the call it serves may hold one: without a place it
+  runs in a task of its own all the same. The transactions among them are bounded by the pool
+  ([04-storage.md](04-storage.md)).
+- The opening of a byte stream runs apart as well and takes none of these places: it has a place of
+  its own among the byte streams, taken before the function runs. It ends at the time limit of its
+  function, or after 30 seconds where that names none. A client that goes away meanwhile leaves an
+  opening that is finished and audited; its stream is then closed at once as `unclaimed` and the
+  place is free ([10-contracts.md](10-contracts.md), "Byte streams").
+- The `mode: read` calls that run apart have 128 places of their own and never wait for one: without a
+  free place the call stays in the request. Slow work outside the panel thus never holds back a write.
+- The body of a request, an upload included, is read whole before the call begins, so a slow client
+  holds no place while it sends.
+
+A stop waits for these tasks and for the `after_commit` callbacks
+([09-operations.md](09-operations.md)).
+
 ### Guards
 
 The guard stage runs the checks a function's `access` and its registrations imply:
@@ -474,7 +527,8 @@ The guard stage runs the checks a function's `access` and its registrations impl
   a protection: it refuses only a call that enters from outside, the control socket included. A
   nested `invoke`, a call through `Caller` (cron and the kernel, `Via::Internal`), a call inside a
   task and a call under `Scope::Peer` pass, so what already exists keeps working and work that was
-  queued ends.
+  queued ends. Whether the services behind the component stop is not the guard's question: a task
+  does that after the change ([05-modules.md](05-modules.md)).
 - **Token scope.** An API token or a peer token may be limited to a mask of functions, a level
   ceiling and on-behalf rights; a token scoped to one function receives `403` on another,
   `keel.error.token_scope` with the function in `params`, and a read-only token receives
@@ -550,8 +604,18 @@ refuses a `checkBy` naming no sibling, and a form checks such a field again when
 changes. A
 `secret` field is accepted on input and masked everywhere on output, including the audit record:
 the kernel replaces its value with `***` in every response, in the record an `Idempotency-Key`
-replays from and in the audit event, whatever type the handler returned it as. A `once` field is
-the complement for a value the caller must see exactly one time: the kernel answers it in the
+replays from and in the audit event, whatever type the handler returned it as. A value that is
+not of the shape its schema gives, a string or an array where an object with a `secret` field is
+declared, is replaced whole, the parameters themselves included: the call is refused, and what was
+sent still does not reach the audit record. In a parameter with `format: uri` the audit record and
+the stored parameters of a task keep the address without what may be secret in it: the login before
+the host becomes `***`, and so do the query and the fragment, whole: `https://***@host/path?***`. The
+login is looked for only before the first `/`, `\`, `?` or `#`; an `@` after it belongs to the path and
+leaves the host as it is. What does not read as `scheme://host` with a port of digits becomes `***` as
+a whole; a colon without a port does not read so either, for `https://https://login:password@host` has
+one, and neither does a host that is `http` or `https` itself, as in `https://https/login:password@host`.
+So a login typed into an address is not kept even when the call is refused. Responses are not
+touched by this rule. A `once` field is the complement for a value the caller must see exactly one time: the kernel answers it in the
 response of the call that produced it and replaces it with `***` in the same stored copies, so a
 replay by `Idempotency-Key` answers the rest of the result with that value masked and no table
 of the kernel ever holds it.
@@ -621,12 +685,13 @@ the list when a matching `data.invalidate` arrives, filtered by the principal's 
 ### `Idempotency-Key`
 
 The kernel, not the module, implements idempotent writes. A client sends `Idempotency-Key` on a
-write call; the kernel records the key together with the principal, the function and a hash of
-the request body, and the response once it exists. A repeat with the same key and the same body
-is answered with the stored response and the header `X-Keel-Idempotent-Replay`; a repeat with the
-same key and a different body is `409` with `code: idempotency_mismatch`. The records live in
-`keel_idempotency` with an expiry (see [04-storage.md](04-storage.md)). Because the stage sits
-before the hooks and the handler, a replay costs no hook, no transaction and no second event.
+write call; the kernel records the key together with the principal, the function and a keyed
+fingerprint of the request body, and the response once it exists. A repeat with the same key and
+the same body is answered with the stored response and the header `X-Keel-Idempotent-Replay`; a
+repeat with the same key and a different body is `409` with `code: idempotency_mismatch`. The
+records live in `keel_idempotency` with an expiry (see [04-storage.md](04-storage.md)). Because the
+stage sits before the hooks and the handler, a replay costs no hook, no transaction and no second
+event.
 
 The details the mechanism fixes:
 
@@ -641,7 +706,8 @@ The details the mechanism fixes:
   transaction, or of the transaction that queues the job of a `result: task` function, reads the
   record again under it and replays or refuses what the first call committed, so the handler runs
   once; the repeat's `before` hooks have run by then, and the wait is bounded by the function's own
-  timeout.
+  timeout. The same holds after a lost connection: the first call goes on without its client, and the
+  repeat waits for it and replays its response.
 - A keyed call of a `result: task` function inserts its job through that transaction with
   `TaskRunner::enqueue(db, spec)`, writes the record in it, commits, and only then calls
   `TaskRunner::wake(id)`, which publishes the job's state and wakes the worker; so the job and the
@@ -657,8 +723,20 @@ The details the mechanism fixes:
   job `cron.idempotency.prune`, so a composition without `cron` keeps expired records, which are
   never replayed and are taken over by the next call with their key.
 - A key is 1 to 255 printable ASCII characters, otherwise the write answers `422` with
-  `keel.error.idempotency_key`. The request hash covers the caller's level beside the canonical
-  parameters, so a key replays only at the level its answer was stripped for.
+  `keel.error.idempotency_key`. The request fingerprint covers the principal, the key, the
+  function and the caller's level beside the canonical parameters, so a key replays only at the
+  level its answer was stripped for.
+- The parameters may carry a password whose neighbours in the call are easy to guess, so the
+  fingerprint is not a plain digest a reader of the database could test guesses against: it is
+  HMAC-SHA-256 under a key derived from the installation's data key
+  ([04-storage.md](04-storage.md)), recorded as `v1:<hex>`. The principal, the key and the function
+  are part of its input, so whoever reads the database cannot test a guess by sending it in another
+  call, even one under the same principal, and comparing the two records. A record without the mark
+  comes from an earlier release and is compared with the SHA-256 of the level and the parameters
+  alone; every new record is keyed. The records of earlier releases stay a plain SHA-256 until they
+  expire, and in copies of the database taken before then for good. Both comparisons take constant
+  time. A composition without a data key, which no installation is, refuses a keyed write with `500
+  internal` instead of recording a plain digest.
 - A function declares `.idempotent(Idempotency::Required)`, which puts `idempotency: required` in
   its descriptor and a required `Idempotency-Key` header in its OpenAPI operation; a call without a
   key then answers `422 validation` with `keel.error.idempotency_required`, except a call through
@@ -675,7 +753,7 @@ requires the key for ([07-ecosystem.md](07-ecosystem.md)).
 
 After commit or rollback the kernel raises an in-process audit event carrying who called
 (principal and, under `su` or on-behalf, the actor), what, with which parameters — `secret`
-fields masked — and how it ended. The event is raised for failed calls as well, which is the
+fields and the logins and queries inside addresses masked — and how it ended. The event is raised for failed calls as well, which is the
 reason it is not written inside the transaction: an audit row inside a rolled-back transaction
 would vanish with it. A write call that fails at any stage after its name resolved — a guard, the
 validation, a hook — is audited with that failure as its outcome; an idempotent replay executes
@@ -686,8 +764,10 @@ audit write. For read functions the event is off by default. The event also carr
 `Client` of the request, the `subject` — the key parameter of a keyed function as text — and the
 `result` of a committed form function that has a key, masked like the parameters with `once`
 fields as well, so an object edit records what it left behind while the results of key-less
-forms never reach the trail; the `before` snapshot of the object-history screen stays `NULL` at
-M1, and both snapshots are described with the module in [05-modules.md](05-modules.md).
+forms never reach the trail. Another function carries its masked result only when it asks for it
+with `.audit_result()`, as `keel.component.on` and `off` do to name the services they concern. The
+`before` snapshot of the object-history screen stays `NULL` at M1, and both snapshots are described
+with the module in [05-modules.md](05-modules.md).
 
 ### Fields of a component that is turned off
 
@@ -712,7 +792,18 @@ only then `dns.apply(&ctx, &row)` renders the zone file. This keeps the transact
 keeps a slow or failed external step from leaving the database undecided. A task is the vehicle
 when the work must survive a restart, report progress or be cancelled (see
 [05-modules.md](05-modules.md)); the design does not define retry semantics for a failed
-`after_commit` callback beyond that.
+`after_commit` callback beyond that. A stop waits for the callbacks that run, as long as
+[09-operations.md](09-operations.md) says.
+
+A change of the software of the host runs for minutes in a unit of its own, and a task follows it
+with `keel_host::api::follow_software(task, host, job)`. It asks the agent for the progress of the
+job once a second, writes its log into the log of the task, reports the steps as progress under
+`host.software.step.*`, says in the log which program holds the package system while the job waits
+for it, and returns when the job is done, or fails with the key and the text of the agent when the
+job failed or was interrupted. An agent that cannot be reached is asked again for 60 s. The job
+lives in the agent: a task that runs again after a restart of the panel follows the same job when
+its caller keeps the job id in the checkpoint, and it writes the log from the start again.
+Cancelling the task stops the following only, and the log says that the change goes on.
 
 ### Limits
 
@@ -720,8 +811,8 @@ Per function, declared on the definition:
 
 | Limit             | Effect                                                                                        |
 |-------------------|-----------------------------------------------------------------------------------------------|
-| `timeout`         | Upper bound on the call.                                                                       |
-| `max_page_size`   | Cap on `ListQuery.page_size` for lists.                                                        |
+| `timeout`         | Upper bound on the call up to its commit: a handler over it is cut and its transaction rolled back, while a `COMMIT` that was sent is waited for, so the answer never says `keel.error.timeout` about a change of the call itself that stands; what the handler wrote through the `Caller` before the bound was committed on its own and stays. The queueing of a job by a `result: task` function is inside the bound. |
+| `max_page_size`   | Cap on `ListQuery.page_size` for lists: 200 when it is not declared, 1000 for a list whose screen is `continuous()`. |
 | `default_sort`    | Sort applied when the query carries none.                                                      |
 | `batch_threshold` | A group-edit or batch call with more ids than this is not executed inline: it becomes a task with progress and log, one call and one transaction per chunk, after the ownership guard admitted every id. The same member on `keel.export` is its row threshold: an export of more rows becomes a task whose result carries a `download` ([10-contracts.md](10-contracts.md)). Without a `TaskRunner` in the composition the threshold is inert and the batch runs inline. |
 

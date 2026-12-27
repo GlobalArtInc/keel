@@ -1,0 +1,38 @@
+name: cloud
+x-common: &common
+  restart: unless-stopped
+  networks: [inner]
+services:
+  app:
+    <<: *common
+    image: nextcloud:32-apache
+    ports: ["127.0.0.1:8081:80"]
+    env_file: .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_HOST_PASSWORD: ${REDIS_PASSWORD:?set the password of redis}
+    secrets: [admin]
+    volumes:
+      - nextcloud:/var/www/html
+      - /srv/media:/media:ro
+    depends_on:
+      - redis
+  redis:
+    <<: *common
+    image: redis:8.4-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
+    healthcheck:
+      test: redis-cli -a "$REDIS_PASSWORD" ping | grep PONG
+      interval: 30s
+    networks:
+      inner:
+        aliases: [cache]
+networks:
+  inner:
+    driver: bridge
+volumes:
+  nextcloud:
+    name: nextcloud_data
+secrets:
+  admin:
+    content: ${DB_PASSWORD}

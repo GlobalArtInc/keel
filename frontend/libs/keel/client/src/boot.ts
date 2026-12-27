@@ -60,6 +60,15 @@ export class KeelBoot {
     }
   }
 
+  keepZone(id: string, tz: string): void {
+    const held = this.held();
+    const principal = held?.body.principal;
+    if (!held || principal?.id !== id || principal.tz) {
+      return;
+    }
+    this.held.set({ ...held, body: { ...held.body, principal: { ...principal, tz } } });
+  }
+
   drop(): void {
     this.pending = null;
     this.again = false;

@@ -1,40 +1,53 @@
-import { Component, ElementRef, afterRenderEffect, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  afterRender,
+  computed,
+  effect,
+  inject,
+  linkedSignal,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
-import { KeelBoot, KeelI18n, KeelProblems } from '@globalart/keel/client';
+import { KeelBoot, KeelI18n, KeelProblems, PROBLEM_LIST } from '@globalart/keel/client';
 import { unreachable } from '@globalart/keel/forms';
 import type { BootBrand } from '@globalart/keel/meta';
-import { describeError } from '@globalart/keel/renderer';
+import { KeelAsideCover, describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
-  PhxBrandLogoComponent,
   PhxIconButtonComponent,
   PhxLayoutComponent,
   PhxSidebarComponent,
   PhxSidebarGroupComponent,
   PhxSidebarItemComponent,
   PhxTabBarComponent,
-  PhxTabComponent,
-  PhxTabGroupComponent,
   PhxTabsService,
   PhxTextButtonComponent,
   PhxToastService,
 } from '@globalart/phoenix-ui';
 import { filter, map } from 'rxjs';
+import { HOME_URL } from '../guard';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
 import { KeelWorkspace } from '../workspace/workspace';
-import { KeelBrandComponent, markImage } from './brand.component';
-import {
-  brandOf,
-  problemKeysOf,
-  screenFunc,
-  sectionEntryOf,
-  sidebarOf,
-  type MenuEntry,
-} from './sidebar';
+import type { AreaLink, MenuHit } from './area-view';
+import { areaOfFunc } from './areas';
+import { KeelAreasComponent, type AreaClick } from './areas.component';
+import { KeelMenuHeadComponent } from './menu-head.component';
+import { KeelMenuHitsComponent, type HitClick } from './menu-hits.component';
+import { KeelProductChoices } from './product-choices';
+import { KeelProductHeadComponent } from './product-head.component';
+import type { ProductEntry } from './product-menu';
+import { KeelProductMenu } from './product-menu.service';
+import { KeelProductShownComponent } from './product-shown.component';
+import { brandOf, leavesOf, problemKeysOf, type MenuEntry } from './sidebar';
 
-export const MENU_KEY = 'menu.system';
 export const ACTING_AS_KEY = 'keel.shell.acting_as.banner';
 export const ACTING_EXIT_KEY = 'keel.shell.acting_as.exit';
 export const SIDEBAR_STORAGE_KEY = 'keel-sidebar-collapsed';
@@ -43,6 +56,18 @@ export const REFRESH_LABEL_KEY = 'keel.shell.workspace.refresh';
 export const OPEN_NEW_LABEL_KEY = 'keel.shell.workspace.open_new';
 
 const NO_BRAND: BootBrand = { name: '', hue: 0, chroma: 0 };
+const NARROW_CHOICE = 'phx-sidebar keel-product-narrow .narrow';
+const ACTIVE_TAB = 'phx-tab-bar [role="tab"][aria-selected="true"]';
+const FIRST_HIT = 'keel-menu-hits a.hit';
+const OVERLAY = '.cdk-overlay-container';
+
+function keepInPlace(element: HTMLElement, top: number): void {
+  const moved = element.getBoundingClientRect().top - top;
+  const scroller = element.closest('.menu');
+  if (moved !== 0 && scroller !== null) {
+    scroller.scrollTop += moved;
+  }
+}
 
 export function plainClick(event: MouseEvent): boolean {
   return (
@@ -63,51 +88,135 @@ export function plainClick(event: MouseEvent): boolean {
     PhxSidebarComponent,
     PhxSidebarGroupComponent,
     PhxSidebarItemComponent,
-    PhxBrandLogoComponent,
     PhxBannerComponent,
     PhxIconButtonComponent,
     PhxTabBarComponent,
-    PhxTabComponent,
-    PhxTabGroupComponent,
     PhxTextButtonComponent,
     KeelRailComponent,
-    KeelBrandComponent,
+    KeelAreasComponent,
+    KeelMenuHeadComponent,
+    KeelMenuHitsComponent,
+    KeelProductHeadComponent,
+    KeelProductShownComponent,
   ],
+  providers: [KeelProductChoices, KeelProductMenu],
   template: `
-    <phx-layout [storageKey]="storageKey">
-      <phx-sidebar phxSidebar density="compact" [label]="menuLabel()">
-        <phx-brand-logo [alt]="brand().name">
-          <keel-brand phxLogoFull size="menu" [brand]="brand()" />
-          <span phxLogoMark class="mark" aria-hidden="true">
-            @if (brand().mark; as mark) {
-              <span class="glyph" [style.--keel-brand-mark]="markImage(mark)"></span>
-            } @else {
-              {{ brand().initial }}
-            }
-          </span>
-        </phx-brand-logo>
-        @for (group of groups(); track group.id) {
-          <phx-sidebar-group class="group" [ariaLabel]="group.label" [attr.data-group]="group.id">
-            @for (entry of group.items; track entry.func) {
-              <phx-sidebar-item
-                [label]="entry.label"
-                [icon]="entry.icon"
-                [href]="entry.url"
-                [badge]="badgeOf(entry)"
-                [active]="isActive(entry)"
-                actionIcon="external-link"
-                [actionLabel]="openNewLabel()"
-                [attr.data-func]="entry.func"
-                (click)="open($event, entry)"
-                (action)="openInNewTab(entry)"
+    <phx-layout [storageKey]="storageKey" [class.covered]="covered()" [class.striped]="striped()">
+      <div
+        #side
+        phxSidebar
+        class="side"
+        [class.striped]="striped()"
+        [attr.inert]="outOfReach()"
+        (mouseenter)="peek()"
+        (mouseleave)="unpeek($event)"
+      >
+        @if (striped()) {
+          <keel-areas
+            [areas]="areas()"
+            [brand]="brand()"
+            [home]="home()"
+            (openArea)="openArea($event)"
+            (openHome)="goHome($event)"
+          />
+        }
+        <phx-sidebar
+          density="compact"
+          [searchable]="false"
+          [label]="menuName()"
+          [attr.data-menu]="shownId()"
+        >
+          <keel-menu-head
+            phxSidebarLogo
+            [name]="striped() ? menuName() : null"
+            [brand]="brand()"
+            [(query)]="query"
+            (openHome)="goHome($event)"
+            (enter)="openFirstHit()"
+            (down)="focusFirstHit()"
+          />
+          @let view = product.view();
+          @if (searching()) {
+            <keel-menu-hits [hits]="hits()" (openHit)="openHit($event)" />
+          } @else if (view) {
+            @if (view.switcher; as switcher) {
+              <keel-product-head
+                [switcher]="switcher"
+                (listed)="product.reload()"
+                (choose)="product.choose($event)"
+                (follow)="product.follow($event)"
+                (narrowTo)="product.narrowTo($event)"
               />
             }
-          </phx-sidebar-group>
-        }
-      </phx-sidebar>
-      <keel-rail phxRail />
+            @for (block of view.blocks; track $index) {
+              <phx-sidebar-group
+                class="group"
+                [divided]="!$first"
+                [ariaLabel]="view.name"
+                [attr.data-group]="view.id"
+              >
+                @for (entry of block; track entry.path) {
+                  @if (entry.tabs.length > 0) {
+                    <phx-sidebar-item
+                      class="branch"
+                      [attr.data-branch]="entry.path"
+                      [label]="entry.label"
+                      [icon]="entry.icon"
+                      [badge]="badgeOf(entry)"
+                      [active]="
+                        (railed() || !product.isOpen(entry)) && holds(entry, view.highlighted)
+                      "
+                      [expanded]="product.isOpen(entry)"
+                      (expandedChange)="toggleBranch(entry, $event)"
+                    >
+                      @for (child of entry.tabs; track child.path) {
+                        <phx-sidebar-item
+                          class="kid"
+                          [label]="child.label"
+                          [icon]="null"
+                          [href]="child.url"
+                          [disabled]="child.disabled"
+                          [badge]="badgeOf(child)"
+                          [active]="view.highlighted === child.func"
+                          actionIcon="external-link"
+                          [actionLabel]="openNewLabel()"
+                          [attr.data-func]="child.func"
+                          (click)="open($event, child)"
+                          (action)="openInNewTab(child)"
+                        />
+                      }
+                    </phx-sidebar-item>
+                  } @else {
+                    <phx-sidebar-item
+                      [label]="entry.label"
+                      [icon]="entry.icon"
+                      [href]="entry.url"
+                      [disabled]="entry.disabled"
+                      [badge]="badgeOf(entry)"
+                      [active]="view.highlighted === entry.func"
+                      actionIcon="external-link"
+                      [actionLabel]="openNewLabel()"
+                      [attr.data-func]="entry.func"
+                      (click)="open($event, entry)"
+                      (action)="openInNewTab(entry)"
+                    />
+                  }
+                }
+              </phx-sidebar-group>
+            }
+          }
+        </phx-sidebar>
+      </div>
+      <keel-rail phxRail [attr.inert]="outOfReach()" />
       @if (actor()) {
-        <phx-banner phxLayoutBanner class="acting" status="warning" role="status" data-acting-as>
+        <phx-banner
+          phxLayoutBanner
+          class="acting"
+          status="warning"
+          role="status"
+          data-acting-as
+          [attr.inert]="outOfReach()"
+        >
           {{ actingText() }}
           <button
             phxBannerActions
@@ -123,6 +232,7 @@ export function plainClick(event: MouseEvent): boolean {
       }
       <phx-tab-bar
         phxTabBar
+        [attr.inert]="outOfReach()"
         [tabs]="tabs.tabs()"
         [activeId]="tabs.activeId()"
         [label]="tabsLabel()"
@@ -141,23 +251,11 @@ export function plainClick(event: MouseEvent): boolean {
           (click)="workspace.refresh()"
         ></button>
       </phx-tab-bar>
-      @if (section(); as entry) {
-        <phx-tab-group
-          class="section-tabs"
-          [label]="entry.label"
-          [selectedIndex]="selectedTab()"
-          (change)="openTab($event.index)"
-        >
-          @for (tab of entry.tabs; track tab.func) {
-            <phx-tab
-              [label]="tab.label"
-              [icon]="tab.icon"
-              [badge]="problems.badge(tab.problem)"
-              [attr.data-func]="tab.func"
-            />
-          }
-        </phx-tab-group>
-      }
+      <keel-product-shown
+        [attr.inert]="outOfReach()"
+        [value]="product.shownOnly()"
+        (showAll)="showAll()"
+      />
       <router-outlet />
     </phx-layout>
   `,
@@ -172,54 +270,54 @@ export function plainClick(event: MouseEvent): boolean {
       }
     }
     phx-layout {
-      --phx-sidebar-width: 200px;
+      --phx-sidebar-width: 264px;
       --phx-sidebar-width-collapsed: 56px;
       --phx-rail-width: 56px;
     }
-    .mark {
-      display: inline-grid;
-      place-items: center;
-      width: 28px;
-      height: 28px;
-      font: var(--phx-heading-14);
-      color: var(--phx-ink-on-status);
-      background-color: var(--phx-accent);
-      border-radius: var(--phx-radius-medium);
+    phx-layout.striped {
+      --phx-sidebar-width: 300px;
+      --phx-sidebar-width-collapsed: 100px;
     }
-    .glyph {
-      width: 16px;
-      height: 16px;
-      background: var(--phx-ink-on-status);
-      mask-image: var(--keel-brand-mark);
-      mask-repeat: no-repeat;
-      mask-position: center;
-      mask-size: contain;
+    .side {
+      height: 100%;
+      min-height: 0;
+    }
+    .side.striped {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr);
+      grid-template-columns: 100px auto;
+    }
+    .side.striped phx-sidebar {
+      --phx-sidebar-width: 200px;
+      --phx-sidebar-width-collapsed: 0px;
+    }
+    phx-layout.mobile .side.striped {
+      grid-template-columns: 100px auto;
+    }
+    phx-layout.mobile .side.striped phx-sidebar {
+      --phx-sidebar-width: 222px;
+    }
+    phx-layout.mobile .side.striped keel-areas:not(.open) {
+      transform: translateX(-322px);
+    }
+    phx-layout.mobile .side.striped phx-sidebar:not(.open) ::ng-deep .panel {
+      transform: translateX(calc(-100% - 100px));
     }
     phx-sidebar.dense ::ng-deep .panel > .header {
       display: flex;
-      gap: 8px;
+      gap: 4px;
       align-items: center;
       height: 56px;
-      padding: 12px;
+      padding: 12px 9px 12px 5px;
       --phx-control-height: 32px;
     }
     phx-sidebar.dense ::ng-deep .panel > .header .logo {
       flex: 1 1 0;
+      grid-template-columns: minmax(0, 1fr);
       width: auto;
       min-width: 0;
+      padding-left: 9px;
       margin: 0;
-      padding-left: 10px;
-    }
-    phx-sidebar.dense ::ng-deep .panel > .header phx-brand-logo {
-      grid-template-columns: minmax(0, 1fr);
-      width: 100%;
-      min-width: 0;
-      --phx-brand-logo-max-width: 100%;
-    }
-    phx-sidebar.dense ::ng-deep .panel > .header .variant {
-      grid-template-columns: minmax(0, 1fr);
-      min-width: 0;
-      max-width: 100%;
     }
     phx-sidebar.dense ::ng-deep .panel > .header .actions {
       flex: none;
@@ -227,20 +325,10 @@ export function plainClick(event: MouseEvent): boolean {
       padding: 0;
     }
     phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .logo {
-      display: none;
+      padding-left: 0;
     }
     phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .actions {
-      flex: 1 1 0;
-      min-width: 0;
-    }
-    phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .pin {
       display: none;
-    }
-    phx-sidebar.dense ::ng-deep .panel > .header phx-sidebar-search.expanded {
-      --phx-control-height-compact: 22px;
-      flex: 1 1 0;
-      width: auto;
-      min-width: 0;
     }
     phx-sidebar.dense.compact ::ng-deep .panel > .header {
       flex-direction: column;
@@ -257,65 +345,111 @@ export function plainClick(event: MouseEvent): boolean {
     phx-sidebar.dense.compact ::ng-deep .panel > .header .actions {
       flex-direction: column;
     }
-    phx-sidebar.dense.compact ::ng-deep .panel > .header phx-sidebar-search {
-      display: none;
+    phx-sidebar.dense:not(.compact) ::ng-deep .panel > .menu {
+      padding: 0 9px 24px 5px;
+    }
+    phx-layout.mobile phx-sidebar.dense ::ng-deep .panel > .header {
+      height: 60px;
+      padding: 16px 12px 12px 10px;
+    }
+    phx-layout.mobile phx-sidebar.dense ::ng-deep .panel > .menu {
+      padding: 0 12px 24px 10px;
+    }
+    phx-sidebar:not(.compact) phx-sidebar-item ::ng-deep .item {
+      height: 27px;
+    }
+    phx-sidebar:not(.compact) phx-sidebar-item.kid ::ng-deep .item {
+      height: 26px;
+    }
+    phx-layout.mobile phx-sidebar:not(.compact) phx-sidebar-item ::ng-deep .item {
+      height: 38px;
+    }
+    phx-sidebar phx-sidebar-item ::ng-deep .badge {
+      box-sizing: border-box;
+      justify-content: center;
+      min-width: 16px;
+      padding: 0 4px;
+      font: 600 12px / 16px var(--phx-font-sans);
+      color: var(--phx-ink);
+      background-color: var(--phx-warning-soft-strong);
+      border-radius: var(--phx-radius-full);
+    }
+    phx-sidebar phx-sidebar-item ::ng-deep .icon-wrapper,
+    phx-sidebar phx-sidebar-item ::ng-deep .icon-wrapper svg {
+      width: 18px;
+      height: 18px;
     }
     phx-layout.mobile ::ng-deep .phx-layout__content > .page {
       padding-top: 16px;
     }
+    phx-layout.covered ::ng-deep .phx-layout__content {
+      z-index: calc(var(--phx-z-sidebar) + 1);
+    }
+    phx-layout.mobile ::ng-deep keel-aside .wide > .panel {
+      width: 100%;
+      border: 0;
+    }
     .acting {
       margin: 0;
     }
-    .section-tabs {
-      min-width: 0;
-      max-width: 100%;
-      padding-bottom: var(--phx-radius-large);
-      margin-bottom: calc(-1 * var(--phx-radius-large));
-      overflow: hidden;
-      background-color: var(--phx-surface);
-      border-radius: var(--phx-radius-large) var(--phx-radius-large) 0 0;
+    phx-sidebar-item.branch ::ng-deep .children {
+      padding-left: 6px;
+      margin: 0 0 4px 18px;
+      border-left: 1px solid var(--phx-line);
     }
-    .section-tabs ::ng-deep .header {
-      overflow-x: auto;
-      scrollbar-width: none;
+    phx-sidebar phx-sidebar-item.branch phx-sidebar-item.kid ::ng-deep .item {
+      padding-left: 9px;
     }
-    .section-tabs ::ng-deep .header::-webkit-scrollbar {
+    phx-sidebar.compact phx-sidebar-item.branch ::ng-deep .children {
       display: none;
-    }
-    .section-tabs ::ng-deep .header::after {
-      display: none;
-    }
-    .section-tabs ::ng-deep .tab {
-      flex: 1 0 0%;
-      min-width: max-content;
-    }
-    .section-tabs ::ng-deep .tab_active {
-      box-shadow: inset 0 -2px 0 var(--phx-accent);
     }
   `,
+  host: {
+    '(document:pointerdown)': 'dismissPeek($event)',
+  },
 })
 export class KeelLayoutComponent {
-  protected readonly problems = inject(KeelProblems);
+  private readonly problems = inject(KeelProblems);
   private readonly boot = inject(KeelBoot);
   private readonly i18n = inject(KeelI18n);
   private readonly router = inject(Router);
   private readonly su = inject(KeelSu);
   private readonly toasts = inject(PhxToastService);
   private readonly busy = signal(false);
+  protected readonly covered = inject(KeelAsideCover).covered;
+  protected readonly outOfReach = computed(() => (this.covered() ? '' : null));
 
   protected readonly workspace = inject(KeelWorkspace);
+  protected readonly product = inject(KeelProductMenu);
   protected readonly tabs = inject(PhxTabsService);
+  private readonly side = viewChild<ElementRef<HTMLElement>>('side');
+  private readonly sidebar = viewChild(PhxSidebarComponent);
+  protected readonly railed = computed(() => this.sidebar()?.compact() ?? false);
+  protected readonly shownId = computed(() => this.product.view()?.id ?? null);
+  protected readonly query = linkedSignal({ source: this.shownId, computation: () => '' });
+  protected readonly searching = computed(() => this.query().trim() !== '');
+  protected readonly hits = computed(() => this.product.find(this.query()));
   protected readonly storageKey = SIDEBAR_STORAGE_KEY;
-  protected readonly markImage = markImage;
   readonly leaving = this.busy.asReadonly();
-  readonly groups = computed(() => {
-    const payload = this.boot.payload();
-    return payload === null ? [] : sidebarOf(payload, (key) => this.i18n.t(key));
-  });
   readonly brand = computed(() =>
     brandOf(this.boot.brand() ?? NO_BRAND, (key) => this.i18n.t(key)),
   );
   readonly actor = computed(() => this.boot.principal()?.actor ?? null);
+  protected readonly striped = computed(() => this.product.areas().length > 1);
+  protected readonly menuName = computed(() => this.product.view()?.name ?? this.brand().name);
+  private readonly openTotal = computed(() =>
+    [...this.problems.open().values()].reduce((sum, count) => sum + count, 0),
+  );
+  private readonly problemArea = computed(
+    () => areaOfFunc(this.product.areas(), PROBLEM_LIST)?.id ?? null,
+  );
+  protected readonly areas = computed((): AreaLink[] => {
+    const total = this.openTotal();
+    const holder = this.problemArea();
+    return this.product
+      .links()
+      .map((link) => ({ ...link, badge: link.id === holder && total > 0 ? total : null }));
+  });
   private readonly url = toSignal(
     this.router.events.pipe(
       filter((event): event is NavigationEnd => event instanceof NavigationEnd),
@@ -323,27 +457,24 @@ export class KeelLayoutComponent {
     ),
     { initialValue: this.router.url },
   );
-  protected readonly func = computed(() => screenFunc(this.router.parseUrl(this.url())));
-  protected readonly section = computed(() => {
-    const entry = sectionEntryOf(this.groups(), this.func());
-    return entry !== null && entry.tabs.length > 1 ? entry : null;
-  });
-  protected readonly selectedTab = computed(() => {
-    const func = this.func();
-    return this.section()?.tabs.findIndex((tab) => tab.func === func) ?? -1;
-  });
+  protected readonly home = computed(() => this.url().split(/[?#]/)[0] === HOME_URL);
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly changes = inject(ChangeDetectorRef);
 
   constructor() {
-    afterRenderEffect(() => {
-      this.section();
-      this.selectedTab();
-      this.revealSelectedTab();
+    effect(() => {
+      if (this.searching()) {
+        untracked(() => this.product.prepareSearch());
+      }
+    });
+    afterRender(() => {
+      const covered = this.covered();
+      this.host.nativeElement.querySelector('phx-topbar')?.toggleAttribute('inert', covered);
     });
   }
 
-  protected readonly menuLabel = computed(() => this.i18n.t(MENU_KEY));
   protected readonly actingText = computed(() =>
     this.i18n.t(ACTING_AS_KEY, { login: this.boot.principal()?.login ?? '' }),
   );
@@ -352,32 +483,12 @@ export class KeelLayoutComponent {
   protected readonly refreshLabel = computed(() => this.i18n.t(REFRESH_LABEL_KEY));
   protected readonly openNewLabel = computed(() => this.i18n.t(OPEN_NEW_LABEL_KEY));
 
-  private revealSelectedTab(): void {
-    const strip = this.host.nativeElement.querySelector<HTMLElement>(
-      'phx-tab-group.section-tabs [role="tablist"]',
-    );
-    const tab = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (strip === null || strip === undefined || tab === null || tab === undefined) {
-      return;
-    }
-    strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
-  }
-
   badgeOf(entry: MenuEntry): number | null {
-    const counts = problemKeysOf(entry).map((key) => this.problems.badge(key) ?? 0);
-    const total = counts.reduce((sum, count) => sum + count, 0);
+    const listed = leavesOf(entry).some((leaf) => leaf.func === PROBLEM_LIST);
+    const total = listed
+      ? this.openTotal()
+      : problemKeysOf(entry).reduce((sum, key) => sum + (this.problems.badge(key) ?? 0), 0);
     return total === 0 ? null : total;
-  }
-
-  isActive(entry: MenuEntry): boolean {
-    return [entry, ...entry.tabs].some((item) =>
-      this.router.isActive(item.url, {
-        paths: 'exact',
-        queryParams: 'ignored',
-        fragment: 'ignored',
-        matrixParams: 'ignored',
-      }),
-    );
   }
 
   open(event: MouseEvent, entry: MenuEntry): void {
@@ -385,18 +496,148 @@ export class KeelLayoutComponent {
       return;
     }
     event.preventDefault();
+    this.product.interrupt();
     void this.workspace.openFunc(entry);
   }
 
   openInNewTab(entry: MenuEntry): void {
+    this.product.interrupt();
     void this.workspace.openInNewTab(entry);
   }
 
-  openTab(index: number): void {
-    const tab = this.section()?.tabs[index];
-    if (tab !== undefined) {
-      void this.router.navigateByUrl(this.workspace.address(tab.url), { replaceUrl: true });
+  protected openArea({ event, area }: AreaClick): void {
+    if (!plainClick(event)) {
+      return;
     }
+    event.preventDefault();
+    void this.product.openArea(area.id);
+  }
+
+  protected goHome(event: MouseEvent): void {
+    if (!plainClick(event)) {
+      return;
+    }
+    event.preventDefault();
+    this.closeOnPhone();
+    void this.router.navigateByUrl(HOME_URL);
+  }
+
+  protected peek(): void {
+    const state = this.sidebar()?.state;
+    if (this.striped() && state?.sidebarCollapsed()) {
+      state.openSidebar();
+    }
+  }
+
+  protected unpeek(event: MouseEvent): void {
+    const next = event.relatedTarget;
+    if (next instanceof Element && next.closest(OVERLAY) !== null) {
+      return;
+    }
+    const state = this.sidebar()?.state;
+    if (state?.sidebarCollapsed()) {
+      state.closeSidebar();
+    }
+  }
+
+  protected dismissPeek(event: Event): void {
+    const state = this.sidebar()?.state;
+    const side = this.side()?.nativeElement;
+    const target = event.target;
+    if (!state?.sidebarCollapsed() || !(target instanceof Element) || side === undefined) {
+      return;
+    }
+    if (!side.contains(target) && target.closest(OVERLAY) === null) {
+      state.closeSidebar();
+    }
+  }
+
+  protected openHit({ event, hit }: HitClick): void {
+    if (!plainClick(event)) {
+      return;
+    }
+    event.preventDefault();
+    this.openFound(hit, event.detail === 0);
+  }
+
+  protected openFirstHit(): void {
+    const [first] = this.hits();
+    if (first !== undefined) {
+      this.openFound(first, true);
+    }
+  }
+
+  protected focusFirstHit(): void {
+    this.host.nativeElement.querySelector<HTMLElement>(FIRST_HIT)?.focus();
+  }
+
+  protected toggleBranch(entry: ProductEntry, open: boolean): void {
+    const branches = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-branch]');
+    const header = [...branches]
+      .find((branch) => branch.dataset['branch'] === entry.path)
+      ?.querySelector<HTMLElement>('button.item');
+    const top = header?.getBoundingClientRect().top ?? 0;
+    this.product.setOpen(entry, open);
+    if (header) {
+      this.changes.detectChanges();
+      keepInPlace(header, top);
+    }
+  }
+
+  protected showAll(): void {
+    const root = this.host.nativeElement;
+    const state = this.sidebar()?.state;
+    const tucked = state !== undefined && (state.mobile() || state.sidebarCollapsed());
+    const choice = tucked ? null : root.querySelector<HTMLElement>(NARROW_CHOICE);
+    const rest = choice ?? root.querySelector<HTMLElement>(ACTIVE_TAB);
+    rest?.focus({ preventScroll: true });
+    this.product.narrowTo('');
+  }
+
+  holds(branch: ProductEntry, highlighted: string | null): boolean {
+    return leavesOf(branch).some((entry) => entry.func === highlighted);
+  }
+
+  private openFound(hit: MenuHit, fromKeyboard: boolean): void {
+    this.releaseFocus();
+    const opened = this.product.openHit(hit);
+    this.query.set('');
+    this.closeOnPhone();
+    if (fromKeyboard) {
+      void opened.then(() => this.focusHighlighted());
+    }
+  }
+
+  private releaseFocus(): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && this.side()?.nativeElement.contains(active)) {
+      active.blur();
+    }
+  }
+
+  private closeOnPhone(): void {
+    const state = this.sidebar()?.state;
+    if (state?.mobile()) {
+      state.closeSidebar();
+    }
+  }
+
+  private focusHighlighted(): void {
+    afterNextRender(
+      () => {
+        const func = this.product.view()?.highlighted ?? null;
+        if (func !== null) {
+          this.itemElement(func)?.focus();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private itemElement(func: string): HTMLElement | null {
+    return this.host.nativeElement.querySelector<HTMLElement>(
+      `phx-sidebar-item[data-func="${func}"] .item`,
+    );
   }
 
   async exit(): Promise<void> {

@@ -60,6 +60,40 @@ function labels(element: HTMLElement): string[] {
 describe('keel-tree', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  it('draws the notice of the page in the place of an empty tree', async () => {
+    const answer: Envelope = {
+      ok: true,
+      data: { data: [], total: 0, notice: { tone: 'warning', title: 'No answer' } },
+      meta: { requestId: 'req-tree' },
+    };
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [ACCOUNTS],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { [LIST]: answer },
+    });
+    TestBed.configureTestingModule({
+      providers: [
+        providePhoenixIcons(),
+        provideRouter(
+          [{ path: 'f/:func', component: KeelScreenComponent }],
+          withComponentInputBinding(),
+        ),
+        { provide: KeelClient, useValue: client },
+      ],
+    });
+    await TestBed.inject(KeelBoot).load();
+    await TestBed.inject(KeelI18n).load('en');
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl(`/f/${LIST}`, KeelScreenComponent);
+    await settle(harness.fixture);
+    const element = harness.routeNativeElement;
+    expect(
+      element?.querySelector('keel-tree keel-list-notice[role="status"]')?.textContent,
+    ).toContain('No answer');
+    expect(element?.querySelector('keel-tree phx-empty')).toBeNull();
+  });
+
   it('a_tree_loads_children_on_expand', async () => {
     const client = new KeelMockClient({
       boot: BOOT,

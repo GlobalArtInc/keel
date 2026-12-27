@@ -26,7 +26,7 @@ fn owner_name<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
     (plain && owner.len() > prefix.len() && owner.starts_with(prefix)).then_some(owner)
 }
 
-fn bare_name(name: &str, max: usize) -> bool {
+pub(crate) fn bare_name(name: &str, max: usize) -> bool {
     let mut bytes = name.bytes();
     name.len() <= max
         && bytes.next().is_some_and(|first| first.is_ascii_lowercase())

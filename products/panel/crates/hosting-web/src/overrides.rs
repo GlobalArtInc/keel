@@ -116,6 +116,28 @@ pub(crate) fn pool(text: &str) -> Result<Vec<&str>> {
     Ok(lines)
 }
 
+pub(crate) fn sets(lines: &[&str], directive: &str) -> bool {
+    let mut depth = 0_usize;
+    for line in lines.iter().map(|line| line.trim()) {
+        if line.starts_with('#') {
+            continue;
+        }
+        if line == "}" {
+            depth = depth.saturating_sub(1);
+        } else if line.ends_with('{') {
+            depth += 1;
+        } else if depth == 0
+            && line
+                .strip_suffix(';')
+                .and_then(words)
+                .is_some_and(|words| words.first() == Some(&directive))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn refused(field: &str, key: &str, index: usize) -> KeelError {
     KeelError::validation(key)
         .field(field)
@@ -311,6 +333,26 @@ mod tests {
             (key.as_str(), field.as_str(), at),
             (BLOCK, SERVER, json!(2))
         );
+    }
+
+    #[test]
+    fn a_directive_is_set_for_the_site_only_outside_every_block_and_comment() {
+        let body = "client_max_body_size";
+        for (text, set) in [
+            ("gzip on;\n  client_max_body_size 5m;", true),
+            (
+                "location /a {\n    return 204;\n}\nclient_max_body_size 5m;",
+                true,
+            ),
+            ("location /a {\n    client_max_body_size 5m;\n}", false),
+            ("# client_max_body_size 5m;", false),
+            ("# a note {\nclient_max_body_size 5m;", true),
+            ("client_body_timeout 5s;", false),
+            ("", false),
+        ] {
+            let lines = server(text).expect("the override passes");
+            assert_eq!(sets(&lines, body), set, "{text:?}");
+        }
     }
 
     #[test]

@@ -377,7 +377,11 @@ pub(crate) fn files(shared: Shared) -> FunctionDef {
                     .collect();
                 let more = data.len() > limit;
                 data.truncate(limit);
-                Ok(Choices { data, more })
+                Ok(Choices {
+                    data,
+                    more,
+                    total: None,
+                })
             }
         })
 }
@@ -702,6 +706,8 @@ impl ListSource for Sources {
             heading: page.heading,
             notes: page.notes,
             footer: page.footer,
+            notice: page.notice,
+            columns: page.columns,
         })
     }
 }

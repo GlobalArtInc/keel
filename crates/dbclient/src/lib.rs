@@ -56,6 +56,7 @@ pub(crate) mod testing {
             kind,
             host: host.to_owned(),
             port: port.parse().ok()?,
+            socket: None,
             login: login.to_owned(),
             password: Password::new(password),
             maintenance_db: "postgres".to_owned(),

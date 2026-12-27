@@ -1,0 +1,565 @@
+{
+  "keel": 1,
+  "name": "kube.definition.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_KubeDefinitionRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeDefinitionRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "KubeDefinitionRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "custom": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.definition.list.title",
+    "search": [
+      "name",
+      "group",
+      "plural"
+    ],
+    "scope": [
+      "cluster"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "kube.custom.list",
+          "params": {
+            "cluster": "$screen.params.cluster",
+            "kind": "$custom"
+          }
+        },
+        "sortable": true,
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.vertical_autoscaler.list"
+              ]
+            },
+            "screen": "kube.vertical_autoscaler.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.scaled_object.list"
+              ]
+            },
+            "screen": "kube.scaled_object.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.scaled_job.list"
+              ]
+            },
+            "screen": "kube.scaled_job.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.trigger_authentication.list"
+              ]
+            },
+            "screen": "kube.trigger_authentication.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.gateway_class.list"
+              ]
+            },
+            "screen": "kube.gateway_class.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.gateway.list"
+              ]
+            },
+            "screen": "kube.gateway.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.http_route.list"
+              ]
+            },
+            "screen": "kube.http_route.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.grpc_route.list"
+              ]
+            },
+            "screen": "kube.grpc_route.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.tls_route.list"
+              ]
+            },
+            "screen": "kube.tls_route.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.tcp_route.list"
+              ]
+            },
+            "screen": "kube.tcp_route.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.udp_route.list"
+              ]
+            },
+            "screen": "kube.udp_route.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.listener_set.list"
+              ]
+            },
+            "screen": "kube.listener_set.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.backend_tls_policy.list"
+              ]
+            },
+            "screen": "kube.backend_tls_policy.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.reference_grant.list"
+              ]
+            },
+            "screen": "kube.reference_grant.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.kustomization.list"
+              ]
+            },
+            "screen": "kube.kustomization.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.helm_release.list"
+              ]
+            },
+            "screen": "kube.helm_release.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.flux_source.list"
+              ]
+            },
+            "screen": "kube.flux_source.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.image_automation.list"
+              ]
+            },
+            "screen": "kube.image_automation.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "section",
+                "kube.notification.list"
+              ]
+            },
+            "screen": "kube.notification.list",
+            "params": {
+              "cluster": "$screen.params.cluster"
+            }
+          },
+          {
+            "when": {
+              "eq": [
+                "custom",
+                null
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "key": "group",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "version",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "scope",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "cluster": "neutral",
+          "namespaced": "neutral"
+        },
+        "filter": {
+          "options": [
+            "namespaced",
+            "cluster"
+          ]
+        }
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "kube.object.create",
+        "icon": "plus",
+        "params": {
+          "cluster": "$screen.params.cluster",
+          "namespaces": "$screen.params.namespaces",
+          "kind": "definition"
+        }
+      }
+    ],
+    "empty": {
+      "title": "kube.definition.empty"
+    },
+    "invalidate_on": [
+      "kube.object.*",
+      "kube.workload.*",
+      "kube.cluster.*"
+    ],
+    "paging": "scroll"
+  }
+}

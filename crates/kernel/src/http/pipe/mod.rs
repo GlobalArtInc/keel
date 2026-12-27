@@ -1,15 +1,20 @@
+mod backlog;
 mod redeem;
 mod relay;
 mod tickets;
 mod warrant;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::Response;
-use keel_sdk::KeelError;
+use keel_sdk::{ByteStream, KeelError};
+use keel_types::Principal;
+use serde_json::Value;
+use tracing::Instrument;
 
 use super::Shared;
 use super::auth::Caller;
@@ -17,9 +22,9 @@ use super::call::{body, finish, options, respond};
 use super::live::Live;
 use super::raw::refuse_guest;
 use super::reply;
-use crate::dispatcher::{CallOptions, OpenedPipe};
+use crate::dispatcher::{CallOptions, Dispatcher, OpenedPipe, Reply};
 
-use tickets::{Holder, Journey};
+use tickets::{Holder, Journey, Place};
 
 pub(super) use redeem::serve;
 pub(super) use tickets::Pipes;
@@ -38,6 +43,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 const PING: Duration = Duration::from_secs(30);
 const SILENCE: Duration = Duration::from_secs(90);
 const LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
+const BACKLOG: usize = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct PipeOptions {
@@ -49,6 +55,7 @@ pub struct PipeOptions {
     pub ping: Duration,
     pub silence: Duration,
     pub lifetime: Duration,
+    pub backlog: usize,
 }
 
 impl Default for PipeOptions {
@@ -62,6 +69,7 @@ impl Default for PipeOptions {
             ping: PING,
             silence: SILENCE,
             lifetime: LIFETIME,
+            backlog: BACKLOG,
         }
     }
 }
@@ -157,15 +165,26 @@ async fn open(
         Ok(place) => place,
         Err(error) => return reply::error(error, &request_id),
     };
-    let mut reply = live
-        .dispatcher
-        .call(principal.clone(), func, params, options)
-        .await;
-    let Some(OpenedPipe { stream, passage }) = reply.pipe.take() else {
-        drop(place);
+    let opening = opening(
+        live.dispatcher.clone(),
+        principal.clone(),
+        func.to_owned(),
+        params,
+        options,
+        place,
+    );
+    let Opening { reply, opened } = match tokio::spawn(opening.in_current_span()).await {
+        Ok(opening) => opening,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => {
+                return reply::error(KeelError::unavailable(ERROR_DRAINING), &request_id);
+            }
+        },
+    };
+    let Some((stream, journey)) = opened else {
         return respond(state, live, &principal, reply).await;
     };
-    let journey = Journey::new(live.dispatcher.clone(), passage, place);
     let response = match state.pipes.park(stream, journey, holder) {
         Ok(ticket) => reply::ok(ticket, &request_id, &principal),
         Err(error) => {
@@ -180,6 +199,27 @@ async fn open(
         }
     };
     finish(state, live, &principal, reply, response).await
+}
+
+struct Opening {
+    reply: Reply,
+    opened: Option<(ByteStream, Journey)>,
+}
+
+async fn opening(
+    dispatcher: Arc<Dispatcher>,
+    principal: Principal,
+    func: String,
+    params: Value,
+    options: CallOptions,
+    place: Place,
+) -> Opening {
+    let mut reply = dispatcher.call(principal, &func, params, options).await;
+    let opened = reply.pipe.take().map(|OpenedPipe { stream, passage }| {
+        let journey = Journey::new(dispatcher, passage, place);
+        (stream, journey)
+    });
+    Opening { reply, opened }
 }
 
 #[cfg(test)]

@@ -34,6 +34,8 @@ function load<T>(name: string): T {
 const LIST = load<Descriptor>('descriptor-dns-zone-list.json');
 const PRODUCTS = load<Descriptor>('descriptors/keel.product.list.json');
 const ENABLE = load<Descriptor>('descriptors/keel.product.enable.json');
+const ZONE_DELETE = load<Descriptor>('../dump/admin/functions/dns.zone.delete.json');
+const PRIMARY_SYNC = load<Descriptor>('../dump/admin/functions/dns.primary.sync.json');
 const BOOT = load<Boot>('boot.json');
 const ZONES: Row[] = [
   { id: 'z1', name: 'a.org', records: 3, status: 'active' },
@@ -42,7 +44,12 @@ const ZONES: Row[] = [
 
 const MESSAGES = {
   keel: {
-    action: { delete: 'Delete', retry: 'Retry', done: '{action} completed' },
+    action: {
+      delete: 'Delete',
+      retry: 'Retry',
+      done: '{action} completed',
+      too_many: '{chosen} chosen, at most {max} at once. Clear some of them.',
+    },
     confirm: {
       one: 'Continue with {action}?',
       many: 'Continue with {action} for {count} items?',
@@ -143,6 +150,7 @@ describe('the action runner', () => {
   it('a destructive confirm lists the items and requires the count', async () => {
     const client = new KeelMockClient({
       boot: BOOT,
+      descriptors: [ZONE_DELETE],
       catalogue: { lang: 'en', messages: MESSAGES },
       answers: { 'dns.zone.delete': ok({ deleted: 2 }) },
     });
@@ -151,6 +159,7 @@ describe('the action runner', () => {
       action: action('delete'),
       rows: ZONES,
     });
+    await settle();
     tick();
     const open = dialog();
     expect(open.querySelector('.title')?.textContent).toBe('Delete');
@@ -184,6 +193,26 @@ describe('the action runner', () => {
     expect(client.calls[0].params).toEqual({ ids: ['z1', 'z2'] });
     expect(client.calls[0].options.idempotencyKey).toMatch(UUID);
     expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(0);
+  });
+
+  it('an action carries a key only when the description of its own function says it writes', async () => {
+    const functions = ['dns.zone.delete', 'dns.primary.sync', 'dns.zone.unknown'];
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [ZONE_DELETE, PRIMARY_SYNC],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: Object.fromEntries(functions.map((func) => [func, ok({})])),
+    });
+    const service = await runner(client);
+    for (const func of functions) {
+      const run: Action = { id: 'run', role: 'button', function: func };
+      await service.run({ descriptor: LIST, action: run, rows: [] });
+    }
+    expect(client.calls.map((call) => [call.func, call.options.idempotencyKey])).toEqual([
+      ['dns.zone.delete', expect.stringMatching(UUID)],
+      ['dns.primary.sync', undefined],
+      ['dns.zone.unknown', undefined],
+    ]);
   });
 
   it('a confirm by name stays off until the name of the row is typed exactly and Enter before that sends nothing', async () => {
@@ -266,6 +295,7 @@ describe('the action runner', () => {
     expect(client.calls[0].params).toEqual({ ids: ['z1'] });
 
     const many = service.run({ descriptor: LIST, action: named, rows: ZONES });
+    await settle();
     tick();
     expect(dialog().querySelector('phx-input .frame__label')?.textContent?.trim()).toBe(
       'Type 2 to confirm',
@@ -398,6 +428,87 @@ describe('the action runner', () => {
     expect(client.calls[1].params).toEqual(client.calls[0].params);
   });
 
+  const optional = {
+    ...preview,
+    banner: 'Records stop answering.',
+    banner_status: 'warning',
+    items: ['1', '2', '3', '4', '5', '6', '7'],
+    option: {
+      param: 'keep',
+      label: 'Only hide it',
+      hint: 'Records keep answering',
+      content: { items: ['Hidden'] },
+    },
+  };
+
+  async function suspending(answer: Record<string, unknown> = optional): Promise<{
+    client: KeelMockClient;
+    run: Promise<unknown>;
+    open: HTMLElement;
+  }> {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.preview': ok(answer), 'dns.zone.suspend': ok({}) },
+    });
+    const run = (await runner(client)).run({
+      descriptor: LIST,
+      action: filled,
+      rows: [ZONES[0]],
+    });
+    await settle();
+    tick();
+    return { client, run, open: dialog() };
+  }
+
+  function shown(open: HTMLElement): (string | undefined)[] {
+    return [...open.querySelectorAll('.item')].map((item) => item.textContent?.trim());
+  }
+
+  it('a preview takes its banner tone, shows six items first and posts nothing extra unchecked', async () => {
+    const { client, run, open } = await suspending();
+    expect(open.querySelector('phx-banner')?.className).toContain('warning');
+    expect(shown(open)).toEqual(['1', '2', '3', '4', '5', '6']);
+    expect(open.querySelector('phx-checkbox')?.textContent).toContain('Records keep answering');
+
+    confirmButton().click();
+    await run;
+    expect(client.calls[1].params).toEqual(client.calls[0].params);
+  });
+
+  it('a ticked option shows its own content and adds its parameter to the call only', async () => {
+    const { client, run, open } = await suspending();
+    open.querySelector<HTMLInputElement>('phx-checkbox input')?.click();
+    tick();
+    expect(open.querySelector('phx-banner')).toBeNull();
+    expect(open.querySelector('.window > .text')?.textContent).toBe('');
+    expect(shown(open)).toEqual(['Hidden']);
+
+    confirmButton().click();
+    await run;
+    expect(client.calls[0].params).not.toHaveProperty('keep');
+    expect(client.calls[1].params).toEqual({
+      ...(client.calls[0].params as Record<string, unknown>),
+      keep: true,
+    });
+  });
+
+  it('an option that always holds has no checkbox and its parameter goes with the call', async () => {
+    const { client, run, open } = await suspending({
+      ...optional,
+      option: { ...optional.option, always: true },
+    });
+    expect(open.querySelector('phx-checkbox')).toBeNull();
+    expect(open.querySelector('phx-banner')?.textContent).toContain('Records stop answering.');
+
+    confirmButton().click();
+    await run;
+    expect(client.calls[1].params).toEqual({
+      ...(client.calls[0].params as Record<string, unknown>),
+      keep: true,
+    });
+  });
+
   it('a preview that cannot be read shows the failure of the action and runs nothing', async () => {
     const client = new KeelMockClient({
       boot: BOOT,
@@ -443,6 +554,62 @@ describe('the action runner', () => {
     expect(dialogs()).toHaveLength(1);
     cancelButton().click();
     await expect(first).resolves.toBeNull();
+  });
+
+  function taking(name: string, maxItems: number): Descriptor {
+    const params = { type: 'object', properties: { ids: { type: 'array', maxItems } } };
+    return { ...ZONE_DELETE, name, params };
+  }
+
+  async function deleting(
+    own: number,
+    previewed: number,
+  ): Promise<{ client: KeelMockClient; run: () => Promise<ActionOutcome> }> {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [taking('dns.zone.delete', own), taking('dns.zone.preview', previewed)],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.preview': ok(preview), 'dns.zone.delete': ok({ deleted: 2 }) },
+    });
+    const service = await runner(client);
+    const previewing: Action = { ...action('delete'), confirm: { from: 'dns.zone.preview' } };
+    return {
+      client,
+      run: () => service.run({ descriptor: LIST, action: previewing, rows: ZONES }),
+    };
+  }
+
+  it('more rows than one call takes say so and ask neither the preview nor the delete', async () => {
+    for (const [own, previewed] of [
+      [1, 50],
+      [50, 1],
+    ]) {
+      const { client, run } = await deleting(own, previewed);
+      await expect(run()).resolves.toBeNull();
+      expect(dialogs()).toHaveLength(0);
+      expect(client.calls).toHaveLength(0);
+      expect(TestBed.inject(PhxToastService).toasts()).toEqual([
+        expect.objectContaining({
+          status: 'danger',
+          title: 'Delete',
+          text: '2 chosen, at most 1 at once. Clear some of them.',
+        }),
+      ]);
+      TestBed.inject(PhxToastService).closeAll();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('as many rows as one call takes pass, and a second click while the limit is read opens no second dialog', async () => {
+    const { client, run } = await deleting(2, 2);
+    const first = run();
+    await expect(run()).resolves.toBeNull();
+    await settle();
+    tick();
+    expect(dialogs()).toHaveLength(1);
+    confirmButton().click();
+    expect((await first)?.ok).toBe(true);
+    expect(client.calls.map((call) => call.func)).toEqual(['dns.zone.preview', 'dns.zone.delete']);
   });
 
   it('a failure shows a toast with the message and the request id', async () => {

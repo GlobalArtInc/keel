@@ -1,0 +1,3 @@
+x-loop: &loop
+  again: *loop # refused: alias_loop
+services: *loop

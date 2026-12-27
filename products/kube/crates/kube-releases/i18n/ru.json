@@ -1,0 +1,63 @@
+{
+  "kube": {
+    "release": {
+      "column": {
+        "changedAt": "Изменён",
+        "chart": "Чарт",
+        "clusterId": "Кластер",
+        "managedBy": "Управляет",
+        "namespace": "Пространство имён",
+        "newVersion": "Новая версия",
+        "revision": "Ревизия",
+        "status": "Состояние",
+        "version": "Версия"
+      },
+      "component": {
+        "releases": "Релизов: {count}",
+        "releases_one": "1 релиз",
+        "releases_zero": "релизов нет",
+        "title": "Релизы"
+      },
+      "empty": "Релизов пока нет",
+      "error": {
+        "detached": "Опрос релизов не запущен",
+        "unread": "Список релизов не прочитан"
+      },
+      "footer": {
+        "dash": "Прочерк в столбце «Новая версия»: ни в одном из ваших хранилищ нет этого чарта в установленной версии или хранилища расходятся в том, какая версия новейшая, или чарт релиза ещё не прочитан.",
+        "new_versions": "Новых версий: {count}."
+      },
+      "in_git": "{version}, смените версию в Git",
+      "list": {
+        "title": "Релизы"
+      },
+      "managedBy": {
+        "flux": "Flux"
+      },
+      "newVersion": {
+        "newest": "Новейшая",
+        "outdated": "Устарела"
+      },
+      "note": {
+        "secrets": "Keel не видит Secrets в кластерах {clusters}, поэтому релизы там не читает",
+        "unread": "Релизы в кластерах {clusters} не читаются, поэтому их состояние неизвестно"
+      },
+      "notice": {
+        "edit": "Изменить кластер",
+        "open": "Открыть кластер",
+        "title": "Релизов не видно"
+      },
+      "status": {
+        "deployed": "Развёрнут",
+        "failed": "Сбой",
+        "pending-install": "Устанавливается",
+        "pending-rollback": "Откатывается",
+        "pending-upgrade": "Обновляется",
+        "superseded": "Заменён",
+        "uninstalled": "Удалён",
+        "uninstalling": "Удаляется",
+        "unknown": "Неизвестно"
+      }
+    }
+  }
+}

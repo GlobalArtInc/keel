@@ -21,6 +21,8 @@ export interface KeelDetailContext {
   $implicit: ScreenTarget;
 }
 
+export type KeelCanPick = () => boolean | Promise<boolean>;
+
 @Component({
   selector: 'keel-master-detail',
   imports: [NgTemplateOutlet, KeelListComponent, PhxEmptyComponent],
@@ -68,16 +70,20 @@ export class KeelMasterDetailComponent {
   readonly params = input<Record<string, unknown>>({});
   readonly selected = input<string | null>(null);
   readonly detail = input.required<TemplateRef<KeelDetailContext>>();
+  readonly canPick = input<KeelCanPick>(() => true);
 
   readonly selectedChange = output<string>();
 
   private readonly i18n = inject(KeelI18n);
 
   readonly current = linkedSignal(() => this.selected());
-  readonly target = computed(() => detailOf(this.descriptor(), this.current()));
+  readonly target = computed(() => detailOf(this.descriptor(), this.current(), this.params()));
   protected readonly emptyTitle = computed(() => this.i18n.t(DETAIL_EMPTY_KEY));
 
-  pick(id: string): void {
+  async pick(id: string): Promise<void> {
+    if (id !== this.current() && !(await this.canPick()())) {
+      return;
+    }
     this.current.set(id);
     this.selectedChange.emit(id);
   }

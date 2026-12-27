@@ -10,6 +10,7 @@ mod jobs;
 mod locks;
 mod mariadb;
 mod names;
+mod pgdump;
 mod pkg;
 pub(crate) mod plugin;
 mod quota;
@@ -18,6 +19,7 @@ mod seal;
 mod service;
 mod system;
 mod template;
+mod unfinished;
 mod user;
 
 use std::collections::BTreeMap;
@@ -33,12 +35,16 @@ use serde_json::{Value, json};
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
 use crate::policy::{Naming, Policy, Product, UidRange};
+use crate::postgres::{self, Cluster};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
+use crate::software;
 
 pub(crate) use extension::Returned;
 pub use extension::{Access, Operation, OperationCall, Template};
 pub use jobs::Jobs;
 pub(crate) use locks::Claim;
+pub(crate) use unfinished::clear as clear_unfinished;
+pub(crate) use user::silence;
 
 const OP_USER_CREATE: &str = "host.user.create";
 const OP_USER_DELETE: &str = "host.user.delete";
@@ -81,8 +87,13 @@ const OP_QUOTA_SET: &str = "host.quota.set";
 const OP_QUOTA_LIST: &str = "host.quota.list";
 const OP_EXEC: &str = "host.exec";
 const OP_MARIADB_EXEC: &str = "mariadb.exec";
+const OP_POSTGRES_CLUSTER: &str = "host.postgres.cluster";
+const OP_POSTGRES_LOGIN: &str = "host.postgres.login";
 const OP_SYSTEM_INFO: &str = "host.system.info";
 const CATALOGUE_PREFIX: &str = "host.";
+const CATALOGUE_CLASS: &str = "host";
+const SOFTWARE: &str = "software";
+const COPY_ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
 
 const NAME_LIMIT: usize = 32;
 
@@ -96,6 +107,8 @@ pub(crate) struct Context {
     jobs: jobs::Table,
     processes: Arc<plugin::Processes>,
     gauge: system::Gauge,
+    software: software::Desk,
+    databases: pgdump::Turns,
 }
 
 struct Call<'a> {
@@ -156,6 +169,8 @@ impl Context {
             jobs: jobs::Table::default(),
             processes: Arc::default(),
             gauge: system::Gauge::default(),
+            software: software::Desk::default(),
+            databases: pgdump::Turns::default(),
         }
     }
 
@@ -202,22 +217,26 @@ impl Context {
         self.operations.get(op).map(Operation::class)
     }
 
-    pub(crate) fn answer_limit(&self, op: &str) -> Duration {
+    pub(crate) fn answer_limit(&self, request: &Request) -> Duration {
+        if copies_a_database(request) {
+            return COPY_ANSWER_LIMIT;
+        }
         self.operations
-            .get(op)
+            .get(&request.op)
             .and_then(Operation::limit)
             .unwrap_or_else(|| self.policy.answer_limit())
     }
 
     pub(crate) fn claim(&self, request: &Request) -> Result<Claim, Failure> {
         let op = request.op.as_str();
-        if let Some(access) = built_in(op) {
-            if !matches!(op, plugin::OP_ACCOUNT | OP_SYSTEM_INFO) {
-                self.section(&request.product)?;
-            }
+        if !matches!(op, plugin::OP_ACCOUNT | OP_SYSTEM_INFO) {
+            self.section(&request.product)?;
+        }
+        if let Some(access) = built_in(request)? {
             let claim = match access {
                 Access::Read => self.locks.read(op),
-                Access::Host | Access::Object(_) => self.locks.host(),
+                Access::Host => self.locks.host(),
+                Access::Object(key) => self.locks.object(CATALOGUE_CLASS, &key),
             };
             return Ok(match op {
                 OP_HOME_LIST => claim.then(self.locks.shared_accounts()),
@@ -261,13 +280,28 @@ impl Context {
     }
 }
 
-fn built_in(op: &str) -> Option<Access> {
-    match op {
-        OP_USER_GET | OP_USER_LIST | OP_USER_CHECK | OP_POLICY_GET | OP_GROUP_GET
-        | OP_GROUP_LIST | OP_FS_READ | OP_FS_LIST | OP_HOME_LIST | OP_SERVICE_LIST
-        | OP_SERVICE_STATUS | OP_PKG_GET | OP_CRON_LIST | OP_QUOTA_LIST | OP_SYSTEM_INFO => {
-            Some(Access::Read)
-        }
+fn built_in(request: &Request) -> Result<Option<Access>, Failure> {
+    Ok(Some(match request.op.as_str() {
+        OP_USER_GET
+        | OP_USER_LIST
+        | OP_USER_CHECK
+        | OP_POLICY_GET
+        | OP_GROUP_GET
+        | OP_GROUP_LIST
+        | OP_FS_READ
+        | OP_FS_LIST
+        | OP_HOME_LIST
+        | OP_SERVICE_LIST
+        | OP_SERVICE_STATUS
+        | OP_PKG_GET
+        | OP_CRON_LIST
+        | OP_QUOTA_LIST
+        | OP_SYSTEM_INFO
+        | OP_POSTGRES_CLUSTER
+        | software::OP_LIST
+        | software::OP_PROGRESS => Access::Read,
+        software::OP_INSTALL | software::OP_REMOVE => Access::Object(SOFTWARE.to_owned()),
+        pgdump::OP_DUMP | pgdump::OP_IMPORT => Access::Object(pgdump::object(request)?),
         OP_USER_CREATE
         | OP_USER_DELETE
         | OP_USER_MODIFY
@@ -295,8 +329,17 @@ fn built_in(op: &str) -> Option<Access> {
         | OP_QUOTA_SET
         | OP_EXEC
         | OP_MARIADB_EXEC
-        | plugin::OP_ACCOUNT => Some(Access::Host),
-        _ => None,
+        | OP_POSTGRES_LOGIN
+        | plugin::OP_ACCOUNT => Access::Host,
+        _ => return Ok(None),
+    }))
+}
+
+fn copies_a_database(request: &Request) -> bool {
+    match request.op.as_str() {
+        pgdump::OP_DUMP | pgdump::OP_IMPORT => true,
+        OP_MARIADB_EXEC => mariadb::copies(&request.args),
+        _ => false,
     }
 }
 
@@ -328,7 +371,16 @@ fn catalogue(context: &Context, request: &Request) -> Result<Value, Failure> {
         );
     }
     let call = context.call(&request.product)?;
+    if let Some(answer) = software::execute(&context.policy, &context.software, request) {
+        return answer;
+    }
+    if let Some(answer) = pgdump::execute(&call, &context.databases, request) {
+        return answer;
+    }
     let args = &request.args;
+    if [OP_PKG_INSTALL, OP_PKG_REMOVE, OP_PKG_REFRESH].contains(&request.op.as_str()) {
+        software::idle(&context.policy, &context.software)?;
+    }
     match request.op.as_str() {
         OP_USER_CREATE => user::create(&call, parse(args)?),
         OP_USER_DELETE => user::delete(
@@ -378,8 +430,19 @@ fn catalogue(context: &Context, request: &Request) -> Result<Value, Failure> {
         OP_QUOTA_LIST => quota::list(&call, parse(args)?),
         OP_EXEC => exec::exec(&call, parse(args)?),
         OP_MARIADB_EXEC => mariadb::exec(&call, parse(args)?),
+        OP_POSTGRES_CLUSTER => postgres_cluster(&call, parse::<Empty>(args).map(drop)?),
+        OP_POSTGRES_LOGIN => postgres_login(&call, parse::<Empty>(args).map(drop)?),
         other => Err(unknown(other)),
     }
+}
+
+fn postgres_cluster(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
+    postgres::info(call.policy)
+}
+
+fn postgres_login(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
+    software::permitted(call.policy, postgres::PROGRAM)?;
+    postgres::login(call.policy)
 }
 
 fn policy_get(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
@@ -394,7 +457,7 @@ fn policy_get(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
     }))
 }
 
-fn parse<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
+pub(crate) fn parse<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
     let value = if value.is_null() {
         Value::Object(Default::default())
     } else {
@@ -622,6 +685,15 @@ impl Call<'_> {
     }
 
     fn service(&self, name: &str) -> Result<(), Failure> {
+        if postgres::of_the_panel(name) {
+            return Err(Failure::policy(format!(
+                "{name} runs the database of the panel, which the panel never controls"
+            )));
+        }
+        if name == postgres::SERVICE {
+            software::permitted(self.policy, postgres::PROGRAM)?;
+            return Cluster::new(self.policy).ours();
+        }
         if self.policy.allows_service(name) {
             Ok(())
         } else {
@@ -678,16 +750,28 @@ fn parse_mode(text: &str, limit: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{Actor, ERROR_POLICY};
+    use crate::protocol::{Actor, ERROR_ARGS, ERROR_POLICY};
 
     #[test]
     fn every_built_in_operation_has_its_access_and_an_invented_one_leaves_no_entry() {
+        let request = |op: &str, product: &str, args: Value| Request {
+            id: 1,
+            op: op.to_owned(),
+            actor: Actor {
+                login: "alice".to_owned(),
+                level: "user".to_owned(),
+            },
+            request_id: "r".to_owned(),
+            product: product.to_owned(),
+            args,
+        };
         for (access, names) in [
             (
                 Access::Read,
                 "host.user.get host.user.list host.user.check host.policy.get host.group.get \
                  host.group.list host.fs.read host.fs.list host.home.list host.service.list \
-                 host.service.status host.pkg.get host.cron.list host.quota.list host.system.info",
+                 host.service.status host.pkg.get host.cron.list host.quota.list host.system.info \
+                 host.postgres.cluster host.software.list host.software.progress",
             ),
             (
                 Access::Host,
@@ -697,29 +781,41 @@ mod tests {
                  host.service.reload host.service.restart host.service.start host.service.stop \
                  host.template.apply host.pkg.install host.pkg.remove host.pkg.refresh \
                  host.cron.write host.cron.remove host.quota.set host.exec mariadb.exec \
-                 host.plugin.account",
+                 host.plugin.account host.postgres.login",
+            ),
+            (
+                Access::Object("software".to_owned()),
+                "host.software.install host.software.remove",
             ),
         ] {
             for name in names.split_whitespace() {
-                assert_eq!(built_in(name).as_ref(), Some(&access), "{name}");
+                let found = built_in(&request(name, "demo", Value::Null)).unwrap();
+                assert_eq!(found.as_ref(), Some(&access), "{name}");
             }
+        }
+        let dest = json!({ "root": "dumps", "name": "keel-demo-1" });
+        for (op, args) in [
+            (
+                "host.postgres.dump",
+                json!({ "database": "shop", "dest": dest }),
+            ),
+            (
+                "host.postgres.import",
+                json!({ "database": "shop", "source": dest, "size": 1 }),
+            ),
+        ] {
+            let shop = Access::Object("postgresql/shop".to_owned());
+            assert_eq!(
+                built_in(&request(op, "demo", args)).unwrap(),
+                Some(shop),
+                "{op}"
+            );
         }
         let policy = Policy::parse("policy:\n  products:\n    demo: {}\n").unwrap();
         let context = Context::new(policy, 0, PathBuf::new());
-        let claim = |op: &str, product: &str| {
-            context.claim(&Request {
-                id: 1,
-                op: op.to_owned(),
-                actor: Actor {
-                    login: "alice".to_owned(),
-                    level: "user".to_owned(),
-                },
-                request_id: "r".to_owned(),
-                product: product.to_owned(),
-                args: Value::Null,
-            })
-        };
+        let claim = |op: &str, product: &str| context.claim(&request(op, product, Value::Null));
         for (op, product, key) in [
+            ("host.postgres.dump", "demo", ERROR_ARGS),
             ("host.invented", "demo", ERROR_UNKNOWN_OP),
             ("demo.invented", "demo", ERROR_UNKNOWN_OP),
             ("host.fs.read", "absent", ERROR_POLICY),
@@ -732,6 +828,37 @@ mod tests {
         assert_eq!(context.locks.entries(), (0, 0));
         assert!(claim("host.system.info", "host").is_ok());
         assert_eq!(context.locks.entries(), (0, 1));
+    }
+
+    #[test]
+    fn a_copy_of_a_database_answers_later_than_every_process_limit_and_the_rest_as_configured() {
+        let policy = Policy::parse("policy:\n  timeouts: { answer_seconds: 5 }\n").unwrap();
+        let context = Context::new(policy, 0, PathBuf::new());
+        let limit = |op: &str, statement: &str| {
+            let request = json!({
+                "id": 1,
+                "op": op,
+                "actor": { "login": "alice", "level": "user" },
+                "request_id": "r",
+                "product": "demo",
+                "args": { "statement": statement },
+            });
+            context.answer_limit(&serde_json::from_value(request).unwrap())
+        };
+        for (op, statement) in [
+            ("host.postgres.dump", ""),
+            ("host.postgres.import", ""),
+            ("mariadb.exec", "dump"),
+            ("mariadb.exec", "import"),
+        ] {
+            assert!(
+                limit(op, statement) > Duration::from_secs(24 * 60 * 60),
+                "{op} {statement}"
+            );
+        }
+        for (op, statement) in [("mariadb.exec", "grant"), ("host.fs.remove", "dump")] {
+            assert_eq!(limit(op, statement), Duration::from_secs(5), "{op}");
+        }
     }
 
     #[test]

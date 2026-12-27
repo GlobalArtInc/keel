@@ -2,12 +2,15 @@ import { Location, NgComponentOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   Injector,
+  booleanAttribute,
   computed,
   effect,
   inject,
   input,
   output,
+  signal,
   untracked,
   viewChild,
 } from '@angular/core';
@@ -56,13 +59,20 @@ import {
   switchMap,
   type Observable,
 } from 'rxjs';
-import { KeelActionComponent } from './action/action.component';
+import { KeelActionComponent, routeAction } from './action/action.component';
+import { KeelFollowedActions, arrivalOf, type Arrival } from './action/arrival';
+import { successText } from './action/facts';
+import { labelKeyOf } from './action/runner';
+import { KeelAsideComponent } from './aside/aside.component';
+import { KeelAsideCover } from './aside/cover';
+import { KEEL_ASIDE_CONTENT } from './aside/content';
 import { KEEL_SCREEN_DEPTH } from './depth';
 import { KEEL_WORKSPACE, TAB_PARAM } from './workspace';
 import { KeelFormScreenComponent } from './form/form-screen.component';
 import { KeelListComponent } from './list/list.component';
 import { KeelMasterDetailComponent } from './master-detail/master-detail.component';
 import {
+  AT_PARAM,
   SELECTED_PARAM,
   sameParams,
   selectionOf,
@@ -85,10 +95,12 @@ import {
   VIEW_MISSING_KEY,
   describeError,
 } from './messages';
-import { KeelNavigation } from './navigation';
+import { KeelNavigation, screenNavigation } from './navigation';
 import { holdingSelection, passedSelection } from './selected';
+import { titleKeyOf } from './title';
 import {
   injectKeelViews,
+  isKeelUnsaved,
   productOf,
   viewInjector,
   viewOf,
@@ -191,6 +203,7 @@ function nestedDepth(): number {
     KeelStreamComponent,
     KeelActionComponent,
     KeelWizardComponent,
+    KeelAsideComponent,
   ],
   template: `
     @switch (state().phase) {
@@ -244,11 +257,25 @@ function nestedDepth(): number {
                   [params]="typedParams()"
                   [selected]="selected()"
                   [detail]="detailScreen"
+                  [canPick]="confirmPick"
                   (selectedChange)="select($event)"
                 />
               }
               @default {
-                <keel-list [descriptor]="descriptor()" [params]="typedParams()" />
+                @if (placesAside()) {
+                  <keel-aside
+                    [descriptor]="descriptor()"
+                    [params]="typedParams()"
+                    [selected]="selected()"
+                    [at]="at()"
+                    [screen]="besideScreen"
+                    [consent]="confirmPick"
+                  >
+                    <keel-list [descriptor]="descriptor()" [params]="typedParams()" />
+                  </keel-aside>
+                } @else {
+                  <keel-list [descriptor]="descriptor()" [params]="typedParams()" />
+                }
               }
             }
           }
@@ -257,6 +284,7 @@ function nestedDepth(): number {
               [descriptor]="descriptor()"
               [params]="typedParams()"
               [closable]="closable()"
+              [canClose]="confirmDismiss"
               (saved)="finish($event)"
               (closed)="dismiss()"
             />
@@ -266,6 +294,7 @@ function nestedDepth(): number {
               [descriptor]="descriptor()"
               [params]="typedParams()"
               [closable]="closable()"
+              [canClose]="confirmDismiss"
               (saved)="finish($event)"
               (closed)="dismiss()"
             />
@@ -283,7 +312,9 @@ function nestedDepth(): number {
             <keel-action
               [descriptor]="descriptor()"
               [params]="typedParams()"
-              (done)="done.emit($event)"
+              [arrival]="arrival"
+              (done)="succeed($event)"
+              (skipped)="goAfter()"
               (closed)="closed.emit()"
             />
           }
@@ -292,6 +323,7 @@ function nestedDepth(): number {
               [descriptor]="descriptor()"
               [params]="typedParams()"
               [closable]="closable()"
+              [canClose]="confirmDismiss"
               (done)="finish($event)"
               (closed)="dismiss()"
             />
@@ -308,6 +340,9 @@ function nestedDepth(): number {
     }
     <ng-template #detailScreen let-target>
       <keel-screen [func]="target.screen" [params]="target.params" />
+    </ng-template>
+    <ng-template #besideScreen let-target>
+      <keel-screen [func]="target.screen" [params]="target.params" beside />
     </ng-template>
   `,
   styles: `
@@ -345,6 +380,7 @@ function nestedDepth(): number {
 export class KeelScreenComponent {
   readonly func = input.required<string>();
   readonly params = input<Record<string, unknown> | null>(null);
+  readonly beside = input(false, { transform: booleanAttribute });
 
   readonly done = output<Saved>();
   readonly closed = output<void>();
@@ -360,6 +396,7 @@ export class KeelScreenComponent {
   private readonly router = inject(Router);
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
+  private readonly followed = inject(KeelFollowedActions);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly location = inject(Location);
   private readonly depth = inject(KEEL_SCREEN_DEPTH);
@@ -369,12 +406,23 @@ export class KeelScreenComponent {
     : computed(() => NO_PARAMS);
   private readonly formScreen = viewChild(KeelFormScreenComponent);
   private readonly wizard = viewChild(KeelWizardComponent);
+  private readonly outlet = viewChild(NgComponentOutlet);
   private readonly detail = viewChild<KeelScreenComponent>(KeelScreenComponent);
+  private readonly aside = viewChild(KeelAsideComponent);
+  private readonly content = inject(KEEL_ASIDE_CONTENT, { optional: true });
+  private readonly inside = computed(() => this.beside() && this.content !== null);
   private readonly tabNumber = this.route
     ? toSignal(this.route.queryParamMap.pipe(map((query) => query.get(TAB_PARAM))), {
         initialValue: null,
       })
     : computed(() => null);
+  private readonly parked = signal(false);
+  private finishedParked = false;
+  private readonly viewNavigation = screenNavigation(
+    this.navigation,
+    () => this.parked(),
+    () => (this.finishedParked = true),
+  );
 
   readonly screenParams = computed(() => {
     const given = this.params();
@@ -385,6 +433,16 @@ export class KeelScreenComponent {
     equal: sameParams,
   });
   protected readonly selected = computed(() => selectionOf(this.screenParams()));
+  protected readonly at = computed(() => this.screenParams()[AT_PARAM]);
+  protected readonly placesAside = computed(() => {
+    const ui = this.descriptor().ui;
+    const detail = ui?.layout ? null : (ui?.detail ?? null);
+    if (detail === null || !this.routed()) {
+      return false;
+    }
+    const view = viewOf(this.views, detail.screen);
+    return view === undefined ? !this.boot.views().includes(detail.screen) : view.aside === true;
+  });
   protected readonly closable = computed(() => {
     const phase = this.state().phase;
     return (
@@ -464,7 +522,9 @@ export class KeelScreenComponent {
   private readonly heading = computed(() => {
     const state = this.state();
     const descriptor = 'descriptor' in state ? state.descriptor : null;
-    const title = descriptor?.ui?.title ?? ('view' in state ? state.view.title : undefined) ?? null;
+    const own = descriptor?.ui?.title ?? ('view' in state ? state.view.title : undefined) ?? null;
+    const loaded = state.phase === 'screen' || state.phase === 'view';
+    const title = loaded ? titleKeyOf(this.boot.menu(), this.func(), own) : own;
     return title === null ? null : this.i18n.t(title);
   });
   protected readonly failedHeading = computed(() => {
@@ -483,13 +543,21 @@ export class KeelScreenComponent {
   });
 
   constructor() {
+    const cover = inject(KeelAsideCover);
+    inject(DestroyRef).onDestroy(cover.report(computed(() => !this.parked() && this.holdsPanel())));
     effect(() => {
+      if (this.parked()) {
+        return;
+      }
       const state = this.state();
       const off = state.phase === 'off' ? String(state.error.params?.['name']) : null;
       const failed = this.failedHeading();
       const loaded = state.phase === 'screen' || state.phase === 'view';
       const func = this.func();
       const title = off ?? failed ?? this.heading() ?? (loaded ? func : null);
+      if (title !== null && this.inside()) {
+        untracked(() => this.content?.named(title));
+      }
       const active = this.workspace?.activeId() ?? null;
       if (title !== null && active !== null && this.depth === 0) {
         untracked(() => {
@@ -504,9 +572,27 @@ export class KeelScreenComponent {
   }
 
   unsaved(): boolean {
-    return [this.formScreen(), this.wizard(), this.detail()].some(
-      (part) => part?.unsaved() === true,
+    const view: unknown = this.outlet()?.componentInstance;
+    return (
+      (isKeelUnsaved(view) && view.unsaved()) ||
+      [this.formScreen(), this.wizard(), this.detail()].some((part) => part?.unsaved() === true)
     );
+  }
+
+  holdsPanel(): boolean {
+    return this.aside()?.holds() === true;
+  }
+
+  park(): void {
+    this.parked.set(true);
+  }
+
+  resume(): void {
+    this.parked.set(false);
+  }
+
+  spent(): boolean {
+    return this.finishedParked || this.aside()?.spent() === true;
   }
 
   protected openComponents(): void {
@@ -515,7 +601,7 @@ export class KeelScreenComponent {
 
   protected finish(envelope: Saved): void {
     this.done.emit(envelope);
-    if (!this.routed()) {
+    if (!this.routed() && !this.inside()) {
       return;
     }
     const descriptor = this.descriptor();
@@ -524,15 +610,55 @@ export class KeelScreenComponent {
       this.toasts.success(this.i18n.t(DONE_KEY, { action }));
     }
     if (onceOf(descriptor, envelope.data).length === 0) {
-      this.navigation.leave();
+      this.viewNavigation.leave();
     }
   }
 
+  protected readonly arrival = (): Arrival =>
+    this.afterScreen() === null
+      ? 'run'
+      : arrivalOf(this.router, this.followed.running(this.func()));
+
+  protected succeed(envelope: Saved): void {
+    this.done.emit(envelope);
+    if (this.afterScreen() === null) {
+      return;
+    }
+    const descriptor = this.descriptor();
+    if (noticeOf(descriptor, envelope.data).length === 0) {
+      const action = routeAction(descriptor, {});
+      const label = this.i18n.t(labelKeyOf(descriptor, action));
+      this.toasts.success(successText(this.i18n, descriptor, action, label, envelope.data));
+    }
+    if (onceOf(descriptor, envelope.data).length === 0) {
+      this.goAfter();
+    }
+  }
+
+  protected goAfter(): void {
+    const screen = this.afterScreen();
+    if (screen !== null) {
+      void this.viewNavigation.replace({ screen, params: {} });
+    }
+  }
+
+  protected readonly confirmDismiss = (): boolean | Promise<boolean> =>
+    (this.depth > 0 && !this.inside()) ||
+    !this.unsaved() ||
+    (this.workspace?.confirmDiscard?.() ?? true);
+
+  protected readonly confirmPick = (): boolean | Promise<boolean> =>
+    this.detail()?.unsaved() !== true || (this.workspace?.confirmDiscard?.() ?? true);
+
   protected dismiss(): void {
     this.closed.emit();
-    if (this.routed()) {
-      this.navigation.leave();
+    if (this.routed() || this.inside()) {
+      this.viewNavigation.leave();
     }
+  }
+
+  private afterScreen(): string | null {
+    return this.routed() ? (this.descriptor().ui?.after?.function ?? null) : null;
   }
 
   private routed(): boolean {
@@ -543,6 +669,7 @@ export class KeelScreenComponent {
     if (isObject(this.params()) || this.route === null) {
       return;
     }
+    this.workspace?.agree?.();
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams: { [SELECTED_PARAM]: id },
@@ -648,7 +775,13 @@ export class KeelScreenComponent {
     return {
       phase: 'view',
       view,
-      injector: viewInjector(context, this.injector),
+      injector: viewInjector(
+        context,
+        Injector.create({
+          parent: this.injector,
+          providers: [{ provide: KeelNavigation, useValue: this.viewNavigation }],
+        }),
+      ),
       descriptor: descriptor ?? null,
     };
   }

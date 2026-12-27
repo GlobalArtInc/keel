@@ -1,0 +1,137 @@
+import type { LogLine } from '@globalart/keel/meta';
+import type { ContainerPage } from './container';
+
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
+
+export const HEALTHY: ContainerPage = {
+  id: 'ct_1',
+  engineId: '4f1c09e2b7a5',
+  isRunning: true,
+  name: 'shop-api',
+  status: 'running',
+  kind: 'own',
+  server: 'app-1',
+  project: 'shop',
+  note: null,
+  isStale: false,
+  seenAt: '2026-12-25T17:40:00Z',
+  reason: null,
+  canStart: false,
+  canStop: true,
+  canRestart: true,
+  canRemove: true,
+  canUpdate: true,
+  canRevert: false,
+  image: {
+    name: 'registry.example.com/shop/api',
+    tag: '2.14.0',
+    digest: 'sha256:4f1c09e2b7a5d6c8e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0a92e',
+    updateTag: null,
+    previous: '2.13.2',
+  },
+  cpu: 1.4,
+  cpuLimit: 2,
+  memoryUsed: 412 * MIB,
+  memoryLimit: GIB,
+  restartsAfterFailure: true,
+  startsWithServer: true,
+  ports: [{ address: '10.20.0.21', serverPort: 8000, containerPort: '8080/tcp', reach: 'panel' }],
+  health: {
+    result: 'healthy',
+    command: 'curl -f http://localhost:8080/healthz',
+    intervalSeconds: 30,
+    retries: 3,
+  },
+  volumes: [
+    {
+      kind: 'volume',
+      name: 'shop-uploads',
+      path: '/app/uploads',
+      readOnly: false,
+      size: 3.4 * GIB,
+    },
+  ],
+  variables: [{ name: 'LOG_LEVEL', value: 'info' }],
+  secrets: [
+    { name: 'DB_PASSWORD', path: null },
+    { name: 'PAYMENT_KEY', path: null },
+  ],
+};
+
+const BARE: Partial<ContainerPage> = {
+  project: null,
+  canUpdate: false,
+  cpuLimit: null,
+  memoryLimit: null,
+  restartsAfterFailure: null,
+  startsWithServer: null,
+  health: null,
+  volumes: [],
+  variables: [],
+  secrets: [],
+};
+
+export const VIOLATOR: ContainerPage = {
+  ...HEALTHY,
+  ...BARE,
+  id: 'ct_2',
+  engineId: '9b2d51a7c0e4',
+  name: 'adminer',
+  status: 'violates',
+  kind: 'violator',
+  note: 'It runs with all the rights of the server; the capability SYS_ADMIN is given',
+  canRemove: false,
+  image: { name: 'adminer', tag: '5.4.1', digest: null, updateTag: null, previous: null },
+  cpu: 0,
+  memoryUsed: 38 * MIB,
+  ports: [{ address: '0.0.0.0', serverPort: 8081, containerPort: '8080/tcp', reach: 'internet' }],
+  volumes: [
+    { kind: 'folder', name: 'site/uploads', path: '/var/www', readOnly: false, size: null },
+  ],
+};
+
+export const FOREIGN: ContainerPage = {
+  ...HEALTHY,
+  ...BARE,
+  id: 'ct_3',
+  engineId: 'c83a6f10d92b',
+  name: 'gitea',
+  kind: 'foreign',
+  note: 'Not created by Keel. After a restart of the server it will not start by itself',
+  canRemove: false,
+  image: { name: 'gitea/gitea', tag: '1.25.2', digest: null, updateTag: null, previous: null },
+  cpu: 0.02,
+  memoryUsed: 204 * MIB,
+  ports: [
+    { address: '127.0.0.1', serverPort: 3000, containerPort: '3000/tcp', reach: 'server' },
+    { address: '0.0.0.0', serverPort: 2222, containerPort: '22/tcp', reach: 'internet' },
+    { address: '::', serverPort: 2222, containerPort: '22/tcp', reach: 'internet' },
+    { address: '', serverPort: 3001, containerPort: '3001/tcp', reach: 'internet' },
+  ],
+  volumes: [{ kind: 'folder', name: '/srv/gitea', path: '/data', readOnly: false, size: null }],
+};
+
+export const SILENT: ContainerPage = {
+  ...HEALTHY,
+  ...BARE,
+  status: 'unknown',
+  isStale: true,
+  reason: 'The host agent does not answer',
+  canStop: false,
+  canRestart: false,
+  canRemove: false,
+  image: { ...HEALTHY.image, previous: null },
+  ports: [{ address: '10.20.0.21', serverPort: 8000, containerPort: '8080/tcp', reach: null }],
+};
+
+export const LOG_LINES: LogLine[] = [
+  { at: '2026-12-25T17:38:40Z', level: 'info', text: 'POST /v1/orders 201 79 ms order=48212' },
+  { at: '2026-12-25T17:38:46Z', level: 'info', text: 'GET /v1/products 200 12 ms' },
+  {
+    at: '2026-12-25T17:39:44Z',
+    level: 'error',
+    text: 'POST /v1/orders 502 3004 ms: payment service did not answer in 3 s',
+  },
+  { at: '2026-12-25T17:39:51Z', level: 'info', text: 'GET /healthz 200 1 ms' },
+];

@@ -1,0 +1,101 @@
+name: Wait for the test services
+description: Publish the addresses of the service containers in the variables the tests read and wait until they answer
+
+inputs:
+  postgres:
+    description: The container id of the Postgres service
+    required: true
+  mariadb:
+    description: The container id of the MariaDB service, empty when the job has none
+    default: ''
+  mailpit:
+    description: The container id of the mail catcher, empty when the job has none
+    default: ''
+  pebble:
+    description: The container id of the ACME test server, empty when the job has none
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Find the IPv4 port of Postgres
+      shell: bash -e {0}
+      run: |
+        port=$(docker port "${{ inputs.postgres }}" 5432/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
+        test -n "$port"
+        echo "KEEL_TEST_DATABASE_URL=postgres://keel:keel@127.0.0.1:$port/postgres" >> "$GITHUB_ENV"
+
+    - name: Install the Postgres client
+      shell: bash -e {0}
+      run: command -v pg_isready >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client; }
+
+    - name: Wait for Postgres
+      shell: bash -e {0}
+      run: |
+        for i in $(seq 1 30); do
+          pg_isready -d "$KEEL_TEST_DATABASE_URL" && exit 0
+          sleep 2
+        done
+        echo "postgres did not come up" >&2
+        exit 1
+
+    - name: Find the IPv4 port of MariaDB
+      if: inputs.mariadb != ''
+      shell: bash -e {0}
+      run: |
+        port=$(docker port "${{ inputs.mariadb }}" 3306/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
+        test -n "$port"
+        echo "KEEL_TEST_MARIADB_URL=mysql://root:keel@127.0.0.1:$port" >> "$GITHUB_ENV"
+
+    - name: Wait for MariaDB
+      if: inputs.mariadb != ''
+      shell: bash -e {0}
+      run: |
+        for i in $(seq 1 30); do
+          docker exec "${{ inputs.mariadb }}" healthcheck.sh --connect --innodb_initialized && exit 0
+          sleep 2
+        done
+        echo "mariadb did not come up" >&2
+        exit 1
+
+    - name: Find the IPv4 ports of the mail catcher
+      if: inputs.mailpit != ''
+      shell: bash -e {0}
+      run: |
+        smtp=$(docker port "${{ inputs.mailpit }}" 1025/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
+        api=$(docker port "${{ inputs.mailpit }}" 8025/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
+        test -n "$smtp" && test -n "$api"
+        echo "KEEL_TEST_SMTP_URL=smtp://127.0.0.1:$smtp" >> "$GITHUB_ENV"
+        echo "KEEL_TEST_SMTP_API=http://127.0.0.1:$api" >> "$GITHUB_ENV"
+
+    - name: Wait for the mail catcher
+      if: inputs.mailpit != ''
+      shell: bash -e {0}
+      run: |
+        for i in $(seq 1 30); do
+          curl -sf "$KEEL_TEST_SMTP_API/readyz" >/dev/null && exit 0
+          sleep 2
+        done
+        echo "the mail catcher did not come up" >&2
+        exit 1
+
+    - name: Find the IPv4 ports of the ACME test server
+      if: inputs.pebble != ''
+      shell: bash -e {0}
+      run: |
+        directory=$(docker port "${{ inputs.pebble }}" 14000/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
+        management=$(docker port "${{ inputs.pebble }}" 15000/tcp | awk '/^0\.0\.0\.0:/ { sub(/.*:/, ""); print; exit }')
+        test -n "$directory" && test -n "$management"
+        echo "KEEL_TEST_ACME_URL=https://127.0.0.1:$directory/dir" >> "$GITHUB_ENV"
+        echo "KEEL_TEST_ACME_MANAGEMENT=https://127.0.0.1:$management" >> "$GITHUB_ENV"
+
+    - name: Wait for the ACME test server
+      if: inputs.pebble != ''
+      shell: bash -e {0}
+      run: |
+        for i in $(seq 1 30); do
+          curl -sf --cacert products/panel/tests/panel/pebble-minica.pem "$KEEL_TEST_ACME_URL" >/dev/null && exit 0
+          sleep 2
+        done
+        echo "the ACME test server did not come up" >&2
+        exit 1

@@ -7384,9 +7384,9 @@ without incremental compilation and with line tables only, and keep the dependen
 `rust-cache`; the Rust toolchain comes from `rust-toolchain.toml`. The frontend reads
 `@globalart/phoenix-ui` from Astrum with the secrets `ASTRUM_NPM_USERNAME` and `ASTRUM_NPM_PASSWORD`
 through the composite action `.github/actions/astrum-npm-auth`, which masks the derived value
-before it writes it, and the Docker Hub images of the service containers are pulled with the
-`DOCKERHUB_*` secrets. A pull request from a fork has no secrets and fails the jobs that need
-them; CI does not serve outside contributors yet.
+before it writes it, and the images of the service containers come from public mirrors that need no
+account: the pull limit of one Docker Hub account does not cover a run. A pull request from a fork
+has no secrets and fails the jobs that need them; CI does not serve outside contributors yet.
 
 **Touches.** `.github/workflows/`, `.github/actions/`, `frontend/.npmrc`, `README.md`.
 
@@ -8080,37 +8080,57 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   1.0; a product's crates may move to their own repository after M7 and are pulled into the
   `keel` build as dependencies ([design/01-overview.md](design/01-overview.md)).
 - One task is one PR-sized change; a task is not split across branches.
-- Verify with the same commands CI runs before pushing, in CI's order, which the README lists. The
-  job `check`: `cargo fmt --all --check`; in `frontend/`, `pnpm install --frozen-lockfile` and `pnpm
-  build`, since `cargo build -p keel-bin` embeds `frontend/dist/shell`; then `cargo clippy
-  --workspace --all-targets -- -D warnings`, `cargo test --workspace` against the Postgres server
-  `KEEL_TEST_DATABASE_URL` names, `env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit` against
-  the container the testkit starts, `cargo run -p keel-dev -- types --out contracts/schema --check`,
-  `cargo test -p keel-bin --no-default-features`, `cargo build -p keel-bin --no-default-features
-  --features demo`, `cargo build -p keel-bin --no-default-features --features dns`, `cargo build -p
-  keel-bin --no-default-features --features panel`, `cargo build -p keel-bin`, `hack/prove-binary.sh
+- Verify with the same commands CI runs before pushing, which the README lists. CI runs them as
+  parallel jobs and the job `ci` is green only when every other job passed or was skipped by design.
+  The job `lint`: `cargo fmt --all --check`; in `frontend/`, `pnpm install --frozen-lockfile` and
+  `pnpm build`, since `cargo build -p keel-bin` embeds `frontend/dist/shell`; then `cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo run -p keel-dev -- types --out contracts/schema
+  --check` and `hack/check-deps.sh`. The job `test`, eight parts against the Postgres server
+  `KEEL_TEST_DATABASE_URL` names: `cargo test -p keel-panel`; `cargo test -p keel-system --
+  "$SYSTEM_SPLIT"` and `cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"`, which share one word
+  and so complement each other; `cargo test -p keel-dns`; `cargo test -p keel-import`; `cargo test
+  -p 'keel-kube*' -p 'keel-containers*'`; `cargo test -p keel-kernel -p keel-types -p keel-sdk -p
+  keel-client -p keel-host -p keel-host-agent`; and `cargo test --workspace --exclude keel-panel
+  --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude
+  'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude
+  keel-client --exclude keel-host --exclude keel-host-agent --features
+  keel-dns-records/fuzz,keel-dns-zones/fuzz`. The last part also runs `env -u
+  KEEL_TEST_DATABASE_URL cargo test -p keel-testkit` against the container the testkit starts, and
+  each part ends with `hack/check-test-databases.sh`. The job `bundles`: `cargo test -p keel-bin
+  --no-default-features`, `cargo build -p keel-bin --no-default-features --features demo`, `cargo
+  build -p keel-bin --no-default-features --features dns` and `cargo build -p keel-bin
+  --no-default-features --features panel`. The job `build` runs `cargo build -p keel-bin` and hands
+  the binary to the jobs `binary` and `browser`. The job `binary`: `hack/prove-binary.sh
   target/debug/keel`, `hack/check-install.sh target/debug/keel`, `hack/check-release.sh
   target/debug/keel`, `hack/conformance.sh target/debug/keel`, `hack/descriptors.sh
-  target/debug/keel`, `cargo run -p keel-dev -- i18n missing --dump contracts/dump`, `pnpm exec
-  playwright install chromium` once, `hack/e2e.sh target/debug/keel` and `hack/peers-e2e.sh
-  target/debug/keel`, then `hack/check-test-databases.sh`, `hack/check-deps.sh` and
-  `hack/check-docs.sh target/debug/keel`; the scripts that start the binary speak https to it with the certificate it
-  generates under the site's data directory. The job `frontend`, in `frontend/`: `pnpm install
-  --frozen-lockfile`, `pnpm generate` followed by `git diff --exit-code`, `pnpm lint`, `pnpm
-  format`, `pnpm test`, `pnpm build`, `pnpm build-storybook`, `pnpm exec http-server
-  storybook-static --port 6006 --silent &`, `pnpm exec wait-on http://127.0.0.1:6006/index.json` and
-  `pnpm test-storybook`, `node tools/stamp.mjs` and, in `frontend/dist/keel`, `pnpm publish
-  --dry-run --no-git-checks`. The job `system` runs the `keel-system` matrix, `cargo clippy` and
-  `cargo test -p keel-system --no-default-features --features <set>` over twenty-two sets — each of
-  the thirteen modules alone, `tasks,cron,notify,update` and `tasks,backup`, the seven modules of M3
-  without each of the M1 modules and without `tasks` in turn, and the three nested prefixes
-  `auth,settings,audit,tasks`, `…,cron` and `…,cron,notify` — against Postgres and the mail catcher.
-  The job `rehearsal` builds the shell with `pnpm install --frozen-lockfile` and `pnpm build` in
-  `frontend/`, then runs `hack/rehearsal.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"`
-  and `hack/check-test-databases.sh` against Postgres. The Build workflow builds the musl release
-  with its size check, after `keel-dev i18n pull` when the translation token is present, and
-  `release.yml` publishes an annotated `keel-v*` tag to the release channel.
-- A gap in `ru` is a red build: `keel-dev i18n missing` runs in the job `check` after
+  target/debug/keel`, `cargo run -p keel-dev -- i18n missing --dump contracts/dump` and
+  `hack/check-docs.sh target/debug/keel`. The job `browser`: `pnpm exec playwright install chromium`
+  once, `hack/e2e.sh target/debug/keel` and `hack/peers-e2e.sh target/debug/keel`; the scripts that
+  start the binary speak https to it with the certificate it generates under the site's data
+  directory. The job `frontend-tests`, in `frontend/`, two halves of the Jest tests after `pnpm
+  install --frozen-lockfile`: `pnpm test --shard=1/2` and `pnpm test --shard=2/2`. The job
+  `frontend`, in `frontend/`: `pnpm install --frozen-lockfile`, `pnpm generate` followed by `git
+  diff --exit-code`, `pnpm lint`, `pnpm format`, `pnpm build`, `pnpm build-storybook`, `pnpm exec
+  http-server storybook-static --port 6006 --silent &`, `pnpm exec
+  wait-on http://127.0.0.1:6006/index.json` and `pnpm test-storybook`, `node tools/stamp.mjs` and,
+  in `frontend/dist/keel`, `pnpm publish --dry-run --no-git-checks`. The job `system` runs the
+  `keel-system` matrix, `cargo clippy` and `cargo test -p keel-system --no-default-features
+  --features <set>` over twenty-two sets — each of the thirteen modules alone,
+  `tasks,cron,notify,update` and `tasks,backup`, the seven modules of M3 without each of the M1
+  modules and without `tasks` in turn, and the three nested prefixes `auth,settings,audit,tasks`,
+  `…,cron` and `…,cron,notify` — against Postgres and the mail catcher; a pull request runs the
+  thirteen single modules alone. The job `rehearsal`, on a push to `dev` only, builds the
+  shell with `pnpm install --frozen-lockfile` and `pnpm build` in `frontend/`, then runs
+  `hack/rehearsal.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"` and
+  `hack/check-test-databases.sh` against Postgres. The Build workflow builds the
+  musl release with its size check on a push to `dev` or `main`, and `release.yml` compares the
+  dictionaries with the translation projects and publishes an annotated `keel-v*` tag to the release
+  channel.
+- A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*` or `ci/*`, runs the
+  workflow `Task check` over what the branch changed; CI does not run on a pull request into the
+  accumulating branches `containers` and `kube`, whose whole set runs once, on the pull request of
+  such a branch into `dev`.
+- A gap in `ru` is a red build: `keel-dev i18n missing` runs in the job `binary` after
   `hack/descriptors.sh`, and the dictionaries are the per-language source between pulls.
 - English everywhere in the repository: code, documentation, tests, CI, commit messages.
 - No comments in code. Explanations go into the commit message or into `docs/`; the only

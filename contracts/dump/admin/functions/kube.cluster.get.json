@@ -1,0 +1,145 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.get",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.read"
+  },
+  "params": {
+    "title": "ClusterPicked",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ClusterConnection",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      },
+      "authorityUntil": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "ownAccount": {
+        "type": "boolean"
+      },
+      "access": {
+        "type": "string"
+      },
+      "scope": {
+        "$ref": "#/$defs/ClusterReach"
+      },
+      "namespaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "secrets": {
+        "type": "boolean"
+      },
+      "terminal": {
+        "type": "boolean"
+      },
+      "reads": {
+        "$ref": "#/$defs/ClusterReads"
+      },
+      "namespacesRead": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "namespacesTotal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "state": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "server",
+      "ownAccount",
+      "access",
+      "scope",
+      "namespaces",
+      "secrets",
+      "terminal",
+      "reads",
+      "state"
+    ],
+    "$defs": {
+      "ClusterReach": {
+        "type": "string",
+        "enum": [
+          "all",
+          "named"
+        ]
+      },
+      "ClusterReads": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/$defs/ClusterReadsMode"
+          },
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ]
+      },
+      "ClusterReadsMode": {
+        "type": "string",
+        "enum": [
+          "all",
+          "only",
+          "except"
+        ]
+      }
+    }
+  }
+}

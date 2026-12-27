@@ -120,9 +120,7 @@ describe('the configuration editor of panel', () => {
     });
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector('panel-config-editor')?.getAttribute('data-phase')).toBe('loaded');
-    expect(element.querySelector('phx-page-header .title__text')?.textContent).toBe(
-      'Site configuration',
-    );
+    expect(element.querySelector('phx-page-header .title__text')?.textContent).toBe('Config files');
     expect(client.callsOf('hosting.site.config.get').map((call) => call.params)).toEqual([
       { id: SITE },
     ]);

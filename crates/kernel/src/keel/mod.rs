@@ -18,6 +18,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::{MenuSection, ModuleDef, Registrar};
 
 pub use accounts::{RESELLER_KIND, SYSTEM_KIND};
+pub(crate) use components::{LIST as COMPONENT_LIST, ProgramLinks, link_programs};
 use health::DOCTOR_RUN;
 pub use health::LOGS_TAIL;
 pub use idempotency::PRUNE as IDEMPOTENCY_PRUNE;
@@ -37,7 +38,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-pub const FUNCTIONS: [&str; 33] = [
+pub const FUNCTIONS: [&str; 35] = [
     "keel.export",
     DOCTOR_RUN,
     LOGS_TAIL,
@@ -70,6 +71,8 @@ pub const FUNCTIONS: [&str; 33] = [
     components::ON,
     components::OFF,
     components::PREVIEW,
+    components::REMOVAL,
+    components::SETTLE,
     widgets::ACCOUNTS_WIDGET,
 ];
 
@@ -109,6 +112,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(components::on())
         .function(components::off())
         .function(components::preview())
+        .function(components::removal())
+        .function(components::settle())
+        .before(components::ON, components::learn)
+        .before(components::OFF, components::learn)
         .function(restart::restart())
         .function(idempotency::prune())
         .function(setup::admin())
@@ -126,8 +133,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("keel.principal.read", &[Level::User, Level::Reseller])
         .permission("keel.principal.manage", &[Level::User, Level::Reseller])
         .section(MenuSection::new("access/users", "keel.menu.access", "key").order(10))
-        .section(MenuSection::new("monitor/tasks", "keel.menu.tasks", "list-checks").order(20))
-        .section(MenuSection::new("monitor/logs", "keel.menu.logs", "history").order(30))
         .section(
             MenuSection::new(
                 "system/settings",
@@ -165,13 +170,13 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new(health::MENU_PATH, DOCTOR_RUN)
                 .icon(health::MENU_ICON)
-                .order(40)
+                .order(30)
                 .label("keel.doctor.run.title"),
         )
         .menu(
             MenuNode::new(health::LOGS_MENU_PATH, health::LOGS_STREAM)
                 .icon(health::LOGS_MENU_ICON)
-                .order(20)
+                .order(70)
                 .label("keel.menu.server_log"),
         )
         .i18n("en", include_str!("../../i18n/en.json"))
@@ -192,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_module_registers_its_thirty_three_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
+    fn the_kernel_module_registers_its_thirty_four_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -214,8 +219,6 @@ mod tests {
             sections,
             [
                 ("access/users", 10),
-                ("monitor/tasks", 20),
-                ("monitor/logs", 30),
                 ("system/settings", 10),
                 ("system/install", 30)
             ]
@@ -275,7 +278,15 @@ mod tests {
             .filter(|def| def.is_internal())
             .map(FunctionDef::name)
             .collect();
-        assert_eq!(internal, [accounts::HOLD, RESTART, IDEMPOTENCY_PRUNE]);
+        assert_eq!(
+            internal,
+            [
+                accounts::HOLD,
+                components::SETTLE,
+                RESTART,
+                IDEMPOTENCY_PRUNE
+            ]
+        );
         assert!(registrations.menu.iter().all(|node| {
             ["access/", "monitor/", "system/"]
                 .iter()

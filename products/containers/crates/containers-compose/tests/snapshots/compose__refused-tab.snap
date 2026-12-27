@@ -1,0 +1,12 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 3,
+    "column": 3,
+    "key": "containers.compose.tab",
+    "params": {}
+  }
+]
