@@ -242,6 +242,13 @@ jobs:
         if: matrix.part == 'kernel'
         run: cargo test -p keel-kernel -p keel-types -p keel-sdk -p keel-client -p keel-host -p keel-host-agent
 
+      - name: A byte stream through a real Envoy
+        if: matrix.part == 'kernel'
+        shell: bash
+        run: |
+          cargo test -p keel-kernel --test kernel -- --ignored pipes::envoy | tee "$RUNNER_TEMP/envoy.log"
+          grep -q '^test result: ok\. [1-9]' "$RUNNER_TEMP/envoy.log"
+
       - name: Test the rest of the workspace
         if: matrix.part == 'rest'
         run: cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz

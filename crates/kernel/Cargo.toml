@@ -49,6 +49,7 @@ zstd = { workspace = true }
 keel-testkit = { workspace = true }
 reqwest = { workspace = true }
 tempfile = { workspace = true }
+testcontainers = { workspace = true }
 tokio-rustls = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 ulid = { workspace = true }
