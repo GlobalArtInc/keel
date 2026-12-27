@@ -41,7 +41,7 @@ impl Gate {
     }
 
     fn admit(&self, mut stream: TcpStream) -> io::Result<Held> {
-        let peer = stream.peer_addr()?.ip().to_canonical();
+        let peer = stream.peer_addr()?.ip();
         let seat = if is_trusted(Some(peer), &self.trusted) {
             None
         } else {

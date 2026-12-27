@@ -452,7 +452,8 @@ the deliveries not yet sent along.
 `trusted_proxies` makes the installation usable behind a reverse proxy: a list of CIDRs (a bare
 address standing for its `/32` or `/128`, a bad entry failing the start naming it). When the
 peer address lies inside one of them, the client address is the rightmost `X-Forwarded-For` entry
-that is not itself a trusted proxy, and the authority for the brand patch, `/boot` and the
+that is not itself a trusted proxy, an IPv4 address being recognised also when it comes mapped into
+IPv6, as it does to a listener on `[::]`, and the authority for the brand patch, `/boot` and the
 `Origin` comparison of the cross-site check comes from `X-Forwarded-Host` when it is a single
 `host[:port]`; the peer address and the `Host` header, or the `:authority` of HTTP/2 when there is no
 `Host`, stand otherwise, an entry of `X-Forwarded-For` that is not a bare IP address leaves the peer

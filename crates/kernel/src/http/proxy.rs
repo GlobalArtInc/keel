@@ -16,7 +16,11 @@ pub(super) fn peer(extensions: &Extensions) -> Option<IpAddr> {
 }
 
 pub(super) fn is_trusted(peer: Option<IpAddr>, trusted: &[IpNet]) -> bool {
-    peer.is_some_and(|ip| trusted.iter().any(|net| net.contains(&ip)))
+    peer.is_some_and(|ip| {
+        let plain = ip.to_canonical();
+        let within = |net: &IpNet| net.contains(&ip) || net.contains(&plain);
+        trusted.iter().any(within)
+    })
 }
 
 pub(super) fn forwarded_for(headers: &HeaderMap, trusted: &[IpNet]) -> Option<IpAddr> {
@@ -39,7 +43,7 @@ pub(super) fn forwarded_for(headers: &HeaderMap, trusted: &[IpNet]) -> Option<Ip
             );
             return None;
         };
-        if !trusted.iter().any(|net| net.contains(&ip)) {
+        if !is_trusted(Some(ip), trusted) {
             return Some(ip);
         }
     }
@@ -134,6 +138,19 @@ mod tests {
             forwarded_for(&v6, &trusted),
             Some("2001:db8::7".parse().expect("an address"))
         );
+    }
+
+    #[test]
+    fn a_proxy_listed_by_its_ipv4_address_is_trusted_when_the_address_comes_mapped_into_ipv6() {
+        let ip = |text: &str| text.parse::<IpAddr>().expect("an address");
+        let trusted = nets(&["10.0.0.0/8"]);
+        assert!(is_trusted(Some(ip("::ffff:10.1.2.3")), &trusted));
+        assert!(!is_trusted(Some(ip("::ffff:203.0.113.9")), &trusted));
+        assert!(!is_trusted(Some(ip("::10.1.2.3")), &trusted));
+        let chain = headers(&[("x-forwarded-for", "203.0.113.9, ::ffff:10.1.2.3")]);
+        assert_eq!(forwarded_for(&chain, &trusted), Some(ip("203.0.113.9")));
+        let mapped = nets(&["::ffff:10.0.0.0/104"]);
+        assert!(is_trusted(Some(ip("::ffff:10.1.2.3")), &mapped));
     }
 
     #[test]
