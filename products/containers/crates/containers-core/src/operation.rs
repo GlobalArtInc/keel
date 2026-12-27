@@ -17,6 +17,7 @@ use keel_containers_rules::names::{Digest, ImageRef, Name};
 use keel_containers_rules::spec::{Spec, Variable};
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
 use keel_host::api::{Host, HostExecutor, Origin};
+use keel_system::cron::api::{JobRun, JobRunExt};
 use keel_system::tasks::api::Drain;
 
 use crate::actions::{ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
@@ -191,6 +192,8 @@ struct Closing {
     made: Option<Made>,
     #[serde(default)]
     begun: bool,
+    #[serde(default)]
+    only_waiting: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -1252,6 +1255,7 @@ impl Closing {
             reason,
             made: None,
             begun: false,
+            only_waiting: false,
         }
     }
 }
@@ -1270,6 +1274,24 @@ async fn close(voice: &Voice, closing: Closing) -> Result<()> {
     told.map(drop)
 }
 
+pub(crate) async fn close_orphaned(run: &JobRun, runner: &dyn TaskRunner) -> Result<()> {
+    let db = run.db();
+    for row in busy::orphaned(&db, runner).await? {
+        let closing = Closing {
+            only_waiting: true,
+            ..Closing::of(&row, State::Cancelled, Some(Reason::plain(CANCELLED)))
+        };
+        if let Err(error) = run.invoke(CLOSE, serde_json::to_value(closing)?).await {
+            tracing::warn!(
+                operation = row.id,
+                %error,
+                "an operation whose task is over is not closed"
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn closed() -> FunctionDef {
     function::<Closing, Closed>(CLOSE)
         .kind(Kind::Action)
@@ -1281,12 +1303,28 @@ pub(crate) fn closed() -> FunctionDef {
         .handler(|call: Call<Closing>| async move {
             let tx = call.tx()?;
             let params = call.params();
-            let row = load(tx, &params.id).await?;
-            let server = call
-                .require::<dyn Servers>()?
+            let servers = call.require::<dyn Servers>()?;
+            let mut row = load(tx, &params.id).await?;
+            if params.only_waiting {
+                if !servers.lock(tx, &row.server_id).await? {
+                    return Err(KeelError::not_found(ERROR_SERVER));
+                }
+                row = load(tx, &params.id).await?;
+            }
+            let server = servers
                 .get(tx, &row.server_id)
                 .await?
                 .ok_or_else(|| KeelError::not_found(ERROR_SERVER))?;
+            if params.only_waiting && row.state != State::Waiting.as_str() {
+                return Ok(Closed {
+                    outcome: serde_json::from_value(json!(row.state))?,
+                    id: row.id,
+                    function: row.function,
+                    name: row.name,
+                    server: server.name,
+                    reason: None,
+                });
+            }
             let reason = params
                 .reason
                 .as_ref()
