@@ -5,10 +5,11 @@ use keel_containers_rules::body;
 use keel_containers_rules::gate::{self, Operation as Wanted};
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::{
-    AdoptedName, ContainerId, Digest, ImageRef, Name, OperationId, Text,
+    AdoptedName, ContainerId, ContainerPath, Digest, FileName, ImageRef, Name, OperationId, Text,
 };
 use keel_containers_rules::policy::ContainerIds;
-use keel_containers_rules::spec::{Image, RecordedSpec, Restart, Spec, Variable};
+use keel_containers_rules::ports::{Port, Published};
+use keel_containers_rules::spec::{FileMount, Image, RecordedSpec, Restart, Spec, Variable};
 use keel_containers_rules::taint::Seen;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,11 +17,11 @@ use serde_json::Value;
 use crate::changes::{
     clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
 };
-use crate::check::{holds_its_ports, is_prepared, networks_are_there};
+use crate::check::{holds_its_ports, is_prepared, networks_are_there, taken_port};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
-use crate::files::{HeldFile, Owner};
+use crate::files::{Content, FileText, HeldFile, Owner};
 use crate::keys::Mark;
 use crate::lock::Guard;
 use crate::look::{Look, Watched, ids_of};
@@ -56,6 +57,25 @@ pub struct Recreate {
     pub spec: Spec,
     #[serde(default)]
     pub files: Vec<NewFile>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    pub op: OperationId,
+    pub id: ContainerId,
+    pub ports: Option<Vec<Port>>,
+    pub files: Option<Vec<EditedFile>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditedFile {
+    pub name: FileName,
+    pub target: ContainerPath,
+    pub content: FileText,
+    #[serde(default)]
+    pub secret: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -153,17 +173,25 @@ impl Step {
 enum Change {
     Update,
     Recreate,
+    Edit,
     Adopt,
     Revert,
 }
 
 impl Change {
-    const EVERY: [Self; 4] = [Self::Update, Self::Recreate, Self::Adopt, Self::Revert];
+    const EVERY: [Self; 5] = [
+        Self::Update,
+        Self::Recreate,
+        Self::Edit,
+        Self::Adopt,
+        Self::Revert,
+    ];
 
     fn text(self) -> &'static str {
         match self {
             Self::Update => "update.start",
             Self::Recreate => "recreate",
+            Self::Edit => "change",
             Self::Adopt => "adopt",
             Self::Revert => "update.revert",
         }
@@ -179,6 +207,7 @@ impl Change {
         match self {
             Self::Adopt => Wanted::Adopt { target },
             Self::Recreate => Wanted::Recreate { target },
+            Self::Edit => Wanted::Change { target },
             Self::Revert => Wanted::UpdateRevert {
                 target,
                 recorded: None,
@@ -237,7 +266,7 @@ impl Underway {
 
     fn successor(&self) -> Result<&Made, Refused> {
         match self.change {
-            Change::Update | Change::Recreate => self.pending.next.as_ref(),
+            Change::Update | Change::Recreate | Change::Edit => self.pending.next.as_ref(),
             Change::Adopt => Some(&self.record.current),
             Change::Revert => self.record.previous.as_ref(),
         }
@@ -257,9 +286,18 @@ impl Underway {
         }))
     }
 
+    fn former_ports(&self) -> &[Published] {
+        match self.change {
+            Change::Adopt => &[],
+            Change::Update | Change::Recreate | Change::Edit | Change::Revert => {
+                &self.record.current.published
+            }
+        }
+    }
+
     fn bind(&mut self, made: Made) {
         match self.change {
-            Change::Update | Change::Recreate => self.pending.next = Some(made),
+            Change::Update | Change::Recreate | Change::Edit => self.pending.next = Some(made),
             Change::Adopt => self.record.current = made,
             Change::Revert => self.record.previous = Some(made),
         }
@@ -271,6 +309,10 @@ pub(crate) fn goes_on(operation: &Operation) -> bool {
     Change::of(operation).is_some() && operation.step.is_some()
 }
 
+pub(crate) fn has_no_step(operation: &Operation) -> bool {
+    Change::of(operation).is_some() && operation.step.is_none()
+}
+
 fn broken() -> Refused {
     Refused::new("containers.failed.state").with("message", "the change has lost its containers")
 }
@@ -278,7 +320,7 @@ fn broken() -> Refused {
 impl Server {
     pub fn update_start(&self, request: &UpdateStart) -> Result<Progress, Refused> {
         let (op, given) = (&request.op, Given::default());
-        self.change(Change::Update, op, request, &given, |held| {
+        self.carry_out(Change::Update, op, request, &given, |held| {
             let old = self.own(&held.look, &request.id, Change::Update)?;
             let mut spec = known_spec(&old.made.spec, &old.container.inspect.raw)?;
             spec.image = Image {
@@ -297,15 +339,43 @@ impl Server {
             spec: Some(spec),
             secrets: secrets_of(spec, &request.files),
         };
-        self.change(Change::Recreate, op, request, &given, |held| {
+        self.carry_out(Change::Recreate, op, request, &given, |held| {
             let look = &held.look;
             let old = self.own(look, &request.id, Change::Recreate)?;
             let (number, record) = (old.entry.number, &old.entry.container);
             if !request.files.is_empty() {
                 self.may_change(look, &Owner::Container(number), Wanted::FilePut)?;
             }
-            let files = self.put_files(held, number, record, spec, &request.files)?;
-            self.replace(held, &old, spec, &files, op, Change::Recreate)
+            let replaced = self
+                .put_files(held, number, record, spec, &request.files)
+                .and_then(|files| self.replace(held, &old, spec, &files, op, Change::Recreate));
+            if replaced.is_err() {
+                self.drop_leftovers(&held.guard, number);
+            }
+            replaced
+        })
+    }
+
+    pub fn change(&self, request: &Edit) -> Result<Progress, Refused> {
+        if request.ports.is_none() && request.files.is_none() {
+            return Err(Refused::new("containers.denied.no_target"));
+        }
+        let secret = request.files.iter().flatten().filter(|file| file.secret);
+        let given = Given {
+            spec: None,
+            secrets: secret.fold(Secrets::default(), |secrets, file| {
+                secrets.and(file.content.as_str())
+            }),
+        };
+        self.carry_out(Change::Edit, &request.op, request, &given, |held| {
+            let old = self.own(&held.look, &request.id, Change::Edit)?;
+            if let Some(stack) = &old.entry.container.stack {
+                return Err(Refused::new("containers.denied.in_stack").with("stack", stack));
+            }
+            let spec = known_spec(&old.made.spec, &old.container.inspect.raw)?;
+            let secrets = Secrets::of(&spec);
+            self.edit(held, &old, spec, request)
+                .map_err(|refused| refused.hiding(&secrets))
         })
     }
 
@@ -314,14 +384,14 @@ impl Server {
             spec: Some(&request.spec),
             secrets: secrets_of(&request.spec, &request.files),
         };
-        self.change(Change::Adopt, &request.op, request, &given, |held| {
+        self.carry_out(Change::Adopt, &request.op, request, &given, |held| {
             self.take(held, request)
         })
     }
 
     pub fn update_revert(&self, request: &UpdateRevert) -> Result<Progress, Refused> {
         let (op, given) = (&request.op, Given::default());
-        self.change(Change::Revert, op, request, &given, |held| {
+        self.carry_out(Change::Revert, op, request, &given, |held| {
             let look = &held.look;
             let Old {
                 container, entry, ..
@@ -343,7 +413,7 @@ impl Server {
             )?;
             self.still_fits(look, &entry.container, made, recorded)?;
             let former = &entry.container.current.published;
-            self.ports_pass_on(look, container, former, &made.published)?;
+            self.ports_pass_on(look, container, Some(target), former, &made.published)?;
             let mut record = entry.container.clone();
             record.pending = Some(Pending {
                 operation: op.clone(),
@@ -429,7 +499,7 @@ impl Server {
         }
         let made = &entry.container.current;
         if made.bound.is_some() || pending.former.is_some() {
-            return self.forget_change(held, entry);
+            return self.forget_change(&held.guard, entry);
         }
         if let Some(id) = self.id_of(&held.look, made.engine_name.as_str())? {
             clear(&held.look, &id)?;
@@ -438,7 +508,7 @@ impl Server {
         Ok(())
     }
 
-    fn change<R: Serialize>(
+    fn carry_out<R: Serialize>(
         &self,
         change: Change,
         op: &OperationId,
@@ -497,23 +567,44 @@ impl Server {
             let pending = entry.container.pending.as_ref();
             pending.is_some_and(|pending| pending.operation == *op)
         }) {
-            self.forget_change(&held, entry)?;
+            self.forget_change(&held.guard, entry)?;
         }
         let held = self.held(held.guard)?;
-        match prepare(&held).map_err(|refused| refused.hiding(secrets)) {
-            Ok(number) => {
-                let (step, now) = (Step::Stop.name()?, SystemTime::now());
-                operations.step(&held.guard, op, &step, Some(number), now)?;
-                Ok(())
-            }
-            Err(refused) => {
-                self.finish(&held.guard, op, Err(refused.clone()))?;
-                Err(refused)
-            }
+        let step = Step::Stop.name()?;
+        let begun = prepare(&held)
+            .map_err(|refused| refused.hiding(secrets))
+            .and_then(|number| {
+                let now = SystemTime::now();
+                let written = operations.step(&held.guard, op, &step, Some(number), now);
+                written.map_err(|error| {
+                    if let Err(left) = self.take_back(&held.guard, op, number) {
+                        tracing::error!(%op, %left, "a change that has not begun is not taken back yet");
+                    }
+                    Refused::from(error)
+                })
+            });
+        match begun {
+            Ok(()) => Ok(()),
+            Err(refused) => self.finish(&held.guard, op, Err(refused)).map(drop),
         }
     }
 
-    fn forget_change(&self, held: &Held<'_>, entry: &Numbered) -> Result<(), Refused> {
+    fn take_back(
+        &self,
+        guard: &Guard<'_>,
+        op: &OperationId,
+        number: Number,
+    ) -> Result<(), Refused> {
+        let operation = self.store.operations().get(op)?;
+        if operation.is_some_and(|operation| operation.step.is_some()) {
+            return Ok(());
+        }
+        let container = self.store.containers().get(number)?;
+        let container = container.ok_or(Error::UnknownContainer(number))?;
+        self.forget_change(guard, &Numbered { number, container })
+    }
+
+    fn forget_change(&self, guard: &Guard<'_>, entry: &Numbered) -> Result<(), Refused> {
         let containers = self.store.containers();
         let mut record = entry.container.clone();
         let is_adopted = record
@@ -521,9 +612,10 @@ impl Server {
             .take()
             .is_some_and(|pending| pending.former.is_some());
         if is_adopted {
-            containers.remove(&held.guard, entry.number)?;
+            containers.remove(guard, entry.number)?;
         } else {
-            containers.save(&held.guard, entry.number, &record)?;
+            containers.save(guard, entry.number, &record)?;
+            self.drop_leftovers(guard, entry.number);
         }
         Ok(())
     }
@@ -554,6 +646,66 @@ impl Server {
         })
     }
 
+    fn edit(
+        &self,
+        held: &Held<'_>,
+        old: &Old<'_>,
+        mut spec: Spec,
+        request: &Edit,
+    ) -> Result<Number, Refused> {
+        let look = &held.look;
+        let owner = Owner::Container(old.entry.number);
+        if request.files.is_some() {
+            self.may_change(look, &owner, Wanted::FilePut)?;
+        }
+        spec.image.digest = Some(old.made.image.clone());
+        if let Some(ports) = &request.ports {
+            spec.ports.clone_from(ports);
+        }
+        if let Some(files) = &request.files {
+            spec.files = mounts_of(files, false);
+            spec.secrets = mounts_of(files, true);
+        }
+        let refusals = spec.check_before_resolving(&self.policy);
+        if !refusals.is_empty() {
+            return Err(refusals.into());
+        }
+        let published = self.published(&spec.ports);
+        self.ports_pass_on(look, old.container, None, &old.made.published, &published)?;
+        let Some(files) = &request.files else {
+            let files = &old.made.files;
+            return self.replace(held, old, &spec, files, &request.op, Change::Edit);
+        };
+        let replaced = self
+            .put_aside(&held.guard, &owner, files)
+            .and_then(|files| self.replace(held, old, &spec, &files, &request.op, Change::Edit));
+        if replaced.is_err() {
+            self.drop_leftovers(&held.guard, old.entry.number);
+        }
+        replaced
+    }
+
+    fn put_aside(
+        &self,
+        guard: &Guard<'_>,
+        owner: &Owner,
+        files: &[EditedFile],
+    ) -> Result<Vec<HeldFile>, Refused> {
+        let new = files.iter().map(|file| {
+            let content = Content::new(file.content.as_str())?;
+            Ok((&file.name, content, file.secret))
+        });
+        let new = new.collect::<Result<Vec<_>, Error>>()?;
+        Ok(self.store.files().put_aside(guard, owner, &new, 0)?)
+    }
+
+    fn drop_leftovers(&self, guard: &Guard<'_>, number: Number) {
+        let owner = Owner::Container(number);
+        if let Err(error) = self.store.files().tidy(guard, &owner) {
+            tracing::warn!(%owner, %error, "the files no container needs are left until the next change");
+        }
+    }
+
     fn replace(
         &self,
         held: &Held<'_>,
@@ -579,7 +731,7 @@ impl Server {
             &look.taint,
             &look.facts.bounds,
         )?;
-        self.ports_pass_on(look, container, &made.published, &ready.published())?;
+        self.ports_pass_on(look, container, None, &made.published, &ready.published())?;
         let mut record = entry.container.clone();
         record.pending = Some(Pending {
             operation: op.clone(),
@@ -631,6 +783,8 @@ impl Server {
         let ids = self.new_ids(held)?;
         let name = body::engine_name(&request.spec.name, &request.op);
         name_is_free(look, &name)?;
+        let published = self.published(&request.spec.ports);
+        self.ports_pass_on(look, container, None, &[], &published)?;
         let mut record = ContainerRecord {
             want: Want::Running,
             stack: request.stack.clone(),
@@ -641,7 +795,7 @@ impl Server {
                 image: image.digest.clone(),
                 spec: request.spec.without_secrets(),
                 files: Vec::new(),
-                published: self.published(&request.spec.ports),
+                published,
                 bound: None,
             },
             previous: None,
@@ -875,7 +1029,8 @@ impl Server {
         now: SystemTime,
     ) -> Result<Progress, Refused> {
         let containers = self.store.containers();
-        if matches!(outcome, Outcome::Failed(_))
+        let has_failed = matches!(outcome, Outcome::Failed(_));
+        if has_failed
             && let Some(number) = operation.container
             && let Some(mut record) = containers.get(number)?
             && let Some(pending) = record.pending.take()
@@ -889,6 +1044,12 @@ impl Server {
         }
         let operations = self.store.operations();
         operations.finish(guard, &operation.id, outcome.clone(), now)?;
+        if has_failed
+            && matches!(Change::of(operation), Some(Change::Edit | Change::Recreate))
+            && let Some(number) = operation.container
+        {
+            self.drop_leftovers(guard, number);
+        }
         Ok(Progress::Finished(outcome))
     }
 
@@ -904,16 +1065,15 @@ impl Server {
             &look.facts.bounds,
         )?;
         if holds_its_ports(&look, container) {
+            let (next, former) = (underway.successor_in(&look)?, underway.former_ports());
+            let new = &underway.successor()?.published;
+            self.ports_pass_on(&look, container, next, former, new)
+                .map_err(|refused| taken_port(&refused).unwrap_or(refused))?;
             let grace = match container.is_running() {
                 true => grace_of(&container.inspect.raw),
                 false => Duration::ZERO,
             };
-            stop(&look, &replaced.id, grace)?;
-            let left = look.client.containers(READING).inspect(&replaced.id)?;
-            if is_prepared(&look, &left.typed.state) {
-                return Err(Refused::new("containers.failed.engine_broken")
-                    .with("message", "a stopped container still holds its ports"));
-            }
+            stop_and_free(&look, &replaced.id, grace)?;
         }
         self.move_on(operation, Step::Rename, now)
     }
@@ -937,7 +1097,7 @@ impl Server {
         let replaced = underway.replaced()?;
         let next = match underway.change {
             Change::Revert => Step::Start,
-            Change::Update | Change::Recreate | Change::Adopt => {
+            Change::Update | Change::Recreate | Change::Edit | Change::Adopt => {
                 rename(&held.look, &replaced.id, &underway.parked())?;
                 Step::Create
             }
@@ -971,7 +1131,7 @@ impl Server {
             Some(spec) => spec.clone(),
             None => {
                 let values = match underway.change {
-                    Change::Update => &old.inspect.raw,
+                    Change::Update | Change::Edit => &old.inspect.raw,
                     Change::Recreate | Change::Adopt | Change::Revert => &Value::Null,
                 };
                 let until = operation.changed + DESCRIBED_WITHIN.as_secs();
@@ -1058,6 +1218,7 @@ impl Server {
         let record = containers.get(number)?;
         let record = record.ok_or(Error::UnknownContainer(number))?;
         if record.pending.is_none() {
+            self.drop_leftovers(&held.guard, number);
             let outcome = Outcome::Done(done_with(number, &record.current));
             return self.end(&held.guard, operation, outcome, now);
         }
@@ -1079,10 +1240,16 @@ impl Server {
                 None
             }
             Change::Revert => Some(underway.record.current.clone()),
-            Change::Update | Change::Recreate => {
+            Change::Update | Change::Recreate | Change::Edit => {
                 let oldest = underway.record.previous.as_ref();
                 if let Some(bound) = oldest.and_then(|made| made.bound.as_ref()) {
                     discard(look, bound.id.as_str())?;
+                }
+                let (files, owner) = (self.store.files(), Owner::Container(number));
+                if underway.change == Change::Edit && new.files != old.files {
+                    files.name_only(&held.guard, &owner, &new.files)?;
+                } else if underway.change == Change::Recreate {
+                    files.name_also(&held.guard, &owner, &new.files)?;
                 }
                 Some(old)
             }
@@ -1096,20 +1263,30 @@ impl Server {
             ..underway.record
         };
         containers.save(&held.guard, number, &record)?;
+        self.drop_leftovers(&held.guard, number);
         self.end(&held.guard, operation, outcome, now)
     }
 
     fn stop_new(&self, operation: &Operation, now: SystemTime) -> Result<Progress, Refused> {
         let underway = self.underway(operation)?;
         let look = self.look()?;
-        if let Some(container) = underway.successor_in(&look)?
-            && container.is_alive()
-        {
+        if let Some(container) = underway.successor_in(&look)? {
             let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
-            if container.is_paused() {
-                unpause(&look, id)?;
+            let is_kept = underway.change == Change::Revert;
+            if container.is_alive() {
+                if container.is_paused() {
+                    unpause(&look, id)?;
+                }
+                stop(&look, id, grace)?;
+            } else if is_kept
+                && is_prepared(&look, &container.inspect.typed.state)
+                && let Err(refused) = stop_and_free(&look, id, Duration::ZERO)
+            {
+                if refused.is_passing() {
+                    return Err(refused);
+                }
+                tracing::error!(%id, %refused, "the previous container keeps its ports");
             }
-            stop(&look, id, grace)?;
         }
         self.move_on(operation, Step::UndoRemove, now)
     }
@@ -1249,6 +1426,16 @@ fn grace_of(inspect: &Value) -> Duration {
     Duration::from_secs(seconds.min(MOST_GRACE))
 }
 
+fn stop_and_free(look: &Look, id: &str, grace: Duration) -> Result<(), Refused> {
+    stop(look, id, grace)?;
+    let left = look.client.containers(READING).inspect(id)?;
+    match is_prepared(look, &left.typed.state) {
+        true => Err(Refused::new("containers.failed.engine_broken")
+            .with("message", "a stopped container still holds its ports")),
+        false => Ok(()),
+    }
+}
+
 fn discard(look: &Look, id: &str) -> Result<(), Refused> {
     match remove(look, id) {
         Err(refused) if !refused.is_passing() => {
@@ -1274,6 +1461,16 @@ fn rename(look: &Look, id: &str, name: &str) -> Result<(), Refused> {
         }
         other => Ok(other?),
     }
+}
+
+fn mounts_of(files: &[EditedFile], secret: bool) -> Vec<FileMount> {
+    let wanted = files.iter().filter(|file| file.secret == secret);
+    wanted
+        .map(|file| FileMount {
+            name: file.name.clone(),
+            target: file.target.clone(),
+        })
+        .collect()
 }
 
 fn value_in<'a>(inspect: &'a Value, name: &str) -> Option<&'a str> {

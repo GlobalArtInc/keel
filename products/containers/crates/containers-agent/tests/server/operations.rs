@@ -20,7 +20,7 @@ use super::{
 
 type Call = fn(&Server, usize, &ContainerId) -> String;
 
-const CALLS: [(&str, Call); 13] = [
+const CALLS: [(&str, Call); 14] = [
     ("get", |server, _, id| {
         key(server.get(&asked(json!({ "id": id }))))
     }),
@@ -64,6 +64,9 @@ const CALLS: [(&str, Call); 13] = [
         let spec = plain("magazine");
         key(server.recreate(&asked(json!({ "op": op(number), "id": id, "spec": spec }))))
     }),
+    ("change", |server, number, id| {
+        key(server.change(&asked(json!({ "op": op(number), "id": id, "ports": [] }))))
+    }),
     ("adopt", |server, number, id| {
         let spec = plain("blog");
         key(server.adopt(&asked(json!({ "op": op(number), "id": id, "spec": spec }))))
@@ -101,6 +104,7 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
         [
             ("terminal", "failed.not_found"),
             ("update.revert", "failed.no_previous"),
+            ("change", "denied.in_stack"),
             ("adopt", "denied.already_keel"),
         ]
     );
@@ -112,6 +116,7 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
             ("remove", "denied.running"),
             ("update.start", "denied.adopt_first"),
             ("recreate", "denied.adopt_first"),
+            ("change", "denied.adopt_first"),
         ]
     );
     assert_eq!(
@@ -123,6 +128,7 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
             ("remove", "denied.violator"),
             ("update.start", "denied.violator"),
             ("recreate", "denied.violator"),
+            ("change", "denied.violator"),
             ("adopt", "denied.violator"),
         ]
     );

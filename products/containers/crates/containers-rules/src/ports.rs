@@ -58,10 +58,20 @@ pub struct Taken {
 }
 
 impl Taken {
-    fn is_in_the_way_of(&self, wanted: &Published) -> bool {
-        self.port == wanted.server_port.get()
+    pub fn is_in_the_way_of(&self, wanted: &Self) -> bool {
+        self.port == wanted.port
             && self.protocol == wanted.protocol
             && meet(self.address.to_canonical(), wanted.address.to_canonical())
+    }
+}
+
+impl From<&Published> for Taken {
+    fn from(published: &Published) -> Self {
+        Self {
+            address: published.address,
+            port: published.server_port.get(),
+            protocol: published.protocol,
+        }
     }
 }
 
@@ -86,9 +96,13 @@ pub fn taken(published: &[Published], service: &[u16], listening: &[Taken]) -> V
     for (place, port) in published.iter().enumerate() {
         let number = port.server_port.get();
         let field = field_of(place);
+        let wanted = Taken::from(port);
         if is_closed(number) || service.contains(&number) {
             refusals.push(Refusal::new(PORT_CLOSED, field).with("port", number));
-        } else if listening.iter().any(|taken| taken.is_in_the_way_of(port)) {
+        } else if listening
+            .iter()
+            .any(|taken| taken.is_in_the_way_of(&wanted))
+        {
             refusals.push(
                 Refusal::new("containers.refusal.port_taken", field)
                     .with("port", number)
