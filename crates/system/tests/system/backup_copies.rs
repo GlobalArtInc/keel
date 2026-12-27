@@ -17,15 +17,16 @@ use keel_sdk::chrono::Duration as Span;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel_sdk::serde_json;
-use keel_sdk::system::{Caller, CallerOptions, SecretCipher};
+use keel_sdk::system::{Caller, CallerOptions, SecretCipher, TaskRunner};
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{
     Checked, Copies, CopyKind, Fault, Keys, Parcel, Place, StorageProbe, Style,
 };
-use keel_system::backup::storage::copy::{PASS, SEND};
-use keel_system::backup::storage::{CREATE, DELETE, PREVIEW, UPDATE};
+use keel_system::backup::storage::copy::{CLEAN, PASS, SEND};
+use keel_system::backup::storage::{CHECK, CREATE, DELETE, PREVIEW, UPDATE};
 use keel_system::cron::api::{Scheduler, owner};
 use keel_system::notify::POLL_JOB;
+use keel_system::tasks::api::Drain;
 use keel_testkit::{Builder, Harness, tokio};
 use ring::digest::{SHA256, digest};
 use tokio::net::TcpListener;
@@ -43,6 +44,17 @@ const LONG: usize = 17 << 20;
 const STATES: &str = "SELECT concat_ws('|', source_id, state, split_part(error, ' ', 2)) FROM backup_copy ORDER BY source_id";
 const BEGUN: &str = "SELECT (upload IS NOT NULL)::text FROM backup_copy WHERE state = 'sending'";
 const STORAGE: &str = "SELECT state FROM backup_storage";
+const TRIED: &str = "SELECT sum(attempts)::text FROM backup_copy";
+const WAITING: &str = "SELECT concat_ws('|', function, count(*)) FROM task_job WHERE state = 'queued' GROUP BY function ORDER BY function";
+const BLOCKED: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Errand {
+    Copy,
+    Description,
+    Abort,
+    Uploads,
+}
 
 #[derive(Default)]
 struct Shelf {
@@ -50,7 +62,7 @@ struct Shelf {
     uploads: Mutex<BTreeMap<String, Upload>>,
     begun: Mutex<usize>,
     is_holding: AtomicBool,
-    is_refusing: AtomicBool,
+    refused: Mutex<Option<Errand>>,
 }
 
 #[derive(Default)]
@@ -64,8 +76,8 @@ impl Shelf {
         self.is_holding.store(is_holding, Ordering::Relaxed);
     }
 
-    fn refuses(&self, is_refusing: bool) {
-        self.is_refusing.store(is_refusing, Ordering::Relaxed);
+    fn refuses(&self, refused: Option<Errand>) {
+        *lock(&self.refused) = refused;
     }
 
     fn names(&self, within: &str) -> Vec<String> {
@@ -113,7 +125,8 @@ impl Shelf {
 }
 
 fn failed(status: StatusCode, code: &str) -> Response {
-    (status, format!("<Error><Code>{code}</Code></Error>")).into_response()
+    let body = format!("<Error><Code>{code}</Code><UploadId>{UPLOAD}</UploadId></Error>");
+    (status, body).into_response()
 }
 
 async fn answered(
@@ -135,6 +148,19 @@ async fn answered(
     let is_copy = method == Method::PUT && key.contains("/site/");
     while is_copy && shelf.is_holding.load(Ordering::Relaxed) {
         tokio::time::sleep(PAUSE).await;
+    }
+    let errand = match method.as_str() {
+        "PUT" if is_copy && key.ends_with(".json") => Some(Errand::Description),
+        "PUT" if is_copy => Some(Errand::Copy),
+        "DELETE" if asked("uploadId").is_some() => Some(Errand::Abort),
+        "GET" if asked("uploads").is_some() => Some(Errand::Uploads),
+        _ => None,
+    };
+    if errand.is_some() && *lock(&shelf.refused) == errand {
+        return match errand {
+            Some(Errand::Copy) => failed(StatusCode::INSUFFICIENT_STORAGE, "QuotaExceeded"),
+            _ => failed(StatusCode::FORBIDDEN, "AccessDenied"),
+        };
     }
     let lost = || failed(StatusCode::NOT_FOUND, "NoSuchKey");
     let within = asked("prefix").unwrap_or_default();
@@ -184,9 +210,6 @@ async fn answered(
             let whole = upload.parts.into_values().flatten().collect();
             lock(&shelf.objects).insert(key, whole);
             "<CompleteMultipartUploadResult/>".into_response()
-        }
-        ("DELETE", Some(_)) if shelf.is_refusing.load(Ordering::Relaxed) => {
-            failed(StatusCode::FORBIDDEN, "AccessDenied")
         }
         ("DELETE", Some(id)) => match lock(&shelf.uploads).remove(&id) {
             Some(_) => StatusCode::NO_CONTENT.into_response(),
@@ -321,6 +344,33 @@ impl Stand {
             .await?;
         commit(tx).await;
         Ok(id)
+    }
+
+    async fn queue_all(&self, names: &[&str]) {
+        for name in names {
+            let parcel = parcel(self.harness.data_dir(), name, b"the archive of a shop");
+            self.queue(parcel).await.expect("is queued");
+        }
+    }
+
+    async fn forget(&self, name: &str) {
+        let tx = self.begin().await;
+        let copies = self.service::<dyn Copies>();
+        let forgotten = copies.forget(&tx, SOURCE, &[name.to_owned()]).await;
+        forgotten.expect("forgets");
+        commit(tx).await;
+    }
+
+    async fn pass(&self, is_daily: bool) {
+        let passed = self.call(PASS, json!({ "daily": is_daily })).await;
+        passed.expect("the pass ends");
+    }
+
+    async fn paused(&self) -> Arc<Drain> {
+        let drain = self.service::<Drain>();
+        let paused = drain.quiesce(Id::generate()).await.expect("pauses");
+        assert!(paused.still_running.is_empty());
+        drain
     }
 
     async fn call(&self, func: &str, params: Value) -> Result<Value> {
@@ -523,56 +573,57 @@ async fn an_archive_replaced_after_it_was_queued_is_not_sent() {
 
 #[tokio::test]
 async fn a_sending_cut_off_in_the_middle_is_aborted_after_the_start_and_goes_again() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let stand = Stand::of(modules().data_dir(folder.path()), json!({})).await;
-    stand.shelf.holds(true);
-    stand.shelf.refuses(true);
-    let text = noise(LONG);
-    let parcel = parcel(folder.path(), "first", &text);
-    stand.queue(parcel).await.expect("is queued");
-    stand.until(BEGUN, &["true"]).await;
-    stand.told_nothing().await;
+    for is_crash in [false, true] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let stand = Stand::of(modules().data_dir(folder.path()), json!({})).await;
+        stand.shelf.holds(true);
+        stand.shelf.refuses(Some(Errand::Abort));
+        let text = noise(LONG);
+        let parcel = parcel(folder.path(), "first", &text);
+        stand.queue(parcel).await.expect("is queued");
+        stand.until(BEGUN, &["true"]).await;
+        stand.told_nothing().await;
 
-    let (instance, key) = (stand.harness.instance(), stand.harness.key().clone());
-    let Stand {
-        harness,
-        shelf,
-        form,
-        id,
-    } = stand;
-    let database = harness.stop().await;
-    assert_eq!(
-        database.rows(STATES).await,
-        ["first|queued|backup.copy.error.stopped"]
-    );
-    assert_eq!(lock(&shelf.uploads).len(), 1);
-    database
-        .storage()
-        .await
-        .db()
-        .execute_unprepared("UPDATE backup_copy SET state = 'sending'")
-        .await
-        .expect("as after a crash");
-    shelf.holds(false);
-    shelf.refuses(false);
+        let (instance, key) = (stand.harness.instance(), stand.harness.key().clone());
+        let Stand {
+            harness,
+            shelf,
+            form,
+            id,
+        } = stand;
+        let database = harness.stop().await;
+        assert_eq!(
+            database.rows(STATES).await,
+            ["first|queued|backup.copy.error.stopped"]
+        );
+        assert_eq!(lock(&shelf.uploads).len(), 1);
+        if is_crash {
+            let left = "UPDATE backup_copy SET state = 'sending', error = NULL";
+            let storage = database.storage().await;
+            let crashed = storage.db().execute_unprepared(left).await;
+            crashed.expect("as after a crash");
+        }
+        shelf.holds(false);
+        shelf.refuses(None);
 
-    let harness = modules()
-        .database(database)
-        .data_dir(folder.path())
-        .instance(instance)
-        .key(key)
-        .boot()
-        .await;
-    let stand = Stand {
-        harness,
-        shelf,
-        form,
-        id,
-    };
-    stand.until(STATES, &["first|stored"]).await;
-    stand.left(2, &[]).await;
-    assert!(lock(&stand.shelf.objects)[&stand.copies()[1]] == text);
-    stand.harness.finish().await;
+        let harness = modules()
+            .database(database)
+            .data_dir(folder.path())
+            .instance(instance)
+            .key(key)
+            .boot()
+            .await;
+        let stand = Stand {
+            harness,
+            shelf,
+            form,
+            id,
+        };
+        stand.until(STATES, &["first|stored"]).await;
+        stand.left(2, &[]).await;
+        assert!(lock(&stand.shelf.objects)[&stand.copies()[1]] == text);
+        stand.harness.finish().await;
+    }
 }
 
 #[tokio::test]
@@ -601,11 +652,35 @@ async fn a_copy_over_the_limit_waits_and_two_sendings_never_share_the_same_room(
     assert_eq!(stand.rows(STORAGE).await, ["full"]);
     assert_eq!(stand.copies().len(), 2);
     assert!(lock(&stand.shelf.objects)[&stand.copies()[1]] == text);
+
+    let raised = with(stand.form.clone(), json!({ "id": stand.id }));
+    data(&stand.harness, UPDATE, raised).await;
+    stand.until(states, &["stored", "stored"]).await;
+    assert_eq!(stand.rows(STORAGE).await, ["works"]);
     stand.harness.finish().await;
 }
 
 #[tokio::test]
-async fn a_storage_that_does_not_answer_is_tried_an_hour_later_and_is_a_problem_until_then() {
+async fn a_storage_without_room_is_tried_with_one_copy_and_not_with_all_of_them() {
+    let stand = Stand::of(modules(), json!({})).await;
+    stand.shelf.refuses(Some(Errand::Copy));
+    let drain = stand.paused().await;
+    stand.queue_all(&["first", "second", "third"]).await;
+    drain.resume().expect("goes on");
+    stand.until(STORAGE, &["full"]).await;
+    drain.drain().await.expect("the tasks end");
+    let sent = stand.call(SEND, json!({ "storage": stand.id })).await;
+    assert_eq!(sent.expect("takes nothing"), json!({ "sent": 0 }));
+    stand.queue_all(&["fourth"]).await;
+    let asked = format!("SELECT count(*)::text FROM task_job WHERE function = '{SEND}'");
+    assert_eq!(stand.rows(&asked).await, ["1"]);
+    assert_eq!(stand.rows(TRIED).await, ["1"]);
+    assert!(stand.copies().is_empty());
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_that_does_not_answer_is_tried_at_the_next_pass_and_is_a_problem_until_then() {
     let locked = json!({ "encrypt": true, "password": PASSWORD, "saved": true });
     let stand = Stand::of(modules().module(&QUIET), locked).await;
     IS_SILENT.store(true, Ordering::Relaxed);
@@ -615,7 +690,7 @@ async fn a_storage_that_does_not_answer_is_tried_an_hour_later_and_is_a_problem_
         .until(STATES, &["first|queued|backup.storage.error.unreachable"])
         .await;
     assert_eq!(stand.rows(STORAGE).await, ["down"]);
-    let later = stand.harness.clock().now() + Span::hours(1);
+    let later = stand.harness.clock().now() + Span::minutes(45);
     let waiting = format!(
         "SELECT (next_at = '{}'::timestamptz)::text FROM backup_copy",
         later.to_rfc3339()
@@ -626,12 +701,97 @@ async fn a_storage_that_does_not_answer_is_tried_an_hour_later_and_is_a_problem_
         .await;
 
     IS_SILENT.store(false, Ordering::Relaxed);
-    stand.harness.clock().advance(Span::hours(1));
-    let passed = stand.call(PASS, json!({ "daily": false })).await;
-    passed.expect("the pass ends");
+    stand.harness.clock().advance(Span::minutes(59));
+    stand.pass(false).await;
     stand.until(STATES, &["first|stored"]).await;
     assert_eq!(stand.rows(STORAGE).await, ["works"]);
     stand.problems(&[]).await;
+
+    IS_SILENT.store(true, Ordering::Relaxed);
+    stand.queue_all(&["second"]).await;
+    let silent = "second|queued|backup.storage.error.unreachable";
+    stand.until(STATES, &["first|stored", silent]).await;
+    IS_SILENT.store(false, Ordering::Relaxed);
+    let storage = json!({ "scope": { "storage": stand.id } });
+    data(&stand.harness, CHECK, storage).await;
+    stand
+        .until(STATES, &["first|stored", "second|stored"])
+        .await;
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_with_nothing_to_send_is_checked_by_the_pass_until_it_works() {
+    let stand = Stand::of(modules(), json!({})).await;
+    let found = "SELECT concat_ws('|', state, split_part(error, ' ', 2)) FROM backup_storage";
+    for state in ["down", "full"] {
+        stand
+            .run(&format!("UPDATE backup_storage SET state = '{state}'"))
+            .await;
+        stand.shelf.refuses(Some(Errand::Abort));
+        stand.pass(false).await;
+        stand
+            .until(found, &["down|backup.storage.error.denied"])
+            .await;
+        stand.shelf.refuses(None);
+        stand.pass(false).await;
+        stand.until(found, &["works"]).await;
+    }
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_storage_has_one_waiting_task_and_a_copy_never_counts_on_one_that_has_started() {
+    let stand = Stand::of(modules(), json!({})).await;
+    let drain = stand.paused().await;
+    stand.queue_all(&["first", "second"]).await;
+    let one = format!("{SEND}|1");
+    assert_eq!(stand.rows(WAITING).await, [one.as_str()]);
+
+    let started = stand.begin().await;
+    started
+        .execute_unprepared("SELECT id FROM backup_storage FOR UPDATE")
+        .await
+        .expect("holds the row of the storage");
+    tokio::join!(stand.queue_all(&["third"]), async {
+        stand.until(BLOCKED, &["1"]).await;
+        stand
+            .run("UPDATE task_job SET state = 'running' WHERE state = 'queued'")
+            .await;
+        commit(started).await;
+    });
+    assert_eq!(stand.rows(WAITING).await, [one.as_str()]);
+
+    stand.run("UPDATE backup_copy SET attempts = 1").await;
+    stand.forget("first").await;
+    stand.forget("second").await;
+    assert_eq!(stand.rows(WAITING).await, [format!("{CLEAN}|1"), one]);
+    for _ in 0..2 {
+        stand.pass(true).await;
+        assert_eq!(
+            stand.rows(WAITING).await,
+            [format!("{CLEAN}|2"), format!("{SEND}|2")]
+        );
+    }
+    drain.resume().expect("goes on");
+    stand.until(STATES, &["third|stored"]).await;
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_copy_without_its_description_is_taken_back_and_nothing_secret_is_told() {
+    let locked = json!({ "encrypt": true, "password": PASSWORD, "saved": true });
+    let stand = Stand::of(modules(), locked).await;
+    stand.shelf.refuses(Some(Errand::Description));
+    let parcel = parcel(stand.harness.data_dir(), "first", &noise(LONG));
+    stand.queue(parcel).await.expect("is queued");
+    stand
+        .until(STATES, &["first|queued|backup.storage.error.denied"])
+        .await;
+    stand.left(0, &[]).await;
+    let drained = stand.service::<Drain>().drain().await;
+    drained.expect("the tasks end");
+    stand.told_nothing().await;
     stand.harness.finish().await;
 }
 
@@ -664,6 +824,53 @@ async fn a_copy_nobody_wants_any_more_is_taken_back_while_it_is_being_sent() {
         stand.left(kept, &[]).await;
         stand.harness.finish().await;
     }
+}
+
+#[tokio::test]
+async fn a_removal_never_waits_for_what_is_not_there_or_cannot_be_cancelled() {
+    let stand = Stand::of(modules(), json!({})).await;
+    let drain = stand.paused().await;
+    stand.queue_all(&["first", "second"]).await;
+    let copies = stand.service::<dyn Copies>();
+    let tx = stand.begin().await;
+    let released = copies
+        .release(
+            &tx,
+            SOURCE,
+            &["second".to_owned()],
+            stand.harness.clock().now(),
+        )
+        .await;
+    released.expect("releases");
+    commit(tx).await;
+    stand.forget("first").await;
+    assert_eq!(stand.rows(STATES).await, ["second|queued"]);
+    stand.pass(false).await;
+    assert!(stand.rows(STATES).await.is_empty());
+    assert_eq!(stand.rows(WAITING).await, [format!("{SEND}|1")]);
+    drain.resume().expect("goes on");
+    drain.drain().await.expect("the tasks end");
+
+    stand.shelf.holds(true);
+    stand.shelf.refuses(Some(Errand::Abort));
+    let parcel = parcel(stand.harness.data_dir(), "third", &noise(LONG));
+    stand.queue(parcel).await.expect("is queued");
+    stand.until(BEGUN, &["true"]).await;
+    let running = "SELECT id FROM task_job WHERE state = 'running'";
+    let task: Id = stand.rows(running).await[0].parse().expect("an id");
+    let cancelled = stand.service::<dyn TaskRunner>().cancel(task).await;
+    cancelled.expect("stops");
+    stand
+        .until(STATES, &["third|queued|backup.copy.error.stopped"])
+        .await;
+    drain.wait(task).await.expect("the task ends");
+    stand.forget("third").await;
+    stand.until("SELECT id FROM backup_copy", &[]).await;
+    assert_eq!(lock(&stand.shelf.uploads).len(), 1);
+    stand.shelf.refuses(None);
+    stand.pass(true).await;
+    stand.left(0, &[]).await;
+    stand.harness.finish().await;
 }
 
 #[tokio::test]
@@ -721,11 +928,16 @@ async fn the_daily_pass_removes_what_expired_and_aborts_what_nobody_sends() {
     for (id, key) in [("other", other), ("own", own)] {
         stand.shelf.begin(id, &key);
     }
-    let daily = json!({ "daily": true });
-    stand.call(PASS, daily.clone()).await.expect("the pass");
+    stand.shelf.refuses(Some(Errand::Uploads));
+    stand.pass(true).await;
+    let ended = format!("SELECT state FROM task_job WHERE function = '{CLEAN}'");
+    stand.until(&ended, &["done"]).await;
+    stand.left(2, &["other", "own"]).await;
+    stand.shelf.refuses(None);
+    stand.pass(true).await;
     stand.left(2, &["other"]).await;
     stand.harness.clock().advance(Span::hours(2));
-    stand.call(PASS, daily).await.expect("the pass");
+    stand.pass(true).await;
     stand.until("SELECT id FROM backup_copy", &[]).await;
     stand.left(0, &["other"]).await;
     stand.harness.finish().await;

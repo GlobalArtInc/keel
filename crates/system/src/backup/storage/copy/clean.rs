@@ -6,12 +6,12 @@ use keel_storage::{Client, Fault, Step};
 
 use super::describe::name_of;
 use super::entity::{Column, Entity};
-use super::room::within;
+use super::room::{locked, within};
 use super::service::Ledger;
-use super::{CLEAN, DELETING, ERROR, QUEUED, brief};
+use super::{CLEAN, DELETING, ERROR, QUEUED, begin, brief, commit};
 use crate::backup::storage::given::Reached;
 use crate::backup::storage::reason::Reason;
-use crate::backup::storage::{ID_MAX, MANAGE, entity as storage};
+use crate::backup::storage::{ID_MAX, MANAGE};
 
 const PAGES: usize = 50;
 const UNSUPPORTED: u16 = 501;
@@ -49,21 +49,20 @@ async fn cleaning(call: &Call<Left>) -> Result<Cleaned> {
     let ledger = call.require::<Ledger>()?;
     let cipher = call.require::<dyn SecretCipher>()?;
     let left = call.params();
-    let found = storage::Entity::find_by_id(left.storage.as_str())
-        .one(call.db())
-        .await?;
-    let Some(storage) = found else {
+    let tx = begin(call.db()).await?;
+    let Some(storage) = locked(&tx, &left.storage).await? else {
         return Ok(Cleaned::default());
     };
-    let reached = Reached::kept(&storage, cipher.as_ref())?;
-    let now = ledger.parts()?.clock.now();
-    let refused = |step: Step, fault: &Fault| Reason::of(step, fault, &reached.place, now).error();
     let rows = Entity::find()
         .filter(Column::StorageId.eq(storage.id.as_str()))
         .filter(unfinished())
         .order_by_asc(Column::Id)
-        .all(call.db())
+        .all(&tx)
         .await?;
+    commit(tx).await?;
+    let reached = Reached::kept(&storage, cipher.as_ref())?;
+    let now = ledger.parts()?.clock.now();
+    let refused = |step: Step, fault: &Fault| Reason::of(step, fault, &reached.place, now).error();
     let mut cleaned = Cleaned::default();
     let mut failed = None;
     for row in rows {
@@ -71,20 +70,24 @@ async fn cleaning(call: &Call<Left>) -> Result<Cleaned> {
         if ledger.is_live(&row.id) {
             continue;
         }
+        let is_deleting = row.state == DELETING;
         let cut = match &row.upload {
-            Some(upload) => aborted(&reached.client, cipher.as_ref(), &row.object, upload)
-                .await
-                .map_err(|fault| (Step::Parts, fault)),
+            Some(upload) => aborted(&reached.client, cipher.as_ref(), &row.object, upload).await,
             None => Ok(()),
         };
+        let cut = if is_deleting {
+            or_left(cut, &row.object)
+        } else {
+            cut
+        };
         let done = match cut {
-            Ok(()) if row.state == DELETING => erase(&reached.client, &row.object)
+            Ok(()) if is_deleting => erase(&reached.client, &row.object)
                 .await
                 .map_err(|fault| (Step::Delete, fault)),
-            cut => cut,
+            cut => cut.map_err(|fault| (Step::Parts, fault)),
         };
         match done {
-            Ok(()) if row.state == DELETING => {
+            Ok(()) if is_deleting => {
                 cleaned.removed += Entity::delete_many()
                     .filter(Column::Id.eq(row.id.as_str()))
                     .filter(Column::State.eq(DELETING))
@@ -130,11 +133,10 @@ async fn swept(
 ) -> Result<u64, Fault> {
     let uploads = match client.uploads_all(&within(instance, None), PAGES).await {
         Ok(found) => found.uploads,
-        Err(Fault::Refused { status, code })
-            if status == UNSUPPORTED || code.as_deref() == Some(NOT_IMPLEMENTED) =>
-        {
+        Err(fault) if is_unlisted(&fault) => {
             tracing::info!(
                 storage = %call.params().storage,
+                error = %fault,
                 "the storage does not list unfinished uploads, so none is looked for"
             );
             return Ok(0);
@@ -153,6 +155,16 @@ async fn swept(
         aborted += 1;
     }
     Ok(aborted)
+}
+
+fn is_unlisted(fault: &Fault) -> bool {
+    match fault {
+        Fault::Denied => true,
+        Fault::Refused { status, code } => {
+            *status == UNSUPPORTED || code.as_deref() == Some(NOT_IMPLEMENTED)
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn unfinished() -> Condition {
@@ -187,6 +199,20 @@ pub(super) async fn aborted(
             );
             Ok(())
         }
+    }
+}
+
+pub(super) fn or_left(cut: Result<(), Fault>, object: &str) -> Result<(), Fault> {
+    match cut {
+        Err(fault) if !fault.is_passing() => {
+            tracing::warn!(
+                object = %object,
+                error = %fault,
+                "an unfinished upload could not be cancelled; the daily pass looks for it"
+            );
+            Ok(())
+        }
+        cut => cut,
     }
 }
 

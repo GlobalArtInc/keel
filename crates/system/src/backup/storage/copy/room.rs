@@ -11,7 +11,7 @@ use super::service::{CopyKind, Ledger, Turn};
 use super::{DELETING, QUEUED, SENDING, STORED, begin, commit, later};
 use crate::backup::storage::reason::kept;
 use crate::backup::storage::seal::ERROR_KEY_SEALED;
-use crate::backup::storage::{DOWN, FULL, entity as storage};
+use crate::backup::storage::{FULL, WORKS, entity as storage};
 
 const ERROR_FULL: &str = "backup.storage.error.full";
 const ERROR_OPEN: &str = "backup.copy.error.open";
@@ -87,7 +87,7 @@ pub(super) async fn take<'a>(
     let Some(storage) = locked(&tx, storage_id).await? else {
         return Ok(None);
     };
-    if storage.state == DOWN && !again {
+    if storage.state != WORKS && !again {
         return Ok(None);
     }
     let now = parts.clock.now();

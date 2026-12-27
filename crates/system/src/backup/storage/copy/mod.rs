@@ -20,6 +20,7 @@ use tokio::time::timeout;
 
 use crate::cron::api::CronJob;
 
+pub(super) use pass::awake;
 pub(super) use place::{followed, movable};
 use service::Ledger;
 pub use service::{Copies, CopyFault, CopyKind, CopyState, CopyView, Parcel};
@@ -38,6 +39,7 @@ const STORED: &str = "stored";
 const ERROR: &str = "error";
 const DELETING: &str = "deleting";
 const PATIENCE: Span = Span::from_secs(30);
+const BEFORE_THE_NEXT_PASS: Duration = Duration::minutes(45);
 const ERROR_NO_DATABASE: &str = "keel.error.unavailable";
 
 pub(super) fn register(r: &mut Registrar) {
@@ -68,7 +70,7 @@ pub(super) async fn count(db: &Db, storage: &str) -> Result<u64> {
 }
 
 fn later(now: DateTime<Utc>) -> DateTime<Utc> {
-    now + Duration::hours(1)
+    now + BEFORE_THE_NEXT_PASS
 }
 
 async fn begin(db: &Db) -> Result<Db> {

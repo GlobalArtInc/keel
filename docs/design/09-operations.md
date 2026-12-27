@@ -860,10 +860,13 @@ table and none of the site archives, and its sources `hosting_database.dumps` an
 the attach hook, so `keel backup` carries them without starting any module.
 
 Copies in the storages are looked after without anybody's help. At the start the panel takes up again
-what the last process was sending and cancels the uploads it left. The job `backup.copy.hourly`, at
-minute 23, tries again what failed or found no room, and removes what expired. The job
+what the last process was sending, whether it was stopped or broke off, and cancels the uploads it left.
+The job `backup.copy.hourly`, at minute 23, tries again what failed or found no room, and removes what
+expired. It also checks the storages that are down or full when they have nothing to send. The job
 `backup.copy.daily`, at 03:47, does the same and cancels unfinished uploads nobody has a record of. A
-storage that is down or full stands among the problems of the panel until it works again.
+storage that is down or full stands among the problems of the panel until it works again. After the key
+was corrected or the limit was raised, the copies that waited go at once; a check from the list of
+storages does the same.
 
 While `mariadb` is `inactive` or still stopping (`deactivating`), and it does not start with the
 server or its component is turned off, `hosting_database.dumps` leaves the databases of this server

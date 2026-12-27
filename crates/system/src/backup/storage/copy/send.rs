@@ -19,20 +19,20 @@ use tokio::fs::File;
 use tokio::time::sleep;
 
 use super::archive::{Archive, Unopened, opened};
-use super::clean::{aborted, erase};
+use super::clean::{aborted, erase, or_left};
 use super::describe::{Origin, described, name_of};
 use super::entity::{ActiveModel, Column, Entity};
 use super::room::{Taken, locked, noted, shortage, take};
 use super::service::Ledger;
 use super::{DELETING, ERROR, QUEUED, SEND, SENDING, STORED, begin, brief, commit, later};
-use crate::backup::storage::check::state_after;
+use crate::backup::storage::check::{examined, state_after};
 use crate::backup::storage::files::{Present, lay, turn};
 use crate::backup::storage::given::Reached;
 use crate::backup::storage::key;
 use crate::backup::storage::probe::Reach;
 use crate::backup::storage::reason::{Reason, kept};
 use crate::backup::storage::seal::{self, ERROR_KEY_SEALED};
-use crate::backup::storage::{DOWN, FULL, ID_MAX, MANAGE, WORKS};
+use crate::backup::storage::{DOWN, FULL, ID_MAX, MANAGE, WORKS, entity as storage};
 
 const WATCH: Duration = Duration::from_secs(2);
 const GLANCE: Duration = Duration::from_millis(500);
@@ -40,7 +40,7 @@ const AGAIN: Duration = Duration::from_secs(1);
 const ERROR_MISSING: &str = "backup.copy.error.missing";
 const ERROR_CHANGED: &str = "backup.copy.error.changed";
 const ERROR_UNREAD: &str = "backup.copy.error.unread";
-const ERROR_STOPPED: &str = "backup.copy.error.stopped";
+pub(super) const ERROR_STOPPED: &str = "backup.copy.error.stopped";
 const ERROR_UNRECORDED: &str = "backup.copy.error.unrecorded";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -196,9 +196,52 @@ async fn sending(call: &Call<Due>) -> Result<Sent> {
             Shipped::Halted(error) => return Err(error),
         }
     }
+    if due.again {
+        looked_at(call).await?;
+    }
     match failed {
         Some(error) => Err(error),
         None => Ok(Sent { sent }),
+    }
+}
+
+async fn looked_at(call: &Call<Due>) -> Result<()> {
+    let found = storage::Entity::find_by_id(call.params().storage.as_str())
+        .one(call.db())
+        .await?;
+    let Some(storage) = found.filter(|storage| storage.state != WORKS) else {
+        return Ok(());
+    };
+    if storage.state == FULL && shortage(call.db(), &storage).await?.is_some() {
+        return Ok(());
+    }
+    let looked = tokio::select! {
+        biased;
+        cancelled = cancelled(call.task()) => return Err(cancelled),
+        looked = examined(call, call.principal().clone(), &storage) => looked?,
+    };
+    let state = match looked.reason() {
+        Some(reason) => reason.stored(),
+        None => WORKS.to_owned(),
+    };
+    note(call, &format!("the storage was checked: {state}")).await;
+    Ok(())
+}
+
+async fn cancelled(task: Option<&TaskHandle>) -> KeelError {
+    loop {
+        if let Some(task) = task.filter(|task| task.is_cancelled()) {
+            return task.cancelled();
+        }
+        sleep(GLANCE).await;
+    }
+}
+
+async fn note(call: &Call<Due>, line: &str) {
+    if let Some(task) = call.task()
+        && let Err(error) = task.log(line).await
+    {
+        tracing::warn!(error = %error, "a line of the journal of a task could not be written");
     }
 }
 
@@ -226,17 +269,14 @@ impl Shipment<'_> {
         }
         let row = &self.taken.row;
         if settled != Settled::Written {
-            self.note(&format!("{}: is not wanted any more", row.id))
-                .await;
+            note(self.call, &format!("{}: is not wanted any more", row.id)).await;
             return Ok(Shipped::Dropped);
         }
         let Some(failure) = failure else {
-            self.note(&format!("{}: sent, {} bytes", row.id, row.bytes))
-                .await;
+            note(self.call, &format!("{}: sent, {} bytes", row.id, row.bytes)).await;
             return Ok(Shipped::Stored);
         };
-        self.note(&format!("{}: {}", row.id, kept(&failure.error)))
-            .await;
+        note(self.call, &format!("{}: {}", row.id, kept(&failure.error))).await;
         Ok(if failure.storage.is_some() {
             Shipped::Halted(failure.error)
         } else {
@@ -576,11 +616,17 @@ impl Shipment<'_> {
     async fn erased(&self, client: &Client, left: Option<&str>) -> Result<(), Fault> {
         let (row, plan) = (&self.taken.row, &self.taken.plan);
         let cut = match left {
-            Some(upload) => brief(client.abort(&plan.object, upload)).await,
+            Some(upload) => or_left(
+                brief(client.abort(&plan.object, upload)).await,
+                &plan.object,
+            ),
             None => Ok(()),
         };
         let earlier = match &row.upload {
-            Some(upload) => aborted(client, self.means.cipher.as_ref(), &row.object, upload).await,
+            Some(upload) => or_left(
+                aborted(client, self.means.cipher.as_ref(), &row.object, upload).await,
+                &row.object,
+            ),
             None => Ok(()),
         };
         let sent = erase(client, &plan.object).await;
@@ -590,14 +636,6 @@ impl Shipment<'_> {
             erase(client, &row.object).await
         };
         cut.and(earlier).and(sent).and(renamed)
-    }
-
-    async fn note(&self, line: &str) {
-        if let Some(task) = self.call.task()
-            && let Err(error) = task.log(line).await
-        {
-            tracing::warn!(error = %error, "a line of the journal of a task could not be written");
-        }
     }
 }
 

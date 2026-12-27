@@ -1602,11 +1602,13 @@ function attribute ([06-host.md](06-host.md)).
   the copies of some archives, `forget` has them removed and `release` keeps them until an instant,
   without their account. All four work on the connection or the transaction of the caller. The
   functions `backup.copy.send`, `backup.copy.clean` and `backup.copy.pass` are internal. The first
-  two are tasks of the mode `read`, because no transaction may wait for the network. The module
-  requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and `notify` for the
-  problem of a storage that is down or full.
-- `StorageProbe` in the `api` of the module replaces the client in tests for the check of a storage
-  and for the key files. The copies always go through the client itself.
+  two are tasks of the mode `read`, because no transaction may wait for the network. Before asking
+  for one the module looks with `waiting` in the `api` of `task` whether such a task has not started
+  yet. The module requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and
+  `notify` for the problem of a storage that is down or full.
+- `StorageProbe` in the `api` of the module replaces the client in tests for the check of a storage,
+  for the key files, and for the look at the newest copy when a storage moves. The copies always go
+  through the client itself.
 - `doctor` and the log tail are functions of the kernel module `keel`, `keel.doctor.run` and
   `keel.logs.tail` behind the screen "Health", because the registrar admits a function only
   under its module's prefix. The full procedure, restore and support bundle are in

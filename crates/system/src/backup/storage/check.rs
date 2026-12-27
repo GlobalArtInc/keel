@@ -2,8 +2,9 @@ use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set};
 use keel_sdk::system::SecretCipher;
-use keel_storage::{Fault, Place, Step};
+use keel_storage::{Checked, Fault, Place, Step};
 
+use super::copy::awake;
 use super::entity::{ActiveModel, Entity, Model};
 use super::given::{Reached, address_of, word_of};
 use super::probe::Reach;
@@ -118,6 +119,45 @@ struct Recorded {
     recorded: bool,
 }
 
+pub(super) struct Examined {
+    reach: Reach,
+    checked: Checked,
+    now: DateTime<Utc>,
+}
+
+impl Examined {
+    pub(super) fn reason(&self) -> Option<Reason> {
+        let (step, fault) = self.checked.failed.as_ref()?;
+        Some(Reason::of(*step, fault, self.reach.place(), self.now))
+    }
+}
+
+pub(super) async fn examined<P>(
+    call: &Call<P>,
+    principal: Principal,
+    row: &Model,
+) -> Result<Examined> {
+    let cipher = call.require::<dyn SecretCipher>()?;
+    let reach = Reach::of(call, Reached::kept(row, cipher.as_ref())?);
+    let checked = reach.check().await;
+    let examined = Examined {
+        now: call.require::<dyn Clock>()?.now(),
+        reach,
+        checked,
+    };
+    let checked = &examined.checked;
+    let outcome = Outcome {
+        id: row.id.clone(),
+        seen: row.updated_at,
+        state: state_after(checked.failed.as_ref()).to_owned(),
+        region: checked.region.clone(),
+        style: word_of(checked.style).to_owned(),
+        error: examined.reason().map(|reason| reason.stored()),
+    };
+    record(call, principal, CHECKED, json!(outcome)).await?;
+    Ok(examined)
+}
+
 struct Checking;
 
 #[async_trait]
@@ -133,22 +173,9 @@ impl ListSource for Checking {
             .and_then(Value::as_str)
             .ok_or_else(missing)?;
         let row = found(call.db(), id).await?;
-        let cipher = call.require::<dyn SecretCipher>()?;
-        let reach = Reach::of(call, Reached::kept(&row, cipher.as_ref())?);
-        let checked = reach.check().await;
-        let now = call.require::<dyn Clock>()?.now();
-        let place = reach.place();
-        let reason = |(step, fault): &(Step, Fault)| Reason::of(*step, fault, place, now);
+        let examined = examined(call, principal, &row).await?;
+        let (place, checked) = (examined.reach.place(), &examined.checked);
         let failed = checked.failed.as_ref();
-        let outcome = Outcome {
-            state: state_after(failed).to_owned(),
-            region: checked.region.clone(),
-            style: word_of(checked.style).to_owned(),
-            error: failed.map(|failed| reason(failed).stored()),
-            seen: row.updated_at,
-            id: row.id,
-        };
-        record(call, principal, CHECKED, json!(outcome)).await?;
         let words = Words::of(call)?;
         let data: Vec<Told> = LINES
             .into_iter()
@@ -158,9 +185,9 @@ impl ListSource for Checking {
                     id: line.name(),
                     step: words.say(&format!("backup.storage.step.{}", line.name()), Value::Null),
                     result,
-                    detail: match (result, failed) {
-                        (FAILED, Some(failed)) => Some(reason(failed).said(&words)),
-                        (OK, _) => Some(done(&words, line, place, &checked.region)),
+                    detail: match result {
+                        FAILED => examined.reason().map(|reason| reason.said(&words)),
+                        OK => Some(done(&words, line, place, &checked.region)),
                         _ => None,
                     },
                 }
@@ -238,6 +265,7 @@ pub(super) fn checked() -> FunctionDef {
             let Some(current) = current.filter(|row| row.updated_at == params.seen) else {
                 return Ok(Recorded { recorded: false });
             };
+            let is_back = current.state != WORKS && params.state == WORKS;
             let mut row: ActiveModel = current.into();
             row.state = Set(params.state.clone());
             row.error = Set(params.error.clone());
@@ -247,6 +275,9 @@ pub(super) fn checked() -> FunctionDef {
                 row.style = Set(Some(params.style.clone()));
             }
             row.update(tx).await?;
+            if is_back {
+                awake(&call, &params.id).await?;
+            }
             call.emit(EVENT_TESTED, &json!({ "id": params.id }))?;
             Ok(Recorded { recorded: true })
         })
