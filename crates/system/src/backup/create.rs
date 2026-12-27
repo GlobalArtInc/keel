@@ -13,7 +13,7 @@ pub const ERROR_INLINE: &str = "backup.error.inline";
 pub const ERROR_LINK: &str = "backup.error.link";
 pub const PROGRESS_ARCHIVE: &str = "backup.progress.archive";
 pub const PROGRESS_LINK: &str = "backup.progress.link";
-const CONTENT_TYPE: &str = "application/zstd";
+pub(super) const CONTENT_TYPE: &str = "application/zstd";
 const STEPS: u64 = 2;
 
 #[derive(Deserialize, Serialize, JsonSchema)]

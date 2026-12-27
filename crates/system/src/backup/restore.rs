@@ -1,24 +1,24 @@
 use keel_sdk::prelude::*;
-use keel_sdk::system::Backups;
-use keel_sdk::types::ScreenResult;
+use keel_sdk::system::{Backups, TaskRunner, TaskSpec};
+use keel_sdk::types::Scope;
 
-use super::RESTORE;
+use super::back::{Found, brought, missing};
 use super::create::{CLASS, ERROR_INLINE};
-use super::list::archive_path;
 use super::schedule::Working;
+use super::{APPLY, RESTORE};
 
-pub const ERROR_NAME: &str = "backup.error.name";
-pub const ERROR_NOT_FOUND: &str = "backup.error.not_found";
 pub const PROGRESS_CHECK: &str = "backup.progress.check";
 pub const PROGRESS_REQUEST: &str = "backup.progress.request";
-const NAME_PATTERN: &str = r"^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.zst$";
+const PROGRESS_FETCH: &str = "backup.progress.fetch";
+pub(super) const NAME_PATTERN: &str = r"^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.zst$";
+pub(super) const NAME_MAX: usize = 255;
 const STEPS: u64 = 2;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
 #[schemars(crate = "keel_sdk::schemars")]
 pub(super) struct Pick {
-    #[schemars(length(min = 1, max = 255), regex(pattern = NAME_PATTERN))]
+    #[schemars(length(min = 1, max = NAME_MAX), regex(pattern = NAME_PATTERN))]
     pub archive: String,
 }
 
@@ -36,34 +36,62 @@ pub(super) struct Requested {
 }
 
 pub(super) fn restore() -> FunctionDef {
-    function::<Pick, Requested>(RESTORE)
-        .kind(Kind::Form)
+    function::<Pick, TaskRef>(RESTORE)
+        .kind(Kind::Action)
         .level(Level::Admin)
         .unowned()
+        .ui(ActionScreen::new("backup.restore.title"))
+        .handler(|call: Call<Pick>| async move {
+            let name = call.params().archive.as_str();
+            Found::to_restore(&call, name).await?;
+            let mut principal = call.principal().clone();
+            principal.scope = Scope::Functions(vec![APPLY.to_owned()]);
+            let runner = call.require::<dyn TaskRunner>()?;
+            let task = runner
+                .enqueue(
+                    call.tx()?,
+                    TaskSpec {
+                        function: APPLY.to_owned(),
+                        params: json!({ "archive": name }),
+                        principal,
+                        class: CLASS.to_owned(),
+                        resumable: false,
+                        request_id: Some(call.request_id().to_owned()),
+                    },
+                )
+                .await?;
+            call.after_commit(move |_| async move { runner.wake(task).await });
+            Ok(TaskRef::new(task))
+        })
+}
+
+pub(super) fn apply() -> FunctionDef {
+    function::<Pick, Requested>(APPLY)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
         .class(CLASS)
-        .ui(Form::new("backup.restore.title")
-            .page("main", ["archive"])
-            .result(ScreenResult::Task))
         .handler(|call: Call<Pick>| async move {
             let task = call
                 .task()
                 .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
             let backups = call.require::<dyn Backups>()?;
-            let name = call.params().archive.trim().to_owned();
-            let path = archive_path(&backups.directory(), &name).ok_or_else(|| {
-                KeelError::validation(ERROR_NAME)
-                    .field("archive")
-                    .param("archive", name.clone())
-            })?;
-            let missing = || {
-                KeelError::not_found(ERROR_NOT_FOUND)
-                    .field("archive")
-                    .param("archive", name.as_str())
+            let working = call.require::<Working>()?;
+            let name = call.params().archive.as_str();
+            let _used = working.using(name).await;
+            let (path, fetched) = match Found::to_restore(&call, name).await? {
+                Found::Here { path, .. } => (path, 0),
+                Found::There { copy, .. } => {
+                    task.progress(0, Some(STEPS + 1), Some(PROGRESS_FETCH))
+                        .await?;
+                    (brought(&call, task, copy, name).await?, 1)
+                }
             };
-            if !path.is_file() {
-                return Err(missing());
-            }
-            task.progress(0, Some(STEPS), Some(PROGRESS_CHECK)).await?;
+            let steps = STEPS + fetched;
+            task.progress(fetched, Some(steps), Some(PROGRESS_CHECK))
+                .await?;
             let manifest = backups.inspect(&path).await?;
             backups.admits(&manifest)?;
             task.log(&format!(
@@ -79,14 +107,16 @@ pub(super) fn restore() -> FunctionDef {
                     .join(", ")
             ))
             .await?;
-            task.progress(1, Some(STEPS), Some(PROGRESS_REQUEST))
+            task.progress(fetched + 1, Some(steps), Some(PROGRESS_REQUEST))
                 .await?;
             let requested_by = call.principal().login.clone();
-            let working = call.require::<Working>()?;
             let request = {
                 let _files = working.files().await;
+                if task.is_cancelled() {
+                    return Err(task.cancelled());
+                }
                 if !path.is_file() {
-                    return Err(missing());
+                    return Err(missing(name));
                 }
                 backups.request_restore(&path, &requested_by).await?
             };
@@ -95,7 +125,7 @@ pub(super) fn restore() -> FunctionDef {
                 request.display()
             ))
             .await?;
-            task.progress(STEPS, Some(STEPS), Some(PROGRESS_REQUEST))
+            task.progress(steps, Some(steps), Some(PROGRESS_REQUEST))
                 .await?;
             Ok(Requested {
                 archive: path.display().to_string(),
@@ -120,15 +150,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restore_is_an_admin_form_that_runs_as_a_task() {
+    fn a_restore_is_asked_for_in_a_write_and_done_by_a_task_without_one() {
         let def = restore();
         assert_eq!(def.name(), RESTORE);
-        assert_eq!(def.kind(), Kind::Form);
         assert_eq!(def.mode(), Mode::Write);
         assert_eq!(def.access().level, Level::Admin);
-        assert_eq!(def.class(), CLASS);
         let descriptor = serde_json::to_value(def.descriptor().expect("compiles")).unwrap();
-        assert_eq!(descriptor["ui"]["result"], json!("task"));
         assert_eq!(descriptor["ui"]["title"], json!("backup.restore.title"));
         assert_eq!(descriptor["params"]["required"], json!(["archive"]));
         assert_eq!(
@@ -139,5 +166,10 @@ mod tests {
             descriptor["params"]["properties"]["archive"]["pattern"],
             json!(NAME_PATTERN)
         );
+        let def = apply();
+        assert!(def.is_internal());
+        assert_eq!(def.mode(), Mode::Read);
+        assert_eq!(def.access().level, Level::Admin);
+        assert_eq!(def.class(), CLASS);
     }
 }

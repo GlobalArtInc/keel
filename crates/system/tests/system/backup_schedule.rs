@@ -11,7 +11,7 @@ use keel_sdk::system::{Backups, SecretCipher, TaskRunner};
 use keel_sdk::types::{ErrorCode, TaskState};
 use keel_system::backup::schedule::{DUE, EDIT, GET, RUN, STORAGES, TAKE, TEND};
 use keel_system::backup::storage::{DELETE, PREVIEW};
-use keel_system::backup::{LIST, RESTORE};
+use keel_system::backup::{APPLY, LIST, RESTORE};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Key, Passphrase, Restore, SEALED_KEY_FILE, SealedKey, Who, tokio};
 
@@ -324,7 +324,7 @@ fn an_archive_that_waits_for_its_restore_stays_and_a_disconnected_storage_leaves
 
         let pick = json!({ "archive": files[1] });
         data(&stand.harness, RESTORE, pick).await;
-        let restored = format!("SELECT state FROM task_job WHERE function = '{RESTORE}'");
+        let restored = format!("SELECT state FROM task_job WHERE function = '{APPLY}'");
         stand.until(&restored, &["done"]).await;
         let nothing_here = with(two, json!({ "keepLocal": 0 }));
         data(&stand.harness, EDIT, nothing_here).await;

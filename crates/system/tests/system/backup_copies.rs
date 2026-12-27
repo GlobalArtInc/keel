@@ -122,7 +122,7 @@ impl Shelf {
             .strip_prefix("bytes=")
             .and_then(|range| range.strip_suffix('-'))
             .and_then(|from| from.parse().ok());
-        let is_copy = key.contains("/site/");
+        let is_copy = key.contains("/site/") || key.contains("/panel/");
         if is_copy {
             lock(&self.asked).push(range);
         }
@@ -543,8 +543,28 @@ impl Stand {
         format!("{FOLDER}/v1/{}/", self.harness.instance())
     }
 
-    fn copies(&self) -> Vec<String> {
+    pub fn copies(&self) -> Vec<String> {
         self.shelf.names(&self.within())
+    }
+
+    pub fn damage(&self) {
+        let (name, mut object) = self.object();
+        let middle = object.len() / 2;
+        object[middle] ^= 1;
+        lock(&self.shelf.objects).insert(name, object);
+    }
+
+    pub async fn silenced<T>(&self, asked: impl Future<Output = T>) -> T {
+        self.shelf.cuts(0, Cut::Silent);
+        self.shelf.asked();
+        let answer = asked.await;
+        for _ in 0..TRIES {
+            if !self.shelf.asked().is_empty() {
+                return answer;
+            }
+            tokio::time::sleep(PAUSE).await;
+        }
+        panic!("the copy is not being read");
     }
 
     fn object(&self) -> (String, Vec<u8>) {

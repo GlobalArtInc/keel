@@ -104,7 +104,7 @@ pub(super) fn register(r: &mut Registrar) {
     copy::register(r);
 }
 
-fn writable(principal: &Principal, function: &str) -> Result<()> {
+pub(super) fn writable(principal: &Principal, function: &str) -> Result<()> {
     if principal.scope.admits_write() {
         Ok(())
     } else {

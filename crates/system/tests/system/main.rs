@@ -58,6 +58,8 @@ mod backup;
 #[cfg(feature = "backup")]
 mod backup_alone;
 #[cfg(feature = "backup")]
+mod backup_archives;
+#[cfg(feature = "backup")]
 mod backup_copies;
 #[cfg(feature = "backup")]
 mod backup_password;

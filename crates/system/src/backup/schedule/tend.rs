@@ -123,6 +123,11 @@ impl Keeper<'_> {
             surplus.here.remove(row.id.as_str());
             surplus.unsent.remove(row.id.as_str());
         }
+        for row in rows.iter().filter(|row| self.working.is_used(&row.file)) {
+            for places in [&mut surplus.here, &mut surplus.unsent, &mut surplus.there] {
+                places.remove(row.id.as_str());
+            }
+        }
         let gone: BTreeSet<&str> = surplus.there.union(&surplus.unsent).copied().collect();
         let (mut lost, mut home) = (Vec::new(), Vec::new());
         for (row, copy) in rows.iter().zip(&stand) {

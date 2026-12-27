@@ -7,7 +7,9 @@ use keel_sdk::serde_json;
 use keel_sdk::system::BackupManifest;
 use keel_sdk::types::TaskState;
 use keel_system::backup::schedule::STATE;
-use keel_system::backup::{CREATE, ERROR_NAME, ERROR_NOT_FOUND, LIST, MENU_PATH, MODULE, RESTORE};
+use keel_system::backup::{
+    APPLY, CREATE, ERROR_NAME, ERROR_NOT_FOUND, LIST, MENU_PATH, MODULE, RESTORE,
+};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
@@ -297,6 +299,8 @@ async fn backup_restore_checks_the_named_archive_and_writes_the_restore_request(
         .to_owned();
 
     let detail = run(&harness, RESTORE, json!({ "archive": file })).await;
+    assert_eq!(detail["function"], json!(APPLY));
+    assert_eq!(detail["class"], json!("backup"));
     assert_eq!(detail["progress"], json!("2/2"));
     let result = &detail["result"];
     assert_eq!(
@@ -348,19 +352,10 @@ async fn backup_restore_checks_the_named_archive_and_writes_the_restore_request(
     let missing = harness
         .call(Who::Admin, RESTORE, json!({ "archive": "gone.tar.zst" }))
         .await;
-    let id = task_of(&missing);
-    assert_eq!(wait_final(&harness, id).await, TaskState::Failed);
-    let failed = detail_of(&harness, id).await;
-    assert_eq!(
-        failed["error"]["fields"][0]["key"],
-        json!(ERROR_NOT_FOUND),
-        "{failed}"
-    );
-    assert_eq!(failed["error"]["fields"][0]["path"], json!("archive"));
-    assert_eq!(
-        failed["error"]["fields"][0]["params"]["archive"],
-        json!("gone.tar.zst")
-    );
+    let error = missing.error().expect("a refusal before the task");
+    assert_eq!(error.code.as_str(), "not_found");
+    assert_eq!(error.key, ERROR_NOT_FOUND);
+    assert_eq!(error.params["archive"], json!("gone.tar.zst"));
     assert!(ERROR_NAME.starts_with("backup."));
 
     write_archive(

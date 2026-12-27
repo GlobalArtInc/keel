@@ -796,8 +796,12 @@ runuser -u keel -- keel ctl backup.list
 - **When a copy fails or does not arrive**, it stands among the problems of the panel until the next one
   is good. While the storage does not answer, no more than two copies stay here beyond `keepLocal`.
   A copy you stop yourself is no problem.
-- Archives you make yourself are never sent and never removed. An archive that waits for its restore at
-  the next start is not removed either.
+- **A copy back.** The screen Backups downloads, restores and deletes the copies, also those that are only
+  in a storage. A restore fetches such a copy to this server first and needs twice its size and 1 GiB more
+  free on the disk. It takes effect at the next start of the service. A deletion takes the copy from
+  this server and from the storage.
+- The schedule never sends or removes archives you make yourself. An archive that waits for its restore
+  at the next start is not removed either, and cannot be deleted.
 
 ## Run it
 
@@ -813,7 +817,7 @@ runuser -u keel -- keel ctl backup.list
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
-Keel never removes the archives of `keel backup`, only those of the schedule. The copies of the database it takes itself before
+Keel removes the archives of `keel backup` only when you delete them, and those of the schedule by its numbers. The copies of the database it takes itself before
 an update and before a restart it also removes itself, each kind on its own: the newest copy of the
 version just updated from or restarted stays, and the newest one of each of the two highest of the
 other versions.
