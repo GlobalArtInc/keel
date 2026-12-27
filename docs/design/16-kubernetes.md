@@ -813,8 +813,9 @@ set it again. The four fields the version leaves out are neither shown nor taken
 
 An edit that adds one of the dangers a new object is asked about (below) also needs `agreed`: the
 check of a workload names them in `risks`, and the write without the consent is refused with
-`kube.workload.error.yaml_unagreed`. What the workload had before the edit is not asked about again,
-but another folder of the node is. The audit holds the consent and the codes.
+`kube.workload.error.yaml_unagreed`. What the workload had before the edit is not asked about again.
+A folder of the node is, when it is another one, when a container mounts it anew or another part of
+it, and when a mount becomes writable. The audit holds the consent and the codes.
 
 `kube.object.yaml*` does the same by the address of an object, with the same answers: a ConfigMap, a
 Service and an Ingress are edited, other kinds are only read, and a Secret has no address. The type,

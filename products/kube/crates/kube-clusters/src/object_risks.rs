@@ -92,32 +92,88 @@ pub(crate) fn added(
     after: &Value,
 ) -> BTreeSet<Risk> {
     let known = of(group, kind, before);
-    let is_elsewhere = !folders(after).is_subset(&folders(before));
+    let mounts = Mount::all(before);
+    let is_wider = !folders(after).is_subset(&folders(before))
+        || Mount::all(after)
+            .into_iter()
+            .any(|mount| !mount.is_within(&mounts));
     of(group, kind, after)
         .into_iter()
-        .filter(|risk| !known.contains(risk) || (is_elsewhere && risk.code == RiskCode::HostPath))
+        .filter(|risk| !known.contains(risk) || (is_wider && risk.code == RiskCode::HostPath))
         .collect()
 }
 
 fn folders(object: &Value) -> BTreeSet<Option<&str>> {
     let mut found = BTreeSet::new();
-    gather(object, &mut found);
+    visit(object, &mut |part| {
+        for folder in FOLDERS.map(|key| &part[key]) {
+            if folder.is_object() {
+                found.insert(folder["path"].as_str());
+            }
+        }
+    });
     found
 }
 
-fn gather<'v>(value: &'v Value, found: &mut BTreeSet<Option<&'v str>>) {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Mount<'v> {
+    container: Option<&'v str>,
+    folder: Option<&'v str>,
+    inside: &'v str,
+    pattern: &'v str,
+    is_writable: bool,
+}
+
+impl<'v> Mount<'v> {
+    fn all(object: &'v Value) -> BTreeSet<Self> {
+        let mut found = BTreeSet::new();
+        visit(object, &mut |pod| {
+            for volume in items(&pod["volumes"]).filter(|volume| volume["hostPath"].is_object()) {
+                for container in CONTAINERS.into_iter().flat_map(|list| items(&pod[list])) {
+                    let own = items(&container["volumeMounts"])
+                        .filter(|mount| mount["name"] == volume["name"])
+                        .map(|mount| Self::of(container, volume, mount));
+                    found.extend(own);
+                }
+            }
+        });
+        found
+    }
+
+    fn of(container: &'v Value, volume: &'v Value, mount: &'v Value) -> Self {
+        Self {
+            container: container["name"].as_str(),
+            folder: volume["hostPath"]["path"].as_str(),
+            inside: mount["subPath"].as_str().unwrap_or_default(),
+            pattern: mount["subPathExpr"].as_str().unwrap_or_default(),
+            is_writable: mount["readOnly"] != Value::Bool(true),
+        }
+    }
+
+    fn is_within(&self, known: &BTreeSet<Self>) -> bool {
+        let writable = Self {
+            is_writable: true,
+            ..*self
+        };
+        known.contains(self) || known.contains(&writable)
+    }
+}
+
+fn items(list: &Value) -> impl Iterator<Item = &Value> {
+    list.as_array().into_iter().flatten()
+}
+
+fn visit<'v>(value: &'v Value, see: &mut impl FnMut(&'v Value)) {
     match value {
         Value::Array(list) => {
             for value in list {
-                gather(value, found);
+                visit(value, see);
             }
         }
         Value::Object(fields) => {
-            for (key, value) in fields {
-                if FOLDERS.contains(&key.as_str()) && value.is_object() {
-                    found.insert(value["path"].as_str());
-                }
-                gather(value, found);
+            see(value);
+            for value in fields.values() {
+                visit(value, see);
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
@@ -275,6 +331,16 @@ mod tests {
         let disk = |path: &str| json!({ "spec": { "local": { "path": path } } });
         let app = || Some("app".to_owned());
         let live = workload("/var/log", container("app", privileged.clone()));
+        let mounted = |containers: &[(&str, bool)]| {
+            let containers = containers.iter().map(|(name, is_read_only)| {
+                let mount =
+                    json!({ "name": "node", "mountPath": "/host", "readOnly": is_read_only });
+                json!({ "name": name, "volumeMounts": [mount] })
+            });
+            workload("/", containers.collect())
+        };
+        let planned = |workload: Value| json!({ "spec": { "jobTemplate": workload } });
+        let (reading, writing) = (mounted(&[("app", true)]), mounted(&[("app", false)]));
         for (kind, before, after, expected) in [
             ("deployment", &live, live.clone(), vec![]),
             (
@@ -301,6 +367,19 @@ mod tests {
                 workload("/", container("app", privileged.clone())),
                 vec![(RiskCode::HostPath, None)],
             ),
+            (
+                "cron_job",
+                &planned(reading.clone()),
+                planned(mounted(&[("app", true), ("other", true)])),
+                vec![(RiskCode::HostPath, None)],
+            ),
+            (
+                "daemon_set",
+                &reading,
+                writing.clone(),
+                vec![(RiskCode::HostPath, None)],
+            ),
+            ("daemon_set", &writing, reading.clone(), vec![]),
             (
                 "volume",
                 &disk("/mnt/one"),
