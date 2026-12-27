@@ -213,6 +213,33 @@ fn a_container_is_not_made_in_the_network_of_a_violator_unless_root_trusts_it() 
 }
 
 #[test]
+fn the_address_for_sites_is_told_and_only_whether_the_panel_is_known() {
+    let room = shop();
+    *room.ports.interfaces.lock().unwrap() = Some(Vec::new());
+    for (mut policy, site, panel_known) in [
+        (json!({}), "127.0.0.1", false),
+        (json!({ "site_address": "10.20.0.5" }), "10.20.0.5", false),
+        (
+            json!({ "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"] }),
+            "10.20.0.5",
+            true,
+        ),
+        (
+            json!({ "site_address": "10.20.0.5", "panel_addresses": ["fd00::1"] }),
+            "10.20.0.5",
+            false,
+        ),
+    ] {
+        policy["engine"] = json!("docker");
+        let told = room.server_with(policy).addresses().unwrap();
+        assert_eq!(
+            serde_json::to_value(told).unwrap(),
+            json!({ "addresses": [], "site": site, "panel_known": panel_known })
+        );
+    }
+}
+
+#[test]
 fn the_addresses_of_the_server_are_told_without_those_no_port_is_opened_on() {
     let told = |room: &Room, engine: &str, found: &[(&str, &str)]| {
         let found = found.iter().map(|(name, address)| Interface {

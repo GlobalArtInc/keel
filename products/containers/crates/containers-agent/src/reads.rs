@@ -9,7 +9,7 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, Digest, FileName, ImageRef, OperationId,
 };
 use keel_containers_rules::policy::is_private;
-use keel_containers_rules::ports::Published;
+use keel_containers_rules::ports::{Published, has_panel_for};
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -257,6 +257,8 @@ pub struct NetworkView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Addresses {
     pub addresses: Vec<IpAddr>,
+    pub site: IpAddr,
+    pub panel_known: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -534,6 +536,8 @@ impl Server {
             .collect();
         Ok(Addresses {
             addresses: found.into_iter().map(|(_, address)| address).collect(),
+            site,
+            panel_known: has_panel_for(site, &self.policy),
         })
     }
 
