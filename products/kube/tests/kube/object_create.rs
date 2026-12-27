@@ -15,9 +15,9 @@ use crate::object_yaml::{address, announced, key, refusal, writes};
 use crate::secrets::{Captured, VALUE, tables_holding};
 use crate::support::{PRODUCTION, attach, booted, data, execute, journal, planted, seeded};
 
-const START: &str = "kube.object.create.start";
-const CHECK: &str = "kube.object.create.check";
-const CREATE: &str = "kube.object.create";
+pub(crate) const START: &str = "kube.object.create.start";
+pub(crate) const CHECK: &str = "kube.object.create.check";
+pub(crate) const CREATE: &str = "kube.object.create";
 const HERE: &str = "[\"shop\"]";
 const MAPS: &str = "/api/v1/namespaces/shop/configmaps";
 const RBAC: &str = "rbac.authorization.k8s.io/v1";
@@ -95,7 +95,7 @@ async fn asked(harness: &Harness, function: &str, text: &str, agreed: bool) -> R
     harness.call(Who::Admin, function, params).await
 }
 
-fn parts(reply: &Reply, part: &str) -> Vec<Value> {
+pub(crate) fn parts(reply: &Reply, part: &str) -> Vec<Value> {
     let objects = data(reply)["objects"].as_array().expect("the objects");
     objects.iter().map(|object| object[part].clone()).collect()
 }

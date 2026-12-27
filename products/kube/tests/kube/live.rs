@@ -15,6 +15,7 @@ use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::connect::{ACCESS, CHECK, CREATE, rows_of, with};
 use crate::fake::packed;
+use crate::object_create::{self, parts};
 use crate::object_yaml::key;
 use crate::objects::{rows, words};
 use crate::pod_terminal::{OPEN, TYPED, entered, rest, send, typed, until, window};
@@ -27,6 +28,12 @@ const VAULT: &str = "vault";
 const SECRETS_OFF: &str = "kube.object.refusal.secrets_off";
 const READABLE: &str = r#"["secrets",null,"yes",null]"#;
 const ENTERABLE: &str = r#"["terminal",null,"yes",null]"#;
+const CHANGEABLE: &str = r#"["change",null,"yes",null]"#;
+const YARD: &str = "yard";
+const GUARDED: &str = "yard-guarded";
+const COUNTED: &str = "yard-counted";
+const FRESH: &str = "yard-fresh";
+const NOT_SERVED: [&str; 4] = ["gateway", "grpc_route", "http_route", "tls_route"];
 const PODS: &str = "kube.pod.list";
 const WATCHED: &str = "the capture of this test is live";
 const ATTEMPTS: usize = 60;
@@ -440,5 +447,243 @@ async fn terminal() {
     assert!(!log.contains(TYPED), "the log holds what was typed");
     let holding = tables_holding(&harness, TYPED).await;
     assert_eq!(holding, Vec::<String>::new());
+    harness.finish().await;
+}
+
+struct Yard<'h> {
+    harness: &'h Harness,
+    cluster: String,
+}
+
+impl Yard<'_> {
+    async fn asked(&self, function: &str, place: &str, text: &str, agreed: bool) -> Reply {
+        let mut params = json!({ "cluster": self.cluster, "namespace": place, "text": text });
+        if function == object_create::CREATE {
+            params["agreed"] = json!(agreed);
+        }
+        call(self.harness, function, params).await
+    }
+
+    async fn check(&self, place: &str, text: &str) -> Reply {
+        self.asked(object_create::CHECK, place, text, false).await
+    }
+
+    async fn create(&self, place: &str, text: &str) -> Reply {
+        self.asked(object_create::CREATE, place, text, false).await
+    }
+
+    async fn sample(&self, kind: &str) -> Option<String> {
+        let params = json!({ "cluster": self.cluster, "kind": kind });
+        let page = call(self.harness, object_create::START, params).await;
+        let page = data(&page);
+        let is_open = page["refusal"].is_null();
+        is_open.then(|| page["text"].as_str().expect("a sample").to_owned())
+    }
+
+    async fn opened(&self, open: &Value) -> Value {
+        let screen = open["screen"].as_str().expect("a screen");
+        let page = call(self.harness, screen, open["params"].clone()).await;
+        data(&page).clone()
+    }
+}
+
+fn kinds_with_a_button(harness: &Harness) -> Vec<String> {
+    let mut kinds = Vec::new();
+    for function in harness.registry().functions() {
+        let ui = json!(function.descriptor())["ui"].clone();
+        let actions = ui["actions"].as_array().into_iter().flatten();
+        let chosen = actions
+            .filter(|action| action["screen"] == object_create::CREATE)
+            .filter_map(|action| action["params"]["kind"].as_str())
+            .filter(|kind| !kind.starts_with('$'));
+        kinds.extend(chosen.map(str::to_owned));
+    }
+    kinds.sort();
+    kinds
+}
+
+fn joined(objects: &[&Value]) -> String {
+    let objects: Vec<String> = objects.iter().map(ToString::to_string).collect();
+    objects.join("\n---\n")
+}
+
+fn settings(name: &str) -> Value {
+    json!({
+        "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": name },
+        "data": { "password": VALUE },
+    })
+}
+
+fn storefront(name: &str, container: &Value) -> Value {
+    let labels = json!({ "app": name });
+    json!({
+        "apiVersion": "apps/v1", "kind": "Deployment", "metadata": { "name": name },
+        "spec": {
+            "replicas": 0,
+            "selector": { "matchLabels": labels },
+            "template": { "metadata": { "labels": labels }, "spec": { "containers": [container] } },
+        },
+    })
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway cluster of live.sh"]
+async fn create() {
+    let (captured, _logging) = watched();
+    let harness = booted(Some(&keel_system::audit::MODULE)).await;
+    let road = Road::to(&given("KEEL_TEST_KUBE_SERVER")).await;
+    for namespace in [YARD, GUARDED, COUNTED] {
+        shell(&harness, &format!("kubectl create namespace {namespace}"));
+    }
+    let warned = "pod-security.kubernetes.io/warn=baseline";
+    shell(
+        &harness,
+        &format!("kubectl label namespace {GUARDED} {warned}"),
+    );
+    let wanted = json!({ "access": "work", "namespaces": [], "secrets": false });
+    let cluster = connected(&harness, &road, &wanted, CHANGEABLE).await;
+    let yard = Yard {
+        harness: &harness,
+        cluster: cluster.clone(),
+    };
+
+    let mut proven = 0;
+    for kind in kinds_with_a_button(&harness) {
+        let Some(text) = yard.sample(&kind).await else {
+            continue;
+        };
+        proven += 1;
+        if !NOT_SERVED.contains(&kind.as_str()) {
+            let reply = yard.check(YARD, &text).await;
+            assert_eq!(
+                parts(&reply, "outcome"),
+                ["ready"],
+                "{kind}: {}",
+                data(&reply)
+            );
+        }
+    }
+    assert_eq!(proven, 16, "a kind of the level work has no sample here");
+
+    let image = json!({ "name": "web", "image": "registry.example.com/web:1" });
+    let service = json!({
+        "apiVersion": "v1", "kind": "Service", "metadata": { "name": "web" },
+        "spec": { "selector": { "app": "web" }, "ports": [{ "port": 80 }] },
+    });
+    let web = storefront("web", &image);
+    let three = joined(&[&settings("settings"), &web, &service]);
+    let state = format!(
+        "kubectl -n {YARD} get configmap/settings deployment/web service/web \
+         -o jsonpath='{{range .items[*]}}{{.metadata.uid}} {{.metadata.generation}}{{\"\\n\"}}{{end}}'"
+    );
+    let reply = yard.create(YARD, &three).await;
+    assert_eq!(parts(&reply, "outcome"), ["created"; 3]);
+    assert_eq!(data(&reply)["created"], json!(3));
+    let made = shell(&harness, &state);
+    for open in parts(&reply, "open") {
+        assert_eq!(yard.opened(&open).await["refusal"], Value::Null, "{open}");
+    }
+    let mut is_listed = false;
+    for _ in 0..ATTEMPTS {
+        let scope = json!({ "scope": { "cluster": cluster } });
+        let listed = call(&harness, "kube.workload.list", scope).await;
+        is_listed = rows(data(&listed))
+            .iter()
+            .any(|row| row["namespace"] == YARD && row["name"] == "web");
+        if is_listed {
+            break;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    assert!(is_listed, "the new Deployment is not in the list");
+    let reply = yard.create(YARD, &three).await;
+    assert_eq!(parts(&reply, "outcome"), ["exists"; 3]);
+    assert_eq!(shell(&harness, &state), made);
+
+    let mut mistaken = storefront("mistaken", &image);
+    mistaken["spec"]["replicsa"] = json!(1);
+    let reply = yard
+        .create(YARD, &joined(&[&settings("beside"), &mistaken]))
+        .await;
+    assert_eq!(parts(&reply, "outcome"), ["ready", "refused"]);
+    let path = parts(&reply, "reasons")[1][0]["path"].clone();
+    assert_eq!(path, "spec.replicsa", "{}", data(&reply));
+    let beside = format!("kubectl -n {YARD} get configmap beside --ignore-not-found -o name");
+    assert_eq!(shell(&harness, &beside), "");
+
+    let powers = json!({ "securityContext": { "privileged": true } });
+    let agent = joined(&[&storefront("agent", &with(image, powers))]);
+    let reply = yard.create(GUARDED, &agent).await;
+    assert_eq!(key(&reply), "kube.object.create.error.unagreed");
+    let agents = format!("kubectl -n {GUARDED} get deployments -o name");
+    assert_eq!(shell(&harness, &agents), "");
+    let reply = yard
+        .asked(object_create::CREATE, GUARDED, &agent, true)
+        .await;
+    assert_eq!(parts(&reply, "outcome"), ["created"]);
+    let warnings = parts(&reply, "warnings")[0].to_string();
+    assert!(warnings.contains("PodSecurity"), "{warnings}");
+
+    let hard = "count/cronjobs.batch=1";
+    let counting = format!(
+        "kubectl -n {COUNTED} create quota jobs --hard={hard}
+         for _ in $(seq 60); do
+           kubectl -n {COUNTED} get quota jobs -o jsonpath='{{.status.used}}' | grep -q cronjobs && exit 0
+           sleep 1
+         done
+         exit 1"
+    );
+    shell(&harness, &counting);
+    let nightly = yard.sample("cron_job").await.expect("a sample");
+    let [one, two] = ["one", "two"].map(|name| nightly.replace("my-job", name));
+    let text = [one, two, settings("after").to_string()].join("\n---\n");
+    let reply = yard.create(COUNTED, &text).await;
+    assert_eq!(parts(&reply, "outcome"), ["created", "refused", "unsent"]);
+
+    applied(&harness, &with(wanted, json!({ "access": "full" }))).await;
+    let may =
+        "kubectl --as=system:serviceaccount:keel-access:keel auth can-i create namespaces || true";
+    let mut answer = String::new();
+    for _ in 0..ATTEMPTS {
+        answer = shell(&harness, may);
+        if answer.starts_with("yes") {
+            break;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    assert!(answer.starts_with("yes"), "the right never came: {answer}");
+    let full = json!({ "id": cluster, "access": "full", "scope": "all", "secrets": false });
+    data(&call(&harness, ACCESS, full).await);
+    let mut inside = settings("settings");
+    inside["metadata"]["namespace"] = json!(FRESH);
+    let namespace =
+        json!({ "apiVersion": "v1", "kind": "Namespace", "metadata": { "name": FRESH } });
+    let backup = json!({
+        "apiVersion": "example.com/v1", "kind": "Backup", "metadata": { "name": "nightly" },
+    });
+    let text = joined(&[&inside, &backup, &namespace]);
+    let reply = yard.check(YARD, &text).await;
+    assert_eq!(parts(&reply, "outcome"), ["ready", "later", "ready"]);
+    let reply = yard.create(YARD, &text).await;
+    assert_eq!(parts(&reply, "outcome"), ["created"; 3], "{}", data(&reply));
+    assert_eq!(parts(&reply, "kind"), ["Namespace", "ConfigMap", "Backup"]);
+    let page = yard.opened(&parts(&reply, "open")[2]).await;
+    assert_eq!(page["refusal"], Value::Null);
+
+    flushed(&harness).await;
+    let trail = "SELECT concat_ws(' ', status, params_redacted->>'name') FROM audit_call
+                 WHERE function = 'kube.object.create' AND params_redacted->>'namespace' = 'yard-counted'";
+    let mut audited = harness.database().rows(trail).await;
+    audited.sort();
+    assert_eq!(audited, ["committed one", "failed two"]);
+    let log = captured.text();
+    assert!(log.contains(WATCHED));
+    assert!(!repeats(&log), "the log holds a value");
+    assert_eq!(tables_holding(&harness, VALUE).await, Vec::<String>::new());
+    let places = [YARD, GUARDED, COUNTED, FRESH].join(" ");
+    shell(
+        &harness,
+        &format!("kubectl delete namespace {places} --wait=false"),
+    );
     harness.finish().await;
 }
