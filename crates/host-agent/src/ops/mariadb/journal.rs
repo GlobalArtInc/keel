@@ -7,7 +7,7 @@ pub(super) const END: &str = "keel-end";
 pub(super) const NOT_OURS: &str = "KA001";
 pub(super) const TAKEN: &str = "KA002";
 pub(super) const MISSING: &str = "KA003";
-pub(super) const UNSUPPORTED: &str = "KA004";
+pub(super) const REFUSED: &str = "KA004";
 const OWNED: &str = "`keel_agent`.`owned`";
 const SEEDED: &str = "`keel_agent`.`seeded`";
 const DELIMITER: &str = "//";
@@ -65,7 +65,7 @@ impl Block {
         self
     }
 
-    fn declare(&mut self, line: &str) {
+    pub(super) fn declare(&mut self, line: &str) {
         self.declared.push(line.to_owned());
     }
 

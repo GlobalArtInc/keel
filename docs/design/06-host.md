@@ -257,7 +257,7 @@ the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `proces
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
-| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox`, `--binary-mode` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed, as an account of that database (see "Loading a MariaDB dump"); the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
+| `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox`, `--binary-mode`, `--skip-force` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed, as an account of that database (see "Loading a MariaDB dump"); the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
 | `host.postgres.dump`, `host.postgres.import` | `{ database, dest }` and `{ database, source, size, access }`: one database of the PostgreSQL cluster of the accounts, `17/clients`, into a sealed dump of the root `dumps`, and back out of one; the dump answers `{ bytes, size }`, the bytes of the file and of the database, and the import takes that `size` to ask for room; `access` lists `{ login, write }`, the logins that get their rights back | only where the policy allows the program `postgresql` of the software catalogue; a name of at most 57 bytes, a lowercase letter and then `[a-z0-9_-]`, not `pg_…` and not a reserved one, whose database belongs to `<name>_owner`, a role that neither logs in nor holds a privilege; no statement, role or file of the cluster comes from the request (see "PostgreSQL dumps") |
 
 ### The software catalogue
@@ -1042,7 +1042,7 @@ address the journal does not hold for the product. A name the journal does not h
 
 The check and the action are one compound statement, `BEGIN NOT ATOMIC ... END`, in one run of the
 client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`), `'KA002'`
-(`host.error.exists`), `'KA003'` (`host.error.not_found`) or `'KA004'` (`host.error.unsupported`),
+(`host.error.exists`), `'KA003'` (`host.error.not_found`) or `'KA004'` (`host.error.exec_failed`),
 which ends the statement before anything changes, even under `--force`, and the answer carries the
 reason without the script the client echoes on a failure. A statement over every address of a login
 reads the addresses first, and its block checks that the journal still holds exactly those before it
@@ -1119,22 +1119,40 @@ that name.
    option file open to that user must not set a `password`, since the client prefers it.
 3. The first byte of the dump is passed on once the client has signed in and the agent has locked the
    account. The session that is open goes on, and no other can begin, so a stop at any later point
-   leaves a locked account. A client that has not signed in within 30 seconds fails the import.
+   leaves a locked account. A client that has not signed in within 30 seconds fails the import before
+   the database changes; the usual reasons are a `password` in an option file of the client and an
+   `init_connect` of the server that fails for this account.
 4. On the way the agent takes out `DEFINER=` with its account at the beginning of the lines
    `mariadb-dump` puts it on, so the views, triggers, routines and events of the dump belong to the
    account. It also takes out the first line, which only turns on the sandbox the client already has
    and which some releases of the client refuse under `--binary-mode`.
-5. When the import fails, the agent ends what the account still runs. The answer keeps the key of the
-   failure and says that the database holds at most a part of the dump.
+5. After a dump that loaded whole, when the database has procedures or functions, the agent gives
+   `SHOW CREATE ROUTINE` on it, a privilege MariaDB has since 11.3, to every account whose own row for
+   this database in `mysql.db` has `ALTER ROUTINE`. The routines belong to the loading account, and this
+   privilege lets those accounts read and copy their text. `privileges.set`, `revoke`, `database.drop`
+   and `user.drop` take it away with the others.
+6. When the import fails, the agent ends what the account still runs. The answer keeps the key of the
+   failure and says either that the database is unchanged or that it holds at most a part of the dump.
+   In the second case tables of the dump stand next to those the database had before.
 
 The account stays, since the objects of the database work through it, also while it is locked. It is
 in no list of logins, its name is not one a product can ask for, and `database.drop` removes it. An
 import into a database made again makes it again.
 
-A dump with a view or a foreign key that names another database ends with the error of the server. A
-server that writes a binary log takes functions and triggers from such an account only with
-`log_bin_trust_function_creators`. Without it `import` answers `host.error.unsupported` to a dump that
-has any, before it changes anything.
+`import` answers `host.error.exec_failed` with the reason, before it changes anything, when a table of
+the database has a foreign key to another database, and when the dump has functions or triggers while
+the server writes a binary log without `log_bin_trust_function_creators`. A view in the dump that reads
+another database, or a foreign key to one that only the dump has, ends the import with the error of the
+server on the way.
+
+A procedure, function, trigger or event that uses another database loads, but it runs with the rights of
+the loading account and fails until somebody with rights on both databases creates it again. The answer
+names up to 20 of them in `usesAnotherDatabase`, such as `["procedure p", "trigger t"]`, and leaves the
+field out when there are none. The agent looks in their text for the names of databases on which an
+account of this database also has rights in `mysql.db`, so it names no others, and it can name one that
+only has a table or an alias of the same name. The steps after a loaded dump never fail the import: the
+agent writes a warning to its log. On MariaDB before 11.3 an account does not see the text of the
+routines after an import.
 
 ### PostgreSQL dumps
 

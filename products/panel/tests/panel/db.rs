@@ -12,8 +12,7 @@ use crate::support::{
     PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
 };
 
-const CLIENT: &str =
-    "mariadb --batch --sandbox --skip-column-names --binary-mode --default-character-set=utf8mb4";
+const CLIENT: &str = "mariadb --batch --sandbox --skip-column-names --binary-mode --skip-force --default-character-set=utf8mb4";
 const SESSION: &str = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION';";
 const JOURNAL: [&str; 15] = [
     "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_CREATE_USER');",

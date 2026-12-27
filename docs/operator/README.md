@@ -640,11 +640,23 @@ such files with `find <directory> -type f ! -user <user> -links +1`, and delete 
 to the site.
 
 A MariaDB database is restored by an account of that database alone, `keel.definer.<database>`, which
-stays locked and owns its views, triggers, routines and events afterwards. A view or a foreign key that
-uses another database stops the restore with the error of MariaDB, and the database then holds only what
-was loaded before it. When you turned on the binary log of MariaDB, a database with functions or triggers
-is restored only with `log_bin_trust_function_creators` on; without it the restore stops before it
-touches that database.
+stays locked and owns its views, triggers, routines and events afterwards. The error of a restore that
+stops says whether the database is unchanged or holds a part of the backup. In the second case it is a
+mix of tables from the backup and tables from before; restore again once the reason is gone.
+
+The restore stops before it touches the database when:
+
+- a table in it has a foreign key to another database;
+- the backup has functions or triggers and you turned on the binary log of MariaDB without
+  `log_bin_trust_function_creators`;
+- the restoring account cannot sign in. Check `password` in the option files of the client and
+  `init_connect` on the server.
+
+A view that uses another database stops the restore on the way. Procedures, functions, triggers and events
+that use another database come back, but they do not run until somebody with rights on both databases
+creates them again. The log of the restore names those it finds. On MariaDB before 11.3 the customer does
+not see the text of procedures and functions after a restore, and `mariadb-dump --routines` of the customer
+fails; the backups of the panel are not affected.
 
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the
