@@ -9,6 +9,7 @@ use keel::sdk::system::Texts;
 use crate::server::{STATE_ERROR, STATE_NO_ENGINE, STATE_NO_POLICY, STATE_SILENT};
 
 pub const STATE_CONNECTED: &str = "connected";
+const THIS_SERVER: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 pub fn is_agent_answering(state: &str) -> bool {
     [STATE_CONNECTED, STATE_ERROR].contains(&state)
@@ -32,34 +33,49 @@ pub enum Unfit {
     Unconfirmed,
     Changed,
     PanelUnknown,
+    Elsewhere(IpAddr),
 }
 
 impl Server {
     pub fn site(&self) -> IpAddr {
-        self.site_told.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        self.site_told
+            .filter(|address| self.local || is_private(*address))
+            .unwrap_or(THIS_SERVER)
     }
 
-    pub fn site_for_websites(&self) -> Result<IpAddr, Unfit> {
-        let site = self.site();
-        if !self.local {
-            let confirmed = self
-                .site_address
-                .filter(|address| is_private(*address))
-                .ok_or(Unfit::Unconfirmed)?;
-            if self.site_told != Some(confirmed) {
-                return Err(Unfit::Changed);
-            }
+    pub fn website_at(&self, address: Option<IpAddr>) -> Result<IpAddr, Unfit> {
+        let home = if self.local {
+            THIS_SERVER
+        } else {
+            self.confirmed()?
+        };
+        let is_told = |address: IpAddr| self.local && self.site_told == Some(address);
+        let address = address
+            .filter(|address| *address == home || is_told(*address))
+            .ok_or(Unfit::Elsewhere(home))?;
+        if address.is_loopback() || self.panel_known {
+            Ok(address)
+        } else {
+            Err(Unfit::PanelUnknown)
         }
-        if site.is_loopback() || self.panel_known {
-            Ok(site)
+    }
+
+    fn confirmed(&self) -> Result<IpAddr, Unfit> {
+        let confirmed = self
+            .site_address
+            .filter(|address| is_private(*address))
+            .ok_or(Unfit::Unconfirmed)?;
+        if self.site_told != Some(confirmed) {
+            Err(Unfit::Changed)
+        } else if self.panel_known {
+            Ok(confirmed)
         } else {
             Err(Unfit::PanelUnknown)
         }
     }
 
     pub fn may_have_websites_at(&self, address: IpAddr) -> bool {
-        address == Ipv4Addr::LOCALHOST
-            || [self.site_told, self.site_address].contains(&Some(address))
+        address == THIS_SERVER || [self.site_told, self.site_address].contains(&Some(address))
     }
 }
 
@@ -184,17 +200,29 @@ mod tests {
         }
     }
 
+    fn at(address: &str) -> IpAddr {
+        address.parse().expect("an address")
+    }
+
     #[test]
-    fn the_server_of_the_panel_is_taken_at_its_word_and_needs_no_confirmation() {
-        for (told, panel_known, expected) in [
-            ("", false, Ok("127.0.0.1")),
-            ("127.0.0.1", false, Ok("127.0.0.1")),
-            ("10.20.0.5", true, Ok("10.20.0.5")),
-            ("10.20.0.5", false, Err(Unfit::PanelUnknown)),
+    fn the_server_of_the_panel_takes_websites_at_itself_and_at_the_address_it_tells() {
+        let elsewhere = Err(Unfit::Elsewhere(THIS_SERVER));
+        for (told, panel_known, address, expected) in [
+            ("", false, "127.0.0.1", Ok(())),
+            ("10.20.0.5", false, "127.0.0.1", Ok(())),
+            ("10.20.0.5", true, "127.0.0.1", Ok(())),
+            ("10.20.0.5", true, "10.20.0.5", Ok(())),
+            ("10.20.0.5", false, "10.20.0.5", Err(Unfit::PanelUnknown)),
+            ("10.20.0.5", true, "10.20.0.6", elsewhere),
+            ("", true, "10.20.0.5", elsewhere),
+            ("", true, "every", elsewhere),
         ] {
-            let site = server(true, told, "", panel_known).site_for_websites();
-            let expected = expected.map(|address| address.parse::<IpAddr>().expect("an address"));
-            assert_eq!(site, expected, "{told} {panel_known}");
+            let here = server(true, told, "", panel_known);
+            assert_eq!(
+                here.website_at(address.parse().ok()),
+                expected.map(|()| at(address)),
+                "{told} {panel_known} {address}"
+            );
         }
     }
 
@@ -220,10 +248,27 @@ mod tests {
             ("", "10.20.0.5", true, Some(Unfit::Changed)),
             ("10.20.0.5", "10.20.0.5", false, Some(Unfit::PanelUnknown)),
         ] {
-            let site = server(false, told, confirmed, panel_known).site_for_websites();
-            let expected =
-                expected.map_or_else(|| Ok(told.parse::<IpAddr>().expect("an address")), Err);
-            assert_eq!(site, expected, "{told} {confirmed} {panel_known}");
+            let there = server(false, told, confirmed, panel_known);
+            let here = there.website_at(Some(THIS_SERVER));
+            let expected_here = expected.unwrap_or_else(|| Unfit::Elsewhere(at(told)));
+            assert_eq!(here, Err(expected_here), "{told} {confirmed}");
+            let expected = expected.map_or_else(|| Ok(at(told)), Err);
+            assert_eq!(
+                there.website_at(told.parse().ok()),
+                expected,
+                "{told} {confirmed} {panel_known}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_public_address_is_believed_only_of_the_server_of_the_panel() {
+        for (local, told, site) in [
+            (true, "203.0.113.10", "203.0.113.10"),
+            (false, "203.0.113.10", "127.0.0.1"),
+            (false, "10.20.0.5", "10.20.0.5"),
+        ] {
+            assert_eq!(server(local, told, "", true).site(), at(site), "{told}");
         }
     }
 }

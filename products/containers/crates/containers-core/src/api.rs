@@ -6,7 +6,7 @@ use keel::prelude::*;
 use keel_containers_rules::names::{AdoptedName, ContainerId, ImageRef, Name, NetworkId};
 use keel_containers_rules::ports::{Port, Protocol};
 use keel_containers_rules::spec::{Spec, Variable};
-use keel_containers_servers::api::Server;
+use keel_containers_servers::api::{Server, Unfit};
 
 pub use keel_registry::{Fault, Host, Login, Refused};
 
@@ -94,8 +94,8 @@ impl HostPort {
         }
     }
 
-    pub fn is_for_websites(&self, site: IpAddr) -> bool {
-        self.tcp_address() == Some(site)
+    pub fn website_on(&self, server: &Server) -> Result<IpAddr, Unfit> {
+        server.website_at(self.tcp_address())
     }
 
     pub fn may_have_websites(&self, server: &Server) -> bool {

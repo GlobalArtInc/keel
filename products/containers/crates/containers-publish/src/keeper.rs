@@ -8,7 +8,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, ContextExt, PermissionCatalogue};
 use keel_containers_core::api::{HostPort, Moved, Publications};
-use keel_containers_servers::api::{Server, Servers};
+use keel_containers_servers::api::{Server, Servers, Unfit};
 
 use crate::api::{Asking, Forgetting, Standing, Websites};
 use crate::change::{NOT_FOUND, PORT_LEAVING, key_of};
@@ -226,15 +226,12 @@ impl Attached {
         if port::leads(ports, inside, &row.target) {
             return Ok(None);
         }
-        let site = server.site_for_websites();
-        let Some(target) = port::tcp(ports, site.ok()).remove(&inside) else {
-            return Err(on_port(PORT_PUBLISHED, container, row));
-        };
-        if let Err(unfit) = site {
-            return Err(on_port(key_of(unfit), container, row));
-        }
-        let Some(target) = target else {
-            return Err(on_port(PORT_PUBLISHED, container, row));
+        let target = match port::tcp(ports, server).remove(&inside) {
+            Some(Ok(target)) => target,
+            None | Some(Err(Unfit::Elsewhere(_))) => {
+                return Err(on_port(PORT_PUBLISHED, container, row));
+            }
+            Some(Err(unfit)) => return Err(on_port(key_of(unfit), container, row)),
         };
         if !self.websites.is_here() || !self.websites.is_on(self.components.as_ref()) {
             return Err(on_port(FOLLOW_OFF, container, row));

@@ -44,16 +44,10 @@ pub(crate) fn ports() -> FunctionDef {
             };
             let websites = call.require::<dyn Websites>()?;
             let asker = Asker::of(&call)?;
-            let site = server_of(&call, &found.server).await?.site_for_websites();
+            let server = server_of(&call, &found.server).await?;
             let caller = call.require::<dyn Caller>()?;
-            let open = port::open(
-                websites.as_ref(),
-                &asker,
-                caller.as_ref(),
-                site.ok(),
-                &found,
-            )
-            .await?;
+            let open =
+                port::open(websites.as_ref(), &asker, caller.as_ref(), &server, &found).await?;
             let taken = taken(call.db(), websites.as_ref(), &asker, &found, own.as_deref()).await?;
             let search = call.params().search.trim();
             Ok(all(open

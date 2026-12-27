@@ -1,12 +1,11 @@
 use std::collections::HashMap;
-use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions};
 use keel_containers_core::api::{Subject, subject_named, subjects_named};
-use keel_containers_servers::api::Servers;
+use keel_containers_servers::api::{Server, Servers};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
 
 use crate::api::{Asking, DELETED, Deed, Forgetting, Websites};
@@ -69,12 +68,12 @@ async fn followed(call: &Call<Pick>, keeper: &Keeper) -> Result<Option<String>> 
     let websites = call.require::<dyn Websites>()?;
     let asker = Asker::of(call)?;
     let caller = call.require::<dyn Caller>()?;
-    let site = server_of(call, &row.server_id).await?.site_for_websites();
+    let server = server_of(call, &row.server_id).await?;
     let to = moved(
         websites.as_ref(),
         &asker,
         caller.as_ref(),
-        site.ok(),
+        &server,
         &row,
         &found,
     );
@@ -125,30 +124,50 @@ async fn left_behind(call: &Call<Nothing>, keeper: &Keeper) -> Result<Vec<String
         return Ok(Vec::new());
     }
     let caller = call.require::<dyn Caller>()?;
+    let mut servers = call.require::<dyn Servers>()?.list(call.db()).await?;
+    servers.sort_by_key(|server| !server.local);
     let mut ids = Vec::new();
-    for server in call.require::<dyn Servers>()?.list(call.db()).await? {
-        let Ok(site) = server.site_for_websites() else {
-            continue;
-        };
-        for (row, found) in published_on(call, &server.id).await? {
-            let to = moved(
-                websites.as_ref(),
-                &asker,
-                caller.as_ref(),
-                Some(site),
-                &row,
-                &found,
+    for server in &servers {
+        let look = left_on(
+            call,
+            keeper,
+            websites.as_ref(),
+            &asker,
+            caller.as_ref(),
+            server,
+            &mut ids,
+        );
+        if let Err(error) = look.await {
+            tracing::warn!(
+                server = server.name,
+                %error,
+                "the websites of a server were not checked; the next check comes within five minutes"
             );
-            let Some(to) = to.await? else {
-                continue;
-            };
-            match is_open(call.db(), keeper, &found, &to).await {
-                Ok(false) => {}
-                Ok(true) | Err(_) => ids.push(row.id),
-            }
         }
     }
     Ok(ids)
+}
+
+async fn left_on(
+    call: &Call<Nothing>,
+    keeper: &Keeper,
+    websites: &dyn Websites,
+    asking: &dyn Asking,
+    caller: &dyn Caller,
+    server: &Server,
+    ids: &mut Vec<String>,
+) -> Result<()> {
+    for (row, found) in published_on(call, &server.id).await? {
+        let to = moved(websites, asking, caller, server, &row, &found);
+        let Some(to) = to.await? else {
+            continue;
+        };
+        match is_open(call.db(), keeper, &found, &to).await {
+            Ok(false) => {}
+            Ok(true) | Err(_) => ids.push(row.id),
+        }
+    }
+    Ok(())
 }
 
 async fn published_on(
@@ -201,7 +220,7 @@ async fn moved(
     websites: &dyn Websites,
     asking: &dyn Asking,
     caller: &dyn Caller,
-    site: Option<IpAddr>,
+    server: &Server,
     row: &publication::Model,
     found: &Subject,
 ) -> Result<Option<Opening>> {
@@ -217,10 +236,10 @@ async fn moved(
     if port::leads(&found.ports, port, &row.target) {
         return Ok(None);
     }
-    let Some(target) = port::tcp(&found.ports, site).remove(&port).flatten() else {
+    let Some(Ok(target)) = port::tcp(&found.ports, server).remove(&port) else {
         return Ok(None);
     };
-    let fit = port::fit(websites, caller, site, found).await?;
+    let fit = port::fit(websites, caller, server, found).await?;
     Ok(fit.contains(&port).then_some(Opening { port, target }))
 }
 

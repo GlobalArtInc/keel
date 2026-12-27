@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::{Caller, PermissionCatalogue};
 use keel_containers_core::api::{Subject, subject, subjects_in};
+use keel_containers_servers::api::Server;
 
 use crate::api::{
     Asking, Certificate, Condition, Deed, Look, Place, SITE_PENDING, SITE_SUSPENDED, SITE_TROUBLE,
@@ -55,8 +55,7 @@ struct Listed {
 }
 
 struct Ways {
-    site: IpAddr,
-    leads_to: Option<IpAddr>,
+    server: Server,
     fit: BTreeSet<u16>,
     is_here: bool,
     is_on: bool,
@@ -131,11 +130,9 @@ async fn rows_of(
     let mut looks = websites.look(asker, &places).await?;
     let server = server_of(call, &found.server).await?;
     let caller = call.require::<dyn Caller>()?;
-    let leads_to = server.site_for_websites().ok();
     let ways = Ways {
-        site: server.site(),
-        leads_to,
-        fit: port::fit(websites, caller.as_ref(), leads_to, found).await?,
+        fit: port::fit(websites, caller.as_ref(), &server, found).await?,
+        server,
         is_here: websites.is_here(),
         is_on: websites.is_on(asker.components()),
     };
@@ -175,7 +172,7 @@ fn listed(
     rights: &Rights,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Vec<Listed> {
-    let ports = port::tcp(&found.ports, ways.leads_to);
+    let ports = port::tcp(&found.ports, &ways.server);
     let mut published: BTreeMap<u16, publication::Model> = rows
         .into_iter()
         .map(|row| (port::number(row.port), row))
@@ -185,33 +182,33 @@ fn listed(
         listed.push(match published.remove(port) {
             Some(row) => {
                 let look = looks.remove(&row.site_id);
-                let waits = waits(found, &row, Some(target.as_deref()), ways, say);
-                shown(found, row, look, waits, rights, ways.site, say)
+                let waits = waits(found, &row, Some(target.is_ok()), ways, say);
+                shown(found, row, look, waits, rights, &ways.server, say)
             }
             None => Listed {
                 can_publish: rights.open.contains(port),
-                ..bare(found, *port, ways.site)
+                ..bare(found, *port, &ways.server)
             },
         });
     }
     for row in published.into_values() {
         let look = looks.remove(&row.site_id);
         let waits = waits(found, &row, None, ways, say);
-        listed.push(shown(found, row, look, waits, rights, ways.site, say));
+        listed.push(shown(found, row, look, waits, rights, &ways.server, say));
     }
     listed
 }
 
-fn bare(found: &Subject, port: u16, site: IpAddr) -> Listed {
+fn bare(found: &Subject, port: u16, server: &Server) -> Listed {
     let shown = port::shown(port);
-    let place = port::place(found, port, site);
+    let place = port::place(&found.ports, port, server);
     Listed {
         id: format!("{}:{shown}", found.id),
         container: found.id.clone(),
         container_name: found.name.clone(),
         port: shown,
         address: place.map(port::address),
-        for_websites: place.is_some_and(|place| place.is_for_websites(site)),
+        for_websites: place.is_some_and(|place| place.website_on(server).is_ok()),
         publication: None,
         domain: None,
         url: None,
@@ -228,7 +225,7 @@ fn bare(found: &Subject, port: u16, site: IpAddr) -> Listed {
 fn waits(
     found: &Subject,
     row: &publication::Model,
-    target: Option<Option<&str>>,
+    is_fit: Option<bool>,
     ways: &Ways,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Option<String> {
@@ -243,10 +240,10 @@ fn waits(
         };
         return Some(say(key, json!({ "name": found.name, "port": on_server })));
     }
-    match target {
+    match is_fit {
         None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),
         Some(_) if port::leads(&found.ports, inside, &row.target) => None,
-        Some(target) if target.is_none() || (ways.is_here && !ways.fit.contains(&inside)) => {
+        Some(is_fit) if !is_fit || (ways.is_here && !ways.fit.contains(&inside)) => {
             let params = json!({ "port": port, "former": on_server });
             Some(say(NOTE_PORT_APART, params))
         }
@@ -267,7 +264,7 @@ fn shown(
     look: Option<Look>,
     waits: Option<String>,
     rights: &Rights,
-    site: IpAddr,
+    server: &Server,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Listed {
     let condition = look.as_ref().map(|look| look.condition);
@@ -287,7 +284,7 @@ fn shown(
         note,
         can_edit: rights.can_edit,
         can_unpublish: rights.can_unpublish,
-        ..bare(found, port::number(row.port), site)
+        ..bare(found, port::number(row.port), server)
     };
     match look {
         Some(look) => Listed {

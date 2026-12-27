@@ -52,7 +52,7 @@
         "hosting_off": "KeelPanel is off on this server. Turn it on to publish containers on a domain",
         "leaving": "{name} is being deleted",
         "not_started": "Publishing has not started yet. Try again in a moment",
-        "panel_unknown": "The server of {name} does not know the address of the panel, so a website cannot reach its ports. Name it in panel_addresses in the policy of that server",
+        "panel_unknown": "The policy of the server where {name} runs does not name the panel, so a website cannot reach a port at the address for websites. Add the address of the panel to panel_addresses in that policy",
         "port_address": "Port {port} is not open at {address} of the server, so a website cannot reach it",
         "port_leaving": "Port {port} is still being unpublished from {domain}. Try again in a minute. If that does not help, look at the website in KeelPanel",
         "port_missing": "The container has no port {port}",

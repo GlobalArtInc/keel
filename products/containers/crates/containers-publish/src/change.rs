@@ -519,19 +519,21 @@ async fn opening<P>(
         return Err(refused(IN_PROGRESS));
     }
     let server = server_of(call, &found.server).await?;
-    let site = server
-        .site_for_websites()
-        .map_err(|unfit| refused(key_of(unfit)))?;
     let on_port = |key: &str| {
         KeelError::validation(key)
             .field(FIELD_PORT)
             .param("port", asked)
     };
     let port = port::inside(asked).ok_or_else(|| on_port(PORT_TCP))?;
-    let target = port::tcp(&found.ports, Some(site))
+    let target = port::tcp(&found.ports, &server)
         .remove(&port)
         .ok_or_else(|| on_port(PORT_MISSING))?
-        .ok_or_else(|| on_port(PORT_ADDRESS).param("address", site.to_string()))?;
+        .map_err(|unfit| match unfit {
+            Unfit::Elsewhere(address) => {
+                on_port(key_of(unfit)).param("address", address.to_string())
+            }
+            Unfit::Unconfirmed | Unfit::Changed | Unfit::PanelUnknown => refused(key_of(unfit)),
+        })?;
     Ok(Opening { port, target })
 }
 
@@ -540,6 +542,7 @@ pub(crate) fn key_of(unfit: Unfit) -> &'static str {
         Unfit::Unconfirmed => ADDRESS_UNCONFIRMED,
         Unfit::Changed => ADDRESS_CHANGED,
         Unfit::PanelUnknown => PANEL_UNKNOWN,
+        Unfit::Elsewhere(_) => PORT_ADDRESS,
     }
 }
 

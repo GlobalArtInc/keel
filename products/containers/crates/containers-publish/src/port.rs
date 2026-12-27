@@ -5,6 +5,7 @@ use keel::prelude::*;
 use keel::sdk::system::Caller;
 use keel::types::ErrorCode;
 use keel_containers_core::api::{HostPort, Subject};
+use keel_containers_servers::api::{Server, Unfit};
 
 use crate::api::{Asking, Deed, Websites};
 
@@ -25,20 +26,20 @@ pub(crate) fn number(stored: i32) -> u16 {
     u16::try_from(stored).unwrap_or_default()
 }
 
-pub(crate) fn tcp(ports: &[HostPort], site: Option<IpAddr>) -> BTreeMap<u16, Option<String>> {
-    let mut found: BTreeMap<u16, Option<u16>> = BTreeMap::new();
-    for port in ports {
-        if let Some(inside) = inside(&port.container_port) {
-            let lowest = found.entry(inside).or_default();
-            let is_there = site.is_some_and(|site| port.is_for_websites(site));
-            let own = is_there.then_some(port.server_port);
-            *lowest = lowest.iter().copied().chain(own).min();
-        }
-    }
-    let leading = |port: u16| site.map(|site| target(site, port));
-    let found = found.into_iter();
-    found
-        .map(|(inside, lowest)| (inside, lowest.and_then(leading)))
+pub(crate) fn tcp(ports: &[HostPort], server: &Server) -> BTreeMap<u16, Result<String, Unfit>> {
+    let inner = ports.iter().filter_map(|port| inside(&port.container_port));
+    let inner: BTreeSet<u16> = inner.collect();
+    let places = inner
+        .into_iter()
+        .filter_map(|inside| Some((inside, place(ports, inside, server)?)));
+    places
+        .map(|(inside, place)| {
+            let address = place.website_on(server);
+            (
+                inside,
+                address.map(|address| target(address, place.server_port)),
+            )
+        })
         .collect()
 }
 
@@ -57,12 +58,14 @@ fn holds_at(port: &HostPort, held: &str) -> bool {
         .is_some_and(|address| target(address, port.server_port) == held)
 }
 
-pub(crate) fn place(subject: &Subject, port: u16, site: IpAddr) -> Option<&HostPort> {
-    subject
-        .ports
+pub(crate) fn place<'a>(ports: &'a [HostPort], port: u16, server: &Server) -> Option<&'a HostPort> {
+    ports
         .iter()
         .filter(|one| inside(&one.container_port) == Some(port))
-        .min_by_key(|one| !one.is_for_websites(site))
+        .min_by_key(|one| match one.website_on(server) {
+            Ok(address) => (false, !address.is_loopback(), one.server_port),
+            Err(unfit) => (true, matches!(unfit, Unfit::Elsewhere(_)), 0),
+        })
 }
 
 pub(crate) fn address(place: &HostPort) -> String {
@@ -92,11 +95,11 @@ pub(crate) async fn open(
     websites: &dyn Websites,
     asking: &dyn Asking,
     caller: &dyn Caller,
-    site: Option<IpAddr>,
+    server: &Server,
     subject: &Subject,
 ) -> Result<BTreeSet<u16>> {
     if websites.may(asking, Deed::Publish) {
-        fit(websites, caller, site, subject).await
+        fit(websites, caller, server, subject).await
     } else {
         Ok(BTreeSet::new())
     }
@@ -105,15 +108,15 @@ pub(crate) async fn open(
 pub(crate) async fn fit(
     websites: &dyn Websites,
     caller: &dyn Caller,
-    site: Option<IpAddr>,
+    server: &Server,
     subject: &Subject,
 ) -> Result<BTreeSet<u16>> {
     if !subject.is_own {
         return Ok(BTreeSet::new());
     }
-    let targets: Vec<(u16, String)> = tcp(&subject.ports, site)
+    let targets: Vec<(u16, String)> = tcp(&subject.ports, server)
         .into_iter()
-        .filter_map(|(port, target)| Some((port, target?)))
+        .filter_map(|(port, target)| Some((port, target.ok()?)))
         .collect();
     let mut fit = BTreeSet::new();
     for some in targets.chunks(TARGETS_AT_ONCE) {
@@ -143,46 +146,59 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_tcp_port_is_shown_and_only_the_address_of_the_server_takes_a_website() {
-        let subject = Subject {
-            id: "c".to_owned(),
-            server: "s".to_owned(),
-            name: "web".to_owned(),
-            is_own: true,
-            is_changed: false,
-            is_leaving: false,
-            is_busy: false,
-            is_running: true,
-            ports: vec![
-                at("", 8080, "80/tcp"),
-                at("127.0.0.1", 8081, "80/tcp"),
-                at("192.0.2.1", 9000, "9000/tcp"),
-                at("::1", 9001, "9001/tcp"),
-                at("127.0.0.1", 5353, "53/udp"),
-                at("10.20.0.5", 8082, "80/tcp"),
-            ],
-        };
-        for (site, target) in [
-            (None, None),
-            (Some(HERE), Some("http://127.0.0.1:8081")),
-            (Some(THERE), Some("http://10.20.0.5:8082")),
-        ] {
-            assert_eq!(
-                tcp(&subject.ports, site),
-                BTreeMap::from([(80, target.map(str::to_owned)), (9000, None), (9001, None),]),
-                "{site:?}"
-            );
+    fn server(told: IpAddr, confirmed: Option<IpAddr>, panel_known: bool) -> Server {
+        Server {
+            id: "s".to_owned(),
+            name: "s".to_owned(),
+            node: confirmed.map(|_| "n".to_owned()),
+            local: confirmed.is_none(),
+            engine: None,
+            state: "connected".to_owned(),
+            site_told: Some(told),
+            site_address: confirmed,
+            panel_known,
         }
-        for (inside, site, on_server) in [
-            (80, HERE, Some("127.0.0.1:8081")),
-            (80, THERE, Some("10.20.0.5:8082")),
-            (9000, HERE, Some("192.0.2.1:9000")),
-            (9001, HERE, Some("[::1]:9001")),
-            (53, HERE, None),
+    }
+
+    #[test]
+    fn a_website_leads_to_the_address_of_the_port_itself_and_to_the_panel_server_first() {
+        let ports = [
+            at("", 8080, "80/tcp"),
+            at("10.20.0.5", 8070, "80/tcp"),
+            at("127.0.0.1", 8081, "80/tcp"),
+            at("10.20.0.5", 8082, "82/tcp"),
+            at("::1", 9001, "83/tcp"),
+            at("127.0.0.1", 5353, "53/udp"),
+        ];
+        let away = |home: IpAddr| Err(Unfit::Elsewhere(home));
+        for (server, targets, shown) in [
+            (
+                server(THERE, None, true),
+                [Ok(target(HERE, 8081)), Ok(target(THERE, 8082)), away(HERE)],
+                "127.0.0.1:8081",
+            ),
+            (
+                server(THERE, None, false),
+                [Ok(target(HERE, 8081)), Err(Unfit::PanelUnknown), away(HERE)],
+                "127.0.0.1:8081",
+            ),
+            (
+                server(THERE, Some(THERE), true),
+                [
+                    Ok(target(THERE, 8070)),
+                    Ok(target(THERE, 8082)),
+                    away(THERE),
+                ],
+                "10.20.0.5:8070",
+            ),
         ] {
-            let shown = place(&subject, inside, site).map(address);
-            assert_eq!(shown.as_deref(), on_server, "{inside} {site}");
+            let expected: BTreeMap<u16, Result<String, Unfit>> =
+                [80, 82, 83].into_iter().zip(targets).collect();
+            assert_eq!(tcp(&ports, &server), expected, "{server:?}");
+            for (inside, on_server) in [(80, Some(shown)), (83, Some("[::1]:9001")), (53, None)] {
+                let place = place(&ports, inside, &server).map(address);
+                assert_eq!(place.as_deref(), on_server, "{inside} {server:?}");
+            }
         }
     }
 
@@ -193,8 +209,8 @@ mod tests {
             at("127.0.0.1", 8081, "80/tcp"),
             at("127.0.0.1", 5353, "53/udp"),
         ];
-        let lowest = BTreeMap::from([(80, Some(target(HERE, 8081)))]);
-        assert_eq!(tcp(&ports, Some(HERE)), lowest);
+        let lowest = BTreeMap::from([(80, Ok(target(HERE, 8081)))]);
+        assert_eq!(tcp(&ports, &server(HERE, None, false)), lowest);
         assert!(leads(&ports, 80, &target(HERE, 8090)));
         assert!(!leads(&ports, 81, &target(HERE, 8090)));
         assert!(!leads(&ports, 80, &target(THERE, 8090)));

@@ -14,3 +14,4 @@ keel = { workspace = true }
 keel-containers-core = { workspace = true }
 keel-containers-servers = { workspace = true }
 keel-system = { workspace = true, features = ["cron"] }
+tracing = { workspace = true }
