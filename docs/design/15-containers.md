@@ -1486,8 +1486,8 @@ sh. The frames to the panel are those of `keel_sdk::terminal`; what the shell sa
 screen as it is.
 
 `containers.container.get` answers `terminal`, `{ allowed, reason }`, where `reason` is the key of a
-sentence without parameters, or null when the viewer has no permission or a token that may not open
-one. It is allowed where the gate of section 5 would let it through as far as the row knows: the
+sentence without parameters and is null when it is allowed. The whole `terminal` is null when the
+viewer has no permission or a token that may not open one. It is allowed where the gate of section 5 would let it through as far as the row knows: the
 server is that of the panel and answers, the container runs, and it is an own one or a foreign one
 Keel has no record of, with user numbers of its own or on a server that accepts shared ones. The
 opening looks at the same things and refuses with the same key before the agent is asked. The agent
