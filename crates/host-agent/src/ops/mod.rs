@@ -17,18 +17,20 @@ mod seal;
 mod service;
 mod system;
 mod template;
+mod turns;
 mod unfinished;
 mod user;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use keel_types::without_value;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use self::turns::Turns;
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
 use crate::policy::{Naming, Policy, Product, UidRange};
@@ -36,7 +38,7 @@ use crate::postgres::{self, Cluster};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 use crate::software;
 
-pub use extension::{Operation, OperationCall, Template};
+pub use extension::{Access, Operation, OperationCall, Template};
 pub(crate) use unfinished::clear as clear_unfinished;
 pub(crate) use user::silence;
 
@@ -94,11 +96,10 @@ pub(crate) struct Context {
     templates: PathBuf,
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
-    serial: Mutex<()>,
+    turns: Turns,
     processes: Arc<plugin::Processes>,
     gauge: system::Gauge,
     software: software::Desk,
-    databases: pgdump::Turns,
 }
 
 struct Call<'a> {
@@ -154,11 +155,10 @@ impl Context {
             templates,
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
-            serial: Mutex::new(()),
+            turns: Turns::default(),
             processes: Arc::default(),
             gauge: system::Gauge::default(),
             software: software::Desk::default(),
-            databases: pgdump::Turns::default(),
         }
     }
 
@@ -204,10 +204,7 @@ impl Context {
 
 pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Failure> {
     if request.op == plugin::OP_ACCOUNT {
-        let _serial = context
-            .serial
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _agent = context.turns.agent();
         return plugin::account(context, parse(&request.args)?);
     }
     if request.op == OP_SYSTEM_INFO {
@@ -238,31 +235,33 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
     if let Some(answer) = software::execute(&context.policy, &context.software, request) {
         return answer;
     }
-    if let Some(answer) = pgdump::execute(&call, &context.databases, request) {
+    if let Some(answer) = pgdump::execute(&call, &context.turns, request) {
         return answer;
     }
+    let args = &request.args;
     if request.op == OP_POSTGRES_CLUSTER {
-        parse::<Empty>(&request.args)?;
+        parse::<Empty>(args)?;
         return postgres::info(&context.policy);
     }
-    let _serial = context
-        .serial
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let args = &request.args;
+    if request.op == OP_USER_DELETE {
+        let who = user::Who {
+            actor: &request.actor.login,
+            request_id: &request.request_id,
+        };
+        return user::delete(&call, &context.turns, who, parse(args)?);
+    }
+    if request.op == OP_MARIADB_EXEC {
+        return mariadb::exec(&call, &context.turns, parse(args)?);
+    }
+    if let Some(operation) = context.operations.get(&request.op) {
+        return extension::run(&call, &context.turns, operation, args);
+    }
+    let _agent = context.turns.agent();
     if [OP_PKG_INSTALL, OP_PKG_REMOVE, OP_PKG_REFRESH].contains(&request.op.as_str()) {
         software::idle(&context.policy, &context.software)?;
     }
     match request.op.as_str() {
         OP_USER_CREATE => user::create(&call, parse(args)?),
-        OP_USER_DELETE => user::delete(
-            &call,
-            user::Who {
-                actor: &request.actor.login,
-                request_id: &request.request_id,
-            },
-            parse(args)?,
-        ),
         OP_USER_GET => user::get(&call, parse(args)?),
         OP_USER_LIST => user::list(&call, parse::<Empty>(args).map(drop)?),
         OP_USER_MODIFY => user::modify(&call, parse(args)?),
@@ -301,15 +300,11 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_QUOTA_SET => quota::set(&call, parse(args)?),
         OP_QUOTA_LIST => quota::list(&call, parse(args)?),
         OP_EXEC => exec::exec(&call, parse(args)?),
-        OP_MARIADB_EXEC => mariadb::exec(&call, parse(args)?),
         OP_POSTGRES_LOGIN => postgres_login(&call, parse::<Empty>(args).map(drop)?),
-        other => match context.operations.get(other) {
-            Some(operation) => extension::run(&call, operation, args),
-            None => Err(Failure::new(
-                ERROR_UNKNOWN_OP,
-                format!("{other} is not an operation of the catalogue"),
-            )),
-        },
+        other => Err(Failure::new(
+            ERROR_UNKNOWN_OP,
+            format!("{other} is not an operation of the catalogue"),
+        )),
     }
 }
 

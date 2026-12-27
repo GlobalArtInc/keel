@@ -1,16 +1,26 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
 
+use super::turns::{Object, Turns};
 use super::{Call, Dest};
-use crate::protocol::Failure;
+use crate::protocol::{ERROR_IO, Failure};
 
 type Handler = dyn Fn(&OperationCall<'_>, Value) -> Result<Value, Failure> + Send + Sync;
+type Accessor = dyn Fn(&Value) -> Result<Access, Failure> + Send + Sync;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Access {
+    Host,
+    Home { root: String, name: String },
+}
 
 pub struct Operation {
     name: String,
     class: String,
+    access: Box<Accessor>,
     handler: Box<Handler>,
 }
 
@@ -23,8 +33,17 @@ impl Operation {
         Self {
             name: name.to_owned(),
             class: class.to_owned(),
+            access: Box::new(|_| Ok(Access::Host)),
             handler: Box::new(handler),
         }
+    }
+
+    pub fn access(
+        mut self,
+        access: impl Fn(&Value) -> Result<Access, Failure> + Send + Sync + 'static,
+    ) -> Self {
+        self.access = Box::new(access);
+        self
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -33,6 +52,15 @@ impl Operation {
 
     pub(crate) fn class(&self) -> &str {
         &self.class
+    }
+
+    fn access_of(&self, args: &Value) -> Result<Access, Failure> {
+        catch_unwind(AssertUnwindSafe(|| (self.access)(args))).unwrap_or_else(|_| {
+            Err(Failure::new(
+                ERROR_IO,
+                format!("{} panicked while it named what it works on", self.name),
+            ))
+        })
     }
 }
 
@@ -92,9 +120,25 @@ impl OperationCall<'_> {
             name: name.to_owned(),
         })
     }
+
+    fn home(&self, class: &str, root: &str, name: &str) -> Result<PathBuf, Failure> {
+        let root = self
+            .policy
+            .get(root)
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                Failure::policy(format!("the policy class {class} names no {root} root"))
+            })?;
+        self.resolve(root, name)
+    }
 }
 
-pub(super) fn run(call: &Call<'_>, operation: &Operation, args: &Value) -> Result<Value, Failure> {
+pub(super) fn run(
+    call: &Call<'_>,
+    turns: &Turns,
+    operation: &Operation,
+    args: &Value,
+) -> Result<Value, Failure> {
     let policy = call.product.classes.get(&operation.class).ok_or_else(|| {
         Failure::policy(format!(
             "the product {} is not granted the policy class {} of {}",
@@ -106,5 +150,16 @@ pub(super) fn run(call: &Call<'_>, operation: &Operation, args: &Value) -> Resul
     } else {
         args.clone()
     };
-    (operation.handler)(&OperationCall { call, policy }, args)
+    let call = OperationCall { call, policy };
+    match operation.access_of(&args)? {
+        Access::Host => {
+            let _agent = turns.agent();
+            (operation.handler)(&call, args)
+        }
+        Access::Home { root, name } => {
+            let home = call.home(&operation.class, &root, &name)?;
+            let _turn = turns.take(Object::Home(home));
+            (operation.handler)(&call, args)
+        }
+    }
 }

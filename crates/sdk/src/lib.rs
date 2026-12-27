@@ -67,7 +67,7 @@ pub use download::{Download, DownloadOutcome};
 pub use error::{KeelError, Result};
 pub use function::{FunctionBuilder, FunctionDef, function};
 pub use guard::Guard;
-pub use host::{AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+pub use host::{AgentAccess, AgentHome, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
 pub use instance::InstanceInfoSource;
 pub use keel_types::{
     Account, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency, Level, ListQuery,

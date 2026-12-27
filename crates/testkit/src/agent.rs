@@ -3,9 +3,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use keel_host_agent::{Agent, Failure, Operation, OperationCall, Policy, Template};
+use keel_host_agent::{Access, Agent, Failure, Operation, OperationCall, Policy, Template};
 use keel_sdk::registrar::Contributions;
-use keel_sdk::{AgentOp, AgentOpError, AgentScope, ConfigTemplate};
+use keel_sdk::{AgentAccess, AgentOp, AgentOpError, AgentScope, ConfigTemplate};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -119,10 +119,23 @@ impl AgentScope for Scope<'_, '_> {
 fn operation(op: AgentOp) -> Operation {
     let name = op.name().to_owned();
     let class = op.class().to_owned();
+    let named = op.clone();
     Operation::new(&name, &class, move |call, args| {
-        op.run(&Scope(call), args)
-            .map_err(|error| Failure::new(error.key(), error.detail()))
+        op.run(&Scope(call), args).map_err(failed)
     })
+    .access(move |args| {
+        Ok(match named.access(args).map_err(failed)? {
+            AgentAccess::Host => Access::Host,
+            AgentAccess::Home(home) => Access::Home {
+                root: home.root().to_owned(),
+                name: home.name().to_owned(),
+            },
+        })
+    })
+}
+
+fn failed(error: AgentOpError) -> Failure {
+    Failure::new(error.key(), error.detail())
 }
 
 fn template(template: &ConfigTemplate) -> Template {

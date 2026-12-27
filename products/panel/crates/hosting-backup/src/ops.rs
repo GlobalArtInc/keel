@@ -131,11 +131,15 @@ struct Resolved {
 }
 
 pub(crate) fn pack_op() -> AgentOp {
-    AgentOp::new::<SiteArchive, Contents>(PACK, pack).policy(CLASS)
+    AgentOp::in_home::<SiteArchive, Contents>(PACK, home, pack).policy(CLASS)
 }
 
 pub(crate) fn unpack_op() -> AgentOp {
-    AgentOp::new::<SiteArchive, Contents>(UNPACK, unpack).policy(CLASS)
+    AgentOp::in_home::<SiteArchive, Contents>(UNPACK, home, unpack).policy(CLASS)
+}
+
+fn home(args: &SiteArchive) -> AgentHome {
+    AgentHome::new(HOMES, &args.home)
 }
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
@@ -401,6 +405,7 @@ fn extract_dump(
     let Some((name, dump)) = found else {
         return Ok(None);
     };
+    seal::remove(dump)?;
     discard(dump)?;
     let mut target = Hashing::new(tree::create_private(dump)?);
     io::copy(entry, &mut target)?;
@@ -844,6 +849,32 @@ mod tests {
             unsealed.detail()
         );
         assert!(!archive.exists());
+    }
+
+    #[test]
+    fn a_dump_a_restore_did_not_finish_keeps_no_digest_of_the_one_before_it() {
+        let scope = Scope::new();
+        let dump = scope.path("dumps/keel-panel-b1-0.sql");
+        sealed(&dump, "SELECT 1;\n");
+        let dumps = BTreeMap::from([("hp_alice_wp", dump.as_path())]);
+        let mut late = Timed::new("SELECT 2;\n".as_bytes(), Instant::now());
+        let file = OsStr::new("hp_alice_wp.sql");
+        let cut = extract_dump(&mut late, file, DUMP_SUFFIX, &dumps).unwrap_err();
+        assert_eq!(cut.kind(), io::ErrorKind::TimedOut);
+        assert!(!scope.path("dumps/.keel-panel-b1-0.sql.sha256").exists());
+    }
+
+    #[test]
+    fn both_operations_work_in_the_home_their_arguments_name() {
+        let sent = serde_json::to_value(args()).unwrap();
+        let mut unknown = sent.clone();
+        unknown["path"] = json!("/etc");
+        for op in [pack_op(), unpack_op()] {
+            let named = AgentHome::new("homes", "keel-panel-alice");
+            assert_eq!(op.access(&sent), Ok(AgentAccess::Home(named)));
+            let refused = op.access(&unknown).unwrap_err();
+            assert_eq!(refused.key(), ERROR_ARGS, "{}", op.name());
+        }
     }
 
     #[test]

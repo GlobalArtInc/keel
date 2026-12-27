@@ -54,7 +54,37 @@ impl AgentOpError {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentHome {
+    root: String,
+    name: String,
+}
+
+impl AgentHome {
+    pub fn new(root: &str, name: &str) -> Self {
+        Self {
+            root: root.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentAccess {
+    Host,
+    Home(AgentHome),
+}
+
 type Handler = dyn Fn(&dyn AgentScope, Value) -> Result<Value, AgentOpError> + Send + Sync;
+type Accessor = dyn Fn(&Value) -> Result<AgentAccess, AgentOpError> + Send + Sync;
 
 #[derive(Clone)]
 pub struct AgentOp {
@@ -62,6 +92,7 @@ pub struct AgentOp {
     class: Option<String>,
     args: Schema,
     result: Schema,
+    access: Arc<Accessor>,
     handler: Arc<Handler>,
 }
 
@@ -75,9 +106,7 @@ impl AgentOp {
         R: Serialize + JsonSchema,
     {
         let erased = move |scope: &dyn AgentScope, args: Value| {
-            let args = A::deserialize(Strict(&args))
-                .map_err(|error| AgentOpError::new(ERROR_ARGS, without_value(&error)))?;
-            let result = handler(scope, args)?;
+            let result = handler(scope, decoded(&args)?)?;
             serde_json::to_value(result)
                 .map_err(|error| AgentOpError::new(ERROR_RESULT, error.to_string()))
         };
@@ -86,7 +115,23 @@ impl AgentOp {
             class: None,
             args: schema_for!(A),
             result: schema_for!(R),
+            access: Arc::new(|_| Ok(AgentAccess::Host)),
             handler: Arc::new(erased),
+        }
+    }
+
+    pub fn in_home<A, R>(
+        name: &str,
+        home: impl Fn(&A) -> AgentHome + Send + Sync + 'static,
+        handler: impl Fn(&dyn AgentScope, A) -> Result<R, AgentOpError> + Send + Sync + 'static,
+    ) -> Self
+    where
+        A: DeserializeOwned + JsonSchema,
+        R: Serialize + JsonSchema,
+    {
+        Self {
+            access: Arc::new(move |args| Ok(AgentAccess::Home(home(&decoded(args)?)))),
+            ..Self::new(name, handler)
         }
     }
 
@@ -117,9 +162,18 @@ impl AgentOp {
         &self.result
     }
 
+    pub fn access(&self, args: &Value) -> Result<AgentAccess, AgentOpError> {
+        (self.access)(args)
+    }
+
     pub fn run(&self, scope: &dyn AgentScope, args: Value) -> Result<Value, AgentOpError> {
         (self.handler)(scope, args)
     }
+}
+
+fn decoded<A: DeserializeOwned>(args: &Value) -> Result<A, AgentOpError> {
+    A::deserialize(Strict(args))
+        .map_err(|error| AgentOpError::new(ERROR_ARGS, without_value(&error)))
 }
 
 impl fmt::Debug for AgentOp {
@@ -472,6 +526,24 @@ mod tests {
             AgentOpError::new("host.error.policy", "no greeting")
         );
         assert!(format!("{op:?}").contains("vm.libvirt.create"));
+    }
+
+    #[test]
+    fn an_agent_op_takes_the_host_alone_unless_it_names_the_home_it_works_in() {
+        let host = AgentOp::new::<Args, Answer>("vm.libvirt.create", answer);
+        assert_eq!(host.access(&json!({ "name": "a" })), Ok(AgentAccess::Host));
+
+        let home = |args: &Args| AgentHome::new("homes", &args.name);
+        let op = AgentOp::in_home::<Args, Answer>("vm.libvirt.copy", home, answer);
+        let named = op.access(&json!({ "name": "a" })).unwrap();
+        assert_eq!(named, AgentAccess::Home(AgentHome::new("homes", "a")));
+        let refused = op
+            .access(&json!({ "name": "a", "path": "/etc" }))
+            .unwrap_err();
+        assert_eq!(refused.key(), "host.error.args");
+        let scope = Scope(json!({ "greeting": "hello" }));
+        let answered = op.run(&scope, json!({ "name": "a" })).unwrap();
+        assert_eq!(answered["path"], "/zones/a");
     }
 
     #[derive(Deserialize, JsonSchema)]

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use self::address::LOCALHOST;
 use self::journal::{Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, USER, account};
+use super::turns::{Object, Turns};
 use super::{Call, Dest, seal};
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
@@ -108,6 +109,33 @@ pub(super) enum Statement {
     Import { database: String, source: Dest },
 }
 
+impl Statement {
+    fn object(&self, scope: &Scope<'_>) -> Result<Option<Object>, Failure> {
+        let database = match self {
+            Self::DatabaseCreate { database } | Self::DatabaseDrop { database } => {
+                let database = scope.name(database)?;
+                client(scope.call)?;
+                database
+            }
+            Self::Dump { database, dest } => {
+                let database = scope.name(database)?;
+                entry(scope.call, DUMP)?;
+                scope.call.resolve(dest)?;
+                database
+            }
+            Self::Import { database, source } => {
+                let database = scope.name(database)?;
+                dumps_root(source)?;
+                client(scope.call)?;
+                scope.call.resolve(source)?;
+                database
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(Object::MariadbDatabase(database.to_owned())))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Privileges {
     read: bool,
@@ -135,8 +163,10 @@ enum Mode<'a> {
     Bare,
 }
 
-pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
+pub(super) fn exec(call: &Call<'_>, turns: &Turns, statement: Statement) -> Result<Value, Failure> {
     let scope = Scope::of(call)?;
+    let _turn = statement.object(&scope)?.map(|object| turns.take(object));
+    let agent = turns.agent();
     match statement {
         Statement::DatabaseCreate { database } => scope.create_database(&database),
         Statement::DatabaseDrop { database } => scope.drop_database(&database),
@@ -172,12 +202,12 @@ pub(super) fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failu
         ),
         Statement::Dump { database, dest } => {
             let database = scope.reachable(&database)?;
+            drop(agent);
             dump(call, database, &dest)
         }
         Statement::Import { database, source } => {
-            let database = scope.name(&database)?;
-            dumps_root(&source)?;
-            scope.reachable(database)?;
+            let database = scope.reachable(&database)?;
+            drop(agent);
             import(call, database, &source)
         }
     }
@@ -884,6 +914,10 @@ mod tests {
     use crate::policy::Policy;
     use crate::protocol::ERROR_ARGS;
     use crate::stub::write_tool;
+
+    fn exec(call: &Call<'_>, statement: Statement) -> Result<Value, Failure> {
+        super::exec(call, &Turns::default(), statement)
+    }
 
     #[test]
     fn names_carry_the_prefix_and_only_the_characters_that_need_no_quoting() {
