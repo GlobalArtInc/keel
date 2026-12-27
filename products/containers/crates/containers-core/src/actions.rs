@@ -29,7 +29,7 @@ pub(crate) const VOLUME_CREATE: &str = "containers.volume.create";
 pub(crate) const VOLUME_REMOVE: &str = "containers.volume.remove";
 pub(crate) const NETWORK_CREATE: &str = "containers.network.create";
 pub(crate) const NETWORK_REMOVE: &str = "containers.network.remove";
-const ENGINE_RESTART: &str = "containers.server.engine_restart";
+pub(crate) const ENGINE_RESTART: &str = "containers.server.engine_restart";
 
 const OPERATE: &str = "containers.container.operate";
 pub(crate) const MANAGE: &str = "containers.container.manage";

@@ -21,6 +21,7 @@ use crate::support::{
 };
 
 const APPLY: &str = "trial.stack.apply";
+const ORDERED: &str = "containers.stack.apply";
 const LOOK: &str = "trial.stack.look";
 const PULL: &str = "containers.image.pull";
 const VOLUME: &str = "containers.volume.create";
@@ -128,7 +129,7 @@ fn apply() -> FunctionDef {
                 server: here(&call).await?,
                 stack: asked.stack.clone(),
                 name: "shop".to_owned(),
-                function: APPLY,
+                function: ORDERED,
                 steps,
                 values: values()?,
                 containers: asked.containers.clone(),
@@ -307,7 +308,7 @@ async fn the_steps_go_in_order_and_the_values_reach_the_agent_only() {
     assert!(args.contains("site.conf"), "{args}");
 
     agent.answers(WAIT, made('9'));
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     assert_eq!(rows(&harness, SEALED).await, ["-"]);
     let mut hidden = HIDDEN.to_vec();
     hidden.push(&sealed);
@@ -345,7 +346,7 @@ async fn the_steps_go_in_order_and_the_values_reach_the_agent_only() {
     );
     let end = StackEnd {
         stack: "order".to_owned(),
-        function: APPLY.to_owned(),
+        function: ORDERED.to_owned(),
         outcome: StackOutcome::Done,
         reason: None,
         made: services(&[("web", '9')]),
@@ -379,7 +380,7 @@ async fn after_a_break_the_closed_steps_are_not_repeated_and_the_values_are_stil
     agent.answers_next(WAIT, unknown);
     agent.answers(WAIT, made('9'));
     let harness = agent.boot_on_of(database, on_trial()).await;
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     assert_eq!(agent.order(&OPS), [PULL, VOLUME, MAKE, MAKE, MAKE]);
     let made = agent.asked(MAKE);
     assert_eq!(made[0], made[1]);
@@ -410,7 +411,7 @@ async fn a_plan_written_before_an_operation_could_wait_for_ports_is_carried_out(
 
     agent.answers(WAIT, made('9'));
     let harness = agent.boot_on_of(database, on_trial()).await;
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     assert_eq!(end_of("earlier").made, services(&[("web", '9')]));
     harness.finish().await;
 }
@@ -428,7 +429,7 @@ async fn the_first_failure_stops_the_plan_and_names_what_is_changed() {
     steps.extend(["one", "two", "three", "four", "five"].map(create));
 
     crate::data(&harness, APPLY, asked("third", &steps)).await;
-    ended(&harness, APPLY, "failed").await;
+    ended(&harness, ORDERED, "failed").await;
     assert_eq!(agent.asked(MAKE).len(), 3);
     let end = end_of("third");
     assert_eq!(end.outcome, StackOutcome::Failed);
@@ -467,7 +468,7 @@ async fn a_recreated_container_is_told_by_its_new_number_or_as_put_back() {
         let view = json!({ "step": "commit", "outcome": outcome });
         agent.answers(STATE, Answer::Gives(view));
         crate::data(&harness, APPLY, asked(stack, &steps)).await;
-        ended(&harness, APPLY, state).await;
+        ended(&harness, ORDERED, state).await;
         let end = end_of(stack);
         assert!(end.touched);
         assert_eq!(end.made, services(&numbers));
@@ -491,7 +492,7 @@ async fn an_image_that_is_not_downloaded_leaves_the_containers_alone() {
 
     let steps = [pull(), create("web")];
     crate::data(&harness, APPLY, asked("image", &steps)).await;
-    ended(&harness, APPLY, "failed").await;
+    ended(&harness, ORDERED, "failed").await;
     assert!(agent.asked(MAKE).is_empty());
     let end = end_of("image");
     assert!(!end.touched && end.made.is_empty());
@@ -518,7 +519,7 @@ async fn a_cancel_lets_the_present_step_end_and_begins_no_other() {
     .await;
     cancel(&harness, &accepted).await;
     agent.answers(WAIT, made('9'));
-    ended(&harness, APPLY, "cancelled").await;
+    ended(&harness, ORDERED, "cancelled").await;
     assert_eq!(agent.asked(MAKE).len(), 1);
     let end = end_of("between");
     assert_eq!(end.outcome, StackOutcome::Cancelled);
@@ -535,7 +536,7 @@ async fn a_cancel_lets_the_present_step_end_and_begins_no_other() {
     })
     .await;
     cancel(&harness, &accepted).await;
-    ended(&harness, APPLY, "cancelled").await;
+    ended(&harness, ORDERED, "cancelled").await;
     let end = end_of("waiting");
     assert_eq!(end.outcome, StackOutcome::Cancelled);
     assert!(!end.touched);
@@ -567,7 +568,7 @@ async fn waiting_ends_by_what_the_container_does() {
         agent.answers(GET, view);
         let stack = format!("wait-{place}");
         crate::data(&harness, APPLY, asked(&stack, &steps)).await;
-        ended(&harness, APPLY, state).await;
+        ended(&harness, ORDERED, state).await;
         if state == "failed" {
             assert_eq!(reason(&harness).await["params"]["cause"], json!(cause));
         }
@@ -580,7 +581,7 @@ async fn waiting_ends_by_what_the_container_does() {
     asked_again(&agent, GET).await;
     assert!(ends_of("wait-steady").is_empty());
     harness.clock().advance(TimeDelta::seconds(10));
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     harness.finish().await;
 }
 
@@ -616,7 +617,7 @@ async fn a_stack_holds_its_containers_and_volumes_until_it_ends() {
     let look = json!({ "stack": "held" });
     assert_eq!(
         crate::data(&harness, LOOK, look.clone()).await,
-        json!({ "busy": ["data"], "containers": ["db", "web"], "underway": APPLY })
+        json!({ "busy": ["data"], "containers": ["db", "web"], "underway": ORDERED })
     );
     for (function, params) in [
         (APPLY, order("held", &[], &[])),
@@ -633,7 +634,7 @@ async fn a_stack_holds_its_containers_and_volumes_until_it_ends() {
     }
 
     agent.answers(GET, seen("running", Some("healthy"), 0, "always"));
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     assert_eq!(offered(containers, &web, "canStop").await, json!(true));
     assert_eq!(
         crate::data(&harness, LOOK, look).await,
@@ -689,7 +690,7 @@ async fn only_an_operation_that_moved_within_an_hour_goes_on() {
             assert_ne!(rows(&harness, SEALED).await, ["-"]);
         }
         agent.answers(WAIT, made('9'));
-        ended(&harness, APPLY, state).await;
+        ended(&harness, ORDERED, state).await;
         assert_eq!(agent.asked(WAIT).len() > before, stack != "unsent");
         assert_eq!(rows(&harness, SEALED).await, ["-"]);
         let end = end_of(stack);
@@ -720,7 +721,7 @@ async fn an_abandoned_operation_is_told_to_its_stack_by_the_next_one() {
     let harness = agent.boot_on_of(database, on_trial()).await;
     agent.answers(MAKE, made('9'));
     crate::data(&harness, APPLY, asked("abandoned", &steps)).await;
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     let ends = ends_of("abandoned");
     let ends: Vec<_> = ends.iter().map(|end| (end.outcome, end.touched)).collect();
     let lost = (StackOutcome::Lost, true);
@@ -768,7 +769,7 @@ async fn a_cancel_after_a_passing_refusal_learns_how_the_step_ended() {
         })
         .await;
         cancel(&harness, &accepted).await;
-        ended(&harness, APPLY, state).await;
+        ended(&harness, ORDERED, state).await;
         assert_eq!(agent.asked(op).len(), 1);
         let end = end_of(stack);
         assert_eq!(end.outcome, outcome);
@@ -795,7 +796,7 @@ async fn containers_are_stopped_started_and_restarted_in_the_order_of_the_plan()
     ];
 
     crate::data(&harness, APPLY, asked("again", &steps)).await;
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     assert_eq!(agent.order(&ops), ops);
     assert_eq!(agent.asked(STOP)[0]["grace"], json!(20));
     assert_eq!(agent.asked(RESTART)[0]["grace"], Value::Null);
@@ -824,7 +825,7 @@ async fn a_container_already_gone_is_removed_and_a_network_that_stays_fails_noth
     ];
 
     crate::data(&harness, APPLY, asked("gone", &steps)).await;
-    ended(&harness, APPLY, "done").await;
+    ended(&harness, ORDERED, "done").await;
     let removed = agent.asked(REMOVE);
     assert_eq!(removed[0]["container"], json!({ "number": 7 }));
     assert_eq!(removed[1]["container"], json!({ "id": hex('9') }));

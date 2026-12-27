@@ -651,6 +651,51 @@
         "title": "Image registry"
       }
     },
+    "task": {
+      "container": {
+        "create": "Create {name}",
+        "file": {
+          "add": "Add a file to {name}",
+          "edit": "Change a file of {name}",
+          "remove": "Remove a file from {name}"
+        },
+        "port": {
+          "add": "Add a port to {name}",
+          "close": "Close a port of {name} from the internet",
+          "edit": "Change a port of {name}",
+          "open": "Open a port of {name} to the internet",
+          "remove": "Remove a port of {name}"
+        },
+        "remove": "Remove {name}",
+        "restart": "Restart {name}",
+        "revert": "Return {name} to its previous version",
+        "start": "Start {name}",
+        "stop": "Stop {name}",
+        "update": "Update {name}"
+      },
+      "image": {
+        "pull": "Pull the image {name}",
+        "remove": "Remove the image {name}"
+      },
+      "network": {
+        "create": "Create the network {name}",
+        "remove": "Remove the network {name}"
+      },
+      "server": {
+        "engine_restart": "Restart {name}"
+      },
+      "stack": {
+        "apply": "Apply the stack {name}",
+        "remove": "Remove the stack {name}",
+        "restart": "Restart the stack {name}",
+        "start": "Start the stack {name}",
+        "stop": "Stop the stack {name}"
+      },
+      "volume": {
+        "create": "Create the volume {name}",
+        "remove": "Remove the volume {name}"
+      }
+    },
     "violation": {
       "annotation": "the annotation {name} is not known",
       "apparmor": "the protection of AppArmor is changed",

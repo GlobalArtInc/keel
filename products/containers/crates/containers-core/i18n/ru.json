@@ -651,6 +651,51 @@
         "title": "Реестр образов"
       }
     },
+    "task": {
+      "container": {
+        "create": "Создать {name}",
+        "file": {
+          "add": "Добавить файл в {name}",
+          "edit": "Изменить файл в {name}",
+          "remove": "Убрать файл из {name}"
+        },
+        "port": {
+          "add": "Добавить порт для {name}",
+          "close": "Закрыть порт {name} от интернета",
+          "edit": "Изменить порт {name}",
+          "open": "Открыть порт {name} в интернет",
+          "remove": "Убрать порт {name}"
+        },
+        "remove": "Удалить {name}",
+        "restart": "Перезапустить {name}",
+        "revert": "Вернуть прежнюю версию {name}",
+        "start": "Запустить {name}",
+        "stop": "Остановить {name}",
+        "update": "Обновить {name}"
+      },
+      "image": {
+        "pull": "Скачать образ {name}",
+        "remove": "Удалить образ {name}"
+      },
+      "network": {
+        "create": "Создать сеть {name}",
+        "remove": "Удалить сеть {name}"
+      },
+      "server": {
+        "engine_restart": "Перезапустить {name}"
+      },
+      "stack": {
+        "apply": "Применить набор {name}",
+        "remove": "Удалить набор {name}",
+        "restart": "Перезапустить набор {name}",
+        "start": "Запустить набор {name}",
+        "stop": "Остановить набор {name}"
+      },
+      "volume": {
+        "create": "Создать том {name}",
+        "remove": "Удалить том {name}"
+      }
+    },
     "violation": {
       "annotation": "неизвестная аннотация {name}",
       "apparmor": "изменена защита AppArmor",
