@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -16,6 +16,7 @@ use crate::source::without_logins;
 use crate::status::Facts;
 
 pub(crate) const ROLE_LABEL: &str = "node-role.kubernetes.io/";
+pub(crate) const ALWAYS: &str = "Always";
 const TEMPLATE_GENERATION: &str = "deprecated.daemonset.template.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -589,6 +590,25 @@ pub(crate) struct RawPod {
 #[serde(rename_all = "camelCase")]
 struct PodSpec {
     node_name: Option<String>,
+    init_containers: Option<Vec<InitContainer>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InitContainer {
+    name: Option<String>,
+    restart_policy: Option<String>,
+}
+
+impl PodSpec {
+    fn beside(&self) -> BTreeSet<&str> {
+        self.init_containers
+            .iter()
+            .flatten()
+            .filter(|own| own.restart_policy.as_deref() == Some(ALWAYS))
+            .filter_map(|own| own.name.as_deref())
+            .collect()
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -699,6 +719,7 @@ impl RawPod {
     }
 
     pub(crate) fn read(self, current: bool, say: impl Fn(&str) -> String) -> Pod {
+        let spec = self.spec.unwrap_or_default();
         let status = self.status.unwrap_or_default();
         let since = |kind: &str, reason: Option<&str>| {
             let condition = status.conditions.iter().flatten().find(|condition| {
@@ -712,19 +733,21 @@ impl RawPod {
         };
         let unready_since = since("Ready", None);
         let no_room_since = since("PodScheduled", Some("Unschedulable"));
-        let mut containers: Vec<Container> = status
+        let names = spec.beside();
+        let (beside, first): (Vec<_>, Vec<_>) = status
             .init_container_statuses
             .unwrap_or_default()
             .into_iter()
-            .map(|container| container.read(true, &say))
-            .collect();
-        containers.extend(
-            status
-                .container_statuses
-                .unwrap_or_default()
-                .into_iter()
-                .map(|container| container.read(false, &say)),
-        );
+            .partition(|container| names.contains(container.name.as_str()));
+        let usual = status.container_statuses.unwrap_or_default();
+        let first = first
+            .into_iter()
+            .map(|container| container.read(true, &say));
+        let lasting = usual
+            .into_iter()
+            .chain(beside)
+            .map(|container| container.read(false, &say));
+        let containers: Vec<Container> = first.chain(lasting).collect();
         Pod {
             ready: holds(status.conditions.as_deref(), "Ready"),
             closing: self.metadata.deletion_timestamp.is_some(),
@@ -735,7 +758,7 @@ impl RawPod {
                 sum.saturating_add(container.restarts)
             }),
             phase: status.phase.unwrap_or_default(),
-            node: self.spec.and_then(|spec| spec.node_name),
+            node: spec.node_name,
             created_at: self.metadata.creation_timestamp,
             containers,
             namespace: self.metadata.namespace,
