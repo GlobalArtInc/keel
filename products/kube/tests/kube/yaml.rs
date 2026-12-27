@@ -270,14 +270,11 @@ async fn an_applied_text_is_written_once_and_audited_without_values() {
         .into_iter()
         .find(|event| {
             event.function == APPLY
-                && event.params["managed"] == json!("Flux")
+                && event.params["fields"]
+                    == json!(["spec.template.spec.containers[app].env[PASSWORD].value"])
                 && event.outcome.is_committed()
         })
         .expect("the write is audited");
-    assert_eq!(
-        told.params["fields"],
-        json!(["spec.template.spec.containers[app].env[PASSWORD].value"])
-    );
     assert_eq!(told.params["managed"], json!("Flux"));
     assert!(!told.params.to_string().contains(PASSWORD));
 
