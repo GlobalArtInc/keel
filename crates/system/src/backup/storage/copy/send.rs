@@ -313,7 +313,7 @@ impl Shipment<'_> {
                     let upload = upload.to_owned();
                     async move { self.is_recorded(&upload).await }
                 },
-                |archive| ready(archive.is_whole(row.size.unsigned_abs(), &row.digest)),
+                |archive| ready(archive.confirms(row.size.unsigned_abs(), &row.digest)),
             )
             .await
             .map_err(|unsent| self.unsent(reach, unsent))?;
