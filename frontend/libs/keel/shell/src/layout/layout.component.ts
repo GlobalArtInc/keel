@@ -26,6 +26,7 @@ import {
   PhxSidebarComponent,
   PhxSidebarGroupComponent,
   PhxSidebarItemComponent,
+  PhxSkeletonComponent,
   PhxTabBarComponent,
   PhxTabsService,
   PhxTextButtonComponent,
@@ -88,6 +89,7 @@ export function plainClick(event: MouseEvent): boolean {
     PhxSidebarComponent,
     PhxSidebarGroupComponent,
     PhxSidebarItemComponent,
+    PhxSkeletonComponent,
     PhxBannerComponent,
     PhxIconButtonComponent,
     PhxTabBarComponent,
@@ -170,20 +172,57 @@ export function plainClick(event: MouseEvent): boolean {
                       (expandedChange)="toggleBranch(entry, $event)"
                     >
                       @for (child of entry.tabs; track child.path) {
-                        <phx-sidebar-item
-                          class="kid"
-                          [label]="child.label"
-                          [icon]="null"
-                          [href]="child.url"
-                          [disabled]="child.disabled"
-                          [badge]="badgeOf(child)"
-                          [active]="view.highlighted === child.func"
-                          actionIcon="external-link"
-                          [actionLabel]="openNewLabel()"
-                          [attr.data-func]="child.func"
-                          (click)="open($event, child)"
-                          (action)="openInNewTab(child)"
-                        />
+                        @if (child.tabs.length > 0) {
+                          <phx-sidebar-item
+                            class="kid grown"
+                            [attr.data-branch]="child.path"
+                            [label]="child.label"
+                            [icon]="null"
+                            [active]="!product.isGroupOpen(child) && holds(child, view.highlighted)"
+                            [expanded]="product.isGroupOpen(child)"
+                            (expandedChange)="toggleGroup(child, $event)"
+                            (mouseenter)="hintCut($event, child.label)"
+                          >
+                            @for (kind of child.tabs; track kind.path) {
+                              <phx-sidebar-item
+                                class="kid"
+                                [label]="kind.label"
+                                [icon]="null"
+                                [href]="kind.url"
+                                [active]="view.highlighted === kind.key"
+                                actionIcon="external-link"
+                                [actionLabel]="openNewLabel()"
+                                [attr.data-func]="kind.func"
+                                [attr.data-key]="kind.key"
+                                (mouseenter)="hintCut($event, kind.label)"
+                                (click)="open($event, kind)"
+                                (action)="openInNewTab(kind)"
+                              />
+                            }
+                          </phx-sidebar-item>
+                        } @else {
+                          <phx-sidebar-item
+                            class="kid"
+                            [label]="child.label"
+                            [icon]="null"
+                            [href]="child.url"
+                            [disabled]="child.disabled"
+                            [badge]="badgeOf(child)"
+                            [active]="view.highlighted === child.key"
+                            actionIcon="external-link"
+                            [actionLabel]="openNewLabel()"
+                            [attr.data-func]="child.func"
+                            [attr.data-key]="child.key"
+                            (mouseenter)="hintCut($event, child.label)"
+                            (click)="open($event, child)"
+                            (action)="openInNewTab(child)"
+                          />
+                        }
+                      }
+                      @if (entry.growing) {
+                        <div class="growing">
+                          <phx-skeleton height="12px" width="70%" />
+                        </div>
                       }
                     </phx-sidebar-item>
                   } @else {
@@ -193,10 +232,11 @@ export function plainClick(event: MouseEvent): boolean {
                       [href]="entry.url"
                       [disabled]="entry.disabled"
                       [badge]="badgeOf(entry)"
-                      [active]="view.highlighted === entry.func"
+                      [active]="view.highlighted === entry.key"
                       actionIcon="external-link"
                       [actionLabel]="openNewLabel()"
                       [attr.data-func]="entry.func"
+                      [attr.data-key]="entry.key"
                       (click)="open($event, entry)"
                       (action)="openInNewTab(entry)"
                     />
@@ -400,8 +440,18 @@ export function plainClick(event: MouseEvent): boolean {
     phx-sidebar phx-sidebar-item.branch phx-sidebar-item.kid ::ng-deep .item {
       padding-left: 9px;
     }
+    phx-sidebar-item.branch phx-sidebar-item.grown ::ng-deep .children {
+      padding-left: 4px;
+      margin: 0 0 4px 10px;
+    }
     phx-sidebar.compact phx-sidebar-item.branch ::ng-deep .children {
       display: none;
+    }
+    .growing {
+      display: flex;
+      align-items: center;
+      height: 26px;
+      padding: 0 9px;
     }
   `,
   host: {
@@ -572,12 +622,37 @@ export class KeelLayoutComponent {
   }
 
   protected toggleBranch(entry: ProductEntry, open: boolean): void {
+    this.keepingInPlace(entry, () => this.product.setOpen(entry, open));
+  }
+
+  protected toggleGroup(group: ProductEntry, open: boolean): void {
+    this.keepingInPlace(group, () => this.product.setGroupOpen(group, open));
+  }
+
+  protected hintCut(event: Event, label: string): void {
+    const host = event.currentTarget;
+    if (!(host instanceof Element)) {
+      return;
+    }
+    const item = host.querySelector<HTMLElement>(':scope > .row > .item');
+    const text = item?.querySelector<HTMLElement>('.label');
+    if (!item || !text) {
+      return;
+    }
+    if (text.scrollWidth > text.clientWidth) {
+      item.title = label;
+    } else {
+      item.removeAttribute('title');
+    }
+  }
+
+  private keepingInPlace(entry: ProductEntry, change: () => void): void {
     const branches = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-branch]');
     const header = [...branches]
       .find((branch) => branch.dataset['branch'] === entry.path)
       ?.querySelector<HTMLElement>('button.item');
     const top = header?.getBoundingClientRect().top ?? 0;
-    this.product.setOpen(entry, open);
+    change();
     if (header) {
       this.changes.detectChanges();
       keepInPlace(header, top);
@@ -595,7 +670,7 @@ export class KeelLayoutComponent {
   }
 
   holds(branch: ProductEntry, highlighted: string | null): boolean {
-    return leavesOf(branch).some((entry) => entry.func === highlighted);
+    return leavesOf(branch).some((entry) => entry.key === highlighted);
   }
 
   private openFound(hit: MenuHit, fromKeyboard: boolean): void {
@@ -625,19 +700,21 @@ export class KeelLayoutComponent {
   private focusHighlighted(): void {
     afterNextRender(
       () => {
-        const func = this.product.view()?.highlighted ?? null;
-        if (func !== null) {
-          this.itemElement(func)?.focus();
+        const key = this.product.view()?.highlighted ?? null;
+        if (key !== null) {
+          this.itemElement(key)?.focus();
         }
       },
       { injector: this.injector },
     );
   }
 
-  private itemElement(func: string): HTMLElement | null {
-    return this.host.nativeElement.querySelector<HTMLElement>(
-      `phx-sidebar-item[data-func="${func}"] .item`,
+  private itemElement(key: string): HTMLElement | null {
+    const rows = this.host.nativeElement.querySelectorAll<HTMLElement>(
+      'phx-sidebar-item[data-key]',
     );
+    const row = [...rows].find((candidate) => candidate.dataset['key'] === key);
+    return row?.querySelector<HTMLElement>('.item') ?? null;
   }
 
   async exit(): Promise<void> {

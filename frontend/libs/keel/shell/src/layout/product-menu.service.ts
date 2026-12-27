@@ -18,7 +18,7 @@ import {
   type Event as RouterEvent,
 } from '@angular/router';
 import { KeelBoot, KeelI18n } from '@globalart/keel/client';
-import type { BootMenuItem, BootSwitcher, Choice } from '@globalart/keel/meta';
+import type { BootMenuGrowth, BootMenuItem, BootSwitcher, Choice } from '@globalart/keel/meta';
 import { AT_PARAM, describeError } from '@globalart/keel/renderer';
 import { PhxTabsService, type PhxIconName, type PhxTab } from '@globalart/phoenix-ui';
 import { HOME_URL } from '../guard';
@@ -45,6 +45,9 @@ import {
   destinationOf,
   firstKnown,
   funcUrl,
+  groupPath,
+  grownKey,
+  opensFunc,
   ownSectionOf,
   parseMemory,
   pickValue,
@@ -66,7 +69,7 @@ import {
   type SwitcherLink,
   type SwitcherView,
 } from './product-menu';
-import { itemLeaves, leavesOf } from './sidebar';
+import { growingItems, itemLeaves, leavesOf, type GrowingItem } from './sidebar';
 
 export const MENU_STORAGE_PREFIX = 'keel.menu.v1.';
 
@@ -83,6 +86,17 @@ interface ScreenParams {
 interface TabValue {
   section: string;
   value: string;
+}
+
+interface Visit {
+  func: string;
+  url: string;
+}
+
+interface ScreenMark {
+  func: string;
+  branch: GrowingItem | null;
+  value: string | null;
 }
 
 interface AreaScope {
@@ -162,10 +176,11 @@ export class KeelProductMenu {
     const payload = this.boot.payload();
     return payload === null ? [] : areasOf(payload);
   });
-  private readonly trail = computed(() => {
+  private readonly visited = computed((): Visit[] => {
     const active = this.tabs.activeId();
-    return active === null ? [] : this.trailOf(active);
+    return active === null ? [] : this.visitsOf(active);
   });
+  private readonly trail = computed(() => this.visited().map((visit) => visit.func));
   private readonly area = linkedSignal<ShownSource, MenuArea | null>({
     source: () => ({ areas: this.areas(), trail: this.trail() }),
     computation: ({ areas, trail }, previous) =>
@@ -179,19 +194,36 @@ export class KeelProductMenu {
   private readonly section = computed(() => this.area()?.section ?? null);
   private readonly path = computed(() => this.section()?.path ?? null);
   private readonly switcher = computed(() => this.section()?.switcher ?? null);
-  private readonly highlighted = computed(() => {
+  private readonly screen = computed((): ScreenMark | null => {
     const area = this.area();
-    return area === null ? null : highlightedIn(area, this.trail());
+    if (area === null) {
+      return null;
+    }
+    const branches = growingItems(areaItems(area));
+    const all = area.section?.switcher?.all?.func;
+    for (const { func, url } of this.visited()) {
+      const general = branches.find((item) => item.growth.to === func);
+      if (general !== undefined) {
+        return { func, branch: general, value: this.paramIn(url, general.growth.param) };
+      }
+      if (highlightedIn(area, [func]) !== null) {
+        const branch =
+          branches.find((item) => this.paramIn(url, item.growth.param) !== null) ?? null;
+        const value = branch === null ? null : this.paramIn(url, branch.growth.param);
+        return { func, branch, value };
+      }
+      if (func === all) {
+        return null;
+      }
+    }
+    return null;
   });
-  private readonly currentBranch = computed(() => {
-    const area = this.area();
-    const func = this.highlighted();
-    return area === null || func === null ? null : (branchIn(area, func)?.path ?? null);
-  });
-  private readonly openedBranch = linkedSignal(() => {
-    this.shownId();
-    this.highlighted();
-    return this.currentBranch();
+  private readonly screenKey = computed(() => {
+    const screen = this.screen();
+    if (screen === null) {
+      return null;
+    }
+    return screen.value === null ? screen.func : grownKey(screen.func, screen.value);
   });
   private readonly list = computed(() => {
     const switcher = this.switcher();
@@ -236,6 +268,63 @@ export class KeelProductMenu {
     return pickValue(this.address(), firstKnown(candidates, list), list);
   });
   private readonly chosen = computed(() => choiceIn(this.list(), this.value()));
+  private readonly grownChoice = computed((): Choice | null => {
+    const screen = this.screen();
+    const switcher = this.switcher();
+    const value = this.value();
+    if (screen === null || screen.branch === null || switcher === null || value === null) {
+      return null;
+    }
+    const { growth } = screen.branch;
+    const choice = choiceIn(
+      this.choices.of(growth.func, { [switcher.param]: value }),
+      screen.value,
+    );
+    return choice !== null && opensFunc(choice, growth) === screen.func ? choice : null;
+  });
+  private readonly currentBranch = computed(() => {
+    const area = this.area();
+    const screen = this.screen();
+    if (area === null || screen === null) {
+      return null;
+    }
+    const { func, branch } = screen;
+    if (branch !== null && (branch.growth.to === func || this.grownChoice() !== null)) {
+      return branch.path;
+    }
+    return branchIn(area, func)?.path ?? null;
+  });
+  private readonly openedBranch = linkedSignal(() => {
+    this.shownId();
+    this.screenKey();
+    return this.currentBranch();
+  });
+  private readonly highlighted = computed((): string | null => {
+    const screen = this.screen();
+    if (screen === null) {
+      return null;
+    }
+    const choice = this.grownChoice();
+    return choice === null ? this.unlisted(screen) : grownKey(screen.func, choice.value);
+  });
+  private readonly currentGroup = computed((): string | null => {
+    const branch = this.screen()?.branch ?? null;
+    const group = this.grownChoice()?.group ?? null;
+    return branch === null || group === null ? null : groupPath(branch.path, group);
+  });
+  private readonly openedGroup = linkedSignal(() => {
+    this.shownId();
+    this.screenKey();
+    this.openedBranch();
+    return this.currentGroup();
+  });
+  private readonly openedGrowth = computed((): BootMenuGrowth | null => {
+    const area = this.area();
+    const opened = this.openedBranch();
+    const branches = area === null ? [] : growingItems(areaItems(area));
+    return branches.find((branch) => branch.path === opened)?.growth ?? null;
+  });
+  private readonly shownGrowth = computed(() => this.screen()?.branch?.growth ?? null);
   private readonly narrowing = computed(() => this.switcher()?.narrow ?? null);
   private readonly offMenuFuncs = computed(() => new Set(this.narrowing()?.also ?? []));
   private readonly narrowedFuncs = computed(
@@ -244,6 +333,9 @@ export class KeelProductMenu {
         ...itemLeaves(this.section()?.children ?? [])
           .filter((leaf) => leaf.narrowed === true)
           .map((leaf) => leaf.func),
+        ...growingItems(this.section()?.children ?? [])
+          .filter((branch) => branch.growth.narrowed === true)
+          .map((branch) => branch.growth.to),
         ...this.offMenuFuncs(),
       ]),
   );
@@ -423,6 +515,22 @@ export class KeelProductMenu {
       }
     });
     effect(() => {
+      const growth = this.openedGrowth();
+      const value = this.value();
+      this.storageKey();
+      if (growth !== null) {
+        untracked(() => this.grow(growth, value));
+      }
+    });
+    effect(() => {
+      const growth = this.shownGrowth();
+      const value = this.value();
+      this.storageKey();
+      if (growth !== null) {
+        untracked(() => this.grow(growth, value));
+      }
+    });
+    effect(() => {
       const path = this.path();
       const address = this.address();
       const list = this.list();
@@ -487,6 +595,11 @@ export class KeelProductMenu {
         void this.choices.first(func);
       }
     }
+    const shown = this.area();
+    const value = this.value();
+    for (const branch of shown === null ? [] : growingItems(areaItems(shown))) {
+      this.grow(branch.growth, value);
+    }
   }
 
   openHit(hit: MenuHit): Promise<boolean> {
@@ -497,11 +610,11 @@ export class KeelProductMenu {
     }
     const switcher = area.section?.switcher ?? null;
     if (switcher === null) {
-      return this.openLeaf(area, hit.func);
+      return this.openLeaf(area, hit.key);
     }
     return switcher.all?.func === hit.func
       ? this.workspace.openFromMenu(this.workspace.address(hit.url))
-      : this.openScoped(area, switcher, hit.func);
+      : this.openScoped(area, switcher, hit.key);
   }
 
   choose(value: string): void {
@@ -516,6 +629,12 @@ export class KeelProductMenu {
       return;
     }
     const belongs = this.belongs();
+    const screen = this.screen();
+    const wanted =
+      screen === null || screen.value === null
+        ? this.highlighted()
+        : grownKey(screen.func, screen.value);
+    const fallback = screen === null ? null : this.unlisted(screen);
     this.interrupt();
     this.write((memory) => withValue(memory, path, value));
     const narrow = rememberedNarrow(this.memory(), path, value) ?? NARROW_DEFAULT;
@@ -527,7 +646,8 @@ export class KeelProductMenu {
     const chosen = choiceIn(this.list(), value);
     const target = destinationOf(
       this.entriesOf(areaItems(area), area, { value, chosen, narrow }),
-      this.highlighted(),
+      wanted,
+      fallback,
     );
     if (target !== null) {
       void this.workspace.openFromMenu(this.workspace.address(target.url), belongs);
@@ -599,6 +719,29 @@ export class KeelProductMenu {
     }
   }
 
+  isGroupOpen(group: ProductEntry): boolean {
+    return this.openedGroup() === group.path;
+  }
+
+  setGroupOpen(group: ProductEntry, open: boolean): void {
+    if (open) {
+      this.openedGroup.set(group.path);
+    } else if (this.isGroupOpen(group)) {
+      this.openedGroup.set(null);
+    }
+  }
+
+  private unlisted({ func, branch }: ScreenMark): string | null {
+    return branch?.growth.to === func ? (itemLeaves(branch.children ?? [])[0]?.func ?? null) : func;
+  }
+
+  private grow(growth: BootMenuGrowth, value: string | null): void {
+    const switcher = this.switcher();
+    if (switcher !== null && value !== null) {
+      this.choices.renew(growth.func, { [switcher.param]: value });
+    }
+  }
+
   private async openScoped(
     area: MenuArea,
     switcher: BootSwitcher,
@@ -618,9 +761,9 @@ export class KeelProductMenu {
     return this.openLeaf(area, target);
   }
 
-  private openLeaf(area: MenuArea, func: string | null): Promise<boolean> {
+  private openLeaf(area: MenuArea, key: string | null): Promise<boolean> {
     const leaves = this.leaves(area, this.scopeOf(area));
-    const entry = leaves.find((leaf) => leaf.func === func) ?? leaves[0];
+    const entry = leaves.find((leaf) => leaf.key === key) ?? leaves[0];
     return entry === undefined ? Promise.resolve(false) : this.workspace.openFunc(entry);
   }
 
@@ -633,12 +776,20 @@ export class KeelProductMenu {
     return last ?? null;
   }
 
-  private trailOf(id: string): string[] {
+  private visitsOf(id: string): Visit[] {
     const block = blockOf(this.tabs.tabs(), id);
     return block
       .slice(0, block.findIndex((tab) => tab.id === id) + 1)
       .reverse()
-      .flatMap((tab) => (isTabData(tab.data) && tab.data.func !== null ? [tab.data.func] : []));
+      .flatMap((tab) =>
+        isTabData(tab.data) && tab.data.func !== null
+          ? [{ func: tab.data.func, url: tab.data.url }]
+          : [],
+      );
+  }
+
+  private trailOf(id: string): string[] {
+    return this.visitsOf(id).map((visit) => visit.func);
   }
 
   private scopeOf(area: MenuArea): AreaScope {
@@ -675,6 +826,7 @@ export class KeelProductMenu {
     return [
       {
         area: area.id,
+        key: all.func,
         func: all.func,
         url: funcUrl(all.func),
         icon: ALL_ICON,
@@ -703,6 +855,13 @@ export class KeelProductMenu {
             narrow:
               narrowed === undefined ? null : { param: narrowed, value: narrow ?? NARROW_DEFAULT },
           },
+      {
+        list: (growth) =>
+          switcher === null || value === null
+            ? null
+            : this.choices.of(growth.func, { [switcher.param]: value }),
+        rows: itemLeaves(areaItems(area)),
+      },
     );
   }
 

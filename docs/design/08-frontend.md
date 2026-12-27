@@ -1127,9 +1127,32 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   changes the own section only, so two browser tabs do not undo each other, and drops what an older
   version kept there about branches. An entry that is `divided` and hidden hands its line to the next
   one shown.
-- The search of the menu looks through every area at once, and through nothing but `/boot`, so the
-  server has applied the rights already: the leaves of every area and the `all` list of every
-  switcher. Every word of the query must be found in the name, the branch or the area. Names that
+- A branch may grow: `/boot` then gives it `growth`, the `options` function `func`, the list `to` it
+  opens and the parameter `param` of that list. `func` is called with `scope.<switcher.param>` set to
+  the present choice, and not at all without one: when the branch is opened, when the screen of `to`
+  is shown, and for the shown area when a search is typed. A list older than a minute is read again
+  when the branch is opened and stays in place until the answer; each choice of the switcher has a
+  list of its own, so a late answer for one never shows under another. Under the entries that do not
+  change stand the groups of the choices, as rows of the third level named by `group` as it is, and
+  inside them a row for each choice, which opens
+  `to?<switcher.param>=<choice>&<param>=<value>`, narrowed when `growth.narrowed`, in the workspace
+  tab of the section like any entry of it. A choice with its own `to` opens that function instead,
+  `scoped` and `narrowed` as the unchanging entry of the section with the same function, whatever the
+  choice of the switcher lacks, and without such an entry it is not shown. Following an entry of the
+  menu that has no `<param>` drops the one the tab holds. A name that does not fit is cut with an ellipsis and
+  given whole on hover. While the first list is on its way a skeleton row stands there; when it
+  cannot be read nothing does. Groups are closed by default and at most one is open; the group of the
+  kind on the screen opens by itself, and leaving the branch forgets which was open. The highlighted
+  row is that of the function and the value of `param` in the address of the active tab, else of the
+  nearest earlier tab of its block that is in the menu, so the page of an object opened from a list
+  keeps it, and the branch and the group of that row open. A value that is not in the list highlights
+  the unchanging entry of the function, and for `growth.to` the first of the branch. Another choice
+  of the switcher keeps the kind when the list of that choice is already read and has it, else it
+  opens that entry. The search finds the rows by their name and their group, and names as their place the
+  area and the group.
+- The search of the menu looks through every area at once, and through `/boot` and the lists of the
+  growing branches, so the server has applied the rights already: the leaves of every area and the
+  `all` list of every switcher. Every word of the query must be found in the name, the branch or the area. Names that
   begin with the query come first, then names that hold it, then the matches of the place alone, in
   the order of the menu inside each. Under the name stands the place, such as "Hosting, Databases",
   without the area when there is one area, and the icon is that of the branch, else of the entry.
