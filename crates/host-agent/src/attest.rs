@@ -338,7 +338,7 @@ mod tests {
         assert!(fs::symlink_metadata(&key).unwrap().is_symlink());
         fs::remove_file(&key).unwrap();
 
-        fs::write(&key, [7; LENGTH - 1]).unwrap();
+        fs::write(&key, [7_u8; LENGTH - 1]).unwrap();
         fs::set_permissions(&key, Permissions::from_mode(0o600)).unwrap();
         refused("a short key");
         assert_eq!(fs::read(&key).unwrap(), [7; LENGTH - 1]);

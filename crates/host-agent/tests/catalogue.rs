@@ -1344,8 +1344,8 @@ fn a_product_agent_op_is_executed_under_its_policy_class_and_audited() {
 #[test]
 fn a_tag_of_the_agent_is_authentic_only_for_the_product_and_the_class_it_was_made_for() {
     let mut site = Site::start("sign");
-    let unknown = json!({ "text": "a", "tag": [0; 32] });
-    let answer = site.call(SIGN, "demo", unknown);
+    let unknown = [0_u8; 32];
+    let answer = site.call(SIGN, "demo", json!({ "text": "a", "tag": unknown }));
     assert_eq!(data(&answer)["authentic"], false);
     assert!(!site.root().join("agent").exists());
 

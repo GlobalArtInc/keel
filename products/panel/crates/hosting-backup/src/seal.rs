@@ -182,9 +182,10 @@ pub(crate) fn decoded(hex: &str) -> Option<[u8; BYTES]> {
     if hex.len() != 2 * BYTES {
         return None;
     }
+    let (pairs, _) = hex.as_bytes().as_chunks::<2>();
     let mut bytes = [0; BYTES];
-    for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
-        *byte = digit(pair[0])? * 16 + digit(pair[1])?;
+    for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
+        *byte = digit(*high)? * 16 + digit(*low)?;
     }
     Some(bytes)
 }
