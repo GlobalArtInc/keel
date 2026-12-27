@@ -1052,10 +1052,12 @@ line, as section 9 does it for a single container.
 
 `opens` in the answers of `.check`, `.save` and `.plan` lists what an apply would open: `service`,
 `container`, `address`, `port` (on the server), `target` (inside) and `protocol`, in the order of the
-file. A port is in the list when its service would be made or made again, unless the container is there
-and the applied text gives the same service the same port, by all four of its parts. So another image
-does not ask again about a port already agreed to, while another number inside does. When the applied
-text cannot be read, every open port of such a service is listed.
+file. A port is in the list when its service would be made or made again, unless the running container
+of that service has the same port open now, by all four of its parts, as the last reading of the server
+found it. So another image does not ask again about a port that is open, while another number inside
+does. The container is looked at and not the applied text, because after an apply that failed half way
+the text still names a port the container no longer opens, and going back to that text would open it
+without a question. A stopped container opens nothing, so its ports are asked about again.
 
 Applying with a list that is not empty needs `open: true`; without it the apply is refused with
 `containers.stack.error.opens`, which names the addresses, and nothing begins. The list is part of the

@@ -546,7 +546,15 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
     let written: Value = serde_json::from_str(&written[0]).expect("an answer");
     assert_eq!(written["opens"], both);
 
-    shop.sees(vec![placed("web", '1', true)]).await;
+    let up = |digit: char, is_running: bool, address: &str| {
+        let mut web = placed("web", digit, is_running);
+        web["ports"] = json!([
+            { "address": address, "server_port": 8080, "container_port": "80/tcp" },
+            { "address": "2001:db8::10", "server_port": 8081, "container_port": "80/udp" },
+        ]);
+        web
+    };
+    shop.sees(vec![up('1', true, "203.0.113.10")]).await;
     shop.save(&open.replace("nginx:1.29", "nginx:1.30")).await;
     let renewed = shop.plan().await;
     let action = &renewed["checked"]["changes"][0]["action"];
@@ -557,6 +565,19 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
         shop.plan().await["checked"]["opens"],
         json!([opens("203.0.113.10", 8080, 81, "tcp")])
     );
+
+    shop.save(&open).await;
+    assert_eq!(shop.shown().await["appliedFile"], json!(open));
+    let reopened = json!([opens("203.0.113.10", 8080, 80, "tcp")]);
+    for (is_running, address, wanted) in [
+        (true, "203.0.113.10", json!([])),
+        (true, "127.0.0.1", reopened),
+        (false, "203.0.113.10", both),
+    ] {
+        shop.sees(vec![up('2', is_running, address)]).await;
+        let plan = shop.plan().await;
+        assert_eq!(plan["checked"]["opens"], wanted, "{address} {is_running}");
+    }
     shop.harness.finish().await;
 }
 

@@ -3,14 +3,13 @@ use std::net::{IpAddr, SocketAddr};
 
 use keel::prelude::*;
 use keel::types::ErrorCode;
-use keel_containers_compose as compose;
-use keel_containers_core::api::server_addresses;
+use keel_containers_core::api::{HostPort, server_addresses};
 use keel_containers_rules::ports::Port;
 use keel_containers_servers::api::Server;
 
 use crate::check::Looked;
 use crate::deeds::Deed;
-use crate::ready::{Ready, Turn, service_of};
+use crate::ready::{Ready, Turn};
 use crate::sight::Message;
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -29,7 +28,7 @@ pub(crate) struct OpenRow {
 pub(crate) fn opens(ready: &Ready) -> Vec<OpenRow> {
     let mut opens = Vec::new();
     for turn in ready.turns.iter().filter(|turn| turn.deed.makes()) {
-        let new = outside(turn).filter(|(_, port)| !is_agreed(ready, turn, port));
+        let new = outside(turn).filter(|(address, port)| !is_agreed(turn, *address, port));
         opens.extend(new.map(|(address, port)| OpenRow {
             service: turn.service().to_owned(),
             container: turn.name().to_owned(),
@@ -87,16 +86,16 @@ fn outside(turn: &Turn) -> impl Iterator<Item = (IpAddr, &Port)> {
     })
 }
 
-fn is_agreed(ready: &Ready, turn: &Turn, port: &Port) -> bool {
-    let before = ready.before.as_ref();
-    let before = before.filter(|_| turn.deed == Deed::Recreate);
-    let before = before.and_then(|before| service_of(before, turn.service()));
-    before.is_some_and(|before| before.ports.iter().any(|one| is_same(one, port)))
+fn is_agreed(turn: &Turn, address: IpAddr, port: &Port) -> bool {
+    let present = turn.present.as_ref();
+    let present = present.filter(|one| turn.deed == Deed::Recreate && one.is_running);
+    present.is_some_and(|present| present.ports.iter().any(|one| is_same(one, address, port)))
 }
 
-fn is_same(former: &compose::Port, port: &Port) -> bool {
-    former.address == port.address
-        && former.published == Some(port.server_port.get())
-        && former.target == port.container_port.get()
-        && former.protocol.as_str() == port.protocol.as_str()
+fn is_same(open: &HostPort, address: IpAddr, port: &Port) -> bool {
+    let wanted = HostPort::from(port);
+    let stands = open.address.parse::<IpAddr>();
+    stands.is_ok_and(|stands| stands.to_canonical() == address.to_canonical())
+        && open.server_port == wanted.server_port
+        && open.container_port == wanted.container_port
 }

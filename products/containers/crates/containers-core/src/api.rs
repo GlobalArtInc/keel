@@ -296,6 +296,7 @@ pub struct Present {
     pub exit_code: Option<i32>,
     pub cpu: Option<f32>,
     pub memory_used: Option<i64>,
+    pub ports: Vec<HostPort>,
     pub is_busy: bool,
 }
 
