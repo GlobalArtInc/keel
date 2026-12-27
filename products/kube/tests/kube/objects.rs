@@ -450,9 +450,7 @@ async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_
     assert!(other.error().is_none(), "a built-in list takes no kind");
 
     let shut = Fake::start(|seen| match seen.path.as_str() {
-        "/apis/source.toolkit.fluxcd.io/v1/buckets" => {
-            Answer::Json(404, json!({ "message": "not found" }))
-        }
+        path if path.ends_with("/buckets") => Answer::Json(404, json!({ "message": "not found" })),
         _ => Answer::Json(403, json!({ "message": "forbidden" })),
     });
     attach(&harness, &shut, "view", "null").await;
