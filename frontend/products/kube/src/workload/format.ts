@@ -239,8 +239,9 @@ function limitOf(
   container: string | undefined,
 ): string | null {
   const found =
-    resources.find((entry) => entry.container === container) ??
-    (resources.length === 1 ? resources[0] : undefined);
+    container === undefined && resources.length === 1
+      ? resources[0]
+      : resources.find((entry) => entry.container === container);
   return found?.memoryLimit ?? null;
 }
 
@@ -268,7 +269,7 @@ export function wrongOf(page: WorkloadPage, dates: KeelDates, t: Translate): Wro
   };
   switch (trouble.key) {
     case 'out_of_memory': {
-      const quantity = limitOf(page.resources, logs?.container);
+      const quantity = limitOf(page.resources, trouble.container ?? logs?.container);
       const hint = page.manager === null ? KEYS.oomHint : KEYS.oomHintGit;
       if (quantity === null) {
         return say(KEYS.oomUnknown, {}, hint);

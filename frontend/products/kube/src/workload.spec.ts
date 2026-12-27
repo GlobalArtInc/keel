@@ -258,6 +258,13 @@ describe('the page of a workload', () => {
     expect(client.feed(WORKLOAD_LOG).observed).toBe(false);
   });
 
+  it('names the memory limit only of the container that ran out of it', async () => {
+    const troubles = TROUBLED.troubles.map((trouble) => ({ ...trouble, container: 'proxy' }));
+    const { find } = await render({ ...TROUBLED, troubles });
+
+    expect(find('.wrong .sentence')?.textContent).toContain('kube.workload.view.wrong.oomUnknown');
+  });
+
   it('shows who manages it and links only an https address, cut off from the panel', async () => {
     const { find } = await render(MANAGED);
 
