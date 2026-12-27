@@ -554,6 +554,49 @@ async fn updated(agent: &Agent, harness: &Harness, state: Answer) {
 }
 
 #[tokio::test]
+async fn a_foreign_key_of_a_failed_update_is_told_as_a_reason_without_words() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let undone = json!({ "step": "undo-start", "outcome": { "failed": {
+        "key": "panel.site.error.name", "params": { "name": "x" },
+    } } });
+    updated(&agent, &harness, Answer::Gives(undone)).await;
+    settled(&harness, "containers.container.update|web|failed").await;
+    let reasons = rows(&harness, REASONS).await;
+    let reason: Value = serde_json::from_str(&reasons[0]).expect("a reason");
+    assert_eq!(
+        reason,
+        json!({ "key": "containers.container.error.rolled_back", "params": {
+            "cause": "The server refused for a reason without a description: panel.site.error.name",
+            "key": "panel.site.error.name",
+        } })
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_operation_ends_although_the_number_it_made_has_a_character_no_table_takes() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    agent.answers("containers.engine.info", Answer::Silent);
+    let new = json!({
+        "id": format!("{}\u{0}", hex('9')), "image": format!("sha256:\u{0}{}", hex('9')),
+    });
+    let made = json!({ "step": "commit", "outcome": { "done": new } });
+    updated(&agent, &harness, Answer::Gives(made)).await;
+    settled(&harness, "containers.container.update|web|done").await;
+    let numbers =
+        "SELECT concat_ws('|', engine_id, digest) FROM containers_container WHERE name = 'web'";
+    assert_eq!(
+        rows(&harness, numbers).await,
+        [format!("{}|sha256:{}", hex('9'), hex('9'))]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn while_an_operation_goes_on_no_other_is_offered_and_the_next_one_knows_the_new_number() {
     let agent = Agent::start();
     let harness = agent.boot().await;

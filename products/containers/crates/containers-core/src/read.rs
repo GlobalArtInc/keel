@@ -156,7 +156,7 @@ impl Rest<'_> {
         for ids in running.chunks(SAMPLES_AT_ONCE) {
             let answer: Option<BTreeMap<String, Sample>> =
                 self.ask(ops::SAMPLES, json!({ "ids": ids })).await;
-            samples.extend(answer.into_iter().flatten());
+            samples.extend(asked_for(answer.unwrap_or_default(), ids));
         }
         samples
     }
@@ -173,6 +173,13 @@ impl Rest<'_> {
             })
             .ok()
     }
+}
+
+fn asked_for(
+    mut samples: BTreeMap<String, Sample>,
+    ids: &[&str],
+) -> impl Iterator<Item = (String, Sample)> {
+    ids.iter().filter_map(move |id| samples.remove_entry(*id))
 }
 
 pub(crate) fn fault(error: &KeelError) -> Fault {
@@ -327,6 +334,9 @@ mod tests {
         );
         let second = load_of(Some(&sample(100, 1000)), &sample(150, 1400));
         assert_eq!(second.cpu, Some(50.0));
+        let answer = ["a", "b"].map(|id| (id.to_owned(), sample(1, 1)));
+        let kept = asked_for(BTreeMap::from(answer), &["b", "c"]);
+        assert_eq!(kept.map(|(id, _)| id).collect::<Vec<_>>(), ["b"]);
         assert_eq!(
             load_of(Some(&sample(200, 1000)), &sample(1, 2000)).cpu,
             None

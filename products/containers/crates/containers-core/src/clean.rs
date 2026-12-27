@@ -3,11 +3,13 @@ use std::mem;
 
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
+use keel::types::is_key;
 
 use crate::offers::{FOREIGN, OWN, VIOLATOR};
-use crate::store::{PROJECT, SERVICE};
+use crate::store::{HEALTH, PROJECT, SERVICE};
 use crate::wire::{
-    Container, EngineInfo, Image, Listing, Network, Problem, Record, Told, Usage, Volume,
+    Container, ContainerDetail, EngineInfo, Image, Listing, Network, Problem, Record, Told, Usage,
+    Volume,
 };
 use crate::words::NO_WORDS;
 
@@ -16,10 +18,12 @@ const PARAM: usize = 1000;
 const NAME_BYTES: usize = 2048;
 const ID_BYTES: usize = 512;
 const LIST: usize = 20_000;
+const COPIES: usize = 16 << 20;
 pub(crate) const INNER: usize = 1000;
 pub(crate) const MOST: i64 = 1 << 53;
 const KINDS: [&str; 3] = [OWN, FOREIGN, VIOLATOR];
 const OURS: [&str; 2] = ["containers.", "host.error."];
+const KEYS_INSIDE: [&str; 5] = ["cause", "denied", "error", "reason", "why"];
 const COMMAND: &str = "command";
 const COMMANDS: [&str; 3] = [
     "keel containers setup",
@@ -32,6 +36,8 @@ pub(crate) struct Sieve {
     dropped: BTreeMap<&'static str, usize>,
     unknown: Option<String>,
     unknowns: usize,
+    longest: usize,
+    copied: usize,
 }
 
 impl Sieve {
@@ -50,7 +56,9 @@ impl Sieve {
             self.container(one);
         }
         self.cut("missing containers", &mut listing.missing, LIST);
-        listing.missing.iter_mut().for_each(record);
+        for one in &mut listing.missing {
+            self.record(one);
+        }
         self.cut("broken records", &mut listing.broken, LIST);
         for broken in &mut listing.broken {
             plain(&mut broken.file);
@@ -64,8 +72,6 @@ impl Sieve {
             named(&mut one.id, ID_BYTES);
             self.names("tags", &mut one.tags, INNER);
             self.names("digests", &mut one.digests, INNER);
-            let most = INNER.min(LIST / one.tags.len().max(1));
-            self.names("users of an image", &mut one.used_by, most);
             one.size = one.size.clamp(0, MOST);
         }
         let mut rows = 0;
@@ -77,6 +83,9 @@ impl Sieve {
             })
             .count();
         self.cut("images", images, fitting);
+        for one in images {
+            self.users("users of an image", &mut one.used_by, one.tags.len().max(1));
+        }
     }
 
     pub(crate) fn volumes(&mut self, volumes: &mut Vec<Volume>) {
@@ -84,7 +93,7 @@ impl Sieve {
         for one in volumes {
             named(&mut one.name, NAME_BYTES);
             plain(&mut one.driver);
-            self.names("users of a volume", &mut one.used_by, INNER);
+            self.users("users of a volume", &mut one.used_by, 1);
         }
     }
 
@@ -94,7 +103,7 @@ impl Sieve {
             named(&mut one.id, ID_BYTES);
             plain(&mut one.name);
             plain(&mut one.driver);
-            self.names("users of a network", &mut one.used_by, INNER);
+            self.users("users of a network", &mut one.used_by, 1);
         }
     }
 
@@ -142,7 +151,10 @@ impl Sieve {
         for text in [&mut one.status, &mut one.started_at, &mut one.image] {
             plain(text);
         }
-        one.health.iter_mut().for_each(plain);
+        one.health = one
+            .health
+            .take()
+            .filter(|health| HEALTH.contains(&health.as_str()));
         one.labels
             .retain(|name, _| [PROJECT, SERVICE].contains(&name.as_str()));
         one.labels.values_mut().for_each(plain);
@@ -155,7 +167,19 @@ impl Sieve {
             plain(&mut port.address);
             plain(&mut port.container_port);
         }
-        one.record.iter_mut().for_each(record);
+        if let Some(record) = &mut one.record {
+            self.record(record);
+        }
+    }
+
+    fn record(&mut self, record: &mut Record) {
+        named(&mut record.name, NAME_BYTES);
+        self.longest = self.longest.max(record.name.len());
+        record.stack.iter_mut().for_each(plain);
+        record.service.iter_mut().for_each(plain);
+        for text in [&mut record.want, &mut record.reference, &mut record.image] {
+            plain(text);
+        }
     }
 
     fn told(&mut self, told: &mut Told) {
@@ -181,6 +205,20 @@ impl Sieve {
         }
     }
 
+    fn users(&mut self, what: &'static str, users: &mut Vec<String>, copies: usize) {
+        self.names(what, users, INNER);
+        let mut fitting = 0;
+        for name in users.iter() {
+            let cost = (name.len().max(self.longest) + size_of::<String>()) * copies;
+            if self.copied + cost > COPIES {
+                break;
+            }
+            self.copied += cost;
+            fitting += 1;
+        }
+        self.cut(what, users, fitting);
+    }
+
     fn cut<T>(&mut self, what: &'static str, list: &mut Vec<T>, most: usize) {
         let extra = list.len().saturating_sub(most);
         if extra > 0 {
@@ -188,6 +226,19 @@ impl Sieve {
             *self.dropped.entry(what).or_default() += extra;
         }
     }
+}
+
+pub(crate) fn detail(detail: &mut ContainerDetail, server: &str) {
+    let mut sieve = Sieve::default();
+    sieve.container(&mut detail.view);
+    sieve.cut("published ports", &mut detail.published, INNER);
+    sieve.cut("mounts", &mut detail.mounts, INNER);
+    for mount in &mut detail.mounts {
+        for text in [&mut mount.kind, &mut mount.source, &mut mount.path] {
+            plain(text);
+        }
+    }
+    sieve.report(server);
 }
 
 pub(crate) fn weighed(key: &mut String, params: &mut Map<String, Value>) {
@@ -219,6 +270,7 @@ fn weigh(key: &mut String, params: &mut Map<String, Value>) -> Option<String> {
             .get(COMMAND)
             .filter(|command| !COMMANDS.iter().any(|known| *command == known))
             .map(Value::to_string)
+            .or_else(|| foreign_key_in(params))
     } else {
         Some(line(key))
     };
@@ -234,31 +286,38 @@ fn weigh(key: &mut String, params: &mut Map<String, Value>) -> Option<String> {
     unknown
 }
 
-fn record(record: &mut Record) {
-    named(&mut record.name, NAME_BYTES);
-    record.stack.iter_mut().for_each(plain);
-    record.service.iter_mut().for_each(plain);
-    for text in [&mut record.want, &mut record.reference, &mut record.image] {
-        plain(text);
-    }
+fn foreign_key_in(params: &Map<String, Value>) -> Option<String> {
+    KEYS_INSIDE
+        .iter()
+        .filter_map(|name| params.get(*name)?.as_str())
+        .find(|text| is_key(text) && !is_ours(text))
+        .map(str::to_owned)
 }
 
 fn is_of_a_key(one: char) -> bool {
     one.is_ascii_alphanumeric() || ['.', '_', '-'].contains(&one)
 }
 
+fn is_hidden(one: char) -> bool {
+    one.is_control()
+        || matches!(
+            one,
+            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
+        )
+}
+
 fn line(text: &str) -> String {
     text.chars()
         .filter_map(|one| match one {
             '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => Some(' '),
-            _ => (!one.is_control()).then_some(one),
+            _ => (!is_hidden(one)).then_some(one),
         })
         .take(PARAM)
         .collect()
 }
 
-fn plain(text: &mut String) {
-    text.retain(|one| !one.is_control());
+pub(crate) fn plain(text: &mut String) {
+    text.retain(|one| !is_hidden(one));
     if let Some((end, _)) = text.char_indices().nth(TEXT) {
         text.truncate(end);
     }
@@ -272,6 +331,7 @@ fn named(text: &mut String, bytes: usize) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
 
     use keel::sdk::serde_json;
     use keel_containers_agent::unit_of;
@@ -290,7 +350,7 @@ mod tests {
 
     #[test]
     fn a_reason_keeps_a_key_of_ours_and_short_plain_parameters() {
-        let long = format!("one\ntwo\u{0}{}", "я".repeat(PARAM));
+        let long = format!("one\ntw\u{202e}o\u{0}{}", "я".repeat(PARAM));
         let (key, params) = said(
             "host.error.args",
             json!({ "detail": long, "count": 3, "list": ["a"], "object": { "a": 1 } }),
@@ -306,6 +366,27 @@ mod tests {
                 said(key, json!({ "name": "a" })),
                 (NO_WORDS.to_owned(), json!({ "key": named }))
             );
+        }
+    }
+
+    #[test]
+    fn a_parameter_names_no_sentence_of_another_module() {
+        let policy = "containers.failed.policy";
+        for name in KEYS_INSIDE {
+            for foreign in ["keel.component.error.carries_panel", "keel.\u{200b}a.b"] {
+                assert_eq!(
+                    said(policy, json!({ name: foreign, "id": "x" })),
+                    (NO_WORDS.to_owned(), json!({ "key": policy }))
+                );
+            }
+            for params in [
+                json!({ name: "containers.denied.violator" }),
+                json!({ name: "the field engine: 29.1.3 is not known" }),
+            ] {
+                assert_eq!(said(policy, params.clone()), (policy.to_owned(), params));
+            }
+            let nested = json!({ name: STOPPED, "command": "id" });
+            assert_eq!(said(policy, nested).0, NO_WORDS);
         }
     }
 
@@ -343,13 +424,21 @@ mod tests {
                 _ => {}
             }
         }
-        for text in [
-            include_str!("../i18n/en.json"),
-            include_str!("../i18n/ru.json"),
+        for (text, servers) in [
+            (
+                include_str!("../i18n/en.json"),
+                include_str!("../../containers-servers/i18n/en.json"),
+            ),
+            (
+                include_str!("../i18n/ru.json"),
+                include_str!("../../containers-servers/i18n/ru.json"),
+            ),
         ] {
-            let words: Value = serde_json::from_str(text).expect("a dictionary");
             let mut found = BTreeSet::new();
-            commanded("", &words, &mut found);
+            for text in [text, servers] {
+                let words: Value = serde_json::from_str(text).expect("a dictionary");
+                commanded("", &words, &mut found);
+            }
             let known = [
                 "containers.container.error.stalled",
                 "containers.container.error.stuck",
@@ -357,6 +446,8 @@ mod tests {
                 STOPPED,
                 "containers.failed.no_site_users",
                 "containers.failed.site_users",
+                "containers.server.note.no_engine",
+                "containers.server.note.no_policy",
             ];
             assert_eq!(found, BTreeSet::from(known.map(str::to_owned)));
         }
@@ -365,9 +456,21 @@ mod tests {
             COMMANDS[1..],
             units.map(|unit| format!("systemctl start {unit}"))
         );
-        let agent = include_str!("../../containers-agent/src/server.rs");
-        assert_eq!(agent.matches("\"command\"").count(), 2);
-        assert!(agent.contains(COMMANDS[0]));
+        let mut told = 0;
+        for folder in ["containers-agent", "containers-rules"] {
+            let path = format!("{}/../{folder}/src", env!("CARGO_MANIFEST_DIR"));
+            for file in fs::read_dir(path).expect("the sources") {
+                let source = fs::read_to_string(file.expect("a file").path()).expect("a source");
+                let source: String = source.split_whitespace().collect();
+                for command in source.split(".with(\"command\",").skip(1) {
+                    let is_known = command.starts_with("\"keelcontainerssetup\")")
+                        || command.starts_with("format!(\"systemctlstart{}\",unit_of(engine)))");
+                    assert!(is_known, "{command:.80}");
+                    told += 1;
+                }
+            }
+        }
+        assert!(told > 0);
     }
 
     #[test]
@@ -389,11 +492,18 @@ mod tests {
         sieve.images(&mut images);
         sieve.usage(&mut usage);
         assert_eq!((volumes.len(), usage.layers), (LIST, MOST));
-        assert_eq!((images[0].size, images[0].used_by.len()), (0, 20));
+        assert_eq!((images[0].size, images[0].used_by.len()), (0, 8));
         assert_eq!(images[0].used_by[0].len(), NAME_BYTES);
         assert_eq!(
             sieve.dropped,
-            BTreeMap::from([("volumes", 2), ("users of an image", 980)])
+            BTreeMap::from([("volumes", 2), ("users of an image", 992)])
         );
+        let mut sieve = Sieve {
+            longest: NAME_BYTES,
+            ..Sieve::default()
+        };
+        let mut users = vec!["a".to_owned(); INNER];
+        sieve.users("users of an image", &mut users, INNER);
+        assert_eq!(users.len(), 8);
     }
 }

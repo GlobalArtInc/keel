@@ -11,6 +11,7 @@ use keel_containers_rules::spec::{RecordedSpec, Restart};
 use keel_containers_servers::api::{Fault, Server, Servers};
 
 use crate::busy::Busy;
+use crate::clean;
 use crate::container::{self as listed, READ};
 use crate::entity::{container, volume};
 use crate::offers::{self, Offers};
@@ -201,7 +202,8 @@ pub(crate) fn get() -> FunctionDef {
             let reach = Reach::of(&call, &server)?;
             let host = reach.host();
             match read::ask::<ContainerDetail>(&host, ops::GET, json!({ "id": engine_id })).await {
-                Ok(detail) => {
+                Ok(mut detail) => {
+                    clean::detail(&mut detail, &row.server_id);
                     if stays_down(&row, &detail) {
                         shown.noted(&say(texts.as_ref(), lang, STAYS_DOWN, json!({})));
                     }

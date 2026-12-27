@@ -15,6 +15,7 @@ use keel_containers_servers::api::{Fault, Server, Servers};
 use crate::actions::{ERROR_OFFER, ERROR_SERVER, MANAGE, offered, stored, without_field};
 use crate::api::{HostPort, Publications};
 use crate::busy::{Busy, IN_PROGRESS, of_container};
+use crate::clean;
 use crate::container::READ;
 use crate::create::{
     PORT_CLOSED, PORT_MAX, SERVER_PORT, SERVER_PORT_MIN, drawn_inside, drawn_on_server,
@@ -191,7 +192,9 @@ struct Ports;
 
 pub(crate) async fn detail<P>(call: &Call<P>, row: &container::Model) -> Result<ContainerDetail> {
     let engine_id = row.engine_id.as_deref().ok_or_else(|| changed(row))?;
-    told(call, row, ops::GET, json!({ "id": engine_id })).await
+    let mut detail = told(call, row, ops::GET, json!({ "id": engine_id })).await?;
+    clean::detail(&mut detail, &row.server_id);
+    Ok(detail)
 }
 
 pub(crate) async fn read<P>(call: &Call<P>, row: &container::Model) -> Result<Recorded> {
