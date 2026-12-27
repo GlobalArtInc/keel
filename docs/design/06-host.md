@@ -1079,7 +1079,8 @@ such a site and while the rule is off: nothing is sent then, and the server keep
 or of the rule, but at least 7. An exception
 sends copies to a storage of its own only with a number of its own, and 0 copies on the server need a
 storage and at least 1 copy there. One function without side effects, `Plan::of`, makes the plan of a
-site out of the two rows. A backup reads the plan when it starts and keeps the storage in its row.
+site out of the two rows. A backup reads the plan when it starts and keeps the storage in its row,
+together with the number of copies the plan wanted there (`keep_remote`).
 
 **On the way to the storage.** After an archive is made, the agent vouches for it, and the digest, the
 tag and the row of the copy are written in one transaction. The copy carries the domain, the names of
@@ -1093,14 +1094,20 @@ tried again.
 | Where | What stays | What happens to the rest |
 |---|---|---|
 | server | the newest whole archives, as many as the plan says | removed when the copy arrived or has no storage to go to; kept while the copy is on its way, at most two of them |
-| storage | the newest copies that arrived, as many as the plan says | removed through `Copies::forget`; when the plan sends nothing, nothing is removed |
+| storage | the newest copies that arrived, as many as the plan says now or `keep_remote` of the newest of them, whichever is more | removed through `Copies::forget`; when the plan sends nothing, nothing is removed |
 
 What is extra goes only after a new backup of the site succeeded. The hourly job just finishes the
 sending: while the plan of a site names a storage, it removes from the server the extra archives that
 arrived there and from the storage the extra copies. It never removes an archive that did not arrive,
 and without a storage in the plan it removes nothing. So a rule that is turned off or the mode `off`
-removes nothing by itself, and a smaller number or a deleted schedule removes only what arrived in the
-storage.
+removes nothing by itself. A smaller number for the server removes from the server only what arrived in
+the storage.
+
+The number for the storage goes up at once and down only with a new copy. After it was made smaller, or
+a schedule with a larger number was deleted, the newest copy that arrived still carries the larger one,
+and the storage keeps that many. The first copy that was made under the smaller number and arrived
+brings it into force. When the newest copy that arrived has no number, because its backup was made
+while the plan named no storage, nothing is removed from the storage.
 
 An archive that is being sent now is not removed. It takes one of the two places of those on the way.
 When there are too many, those whose copy is in `error` go first, since such an archive is missing or

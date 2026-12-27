@@ -137,7 +137,11 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     let now = clock.now();
     let id = Id::generate().to_string();
     let _turn = call.require::<Taking>()?.begin(&id);
-    let storage = Plan::of_site(db, &view.id).await?.storage();
+    let plan = Plan::of_site(db, &view.id).await?;
+    let keep_remote = plan
+        .remote
+        .as_ref()
+        .and_then(|remote| i32::try_from(remote.keep).ok());
     let row = backup::ActiveModel {
         id: Set(id.clone()),
         account_id: Set(view.account_id.clone()),
@@ -159,7 +163,8 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         local: Set(true),
         digest: Set(None),
         tag: Set(None),
-        storage_id: Set(storage),
+        storage_id: Set(plan.storage()),
+        keep_remote: Set(keep_remote),
         unsent: Set(None),
         created_at: Set(now),
         updated_at: Set(now),

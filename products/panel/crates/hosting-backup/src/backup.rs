@@ -46,6 +46,8 @@ pub struct Model {
     pub tag: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     pub storage_id: Option<String>,
+    #[serde(skip)]
+    pub keep_remote: Option<i32>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     pub unsent: Option<String>,
     pub created_at: DateTimeUtc,
