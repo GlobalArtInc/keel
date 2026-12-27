@@ -97,6 +97,11 @@ fn what_is_not_one_plain_object_is_refused_at_its_line() {
         ("a: 1\nb: .inf\n", Defect::Number, Some(2)),
         ("a: .nan\n", Defect::Number, Some(1)),
         ("a: 1\nb: 99999999999999999999\n", Defect::Number, Some(2)),
+        (
+            "a: 1\nb: 07777777777777777777777777\n",
+            Defect::Number,
+            Some(2),
+        ),
         ("a: 1\nb: !secret c\n", Defect::Unreadable, Some(2)),
         ("a: 1\nb: \"c\n", Defect::Unreadable, None),
         ("a: 1\nb: c\u{1}\n", Defect::Unreadable, Some(2)),
@@ -121,6 +126,41 @@ fn what_is_not_one_plain_object_is_refused_at_its_line() {
         if let Some(line) = line {
             assert_eq!(flaw.line, line, "{text:.60}");
         }
+    }
+}
+
+#[test]
+fn a_bare_number_with_a_leading_zero_is_read_as_octal() {
+    for (written, expected) in [
+        ("0644", json!(420)),
+        ("+0644", json!(420)),
+        ("-0644", json!(-420)),
+        ("00", json!(0)),
+        ("0644 # '", json!(420)),
+        ("# of !b\n  &x 0644", json!(420)),
+        ("[0644, '0644',0644]", json!([420, "0644", 420])),
+        ("{!!str b: 0644}", json!({ "b": 420 })),
+        ("[&x 0644, *x]", json!([420, 420])),
+        ("0o644", json!(420)),
+        ("644", json!(644)),
+        ("0", json!(0)),
+        ("0.5", json!(0.5)),
+        ("0648", json!("0648")),
+        ("a 0644", json!("a 0644")),
+        ("'0644'", json!("0644")),
+        ("\"0644\"", json!("0644")),
+        ("\"\\x30644\"", json!("0644")),
+        ("|-\n  0644", json!("0644")),
+        ("!!str 0644", json!("0644")),
+        ("!!str &x # c\n\n  0644", json!("0644")),
+        ("{0644: 1}", json!({ "0644": 1 })),
+    ] {
+        let text = format!("# 0644 \u{f1}\na: {written}\n");
+        let value = json!({ "a": expected });
+        assert_eq!(read(&text), Ok(value.clone()), "{text}");
+        let many = read_many(&format!("b: 1\n---\n{text}")).unwrap();
+        assert_eq!(many[1].value, value, "{text}");
+        assert_eq!(read(&write(&value).unwrap()), Ok(value));
     }
 }
 

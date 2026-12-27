@@ -5,7 +5,7 @@ use std::mem;
 
 use serde_json::Value;
 
-use crate::document::{self, CLOSES, Node, OPENS, Rules, is_break, marked};
+use crate::document::{self, CLOSES, Node, OPENS, Rules, is_break, marked, may_start};
 
 pub use crate::document::{Defect, Flaw};
 
@@ -23,6 +23,7 @@ const OBJECT: Rules = Rules {
     depth: DEPTH_CAP,
     values: VALUES_CAP,
     named: true,
+    octals: true,
 };
 
 pub struct Document {
@@ -231,10 +232,6 @@ fn is_plain(sign: char) -> bool {
             | '\u{ff00}'..='\u{fffd}'
             | '\u{10000}'..
     )
-}
-
-fn may_start(before: char) -> bool {
-    before.is_whitespace() || matches!(before, '[' | '{' | ',' | ':' | '?')
 }
 
 fn anchored_twice(text: &str) -> Option<usize> {

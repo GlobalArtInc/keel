@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
@@ -19,6 +19,7 @@ const FILE: Rules = Rules {
     depth: 128,
     values: usize::MAX,
     named: false,
+    octals: false,
 };
 
 pub(crate) struct Rules {
@@ -27,6 +28,7 @@ pub(crate) struct Rules {
     pub depth: usize,
     pub values: usize,
     pub named: bool,
+    pub octals: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +101,8 @@ pub(crate) fn load_within(text: &str, rules: &Rules, values: &Cell<usize>) -> Re
     }
     let ledger = Ledger {
         rules,
+        text,
+        tagged: RefCell::default(),
         bytes: Cell::new(text.len() * 2 + 64),
         values,
         found: Cell::new(None),
@@ -180,6 +184,47 @@ pub(crate) fn is_break(sign: char) -> bool {
     matches!(sign, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
+pub(crate) fn may_start(before: char) -> bool {
+    before.is_whitespace() || matches!(before, '[' | '{' | ',' | ':' | '?')
+}
+
+fn is_octal(value: &str) -> bool {
+    value
+        .strip_prefix(['+', '-'])
+        .unwrap_or(value)
+        .strip_prefix('0')
+        .is_some_and(|rest| {
+            !rest.is_empty() && rest.bytes().all(|sign| matches!(sign, b'0'..=b'7'))
+        })
+}
+
+fn is_tagged(before: &str) -> bool {
+    before
+        .rsplit(is_break)
+        .enumerate()
+        .map(|(above, line)| if above == 0 { line } else { uncommented(line) })
+        .flat_map(|line| line.rsplit([' ', '\t']))
+        .find(|word| !word.is_empty() && !word.starts_with('&'))
+        .is_some_and(ends_in_tag)
+}
+
+fn uncommented(line: &str) -> &str {
+    let mut before = ' ';
+    let comment = line.find(|sign: char| {
+        let is_apart = matches!(mem::replace(&mut before, sign), ' ' | '\t');
+        is_apart && sign == '#'
+    });
+    &line[..comment.unwrap_or(line.len())]
+}
+
+fn ends_in_tag(word: &str) -> bool {
+    let mut before = ' ';
+    !word.ends_with([':', ',', '[', '{'])
+        && word
+            .chars()
+            .any(|sign| may_start(mem::replace(&mut before, sign)) && sign == '!')
+}
+
 pub(crate) fn decoded(text: &str) -> Option<Zeroizing<String>> {
     let packed: Zeroizing<String> = Zeroizing::new(text.split_ascii_whitespace().collect());
     let raw = STANDARD.decode(packed.as_bytes()).ok()?;
@@ -245,9 +290,28 @@ impl Node {
 
 struct Ledger<'r> {
     rules: &'r Rules,
+    text: &'r str,
+    tagged: RefCell<BTreeMap<usize, bool>>,
     bytes: Cell<usize>,
     values: &'r Cell<usize>,
     found: Cell<Option<Defect>>,
+}
+
+impl Ledger<'_> {
+    fn is_bare_octal(&self, value: &str) -> bool {
+        if !self.rules.octals || !is_octal(value) {
+            return false;
+        }
+        let place = value.as_ptr().addr().checked_sub(self.text.as_ptr().addr());
+        let Some((place, before)) = place.and_then(|place| Some((place, self.text.get(..place)?)))
+        else {
+            return false;
+        };
+        let next = self.text.as_bytes().get(place + value.len());
+        let is_quoted = matches!(next, Some(b'"' | b'\''));
+        let mut tagged = self.tagged.borrow_mut();
+        !is_quoted && !*tagged.entry(place).or_insert_with(|| is_tagged(before))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -387,6 +451,14 @@ impl<'de> Visitor<'de> for Loader<'_> {
     fn visit_str<E: de::Error>(self, value: &str) -> Result<Node, E> {
         self.take(value.len())?;
         Ok(Node::Text(Zeroizing::new(value.to_owned())))
+    }
+
+    fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Node, E> {
+        if self.ledger.is_bare_octal(value) {
+            let number = i128::from_str_radix(value, 8).ok();
+            return self.number(number.and_then(Number::from_i128));
+        }
+        self.visit_str(value)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut entries: A) -> Result<Node, A::Error> {
