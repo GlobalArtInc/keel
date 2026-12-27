@@ -400,6 +400,7 @@ async fn a_run_left_unfinished_at_start_is_marked_interrupted() {
     wait_leader(&first).await;
     first.clock().set(at("2026-09-15T11:00:00Z"));
     wait_runs(&first, SLOW, Outcome::Running, 1).await;
+    wait_runs(&first, FAST, Outcome::Ok, 1).await;
     let database = first.stop().await;
     let rows = database.rows(&runs_sql(SLOW)).await;
     assert_eq!(rows.len(), 1);

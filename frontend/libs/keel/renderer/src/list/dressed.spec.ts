@@ -230,6 +230,17 @@ describe('the cells and actions of a list with icons, empty words and row only a
     expect(await tagged(besides(COLUMNS[0] as Column), true)).toEqual([null, 'off']);
   });
 
+  it('a narrow list gives the tag of a row the tone of its status', async () => {
+    TestBed.overrideProvider(BreakpointObserver, {
+      useValue: { observe: () => of({ matches: true, breakpoints: {} }) },
+    });
+    const element: HTMLElement = (await render(besides(COLUMNS[0] as Column))).nativeElement;
+    const rows = element.querySelectorAll('.card__primary');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.querySelector('.beside')).toBeNull();
+    expect(rows[1]?.querySelector('.beside')?.getAttribute('data-tone')).toBe('default');
+  });
+
   it('a narrow list tags a plain main value too', async () => {
     const plain: Column = { key: 'name', type: 'text', primary: true };
     expect(await tagged(besides(plain), true)).toEqual([null, 'off']);

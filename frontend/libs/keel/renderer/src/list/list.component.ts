@@ -269,6 +269,7 @@ export interface Moment {
 export interface BesideTag {
   key: string;
   label: string;
+  tone: string;
 }
 
 @Component({
@@ -657,7 +658,9 @@ export interface BesideTag {
                 }
                 @if (column.key === besideKey()) {
                   @for (tag of besideTagsOf(row); track tag.key) {
-                    <span class="beside" [attr.data-beside]="tag.key">{{ tag.label }}</span>
+                    <span class="beside" [attr.data-beside]="tag.key" [attr.data-tone]="tag.tone">{{
+                      tag.label
+                    }}</span>
                   }
                 }
               </span>
@@ -984,6 +987,18 @@ export interface BesideTag {
     }
     .beside + .beside {
       margin-inline-start: 0;
+    }
+    .beside[data-tone='warning'] {
+      color: var(--phx-ink);
+      background-color: var(--phx-warning-soft-strong);
+    }
+    .beside[data-tone='danger'] {
+      color: var(--phx-ink);
+      background-color: var(--phx-danger-soft-strong);
+    }
+    .beside[data-tone='info'] {
+      color: var(--phx-ink);
+      background-color: var(--phx-info-soft-strong);
     }
     .empty {
       overflow: hidden;
@@ -1828,7 +1843,9 @@ export class KeelListComponent {
         `${prefix}.${column.key}`,
         this.i18n.messages(),
       );
-      return status === NO_STATUS || status === 'success' ? [] : [{ key: column.key, label }];
+      return status === NO_STATUS || status === 'success'
+        ? []
+        : [{ key: column.key, label, tone: status }];
     });
   }
 
