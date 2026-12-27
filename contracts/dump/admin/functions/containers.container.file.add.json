@@ -35,7 +35,8 @@
         "type": "boolean",
         "default": false,
         "x-ui": {
-          "control": "checkbox"
+          "control": "checkbox",
+          "caption": "containers.container.file.caption.secret"
         }
       },
       "content": {
