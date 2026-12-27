@@ -20,7 +20,7 @@ use keel_host::api::{Host, HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
 
 use crate::actions::{ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
-use crate::api::StackLedger;
+use crate::api::{Publications, StackLedger};
 use crate::busy::{self, FRESH};
 use crate::create::Creation;
 use crate::entity::{Names, container, operation};
@@ -66,6 +66,7 @@ const UNDOING: &str = "containers.container.progress.undo";
 const NOT_UNDONE: &str = "containers.container.progress.stuck";
 const NOT_RECORDED: &str = "containers.container.progress.unrecorded";
 const SERVICE: &str = "containers.container.progress.service";
+const UNPUBLISHING: &str = "containers.container.progress.unpublish";
 const OF_CONTAINERS: &str = "containers.container.operation";
 const NOT_FOUND: &str = "containers.failed.not_found";
 const EXISTS: &str = "containers.failed.exists";
@@ -110,6 +111,7 @@ const PAUSE: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(5 * 60);
 const PULL_PATIENCE: Duration = Duration::from_secs(35 * 60);
 const CHANGE_PATIENCE: Duration = Duration::from_secs(30 * 60);
+const UNPUBLISH_PATIENCE: TimeDelta = TimeDelta::minutes(10);
 const TRIES: u32 = 3;
 const TRIES_TO_REACH: u32 = 6;
 const STILL_FOR: TimeDelta = TimeDelta::minutes(16);
@@ -455,19 +457,15 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     let is_sent = row.state == State::Sent.as_str();
     let is_fresh = clock.now() - row.updated_at < FRESH;
     if !is_sent {
-        if let Some(task) = call.task().filter(|task| task.is_cancelled()) {
-            if drain.is_quiesced()? {
-                return Err(task.cancelled());
-            }
-            let reason = Reason::plain(CANCELLED);
-            close(&voice, Closing::of(&row, State::Cancelled, Some(reason))).await?;
-            return Err(task.cancelled());
-        }
+        halted(call, &voice, &drain, &row).await?;
         if !is_fresh {
             let reason = Reason::plain(EXPIRED);
             let closing = Closing::of(&row, State::Cancelled, Some(reason.clone()));
             close(&voice, closing).await?;
             return Err(reason.error());
+        }
+        if row.op == ops::REMOVE {
+            wait_for_ports(call, &voice, &drain, clock.as_ref(), &row).await?;
         }
         row.args = match addressed(db, &row).await? {
             Ok(args) => args,
@@ -607,6 +605,67 @@ fn cut_short(call: &Call<Chosen>) -> KeelError {
         || KeelError::unavailable(NOT_STARTED),
         TaskHandle::cancelled,
     )
+}
+
+async fn halted(
+    call: &Call<Chosen>,
+    voice: &Voice,
+    drain: &Drain,
+    row: &operation::Model,
+) -> Result<()> {
+    let is_cancelled = call.task().is_some_and(TaskHandle::is_cancelled);
+    if drain.is_quiesced()? {
+        return Err(cut_short(call));
+    }
+    if !is_cancelled {
+        return Ok(());
+    }
+    let reason = Reason::plain(CANCELLED);
+    close(voice, Closing::of(row, State::Cancelled, Some(reason))).await?;
+    Err(cut_short(call))
+}
+
+async fn wait_for_ports(
+    call: &Call<Chosen>,
+    voice: &Voice,
+    drain: &Drain,
+    clock: &dyn Clock,
+    row: &operation::Model,
+) -> Result<()> {
+    let publications = call.require::<dyn Publications>()?;
+    let since = clock.now();
+    let mut told: Option<String> = None;
+    loop {
+        let freed = publications.free(call.db(), &row.server_id, &row.name);
+        let Err(error) = freed.await else {
+            return Ok(());
+        };
+        halted(call, voice, drain, row).await?;
+        if clock.now() - since >= UNPUBLISH_PATIENCE {
+            let reason = Reason {
+                key: error.key().to_owned(),
+                params: error.params().clone(),
+            };
+            close(voice, Closing::of(row, State::Failed, Some(reason))).await?;
+            return Err(error);
+        }
+        if told.is_none()
+            && let Some(task) = call.task()
+        {
+            progress(task, 0, None, UNPUBLISHING).await;
+        }
+        if told.as_deref() != Some(error.key()) {
+            tracing::info!(operation = row.id, %error, "a container waits for its ports to be let go");
+            told = Some(error.key().to_owned());
+        }
+        sleep(TICK).await;
+    }
+}
+
+async fn progress(task: &TaskHandle, done: u64, total: Option<u64>, words: &str) {
+    if let Err(error) = task.progress(done, total, Some(words)).await {
+        tracing::warn!(%error, "the progress of an operation is not shown");
+    }
 }
 
 async fn addressed(db: &Db, row: &operation::Model) -> Result<std::result::Result<Value, Reason>> {
@@ -1128,10 +1187,7 @@ impl Courier<'_> {
             let told = json!({ "place": number, "count": count, "step": step });
             say(self.texts, self.lang, SERVICE, told)
         });
-        let words = of_service.as_deref().unwrap_or(words);
-        if let Err(error) = task.progress(done, total, Some(words)).await {
-            tracing::warn!(%error, "the progress of an operation is not shown");
-        }
+        progress(task, done, total, of_service.as_deref().unwrap_or(words)).await;
     }
 }
 

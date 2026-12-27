@@ -234,15 +234,26 @@ pub(crate) fn job(keeper: Arc<Keeper>) -> CronJob {
     CronJob::new(JOB, EVERY_FIVE_MINUTES, move |run: JobRun| {
         let keeper = Arc::clone(&keeper);
         async move {
-            let swept = keeper.sweep_ports().await;
+            let ports = keeper.sweep_ports().await;
+            let rows = keeper.sweep_rows().await;
             let caller = run.caller();
             let caught = catch_up(caller.as_ref(), &run.request_id()).await;
-            match (swept, caught) {
-                (Err(error), Err(other)) => Err(error.param("other", other.to_string())),
-                (swept, caught) => swept.and(caught),
-            }
+            together([ports, rows, caught])
         }
     })
+}
+
+fn together(outcomes: [Result<()>; 3]) -> Result<()> {
+    let mut errors = outcomes.into_iter().filter_map(Result::err);
+    let Some(first) = errors.next() else {
+        return Ok(());
+    };
+    let others: Vec<String> = errors.map(|error| error.to_string()).collect();
+    if others.is_empty() {
+        Err(first)
+    } else {
+        Err(first.param("other", others.join("; ")))
+    }
 }
 
 async fn catch_up(caller: &dyn Caller, request_id: &str) -> Result<()> {

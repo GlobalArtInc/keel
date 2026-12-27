@@ -8,6 +8,7 @@ mod held;
 mod keeper;
 mod list;
 mod port;
+mod removal;
 
 use keel::prelude::*;
 use keel::sdk::system::{Caller, PermissionCatalogue, Texts};
@@ -21,6 +22,7 @@ pub(crate) const MANAGE: &str = "containers.publication.manage";
 const ACCOUNT_DELETE: &str = "keel.account.delete";
 const POLLED: &str = "containers.container.polled";
 const OPERATION_CLOSE: &str = "containers.container.operation.close";
+const REMOVE: &str = "containers.container.remove";
 
 static MIGRATIONS: migrator::Migrations = migrator::embed!("$CARGO_MANIFEST_DIR/migrations")
     .table("keel_migration_containers_publication");
@@ -63,6 +65,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .within(ACCOUNT_DELETE, keeper::forget_account)
         .within(POLLED, follow::after_poll)
         .within(OPERATION_CLOSE, follow::after_operation)
+        .within(REMOVE, removal::before_removal)
         .contribute(job)
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
