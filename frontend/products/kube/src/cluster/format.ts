@@ -128,7 +128,10 @@ export function accessRows(account: AccountView, locale: string, t: Translate): 
   const granted = account.granted;
   const see =
     account.access === 'view' && named
-      ? [row('see', KEYS.seeIn, true, granted?.see), row('seeElsewhere', KEYS.seeElsewhere, false)]
+      ? [
+          row('see', KEYS.seeIn, true, granted?.see),
+          row('seeElsewhere', KEYS.seeElsewhere, false, granted?.elsewhere),
+        ]
       : [row('see', KEYS.see, true, granted?.see)];
   const wide = account.access === 'full' ? [KEYS.all, KEYS.allIn] : [KEYS.change, KEYS.changeIn];
   const change =
@@ -137,9 +140,11 @@ export function accessRows(account: AccountView, locale: string, t: Translate): 
       : named
         ? [
             row('change', wide[1], true, granted?.change),
-            row('changeElsewhere', KEYS.changeElsewhere, false),
+            row('changeElsewhere', KEYS.changeElsewhere, false, granted?.elsewhere),
           ]
         : [row('change', wide[0], true, granted?.change)];
+  const everything =
+    granted?.everything === true ? [row('all', KEYS.all, false, granted.everything)] : [];
   const covered = account.access === 'full' && !account.secrets;
   const secrets = row(
     'secrets',
@@ -153,7 +158,7 @@ export function accessRows(account: AccountView, locale: string, t: Translate): 
     account.terminal,
     account.access === 'full' && !account.terminal ? null : granted?.terminal,
   );
-  return [...see, ...change, secrets, terminal];
+  return [...see, ...change, ...everything, secrets, terminal];
 }
 
 export function accountNote(account: AccountView, t: Translate): string {

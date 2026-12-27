@@ -26,6 +26,7 @@ import {
   type AccessLevel,
   type AccountView,
   type ClusterPage,
+  type GrantedView,
 } from './cluster/cluster';
 import { KubeClusterComponent } from './cluster/cluster.component';
 import {
@@ -57,6 +58,8 @@ function ok(data: unknown): Envelope {
 
 type RightsCase = [AccessLevel, string[], boolean, string[]];
 
+type LeftCase = [AccessLevel, string[], GrantedView, string[]];
+
 type StateCase = [boolean, boolean | null | undefined, boolean, AccessState];
 
 const STATES: StateCase[] = [
@@ -84,6 +87,33 @@ const RIGHTS: RightsCase[] = [
     'full',
     ['shop'],
     false,
+    ['see:yes', 'change:yes', 'changeElsewhere:no', 'secrets:no', 'terminal:no'],
+  ],
+];
+
+const LEFT: LeftCase[] = [
+  [
+    'work',
+    [],
+    { change: true, everything: true },
+    ['see:yes', 'change:yes', 'all:extra', 'secrets:no', 'terminal:no'],
+  ],
+  [
+    'full',
+    ['shop'],
+    { change: true, everything: true, elsewhere: true },
+    ['see:yes', 'change:yes', 'changeElsewhere:extra', 'all:extra', 'secrets:no', 'terminal:no'],
+  ],
+  [
+    'view',
+    ['shop'],
+    { change: false, everything: false, elsewhere: true },
+    ['see:yes', 'seeElsewhere:extra', 'change:no', 'secrets:no', 'terminal:no'],
+  ],
+  [
+    'work',
+    ['shop'],
+    { change: true, everything: null, elsewhere: null },
     ['see:yes', 'change:yes', 'changeElsewhere:no', 'secrets:no', 'terminal:no'],
   ],
 ];
@@ -507,6 +537,17 @@ describe('the page of a cluster', () => {
 
     expect(listed(account)).toEqual(expected);
   });
+
+  it.each(LEFT)(
+    'tells of the rights left beyond %s in %j by %j',
+    (access, namespaces, left, expected) => {
+      const granted = { see: true, secrets: false, terminal: false, ...left };
+
+      const account = { own: true, access, namespaces, secrets: false, terminal: false, granted };
+
+      expect(listed(account)).toEqual(expected);
+    },
+  );
 
   it.each(STATES)(
     'tells chosen %s with granted %s of own account %s as %s',

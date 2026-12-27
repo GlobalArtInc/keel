@@ -133,6 +133,8 @@ struct GrantedView {
     change: Option<bool>,
     secrets: Option<bool>,
     terminal: Option<bool>,
+    everything: Option<bool>,
+    elsewhere: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -504,14 +506,21 @@ impl Shown {
     }
 
     fn weigh(&mut self, held: Held) {
-        let answers = [&held.see, &held.change, &held.secrets, &held.terminal];
+        let answers = [
+            &held.see,
+            &held.change,
+            &held.secrets,
+            &held.terminal,
+            &held.everything,
+            &held.elsewhere,
+        ];
         let failed = answers
             .into_iter()
             .flatten()
             .find_map(|answer| answer.as_ref().err());
         if let Some(error) = failed {
             self.miss(Part::Rights, error);
-        } else if answers.into_iter().any(Option::is_none) {
+        } else if !held.is_complete {
             self.unread.push(Part::Rights);
         }
         let told = |answer: Judged| answer.and_then(Result::ok);
@@ -521,6 +530,8 @@ impl Shown {
                 change: told(held.change),
                 secrets: told(held.secrets),
                 terminal: told(held.terminal),
+                everything: told(held.everything),
+                elsewhere: told(held.elsewhere),
             };
         }
     }

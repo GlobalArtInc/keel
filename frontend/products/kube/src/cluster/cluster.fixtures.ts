@@ -228,6 +228,15 @@ export const LEFTOVER: ClusterPage = {
   },
 };
 
+export const EXTRA_RIGHTS: ClusterPage = {
+  ...FULL,
+  account: {
+    ...ACCOUNT,
+    namespaces: null,
+    granted: { see: true, change: true, secrets: false, terminal: false, everything: true },
+  },
+};
+
 export const REFUSED_FILE: ClusterPage = {
   ...FULL,
   account: { ...ACCOUNT, own: false, granted: { see: true, change: false, secrets: false } },
