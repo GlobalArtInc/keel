@@ -52,8 +52,8 @@ let fluxTables = 0;
             @for (item of items(); track placeOf(item)) {
               <tr [attr.data-flux]="placeOf(item)">
                 <td>{{ item.name }}</td>
-                <td>{{ item.namespace }}</td>
-                <td>{{ item.url }}</td>
+                <td [attr.data-label]="t(keys.namespace)">{{ item.namespace }}</td>
+                <td [attr.data-label]="t(keys.address)">{{ item.url }}</td>
                 <td class="number">
                   @if (item.added) {
                     <span class="added">{{ t(keys.added) }}</span>
@@ -118,7 +118,7 @@ let fluxTables = 0;
       white-space: nowrap;
     }
   `,
-  styleUrl: '../shared/table.css',
+  styleUrls: ['../shared/table.css', '../shared/stacked.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeChartFluxComponent implements OnInit {

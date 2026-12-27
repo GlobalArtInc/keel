@@ -398,7 +398,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
-  styleUrls: ['../shared/page.css', '../shared/aside.css'],
+  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/aside.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;

@@ -167,6 +167,21 @@ describe('the screen that connects a cluster', () => {
     );
   });
 
+  it('sends the level chosen by its radio button', async () => {
+    const { fixture, element, client, screen } = await render({ [CLUSTER_CREATE]: ok({}) });
+    element
+      .querySelector<HTMLInputElement>('[data-field="access"] [data-choice="work"] input')
+      ?.click();
+    screen.name.setValue('office-k8s');
+    screen.server.setValue(SERVER);
+    screen.answer.setValue(ANSWER);
+    await settle(fixture);
+
+    await screen.connect();
+
+    expect(client.callsOf(CLUSTER_CREATE)[0].params).toMatchObject({ access: 'work' });
+  });
+
   it('shows the error of a namespace at its field', async () => {
     const { element, screen } = await render({
       [CLUSTER_MANIFEST]: failed({
@@ -342,7 +357,9 @@ describe('the screen that connects a cluster', () => {
     expect(element.querySelector('[data-field="server"]')).toBeNull();
     expect(client.callsOf(CLUSTER_CHECK)).toHaveLength(1);
     expect(screen.errors().context).toBe(CHOICE_ERROR);
-    const radios = [...element.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    const radios = [
+      ...element.querySelectorAll<HTMLInputElement>('keel-kube-contexts input[type="radio"]'),
+    ];
     expect(radios.map((radio) => radio.disabled)).toEqual([false, true]);
     expect(element.querySelector('[data-context="bad"]')?.textContent).toContain(
       'kube.cluster.error.context.exec',

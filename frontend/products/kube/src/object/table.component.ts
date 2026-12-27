@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { PhxTooltipDirective } from '@globalart/phoenix-ui';
 import type { Column, Detail, Row } from './format';
 import type { Opening } from './object';
@@ -7,7 +7,7 @@ import type { Opening } from './object';
   selector: 'keel-kube-object-table',
   imports: [PhxTooltipDirective],
   template: `
-    <table>
+    <table [class.stacks]="stacks()">
       <thead>
         <tr>
           @for (column of columns(); track $index) {
@@ -21,7 +21,12 @@ import type { Opening } from './object';
         @for (row of rows(); track $index) {
           <tr [attr.data-row]="row.id">
             @for (cell of row.cells; track $index) {
-              <td [class.number]="columns()[$index].number" [class.wide]="columns()[$index].wide">
+              <td
+                [class.number]="columns()[$index].number"
+                [class.wide]="columns()[$index].wide"
+                [class.whole]="columns()[$index].whole"
+                [attr.data-label]="$index ? columns()[$index].label : null"
+              >
                 @if (cell.open; as open) {
                   <button type="button" class="link" (click)="opened.emit(open)">
                     {{ cell.text }}
@@ -91,6 +96,44 @@ import type { Opening } from './object';
       overflow-wrap: anywhere;
       border-top: 1px solid var(--phx-line);
     }
+    .whole {
+      overflow-wrap: normal;
+    }
+    @media (max-width: 640px) {
+      table.stacks,
+      .stacks tbody,
+      .stacks tr,
+      .stacks td {
+        display: block;
+      }
+      .stacks thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .stacks tr {
+        padding: 10px 0;
+        border-bottom: 1px solid var(--phx-line);
+      }
+      .stacks tr:first-child {
+        padding-top: 0;
+      }
+      .stacks tr:last-child {
+        padding-bottom: 0;
+        border-bottom: 0;
+      }
+      .stacks td {
+        padding: 2px 0;
+        text-align: left;
+        border-bottom: 0;
+      }
+      .stacks td[data-label]::before {
+        color: var(--phx-ink-muted);
+        content: attr(data-label) ': ';
+      }
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -100,4 +143,6 @@ export class KubeObjectTableComponent {
   readonly details = input<readonly Detail[]>([]);
 
   readonly opened = output<Opening>();
+
+  protected readonly stacks = computed(() => this.columns().some((column) => column.lead));
 }
