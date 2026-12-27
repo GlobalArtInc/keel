@@ -15,6 +15,8 @@ const DOWNLOAD_ROUTE: &str = "/api/v1/x/task/download";
 
 async fn boot() -> Harness {
     Harness::new()
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
         .module(&keel_system::tasks::MODULE)
         .module(&MODULE)
         .boot()

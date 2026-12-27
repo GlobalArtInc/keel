@@ -1026,7 +1026,7 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 | `notify` | In-app notifications, problem registry, delivery channels | M3 |
 | `webhooks` | Outgoing subscriptions to events | M3 |
 | `update` | Channel check, update as a task, rollback, the pre-update dump | M4 |
-| `backup` | Backup as a task, the list of archives, restore at the next start | M4 |
+| `backup` | Backup as a task, the list of archives, restore at the next start, copies of archives in S3 storages | M4 |
 | `plugins` | Extensions without a rebuild, in any language | M7 |
 | `peers` | Neighbouring installations: pairing, peer tokens, on-behalf calls, event delivery, shared identity | M6 |
 | `svc` | Services for billing: the kinds products contribute, their catalogue and functions | M6 |
@@ -1618,8 +1618,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   table that does not carry the module's prefix (`dns_zone` for `dns`). The kernel
   provides `dyn Backups` as a platform service, so the module reaches the archive writer without
   depending on the kernel. The archive has one target, the local directory
-  `<data_dir>/backups/`. Storages in other places can be connected and checked, see below, but no
-  copy is sent to them yet, neither by this module nor by `hosting-backup`.
+  `<data_dir>/backups/`. Copies of archives can be sent to storages in other places, see below, but
+  neither this module nor `hosting-backup` hands its archives over yet.
 - The home page reads the last channel check from the table `update_check`, written by every
   check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
   newest version with a tone, `null` without an answer about the running version, time of the
@@ -1641,9 +1641,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   for the form and never gives the secret key, `backup.storage.password` puts all keys of a storage
   under a new password, `backup.storage.key` hands over the file of the current key,
   `backup.storage.options` offers the storages to other forms, and `backup.storage.delete` with
-  `backup.storage.preview` disconnects them. A storage that has copies or rules is refused with
-  their numbers; the question is asked in one place, `Held`, and is always answered with zero until
-  there are such tables.
+  `backup.storage.preview` disconnects them. `Held` answers in one place what stands on a storage.
+  Rules hold it back, and their number is zero until there is such a table. Copies do not: the
+  question before the deletion says how many stay in the bucket.
 - A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction
   may wait for it. So the three forms and the screen `backup.storage.check` are functions of the mode
   `read` that ask the storage first and then write through internal functions:
@@ -1651,7 +1651,17 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   `backup.storage.checked`. The journal shows these four, the deletion and every download of a key
   file. A token that only reads is refused before anything is sent. A form that writes key files runs
   to its end in a task of its own, even when the browser has gone.
-- `StorageProbe` in the `api` of the module replaces the client of the storages in tests.
+- The copies in the storages are in the table `backup_copy`
+  ([04-storage.md](04-storage.md#sending-of-the-copies)). Another module reaches them through the
+  service `Copies` in the `api`: `queue` hands an archive over (`Parcel`), `of` tells the states of
+  the copies of some archives, `forget` has them removed and `release` keeps them until an instant,
+  without their account. All four work on the connection or the transaction of the caller. The
+  functions `backup.copy.send`, `backup.copy.clean` and `backup.copy.pass` are internal. The first
+  two are tasks of the mode `read`, because no transaction may wait for the network. The module
+  requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and `notify` for the
+  problem of a storage that is down or full.
+- `StorageProbe` in the `api` of the module replaces the client in tests for the check of a storage
+  and for the key files. The copies always go through the client itself.
 - `doctor` and the log tail are functions of the kernel module `keel`, `keel.doctor.run` and
   `keel.logs.tail` behind the screen "Health", because the registrar admits a function only
   under its module's prefix. The full procedure, restore and support bundle are in

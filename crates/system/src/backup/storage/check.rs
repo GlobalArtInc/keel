@@ -177,7 +177,7 @@ impl ListSource for Checking {
     }
 }
 
-fn state_after(failed: Option<&(Step, Fault)>) -> &'static str {
+pub(super) fn state_after(failed: Option<&(Step, Fault)>) -> &'static str {
     match failed {
         None | Some((Step::Delete, _)) => WORKS,
         Some((_, Fault::NoRoom)) => FULL,

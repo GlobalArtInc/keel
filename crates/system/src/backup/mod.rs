@@ -26,7 +26,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "backup",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["task"],
+    requires: &["cron", "notify", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -59,7 +59,11 @@ mod tests {
     fn the_module_registers_its_functions_behind_the_kernel_seams() {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
-        let mut names: Vec<&str> = FUNCTIONS.into_iter().chain(storage::FUNCTIONS).collect();
+        let mut names: Vec<&str> = FUNCTIONS
+            .into_iter()
+            .chain(storage::FUNCTIONS)
+            .chain(storage::copy::FUNCTIONS)
+            .collect();
         names.sort_unstable();
         assert_eq!(
             registrar.function_names().into_iter().collect::<Vec<_>>(),
@@ -68,7 +72,7 @@ mod tests {
         let registrations = registrar
             .into_registrations()
             .expect("the registrations are valid");
-        assert_eq!(registrations.requires.len(), 6);
+        assert_eq!(registrations.requires.len(), 7);
         assert_eq!(registrations.menu.len(), 1);
         assert_eq!(registrations.menu[0].path(), MENU_PATH);
         assert_eq!(registrations.menu[0].func(), LIST);
@@ -77,6 +81,6 @@ mod tests {
             MODULE.migrations.map(|migrations| migrations.ledger()),
             Some("keel_migration_backup")
         );
-        assert_eq!(MODULE.requires, ["task"]);
+        assert_eq!(MODULE.requires, ["cron", "notify", "task"]);
     }
 }
