@@ -17,7 +17,7 @@ export interface HitClick {
   template: `
     @if (hits().length > 0) {
       <ul [attr.aria-label]="label()">
-        @for (hit of hits(); track hit.area + hit.func) {
+        @for (hit of hits(); track hit.area + hit.key) {
           <li>
             <a
               class="hit"

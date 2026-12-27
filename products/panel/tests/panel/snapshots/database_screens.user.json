@@ -910,6 +910,12 @@
                 "string",
                 "null"
               ]
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

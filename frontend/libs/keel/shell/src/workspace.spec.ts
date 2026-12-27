@@ -720,6 +720,23 @@ describe('the open pages workspace', () => {
     expect(keel.listState(id, 'dns.zone.edit')).toBeNull();
   });
 
+  it('names the list of a section that grows apart for each value of the parameter', () => {
+    const [group] = SECTIONED;
+    const [section] = group.items;
+    const growth = { func: 'dns.kind.options', to: 'dns.object.list', param: 'kind' };
+    const grown = { path: 'dns/zones/kinds', label: 'dns.kinds', func: 'dns.zone.list', growth };
+    const items = [{ ...section, children: [...(section.children ?? []), grown] }];
+    payload.set(bootAs(ADMIN, [], [{ ...group, items }]));
+    const keel = workspace();
+
+    expect(keel.listName('dns.object.list', { kind: 'a|b', cluster: 'c1' })).toBe(
+      'dns.object.list:a%7Cb',
+    );
+    expect(keel.listName('dns.zone.list', { kind: 'zones' })).toBe('dns.zone.list:zones');
+    expect(keel.listName('dns.zone.list', { cluster: 'c1' })).toBe('dns.zone.list');
+    expect(keel.listName('note.list', { kind: 'zones' })).toBe('note.list');
+  });
+
   it('a click on a section in the menu opens its first tab while its open tab stays the only one', async () => {
     payload.set(bootAs(ADMIN, [], SECTIONED));
     const keel = workspace();

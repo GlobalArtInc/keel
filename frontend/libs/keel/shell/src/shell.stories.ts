@@ -1,6 +1,13 @@
 import type { Routes } from '@angular/router';
 import { KeelClient, type TaskRow } from '@globalart/keel/client';
-import type { BootMenuGroup, Boot, Choices, Descriptor, HomePayload } from '@globalart/keel/meta';
+import type {
+  BootMenuGroup,
+  Boot,
+  Choice,
+  Choices,
+  Descriptor,
+  HomePayload,
+} from '@globalart/keel/meta';
 import { KeelScreenComponent, SCREEN_PATH } from '@globalart/keel/renderer';
 import {
   ACCOUNT_ID,
@@ -255,6 +262,91 @@ const BRANCHED_MENU: BootMenuGroup = {
   ],
 };
 
+const GROWN_MESSAGES = {
+  ...en,
+  story: {
+    menu: {
+      title: 'Kubernetes',
+      cluster: 'Cluster',
+      notes: 'Overview',
+      custom: 'Custom',
+      definitions: 'Definitions',
+      autoscalers: 'Vertical Pod Autoscalers',
+    },
+  },
+};
+
+const GROWN_MENU: BootMenuGroup = {
+  id: 'story',
+  label: 'story.menu.title',
+  icon: 'ship-wheel',
+  items: [
+    {
+      path: 'story/area',
+      label: 'story.menu.title',
+      func: 'note.list',
+      icon: 'ship-wheel',
+      own_menu: true,
+      switcher: { label: 'story.menu.cluster', func: 'kube.cluster.options', param: 'cluster' },
+      children: [
+        { path: 'story/area/notes', label: 'story.menu.notes', func: 'note.list' },
+        {
+          path: 'story/area/autoscalers',
+          label: 'story.menu.autoscalers',
+          func: 'kube.vpa.list',
+          scoped: true,
+        },
+        {
+          path: 'story/area/custom',
+          label: 'story.menu.custom',
+          func: 'kube.definition.list',
+          icon: 'puzzle',
+          growth: { func: 'kube.custom.options', to: 'kube.custom.list', param: 'kind' },
+          children: [
+            {
+              path: 'story/area/custom/definitions',
+              label: 'story.menu.definitions',
+              func: 'kube.definition.list',
+              scoped: true,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+function kind(group: string, value: string, label: string): Choice {
+  return { group, value: `${value}.${group}`, label };
+}
+
+const GROWN_CALLS: Record<string, CannedAnswer> = {
+  ...CALLS,
+  'kube.cluster.options': okEnvelope({
+    data: [{ value: 'c1', label: 'production', tone: 'success' }],
+    more: false,
+  }),
+  'kube.custom.options': okEnvelope({
+    data: [
+      kind('acme.cert-manager.io', 'challenges', 'Challenge'),
+      {
+        ...kind('autoscaling.k8s.io', 'verticalpodautoscalers', 'Vertical Pod Autoscaler'),
+        to: 'kube.vpa.list',
+      },
+      kind(
+        'autoscaling.k8s.io',
+        'verticalpodautoscalercheckpoints',
+        'Vertical Pod Autoscaler Checkpoint',
+      ),
+      kind('cert-manager.io', 'certificates', 'Certificate'),
+      kind('gateway.networking.k8s.io', 'httproutes', 'HTTP Route'),
+      kind('monitoring.coreos.com', 'servicemonitors', 'Service Monitor'),
+      kind('postgresql.cnpg.io', 'clusters', 'Cluster'),
+    ],
+    more: false,
+  }),
+};
+
 function routesTo(home: string): Routes {
   return [
     { path: SCREEN_PATH, children: screenRoutes([]) },
@@ -412,6 +504,41 @@ export const ProductMenuBranch: Story = {
     await expect(records).toHaveAttribute('aria-expanded', 'true');
     await userEvent.click(access);
     await expect(records).toHaveAttribute('aria-expanded', 'false');
+  },
+};
+
+export const ProductMenuGrown: Story = {
+  decorators: [
+    withKeel({
+      boot: { ...speaking(KEEL_BOOT.two, 'en'), menu: [GROWN_MENU] },
+      calls: GROWN_CALLS,
+      messages: GROWN_MESSAGES,
+      routes: routesTo('note.list'),
+    }),
+  ],
+  loaders: [
+    () => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('keel.workspace.') || key.startsWith('keel.menu.')) {
+          localStorage.removeItem(key);
+        }
+      }
+      return Promise.resolve({});
+    },
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: 'Custom' }));
+    const group = await canvas.findByRole('button', { name: 'autoscaling.k8s.io' });
+    await userEvent.click(group);
+    const first = canvas.getByRole('link', { name: 'Vertical Pod Autoscaler' });
+    await userEvent.click(first);
+    await waitFor(() => expect(first).toHaveAttribute('aria-current', 'page'));
+    await expect(group).toHaveAttribute('aria-expanded', 'true');
+    await expect(canvas.getByRole('button', { name: 'cert-manager.io' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
   },
 };
 

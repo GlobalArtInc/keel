@@ -22,6 +22,7 @@ export interface KeelWorkspaceHost {
   address?(url: string): string;
   replace?(url: string): Promise<boolean>;
   readonly refreshes: Observable<void>;
+  listName?(func: string, params: Record<string, unknown>): string;
   listState(tab: string, func: string): WorkspaceListState | null;
   saveListState(tab: string, func: string, state: WorkspaceListState): void;
 }

@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn private_and_loopback_addresses_are_local_and_everything_else_is_public() {
         for value in [
-            "10.152.10.181",
+            "10.20.0.5",
             "172.16.0.1",
             "172.31.255.255",
             "192.168.1.1",
