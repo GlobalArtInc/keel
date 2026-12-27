@@ -265,16 +265,16 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   kinds a cluster defines itself. `func` is an `options` function that takes the parameter of the
   switcher in its `scope`, and each of its choices is one entry: `label` is its text as it is shown,
   `group` the name it stands under, and `value` goes into the parameter `param` of the list `to`,
-  next to the choice of the switcher. The order is that of the function, which keeps the choices of
-  one group together. The entries stand under the declared ones, and a branch of which the caller
-  sees none of the declared ones is left out as before. `/boot` serves it as `growth`, with
-  `narrowed` when `to` takes the parameter of `.narrow`, and without it to a caller who may not call
-  `func` or `to`. The value comes back from the address, where the caller may write anything, so
-  `to` checks it by itself.
-  A plugin declares plain nodes only
-  ([10-contracts.md](10-contracts.md)). When a divided entry is left out for a caller, its line moves
-  to the next shown entry or branch of the same menu, and is dropped when that one comes first or
-  there is none.
+  next to the choice of the switcher. A choice with `to` of its own opens that function instead,
+  with the same parameters; the freeze cannot see it, so the module answers for it. The order is
+  that of the function, which keeps the choices of one group together. The entries stand under the
+  declared ones, and a branch of which the caller sees none of the declared ones is left out as
+  before. `/boot` serves it as `growth`, with `narrowed` when `to` takes the parameter of `.narrow`,
+  and without it to a caller who may not call `func` or `to`. The value comes back from the address,
+  where the caller may write anything, so `to` checks it by itself. A plugin declares plain nodes
+  only ([10-contracts.md](10-contracts.md)). When a divided entry is left out for a caller, its line
+  moves to the next shown entry or branch of the same menu, and is dropped when that one comes first
+  or there is none.
 - i18n dictionaries per language, `r.i18n("en", ...)`; key names follow the convention in
   [08-frontend.md](08-frontend.md).
 - Permission keys with their default levels,
