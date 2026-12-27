@@ -48,7 +48,7 @@ interface AreaRow {
         <span class="mark" aria-hidden="true">{{ brand().initial }}</span>
       }
     </a>
-    <nav [attr.aria-label]="label()">
+    <nav [attr.aria-label]="label()" (mouseleave)="leaveAreas.emit()">
       @for (row of rows(); track row.area.id) {
         @if (row.area.divided) {
           <hr aria-hidden="true" />
@@ -62,7 +62,7 @@ interface AreaRow {
           [attr.aria-current]="row.area.current ? 'true' : null"
           [title]="row.area.label"
           (click)="openArea.emit({ event: $event, area: row.area })"
-          (mouseenter)="reachArea.emit()"
+          (mouseenter)="reachArea.emit(row.area.id)"
           (keydown)="move($event, $index)"
         >
           <phx-icon [name]="row.area.icon ?? 'component'" [size]="24" />
@@ -219,7 +219,8 @@ export class KeelAreasComponent {
   readonly home = input.required<boolean>();
   readonly openArea = output<AreaClick>();
   readonly openHome = output<MouseEvent>();
-  readonly reachArea = output<void>();
+  readonly reachArea = output<string>();
+  readonly leaveAreas = output<void>();
 
   private readonly links = viewChildren<ElementRef<HTMLAnchorElement>>('link');
 

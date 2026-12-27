@@ -1177,9 +1177,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   screen that was turned off is not returned to. The highlighted entry
   is that of the active function, else of the nearest earlier tab of the block. The sign, or the name
   in the header when there is no strip, is a link to `/`. On the home screen the sign has
-  `aria-current="page"`. The menu shows the area opened last, while the strip marks an area, by its
+  `aria-current="page"`. The menu shows the area shown last, while the strip marks an area, by its
   background and `aria-current`, only when the open screen belongs to it, so on the home screen none
-  is marked, and with a strip the menu is folded there.
+  is marked, and with a strip the menu is folded there. There, except on a phone, the menu that slides
+  out is that of the area under the pointer, and once it is out another area takes it only after the
+  pointer has rested 120 ms on it, so a slanted way to an entry changes nothing; pointing opens no
+  address and no tab, and the sign keeps the area shown last.
 - A section without `own_menu` of which the caller sees two or more entries is a branch of the menu of
   its area, and so is a section of a section with `own_menu`; `/boot` serves a section without
   `own_menu` that has one visible entry as that entry. A branch header opens and closes the branch and
