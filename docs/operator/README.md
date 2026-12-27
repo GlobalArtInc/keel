@@ -648,6 +648,10 @@ The backup of the installation, `keel backup`, does not hold the PostgreSQL data
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
+Keel never removes the archives of `keel backup`. The copies of the database it takes itself before
+an update and before a restart it also removes itself, each kind on its own: the newest copy of the
+version just updated from or restarted stays, and the newest one of each of the two highest of the
+other versions.
 An update drains the task queue, takes a dump of the database, hands the new version to the root
 unit and keeps the previous version for a rollback. It reads only a head of the release channel
 that is signed and has not expired. After an update three versions stay on the host: the current
