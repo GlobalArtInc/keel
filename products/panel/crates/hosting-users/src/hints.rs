@@ -13,6 +13,7 @@ const KEY_DEFAULT: &str = "hosting.user.hint.default";
 const KEY_IN_USE: &str = "hosting.user.hint.inUse";
 const KEY_CONFIRMED: &str = "hosting.user.hint.confirmed";
 const KEY_UNCONFIRMED: &str = "hosting.user.hint.unconfirmed";
+const KEY_NOT_FOUND: &str = "hosting.user.hint.notFound";
 const KEY_MIN_LENGTH: &str = "hosting.user.hint.minLength";
 const KEY_LINK: &str = "hosting.user.hint.mailLinkValid";
 const KEY_OWNER: &str = "hosting.user.hint.ownerLogin";
@@ -62,6 +63,10 @@ pub(crate) fn email_standing<P>(call: &Call<P>, verified: bool) -> Result<String
         },
         json!({}),
     )
+}
+
+pub(crate) fn not_found_yet<P>(call: &Call<P>) -> Result<String> {
+    say(call, KEY_NOT_FOUND, json!({}))
 }
 
 pub(crate) async fn min_length<P>(call: &Call<P>) -> Result<Option<String>> {

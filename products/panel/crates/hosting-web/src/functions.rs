@@ -28,7 +28,7 @@ const OPEN_ZONE: &str = "hosting.site.open_zone";
 const PHP: &str = "hosting.site.php";
 const EXISTS: &str = "hosting.site.error.exists";
 pub(crate) const USER: &str = "hosting.site.error.user";
-const USER_PENDING: &str = "hosting.site.error.user_pending";
+pub(crate) const USER_PENDING: &str = "hosting.site.error.user_pending";
 pub(crate) const SITE_ID: &str = "hosting.site.error.site_id";
 const FOREIGN_ZONE: &str = "hosting.site.error.foreign_zone";
 const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
@@ -622,7 +622,7 @@ async fn owner_of<P>(call: &Call<P>, user: &Id) -> Result<HostingUser> {
 }
 
 pub(crate) fn ready(owner: HostingUser) -> Result<HostingUser> {
-    if owner.home.is_none() {
+    if owner.home.is_none() || !owner.confirmed {
         return Err(KeelError::conflict(USER_PENDING)
             .field("user")
             .param("user", owner.name.as_str()));

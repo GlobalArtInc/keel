@@ -47,7 +47,7 @@ struct UserEdit {
     owner_login: Option<String>,
     #[schemars(length(min = 1, max = 64), extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "help": "hosting.user.hint.signIn", "helpFrom": "loginHint" })))]
     login: Option<String>,
-    #[schemars(length(max = 4096))]
+    #[schemars(length(max = 4096), extend("x-ui" = json!({ "helpFrom": "homeHint" })))]
     home: Option<String>,
     #[schemars(length(max = 200), extend("x-keel" = json!({ "level": "reseller" })))]
     password_set: Option<String>,
@@ -125,6 +125,7 @@ struct Values {
     id: String,
     name: String,
     home: Option<String>,
+    home_hint: Option<String>,
     shell: bool,
     state: String,
     full_name: Option<String>,
@@ -414,6 +415,9 @@ async fn read(call: &Call<Pick>, offered: &Offered) -> Result<Values> {
                 .clone()
                 .unwrap_or_else(|| hint::home_path(&naming, &row.name)),
         ),
+        home_hint: user::uncompared(&row)
+            .then(|| hint::not_found_yet(call))
+            .transpose()?,
         shell: row.shell,
         state: row.state.clone(),
         full_name: row.full_name.clone(),

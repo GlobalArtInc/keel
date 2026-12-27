@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel::sdk::system::{Reach, ReachCaller, SignInReach};
 
 use crate::api::{FIGURE_DATABASES, FIGURE_SITES, FIGURES, HostNaming, HostingUserFigure};
+use crate::confirm::{MISSING, TAKEN};
 use crate::host::EXISTS;
 use crate::user;
 
@@ -14,6 +15,8 @@ pub(crate) const NO_SIGN_IN: &str = "none";
 pub(crate) const PROBLEM_EXISTS: &str = "exists";
 pub(crate) const PROBLEM_POLICY: &str = "policy";
 pub(crate) const PROBLEM_FAILED: &str = "failed";
+pub(crate) const PROBLEM_MISSING: &str = "missing";
+pub(crate) const PROBLEM_UNCONFIRMED: &str = "unconfirmed";
 pub(crate) const HOST_POLICY: &str = "host.error.policy";
 
 #[derive(Serialize, JsonSchema)]
@@ -185,7 +188,12 @@ impl ListSource for Rows {
 impl UserRow {
     fn of(row: user::Model, own_account: bool) -> Self {
         Self {
-            problem: row.error.as_deref().map(problem_of).map(str::to_owned),
+            problem: row
+                .error
+                .as_deref()
+                .map(problem_of)
+                .or_else(|| user::uncompared(&row).then_some(PROBLEM_UNCONFIRMED))
+                .map(str::to_owned),
             sign_in: if row.principal_id.is_some() {
                 SIGN_IN
             } else {
@@ -252,8 +260,9 @@ pub(crate) fn shown(mut row: user::Model, masked: bool) -> user::Model {
 
 fn problem_of(key: &str) -> &'static str {
     match key {
-        EXISTS => PROBLEM_EXISTS,
+        EXISTS | TAKEN => PROBLEM_EXISTS,
         HOST_POLICY => PROBLEM_POLICY,
+        MISSING => PROBLEM_MISSING,
         _ => PROBLEM_FAILED,
     }
 }
@@ -364,6 +373,7 @@ mod tests {
             state: user::STATE_ACTIVE.to_owned(),
             error: None,
             on_host: Some(true),
+            confirmed: true,
             principal_id: principal.map(|id| id.to_string()),
             full_name: None,
             comment: None,
@@ -455,6 +465,7 @@ mod tests {
             state: user::STATE_ERROR.to_owned(),
             error: Some(HOST_POLICY.to_owned()),
             on_host: Some(false),
+            confirmed: true,
             principal_id: None,
             full_name: None,
             comment: None,
@@ -479,7 +490,9 @@ mod tests {
     #[test]
     fn a_stored_error_key_turns_into_a_word_of_the_list() {
         assert_eq!(problem_of(EXISTS), PROBLEM_EXISTS);
+        assert_eq!(problem_of(TAKEN), PROBLEM_EXISTS);
         assert_eq!(problem_of(HOST_POLICY), PROBLEM_POLICY);
+        assert_eq!(problem_of(MISSING), PROBLEM_MISSING);
         assert_eq!(problem_of("host.error.exec_failed"), PROBLEM_FAILED);
         assert_eq!(problem_of("host.error.timeout"), PROBLEM_FAILED);
         assert_eq!(problem_of("host.error.busy"), PROBLEM_FAILED);

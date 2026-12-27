@@ -975,8 +975,16 @@ account the agent made outlives the move to `error`, so "Retry" can still finish
 row is deleted, the account made for it is removed once the agent names the same uid, gid and home,
 and any other account is left alone; a removal that fails is repeated with the same pauses and the
 same limit, and the log then names the account and its uid. A restart loses this memory, so the rows
-it finds `pending` go to `error` as said above. A shell changed while the account is being made is applied by
-the create hook once it has made it. The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and
+it finds `pending` go to `error` as said above. When the panel remembers no such answer and the row
+has no mark `confirmed`, which its creation or the comparison after a restore sets
+([09-operations.md](09-operations.md)), its deletion first asks `host.user.get` and removes the
+account only when the agent names one in the uid range with the home of the row. A row without a
+home, whose create was never answered, takes the home the panel gives the name today: under bare
+names the path in the home root that `host.user.check` tells, and on a strict host, where the agent
+does not tell the path of its root, a directory of the name `keel-panel-<name>`. Otherwise nothing is
+removed and the log gives the reason. A lock, an unlock and a shell of a row without the mark ask the
+same before they are sent, while the row is held. A shell changed while the account is being made is
+applied by the create hook once it has made it. The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and
 the name, from its call to the agent until it records `on_host`, and a removal holds the same lock
 while it looks and while it calls: when another row of that name has made its account by then, the
 removal sends nothing and leaves a warning, and a create that finds its row deleted removes the
@@ -1992,7 +2000,8 @@ A block that was refused stays as it was and is tried again after 30 seconds and
 intervals, up to an hour. Where the block in force does not check the document root, the log says so at
 the level of an error with the domain, and the problem `hosting.site.outdated`, critical and for the
 admins alone, names the site and the reason. It closes with the next poll after a block of the site was
-accepted, by a retry or by an edit, or after the site was deleted. While the agent does not answer at
+accepted, by a retry or by an edit, or after the site was deleted. A
+site whose block is not on the host has no such problem, even when its user is missing too. While the agent does not answer at
 all, nothing is known of the blocks: the log says that, and the open problems stand. A
 `panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text and
 has to be brought up to date by hand.

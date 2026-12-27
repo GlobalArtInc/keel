@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::path::Path;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -45,6 +46,7 @@ pub(crate) struct Effects {
 
 struct Settled {
     locked: bool,
+    adopted: bool,
     shell: bool,
 }
 
@@ -57,6 +59,26 @@ enum Recorded {
 pub(crate) struct Dropped {
     pub(crate) id: String,
     pub(crate) name: String,
+    pub(crate) home: Option<String>,
+    pub(crate) confirmed: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Claim<'a> {
+    Confirmed,
+    Made(&'a User),
+    Home(&'a str),
+    Unplaced,
+}
+
+impl<'a> Claim<'a> {
+    fn of(confirmed: bool, home: Option<&'a str>) -> Self {
+        match home {
+            _ if confirmed => Self::Confirmed,
+            Some(home) => Self::Home(home),
+            None => Self::Unplaced,
+        }
+    }
 }
 
 enum Outcome {
@@ -242,7 +264,8 @@ impl Effects {
                     "the hosting user was deleted while the host agent made its account; the account is removed again"
                 );
                 self.making.lose_row(id);
-                self.remove_one(db, origin, &made.name, Some(&made)).await?;
+                self.remove_one(db, origin, &made.name, Claim::Made(&made))
+                    .await?;
             }
             Outcome::Made(made) => {
                 if made.locked {
@@ -250,6 +273,8 @@ impl Effects {
                         id,
                         "the account of the hosting user was suspended while the host agent made it; the new account is locked"
                     );
+                }
+                if made.locked || made.adopted {
                     self.touch(db, origin, id, Touch::State).await?;
                 }
                 if made.shell {
@@ -272,7 +297,11 @@ impl Effects {
         if row.state != user::STATE_PENDING {
             return match told {
                 Some(Told::Made(made)) if user::usable(&row) => {
-                    Ok(Outcome::Made(self.settle(db, id, &made.shell).await?))
+                    let settled = self.settle(db, id, &made.shell).await?;
+                    Ok(Outcome::Made(Settled {
+                        adopted: true,
+                        ..settled
+                    }))
                 }
                 _ => Ok(Outcome::Over),
             };
@@ -284,17 +313,28 @@ impl Effects {
         let host = self.host.on(origin.clone());
         let users = host.users();
         let asked = users.create(&row.name, Some(shell_of(row.shell)), Some(&home));
+        let own = |found: &User| row.home.as_deref() == Some(found.home.as_str());
+        let mut adopted = false;
         let made = match told {
             Some(Told::Lost(code, key)) => Err(KeelError::with_key(code, key)),
             Some(Told::Made(before)) => match asked.await {
-                Ok(answer) => Ok(Created {
-                    created: answer.created || same(&before, &answer.item),
-                    item: answer.item,
-                }),
+                Ok(answer) => {
+                    adopted = !answer.created && own(&answer.item);
+                    Ok(Created {
+                        created: answer.created || same(&before, &answer.item),
+                        item: answer.item,
+                    })
+                }
                 Err(error) if refused_as(error.key()).is_none() => return Err(error),
                 Err(error) => Err(error),
             },
-            Some(Told::Unsure) | None => asked.await,
+            Some(Told::Unsure) | None => asked.await.map(|answer| {
+                adopted = !answer.created && own(&answer.item);
+                Created {
+                    created: answer.created || adopted,
+                    item: answer.item,
+                }
+            }),
         };
         match &made {
             Ok(answer) if answer.created => {
@@ -312,7 +352,10 @@ impl Effects {
         Ok(match recorded {
             Recorded::Refused(error) => Outcome::Refused(error),
             Recorded::Gone(made) => Outcome::Gone(made),
-            Recorded::Made(made) => Outcome::Made(self.settle(db, id, &made.shell).await?),
+            Recorded::Made(made) => Outcome::Made(Settled {
+                adopted,
+                ..self.settle(db, id, &made.shell).await?
+            }),
         })
     }
 
@@ -335,6 +378,7 @@ impl Effects {
                     .col_expr(user::Column::Home, Expr::value(created.item.home.clone()))
                     .col_expr(user::Column::Error, Expr::value(Option::<String>::None))
                     .col_expr(user::Column::OnHost, Expr::value(Some(true)))
+                    .col_expr(user::Column::Confirmed, Expr::value(true))
                     .exec(tx)
                     .await?
                     .rows_affected;
@@ -394,6 +438,7 @@ impl Effects {
         else {
             return Ok(Settled {
                 locked: false,
+                adopted: false,
                 shell: false,
             });
         };
@@ -418,6 +463,7 @@ impl Effects {
         }
         Ok(Settled {
             locked,
+            adopted: false,
             shell: shell_of(row.shell) != sent,
         })
     }
@@ -446,10 +492,11 @@ impl Effects {
         let host = self.host.on(origin.clone());
         let users = host.users();
         let name = row.name.as_str();
-        let sent = match touch {
-            Touch::State if row.state == user::STATE_SUSPENDED => users.lock(name).await.map(drop),
-            Touch::State => users.unlock(name).await.map(drop),
-            Touch::Shell => users.set_shell(name, shell_of(row.shell)).await.map(drop),
+        let claim = Claim::of(row.confirmed, row.home.as_deref());
+        let sent = match self.holds(&users, name, claim).await {
+            Ok(true) => apply(&users, &row, touch).await,
+            Ok(false) => Ok(()),
+            Err(error) => Err(error),
         };
         finish(tx, sent).await
     }
@@ -460,7 +507,11 @@ impl Effects {
         let mut first = None;
         for row in rows {
             let made = self.making.made(&row.id);
-            match self.remove_one(db, &origin, &row.name, made.as_ref()).await {
+            let claim = match &made {
+                Some(made) => Claim::Made(made),
+                None => Claim::of(row.confirmed, row.home.as_deref()),
+            };
+            match self.remove_one(db, &origin, &row.name, claim).await {
                 Ok(()) => self.making.forget(&row.id),
                 Err(error) => {
                     tracing::error!(
@@ -484,7 +535,7 @@ impl Effects {
         db: &Db,
         origin: &Origin,
         name: &str,
-        made: Option<&User>,
+        claim: Claim<'_>,
     ) -> Result<()> {
         let host = self.host.on(origin.clone());
         let users = host.users();
@@ -505,7 +556,7 @@ impl Effects {
             return commit(tx).await;
         }
         let removed = delete_with_retry(
-            || take_away(&users, name, made),
+            || self.take_away(&users, name, claim),
             name,
             DELETE_ATTEMPTS,
             DELETE_PAUSE,
@@ -523,30 +574,82 @@ impl Effects {
         }
         Ok(())
     }
-}
 
-async fn take_away(users: &Users<'_>, name: &str, made: Option<&User>) -> Result<Removed> {
-    if let Some(made) = made {
-        let absent = Removed {
-            removed: false,
-            home_removed: None,
-        };
-        match users.get(name).await {
-            Ok(found) if same(made, &found) => {}
-            Ok(found) => {
-                tracing::warn!(
-                    user = name,
-                    made = made.uid,
-                    found = found.uid,
-                    "the host holds another account of that name than the one made for the deleted hosting user; it is not removed"
-                );
-                return Ok(absent);
-            }
-            Err(error) if error.code() == ErrorCode::NotFound => return Ok(absent),
-            Err(error) => return Err(error),
+    async fn take_away(&self, users: &Users<'_>, name: &str, claim: Claim<'_>) -> Result<Removed> {
+        if self.holds(users, name, claim).await? {
+            users.remove(name, true).await
+        } else {
+            Ok(Removed {
+                removed: false,
+                home_removed: None,
+            })
         }
     }
-    users.remove(name, true).await
+
+    async fn holds(&self, users: &Users<'_>, name: &str, claim: Claim<'_>) -> Result<bool> {
+        if matches!(claim, Claim::Confirmed) {
+            return Ok(true);
+        }
+        let found = match users.get(name).await {
+            Ok(found) => found,
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                tracing::warn!(
+                    user = name,
+                    "the host has no account of the hosting user; nothing is sent to the host"
+                );
+                return Ok(false);
+            }
+            Err(error) if !matches!(claim, Claim::Made(_)) && error.key() == HOST_POLICY => {
+                tracing::warn!(
+                    user = name,
+                    detail = ?error.params().get("detail"),
+                    "the host agent does not call the account of that name one of the panel; it is left as it is"
+                );
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        let ours = match claim {
+            Claim::Confirmed => true,
+            Claim::Made(made) => same(made, &found),
+            Claim::Home(home) => found.home == home,
+            Claim::Unplaced => self.placed(users, name, &found.home).await?,
+        };
+        if !ours {
+            tracing::warn!(
+                user = name,
+                uid = found.uid,
+                home = found.home.as_str(),
+                "nothing shows that the account of that name is the one of the hosting user; it is left as it is"
+            );
+        }
+        Ok(ours)
+    }
+
+    async fn placed(&self, users: &Users<'_>, name: &str, home: &str) -> Result<bool> {
+        let naming = self.naming.naming().await;
+        match &naming.home_root {
+            Some(root) if naming.is_bare() => {
+                let check = users.check(name).await?;
+                Ok(check
+                    .homes
+                    .iter()
+                    .any(|placed| placed.root == *root && placed.path == home))
+            }
+            _ => Ok(Path::new(home)
+                .file_name()
+                .is_some_and(|dir| dir == strict_home(&naming, name).as_str())),
+        }
+    }
+}
+
+async fn apply(users: &Users<'_>, row: &user::Model, touch: Touch) -> Result<()> {
+    let name = row.name.as_str();
+    match touch {
+        Touch::State if row.state == user::STATE_SUSPENDED => users.lock(name).await.map(drop),
+        Touch::State => users.unlock(name).await.map(drop),
+        Touch::Shell => users.set_shell(name, shell_of(row.shell)).await.map(drop),
+    }
 }
 
 fn same(made: &User, found: &User) -> bool {
@@ -627,14 +730,15 @@ where
 pub(crate) fn home_of(naming: &Naming, name: &str) -> Dest {
     match &naming.home_root {
         Some(root) if naming.is_bare() => Dest::new(root, name),
-        _ => Dest::new(
-            HOME_ROOT,
-            &format!(
-                "{HOME_PREFIX}{}",
-                name.strip_prefix(naming.prefix.as_str()).unwrap_or(name)
-            ),
-        ),
+        _ => Dest::new(HOME_ROOT, &strict_home(naming, name)),
     }
+}
+
+fn strict_home(naming: &Naming, name: &str) -> String {
+    format!(
+        "{HOME_PREFIX}{}",
+        name.strip_prefix(naming.prefix.as_str()).unwrap_or(name)
+    )
 }
 
 fn shell_of(shell: bool) -> &'static str {
@@ -645,7 +749,7 @@ fn origin(ctx: &AfterContext) -> Origin {
     Origin::new(PRODUCT, ctx.principal(), ctx.request_id())
 }
 
-fn failed(
+pub(crate) fn failed(
     update: UpdateMany<user::Entity>,
     key: &str,
     on_host: Option<bool>,
