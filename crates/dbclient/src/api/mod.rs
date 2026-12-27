@@ -5,7 +5,12 @@ use keel_sdk::async_trait::async_trait;
 use keel_sdk::{Result, Secret};
 use zeroize::Zeroizing;
 
+mod dump;
+mod readable;
+
 pub use crate::name::ClientHost;
+pub use dump::{DbDumps, Dumped, Watch};
+pub use readable::{Closed, Lack, LargeObjects, Readable, Remedy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ServerKind {
@@ -177,6 +182,7 @@ pub trait DbClient: Send + Sync {
     async fn databases(&self, server: &Server) -> Result<Vec<Database>>;
     async fn logins(&self, server: &Server) -> Result<Vec<Login>>;
     async fn sizes(&self, server: &Server) -> Result<Vec<Size>>;
+    async fn readable(&self, server: &Server, database: &str) -> Result<Readable>;
     async fn create_database(&self, server: &Server, name: &str) -> Result<()>;
     async fn drop_database(
         &self,

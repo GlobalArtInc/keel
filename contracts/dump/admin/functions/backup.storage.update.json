@@ -94,6 +94,41 @@
           "help": "backup.storage.help.storage_class"
         }
       },
+      "encrypt": {
+        "type": "boolean",
+        "default": true,
+        "x-ui": {
+          "help": "backup.storage.help.encrypt"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "generate": true,
+          "help": "backup.storage.help.password"
+        },
+        "minLength": 12,
+        "maxLength": 1024
+      },
+      "saved": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "backup.storage.caption.saved"
+        }
+      },
       "secretKey": {
         "anyOf": [
           {
@@ -112,6 +147,12 @@
           "placeholder": "backup.storage.placeholder.kept"
         },
         "maxLength": 1024
+      },
+      "keyed": {
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     },
     "required": [
@@ -170,6 +211,41 @@
         ]
       },
       {
+        "id": "password",
+        "fields": [
+          "encrypt",
+          "password",
+          "saved"
+        ],
+        "note_after": [
+          {
+            "text": "backup.storage.note.password",
+            "tone": "warning",
+            "show_if": {
+              "and": [
+                {
+                  "truthy": "encrypt"
+                },
+                {
+                  "not": {
+                    "truthy": "keyed"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "text": "backup.storage.note.open",
+            "tone": "warning",
+            "show_if": {
+              "not": {
+                "truthy": "encrypt"
+              }
+            }
+          }
+        ]
+      },
+      {
         "id": "keeping",
         "fields": [
           "limitGib",
@@ -177,6 +253,48 @@
         ]
       }
     ],
+    "fields": {
+      "password": {
+        "show_if": {
+          "and": [
+            {
+              "truthy": "encrypt"
+            },
+            {
+              "not": {
+                "truthy": "keyed"
+              }
+            }
+          ]
+        },
+        "required_if": {
+          "and": [
+            {
+              "truthy": "encrypt"
+            },
+            {
+              "not": {
+                "truthy": "keyed"
+              }
+            }
+          ]
+        }
+      },
+      "saved": {
+        "show_if": {
+          "and": [
+            {
+              "truthy": "encrypt"
+            },
+            {
+              "not": {
+                "truthy": "keyed"
+              }
+            }
+          ]
+        }
+      }
+    },
     "submit": "backup.storage.submit_edit",
     "submit_icon": "plug"
   }

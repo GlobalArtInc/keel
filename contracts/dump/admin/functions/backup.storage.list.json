@@ -113,6 +113,12 @@
             ],
             "format": "date-time"
           },
+          "seal": {
+            "type": "string"
+          },
+          "keyed": {
+            "type": "boolean"
+          },
           "place": {
             "type": "string"
           },
@@ -128,6 +134,8 @@
           "kind",
           "name",
           "state",
+          "seal",
+          "keyed",
           "place"
         ]
       },
@@ -297,6 +305,15 @@
         "relative": true
       },
       {
+        "key": "seal",
+        "type": "status",
+        "map": {
+          "local": "neutral",
+          "off": "warning",
+          "on": "success"
+        }
+      },
+      {
         "key": "place",
         "type": "text"
       },
@@ -332,6 +349,34 @@
         }
       },
       {
+        "id": "password",
+        "role": "button",
+        "screen": "backup.storage.password",
+        "icon": "key",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "keyed"
+          }
+        }
+      },
+      {
+        "id": "key",
+        "role": "download",
+        "function": "backup.storage.key",
+        "icon": "download",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "keyed"
+          }
+        }
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "backup.storage.delete",
@@ -345,6 +390,8 @@
     "row_actions": [
       "edit",
       "check",
+      "password",
+      "key",
       "delete"
     ],
     "empty": {

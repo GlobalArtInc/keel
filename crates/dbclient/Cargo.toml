@@ -12,11 +12,13 @@ base64 = { workspace = true }
 hmac = { workspace = true }
 keel-sdk = { workspace = true }
 rand = { workspace = true }
+rustix = { workspace = true }
 rustls = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 stringprep = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true }

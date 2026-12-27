@@ -20,6 +20,10 @@ use crate::name::{
 use crate::rows::capped;
 use crate::{network, scram};
 
+mod rights;
+
+pub(crate) use rights::{gauge, readable};
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MINIMUM: u32 = 140_000;
 const MINIMUM_TEXT: &str = "PostgreSQL 14";
