@@ -654,9 +654,11 @@ The restore stops before it touches the database when:
 
 A view that uses another database stops the restore on the way, and so does a table whose foreign key to
 another database only the backup has. Procedures, functions, triggers and events that use another database
-come back, but they do not run until somebody with rights on both databases creates them again. The log of the restore names those it finds. On MariaDB before 11.3 the customer does
-not see the text of procedures and functions after a restore, and `mariadb-dump --routines` of the customer
-fails; the backups of the panel are not affected.
+come back, but they do not run until somebody with rights on both databases creates them again. The log of
+the restore names those it finds. Procedures and functions with `SQL SECURITY INVOKER` run with the rights
+of whoever calls them, so they work as before. On MariaDB before 11.3 the customer does not see the text of
+procedures and functions after a restore, and `mariadb-dump --routines` of the customer fails; the backups
+of the panel are not affected.
 
 An update does not change the owners of what was restored before it. This lists the views, routines,
 triggers and events of the databases with their owners:
@@ -667,7 +669,8 @@ mariadb -e "SELECT 'view' AS kind, TABLE_SCHEMA AS db, TABLE_NAME AS name, DEFIN
 
 Leave out what the databases `mysql` and `sys` hold. In a database of a site the owner is a login of that
 site or `keel.definer.<database>`. When it is anybody else, take a new backup of the site and restore it
-at once: what the database holds then belongs to its own account.
+at once: what the database holds then belongs to its own account. A restore that was refused leaves the
+owners as they were, so make the list again after the restore.
 
 Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
 connections to it are ended once, at the end. The site keeps using the present database until the

@@ -1064,7 +1064,8 @@ every script carries it as well.
 one database: `read` grants `SELECT` and `SHOW VIEW`; `write` grants `INSERT`, `UPDATE`, `DELETE`,
 `LOCK TABLES`, `CREATE TEMPORARY TABLES` and `EXECUTE`; `change` grants `CREATE`, `ALTER`, `DROP`,
 `INDEX`, `REFERENCES`, `CREATE VIEW`, `CREATE ROUTINE`, `ALTER ROUTINE`, `EVENT` and `TRIGGER`; each
-on `` `db`.* `` with underscores escaped, at every address in `hosts`. The block first takes every
+on `` `db`.* `` with underscores escaped, at every address in `hosts`. In a database an import has filled,
+`change` grants `SHOW CREATE ROUTINE` as well (see "Loading a MariaDB dump"). The block first takes every
 privilege on that database away, `GRANT OPTION` given by hand included, then grants the flags, so a
 cleared flag removes its privileges and no flag leaves none. `hosts` is the address set of the
 login, 1 to 32 addresses each named once: an address it did not have gets an account with the
@@ -1109,7 +1110,12 @@ that name.
 
 ### Loading a MariaDB dump
 
-`import` loads every dump as an account of the one database it goes into:
+`import` first checks the database in a run of the client of its own. It answers `host.error.exec_failed`
+with the reason when a table of the database has a foreign key to another database, or when the dump has
+functions or triggers while the server writes a binary log without `log_bin_trust_function_creators`. The
+refusal changes neither the database nor its loading account and ends no session.
+
+A dump that passes is loaded as an account of the one database it goes into:
 
 1. The agent makes the account `keel.definer.<database>`@`localhost` anew, with a random password and
    the privileges behind `read`, `write` and `change` of `privileges.set` on this database, and
@@ -1129,8 +1135,9 @@ that name.
 5. After a dump that loaded whole, when the database has procedures or functions, the agent gives
    `SHOW CREATE ROUTINE` on it, a privilege MariaDB has since 11.3, to every account whose own row for
    this database in `mysql.db` has `ALTER ROUTINE`. The routines belong to the loading account, and this
-   privilege lets those accounts read and copy their text. `privileges.set`, `revoke`, `database.drop`
-   and `user.drop` take it away with the others.
+   privilege lets those accounts read and copy their text. A `privileges.set` with `change` gives it to
+   its login too, as long as the database has a loading account. `privileges.set` without `change`,
+   `revoke`, `database.drop` and `user.drop` take it away with the others.
 6. When the import fails, the agent ends what the account still runs. The answer keeps the key of the
    failure and says either that the database is unchanged or that it holds at most a part of the dump.
    In the second case tables of the dump stand next to those the database had before.
@@ -1139,20 +1146,18 @@ The account stays, since the objects of the database work through it, also while
 in no list of logins, its name is not one a product can ask for, and `database.drop` removes it. An
 import into a database made again makes it again.
 
-`import` answers `host.error.exec_failed` with the reason, before it changes anything, when a table of
-the database has a foreign key to another database, and when the dump has functions or triggers while
-the server writes a binary log without `log_bin_trust_function_creators`. A view in the dump that reads
-another database, or a foreign key to one that only the dump has, ends the import with the error of the
-server on the way.
+A view in the dump that reads another database, or a foreign key to one that only the dump has, ends the
+import with the error of the server on the way.
 
 A procedure, function, trigger or event that uses another database loads, but it runs with the rights of
-the loading account and fails until somebody with rights on both databases creates it again. The answer
-names up to 20 of them in `usesAnotherDatabase`, such as `["procedure p", "trigger t"]`, and leaves the
-field out when there are none. The agent looks in their text for the names of databases on which an
-account of this database also has rights in `mysql.db`, so it names no others, and it can name one that
-only has a table or an alias of the same name. The steps after a loaded dump never fail the import: the
-agent writes a warning to its log. On MariaDB before 11.3 an account does not see the text of the
-routines after an import.
+the loading account and fails until somebody with rights on both databases creates it again. A procedure
+or function with `SQL SECURITY INVOKER` runs with the rights of whoever calls it and is not affected. The
+answer names up to 20 of the affected ones in `usesAnotherDatabase`, such as `["procedure p", "trigger t"]`,
+and leaves the field out when there are none. The agent looks in their text for the names of databases on
+which an account of this database also has rights in `mysql.db`, so it names no others, and it can name one
+that only has a table or an alias of the same name. The grant and the list after a loaded dump are two runs
+of the client, and neither fails the import: each writes its own warning to the log of the agent. On
+MariaDB before 11.3 an account does not see the text of the routines after an import.
 
 ### PostgreSQL dumps
 

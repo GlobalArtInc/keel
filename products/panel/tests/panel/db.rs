@@ -101,6 +101,20 @@ fn privileges(user: &str, database: &str, scope: &str, granted: Option<&str>) ->
     ];
     if let Some(granted) = granted {
         apply.push(format!("GRANT {granted} ON `{scope}`.* TO {login};"));
+        let escaped = scope.replace('\\', "\\\\");
+        apply.extend([
+            format!(
+                "IF EXISTS (SELECT 1 FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = 'mysql' AND `TABLE_NAME` = 'db' AND `COLUMN_NAME` = 'Show_create_routine_priv') AND EXISTS (SELECT 1 FROM `mysql`.`global_priv` WHERE `User` = 'keel.definer.{database}' AND `Host` = 'localhost') THEN"
+            ),
+            format!(
+                "FOR r IN (SELECT x.`User` AS `u`, x.`Host` AS `h` FROM `mysql`.`db` x JOIN `mysql`.`global_priv` g ON g.`User` = x.`User` AND g.`Host` = x.`Host` WHERE x.`Db` = '{escaped}' AND x.`Alter_routine_priv` = 'Y' AND x.`Host` <> '' AND x.`User` = '{user}' AND x.`Host` IN ('localhost')) DO"
+            ),
+            format!(
+                "EXECUTE IMMEDIATE CONCAT('GRANT SHOW CREATE ROUTINE ON `{escaped}`.* TO ', QUOTE(r.`u`), '@', QUOTE(r.`h`));"
+            ),
+            "END FOR;".to_owned(),
+            "END IF;".to_owned(),
+        ]);
     }
     apply.extend(["END//".to_owned(), "DELIMITER ;".to_owned()]);
     [CLIENT, SESSION]

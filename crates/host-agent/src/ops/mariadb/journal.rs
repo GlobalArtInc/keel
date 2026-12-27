@@ -364,7 +364,7 @@ pub(super) fn account(name: &str, host: &str) -> String {
     format!("{}@{}", literal(name), literal(host))
 }
 
-fn list(values: &[String]) -> String {
+pub(super) fn list(values: &[String]) -> String {
     format!(
         "({})",
         values

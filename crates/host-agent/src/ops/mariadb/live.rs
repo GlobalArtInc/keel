@@ -4,6 +4,8 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -30,7 +32,8 @@ SELECT ROUTINE_NAME, HEX(ROUTINE_DEFINITION) FROM information_schema.ROUTINES WH
 SELECT HEX(EVENT_DEFINITION), STATUS FROM information_schema.EVENTS WHERE EVENT_SCHEMA = 'hp_kept' AND EVENT_NAME = 'e';";
 const LOADER: &str = "SELECT JSON_VALUE(Priv, '$.account_locked') IN ('1', 'true'), JSON_VALUE(Priv, '$.access') FROM mysql.global_priv WHERE User = 'keel.definer.hp_kept'";
 const LOCKED: &str = "1\t0";
-const OPENED: &str = "SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE = 'SHOW CREATE ROUTINE' AND GRANTEE = \"'hp_kept_own'@'localhost'\"";
+const WORKING: &str =
+    "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE STATE = 'User sleep'";
 const OWNERS: &str = "SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA = 'hp_kept' UNION ALL SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = 'hp_kept' UNION ALL SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA = 'hp_kept' UNION ALL SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = 'hp_kept'";
 
 struct Live {
@@ -570,15 +573,18 @@ fn a_live_dump_shows_its_routines_to_the_login_that_may_change_them() {
     let live = Live::new();
     let policy = live.policy("");
     let run = |args: Value| live.run(&policy, args).unwrap();
-    live.root("DROP DATABASE IF EXISTS keel_agent; DROP DATABASE IF EXISTS hp_kept; DROP USER IF EXISTS 'keel.definer.hp_kept'@'localhost', 'hp_kept_own'@'localhost';");
+    live.root("DROP DATABASE IF EXISTS keel_agent; DROP DATABASE IF EXISTS hp_kept; DROP USER IF EXISTS 'keel.definer.hp_kept'@'localhost', 'hp_kept_own'@'localhost', 'hp_kept_late'@'localhost';");
     run(json!({ "statement": "database.create", "database": "hp_kept" }));
-    run(json!({ "statement": "user.create", "user": "hp_kept_own", "password": "own" }));
-    let rights = |change: bool| {
+    let create = |login: &str| {
+        run(json!({ "statement": "user.create", "user": login, "password": "own" }));
+    };
+    let rights = |login: &str, change: bool| {
         run(
-            json!({ "statement": "privileges.set", "user": "hp_kept_own", "database": "hp_kept", "read": true, "write": change, "change": change, "hosts": ["localhost"] }),
+            json!({ "statement": "privileges.set", "user": login, "database": "hp_kept", "read": true, "write": change, "change": change, "hosts": ["localhost"] }),
         );
     };
-    rights(true);
+    create("hp_kept_own");
+    rights("hp_kept_own", true);
     live.root("CREATE TABLE hp_kept.t (a INT); CREATE VIEW hp_kept.v AS SELECT a FROM hp_kept.t; CREATE TRIGGER hp_kept.r BEFORE INSERT ON hp_kept.t FOR EACH ROW SET NEW.a = 7; CREATE EVENT hp_kept.e ON SCHEDULE EVERY 1 YEAR STARTS '2030-01-01' DO DELETE FROM hp_kept.t; CREATE PROCEDURE hp_kept.p() SELECT 'seen';");
     let dump = json!({ "root": "dumps", "name": "keel-panel-3.sql" });
     run(json!({ "statement": "dump", "database": "hp_kept", "dest": dump }));
@@ -587,30 +593,38 @@ fn a_live_dump_shows_its_routines_to_the_login_that_may_change_them() {
         live.root(OWNERS),
         ["keel.definer.hp_kept@localhost"; 4].join("\n")
     );
+    create("hp_kept_late");
+    rights("hp_kept_late", true);
     let version = live.root("SELECT VERSION()");
     let mut numbers = version
         .split('.')
         .map(|part| part.parse::<u32>().unwrap_or(0));
-    if (numbers.next(), numbers.next()) >= (Some(11), Some(3)) {
-        let own = ["--user=hp_kept_own", "--password=own"];
-        let shown = live.client(&own, "SHOW CREATE PROCEDURE hp_kept.p");
-        assert!(
-            shown.as_ref().unwrap().contains("SELECT 'seen'"),
-            "{shown:?}"
+    let shows = (numbers.next(), numbers.next()) >= (Some(11), Some(3));
+    for login in ["hp_kept_own", "hp_kept_late"] {
+        let opened = format!(
+            "SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE = 'SHOW CREATE ROUTINE' AND GRANTEE = \"'{login}'@'localhost'\""
         );
-        let copied = Command::new(live.bin.join("mariadb-dump"))
-            .args(own)
-            .args(["--routines", "hp_kept"])
-            .output()
-            .unwrap();
-        assert!(copied.status.success(), "{copied:?}");
-        let copied = String::from_utf8_lossy(&copied.stdout).into_owned();
-        assert!(copied.contains("SELECT 'seen'"), "{copied}");
-        assert_eq!(live.root(OPENED), "1");
+        if shows {
+            let own = ["--password=own", &format!("--user={login}")];
+            let shown = live.client(&own, "SHOW CREATE PROCEDURE hp_kept.p");
+            assert!(
+                shown.as_ref().unwrap().contains("SELECT 'seen'"),
+                "{login}: {shown:?}"
+            );
+            let copied = Command::new(live.bin.join("mariadb-dump"))
+                .args(own)
+                .args(["--routines", "hp_kept"])
+                .output()
+                .unwrap();
+            assert!(copied.status.success(), "{login}: {copied:?}");
+            let copied = String::from_utf8_lossy(&copied.stdout).into_owned();
+            assert!(copied.contains("SELECT 'seen'"), "{login}: {copied}");
+            assert_eq!(live.root(&opened), "1", "{login}");
+        }
+        rights(login, false);
+        assert_eq!(live.root(&opened), "0", "{login}");
     }
-    rights(false);
-    assert_eq!(live.root(OPENED), "0");
-    live.root("DROP DATABASE hp_kept; DROP DATABASE keel_agent; DROP USER 'keel.definer.hp_kept'@'localhost', 'hp_kept_own'@'localhost';");
+    live.root("DROP DATABASE hp_kept; DROP DATABASE keel_agent; DROP USER 'keel.definer.hp_kept'@'localhost', 'hp_kept_own'@'localhost', 'hp_kept_late'@'localhost';");
 }
 
 #[test]
@@ -618,10 +632,24 @@ fn a_live_dump_shows_its_routines_to_the_login_that_may_change_them() {
 fn a_live_dump_leaves_a_database_whose_table_refers_to_another_one() {
     let live = Live::new();
     let policy = live.policy("");
-    live.root("DROP DATABASE IF EXISTS hp_kept; DROP DATABASE IF EXISTS hp_beside; DROP USER IF EXISTS 'keel.definer.hp_kept'@'localhost'; CREATE DATABASE hp_kept; CREATE DATABASE hp_beside; CREATE TABLE hp_beside.t (id INT PRIMARY KEY); INSERT INTO hp_beside.t VALUES (1); CREATE TABLE hp_kept.a (id INT PRIMARY KEY, up INT, FOREIGN KEY (up) REFERENCES hp_kept.a (id)); CREATE TABLE hp_kept.b (id INT, up INT, FOREIGN KEY (up) REFERENCES hp_beside.t (id)); INSERT INTO hp_kept.b VALUES (7, 1);");
-    let failure = live
-        .import(&policy, "SET FOREIGN_KEY_CHECKS = 0;\nDROP TABLE b;\n")
-        .unwrap_err();
+    live.root("DROP DATABASE IF EXISTS hp_kept; DROP DATABASE IF EXISTS hp_beside; DROP USER IF EXISTS 'keel.definer.hp_kept'@'localhost'; CREATE DATABASE hp_kept; CREATE DATABASE hp_beside;");
+    live.import(&policy, "CREATE PROCEDURE waits() SELECT SLEEP(5);\n")
+        .unwrap();
+    live.root("CREATE TABLE hp_beside.t (id INT PRIMARY KEY); INSERT INTO hp_beside.t VALUES (1); CREATE TABLE hp_kept.a (id INT PRIMARY KEY, up INT, FOREIGN KEY (up) REFERENCES hp_kept.a (id)); CREATE TABLE hp_kept.b (id INT, up INT, FOREIGN KEY (up) REFERENCES hp_beside.t (id)); INSERT INTO hp_kept.b VALUES (7, 1);");
+    let failure = thread::scope(|scope| {
+        let working = scope.spawn(|| live.client(&[], "CALL hp_kept.waits()"));
+        let began = (0..40).any(|_| {
+            thread::sleep(Duration::from_millis(50));
+            live.root(WORKING) == "1"
+        });
+        assert!(began, "{:?}", working.join());
+        let failure = live
+            .import(&policy, "SET FOREIGN_KEY_CHECKS = 0;\nDROP TABLE b;\n")
+            .unwrap_err();
+        assert_eq!(live.root(WORKING), "1");
+        assert_eq!(working.join().unwrap().unwrap(), "0");
+        failure
+    });
     assert_eq!(
         (failure.key.as_str(), failure.detail.as_str()),
         (
@@ -630,7 +658,7 @@ fn a_live_dump_leaves_a_database_whose_table_refers_to_another_one() {
         )
     );
     assert_eq!(live.root("SELECT * FROM hp_kept.b"), "7\t1");
-    assert_eq!(live.root(LOADER), "");
+    assert_eq!(live.root(LOADER), LOCKED);
     live.root("DROP TABLE hp_kept.b;");
     live.import(&policy, "INSERT INTO a VALUES (1, NULL);\n")
         .unwrap();
@@ -650,6 +678,7 @@ fn a_live_dump_names_what_uses_another_database_of_the_same_login() {
             "CREATE TABLE t (a INT);
 CREATE PROCEDURE plain() SELECT * FROM hp_beside.t;
 CREATE PROCEDURE quoted() SELECT * FROM `hp_beside`.`t`;
+CREATE PROCEDURE asker() SQL SECURITY INVOKER SELECT * FROM hp_beside.t;
 CREATE FUNCTION own() RETURNS INT RETURN (SELECT COUNT(*) FROM hp_kept.t);
 CREATE PROCEDURE apart() SELECT * FROM hp_apart.t;
 CREATE PROCEDURE longer() SELECT * FROM my_hp_beside.t;

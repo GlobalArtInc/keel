@@ -552,6 +552,9 @@ impl<'a> Scope<'a> {
                 .then(format!("DROP USER IF EXISTS {};", accounts(name, &removed)))
                 .then(self.journal.release(USER, name, Some(&removed)));
         }
+        if privileges.change {
+            block.then(loader::reader(db, name, &hosts));
+        }
         self.apply(&block, None)
     }
 
@@ -1301,6 +1304,22 @@ mod tests {
             other.detail,
             "ERROR 1396 (HY000) at line 3: Operation CREATE USER failed"
         );
+    }
+
+    #[test]
+    fn a_login_that_may_change_a_restored_database_sees_the_text_of_its_routines() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            client.answer(&[&hex("localhost")]);
+            for change in [true, false] {
+                exec(call, statement(json!({ "statement": "privileges.set", "user": "alice", "database": "my_shop", "read": true, "write": true, "change": change, "hosts": ["localhost", "%"] }))).unwrap();
+            }
+            let calls = client.calls();
+            let opens = "AND EXISTS (SELECT 1 FROM `mysql`.`global_priv` WHERE `User` = 'keel.definer.my_shop' AND `Host` = 'localhost') THEN\nFOR r IN (SELECT x.`User` AS `u`, x.`Host` AS `h` FROM `mysql`.`db` x JOIN `mysql`.`global_priv` g ON g.`User` = x.`User` AND g.`Host` = x.`Host` WHERE x.`Db` = 'my\\\\_shop' AND x.`Alter_routine_priv` = 'Y' AND x.`Host` <> '' AND x.`User` = 'alice' AND x.`Host` IN ('localhost', '%')) DO\nEXECUTE IMMEDIATE CONCAT('GRANT SHOW CREATE ROUTINE ON `my\\\\_shop`.* TO ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEND FOR;\nEND IF;\n";
+            assert!(block_of(&calls[1]).ends_with(opens), "{}", calls[1]);
+            assert!(!calls[3].contains("SHOW CREATE ROUTINE"), "{}", calls[3]);
+        });
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::definer::WithoutDefiners;
-use super::journal::{Block, END, REFUSED, ROW, account, together};
+use super::journal::{Block, END, REFUSED, ROW, account, list, together};
 use super::server::shown;
 use super::{
     CLIENT, CLIENT_FLAGS, HOST, Privileges, REDACTED, SESSION, client, entry, escaped, feed,
@@ -79,7 +79,8 @@ pub(super) fn import(
 ) -> Result<Vec<String>, Failure> {
     let secret = password()?;
     let functions = functions(&mut dump).map_err(|error| Failure::io("the dump", &error))?;
-    let loaded = open(call, database, &secret, functions)
+    check(call, database, functions).map_err(|failure| unchanged(&failure))?;
+    let loaded = open(call, database, &secret)
         .map_err(|failure| unchanged(&failure))
         .and_then(|()| load(call, database, &secret, dump));
     if loaded.is_err()
@@ -92,11 +93,18 @@ pub(super) fn import(
         );
     }
     loaded?;
-    Ok(settle(call, database).unwrap_or_else(|failure| {
+    if let Err(failure) = run(call, &together(&readers(database)), None) {
         tracing::warn!(
             database,
             detail = %failure.detail,
-            "a dump is loaded, but its routines may stay hidden from the logins that change them, and which of them use another database is not known"
+            "a dump is loaded, but the logins that may change its routines may not see their text"
+        );
+    }
+    Ok(using_another(call, database).unwrap_or_else(|failure| {
+        tracing::warn!(
+            database,
+            detail = %failure.detail,
+            "a dump is loaded, but which of its routines, triggers and events use another database is not known"
         );
         Vec::new()
     }))
@@ -121,13 +129,7 @@ fn functions(dump: &mut File) -> io::Result<bool> {
     Ok(functions)
 }
 
-fn open(call: &Call<'_>, database: &str, secret: &str, functions: bool) -> Result<(), Failure> {
-    let login = definer(database);
-    let rights = Privileges {
-        read: true,
-        write: true,
-        change: true,
-    };
+fn check(call: &Call<'_>, database: &str, functions: bool) -> Result<(), Failure> {
     let mut block = Block::default();
     if functions {
         block.refuse(FUNCTIONS_REFUSED, REFUSED, FUNCTIONS_ADVICE);
@@ -140,7 +142,19 @@ fn open(call: &Call<'_>, database: &str, secret: &str, functions: bool) -> Resul
         ))
         .then(format!(
             "IF v_linked IS NOT NULL THEN SIGNAL SQLSTATE '{REFUSED}' SET MESSAGE_TEXT = v_linked; END IF;"
-        ))
+        ));
+    run(call, &together(&block), None).map(drop)
+}
+
+fn open(call: &Call<'_>, database: &str, secret: &str) -> Result<(), Failure> {
+    let login = definer(database);
+    let rights = Privileges {
+        read: true,
+        write: true,
+        change: true,
+    };
+    let mut block = Block::default();
+    block
         .then(format!("KILL USER {login};"))
         .then(format!(
             "CREATE OR REPLACE USER {login} IDENTIFIED BY {};",
@@ -230,10 +244,9 @@ fn load(call: &Call<'_>, database: &str, secret: &str, dump: File) -> Result<(),
     })
 }
 
-fn settle(call: &Call<'_>, database: &str) -> Result<Vec<String>, Failure> {
+fn using_another(call: &Call<'_>, database: &str) -> Result<Vec<String>, Failure> {
     let script = format!(
-        "{SESSION}\n{}\n{}\nSELECT '{END}' AS `k`;\n",
-        together(&readers(database)),
+        "{SESSION}\n{}\nSELECT '{END}' AS `k`;\n",
         uses_another(database)
     );
     let output = feed(call, &script, None)?;
@@ -244,18 +257,44 @@ fn settle(call: &Call<'_>, database: &str) -> Result<Vec<String>, Failure> {
 }
 
 fn readers(database: &str) -> Block {
-    let scope = escaped(database);
     let mut block = Block::default();
-    block.then(format!(
-        "IF EXISTS (SELECT 1 FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = 'mysql' AND `TABLE_NAME` = 'db' AND `COLUMN_NAME` = 'Show_create_routine_priv') AND EXISTS (SELECT 1 FROM `information_schema`.`ROUTINES` WHERE {}) THEN\nFOR r IN (SELECT x.`User` AS `u`, x.`Host` AS `h` FROM `mysql`.`db` x JOIN `mysql`.`global_priv` g ON g.`User` = x.`User` AND g.`Host` = x.`Host` WHERE x.`Db` = {} AND x.`Alter_routine_priv` = 'Y' AND x.`Host` <> '' AND x.`User` NOT LIKE '{PREFIX}%') DO\nEXECUTE IMMEDIATE CONCAT({}, QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEND FOR;\nEND IF;",
-        within("ROUTINE_SCHEMA", database),
+    block.then(readable(
+        database,
+        &format!(
+            "SELECT 1 FROM `information_schema`.`ROUTINES` WHERE {}",
+            within("ROUTINE_SCHEMA", database)
+        ),
+        &format!("x.`User` NOT LIKE '{PREFIX}%'"),
+    ));
+    block
+}
+
+pub(super) fn reader(database: &str, login: &str, hosts: &[String]) -> String {
+    readable(
+        database,
+        &format!(
+            "SELECT 1 FROM `mysql`.`global_priv` WHERE `User` = {} AND `Host` = {}",
+            literal(&name(database)),
+            literal(HOST)
+        ),
+        &format!(
+            "x.`User` = {} AND x.`Host` IN {}",
+            literal(login),
+            list(hosts)
+        ),
+    )
+}
+
+fn readable(database: &str, needed: &str, accounts: &str) -> String {
+    let scope = escaped(database);
+    format!(
+        "IF EXISTS (SELECT 1 FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = 'mysql' AND `TABLE_NAME` = 'db' AND `COLUMN_NAME` = 'Show_create_routine_priv') AND EXISTS ({needed}) THEN\nFOR r IN (SELECT x.`User` AS `u`, x.`Host` AS `h` FROM `mysql`.`db` x JOIN `mysql`.`global_priv` g ON g.`User` = x.`User` AND g.`Host` = x.`Host` WHERE x.`Db` = {} AND x.`Alter_routine_priv` = 'Y' AND x.`Host` <> '' AND {accounts}) DO\nEXECUTE IMMEDIATE CONCAT({}, QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEND FOR;\nEND IF;",
         literal(&scope),
         literal(&format!(
             "GRANT SHOW CREATE ROUTINE ON {}.* TO ",
             identifier(&scope)
         )),
-    ));
-    block
+    )
 }
 
 fn uses_another(database: &str) -> String {
@@ -266,6 +305,7 @@ fn uses_another(database: &str) -> String {
             "ROUTINE_NAME",
             "ROUTINE_DEFINITION",
             "ROUTINE_SCHEMA",
+            " AND `SECURITY_TYPE` = 'DEFINER'",
         ),
         (
             "TRIGGERS",
@@ -273,6 +313,7 @@ fn uses_another(database: &str) -> String {
             "TRIGGER_NAME",
             "ACTION_STATEMENT",
             "EVENT_OBJECT_SCHEMA",
+            "",
         ),
         (
             "EVENTS",
@@ -280,11 +321,12 @@ fn uses_another(database: &str) -> String {
             "EVENT_NAME",
             "EVENT_DEFINITION",
             "EVENT_SCHEMA",
+            "",
         ),
     ]
-    .map(|(table, kind, name, body, schema)| {
+    .map(|(table, kind, name, body, schema, only)| {
         format!(
-            "SELECT {kind} AS `t`, `{name}` AS `n`, `{body}` AS `b` FROM `information_schema`.`{table}` WHERE {}",
+            "SELECT {kind} AS `t`, `{name}` AS `n`, `{body}` AS `b` FROM `information_schema`.`{table}` WHERE {}{only}",
             within(schema, database)
         )
     })
@@ -407,9 +449,15 @@ fi
         rest.split_once('\'').unwrap().0
     }
 
-    fn opened(secret: &str, refusal: &str) -> String {
+    fn checked(refusal: &str) -> String {
         format!(
-            "{AS_ROOT}\n{SESSION}\nDELIMITER //\nBEGIN NOT ATOMIC\nDECLARE v_linked VARCHAR(128) CHARACTER SET utf8mb4 DEFAULT NULL;\n{refusal}SET v_linked = (SELECT CONCAT('the table ', `TABLE_NAME`, ' has a foreign key to another database') FROM `information_schema`.`REFERENTIAL_CONSTRAINTS` WHERE `CONSTRAINT_SCHEMA` = 'hp_my_shop' AND BINARY `CONSTRAINT_SCHEMA` = 'hp_my_shop' AND BINARY `UNIQUE_CONSTRAINT_SCHEMA` <> BINARY `CONSTRAINT_SCHEMA` ORDER BY `TABLE_NAME` LIMIT 1);\nIF v_linked IS NOT NULL THEN SIGNAL SQLSTATE 'KA004' SET MESSAGE_TEXT = v_linked; END IF;\nKILL USER {LOGIN};\nCREATE OR REPLACE USER {LOGIN} IDENTIFIED BY '{secret}';\nGRANT {RIGHTS} ON `hp\\_my\\_shop`.* TO {LOGIN};\nEND//\nDELIMITER ;\n"
+            "{AS_ROOT}\n{SESSION}\nDELIMITER //\nBEGIN NOT ATOMIC\nDECLARE v_linked VARCHAR(128) CHARACTER SET utf8mb4 DEFAULT NULL;\n{refusal}SET v_linked = (SELECT CONCAT('the table ', `TABLE_NAME`, ' has a foreign key to another database') FROM `information_schema`.`REFERENTIAL_CONSTRAINTS` WHERE `CONSTRAINT_SCHEMA` = 'hp_my_shop' AND BINARY `CONSTRAINT_SCHEMA` = 'hp_my_shop' AND BINARY `UNIQUE_CONSTRAINT_SCHEMA` <> BINARY `CONSTRAINT_SCHEMA` ORDER BY `TABLE_NAME` LIMIT 1);\nIF v_linked IS NOT NULL THEN SIGNAL SQLSTATE 'KA004' SET MESSAGE_TEXT = v_linked; END IF;\nEND//\nDELIMITER ;\n"
+        )
+    }
+
+    fn opened(secret: &str) -> String {
+        format!(
+            "{AS_ROOT}\n{SESSION}\nDELIMITER //\nBEGIN NOT ATOMIC\nKILL USER {LOGIN};\nCREATE OR REPLACE USER {LOGIN} IDENTIFIED BY '{secret}';\nGRANT {RIGHTS} ON `hp\\_my\\_shop`.* TO {LOGIN};\nEND//\nDELIMITER ;\n"
         )
     }
 
@@ -424,13 +472,14 @@ fi
         let site = Site::new();
         site.import(DUMP).unwrap();
         let calls = site.calls();
-        let secret = secret_of(&calls[0]);
+        let secret = secret_of(&calls[1]);
         assert_eq!(secret.len(), 2 * SECRET_BYTES + EVERY_CLASS.len());
         let signed_in = "EXISTS (SELECT 1 FROM `information_schema`.`PROCESSLIST` WHERE `USER` = 'keel.definer.hp_my_shop' AND `COMMAND` = 'Sleep')";
         assert_eq!(
-            calls[..3],
+            calls[..4],
             [
-                opened(secret, ""),
+                checked(""),
+                opened(secret),
                 format!(
                     "{AS_ROOT}\n{SESSION}\nDELIMITER //\nBEGIN NOT ATOMIC\nwaiting: FOR attempt IN 1..300 DO\nIF {signed_in} THEN LEAVE waiting; END IF;\nDO SLEEP(0.1);\nEND FOR;\nIF NOT {signed_in} THEN SIGNAL SQLSTATE 'KA004' SET MESSAGE_TEXT = '{SIGN_IN}'; END IF;\nALTER USER {LOGIN} ACCOUNT LOCK;\nEND//\nDELIMITER ;\n"
                 ),
@@ -449,7 +498,7 @@ fi
         assert!(SIGN_IN.len() <= SIGNALLED);
 
         site.import(DUMP).unwrap();
-        assert_ne!(secret_of(&site.calls()[4]), secret);
+        assert_ne!(secret_of(&site.calls()[7]), secret);
     }
 
     #[test]
@@ -457,14 +506,14 @@ fi
         let site = Site::new();
         assert_eq!(site.import(DUMP).unwrap(), json!({}));
         let calls = site.calls();
-        assert_eq!(calls.len(), 4);
-        assert!(calls[3].starts_with(AS_ROOT), "{}", calls[3]);
+        assert_eq!(calls.len(), 6);
+        assert!(calls[4].starts_with(AS_ROOT), "{}", calls[4]);
         for part in [
             "`COLUMN_NAME` = 'Show_create_routine_priv')",
             "`information_schema`.`ROUTINES` WHERE `ROUTINE_SCHEMA` = 'hp_my_shop'",
             "WHERE x.`Db` = 'hp\\\\_my\\\\_shop' AND x.`Alter_routine_priv` = 'Y' AND x.`Host` <> '' AND x.`User` NOT LIKE 'keel.definer.%') DO\nEXECUTE IMMEDIATE CONCAT('GRANT SHOW CREATE ROUTINE ON `hp\\\\_my\\\\_shop`.* TO ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEND FOR;",
         ] {
-            assert!(calls[3].contains(part), "{part} in {}", calls[3]);
+            assert!(calls[4].contains(part), "{part} in {}", calls[4]);
         }
     }
 
@@ -477,10 +526,18 @@ fi
             "keel-row\tprocedure\t6F6E650A74776F\nkeel-row\ttrigger\t74\nkeel-end\n",
         )
         .unwrap();
-        assert_eq!(
-            site.import(DUMP).unwrap(),
-            json!({ "usesAnotherDatabase": ["procedure one two", "trigger t"] })
+        let named = json!({ "usesAnotherDatabase": ["procedure one two", "trigger t"] });
+        assert_eq!(site.import(DUMP).unwrap(), named);
+        assert!(
+            site.calls()[5].contains(
+                "`ROUTINE_SCHEMA` = 'hp_my_shop' AND `SECURITY_TYPE` = 'DEFINER' UNION ALL"
+            )
         );
+        site.fails(
+            "SHOW CREATE ROUTINE",
+            "ERROR 1044 (42000) at line 5: denied",
+        );
+        assert_eq!(site.import(DUMP).unwrap(), named);
         fs::write(&answers, "keel-row\tprocedure\t70\n").unwrap();
         assert_eq!(site.import(DUMP).unwrap(), json!({}));
         site.fails("EVENT_DEFINITION", "ERROR 1044 (42000) at line 5: denied");
@@ -525,8 +582,8 @@ fi
             "the database holds at most a part of the dump: ERROR 1227 (42000) at line 3: denied ***"
         );
         let calls = site.calls();
-        assert_eq!(calls.len(), 4);
-        assert_eq!(calls[3], closed());
+        assert_eq!(calls.len(), 5);
+        assert_eq!(calls[4], closed());
     }
 
     #[test]
@@ -554,8 +611,7 @@ fi
                     format!("the database is unchanged: {advice}")
                 )
             );
-            let calls = site.calls();
-            assert_eq!(calls, [opened(secret_of(&calls[0]), refusal), closed()]);
+            assert_eq!(site.calls(), [checked(refusal)]);
         }
         assert!(FUNCTIONS_ADVICE.len() <= SIGNALLED);
         assert!(linked(&"t".repeat(64)).len() <= SIGNALLED);
