@@ -394,6 +394,7 @@ pub(crate) enum Held {
 pub(crate) struct Inventory {
     packages: BTreeMap<String, (Held, String)>,
     leaving: BTreeSet<String>,
+    torn: BTreeSet<String>,
     cluster: Presence,
     mariadb_unfinished: bool,
 }
@@ -402,6 +403,7 @@ impl Inventory {
     pub(crate) fn parse(text: &str) -> Self {
         let mut packages = BTreeMap::new();
         let mut leaving = BTreeSet::new();
+        let mut torn = BTreeSet::new();
         for line in text.lines() {
             let mut fields = line.split('\t');
             let (Some(name), Some(status), Some(version)) =
@@ -409,13 +411,19 @@ impl Inventory {
             else {
                 continue;
             };
-            let held = match (status.as_bytes().get(1), status.as_bytes().get(2)) {
+            let state = (status.as_bytes().get(1), status.as_bytes().get(2));
+            let held = match state {
                 (Some(b'n' | b'c') | None, _) => continue,
                 (Some(b'i'), None | Some(b' ')) => Held::Whole,
                 _ => Held::Broken,
             };
-            if held == Held::Broken && matches!(status.as_bytes().first(), Some(b'r' | b'p')) {
-                leaving.insert(name.to_owned());
+            if held == Held::Broken {
+                if matches!(status.as_bytes().first(), Some(b'r' | b'p')) {
+                    leaving.insert(name.to_owned());
+                }
+                if matches!(state, (Some(b'H'), _) | (_, Some(b'R'))) {
+                    torn.insert(name.to_owned());
+                }
             }
             packages
                 .entry(name.to_owned())
@@ -429,6 +437,7 @@ impl Inventory {
         Self {
             packages,
             leaving,
+            torn,
             cluster: Presence::Absent,
             mariadb_unfinished: false,
         }
@@ -453,6 +462,10 @@ impl Inventory {
 
     pub(crate) fn leaving(&self, package: &str) -> bool {
         self.leaving.contains(package)
+    }
+
+    pub(crate) fn torn(&self, package: &str) -> bool {
+        self.torn.contains(package)
     }
 
     pub(crate) fn state(&self, package: &str) -> Option<Held> {
@@ -575,18 +588,25 @@ mod tests {
     }
 
     #[test]
-    fn a_package_is_leaving_only_when_dpkg_has_begun_to_remove_it() {
-        for (status, leaving) in [
-            ("rF ", true),
-            ("rH ", true),
-            ("pF ", true),
-            ("iF ", false),
-            ("iU ", false),
-            ("ri ", false),
-            ("rc ", false),
+    fn an_unfinished_package_is_told_by_what_dpkg_was_doing_to_it() {
+        for (status, leaving, torn) in [
+            ("rF ", true, false),
+            ("rH ", true, true),
+            ("pU ", true, false),
+            ("iH ", false, true),
+            ("iHR", false, true),
+            ("iiR", false, true),
+            ("iFR", false, true),
+            ("iF ", false, false),
+            ("iU ", false, false),
+            ("iW ", false, false),
+            ("ii ", false, false),
+            ("ri ", false, false),
+            ("rc ", false, false),
         ] {
             let inventory = Inventory::parse(&format!("mariadb-server\t{status}\t1:11.8.3\n"));
             assert_eq!(inventory.leaving(MARIADB_SERVER), leaving, "{status}");
+            assert_eq!(inventory.torn(MARIADB_SERVER), torn, "{status}");
         }
     }
 

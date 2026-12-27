@@ -95,7 +95,7 @@ struct DatabaseUserCreate {
     #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS }), "x-ui" = json!({ "help": "hosting.database.user.hint.owner" })))]
     owner: Option<String>,
     #[serde(default = "local")]
-    #[schemars(extend("x-keel" = json!({ "options": SERVERS })))]
+    #[schemars(extend("x-keel" = json!({ "options": SERVERS }), "x-ui" = json!({ "helpFrom": "serverHint" })))]
     server: String,
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.database.placeholder.password", "help": "hosting.database.hint.password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Secret,

@@ -1,0 +1,50 @@
+name: Build the shell the binary embeds
+description: Restore frontend/dist/shell for these sources, or install node and pnpm, build it and keep it
+
+inputs:
+  username:
+    description: The Astrum user that reads the npm registry
+    required: true
+  password:
+    description: The password of that user
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the shell built from these sources
+      id: shell
+      uses: actions/cache/restore@v4
+      with:
+        path: frontend/dist/shell
+        key: shell-${{ runner.os }}-node24-${{ hashFiles('.github/actions/shell/action.yml', '.github/actions/frontend-setup/action.yml', 'frontend/**', '!frontend/**/node_modules/**', '!frontend/dist/**', 'contracts/**', 'crates/*/i18n/**', 'products/*/i18n/**', 'products/*/crates/*/i18n/**', 'products/demo/brand/**') }}
+
+    - name: Set up the frontend toolchain
+      if: steps.shell.outputs.cache-hit != 'true'
+      uses: ./.github/actions/frontend-setup
+      with:
+        username: ${{ inputs.username }}
+        password: ${{ inputs.password }}
+
+    - name: Install the frontend dependencies
+      if: steps.shell.outputs.cache-hit != 'true'
+      shell: bash -e {0}
+      working-directory: frontend
+      run: pnpm install --frozen-lockfile
+
+    - name: Build the shell
+      if: steps.shell.outputs.cache-hit != 'true'
+      shell: bash -e {0}
+      working-directory: frontend
+      run: pnpm build
+
+    - name: The shell is there to embed
+      shell: bash -e {0}
+      run: test -f frontend/dist/shell/index.html
+
+    - name: Keep the shell for the next job
+      if: steps.shell.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: frontend/dist/shell
+        key: ${{ steps.shell.outputs.cache-primary-key }}

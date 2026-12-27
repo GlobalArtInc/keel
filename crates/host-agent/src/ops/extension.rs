@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::iter;
 use std::os::fd::OwnedFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::locks::{Claim, Locks};
 use super::turns::Object;
 use super::{Call, Dest, Jobs};
+use crate::attest::{self, Message};
 use crate::peer::{Caller, Peer};
 use crate::policy::Product;
 use crate::protocol::{ERROR_IO, Failure};
@@ -184,6 +185,7 @@ impl Template {
 
 pub struct OperationCall<'a> {
     call: &'a Call<'a>,
+    class: &'a str,
     policy: &'a Value,
     caller: Caller,
 }
@@ -218,6 +220,27 @@ impl OperationCall<'_> {
 
     pub fn jobs(&self) -> Jobs<'_> {
         Jobs::of(self.call)
+    }
+
+    pub fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], Failure> {
+        attest::authenticate(self.agent_dir(), &self.message(purpose, bytes))
+    }
+
+    pub fn is_authentic(&self, purpose: &str, bytes: &[u8], tag: &[u8]) -> Result<bool, Failure> {
+        attest::is_authentic(self.agent_dir(), &self.message(purpose, bytes), tag)
+    }
+
+    fn agent_dir(&self) -> &Path {
+        &self.call.policy.tools().agent_dir
+    }
+
+    fn message<'m>(&'m self, purpose: &'m str, bytes: &'m [u8]) -> Message<'m> {
+        Message {
+            product: self.product(),
+            class: self.class,
+            purpose,
+            bytes,
+        }
     }
 }
 
@@ -267,6 +290,7 @@ pub(super) fn run(
     let policy = operation.granted(call.product, call.product_id)?;
     let call = OperationCall {
         call,
+        class: &operation.class,
         policy,
         caller: peer.caller,
     };

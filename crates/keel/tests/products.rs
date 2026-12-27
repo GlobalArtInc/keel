@@ -355,12 +355,11 @@ async fn disable_leaves_the_tables_and_enable_reruns_no_applied_migration() {
         json!({ "id": "probe", "state": "enabled", "changed": true, "restart": true })
     );
     restart_task_ends(&bare, 1).await;
-    assert!(
-        site.dumps()
-            .iter()
-            .any(|dump| site.dump_manifest(dump)["reason"] == json!("product enable probe")),
-        "{:?}",
-        site.dumps()
+    let dumps = site.dumps();
+    assert_eq!(dumps.len(), 1, "{dumps:?}");
+    assert_eq!(
+        site.dump_manifest(&dumps[0])["reason"],
+        json!("product enable probe")
     );
     bare.stop()
         .await

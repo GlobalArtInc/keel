@@ -1,0 +1,36 @@
+{
+  "keel": 1,
+  "name": "hosting.database.mariadb.defaults",
+  "module": "hosting_database",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "MariadbDefaults",
+    "type": "object",
+    "properties": {
+      "php": {
+        "type": "boolean"
+      },
+      "phpOffered": {
+        "type": "boolean"
+      },
+      "phpHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "php",
+      "phpOffered"
+    ]
+  }
+}

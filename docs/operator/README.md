@@ -278,10 +278,10 @@ and come back with it, except one that was turned off by hand.
 
 Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, MariaDB and PostgreSQL,
 BIND, Postfix and Dovecot, each with its state and version. A program that is not installed reads
-`Not installed`; PostgreSQL then offers `Install`. Installed PHP leads to the page of its modules.
+`Not installed`; MariaDB and PostgreSQL then offer `Install`. Installed PHP leads to the page of its modules.
 When the host agent does not answer, or is of a version before the software catalogue, the programs
-are listed without a state. A part is turned off and on as a whole; of the programs only MariaDB has
-`Turn off` and `Turn on` of its own, described below. With one program selected, `Install`
+are listed without a state. A part is turned off and on as a whole; of the programs MariaDB and
+PostgreSQL have `Turn off` and `Turn on` of their own, described below. With one program selected, `Install`
 opens the installation of a program that is not there and `Remove` removes one that is, after a question; both are
 also in the menu of the row.
 A program the panel cannot install or remove has neither. `Modules` in the menu of the row of PHP opens
@@ -364,8 +364,9 @@ MariaDB leaves the list of database servers and the forms until it is turned on 
 forms propose the first other server that answered its last check. Its data and settings are kept. How it differs from turning Databases off:
 
 - it is refused while the panel has a database or a database user on MariaDB, with the number of both:
-  delete them first or turn off Databases as a whole. Databases on this MariaDB that are not in the panel
-  do not prevent it; they stop too, and the dialog says so when the panel has seen any;
+  delete them first or turn off Databases as a whole. It is refused as well while MariaDB is being
+  removed. Databases on this MariaDB that are not in the panel do not prevent it; they stop too, and
+  the dialog says so when the panel has seen any;
 - it cannot be only hidden, and nothing about the other servers changes: they are checked and
   measured as before;
 - turning Databases on does not start a MariaDB that was turned off alone. Its row in Services says
@@ -379,6 +380,22 @@ row of Databases says that `mariadb` is stopped and Turn on starts it. After the
 knows, the row of MariaDB says "Off, mariadb is still running": the panel does not stop it by
 itself. Press Turn off once more to stop it, or Turn on to keep it; when databases were made on it
 meanwhile, Turn off is refused until they are deleted.
+
+PostgreSQL for clients is turned off alone the same way, in its own row or from the shell:
+
+```
+runuser -u keel -- keel ctl keel.component.off ids='["hosting.database:postgresql"]'
+```
+
+It stops `postgresql@17-clients` and takes it out of the start of the server; its data and settings are
+kept. The PostgreSQL that holds the data of the panel is another server and keeps running, and so do
+MariaDB, Databases and the database servers added by their address. The server "PostgreSQL on this
+server" leaves the list and the forms, and the panel neither checks it, sets a new password for it nor
+reports that it is down. As with MariaDB, Turn off is refused while the panel has a database or a
+database user there, turning Databases on does not start it, and while it is off PostgreSQL is neither
+installed nor removed. A version of the panel before this one does not know that it is off: Turn on of
+Databases there starts it. After the update to a version that knows, its row says "Off, PostgreSQL 17
+is still running", and Turn off and Turn on do there what they do for MariaDB.
 
 Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
 servers retry theirs for some days. Mail that sites send through `sendmail` waits in the queue; a site
@@ -413,7 +430,8 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 ```
 
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
-`hosting.mail` and `hosting.backup`, and `hosting.database:mariadb` for MariaDB alone;
+`hosting.mail` and `hosting.backup`, and `hosting.database:mariadb` and `hosting.database:postgresql`
+for one database server alone;
 `keel ctl keel.component.list` shows the state of each.
 
 ## PHP modules
@@ -436,6 +454,40 @@ change, correct the setting and restart PHP in Services (Server in the menu). A 
 root has to add something to `/etc/keel/agent.yaml` is not allowed by the policy of this server:
 root adds the named entry to the named list and restarts `keel-privileged.service`. Nothing is
 installed while Web server is turned off or hidden.
+
+## MariaDB
+
+The installer of the panel puts MariaDB on the server. When the databases live elsewhere, it can be
+removed, and installed again later, in the row of MariaDB in Components. An update of the panel does
+neither by itself.
+
+`Remove`, or `runuser -u keel -- keel ctl hosting.database.mariadb.remove id=local`, takes away the
+program and the server "MariaDB on this server" from Databases → Servers. **The data in
+`/var/lib/mysql` and the settings in `/etc/mysql` stay on the disk**: the panel never deletes them. The
+removal is refused
+
+- while a database or a database user of the panel is on this MariaDB;
+- when the host agent finds other databases or accounts there. It names them: they are not in the panel,
+  so save and drop them by hand first;
+- while MariaDB or Databases is turned off, or MariaDB does not run: turn it on or start it first,
+  since only a running server can say what it holds;
+- when another package that needs MariaDB would be removed with it.
+
+`Install`, or `runuser -u keel -- keel ctl hosting.database.mariadb.install php=true`, puts MariaDB back.
+It listens on this machine only, port 3306, and starts with the data an earlier MariaDB left in
+`/var/lib/mysql`. `php=true` adds the `mysql` module to PHP, which restarts once. The installation is
+refused when another MySQL server is installed or port 3306 is taken. When MariaDB starts with old data
+or settings that let others in from outside, it is stopped again and the error names what was found.
+
+While MariaDB is not there, the forms propose another server, and a call that names no server is refused
+with the advice to install MariaDB or to name one.
+
+When an installation or a removal broke off, the row of MariaDB says what is there now. "Partly
+installed" comes with both buttons: `Install` goes on or keeps the server, `Remove` clears what is left.
+"Not installed" comes with `Install` alone. When it was a removal that broke off, the package is already
+gone, and "MariaDB on this server" leaves the list of servers by itself within an hour. So does the
+server of a MariaDB that root removed by hand, when the panel has nothing on it. When only the `mysql`
+module is missing, MariaDB already works: add the module in the modules of PHP.
 
 ## PostgreSQL for clients
 
@@ -468,7 +520,7 @@ address, login and password itself and sets a new password when the old one is r
 PostgreSQL" there, or `Remove` in the row of PostgreSQL in Components, takes the server away once no
 database and no database user of the panel is on it. While it is being removed it takes no new
 databases. When a removal breaks off, `Remove` finishes it and `Install` keeps the server. Turn
-Databases on before you remove PostgreSQL: while the part is off the removal is refused.
+Databases and PostgreSQL on before you remove PostgreSQL: while either is off the removal is refused.
 
 When somebody has changed the files of this server so that the panel no longer knows it as its own,
 the row in Components shows no state and says what is wrong, and the panel neither installs nor
@@ -599,6 +651,41 @@ files and databases, and is started again.
 
 The backup of the installation, `keel backup`, does not hold the PostgreSQL databases of the clients.
 
+## A storage for copies
+
+Copies that lie only on this server are lost together with it. The panel can be connected to an S3
+storage in another place. In this release it only connects and checks the storage, and sends no copies
+to it yet, so keep copying the archives off the host yourself. The screen is not in the menu: open
+`/f/backup.storage.list` at the address of the panel as an administrator.
+
+Prepare at the provider of the storage:
+
+- a bucket for the copies alone, closed to the public;
+- a key for this bucket alone, not the main key of your account, with these rights:
+
+| Right | What for |
+|---|---|
+| `s3:ListBucket` | to see which copies are there |
+| `s3:PutObject` | to send copies |
+| `s3:GetObject` | to bring a copy back |
+| `s3:AbortMultipartUpload` | to clean up after a large copy that was broken off |
+| `s3:DeleteObject` | to delete old copies |
+
+Press "Connect a storage" and enter the address, the bucket and the two parts of the key. Leave the
+region and the address of the bucket as they are, the panel finds them out. "Check and connect" writes
+a small file, reads it, tries an upload in parts and deletes the file again. The storage is saved only
+when all of that but the deletion works. Without `s3:DeleteObject` it is saved with a warning, because
+old copies would then stay and fill it.
+
+The address needs `https` with a certificate from a known authority. `http` is accepted only for a
+storage in your own network. The archive classes `GLACIER` and `DEEP_ARCHIVE` are refused, since a
+file comes back from them only after hours.
+
+The secret key is kept sealed and is never shown again. When you change the address, the bucket or the
+access key, enter it again: the panel does not send a kept secret to a new place. "Check the
+connection" in the menu of a row shows each step and what is wrong with it. "Disconnect" forgets the
+address and the keys and leaves the files in the bucket.
+
 ## Run it
 
 | Task | How |
@@ -613,6 +700,10 @@ The backup of the installation, `keel backup`, does not hold the PostgreSQL data
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
+Keel never removes the archives of `keel backup`. The copies of the database it takes itself before
+an update and before a restart it also removes itself, each kind on its own: the newest copy of the
+version just updated from or restarted stays, and the newest one of each of the two highest of the
+other versions.
 An update drains the task queue, takes a dump of the database, hands the new version to the root
 unit and keeps the previous version for a rollback. It reads only a head of the release channel
 that is signed and has not expired. After an update three versions stay on the host: the current

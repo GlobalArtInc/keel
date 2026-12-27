@@ -69,9 +69,13 @@ every first-party product, with the one shell build embedded:
   0.8.0 raised it to 60,000,000 for containers and Kubernetes, which took it to 59,636,560 bytes at
   rc.15, and then to 66,000,000: PostgreSQL for the clients brought rc.16 to 60,517,680, and the rest
   of the Kubernetes sections and charts took rc.39 to 65,610,704. The publication of a container on a
-  domain and the client of an S3 storage brought rc.40 to 66,217,264, and `hack/size-cap` holds
-  70,000,000 bytes since: the backups on such a storage and MariaDB from the panel follow.
-  `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
+  domain and the client of an S3 storage brought rc.40 to 66,217,264, and the cap went to
+  70,000,000 bytes for the backups on such a storage and MariaDB from the panel that follow. The
+  release profile then went from fat LTO to thin LTO, both with `codegen-units = 1`, to shorten the
+  release build: on a four-core runner it takes 395 s from nothing and 296 s with the dependencies
+  ready against 796 s and 667 s, and the binary grows from 66.2 MB to 75.6 MB; thin LTO over 16
+  codegen units was slower, 468 s, and larger, 93.1 MB. `hack/size-cap` holds 80,000,000 bytes
+  since. `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build
   workflow after `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
   its 40 MB limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes;
@@ -100,12 +104,13 @@ call requests a restart), and a direct write of `keel_kv.products` under the
 first, in M0; the socket path and the restart came with the operator plane of M4. Any bundle the
 binary carries may be enabled: there are no editions and no license keys. The restart is a
 distinguished exit status: the switch queues the internal task `keel.restart`, which drains the
-task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/` and then
-makes the kernel exit with status `75`; `keel.service` carries `RestartForceExitStatus=75` and
-`SuccessExitStatus=75`, so the service manager starts it again and the journal does not count
-the exit as a failure. A restart requested before the running process started is answered as
-already applied, and a second request while one is pending is a conflict; without a task runner
-in the composition the function still answers `restart: true` and the change takes effect at the
+task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/`, removes the
+others by the rule of the pre-update dump and then makes the kernel exit with status `75`;
+`keel.service` carries `RestartForceExitStatus=75` and `SuccessExitStatus=75`, so the service
+manager starts it again and the journal does not count the exit as a failure. A restart requested
+before the running process started is answered as already applied, and a second request while one
+is pending is a conflict; without a task runner in the composition the function still answers
+`restart: true` and the change takes effect at the
 next start. `product list` prints every bundle the binary carries as
 `<id>\t<enabled|disabled>\t<version>`, and an enabled id the binary does not carry as
 `not carried by this binary`; `serve` refuses to start in that state, naming the id and the
@@ -149,16 +154,16 @@ One installation per host; nothing is namespaced by product:
 | `/var/lib/keel/secret.key`  | AES-GCM key for `Secret` values, mode 0600, generated at first start |
 | `/var/lib/keel/instance.id` | instance identity                                                 |
 | `/var/lib/keel/tls/`        | self-signed or operator-supplied certificate and key              |
-| `/var/lib/keel/backups/`    | backup archives and the pre-update dump                           |
+| `/var/lib/keel/backups/`    | backup archives and the pre-update and pre-restart dumps          |
 | `/var/lib/keel/plugins/`    | installed plugins                                                 |
 | `/var/lib/keel/tasks/`      | task logs and output files, `<id>.log` and `<id>.out` per task    |
-| `/var/lib/keel-agent/jobs/` | records of the jobs of the host agent, root's alone               |
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
 | `/run/keel/agent.sock`      | host agent socket                                                 |
 | `/run/keel-agent/`          | credentials of a job while it starts, root's alone                |
 | `/run/systemd/system/keel-job-.service.d/` | the step that records how a job ended                             |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
 | `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
+| `/var/lib/keel-agent/`      | `archive.key`, the key the host agent signs its archives with, and `jobs/`, the records of its jobs; root's alone |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
 | cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
@@ -331,20 +336,24 @@ rules are described in [06-host.md](06-host.md).
 `install.sh --product <id>[,<id>]` refuses a host that already has an installation and refuses a
 container (see above), then performs, in order:
 
-1. Verification of the Ed25519 signature of the release manifest.
-2. Postgres from the distribution's packages if no server is present; otherwise nothing is
+1. With `panel` among the products, `apt-get update` and a check that the candidate of
+   `dovecot-core` is 2.4 or newer. A host whose sources offer an older one, as Debian 12 and
+   Ubuntu 24.04 do, or none at all is refused before anything is installed; `dns` alone
+   installs there.
+2. Verification of the Ed25519 signature of the release manifest.
+3. Postgres from the distribution's packages if no server is present; otherwise nothing is
    installed.
-3. The Postgres role `keel` and the database `keel`.
-4. The unix user and group `keel`, including the uid range the host agent is allowed to manage
+4. The Postgres role `keel` and the database `keel`.
+5. The unix user and group `keel`, including the uid range the host agent is allowed to manage
    ([06-host.md](06-host.md)): the first block of 65536 uids from 100000 upwards that no account
    and no subordinate range of `/etc/subuid` or `/etc/subgid` touches, written into
    `/etc/keel/agent.yaml` as `policy.uid_range: { from, to }` together with the section of every
    first-party product from the `deploy/agent.yaml` the release carries.
-5. The directories listed above.
-6. The systemd units.
-7. Nothing for TLS: the binary generates the self-signed pair itself at first start, and the
+6. The directories listed above.
+7. The systemd units.
+8. Nothing for TLS: the binary generates the self-signed pair itself at first start, and the
    installer reads its fingerprint from the journal and prints it.
-8. `keel product enable <id>` for each requested product, run as `keel` against the fresh
+9. `keel product enable <id>` for each requested product, run as `keel` against the fresh
    database before the first start; the kernel migrations run there.
 
 On first start the kernel generates `secret.key`, `instance.id` and the instance's Ed25519 key,
@@ -733,15 +742,24 @@ An update runs in two halves separated by the privilege boundary:
    the database: `COPY … TO STDOUT` over its own connection into
    `backups/pre-update-<version>-<instant>/`, one file per base table of the schema, loaded or
    orphaned, so the unprivileged process does not need to invoke `pg_dump`. This dump is taken
-   before every update. Draining stops the task worker from starting a queued job and tells running
-   jobs at their next checkpoint that they are interrupted, which is not a cancellation: a resumable
-   one leaves its work as it stands. A refused update lifts the drain at once. After a written
-   request the kernel looks every two seconds for the outcome the root side leaves (step 4): a
-   failure lifts the drain at once and is written into the row of `update_run` (`failed_at`,
+   before every update. Once the manifest of a dump is written, the same unprivileged process
+   flushes the dump to the disk and removes the others of its kind, `pre-update` and `pre-restart`
+   each on its own, so that they do not grow with every update: the newest dump of the version just
+   updated from stays, that is the one just written, and the newest one of each of the two highest
+   of the other versions. When the flush fails nothing is removed. A dump without a manifest was
+   cut short; it takes no place and goes when it is older than the one just written. Only a
+   directory whose whole name is that of a dump is touched, never through a symbolic link, and a
+   failed removal is a warning in the journal that stops neither the update nor the restart. The
+   log of the task names what was removed; the path in the log of an old task, and in `update_run`,
+   may name a dump that is gone. Draining stops the task worker from starting a queued job and tells
+   running jobs at their next checkpoint that they are interrupted, which is not a cancellation: a
+   resumable one leaves its work as it stands. A refused update lifts the drain at once. After a
+   written request the kernel looks every two seconds for the outcome the root side leaves (step 4):
+   a failure lifts the drain at once and is written into the row of `update_run` (`failed_at`,
    `error`), a success keeps it for the restart, five minutes from it at least, and without a
    readable outcome the drain is lifted after fifteen minutes should the service still run. When the
-   drain is lifted, the resumable jobs that had stopped for it go on from their checkpoints without a
-   restart.
+   drain is lifted, the resumable jobs that had stopped for it go on from their checkpoints without
+   a restart.
 3. The kernel writes `update.request` with the requested version, channel and the requesting
    principal; an unconsumed request is replaced. The whole of steps 1 to 3 is the task
    `update.apply`, run from the button of the screen "Updates" or by `keel update apply`. A call
@@ -839,9 +857,9 @@ and the schema versions of the modules. It contains:
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup
 inspect <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose
-archive is offered for download. This local target is the only one: the crate `keel-storage` is a
-client of S3 storages ([04-storage.md](04-storage.md)), but no backup uses it yet, so remote targets
-wait for a later milestone. The per-site backups of
+archive is offered for download. This local target is the only one: an S3 storage can be connected
+and checked ([04-storage.md](04-storage.md#storages-of-copies)), but no backup is sent to it yet.
+The per-site backups of
 `panel` are archives of their own in the agent's root `backups`, taken and restored by
 `hosting-backup` as tasks of that module ([06-host.md](06-host.md)); the installation backup
 carries the module's two tables like every other table and none of the site archives, and its

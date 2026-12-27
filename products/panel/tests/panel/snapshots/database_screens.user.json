@@ -44,7 +44,8 @@
             "options": "hosting.database.server.options"
           },
           "x-ui": {
-            "help": "hosting.database.hint.server"
+            "help": "hosting.database.hint.server",
+            "helpFrom": "serverHint"
           }
         },
         "access": {
@@ -986,6 +987,9 @@
           "default": "local",
           "x-keel": {
             "options": "hosting.database.server.options"
+          },
+          "x-ui": {
+            "helpFrom": "serverHint"
           }
         },
         "password": {

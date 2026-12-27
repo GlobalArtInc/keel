@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "products/*", "products/*/crates/*", "bin/*"]
 
 [workspace.package]
-version = "0.8.0-rc.40"
+version = "0.8.0-rc.41"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -143,11 +143,15 @@ zstd = "0.14"
 [profile.dev]
 debug = "line-tables-only"
 
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
 [profile.test]
 debug = "line-tables-only"
 
 [profile.release]
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 strip = true
 

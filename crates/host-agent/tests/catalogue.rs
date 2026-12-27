@@ -32,6 +32,10 @@ const JOB_CLASS: &str = "note.job";
 const CALLER: &str = "note.caller";
 const PURGE: &str = "note.purge";
 const PURGED_FILE: &str = "keel-demo-purged";
+const SIGN: &str = "note.sign";
+const SIGN_CLASS: &str = "sign";
+const MARK: &str = "note.mark";
+const MARK_CLASS: &str = "mark";
 const DIGEST_FILE: &str = "keel-demo-digest.txt";
 const CRON_FILE: &str = "keel-demo-recompute";
 
@@ -130,13 +134,43 @@ fn purge(scope: &dyn AgentScope, _: Value) -> Result<(), AgentOpError> {
         .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "keel_sdk::schemars")]
+struct SignArgs {
+    text: String,
+    tag: Option<[u8; 32]>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(crate = "keel_sdk::schemars")]
+struct Signed {
+    tag: Option<[u8; 32]>,
+    authentic: Option<bool>,
+}
+
+fn sign(scope: &dyn AgentScope, args: SignArgs) -> Result<Signed, AgentOpError> {
+    let text = args.text.as_bytes();
+    Ok(match args.tag {
+        Some(tag) => Signed {
+            tag: None,
+            authentic: Some(scope.is_authentic("note v1", text, &tag)?),
+        },
+        None => Signed {
+            tag: Some(scope.authenticate("note v1", text)?),
+            authentic: None,
+        },
+    })
+}
+
 fn note_init(r: &mut Registrar) -> keel_sdk::Result<()> {
     r.contribute(ConfigTemplate::new(DIGEST_TEMPLATE, DIGEST_TEXT).validate(DIGEST_CHECK))
         .contribute(AgentOp::read::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS))
         .contribute(AgentOp::new::<PeekArgs, Peek>(DIGEST_PEEK, peek).policy(DIGEST_CLASS))
         .contribute(AgentOp::read::<JobArgs, JobState>(JOB_STATE, job_state).policy(JOB_CLASS))
         .contribute(AgentOp::read::<Value, String>(CALLER, caller))
-        .contribute(AgentOp::new::<Value, ()>(PURGE, purge).at_console());
+        .contribute(AgentOp::new::<Value, ()>(PURGE, purge).at_console())
+        .contribute(AgentOp::new::<SignArgs, Signed>(SIGN, sign).policy(SIGN_CLASS))
+        .contribute(AgentOp::new::<SignArgs, Signed>(MARK, sign).policy(MARK_CLASS));
     Ok(())
 }
 
@@ -226,6 +260,14 @@ impl AgentScope for Scope<'_, '_> {
 
     fn jobs(&self) -> &dyn AgentJobs {
         self
+    }
+
+    fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
+        self.0.authenticate(purpose, bytes).map_err(failed)
+    }
+
+    fn is_authentic(&self, purpose: &str, bytes: &[u8], tag: &[u8]) -> Result<bool, AgentOpError> {
+        self.0.is_authentic(purpose, bytes, tag).map_err(failed)
     }
 }
 
@@ -366,7 +408,7 @@ impl Site {
         .expect("the package archive");
         write_stubs(root);
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }}, {JOB_CLASS}: {{}} }} }}\n    dns: {{ drop_in_prefix: keel-dns-, classes: {{ {JOB_CLASS}: {{}} }} }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n    jobs: {root}/jobs\n    credentials: {root}/credentials\n",
+            "policy:\n  uid_range: {{ from: 100000, to: 100003 }}\n  file_roots: {{ zones: {root}/zones, notes: {root}/notes, dumps: {root}/dumps }}\n  services: [named]\n  checks: {{ {DIGEST_CHECK}: [\"{root}/bin/digest-check\"], other.check: [\"{root}/bin/other-check\"] }}\n  exec_allow:\n    - uname\n    - {{ note.recompute: [/opt/keel/bin/current, ctl, note.recompute] }}\n    - {{ note.stamp: [/usr/bin/logger, -t, note, \"it's 100%\"] }}\n    - {{ certbot.renew: [\"{root}/bin/certbot\", renew, --quiet, --deploy-hook, \"systemctl reload nginx\"] }}\n    - {{ broken: [\"{root}/bin/broken\"] }}\n    - {{ slow: [\"{root}/bin/slow\"] }}\n    - {{ mariadb: [\"{root}/bin/mariadb\", --batch] }}\n    - {{ mariadb-dump: [\"{root}/bin/mariadb-dump\", --single-transaction] }}\n  timeouts: {{ tools: {{ slow: 1 }} }}\n  packages: {{ allow: [bind9, curl, \"g++\", nosuch, nginx] }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ {DIGEST_CLASS}: {{ root: notes }}, {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}}, {MARK_CLASS}: {{}} }} }}\n    dns: {{ drop_in_prefix: keel-dns-, classes: {{ {JOB_CLASS}: {{}}, {SIGN_CLASS}: {{}} }} }}\n  tools:\n    agent_dir: {root}/agent\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    apt_get: {root}/bin/apt-get\n    dpkg_query: {root}/bin/dpkg-query\n    apt_cache: {root}/bin/apt-cache\n    setquota: {root}/bin/setquota\n    repquota: {root}/bin/repquota\n    cron_dir: {root}/cron.d\n    jobs: {root}/jobs\n    credentials: {root}/credentials\n",
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).expect("the policy");
@@ -1423,6 +1465,36 @@ fn an_operation_kept_for_the_console_is_closed_to_the_admitted_uid_which_its_han
         let named = format!("caller={}", caller.to_lowercase());
         assert!(line.contains(&named), "{named} in {line}");
         assert!(line.contains("outcome=host.error.policy"), "{line}");
+    }
+}
+
+#[test]
+fn a_tag_of_the_agent_is_authentic_only_for_the_product_and_the_class_it_was_made_for() {
+    let mut site = Site::start("sign");
+    let unknown = [0_u8; 32];
+    let answer = site.call(SIGN, "demo", json!({ "text": "a", "tag": unknown }));
+    assert_eq!(data(&answer)["authentic"], false);
+    assert!(!site.root().join("agent").exists());
+
+    let answer = site.call(SIGN, "demo", json!({ "text": "a" }));
+    let tag = data(&answer)["tag"].clone();
+    let key = site.root().join("agent/archive.key");
+    assert_eq!(
+        fs::metadata(&key).expect("the key").permissions().mode() & 0o777,
+        0o600
+    );
+    for (op, product, text, authentic) in [
+        (SIGN, "demo", "a", true),
+        (SIGN, "demo", "b", false),
+        (SIGN, "dns", "a", false),
+        (MARK, "demo", "a", false),
+    ] {
+        let answer = site.call(op, product, json!({ "text": text, "tag": tag }));
+        assert_eq!(
+            data(&answer)["authentic"],
+            authentic,
+            "{op} {product} {text}"
+        );
     }
 }
 

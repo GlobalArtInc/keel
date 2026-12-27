@@ -5,6 +5,7 @@ mod functions;
 mod lifecycle;
 mod names;
 mod ops;
+mod room;
 mod run;
 mod schedule;
 mod schedules;
@@ -101,6 +102,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())
         .contribute(ops::unpack_op())
+        .contribute(ops::vouch_op())
         .contribute(CronJob::new(
             SCHEDULED_JOB,
             SCHEDULED_EVERY,

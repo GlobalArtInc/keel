@@ -13,6 +13,7 @@ use crate::tree;
 const SUFFIX: &str = ".sha256";
 const WRITABLE_BY_OTHERS: u32 = 0o022;
 const DIGEST_LEN: u64 = 64;
+const BYTES: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -75,12 +76,7 @@ impl<T> Hashing<T> {
     }
 
     pub(crate) fn finish(self) -> (T, String) {
-        let bytes: [u8; 32] = self.hasher.finalize().into();
-        let mut hex = String::with_capacity(64);
-        for byte in bytes {
-            let _ = write!(hex, "{byte:02x}");
-        }
-        (self.inner, hex)
+        (self.inner, encoded(&self.hasher.finalize().into()))
     }
 }
 
@@ -105,6 +101,19 @@ impl<W: Write> Write for Hashing<W> {
 }
 
 impl Seal {
+    pub(crate) fn of(digest: &[u8; BYTES]) -> Self {
+        Self(encoded(digest))
+    }
+
+    pub(crate) fn digest(&self, target: &Path) -> io::Result<[u8; BYTES]> {
+        decoded(&self.0).ok_or_else(|| {
+            refusal(format!(
+                "the digest the agent recorded of {} is not whole",
+                target.display()
+            ))
+        })
+    }
+
     pub(crate) fn confirm(&self, target: &Path, actual: &str) -> io::Result<()> {
         if bool::from(self.0.as_bytes().ct_eq(actual.as_bytes())) {
             Ok(())
@@ -156,11 +165,36 @@ pub(crate) fn remove(target: &Path) -> io::Result<()> {
     }
 }
 
+pub(crate) fn encoded(bytes: &[u8; BYTES]) -> String {
+    let mut hex = String::with_capacity(2 * BYTES);
+    for byte in bytes {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+pub(crate) fn decoded(hex: &str) -> Option<[u8; BYTES]> {
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    };
+    if hex.len() != 2 * BYTES {
+        return None;
+    }
+    let (pairs, _) = hex.as_bytes().as_chunks::<2>();
+    let mut bytes = [0; BYTES];
+    for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
+        *byte = digit(*high)? * 16 + digit(*low)?;
+    }
+    Some(bytes)
+}
+
 pub(crate) fn refused(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<Refused>())
 }
 
-fn refusal(detail: String) -> io::Error {
+pub(crate) fn refusal(detail: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, Refused(detail))
 }
 

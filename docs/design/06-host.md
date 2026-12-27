@@ -22,11 +22,11 @@ decides what that subcommand is allowed to do:
 On an installation where no enabled product manages the operating system (billing alone) the
 kernel never connects to the agent, and the privileged unit serves the `update` policy alone.
 That the kernel is clean is proved elsewhere: nothing in `keel-kernel` or `keel-system` needs the
-agent to exist, and CI holds this on the cargo dependency graph — `keel-kernel` depends neither
-on `keel-system` nor on `keel-host`, `keel-system` depends only on `keel-sdk`, and a composition
-without `keel-host` is built in the matrix. The `update` system module reaches the root unit
-through a request file, not through `keel-host` (see [01-overview.md](01-overview.md), layer
-table).
+agent to exist, and CI holds this on the cargo dependency graph — `keel-kernel` depends neither on
+`keel-system` nor on `keel-host`, `keel-system` depends only on `keel-sdk` and on the library
+`keel-storage` for the module `backup`, and a composition without `keel-host` is built in the
+matrix. The `update` system module reaches the root unit through a request file, not through
+`keel-host` (see [01-overview.md](01-overview.md), layer table).
 
 The library knows nothing about nginx or bind as such: configuration templates are brought by
 product modules. `keel-host` and `keel-host-agent` are L4 libraries that the `keel` binary links.
@@ -343,7 +343,17 @@ job twice.
 2. `packages`: `apt-get install` with `DEBIAN_FRONTEND=noninteractive`, `--no-install-recommends`,
    `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` with
    `APT::Get::Purge` and `APT::Get::AutomaticRemove` off, whatever the configuration of apt says;
-   then dpkg is asked whether the result is there.
+   then dpkg is asked whether the result is there. When a package of the order itself, one of the
+   program or of a module that was asked for, is half installed, as a removal cut in `postrm` leaves
+   it, or marked as to be reinstalled, `--reinstall` is added to the plan, the space and the
+   installation: apt-get calls such a package the newest version and otherwise leaves it without its
+   files. That call names only such packages and missing ones. Any other torn package, a dependency
+   among them, is not repaired and ends the job with an error that names it when apt-get or dpkg runs
+   into it. A package that is unpacked and not configured is configured by `dpkg --configure -a`
+   before or by apt-get itself, and is not named, since with `--reinstall` apt-get looks for an archive
+   of it that it did not fetch and fails. What to name is read from dpkg anew before each try, since
+   whoever held the package system may have finished the packages; when nothing is left to do, apt-get
+   is not run.
 3. `configure`: for PHP the check `php<version>-fpm.test` of the policy, or `php-fpm<version> -t`, of
    the version the job changes and of those that run. Another installed version with a wrong
    configuration is a line of the log.
@@ -667,6 +677,26 @@ its checkpoint, asks for the state every few seconds and reports the status text
 Stopped by the button it cancels the job; stopped by a drain it leaves it running and finds it again
 after the restart ([05-modules.md](05-modules.md)).
 
+**The key of the agent.** An operation sometimes has to know later what the agent itself said
+earlier, while everything in between was in the hands of `keel`. For that `AgentScope` has
+`authenticate(purpose, bytes)`, which answers a tag of 32 bytes, and
+`is_authentic(purpose, bytes, tag)`. The tag is HMAC-SHA-256 under a key only the agent has, over the
+product of the request, the policy class of the operation, the purpose and the bytes, each with its
+length before it, so a tag made for one product, class or purpose holds for no other. A scope
+without a key answers `host.error.unsupported`.
+
+The key is `archive.key` in `/var/lib/keel-agent` (the tool `agent_dir`): 32 random bytes in a file
+of `root` with mode `0600`, in a directory of `root` with mode `0700`, outside `/var/lib/keel`, which
+belongs to `keel`. The directory also holds the records of the jobs; whichever is written first makes
+it with that mode, and nothing that deletes a record touches the key. The first `authenticate` makes
+the key: it writes it beside its place, syncs it, renames it and syncs the directory, under a lock on
+the directory, so two first requests get one key.
+A key that is a link, belongs to another uid, has another mode or another length is refused with
+`host.error.policy` and stays as it is, since a new key in its place would quietly disown every tag
+given before; a directory that others may enter is refused as well. `is_authentic` never makes a key:
+without one no tag is authentic. The key goes into no answer, journal line or error, `keel backup`
+does not hold it, and what the agent signed on one server means nothing on another.
+
 ## Policy: agent.yaml
 
 The policy lives at `/etc/keel/agent.yaml` and is read by the privileged process. It is one file
@@ -701,7 +731,7 @@ over `uid_range`.
 | `services` | units the service operations may act on, an entry carrying at most one `*` for a version |
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
-| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` and the server for clients clear, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_lsclusters` and `systemd_tmpfiles` for the server for clients, `system_root`, the directory its configuration and data are under, `/` by default and always absolute, `setpriv`, `postgresql_bin`, the directory of `psql`, `pg_dump` and `pg_restore`, `/usr/lib/postgresql/17/bin` by default, and `postgresql_socket`, the directory of the socket and the PID file of that server, `/run/keel-panel-pg` by default and always absolute, which its creation and its dumps share, and for "Jobs" `journalctl` and the directories `jobs`, `credentials` and `units`, `/var/lib/keel-agent/jobs`, `/run/keel-agent/credentials` and `/run/systemd/system` by default; the tests point them at stubs |
+| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` and the server for clients clear, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, `agent_dir`, the directory of the key of the agent, `/var/lib/keel-agent` by default and always absolute, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_lsclusters` and `systemd_tmpfiles` for the server for clients, `system_root`, the directory its configuration and data are under, `/` by default and always absolute, `setpriv`, `postgresql_bin`, the directory of `psql`, `pg_dump` and `pg_restore`, `/usr/lib/postgresql/17/bin` by default, and `postgresql_socket`, the directory of the socket and the PID file of that server, `/run/keel-panel-pg` by default and always absolute, which its creation and its dumps share, and for "Jobs" `journalctl` and the directories `jobs`, `credentials` and `units`, `/var/lib/keel-agent/jobs`, `/run/keel-agent/credentials` and `/run/systemd/system` by default; the tests point them at stubs |
 | `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
 | `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `journalctl`, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
@@ -1168,7 +1198,7 @@ typed:
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
 | `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest` |
 | `hosting-ftp` | `ftp` (`keel-panel-passwd`, one `login:hash` line per active account, SHA-512 crypt with 5000 rounds, as `pam_pwdfile` reads through crypt(3)), `ftp-users` (an account root: one file per login, whose `guest_username` maps the session onto the site's hosting user and `local_root` sets the chroot) | `panel/vsftpd-passwd.j2` and `panel/vsftpd-user.conf.j2`, both root's with mode `0600` and checked by `vsftpd.check`, which parses the configuration and exits at the version flag before binding; vsftpd reads both at each login, so nothing is reloaded |
-| `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql`, `postgresql/<name>.dump` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack` and `hosting.backup.unpack` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps`) |
+| `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql`, `postgresql/<name>.dump` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack`, `hosting.backup.unpack` and `hosting.backup.vouch` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps` and, for an archive that comes back, `transfer`, the root of that name when the key is missing) |
 | `hosting-services` | none | `host.service.*` over the policy's one `services` list, shared by every product |
 
 The rules the review of M5 settled for these files: the archive walk goes by descriptor, `openat`
@@ -1184,9 +1214,36 @@ other bytes before anything of the home changes and extracts from a root-only co
 hashing, so keel cannot rewrite the archive between the check and the extraction. The archive
 belongs to the admitted uid with mode `0600` inside a root that stays root's with `0711`, for
 which `AgentScope` carries `caller_uid`. Packing and unpacking end at the limit `mariadb-dump` like
-the dump of a database, and an archive given up at it leaves no file. A server block override is a list of lines of a grammar
-checked on save and again at every render: listed directives that name no file, socket or host
-name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape
+the dump of a database, and an archive given up at it leaves no file. The archive belongs to `keel`,
+which can make it any size, so before the copy starts and after every 64 MiB of it the agent looks at
+the free space of the disk the copy is on, and answers `host.error.no_space` when less than 1 GiB is
+left to ordinary users: the copy is gone, and nothing of the home, the dumps or the mail has changed.
+
+An archive that left the server comes back without the digest beside it, and `keel` cannot say
+which archive is the agent's: the dumps of MariaDB inside are loaded with full rights over the
+server, so a `keel` that was taken over would bring an archive of its own. The agent therefore signs
+what it made. `hosting.backup.vouch { archive }` reads the recorded digest of an archive under
+`archives` and answers `{ digest, bytes, tag }`: the digest, the size of the file now and the tag of
+the digest for the purpose `keel archive v1`. It does not read the archive again; who sends it away
+hashes it on the way and compares. `bytes` is for reference and is not under the tag: the agent keeps
+no record of the size, and the file belongs to `keel`. Archives made before the agent had a key are
+signed as well, and one without a digest is refused as `unpack` refuses it.
+
+`unpack` takes the two back in the optional field `outside: { digest, tag }`. The archive then lies
+in the root `transfer`, a directory of `keel`, under the same name. The agent checks the form of the
+fields and the tag before it opens anything, opens the archive without following a link or waiting
+for a pipe, refuses what is not a regular file and copies no more than the size it had then, within
+the limit. The copy is a file without a name in `archives`, where only `root` writes, and its digest
+decides before anything of the home, the dumps or the mail changes. An archive without the tag of
+this agent, one of another server among them, is refused with `host.error.policy`.
+
+The tag names neither the archive nor the home it was made from. A `keel` that was taken over can
+therefore still bring back any old archive of this server that the agent vouched for, that of a
+deleted site among them, and unpack its files, dumps and mail into another site of the same server.
+It cannot change what is in the archive.
+
+A server block override is a list of lines of a grammar checked on save and again at every render:
+listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape
 nginx would read as a terminator and no `..`; a pool override takes process-manager settings and
 `php_value`, `php_flag`, `php_admin_value` and `php_admin_flag` without extension loading.
 Refused lines answer `hosting.site.config.error.directive`, `.setting` or `.block` with the line.
@@ -1342,9 +1399,12 @@ is its own.
   `partial`. A repeated installation goes through all the checks again; a repeated removal asks a
   server that runs, and goes on without asking one that is down when the mark of the removal is there
   and dpkg says that the package is already half removed; a package broken in another way is
-  `host.error.stopped`. An installation over an interrupted removal repairs the package and treats the
-  server as one that was there before: a failure does not stop it or take it out of the start of the
-  host, and a server that starts with the host and is still down after dpkg is started again.
+  `host.error.stopped`. An installation over an interrupted removal repairs the package on the data
+  and the settings that are there. The package is unpacked anew when dpkg had begun to take its files,
+  and data that does not fit as above is refused before that. A package that still has its files is
+  only configured. The server is treated as one that was there before: a failure does not stop it or
+  take it out of the start of the host, and a server that starts with the host and is still down after
+  dpkg is started again.
 
 ## Audit
 

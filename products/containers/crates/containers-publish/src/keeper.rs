@@ -4,17 +4,18 @@ use std::sync::OnceLock;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, ContextExt};
+use keel::sdk::system::{Caller, ContextExt, PermissionCatalogue};
 use keel_containers_core::api::Publications;
 
 use crate::api::{Asking, Forgetting, Standing, Websites};
 use crate::entity::{LEAVING, held_port, publication};
+use crate::list::may_list;
 use crate::{held, port};
 
 const NOT_STARTED: &str = "containers.publication.error.not_started";
-const PUBLISHED: &str = "containers.publication.error.unpublish_first";
+pub(crate) const PUBLISHED: &str = "containers.publication.error.unpublish_first";
 const PUBLISHED_OFF: &str = "containers.publication.error.unpublish_first_off";
 const STILL_LEAVING: &str = "containers.publication.error.still_leaving";
 const STILL_LEAVING_OFF: &str = "containers.publication.error.still_leaving_off";
@@ -31,6 +32,7 @@ pub(crate) struct Occupied {
 struct Attached {
     websites: Arc<dyn Websites>,
     caller: Arc<dyn Caller>,
+    permissions: Arc<dyn PermissionCatalogue>,
     clock: Arc<dyn Clock>,
     db: Db,
 }
@@ -44,6 +46,7 @@ impl Keeper {
             .set(Attached {
                 websites: ctx.require::<dyn Websites>()?,
                 caller: ctx.require::<dyn Caller>()?,
+                permissions: ctx.require::<dyn PermissionCatalogue>()?,
                 clock: ctx.require::<dyn Clock>()?,
                 db: ctx.db(),
             })
@@ -74,6 +77,31 @@ impl Keeper {
             }
         }
         held::forget(&attached.db, attached.clock.now()).await?;
+        match first {
+            Some(error) => Err(error.param("websites", unknown)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) async fn sweep_rows(&self) -> Result<()> {
+        let attached = self.attached()?;
+        let mut first = None;
+        let mut unknown = Vec::new();
+        if attached.websites.is_here() {
+            let rows = publication::Entity::find()
+                .filter(publication::Column::State.eq(LEAVING))
+                .filter(publication::Column::GoneAt.is_null())
+                .order_by_asc(publication::Column::Id)
+                .all(&attached.db)
+                .await?;
+            for row in &rows {
+                if let Err(error) = attached.confirm(&[row]).await {
+                    first.get_or_insert(error);
+                    unknown.push(row.site_id.clone());
+                }
+            }
+        }
+        forget_rested(&attached.db, Condition::all(), attached.clock.now()).await?;
         match first {
             Some(error) => Err(error.param("websites", unknown)),
             None => Ok(()),
@@ -176,8 +204,51 @@ fn of_others(server: &str, container: &str, port: u16) -> Select<publication::En
         .filter(of_another)
 }
 
+fn of_container(server: &str, container: &str) -> Condition {
+    Condition::all()
+        .add(publication::Column::ServerId.eq(server))
+        .add(publication::Column::Container.eq(container))
+}
+
 fn unconfirmed(rows: &[publication::Model]) -> Vec<&publication::Model> {
     rows.iter().filter(|row| row.gone_at.is_none()).collect()
+}
+
+pub(crate) fn live(rows: &[publication::Model]) -> Vec<&publication::Model> {
+    rows.iter().filter(|row| !row.is_leaving()).collect()
+}
+
+pub(crate) fn refused(key: &str, container: &str, holding: &[&publication::Model]) -> KeelError {
+    let mut domains: Vec<&str> = holding.iter().map(|row| row.domain.as_str()).collect();
+    domains.sort_unstable();
+    KeelError::conflict(key)
+        .param("name", container)
+        .param("domain", domains.join(", "))
+}
+
+pub(crate) fn free_while_off(container: &str, rows: &[publication::Model]) -> Result<()> {
+    let live = live(rows);
+    if !live.is_empty() {
+        return Err(refused(PUBLISHED_OFF, container, &live));
+    }
+    let unconfirmed = unconfirmed(rows);
+    if !unconfirmed.is_empty() {
+        return Err(refused(STILL_LEAVING_OFF, container, &unconfirmed));
+    }
+    Ok(())
+}
+
+pub(crate) async fn locked(
+    tx: &Db,
+    server: &str,
+    container: &str,
+) -> Result<Vec<publication::Model>> {
+    Ok(publication::Entity::find()
+        .filter(of_container(server, container))
+        .order_by_asc(publication::Column::Id)
+        .lock_exclusive()
+        .all(tx)
+        .await?)
 }
 
 pub(crate) fn is_resting(row: &publication::Model, now: DateTime<Utc>) -> bool {
@@ -186,45 +257,49 @@ pub(crate) fn is_resting(row: &publication::Model, now: DateTime<Utc>) -> bool {
 
 #[async_trait]
 impl Publications for Keeper {
-    async fn free(&self, tx: &Db, server: &str, container: &str) -> Result<()> {
+    async fn free(&self, db: &Db, server: &str, container: &str) -> Result<()> {
         let rows = publication::Entity::find()
-            .filter(publication::Column::ServerId.eq(server))
-            .filter(publication::Column::Container.eq(container))
-            .order_by_asc(publication::Column::Domain)
-            .all(tx)
+            .filter(of_container(server, container))
+            .all(db)
             .await?;
         if rows.is_empty() {
             return Ok(());
         }
         let attached = self.attached()?;
-        let is_here = attached.websites.is_here();
-        let refused = |key: &str, holding: &[&publication::Model]| {
-            let domains: Vec<&str> = holding.iter().map(|row| row.domain.as_str()).collect();
-            Err(KeelError::conflict(key)
-                .param("name", container)
-                .param("domain", domains.join(", ")))
-        };
-        let live: Vec<&publication::Model> = rows.iter().filter(|row| !row.is_leaving()).collect();
+        if !attached.websites.is_here() {
+            free_while_off(container, &rows)?;
+        }
+        let live = live(&rows);
         if !live.is_empty() {
-            let key = if is_here { PUBLISHED } else { PUBLISHED_OFF };
-            return refused(key, &live);
+            return Err(refused(PUBLISHED, container, &live));
         }
-        let unconfirmed = unconfirmed(&rows);
-        if !unconfirmed.is_empty() && !is_here {
-            return refused(STILL_LEAVING_OFF, &unconfirmed);
-        }
-        attached.confirm(&unconfirmed).await?;
+        attached.confirm(&unconfirmed(&rows)).await?;
         let now = attached.clock.now();
         let resting: Vec<&publication::Model> =
             rows.iter().filter(|row| is_resting(row, now)).collect();
         if !resting.is_empty() {
-            return refused(STILL_LEAVING, &resting);
+            return Err(refused(STILL_LEAVING, container, &resting));
         }
-        publication::Entity::delete_many()
-            .filter(publication::Column::Id.is_in(rows.iter().map(|row| row.id.as_str())))
-            .exec(tx)
+        forget_rested(db, of_container(server, container), now).await
+    }
+
+    async fn domains(
+        &self,
+        db: &Db,
+        principal: &Principal,
+        server: &str,
+        container: &str,
+    ) -> Result<Vec<String>> {
+        if !may_list(principal, self.attached()?.permissions.as_ref()) {
+            return Ok(Vec::new());
+        }
+        let rows = publication::Entity::find()
+            .filter(of_container(server, container))
+            .filter(publication::Column::State.ne(LEAVING))
+            .order_by_asc(publication::Column::Domain)
+            .all(db)
             .await?;
-        Ok(())
+        Ok(rows.into_iter().map(|row| row.domain).collect())
     }
 
     async fn may_take(
@@ -276,6 +351,16 @@ async fn gone(db: &Db, of: impl IntoCondition, now: DateTime<Utc>) -> Result<()>
         .col_expr(publication::Column::UpdatedAt, Expr::value(now))
         .filter(of.into_condition())
         .filter(publication::Column::GoneAt.is_null())
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+async fn forget_rested(db: &Db, of: impl IntoCondition, now: DateTime<Utc>) -> Result<()> {
+    publication::Entity::delete_many()
+        .filter(of.into_condition())
+        .filter(publication::Column::State.eq(LEAVING))
+        .filter(publication::Column::GoneAt.lte(now - REST))
         .exec(db)
         .await?;
     Ok(())

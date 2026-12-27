@@ -1,6 +1,8 @@
+pub mod api;
 mod create;
 mod list;
 mod restore;
+pub mod storage;
 
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Backups, TaskRunner};
@@ -17,12 +19,15 @@ pub const FUNCTIONS: [&str; 3] = [LIST, CREATE, RESTORE];
 pub const MENU_PATH: &str = "system/backups";
 pub const MENU_ICON: &str = "save";
 
+static MIGRATIONS: migrator::Migrations =
+    migrator::embed!("$CARGO_MANIFEST_DIR/migrations/backup").table("keel_migration_backup");
+
 pub static MODULE: ModuleDef = ModuleDef {
     id: "backup",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
     requires: &["task"],
-    migrations: None,
+    migrations: Some(&MIGRATIONS),
     init,
 };
 
@@ -42,6 +47,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .i18n("en", include_str!("../../i18n/backup/en.json"))
         .i18n("ru", include_str!("../../i18n/backup/ru.json"));
+    storage::register(r);
     Ok(())
 }
 
@@ -50,22 +56,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_module_registers_the_three_functions_behind_the_kernel_seams() {
+    fn the_module_registers_its_functions_behind_the_kernel_seams() {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
+        let mut names: Vec<&str> = FUNCTIONS.into_iter().chain(storage::FUNCTIONS).collect();
+        names.sort_unstable();
         assert_eq!(
             registrar.function_names().into_iter().collect::<Vec<_>>(),
-            [CREATE, LIST, RESTORE]
+            names
         );
         let registrations = registrar
             .into_registrations()
             .expect("the registrations are valid");
-        assert_eq!(registrations.requires.len(), 3);
+        assert_eq!(registrations.requires.len(), 6);
         assert_eq!(registrations.menu.len(), 1);
         assert_eq!(registrations.menu[0].path(), MENU_PATH);
         assert_eq!(registrations.menu[0].func(), LIST);
         assert_eq!(registrations.i18n.len(), 2);
-        assert!(MODULE.migrations.is_none());
+        assert_eq!(
+            MODULE.migrations.map(|migrations| migrations.ledger()),
+            Some("keel_migration_backup")
+        );
         assert_eq!(MODULE.requires, ["task"]);
     }
 }

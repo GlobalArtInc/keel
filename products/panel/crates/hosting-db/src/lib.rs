@@ -4,6 +4,7 @@ mod component;
 mod config;
 mod database;
 mod databases;
+mod engine;
 mod figure;
 mod grant;
 mod host;
@@ -13,6 +14,7 @@ mod listing;
 mod login;
 mod logins;
 mod lookup;
+mod mariadb;
 mod names;
 mod place;
 mod postgresql;
@@ -34,10 +36,10 @@ use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostNaming, HostingUsers};
 
 use config::{DatabaseConfig, SECTION};
+use engine::Underway;
 use host::Dumps;
 use host::Repeats;
 use lookup::Lookup;
-use postgresql::Underway;
 use road::Lanes;
 use servers::Gate;
 use sizes::Sizes;
@@ -108,6 +110,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(servers::forget())
         .function(servers::options())
         .function(servers::defaults())
+        .function(mariadb::defaults())
+        .function(mariadb::install())
+        .function(mariadb::setup())
+        .function(mariadb::removal())
+        .function(mariadb::remove())
+        .function(mariadb::dismantle())
         .function(postgresql::defaults())
         .function(postgresql::install())
         .function(postgresql::setup())
@@ -118,6 +126,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(unassigned::adopt())
         .function(release::release())
         .function(release::user_release())
+        .before(mariadb::INSTALL, mariadb::admit)
+        .before(mariadb::REMOVE, mariadb::look)
         .before(postgresql::INSTALL, postgresql::admit)
         .before(postgresql::REMOVE, postgresql::look)
         .before(servers::CREATE, servers::probe_create)

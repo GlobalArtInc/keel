@@ -5,6 +5,10 @@ use keel::sdk::system::{PermissionCatalogue, Texts};
 
 use crate::api::Asking;
 
+const TOKEN_SCOPE: &str = "keel.error.token_scope";
+const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const NO_PERMISSION: &str = "keel.error.permission";
+
 pub(crate) struct Asker<'a, P> {
     call: &'a Call<P>,
     components: Arc<dyn Components>,
@@ -31,10 +35,21 @@ impl<'a, P> Asker<'a, P> {
     }
 
     pub(crate) fn may_call(&self, func: &str, permission: &str) -> bool {
+        self.admit(func, permission).is_ok()
+    }
+
+    pub(crate) fn admit(&self, func: &str, permission: &str) -> Result<()> {
         let principal = self.call.principal();
-        principal.scope.admits(func)
-            && principal.scope.admits_write()
-            && self.permissions.holds(principal, permission)
+        if !principal.scope.admits(func) {
+            return Err(KeelError::forbidden(TOKEN_SCOPE).param("function", func));
+        }
+        if !principal.scope.admits_write() {
+            return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", func));
+        }
+        if !self.permissions.holds(principal, permission) {
+            return Err(KeelError::forbidden(NO_PERMISSION).param("permission", permission));
+        }
+        Ok(())
     }
 }
 

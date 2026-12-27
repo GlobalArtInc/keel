@@ -127,7 +127,7 @@ check "install.sh reads the setup key from the journal" grep -qF "grep -oE '/set
 check "install.sh prints the setup link" grep -qF 'say "  setup link:   https://$host:$port/setup?key=$key"' deploy/install.sh
 check "install.sh creates no administrator over the socket" test "$(grep -cE 'run_keel ctl|keel\.principal\.create|auth\.password\.set|--admin' deploy/install.sh)" = "0"
 check "uninstall.sh removes the agent and control sockets" grep -qF 'SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")' deploy/uninstall.sh
-check "uninstall.sh removes the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT_LIB" "$AGENT_RUN"; do' deploy/uninstall.sh
+check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN"; do' deploy/uninstall.sh
 uninstall_line() {
   grep -nFm1 "$1" deploy/uninstall.sh | cut -d: -f1
 }
@@ -536,6 +536,74 @@ else
   echo "no OpenSSL 1.1.1 or newer on this host; the signature check of install.sh is not exercised here"
 fi
 
+dovecot_offered() {
+  local candidate=$1 product=$2 calls=$3
+  bash -c '
+set -Eeuo pipefail
+source deploy/install.sh
+offered=$1
+calls=$3
+os_name() { printf "Debian GNU/Linux 12 (bookworm)\n"; }
+apt-get() { printf "apt-get %s\n" "$*" >>"$calls"; }
+apt-cache() { printf "dovecot-core:\n  Installed: (none)\n  Candidate: %s\n" "$offered"; }
+product_ids=("$2")
+check_panel_packages
+' bash "$candidate" "$product" "$calls" 2>&1
+}
+
+refuses_dovecot_23() {
+  local out
+  if out=$(dovecot_offered 1:2.3.19.1+dfsg1-2 panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'Debian GNU/Linux 12 (bookworm) offers dovecot-core 1:2.3.19.1+dfsg1-2, and KeelPanel needs dovecot 2.4' <<<"$out" && grep -qF 'nothing is installed. KeelDNS alone installs on this system too: --product dns' <<<"$out"
+}
+
+takes_dovecot() {
+  local calls
+  calls=$(mktemp)
+  dovecot_offered "$1" panel "$calls" >/dev/null && grep -qxF 'apt-get update -q' "$calls"
+  local code=$?
+  rm -f "$calls"
+  return "$code"
+}
+
+refuses_no_candidate() {
+  local out
+  if out=$(dovecot_offered '(none)' panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'the package dovecot-core is not in the package sources of this host' <<<"$out"
+}
+
+refuses_newer_epoch_of_23() {
+  local out
+  if out=$(dovecot_offered 2:2.3.21 panel /dev/null); then
+    return 1
+  fi
+  grep -qF 'offers dovecot-core 2:2.3.21, and KeelPanel needs dovecot 2.4' <<<"$out"
+}
+
+dovecot_unasked() {
+  local calls out
+  calls=$(mktemp)
+  out=$(dovecot_offered 1:2.3.19.1+dfsg1-2 dns "$calls") && [ -z "$out" ] && [ ! -s "$calls" ]
+  local code=$?
+  rm -f "$calls"
+  return "$code"
+}
+
+if command -v dpkg >/dev/null 2>&1; then
+  check "install.sh --product panel refuses a system that offers dovecot 2.3" refuses_dovecot_23
+  check "install.sh --product panel updates the package lists and takes a system that offers dovecot 2.4" takes_dovecot 1:2.4.1+dfsg1-6
+  check "install.sh --product panel refuses sources without a candidate of dovecot-core" refuses_no_candidate
+  check "install.sh --product panel refuses dovecot 2.3 under another epoch" refuses_newer_epoch_of_23
+  check "install.sh --product panel takes dovecot 2.4 under another epoch" takes_dovecot 2:2.4.0
+  check "install.sh without panel asks nothing about dovecot" dovecot_unasked
+else
+  echo "no dpkg on this host; the dovecot check of install.sh is not exercised here"
+fi
+
 panel_packages=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
 panel_units=(nginx.service mariadb.service postfix.service dovecot.service vsftpd.service php8.4-fpm.service)
 
@@ -741,6 +809,8 @@ rm -rf "$dns_prepared" "$dns_bare" "$dns_refused" "$dns_absent" "$dns_created" "
 main_line() {
   grep -nE "^  $1\$" deploy/install.sh | cut -d: -f1
 }
+check "install.sh asks for dovecot 2.4 after the confirmation" test "$(main_line confirm)" -lt "$(main_line check_panel_packages)"
+check "install.sh asks for dovecot 2.4 before it installs anything" test "$(main_line check_panel_packages)" -lt "$(main_line ensure_tools)"
 check "install.sh writes the drop-in of keel.service before it installs the units and reloads systemd" test "$(main_line prepare_products)" -lt "$(main_line install_units)"
 check "install.sh starts keel.service after the units are installed and systemd is reloaded" test "$(main_line install_units)" -lt "$(main_line start_service)"
 check "install.sh reloads systemd in the step that installs the units" test -n "$(sed -n '/^install_units() {/,/^}/p' deploy/install.sh | grep -x '  systemctl daemon-reload')"

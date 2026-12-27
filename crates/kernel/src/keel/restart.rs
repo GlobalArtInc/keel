@@ -1,6 +1,9 @@
+use std::path::Path;
+
 use chrono::{DateTime, Utc};
+use keel_sdk::TaskHandle;
 use keel_sdk::prelude::*;
-use keel_sdk::system::TaskRunner;
+use keel_sdk::system::{Backups, TaskRunner};
 
 use crate::backup;
 use crate::restart::{EXIT_STATUS, Handle, Requested};
@@ -122,6 +125,9 @@ async fn dump_and_request(
         dumped.dir.display()
     ))
     .await?;
+    if let Err(error) = prune_dumps(call, task, &dumped.dir).await {
+        tracing::warn!(error = %error, "the older dumps are not cleaned up");
+    }
     task.progress(2, Some(STEPS), Some(PROGRESS_REQUEST))
         .await?;
     let now = call.require::<dyn Clock>()?.now();
@@ -152,6 +158,19 @@ async fn dump_and_request(
         left_running: u32::try_from(left_running).unwrap_or(u32::MAX),
         exit_status: EXIT_STATUS,
     })
+}
+
+async fn prune_dumps(call: &Call<RestartRequest>, task: &TaskHandle, written: &Path) -> Result<()> {
+    let removed = call.require::<dyn Backups>()?.prune_dumps(written).await?;
+    if !removed.is_empty() {
+        task.log(&format!(
+            "removed {} older dump(s): {}",
+            removed.len(),
+            removed.join(", ")
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

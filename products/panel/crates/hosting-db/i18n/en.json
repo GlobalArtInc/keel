@@ -80,7 +80,7 @@
         "outside_lost": "Databases on this server that are not in the panel stop too",
         "program": {
           "mariadb": "Databases of the clients",
-          "postgresql": "Databases of the clients, on a server of its own"
+          "postgresql": "Databases of the clients. The panel keeps its own data in another PostgreSQL"
         },
         "servers": "{count} servers",
         "servers_one": "1 server",
@@ -98,6 +98,12 @@
           "create_lost": "New databases and database users cannot be created on this server",
           "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first, or turn off Databases as a whole",
           "keeps": "The data and settings of MariaDB are kept. Databases on other servers and the database of the panel keep working."
+        },
+        "postgresql": {
+          "choice_lost": "PostgreSQL leaves the list of database servers until it is turned on",
+          "create_lost": "New databases and database users cannot be created on this server",
+          "in_use": "PostgreSQL still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first, or turn off Databases as a whole",
+          "keeps": "The data and settings of PostgreSQL are kept. Databases on other servers and the database of the panel keep working."
         }
       },
       "error": {
@@ -111,6 +117,7 @@
         "database_unusable": "The database is not ready on its server, so this right was not sent; retry the database, then apply the rights again",
         "detached": "The database module is not attached to its host or configuration",
         "dropping": "Being deleted on its server; the row goes once the server answers",
+        "engine_absent": "MariaDB is not installed on this server. Install it in Installation → Components or choose another server",
         "engine_off": "{name} is turned off. Turn it on in Installation → Components or choose another server",
         "exists": "The database already exists: {name}",
         "foreign": "Only databases of the same account can be granted",
@@ -172,6 +179,52 @@
       },
       "login": "Login",
       "logins": "Also take over owner logins as database users",
+      "mariadb": {
+        "caption": {
+          "php": "Add the mysql module to PHP"
+        },
+        "dismantle": {
+          "title": "Removing MariaDB"
+        },
+        "error": {
+          "changed": "MariaDB on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components",
+          "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first",
+          "kept": "The host agent finished the removal, but MariaDB is still on this server",
+          "leaving": "MariaDB is being removed from this server and takes nothing new. If the removal broke off, finish it with Remove or keep the server with Install, both in the row of MariaDB in Components. If there is no Remove there, the server leaves the list by itself within an hour",
+          "no_task": "MariaDB is installed and removed by a task only",
+          "not_allowed": "The policy of the host agent does not let the panel change MariaDB. Add {add} to {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
+          "off": "Turn on Databases and MariaDB in Components first",
+          "unknown": "The host agent does not know how to install MariaDB; update the panel"
+        },
+        "help": {
+          "php_version": "Without it the sites cannot reach MariaDB. PHP {version} restarts once."
+        },
+        "install": {
+          "title": "Install MariaDB"
+        },
+        "log": {
+          "kept": "The data in /var/lib/mysql and the settings in /etc/mysql were kept",
+          "module_absent": "PHP is not installed or does not offer the mysql module; skipped",
+          "module_failed": "MariaDB is ready and in use, but the mysql module was not added to PHP: sites cannot reach MariaDB without it. Add it in the modules of PHP",
+          "module_present": "PHP already has the mysql module",
+          "present": "MariaDB is already on this server",
+          "registered": "Added to the database servers"
+        },
+        "note": {
+          "server": "MariaDB listens on this machine only, port 3306. If data of an earlier MariaDB is still in /var/lib/mysql, the server starts with it."
+        },
+        "page": {
+          "main": "MariaDB"
+        },
+        "php": "PHP",
+        "removal": {
+          "text": "MariaDB is removed from this server. Its data in /var/lib/mysql and its settings in /etc/mysql stay on the disk, and the panel never deletes them. Install brings MariaDB back with the same data."
+        },
+        "setup": {
+          "title": "Installing MariaDB"
+        },
+        "submit": "Install"
+      },
       "menu": {
         "db": "Databases"
       },
@@ -211,10 +264,10 @@
           "no_task": "PostgreSQL is installed and removed by a task only",
           "not_allowed": "The policy of the host agent does not let the panel install PostgreSQL. Add {add} to {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
           "not_ours": "{name} was not installed by the panel; delete it from the list instead",
-          "off": "Databases is turned off. Turn it on in Components, then install PostgreSQL",
+          "off": "Turn on Databases and PostgreSQL in Components first",
           "panel_port": "Port {port} belongs to the database of the panel; choose another one",
           "port_taken": "Another program already listens on port {port}; choose another one",
-          "remove_off": "Databases is turned off, so PostgreSQL was not removed. Turn it on in Components, then remove PostgreSQL",
+          "remove_off": "Databases or PostgreSQL is turned off, so PostgreSQL was not removed. Turn on both in Components, then remove PostgreSQL",
           "replaced": "PostgreSQL on this server was created anew, while the panel keeps {databases} database(s) and {logins} login(s) of the former one; delete them first, then install again",
           "socket": "The host agent named {socket} as the socket of PostgreSQL, which is not an absolute path",
           "unknown": "The host agent does not know how to install PostgreSQL; update the panel"
@@ -275,6 +328,7 @@
       "server.create.title": "Add a database server",
       "server.down": "The database server {name} failed its last check",
       "server.edit.title": "Database server",
+      "server.empty": "No database server is available. Turn on or install one in Components, or add one in Servers",
       "server.encryption.agent": "not needed",
       "server.encryption.ca": "own CA",
       "server.encryption.machine": "This machine only",

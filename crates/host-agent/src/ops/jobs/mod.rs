@@ -505,6 +505,7 @@ mod tests {
 
     use super::*;
     use crate::agent::Agent;
+    use crate::attest::{self, Message};
     use crate::ops::Context;
     use crate::protocol::{ERROR_ARGS, ERROR_IO, ERROR_POLICY};
     use crate::stub::write_tool;
@@ -570,7 +571,7 @@ esac
 
         fn policy(root: &Path, seconds: u64) -> Policy {
             Policy::parse(&format!(
-                "policy:\n  tools: {{ systemd_run: {root}/systemd-run, systemctl: {root}/systemctl, journalctl: {root}/journalctl, jobs: {root}/state/jobs, credentials: {root}/credentials, units: {root}/system }}\n  timeouts: {{ tools: {{ systemd_run: {seconds} }} }}\n  products:\n    vm: {{}}\n    demo: {{}}\n    odd-name: {{}}\n",
+                "policy:\n  tools: {{ systemd_run: {root}/systemd-run, systemctl: {root}/systemctl, journalctl: {root}/journalctl, agent_dir: {root}/state, jobs: {root}/state/jobs, credentials: {root}/credentials, units: {root}/system }}\n  timeouts: {{ tools: {{ systemd_run: {seconds} }} }}\n  products:\n    vm: {{}}\n    demo: {{}}\n    odd-name: {{}}\n",
                 root = root.display()
             ))
             .unwrap()
@@ -1005,6 +1006,35 @@ esac
         site.age("recent", 8);
         site.start(&job("last")).unwrap();
         assert!(site.record("recent").join("stray").exists());
+    }
+
+    #[test]
+    fn the_key_of_the_agent_shares_its_directory_with_the_jobs_whichever_comes_first() {
+        let message = Message {
+            product: "vm",
+            class: "disk",
+            purpose: "keel archive v1",
+            bytes: b"digest",
+        };
+        for key_first in [true, false] {
+            let site = Site::new();
+            let dir = site.context.policy.tools().agent_dir.as_path();
+            assert!(!dir.exists());
+            let sign = || attest::authenticate(dir, &message).unwrap();
+            let signed = key_first.then(sign);
+            site.start(&job("old")).unwrap();
+            let tag = signed.unwrap_or_else(sign);
+            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{key_first}");
+
+            let key = fs::read(dir.join("archive.key")).unwrap();
+            site.end("old", "success exited 0\n");
+            site.age("old", 8);
+            site.start(&job("new")).unwrap();
+            assert!(!site.record("old").exists(), "{key_first}");
+            assert_eq!(fs::read(dir.join("archive.key")).unwrap(), key);
+            assert!(attest::is_authentic(dir, &message, &tag).unwrap());
+        }
     }
 
     #[test]

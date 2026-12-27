@@ -24,6 +24,7 @@ const DEFAULT_APT_CACHE: &str = "apt-cache";
 const DEFAULT_DPKG: &str = "dpkg";
 const DEFAULT_SYSTEMD_RUN: &str = "systemd-run";
 const DEFAULT_SOFTWARE_DIR: &str = "/var/lib/keel-software";
+const DEFAULT_AGENT_DIR: &str = "/var/lib/keel-agent";
 const DEFAULT_RUNUSER: &str = "runuser";
 const DEFAULT_PG_CREATECLUSTER: &str = "pg_createcluster";
 const DEFAULT_PG_LSCLUSTERS: &str = "pg_lsclusters";
@@ -174,6 +175,8 @@ pub enum PolicyError {
     SoftwareName(String),
     #[error("the software directory is not an absolute path: {0}")]
     SoftwareDir(PathBuf),
+    #[error("the directory of the agent is not an absolute path: {0}")]
+    AgentDir(PathBuf),
     #[error("the system root is not an absolute path: {0}")]
     SystemRoot(PathBuf),
     #[error("the socket directory of PostgreSQL for clients is not an absolute path: {0}")]
@@ -479,6 +482,8 @@ pub(crate) struct Tools {
     pub(crate) units: PathBuf,
     #[serde(default = "default_software_dir")]
     pub(crate) software_dir: PathBuf,
+    #[serde(default = "default_agent_dir")]
+    pub(crate) agent_dir: PathBuf,
     #[serde(default = "default_runuser")]
     pub(crate) runuser: PathBuf,
     #[serde(default = "default_pg_createcluster")]
@@ -593,6 +598,10 @@ fn default_software_dir() -> PathBuf {
     PathBuf::from(DEFAULT_SOFTWARE_DIR)
 }
 
+fn default_agent_dir() -> PathBuf {
+    PathBuf::from(DEFAULT_AGENT_DIR)
+}
+
 fn default_runuser() -> PathBuf {
     PathBuf::from(DEFAULT_RUNUSER)
 }
@@ -652,6 +661,7 @@ impl Default for Tools {
             credentials: default_credentials(),
             units: default_units(),
             software_dir: default_software_dir(),
+            agent_dir: default_agent_dir(),
             runuser: default_runuser(),
             pg_createcluster: default_pg_createcluster(),
             pg_lsclusters: default_pg_lsclusters(),
@@ -908,6 +918,7 @@ impl Policy {
             ("credentials", &policy.tools.credentials),
             ("units", &policy.tools.units),
             ("software_dir", &policy.tools.software_dir),
+            ("agent_dir", &policy.tools.agent_dir),
             ("runuser", &policy.tools.runuser),
             ("pg_createcluster", &policy.tools.pg_createcluster),
             ("pg_lsclusters", &policy.tools.pg_lsclusters),
@@ -923,6 +934,9 @@ impl Policy {
         }
         if !policy.tools.software_dir.is_absolute() {
             return Err(PolicyError::SoftwareDir(policy.tools.software_dir.clone()));
+        }
+        if !policy.tools.agent_dir.is_absolute() {
+            return Err(PolicyError::AgentDir(policy.tools.agent_dir.clone()));
         }
         if !policy.tools.system_root.is_absolute() {
             return Err(PolicyError::SystemRoot(policy.tools.system_root.clone()));
@@ -1463,6 +1477,7 @@ policy:
         assert_eq!(policy.tools().units, Path::new("/run/systemd/system"));
         assert_eq!(policy.tools().runuser, Path::new("runuser"));
         assert_eq!(policy.tools().system_root, Path::new("/"));
+        assert_eq!(policy.tools().agent_dir, Path::new("/var/lib/keel-agent"));
         assert_eq!(policy.source(), None);
         assert!(matches!(
             Policy::parse("policy:\n  tools: { useradd: \"\" }\n").unwrap_err(),
@@ -1471,6 +1486,10 @@ policy:
         assert!(matches!(
             Policy::parse("policy:\n  tools: { system_root: srv }\n").unwrap_err(),
             PolicyError::SystemRoot(_)
+        ));
+        assert!(matches!(
+            Policy::parse("policy:\n  tools: { agent_dir: keel-agent }\n").unwrap_err(),
+            PolicyError::AgentDir(_)
         ));
         assert!(matches!(
             Policy::parse("policy:\n  tools: { postgresql_socket: db.example.org }\n").unwrap_err(),

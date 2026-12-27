@@ -128,6 +128,14 @@ impl AgentScope for Scope<'_, '_> {
     fn jobs(&self) -> &dyn AgentJobs {
         self
     }
+
+    fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
+        self.0.authenticate(purpose, bytes).map_err(failed)
+    }
+
+    fn is_authentic(&self, purpose: &str, bytes: &[u8], tag: &[u8]) -> Result<bool, AgentOpError> {
+        self.0.is_authentic(purpose, bytes, tag).map_err(failed)
+    }
 }
 
 impl AgentJobs for Scope<'_, '_> {

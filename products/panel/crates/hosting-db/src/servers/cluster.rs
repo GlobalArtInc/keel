@@ -15,18 +15,21 @@ use super::{
     ERROR_IN_USE, Encryption, Engine, Failure, Found, Held, Place, Probed, examine, missing,
     probed, refuse_own_login, refuse_twin, serialise, settle, undelivered,
 };
+use crate::component::turned_off;
 use crate::host::{begin, commit};
+use crate::postgresql::POSTGRESQL;
 use crate::road::Ways;
 use crate::server::{self, STATE_CONNECTED, STATE_ERROR, VIA_NETWORK};
 
 const NAME: &str = "PostgreSQL on this server";
 const ERROR_AUTH: &str = "dbclient.error.auth";
-const ERROR_ABSENT: &str = "hosting.database.postgresql.error.absent";
+pub(crate) const ERROR_ABSENT: &str = "hosting.database.postgresql.error.absent";
 const ERROR_ADDRESS: &str = "hosting.database.postgresql.error.address";
 const ERROR_SOCKET: &str = "hosting.database.postgresql.error.socket";
 const ERROR_REPLACED: &str = "hosting.database.postgresql.error.replaced";
 const ERROR_BROKEN: &str = "hosting.database.postgresql.error.broken";
 const ERROR_NOT_OURS: &str = "hosting.database.postgresql.error.not_ours";
+const ERROR_OFF: &str = "hosting.database.postgresql.error.remove_off";
 
 #[derive(Default)]
 pub(crate) struct Gate(Mutex<()>);
@@ -36,6 +39,7 @@ pub(crate) struct Keeper {
     gate: Arc<Gate>,
     ways: Arc<Ways>,
     clock: Arc<dyn Clock>,
+    parts: Arc<dyn Components>,
 }
 
 struct Fresh {
@@ -50,6 +54,7 @@ impl Keeper {
             gate: call.require::<Gate>()?,
             ways: Arc::new(Ways::of(call)?),
             clock: call.require::<dyn Clock>()?,
+            parts: call.require::<dyn Components>()?,
         })
     }
 
@@ -58,6 +63,7 @@ impl Keeper {
             gate: ctx.require::<Gate>()?,
             ways,
             clock: ctx.require::<dyn Clock>()?,
+            parts: ctx.require::<dyn Components>()?,
         })
     }
 
@@ -76,7 +82,11 @@ impl Keeper {
         row: server::Model,
     ) -> Result<(server::Model, Probed)> {
         let first = self.ask(&row).await?;
-        if row.cluster.is_none() || server::leaving(&row) || !sign_in_refused(&first) {
+        if row.cluster.is_none()
+            || server::leaving(&row)
+            || !sign_in_refused(&first)
+            || turned_off(self.parts.as_ref(), db, POSTGRESQL).await?
+        {
             return Ok((row, first));
         }
         let keeper = self.clone();
@@ -252,7 +262,7 @@ impl Keeper {
         let now = self.clock.now();
         Ok(server::ActiveModel {
             id: Set(Id::generate().to_string()),
-            name: Set(free_name(tx).await?),
+            name: Set(free_name(tx, NAME).await?),
             kind: Set(place.kind.as_str().to_owned()),
             via: Set(VIA_NETWORK.to_owned()),
             host: Set(Some(place.host.clone())),
@@ -295,6 +305,9 @@ impl Keeper {
         let held = Held::on(tx, &row.id).await?;
         if !held.is_empty() {
             return Err(held.refusal(ERROR_IN_USE, &row));
+        }
+        if turned_off(self.parts.as_ref(), tx, POSTGRESQL).await? {
+            return Err(KeelError::conflict(ERROR_OFF));
         }
         if server::leaving(&row) {
             return Ok(false);
@@ -359,18 +372,18 @@ async fn to_the_end<T: Send + 'static>(
         .map_err(|broken| KeelError::internal(ERROR_BROKEN).source(broken))?
 }
 
-async fn free_name(tx: &Db) -> Result<String> {
+pub(super) async fn free_name(tx: &Db, wanted: &str) -> Result<String> {
     let taken: Vec<String> = server::Entity::find()
-        .filter(server::Column::Name.starts_with(NAME))
+        .filter(server::Column::Name.starts_with(wanted))
         .all(tx)
         .await?
         .into_iter()
         .map(|row| row.name)
         .collect();
-    let mut name = NAME.to_owned();
+    let mut name = wanted.to_owned();
     let mut next = 2;
     while taken.contains(&name) {
-        name = format!("{NAME} {next}");
+        name = format!("{wanted} {next}");
         next += 1;
     }
     Ok(name)

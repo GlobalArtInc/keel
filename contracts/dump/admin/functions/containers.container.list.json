@@ -466,7 +466,8 @@
         },
         "confirm": {
           "destructive": true,
-          "items": "name"
+          "items": "name",
+          "from": "containers.container.remove.preview"
         },
         "hidden_if": {
           "not": {

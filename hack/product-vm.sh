@@ -146,6 +146,14 @@ doctor_status() {
   doctor_line "$id" | grep -E "^$status " >/dev/null
 }
 
+restart_dumps() {
+  { find "$LIB/backups" -maxdepth 1 -type d -name 'pre-restart-*' 2>/dev/null || true; } | LC_ALL=C sort
+}
+
+versions_of() {
+  sed -E 's|^.*/pre-restart-(.+)-[0-9]{8}T[0-9]{6}Z$|\1|' <<<"$1"
+}
+
 switch() {
   local action=$1 id=$2 expected=$3
   local before pid since out
@@ -177,14 +185,16 @@ main() {
   [ "$(product_state "$id")" = "enabled" ] || fail "the product $id is not enabled on this installation"
   check "$function answers before the switch" function_answers "$function"
   local dumps_before
-  dumps_before=$(find "$LIB/backups" -maxdepth 1 -type d -name 'pre-restart-*' 2>/dev/null | wc -l)
+  dumps_before=$(restart_dumps)
 
   switch disable "$id" disabled
   check "the product is disabled" test "$(product_state "$id")" = "disabled"
   check "$function is gone while the product is disabled" function_gone "$function"
-  local dump
-  dump=$(find "$LIB/backups" -maxdepth 1 -type d -name 'pre-restart-*' | sort | tail -n 1)
-  check "a pre-restart dump was written" test "$(find "$LIB/backups" -maxdepth 1 -type d -name 'pre-restart-*' | wc -l)" -gt "$dumps_before"
+  local dumps dump
+  dumps=$(restart_dumps)
+  dump=$(LC_ALL=C comm -13 <(printf '%s\n' "$dumps_before") <(printf '%s\n' "$dumps"))
+  check "one pre-restart dump was written" test "$(grep -c . <<<"$dump")" = 1
+  check "it is the only pre-restart dump of its version" test "$(versions_of "$dumps" | grep -cFx -- "$(versions_of "$dump")")" = 1
   check "the dump manifest names the disable" grep -q "\"reason\": \"product disable $id\"" "$dump/manifest.json"
   check "the dump is owned by keel" test "$(stat -c '%U' "$dump")" = "keel"
   check "the doctor lists the orphaned modules" doctor_status orphans warn

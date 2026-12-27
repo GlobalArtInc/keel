@@ -1,0 +1,169 @@
+{
+  "keel": 1,
+  "name": "backup.storage.create",
+  "module": "backup",
+  "kind": "form",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "backup.storage.manage"
+  },
+  "params": {
+    "title": "BackupStorageCreate",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "x-ui": {
+          "help": "backup.storage.help.name"
+        }
+      },
+      "endpoint": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512,
+        "x-ui": {
+          "help": "backup.storage.help.endpoint"
+        }
+      },
+      "bucket": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      },
+      "folder": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512,
+        "x-ui": {
+          "help": "backup.storage.help.folder"
+        }
+      },
+      "accessKey": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "region": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64,
+        "x-ui": {
+          "help": "backup.storage.help.region"
+        }
+      },
+      "addressing": {
+        "$ref": "#/$defs/BackupStorageAddressing",
+        "default": "auto",
+        "x-ui": {
+          "control": "switcher",
+          "help": "backup.storage.help.addressing"
+        }
+      },
+      "limitGib": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 1,
+        "maximum": 16777216,
+        "x-ui": {
+          "help": "backup.storage.help.limit"
+        }
+      },
+      "storageClass": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 32,
+        "x-ui": {
+          "help": "backup.storage.help.storage_class"
+        }
+      },
+      "secretKey": {
+        "$ref": "#/$defs/Secret",
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "help": "backup.storage.help.secret_key"
+        },
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "name",
+      "endpoint",
+      "bucket",
+      "accessKey",
+      "secretKey"
+    ],
+    "$defs": {
+      "BackupStorageAddressing": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "subdomain",
+          "path"
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "BackupStorageSaved",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name"
+    ]
+  },
+  "ui": {
+    "title": "backup.storage.create.title",
+    "pages": [
+      {
+        "id": "connection",
+        "fields": [
+          "name",
+          "endpoint",
+          "bucket",
+          "folder",
+          "accessKey",
+          "secretKey",
+          "region",
+          "addressing"
+        ]
+      },
+      {
+        "id": "keeping",
+        "fields": [
+          "limitGib",
+          "storageClass"
+        ]
+      }
+    ],
+    "submit": "backup.storage.submit",
+    "submit_icon": "plug"
+  }
+}

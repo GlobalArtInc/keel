@@ -5,12 +5,13 @@ use keel_dbclient::api::ClientHost;
 use crate::component::engine_off;
 use crate::names::bare_name;
 use crate::road::Engine;
-use crate::server::{self, VIA_NETWORK};
+use crate::server::{self, LOCAL, VIA_NETWORK};
 use crate::servers::{self, Own};
 use crate::{database, login};
 
 const UNKNOWN: &str = "hosting.database.error.server";
 const ENGINE_OFF: &str = "hosting.database.error.engine_off";
+pub(crate) const ENGINE_ABSENT: &str = "hosting.database.error.engine_absent";
 const RESERVED: &str = "hosting.database.error.reserved";
 const OWNER_ROLE: &str = "hosting.database.error.owner_role";
 const NO_HOSTS: &str = "hosting.database.error.no_hosts";
@@ -55,17 +56,16 @@ impl Place {
             .one(db)
             .await?
             .ok_or_else(|| {
-                KeelError::validation(UNKNOWN)
-                    .field("server")
-                    .param("server", id)
+                if id == LOCAL {
+                    KeelError::conflict(ENGINE_ABSENT).field("server")
+                } else {
+                    KeelError::validation(UNKNOWN)
+                        .field("server")
+                        .param("server", id)
+                }
             })?;
         server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
-        let parts = call.require::<dyn Components>()?;
-        if let Some(name) = engine_off(parts.as_ref(), db, &row).await? {
-            return Err(KeelError::conflict(ENGINE_OFF)
-                .field("server")
-                .param("name", name));
-        }
+        refuse_resting(call, db, &row).await?;
         Self::of(row)
     }
 
@@ -229,6 +229,16 @@ impl Place {
             return Err(KeelError::validation(NO_HOSTS).field("hosts"));
         }
         checked_hosts(hosts)
+    }
+}
+
+pub(crate) async fn refuse_resting<P>(call: &Call<P>, db: &Db, row: &server::Model) -> Result<()> {
+    let parts = call.require::<dyn Components>()?;
+    match engine_off(parts.as_ref(), db, row).await? {
+        Some(name) => Err(KeelError::conflict(ENGINE_OFF)
+            .field("server")
+            .param("name", name)),
+        None => Ok(()),
     }
 }
 

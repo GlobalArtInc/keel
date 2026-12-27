@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use keel::sdk::system::Caller;
+use keel::sdk::system::{Caller, PermissionCatalogue};
 use keel_containers_core::api::{Subject, subject};
 
 use crate::api::{
@@ -259,6 +259,10 @@ fn shown(
         },
         None => listed,
     }
+}
+
+pub(crate) fn may_list(principal: &Principal, permissions: &dyn PermissionCatalogue) -> bool {
+    principal.scope.admits(LIST) && permissions.holds(principal, READ)
 }
 
 pub(crate) fn list() -> FunctionDef {

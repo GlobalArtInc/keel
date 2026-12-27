@@ -10,17 +10,21 @@ use keel::sdk::serde_json;
 use nix::unistd::{Uid, User};
 use tar::{Archive, Builder};
 
-use crate::seal::{self, Hashing, Timed};
+use crate::room::{self, ROOM, Room, Sparing};
+use crate::seal::{self, Hashing, Seal, Timed};
 use crate::tree::{self, Placement};
 
 pub(crate) const PACK: &str = "hosting.backup.pack";
 pub(crate) const UNPACK: &str = "hosting.backup.unpack";
+pub(crate) const VOUCH: &str = "hosting.backup.vouch";
 
 const CLASS: &str = "backup";
 const ARCHIVES: &str = "archives";
 const HOMES: &str = "homes";
 const MAILDIRS: &str = "maildirs";
 const DUMPS: &str = "dumps";
+const TRANSFER: &str = "transfer";
+const PURPOSE: &str = "keel archive v1";
 const FILES_DIR: &str = "files";
 const DATABASES_DIR: &str = "databases";
 const POSTGRES_DIR: &str = "postgresql";
@@ -38,6 +42,7 @@ const ERROR_ARGS: &str = "host.error.args";
 const ERROR_IO: &str = "host.error.io";
 const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_TIMEOUT: &str = "host.error.timeout";
+const ERROR_NO_SPACE: &str = "host.error.no_space";
 const LIMIT: &str = "mariadb-dump";
 const ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
 
@@ -89,6 +94,32 @@ pub(crate) struct SiteArchive {
     pub(crate) postgres: Vec<PostgresDump>,
     #[serde(default)]
     pub(crate) mailboxes: Vec<MailboxDir>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) outside: Option<Outside>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct Outside {
+    pub(crate) digest: String,
+    pub(crate) tag: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct Vouch {
+    pub(crate) archive: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct Vouched {
+    pub(crate) digest: String,
+    pub(crate) bytes: u64,
+    pub(crate) tag: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -120,6 +151,11 @@ struct Described {
     postgres: Vec<PostgresCopy>,
 }
 
+struct Claim {
+    digest: [u8; 32],
+    tag: [u8; 32],
+}
+
 struct Resolved {
     archive: PathBuf,
     home: PathBuf,
@@ -143,6 +179,10 @@ pub(crate) fn unpack_op() -> AgentOp {
         .policy(CLASS)
 }
 
+pub(crate) fn vouch_op() -> AgentOp {
+    AgentOp::new::<Vouch, Vouched>(VOUCH, vouch).policy(CLASS)
+}
+
 fn home(args: &SiteArchive) -> AgentHome {
     AgentHome::new(HOMES, &args.home)
 }
@@ -154,6 +194,12 @@ fn home_and_maildirs(args: &SiteArchive) -> AgentHome {
 }
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
+    if args.outside.is_some() {
+        return Err(AgentOpError::new(
+            ERROR_ARGS,
+            "outside goes with an archive to unpack, and a pack makes a new one",
+        ));
+    }
     let resolved = resolve(scope, &args)?;
     let copies = copies(&args.postgres)?;
     let temporary = resolved
@@ -285,28 +331,111 @@ fn append_dumps<W: io::Write>(
     Ok(packed)
 }
 
-fn unpack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
-    let resolved = resolve(scope, &args)?;
-    let file = tree::open_file(&resolved.archive).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            AgentOpError::new(ERROR_NOT_FOUND, format!("{}: {error}", args.archive))
-        } else {
-            failed(&resolved.archive, &error)
-        }
-    })?;
-    let copy = verified(file, &resolved, &args.archive)
-        .map_err(|error| failed(&resolved.archive, &error))?;
-    read(copy, &resolved).map_err(|error| failed(&resolved.archive, &error))
+fn vouch(scope: &dyn AgentScope, args: Vouch) -> Result<Vouched, AgentOpError> {
+    let archive = scope.resolve(root(scope, ARCHIVES)?, &args.archive)?;
+    let bytes = std::fs::symlink_metadata(&archive)
+        .map_err(|error| unopened(&archive, &args.archive, &error))?
+        .len();
+    let digest = seal::expected(&archive)
+        .and_then(|sealed| sealed.digest(&archive))
+        .map_err(|error| failed(&archive, &error))?;
+    let tag = scope.authenticate(PURPOSE, &digest)?;
+    Ok(Vouched {
+        digest: seal::encoded(&digest),
+        bytes,
+        tag: seal::encoded(&tag),
+    })
 }
 
-fn verified(file: File, resolved: &Resolved, name: &str) -> io::Result<File> {
-    let archive = resolved.archive.as_path();
-    let sealed = seal::expected(archive)?;
-    let scratch = archive.with_file_name(format!(".{name}.restore"));
-    discard(&scratch)?;
-    let mut copy = tree::scratch(&scratch)?;
-    let mut reading = Hashing::new(Timed::new(file, resolved.deadline));
-    io::copy(&mut reading, &mut copy)?;
+fn unpack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
+    unpack_within(scope, args, ROOM)
+}
+
+fn unpack_within(
+    scope: &dyn AgentScope,
+    args: SiteArchive,
+    room: Room,
+) -> Result<Contents, AgentOpError> {
+    let claim = args.outside.as_ref().map(claimed).transpose()?;
+    let resolved = resolve(scope, &args)?;
+    let archive = match &claim {
+        Some(claim) => returned(scope, claim, &args.archive)?,
+        None => resolved.archive.clone(),
+    };
+    let file =
+        tree::open_file(&archive).map_err(|error| unopened(&archive, &args.archive, &error))?;
+    let scratch = resolved
+        .archive
+        .with_file_name(format!(".{}.restore", args.archive));
+    let copy = match &claim {
+        Some(claim) => bounded(file).and_then(|file| {
+            let sealed = Seal::of(&claim.digest);
+            verified(file, &archive, &sealed, &scratch, resolved.deadline, room)
+        }),
+        None => seal::expected(&archive).and_then(|sealed| {
+            verified(file, &archive, &sealed, &scratch, resolved.deadline, room)
+        }),
+    }
+    .map_err(|error| failed(&archive, &error))?;
+    read(copy, &resolved).map_err(|error| failed(&archive, &error))
+}
+
+fn claimed(outside: &Outside) -> Result<Claim, AgentOpError> {
+    let decoded = |field: &str, text: &str| {
+        seal::decoded(text).ok_or_else(|| {
+            AgentOpError::new(
+                ERROR_ARGS,
+                format!("the {field} of outside is not 64 lowercase hexadecimal digits"),
+            )
+        })
+    };
+    Ok(Claim {
+        digest: decoded("digest", &outside.digest)?,
+        tag: decoded("tag", &outside.tag)?,
+    })
+}
+
+fn returned(scope: &dyn AgentScope, claim: &Claim, name: &str) -> Result<PathBuf, AgentOpError> {
+    let transfer = match scope.policy().get(TRANSFER) {
+        Some(_) => root(scope, TRANSFER)?,
+        None => TRANSFER,
+    };
+    let archive = scope.resolve(transfer, name)?;
+    if scope.is_authentic(PURPOSE, &claim.digest, &claim.tag)? {
+        Ok(archive)
+    } else {
+        Err(AgentOpError::new(
+            ERROR_POLICY,
+            format!(
+                "{name} does not carry the tag of this agent, which takes back only the archives it made and vouched for on this server"
+            ),
+        ))
+    }
+}
+
+fn bounded(file: File) -> io::Result<io::Take<File>> {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(seal::refusal(
+            "the archive is not a regular file".to_owned(),
+        ));
+    }
+    Ok(file.take(meta.len()))
+}
+
+fn verified(
+    file: impl Read,
+    archive: &Path,
+    sealed: &Seal,
+    scratch: &Path,
+    deadline: Instant,
+    room: Room,
+) -> io::Result<File> {
+    discard(scratch)?;
+    let mut copy = tree::scratch(scratch)?;
+    let mut reading = Hashing::new(Timed::new(file, deadline));
+    let mut sparing = Sparing::new(&copy, room, || room::free(&copy));
+    io::copy(&mut reading, &mut sparing)?;
     sealed.confirm(archive, &reading.finish().1)?;
     copy.seek(SeekFrom::Start(0))?;
     Ok(copy)
@@ -436,19 +565,20 @@ fn primary_group(uid: u32) -> io::Result<u32> {
     }
 }
 
+fn root<'s>(scope: &'s dyn AgentScope, key: &str) -> Result<&'s str, AgentOpError> {
+    scope
+        .policy()
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            AgentOpError::new(
+                ERROR_POLICY,
+                format!("the policy class {CLASS} names no {key} root"),
+            )
+        })
+}
+
 fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, AgentOpError> {
-    let root = |key: &str| {
-        scope
-            .policy()
-            .get(key)
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                AgentOpError::new(
-                    ERROR_POLICY,
-                    format!("the policy class {CLASS} names no {key} root"),
-                )
-            })
-    };
     let relative = PathBuf::from(&args.root);
     if args.root.is_empty() || args.root.len() > NAME_MAX || tree::names(&relative).is_err() {
         return Err(AgentOpError::new(
@@ -463,7 +593,10 @@ fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, Agent
                 format!("{database} is not a database name"),
             ));
         }
-        Ok((database.to_owned(), scope.resolve(root(DUMPS)?, dump)?))
+        Ok((
+            database.to_owned(),
+            scope.resolve(root(scope, DUMPS)?, dump)?,
+        ))
     };
     let dumps = args
         .databases
@@ -485,12 +618,12 @@ fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, Agent
         }
         maildirs.push((
             mailbox.address.clone(),
-            scope.resolve(root(MAILDIRS)?, &mailbox.maildir)?,
+            scope.resolve(root(scope, MAILDIRS)?, &mailbox.maildir)?,
         ));
     }
     Ok(Resolved {
-        archive: scope.resolve(root(ARCHIVES)?, &args.archive)?,
-        home: scope.resolve(root(HOMES)?, &args.home)?,
+        archive: scope.resolve(root(scope, ARCHIVES)?, &args.archive)?,
+        home: scope.resolve(root(scope, HOMES)?, &args.home)?,
         root: relative,
         dumps,
         postgres,
@@ -533,6 +666,14 @@ fn discard(path: &Path) -> io::Result<()> {
     }
 }
 
+fn unopened(path: &Path, name: &str, error: &io::Error) -> AgentOpError {
+    if error.kind() == io::ErrorKind::NotFound {
+        AgentOpError::new(ERROR_NOT_FOUND, format!("{name}: {error}"))
+    } else {
+        failed(path, error)
+    }
+}
+
 fn failed(path: &Path, error: &io::Error) -> AgentOpError {
     if error.kind() == io::ErrorKind::TimedOut {
         return AgentOpError::new(
@@ -545,6 +686,8 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
     }
     let key = if seal::refused(error) {
         ERROR_POLICY
+    } else if room::lacking(error) {
+        ERROR_NO_SPACE
     } else {
         ERROR_IO
     };
@@ -554,9 +697,12 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{MetadataExt, symlink};
 
     use keel::sdk::serde_json::json;
+    use nix::sys::stat::Mode;
+    use nix::unistd::mkfifo;
+    use sha2::{Digest, Sha256};
 
     use super::*;
 
@@ -564,18 +710,20 @@ mod tests {
         base: tempfile::TempDir,
         policy: Value,
         limit: Duration,
+        signer: &'static str,
     }
 
     impl Scope {
         fn new() -> Self {
             let base = tempfile::tempdir().unwrap();
-            for root in ["backups", "www", "maildirs", "dumps"] {
+            for root in ["backups", "www", "maildirs", "dumps", "transfer"] {
                 fs::create_dir(base.path().join(root)).unwrap();
             }
             Self {
                 base,
                 policy: json!({ "archives": "backups", "homes": "www", "maildirs": "maildirs", "dumps": "dumps" }),
                 limit: Duration::from_secs(3600),
+                signer: "panel/backup",
             }
         }
 
@@ -608,6 +756,24 @@ mod tests {
         fn timeout(&self, tool: &str) -> Duration {
             assert_eq!(tool, "mariadb-dump");
             self.limit
+        }
+
+        fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], AgentOpError> {
+            assert_eq!(purpose, "keel archive v1");
+            Ok(Sha256::new()
+                .chain_update(self.signer)
+                .chain_update(bytes)
+                .finalize()
+                .into())
+        }
+
+        fn is_authentic(
+            &self,
+            purpose: &str,
+            bytes: &[u8],
+            tag: &[u8],
+        ) -> Result<bool, AgentOpError> {
+            Ok(self.authenticate(purpose, bytes)? == tag)
         }
     }
 
@@ -675,6 +841,228 @@ mod tests {
                     maildir: "keel-panel-m2".to_owned(),
                 },
             ],
+            outside: None,
+        }
+    }
+
+    const ARCHIVE: &str = "keel-panel-b1.tar.zst";
+    const INDEX: &str = "www/keel-panel-alice/public_html/index.php";
+    const MESSAGE: &str = "maildirs/keel-panel-m1/Maildir/cur/1.eml";
+    const DUMPED: [&str; 2] = ["dumps/keel-panel-b1-0.sql", "dumps/keel-panel-b1-pg0.dump"];
+
+    fn asked() -> Vouch {
+        Vouch {
+            archive: ARCHIVE.to_owned(),
+        }
+    }
+
+    fn returning(scope: &Scope) -> SiteArchive {
+        site(scope);
+        pack(scope, args()).unwrap();
+        let vouched = vouch(scope, asked()).unwrap();
+        let archive = scope.path("backups").join(ARCHIVE);
+        let content = fs::read(&archive).unwrap();
+        assert_eq!(vouched.bytes, content.len() as u64);
+        assert_eq!(
+            vouched.digest,
+            seal::encoded(&Sha256::digest(&content).into())
+        );
+        fs::rename(&archive, scope.path("transfer").join(ARCHIVE)).unwrap();
+        seal::remove(&archive).unwrap();
+        fs::write(scope.path(INDEX), "defaced").unwrap();
+        fs::remove_file(scope.path(MESSAGE)).unwrap();
+        for dump in DUMPED {
+            fs::remove_file(scope.path(dump)).unwrap();
+            seal::remove(&scope.path(dump)).unwrap();
+        }
+        SiteArchive {
+            outside: Some(Outside {
+                digest: vouched.digest,
+                tag: vouched.tag,
+            }),
+            ..unsized_args()
+        }
+    }
+
+    fn unchanged(scope: &Scope, what: &str) {
+        assert_eq!(
+            fs::read_to_string(scope.path(INDEX)).unwrap(),
+            "defaced",
+            "{what}"
+        );
+        assert!(!scope.path(MESSAGE).exists(), "{what}");
+        for root in ["dumps", "backups"] {
+            assert_eq!(
+                fs::read_dir(scope.path(root)).unwrap().count(),
+                0,
+                "{what}: {root}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_archive_the_agent_vouched_for_is_unpacked_from_the_transfer_root() {
+        let mut scope = Scope::new();
+        let args = returning(&scope);
+        for named in [false, true] {
+            if named {
+                fs::rename(scope.path("transfer"), scope.path("inbox")).unwrap();
+                fs::write(scope.path(INDEX), "defaced").unwrap();
+                scope.policy["transfer"] = json!("inbox");
+            }
+            let unpacked = unpack(&scope, args.clone()).unwrap();
+            assert_eq!(unpacked.files, 1);
+            assert_eq!(unpacked.databases, ["hp_alice_wp"]);
+            assert_eq!(unpacked.postgres, [copy_of("hp_alice_wp", 8192)]);
+            assert_eq!(unpacked.mailboxes, ["info@a.org"]);
+            assert_eq!(
+                fs::read_to_string(scope.path(INDEX)).unwrap(),
+                "<?php echo 1;"
+            );
+            assert!(scope.path(MESSAGE).exists());
+            for dump in DUMPED {
+                seal::expected(&scope.path(dump)).unwrap();
+            }
+            assert_eq!(fs::read_dir(scope.path("backups")).unwrap().count(), 0);
+        }
+        scope.policy["transfer"] = json!(null);
+        assert_eq!(unpack(&scope, args).unwrap_err().key(), ERROR_POLICY);
+    }
+
+    #[test]
+    fn an_archive_from_outside_that_the_agent_did_not_vouch_for_changes_nothing() {
+        type Change = fn(&mut Scope, &mut Outside, &Path);
+        let cases: [(&str, Change, &str); 9] = [
+            (
+                "the tag of another product or class",
+                |scope, _, _| scope.signer = "dns/backup",
+                ERROR_POLICY,
+            ),
+            (
+                "the tag of another digest",
+                |scope, outside, _| {
+                    let other = scope.authenticate(PURPOSE, &[7; 32]).unwrap();
+                    outside.tag = seal::encoded(&other);
+                },
+                ERROR_POLICY,
+            ),
+            (
+                "another archive under the tag",
+                |_, outside, archive| {
+                    fs::write(archive, "other").unwrap();
+                    outside.digest = seal::encoded(&Sha256::digest("other").into());
+                },
+                ERROR_POLICY,
+            ),
+            (
+                "a tag that is cut",
+                |_, outside, _| outside.tag.truncate(62),
+                ERROR_ARGS,
+            ),
+            (
+                "a digest in capitals",
+                |_, outside, _| outside.digest = "A".repeat(64),
+                ERROR_ARGS,
+            ),
+            (
+                "an archive changed after the agent vouched for it",
+                |_, _, archive| {
+                    let mut content = fs::read(archive).unwrap();
+                    *content.last_mut().unwrap() ^= 1;
+                    fs::write(archive, content).unwrap();
+                },
+                ERROR_POLICY,
+            ),
+            (
+                "a link to the archive",
+                |_, _, archive| {
+                    let moved = archive.with_file_name("moved");
+                    fs::rename(archive, &moved).unwrap();
+                    symlink(moved, archive).unwrap();
+                },
+                ERROR_IO,
+            ),
+            (
+                "a pipe in place of the archive",
+                |_, _, archive| {
+                    fs::remove_file(archive).unwrap();
+                    mkfifo(archive, Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+                },
+                ERROR_POLICY,
+            ),
+            (
+                "no archive",
+                |_, _, archive| fs::remove_file(archive).unwrap(),
+                ERROR_NOT_FOUND,
+            ),
+        ];
+        for (what, change, key) in cases {
+            let mut scope = Scope::new();
+            let mut args = returning(&scope);
+            let archive = scope.path("transfer").join(ARCHIVE);
+            change(&mut scope, args.outside.as_mut().unwrap(), &archive);
+            let refused = unpack(&scope, args).unwrap_err();
+            assert_eq!(refused.key(), key, "{what}: {}", refused.detail());
+            unchanged(&scope, what);
+        }
+    }
+
+    #[test]
+    fn an_unpack_that_would_leave_the_disk_too_full_changes_nothing() {
+        let scope = Scope::new();
+        let args = returning(&scope);
+        let room = Room {
+            spare: u64::MAX,
+            ..ROOM
+        };
+        let refused = unpack_within(&scope, args, room).unwrap_err();
+        assert_eq!(refused.key(), ERROR_NO_SPACE, "{}", refused.detail());
+        unchanged(&scope, "a full disk");
+    }
+
+    #[test]
+    fn what_is_added_to_an_archive_from_outside_after_it_was_opened_is_not_read() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join(ARCHIVE);
+        fs::write(&path, "signed").unwrap();
+        let mut opened = bounded(tree::open_file(&path).unwrap()).unwrap();
+        fs::write(&path, "signed and grown").unwrap();
+        let mut read = String::new();
+        opened.read_to_string(&mut read).unwrap();
+        assert_eq!(read, "signed");
+    }
+
+    #[test]
+    fn the_agent_vouches_only_for_an_archive_whose_whole_digest_it_recorded() {
+        let scope = Scope::new();
+        site(&scope);
+        assert_eq!(vouch(&scope, asked()).unwrap_err().key(), ERROR_NOT_FOUND);
+        pack(&scope, args()).unwrap();
+        let archive = scope.path("backups").join(ARCHIVE);
+        for digest in [Some("abc"), None] {
+            seal::remove(&archive).unwrap();
+            if let Some(digest) = digest {
+                seal::record(&archive, digest).unwrap();
+            }
+            let refused = vouch(&scope, asked()).unwrap_err();
+            assert_eq!(refused.key(), ERROR_POLICY, "{}", refused.detail());
+        }
+    }
+
+    #[test]
+    fn an_archive_from_outside_is_named_by_its_digest_and_tag_and_only_to_unpack() {
+        let sent = serde_json::to_value(args()).unwrap();
+        assert!(sent.get("outside").is_none(), "{sent}");
+        let scope = Scope::new();
+        let digest = "a".repeat(64);
+        for (op, outside) in [
+            (unpack_op(), json!({ "digest": digest })),
+            (pack_op(), json!({ "digest": digest, "tag": digest })),
+        ] {
+            let mut sent = sent.clone();
+            sent["outside"] = outside;
+            let refused = op.run(&scope, sent).unwrap_err();
+            assert_eq!(refused.key(), ERROR_ARGS, "{}", op.name());
         }
     }
 

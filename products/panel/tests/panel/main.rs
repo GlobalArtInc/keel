@@ -9,6 +9,7 @@ mod db_drops;
 mod db_forms;
 mod db_hourly;
 mod db_live;
+mod db_mariadb;
 mod db_network;
 mod db_postgresql;
 mod db_races;

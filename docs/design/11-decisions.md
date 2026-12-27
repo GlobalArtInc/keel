@@ -257,7 +257,9 @@ every `pnpm build`; the cap for the release binary, set at the start of M5 at 42
 `hack/size-cap` and measured by `hack/check-size.sh` in the Build and release workflows, against
 33,777,536 bytes measured then, leaving 8.2 MB for `panel`, its ACME client and the code editor,
 and raised to 45,000,000 bytes for the secondary DNS servers, to 48,000,000 for 0.7.0 and to
-60,000,000, 66,000,000 and then 70,000,000 for the products that follow in 0.8.0;
+60,000,000, 66,000,000 and then 70,000,000 for the products that follow in 0.8.0, and to
+80,000,000 when the release profile went from fat to thin LTO, which builds in 395 s against 796 s
+on a four-core runner for a binary of 75.6 MB against 66.2 MB;
 the crates of the products compiled for size (`opt-level = "s"`) since the import from another panel,
 and `keel-system` since the sign-in through outside services;
 `cargo` incremental builds in CI. The binary still embeds every chunk of the shell, since leaving
