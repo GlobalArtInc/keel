@@ -565,6 +565,14 @@ The outcome is written only over a row that is still `sending` in the same attem
 the sending looks whether its row is still wanted. When it was marked `deleting`, or went with its
 storage, the sending stops and removes what it has written.
 
+**The end is told.** After the outcome of a copy is written, whether it arrived, failed or waits again,
+the internal function `backup.copy.told` emits the event `backup.copy.settled` with `id`, `source`,
+`sourceId`, `kind`, `storageId` and `state`, and never with the reason, the path or the name of the
+object. Its subject carries the account of the copy, so an open list of that account is read again; a
+copy without an account, such as one of the panel, is told to administrators alone. An event that cannot
+be written is a line in the log of the panel and changes nothing about the sending. A copy nobody wants
+any more is not told.
+
 **Clean-up.** The task `backup.copy.clean`, in a class of its own for each storage, removes the objects
 and the descriptions of the copies in `deleting` and cancels the uploads recorded for copies that are
 not being sent. When the storage refuses for good to cancel the upload of a copy in `deleting`, the

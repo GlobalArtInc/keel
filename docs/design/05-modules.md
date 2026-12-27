@@ -1674,9 +1674,11 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   puts a copy into a file on this server and `open` gives it as a stream of a known size for a
   download; both only read the database, and the caller checks beforehand who may read the copy
   ([04-storage.md](04-storage.md#reading-a-copy-back)). The functions `backup.copy.send`,
-  `backup.copy.clean` and `backup.copy.pass` are internal. The first two are tasks of the mode
-  `read`, because no transaction may wait for the network. Before asking for one the module looks
-  with `waiting` in the `api` of `task` whether such a task has not started yet. The module
+  `backup.copy.clean`, `backup.copy.pass` and `backup.copy.told` are internal. The first two are tasks
+  of the mode `read`, because no transaction may wait for the network, so a sending tells its end
+  through the last one, which writes the event `backup.copy.settled` and a row of the audit. Before
+  asking for one of the two tasks the module looks with `waiting` in the `api` of `task` whether such
+  a task has not started yet. The module
   requires `cron` for its passes, `backup.copy.hourly` and `backup.copy.daily`, and `notify` for
   the problem of a storage that is down or full.
 - `StorageProbe` in the `api` of the module replaces the client in tests for the check of a storage,

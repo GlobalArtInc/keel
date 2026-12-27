@@ -37,7 +37,7 @@ use keel_system::backup::storage::{CHECK, CREATE, DELETE, PASSWORD as REPLACE, P
 use keel_system::cron::api::{Scheduler, owner};
 use keel_system::notify::POLL_JOB;
 use keel_system::tasks::api::Drain;
-use keel_testkit::{Builder, Harness, tokio};
+use keel_testkit::{Builder, Harness, Who, tokio};
 use ring::digest::{SHA256, digest};
 use tokio::net::TcpListener;
 
@@ -56,6 +56,7 @@ const TAIL: usize = 64 << 10;
 const STATES: &str = "SELECT concat_ws('|', source_id, state, split_part(error, ' ', 2)) FROM backup_copy ORDER BY source_id";
 const BEGUN: &str = "SELECT (upload IS NOT NULL)::text FROM backup_copy WHERE state = 'sending'";
 const STORAGE: &str = "SELECT state FROM backup_storage";
+const SETTLED: &str = "SELECT concat_ws('|', subject_json->>'accountId', data_json->>'sourceId', data_json->>'state', (SELECT string_agg(member, ' ' ORDER BY member) FROM jsonb_object_keys(data_json) AS member)) FROM keel_outbox WHERE type = 'backup.copy.settled' ORDER BY seq";
 const TRIED: &str = "SELECT sum(attempts)::text FROM backup_copy";
 const WAITING: &str = "SELECT concat_ws('|', function, count(*)) FROM task_job WHERE state = 'queued' GROUP BY function ORDER BY function";
 const BLOCKED: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
@@ -911,6 +912,34 @@ fn a_storage_that_does_not_answer_is_tried_at_the_next_pass_and_is_a_problem_unt
         stand
             .until(STATES, &["first|stored", "second|stored"])
             .await;
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn every_end_of_a_sending_is_told_once_and_to_the_account_of_the_copy() {
+    limited(async || {
+        let stand = Stand::of(modules(), json!({})).await;
+        let account = stand.harness.principal(Who::A1).account_id;
+        let sent = Parcel {
+            account_id: Some(account),
+            ..parcel(stand.harness.data_dir(), "first", b"the archive of a shop")
+        };
+        stand.queue(sent).await.expect("is queued");
+        stand.until(STATES, &["first|stored"]).await;
+        stand.shelf.refuses(Some(Errand::Copy));
+        stand.queue_all(&["second"]).await;
+        stand.until(STORAGE, &["full"]).await;
+        let drained = stand.service::<Drain>().drain().await;
+        drained.expect("the tasks end");
+        let members = "id kind source sourceId state storageId";
+        assert_eq!(
+            stand.rows(SETTLED).await,
+            [
+                format!("{account}|first|stored|{members}"),
+                format!("second|queued|{members}"),
+            ]
+        );
         stand.harness.finish().await;
     });
 }

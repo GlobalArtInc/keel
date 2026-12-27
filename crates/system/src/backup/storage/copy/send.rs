@@ -24,7 +24,9 @@ use super::describe::{Origin, described, name_of};
 use super::entity::{ActiveModel, Column, Entity};
 use super::room::{Taken, locked, noted, shortage, take};
 use super::service::Ledger;
-use super::{DELETING, ERROR, QUEUED, SEND, SENDING, STORED, begin, brief, commit, halt, later};
+use super::{
+    DELETING, ERROR, QUEUED, SEND, SENDING, STORED, TOLD, begin, brief, commit, halt, later,
+};
 use crate::backup::storage::check::{examined, state_after};
 use crate::backup::storage::files::{Present, lay, turn};
 use crate::backup::storage::given::Reached;
@@ -32,7 +34,7 @@ use crate::backup::storage::key;
 use crate::backup::storage::probe::Reach;
 use crate::backup::storage::reason::{Reason, kept};
 use crate::backup::storage::seal::{self, ERROR_KEY_SEALED};
-use crate::backup::storage::{DOWN, FULL, ID_MAX, MANAGE, WORKS, entity as storage};
+use crate::backup::storage::{DOWN, FULL, ID_MAX, MANAGE, WORKS, entity as storage, record};
 
 const WATCH: Duration = Duration::from_secs(2);
 const GLANCE: Duration = Duration::from_millis(500);
@@ -256,6 +258,10 @@ impl Shipment<'_> {
         };
         let settled = self.settled_twice(&end).await?;
         let failure = end.err();
+        if settled == Settled::Written {
+            let state = failure.as_ref().map_or(STORED, |failure| failure.state);
+            self.told(state).await;
+        }
         if let Some(reach) = &reach {
             let is_stored = failure.as_ref().is_some_and(|failure| failure.is_stored);
             let left = failure.as_ref().and_then(|failure| failure.left.as_deref());
@@ -280,6 +286,19 @@ impl Shipment<'_> {
         } else {
             Shipped::Passed(failure.error)
         })
+    }
+
+    async fn told(&self, state: &str) {
+        let row = &self.taken.row;
+        let outcome = json!({ "id": row.id, "state": state });
+        let principal = self.call.principal().clone();
+        if let Err(error) = record(self.call, principal, TOLD, outcome).await {
+            tracing::warn!(
+                copy = %row.id,
+                error = %error,
+                "the end of a sending could not be told, so the open lists show it only when they are read again"
+            );
+        }
     }
 
     async fn guarded(&self, reach: &Reach) -> Result<(), Failure> {

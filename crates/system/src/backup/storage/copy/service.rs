@@ -505,7 +505,7 @@ fn unfit(field: &str) -> KeelError {
     KeelError::internal(ERROR_PARCEL).param("field", field)
 }
 
-fn unread(row: &Model, field: &str) -> KeelError {
+pub(super) fn unread(row: &Model, field: &str) -> KeelError {
     KeelError::internal(ERROR_ROW)
         .param("id", row.id.as_str())
         .param("field", field)

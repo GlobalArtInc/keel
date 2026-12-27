@@ -11,6 +11,7 @@ mod read;
 mod room;
 mod send;
 mod service;
+mod tell;
 
 use std::time::Duration as Span;
 
@@ -34,7 +35,8 @@ pub use service::{Copies, CopyFault, CopyKind, CopyState, CopyView, Parcel};
 pub const SEND: &str = "backup.copy.send";
 pub const CLEAN: &str = "backup.copy.clean";
 pub const PASS: &str = "backup.copy.pass";
-pub const FUNCTIONS: [&str; 3] = [SEND, CLEAN, PASS];
+pub const TOLD: &str = "backup.copy.told";
+pub const FUNCTIONS: [&str; 4] = [SEND, CLEAN, PASS, TOLD];
 pub const HOURLY: &str = "backup.copy.hourly";
 pub const DAILY: &str = "backup.copy.daily";
 const EVERY_HOUR: &str = "23 * * * *";
@@ -56,6 +58,7 @@ pub(super) fn register(r: &mut Registrar) {
         .function(send::send())
         .function(clean::clean())
         .function(pass::pass())
+        .function(tell::told())
         .contribute(CronJob::new(HOURLY, EVERY_HOUR, |run| async move {
             run.invoke(PASS, json!({ "daily": false })).await.map(drop)
         }))
