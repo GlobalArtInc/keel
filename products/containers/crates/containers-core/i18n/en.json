@@ -93,6 +93,9 @@
           "edit": "Change the file",
           "remove": "Remove the file"
         },
+        "caption": {
+          "secret": "Secret: never show the content"
+        },
         "column": {
           "size": "Size",
           "target": "Path in the container"
@@ -123,7 +126,7 @@
         "note": {
           "remade": "The container is made again with the same settings and started, even if it is stopped now. It does not answer for a few seconds. If it does not come up, the present one returns with its files. The version kept for a return is replaced by the present one"
         },
-        "secret": "Secret: never show the content",
+        "secret": "Secret",
         "submit": "Save and recreate",
         "target": "Path in the container"
       },
