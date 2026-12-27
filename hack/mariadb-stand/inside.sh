@@ -16,9 +16,9 @@ goes to out/results.txt:
   ok|FAIL <number> <what>[: <fact or faults>]
 
 The step 7, the taken port, runs second: only a machine that never had MariaDB
-can show that a refusal installs no package. The steps 9 to 13, 15 and 16 each
-begin with MariaDB purged and installed anew, the step 14 with it purged. Not
-meant to run on a workstation.
+can show that a refusal installs no package. The step 17 follows the step 8 on
+the same server. The steps 9 to 13, 15 and 16 each begin with MariaDB purged and
+installed anew, the step 14 with it purged. Not meant to run on a workstation.
 EOF
 }
 
@@ -409,6 +409,15 @@ live_questions() {
   report 8 "the test a_live_server_answers_both_questions against this server"
 }
 
+live_dumps() {
+  local said
+  said=$(KEEL_TEST_MARIADB=/usr/bin bin/host-agent-tests \
+    a_live_dump_ --ignored --test-threads=1 2>&1) || true
+  printf '%s\n' "$said" >"$OUT/logs/live-dumps.log"
+  expect "the tests did not pass, see live-dumps.log" grep -qF 'test result: ok. 2 passed' <<<"$said"
+  report 17 "the tests a_live_dump_* against this server"
+}
+
 mariadb_packages() {
   dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'mariadb-*' 'libmariadb*' mysql-common 2>/dev/null \
     | awk '$1 != "un" && $1 != "pn" { print $2 }'
@@ -737,6 +746,7 @@ installation_again
 held_removal
 foreign_settings
 live_questions
+live_dumps
 cut_removal_then_install
 cut_removal_then_removal
 newer_data

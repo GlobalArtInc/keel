@@ -23,6 +23,7 @@ const USERMOD: &str = "for last; do :; done\necho \"usermod $last\" >> ROOT/call
 const USERDEL: &str = "for last; do :; done\necho \"userdel $last\" >> ROOT/calls\ngrep -v \"^$last:\" ROOT/passwd > ROOT/passwd.new\nmv ROOT/passwd.new ROOT/passwd\n";
 const HOLD: &str = ": > ROOT/$copy-runs\nwhile [ ! -e ROOT/$copy-ends ]; do sleep 0.05; done\necho \"$copy $last\" >> ROOT/calls\n";
 const CLIENT: &str = "for last; do :; done\ncase $last in\nkd_*) copy=import ;;\n*) cat >> ROOT/calls; printf 'k\\nkeel-end\\n'; exit 0 ;;\nesac\nHOLD";
+const SETPRIV: &str = "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
 const DUMP: &str = "for last; do :; done\ncopy=dump\nHOLDecho '-- a dump'\n";
 
 #[derive(Default)]
@@ -138,11 +139,12 @@ impl Site {
             ("userdel", USERDEL),
             ("mariadb", CLIENT),
             ("mariadb-dump", DUMP),
+            ("setpriv", SETPRIV),
         ] {
             tool(root, name, body);
         }
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000009 }}\n  file_roots: {{ www: {root}/www, maildirs: {root}/maildirs, dumps: {root}/dumps }}\n  exec_allow: [{{ mariadb: [{root}/bin/mariadb] }}, {{ mariadb-dump: [{root}/bin/mariadb-dump] }}]\n  timeouts: {{ answer_seconds: {answer_seconds} }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ probe: {{ homes: www, maildirs: maildirs }} }} }}\n    dns: {{ drop_in_prefix: keel-dns- }}\n  tools: {{ getent: {root}/bin/getent, usermod: {root}/bin/usermod, userdel: {root}/bin/userdel, cron_spool: {root}/spool }}\n",
+            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000009 }}\n  file_roots: {{ www: {root}/www, maildirs: {root}/maildirs, dumps: {root}/dumps }}\n  exec_allow: [{{ mariadb: [{root}/bin/mariadb] }}, {{ mariadb-dump: [{root}/bin/mariadb-dump] }}]\n  timeouts: {{ answer_seconds: {answer_seconds} }}\n  products:\n    demo: {{ user_prefix: kd_, drop_in_prefix: keel-demo-, classes: {{ probe: {{ homes: www, maildirs: maildirs }} }} }}\n    dns: {{ drop_in_prefix: keel-dns- }}\n  tools: {{ getent: {root}/bin/getent, usermod: {root}/bin/usermod, userdel: {root}/bin/userdel, setpriv: {root}/bin/setpriv, cron_spool: {root}/spool }}\n",
             root = root.display()
         );
         fs::write(root.join("agent.yaml"), policy).unwrap();
