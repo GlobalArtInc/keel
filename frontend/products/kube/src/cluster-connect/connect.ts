@@ -36,6 +36,7 @@ export const KEYS = {
   rightsView: `${SCREEN}.rightsView`,
   rightsWork: `${SCREEN}.rightsWork`,
   rightsFull: `${SCREEN}.rightsFull`,
+  workHint: 'kube.cluster.access.workHint',
   namespaces: `${SCREEN}.namespaces`,
   namespacesHint: `${SCREEN}.namespacesHint`,
   secrets: `${SCREEN}.secrets`,

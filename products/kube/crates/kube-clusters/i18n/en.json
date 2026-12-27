@@ -105,6 +105,7 @@
       "access.title": "Change the access",
       "access.view": "Only look",
       "access.work": "Change workloads and their settings",
+      "access.workHint": "Whoever may change workloads can use any Secret and any account of these namespaces from a pod, and take over a node unless the cluster forbids such pods",
       "action": {
         "access": "Change access",
         "connect": "Connect a cluster",
