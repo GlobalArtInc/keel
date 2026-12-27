@@ -10,6 +10,7 @@ use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const DEFINITIONS: &str = "kube.definition.list";
 const CUSTOM: &str = "kube.custom.list";
+const OPTIONS: &str = "kube.custom.options";
 const OBJECT: &str = "kube.object.get";
 const YAML: &str = "kube.object.yaml";
 const GROUPS: &str = "/apis";
@@ -45,6 +46,16 @@ pub(crate) fn discovery() -> Answer {
         200,
         json!({ "kind": "APIGroupDiscoveryList", "items": items }),
     )
+}
+
+fn definition(plural: &str, group: &str, kind: &str, scope: &str) -> Value {
+    json!({
+        "metadata": { "name": format!("{plural}.{group}"), "uid": plural },
+        "spec": {
+            "group": group, "names": { "plural": plural, "kind": kind }, "scope": scope,
+            "versions": [{ "name": "v1", "storage": true }, { "name": "v1beta1" }],
+        },
+    })
 }
 
 fn drawn(columns: Value, rows: &[Value]) -> Answer {
@@ -364,15 +375,6 @@ async fn a_definition_leads_to_its_objects_or_to_the_section_that_shows_them() {
         if seen.path != DEFINED {
             return office(seen);
         }
-        let definition = |plural: &str, group: &str, kind: &str, scope: &str| {
-            json!({
-                "metadata": { "name": format!("{plural}.{group}"), "uid": plural },
-                "spec": {
-                    "group": group, "names": { "plural": plural, "kind": kind }, "scope": scope,
-                    "versions": [{ "name": "v1", "storage": true }, { "name": "v1beta1" }],
-                },
-            })
-        };
         let items = [
             definition("backups", "example.com", "Backup", "Namespaced"),
             definition(
@@ -415,5 +417,78 @@ async fn a_definition_leads_to_its_objects_or_to_the_section_that_shows_them() {
     let found = list(&harness, DEFINITIONS, json!({ "search": "httproutes" })).await;
     assert_eq!(names(rows(&found)), ["HTTPRoute"]);
     assert_eq!(paths(&fake), [DEFINED]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_kinds_of_a_cluster_are_offered_by_group_from_the_snapshot_of_the_definitions() {
+    let fake = Fake::start(|_| {
+        let items = [
+            definition("bgppeers", "net.example.org", "BGPPeer", "Cluster"),
+            definition("backups", "example.com", "Backup", "Namespaced"),
+            definition("pools", "example.com", "AddressPool", "Cluster"),
+            definition("secrets", "example.com", "Hidden", "Namespaced"),
+            definition("vaults", "example.com", "Secret", "Namespaced"),
+        ];
+        Answer::Json(200, json!({ "items": items }))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", r#"["shop"]"#).await;
+    let (pools, backups) = ("pools.example.com", "backups.example.com");
+    let peers = "bgppeers.net.example.org";
+
+    list(&harness, DEFINITIONS, json!({})).await;
+    let whole = list(&harness, OPTIONS, json!({})).await;
+    assert_eq!(
+        whole["data"],
+        json!([
+            { "value": pools, "label": "Address Pool", "group": "example.com" },
+            { "value": backups, "label": "Backup", "group": "example.com" },
+            { "value": peers, "label": "BGP Peer", "group": "net.example.org" },
+        ])
+    );
+    assert_eq!(whole["total"], json!(3));
+    for (params, expected, more) in [
+        (json!({ "limit": 2 }), vec![pools, backups], true),
+        (json!({ "limit": 2, "cursor": backups }), vec![peers], false),
+        (json!({ "search": "ADDRESSPOOL" }), vec![pools], false),
+        (json!({ "search": "bgp peer" }), vec![peers], false),
+        (json!({ "search": "pools" }), vec![pools], false),
+        (json!({ "search": "net.example" }), vec![peers], false),
+        (
+            json!({ "values": [backups, "vaults.example.com", "?"] }),
+            vec![backups],
+            false,
+        ),
+    ] {
+        let page = list(&harness, OPTIONS, params.clone()).await;
+        let found: Vec<&Value> = rows(&page).iter().map(|choice| &choice["value"]).collect();
+        assert_eq!(json!(found), json!(expected), "{params}");
+        assert_eq!(page["more"] == json!(true), more, "{params}");
+    }
+    assert_eq!(paths(&fake), [DEFINED], "one snapshot serves both");
+
+    let bare = harness.call(Who::Admin, OPTIONS, json!({})).await;
+    assert_eq!(data(&bare)["data"], json!([]));
+    let chosen = json!({ "scope": { "cluster": PRODUCTION }, "cursor": "pools" });
+    let crooked = harness.call(Who::Admin, OPTIONS, chosen).await;
+    assert_eq!(key(&crooked), "keel.error.validation");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_that_refuses_or_is_silent_offers_no_kinds_and_says_why() {
+    let harness = seeded().await;
+    let denied = Fake::start(|_| Answer::Json(403, json!({ "message": "forbidden" })));
+    let torn = Fake::start(|_| Answer::Torn);
+    for (fake, expected) in [
+        (&denied, "kube.object.refusal.foreign.text"),
+        (&torn, "kube.cluster.error.unreachable"),
+    ] {
+        attach(&harness, fake, "view", "null").await;
+        let chosen = json!({ "scope": { "cluster": PRODUCTION } });
+        let reply = harness.call(Who::Admin, OPTIONS, chosen).await;
+        assert_eq!(key(&reply), expected);
+    }
     harness.finish().await;
 }

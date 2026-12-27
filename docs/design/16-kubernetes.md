@@ -1230,7 +1230,18 @@ fails, grey while it is new. Without the right to read Secrets its menu has no R
 | Helm | Releases, Charts, Repositories |
 | Flux | Overview, Kustomizations, Helm Releases, Sources, Image Automation, Notifications |
 | Access | Service Accounts, Roles, Cluster Roles, Role Bindings, Cluster Role Bindings |
-| Custom | Definitions |
+| Custom | Definitions, and under it the custom kinds of the chosen cluster by group |
+
+The kinds of the last branch are not declared: it grows from `kube.custom.options`
+([05-modules.md](05-modules.md)). Each is a choice with the name `<plural>.<group>` as its value, the
+group beside it and the kind in words as its label (`BGPPeer` is BGP Peer), and opens
+`kube.custom.list` with that name as `kind`. They are taken from the snapshot of
+`kube.definition.list`, so the menu and the list cost the cluster one reading, and are ordered by
+group and then by label. Only what `kube.custom.list` shows is offered: a Secret, a name that is not
+valid and the kinds of the groups of the catalog and of Kubernetes are left out, and the last have
+entries of their own where Keel has a section for them. Without a cluster there are none. A refusal
+is the error of `kube.namespace.options`; when the cluster is silent, the last answer it gave to the
+same connection and rights is offered, for a day at most and not after a restart.
 
 What a cluster does not serve is not in its menu either: an entry is left out when the cluster has
 none of its kinds, and a branch when all its entries are. The poll asks which kinds of the catalog

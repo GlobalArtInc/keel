@@ -10,7 +10,7 @@ use crate::custom_kinds::is_secret;
 use crate::custom_list;
 use crate::kinds::{OwnColumn, SECTIONS, Section, told};
 use crate::object_create::button_of;
-use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
+use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader, Reads};
 use crate::object_place::KIND_PARAM;
 use crate::snapshots::Line;
 
@@ -32,6 +32,13 @@ pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(SCOPE, Shape::Text),
     told(PLURAL, Shape::Text),
 ];
+pub(crate) const KINDS: &[&str] = &["definition"];
+pub(crate) const READS: Reads = Reads {
+    section: LIST,
+    kinds: KINDS,
+    columns: COLUMNS,
+    own: Some(&Definitions),
+};
 
 pub(crate) struct Definitions;
 
@@ -156,7 +163,9 @@ impl DefinitionRow {
         let (group, plural) = (text(GROUP), text(PLURAL));
         let named = group.as_deref().zip(plural.as_deref());
         Self {
-            custom: named.and_then(|(group, plural)| custom(group, plural, &row.name)),
+            custom: named
+                .and_then(|(group, plural)| custom(group, plural, &row.name))
+                .map(|own| own.to_string()),
             section: named.and_then(|(group, plural)| listed(group, plural, &row.name)),
             version: text(VERSION),
             scope: text(SCOPE),
@@ -168,9 +177,20 @@ impl DefinitionRow {
     }
 }
 
-fn custom(group: &str, plural: &str, kind: &str) -> Option<String> {
+fn custom(group: &str, plural: &str, kind: &str) -> Option<CustomKind> {
     let own = CustomKind::new(group, plural).ok()?;
-    (!is_secret(kind)).then(|| own.to_string())
+    (!is_secret(kind)).then_some(own)
+}
+
+pub(crate) fn own_kind(line: &Line) -> Option<CustomKind> {
+    let text = |key: &str| {
+        let place = COLUMNS.iter().position(|own| own.key == key)?;
+        match line.cell(place)? {
+            Cell::Text(text) => Some(text.as_str()),
+            Cell::Number(_) | Cell::Flag(_) => None,
+        }
+    };
+    custom(text(GROUP)?, text(PLURAL)?, &line.name)
 }
 
 fn listed(group: &str, plural: &str, kind: &str) -> Option<&'static str> {

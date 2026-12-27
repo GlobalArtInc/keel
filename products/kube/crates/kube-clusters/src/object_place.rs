@@ -276,7 +276,7 @@ pub(crate) fn foreign_kind() -> KeelError {
     KeelError::validation(ERROR_KIND).field(format!("scope.{KIND_PARAM}"))
 }
 
-fn custom_kind(text: &str) -> Option<CustomKind> {
+pub(crate) fn custom_kind(text: &str) -> Option<CustomKind> {
     let (plural, group) = text.split_once('.')?;
     let own = CustomKind::new(group, plural).ok()?;
     (text.len() <= KIND_CAP).then_some(own)

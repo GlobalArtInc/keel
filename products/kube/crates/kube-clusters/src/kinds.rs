@@ -8,12 +8,14 @@ use crate::event_list::{self, Events};
 use crate::namespace_list::{self, Namespaces};
 use crate::node_list::{self, Nodes};
 use crate::object_list::{self, Own, Reader, Reads};
+use crate::object_place::KIND_PARAM;
 use crate::pending_pods::{self, PendingPods};
 use crate::pod_list::{self, Pods};
 use crate::service_list::{self, Services};
 use crate::standing::Standing;
-use crate::{namespaces, workloads};
+use crate::{custom_list, custom_options, namespaces, workloads};
 
+const CUSTOM: &str = "kube/resources/custom";
 const BRANCHES: [(&str, &str, &str, i32); 11] = [
     (
         "kube/resources/workloads",
@@ -45,7 +47,7 @@ const BRANCHES: [(&str, &str, &str, i32); 11] = [
     ("kube/resources/helm", "kube.menu.helm", "package", 90),
     ("kube/resources/flux", "kube.menu.flux", "git-branch", 100),
     ("kube/resources/access", "kube.menu.access", "shield", 110),
-    ("kube/resources/custom", "kube.menu.custom", "puzzle", 120),
+    (CUSTOM, "kube.menu.custom", "puzzle", 120),
 ];
 
 const ICONS: [(&str, &str); 3] = [
@@ -621,7 +623,7 @@ pub static SECTIONS: &[Section] = &[
         function: definition_list::LIST,
         path: "kube/resources/custom/definitions",
         order: 10,
-        kinds: &["definition"],
+        kinds: definition_list::KINDS,
         columns: definition_list::COLUMNS,
         own: Some(&Definitions),
     },
@@ -725,7 +727,12 @@ pub(crate) fn resources(permitted: &Scope) -> Resources {
 
 pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
     for (path, label, icon, order) in BRANCHES {
-        r.section(MenuSection::new(path, label, icon).order(order));
+        let branch = MenuSection::new(path, label, icon).order(order);
+        r.section(if path == CUSTOM {
+            branch.grows(custom_options::OPTIONS, custom_list::LIST, KIND_PARAM)
+        } else {
+            branch
+        });
     }
     for section in SECTIONS {
         let list = match section.own {
@@ -748,6 +755,7 @@ pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
             .menu(MenuNode::new(stored.path, stored.function).order(stored.order));
     }
     r.function(namespaces::options(reader.clone()))
+        .function(custom_options::options(reader.clone()))
         .permission("kube.object.read", &[])
         .permission("kube.object.edit", &[])
         .permission("kube.object.delete", &[]);
