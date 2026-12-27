@@ -769,8 +769,8 @@ and `Id` in [04-storage.md](04-storage.md).
 ## keel-system
 
 System modules live in one crate, `keel-system`, with a cargo feature per module. The crate
-depends only on `keel-sdk` and, for the module `backup`, on the library `keel-storage`, which
-`hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
+depends only on `keel-sdk` and, for the module `backup`, on the libraries `keel-storage` and
+`keel-age`, which `hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
 `keel-host`, which CI verifies on the cargo dependency graph. Layer L3 explicitly excludes
 operations on the OS: `update` talks to the root unit, not to `keel-host`.
 
@@ -1577,21 +1577,25 @@ function attribute ([06-host.md](06-host.md)).
 - The module carries `backup.create` (a task whose archive `task.download` serves),
   `backup.list` (the screen "Backups", the archives with their manifests) and `backup.restore`
   (a task that checks the archive and writes the restore request the next start consumes).
-- The module keeps the storages of copies in the table `backup_storage`
+- The module keeps the storages of copies in the tables `backup_storage` and `backup_storage_key`
   ([04-storage.md](04-storage.md#storages-of-copies)). All functions `backup.storage.*` are for the
   level `admin` with the permission `backup.storage.manage`, and no menu node leads to their screens
-  yet. `backup.storage.list` starts with a fixed row for this server; above the rows it says that all
-  copies are on this server, or names the first storage that is not available.
+  yet. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
+  all copies are on this server, or names the first storage that is not available.
   `backup.storage.create` and `backup.storage.update` are the forms, `backup.storage.get` reads one
-  for the form and never gives the secret key, `backup.storage.options` offers the storages to other
-  forms, and `backup.storage.delete` with `backup.storage.preview` disconnects them. A storage that
-  has copies or rules is refused with their numbers; the question is asked in one place, `Held`,
-  and is always answered with zero until there are such tables.
+  for the form and never gives the secret key, `backup.storage.password` puts all keys of a storage
+  under a new password, `backup.storage.key` hands over the file of the current key,
+  `backup.storage.options` offers the storages to other forms, and `backup.storage.delete` with
+  `backup.storage.preview` disconnects them. A storage that has copies or rules is refused with
+  their numbers; the question is asked in one place, `Held`, and is always answered with zero until
+  there are such tables.
 - A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction
-  may wait for it. So the two forms and the screen `backup.storage.check` are functions of the mode
+  may wait for it. So the three forms and the screen `backup.storage.check` are functions of the mode
   `read` that ask the storage first and then write through internal functions:
-  `backup.storage.connected`, `backup.storage.changed` and `backup.storage.checked`. The journal shows
-  these three and the deletion. A token that only reads is refused before anything is sent.
+  `backup.storage.connected`, `backup.storage.changed`, `backup.storage.rekeyed` and
+  `backup.storage.checked`. The journal shows these four, the deletion and every download of a key
+  file. A token that only reads is refused before anything is sent. A form that writes key files runs
+  to its end in a task of its own, even when the browser has gone.
 - `StorageProbe` in the `api` of the module replaces the client of the storages in tests.
 - `doctor` and the log tail are functions of the kernel module `keel`, `keel.doctor.run` and
   `keel.logs.tail` behind the screen "Health", because the registrar admits a function only

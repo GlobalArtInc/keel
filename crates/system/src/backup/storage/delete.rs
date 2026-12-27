@@ -70,10 +70,17 @@ pub(super) fn preview() -> FunctionDef {
                     kept.push(words.say(ERROR_HELD, held.params(row)));
                 }
             }
+            let mut text = words.say("backup.storage.confirm.delete", Value::Null);
+            if rows.iter().any(|row| row.key_id.is_some()) {
+                text = format!(
+                    "{text} {}",
+                    words.say("backup.storage.confirm.keyed", Value::Null)
+                );
+            }
             Ok(ConfirmPreview {
                 banner_status: (!kept.is_empty()).then_some(NoteTone::Warning),
                 banner: (!kept.is_empty()).then(|| kept.join(" ")),
-                text: Some(words.say("backup.storage.confirm.delete", Value::Null)),
+                text: Some(text),
                 items: rows.into_iter().map(|row| row.name).collect(),
                 ..ConfirmPreview::default()
             })
@@ -133,6 +140,8 @@ mod tests {
             limit_bytes: None,
             state: "works".to_owned(),
             error: None,
+            encrypt: false,
+            key_id: None,
             checked_at: now,
             created_at: now,
             updated_at: now,

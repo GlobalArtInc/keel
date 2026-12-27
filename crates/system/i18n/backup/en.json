@@ -52,13 +52,18 @@
         "create": "Connect a storage",
         "delete": "Disconnect",
         "edit": "Edit",
+        "key": "Download the key file",
+        "password": "Change the password",
         "refresh": "Check again"
       },
       "addressing": "Address of the bucket",
-      "addressing.auto": "Find out",
+      "addressing.auto": "Automatic",
       "addressing.path": "Path",
       "addressing.subdomain": "Subdomain",
       "bucket": "Bucket",
+      "caption": {
+        "saved": "I keep the password somewhere else than on this server"
+      },
       "check": {
         "empty": "Nothing was checked",
         "heading": "Connection check: {name}",
@@ -72,13 +77,15 @@
         "name": "Name",
         "place": "Where",
         "result": "Result",
+        "seal": "Password",
         "sentAt": "Last write",
         "state": "State",
         "step": "What was checked",
         "used": "Used"
       },
       "confirm": {
-        "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are."
+        "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are.",
+        "keyed": "The panel forgets the key of the copies too: after that only the password opens the encrypted copies. If you forgot it, change the password first."
       },
       "create": {
         "title": "Connect a storage"
@@ -91,6 +98,7 @@
         "write": "A trial file is written"
       },
       "empty": "The copies are only on this server. If it breaks, they are lost too: connect an S3 storage in another place",
+      "encrypt": "Encrypt the copies",
       "endpoint": "Address",
       "error": {
         "access": "The access key is empty, too long or holds signs that keys do not have",
@@ -104,20 +112,25 @@
         "clock": "The clocks of this server and of the storage differ too much. Set the time of the server",
         "clock_times": "The clocks differ too much: this server has {here}, the storage has {there}. Set the time of the server",
         "denied": "The key is accepted but has too few rights: it needs {right}. A storage of copies needs the rights to list, write, read and delete",
+        "edges": "Remove the space at the beginning or the end of the password: it is easily lost when the password is written down",
         "endpoint": "This is not an address of a storage. Give a name such as s3.example.com, without a login and without anything after a question mark",
         "exists": "There is already a storage named {name}",
         "folder": "This is not a folder in a bucket: names separated by single slashes, without dots alone",
         "forbidden": "This address is not allowed: it belongs to the insides of a server or a cloud, not to a storage",
         "handshake": "No secure connection to the storage comes about. Check the address and the port",
         "held": "The storage {name} is in use: copies {copies}, rules {rules}. Delete the copies and change the rules first",
+        "key_sealed": "The kept key of the copies cannot be read. Choose that strangers learned the password: a new key is made, and the earlier copies open with the earlier password",
+        "keyed": "This storage already has a password, and it is not changed here. Use the action Change the password",
         "mismatch": "The storage gave back something else than was written",
         "name": "Give the storage a name",
         "no_bucket": "There is no bucket {bucket} in the storage. Check the name or create the bucket at your provider",
         "no_delete": "The key may not delete. Copies are sent, but old ones will not be deleted and the space will run out. Give the key the right {right}",
+        "no_key": "This storage has no password yet. Turn on the encryption of the copies in its settings",
         "no_room": "The storage has no room left",
         "not_storage": "Something else than an S3 storage answers at this address",
         "other_class": "The storage does not know this class, or does not give a file of this class back at once",
         "other_region": "The bucket is in the region {region}. Give this region or leave the field empty",
+        "password": "The password needs at least 12 characters, on one line and within 1024 bytes",
         "plain": "Without encryption only a storage in your own network can be reached. Use https",
         "refused": "The storage refused with the status {status}",
         "refused_code": "The storage refused with the status {status}, code {code}",
@@ -132,16 +145,20 @@
         "unexpected": "The storage gave an answer a storage does not give",
         "unknown": "This name has no address. Check how it is written",
         "unreachable": "The storage does not answer",
+        "unrestored": "The password was not changed, and the earlier key file could not be put back either. Keep both passwords and change it again once the storage answers",
+        "unsaved": "Keep the password somewhere else than on this server and tick the box: without it the copies cannot be opened",
         "wrong_region": "The bucket is in another region. Leave the field empty and the panel will look for it"
       },
       "folder": "Folder in the bucket",
       "help": {
         "addressing": "The panel tries both ways and remembers the one that works.",
+        "encrypt": "The copies are encrypted on this server before they are sent. Without the password the storage shows neither files nor the names of sites and databases.",
         "endpoint": "Any S3 compatible storage, over https. Without encryption only inside your own network.",
         "folder": "Empty means the root of the bucket. Every server gets a folder of its own inside.",
         "kept": "Leave it empty to keep the present one.",
         "limit": "When the space is over, new copies stay on the server and the panel tells you. It does not delete old ones beyond the rules.",
         "name": "The storage is seen under this name in the rules and at the copies.",
+        "password": "At least 12 characters.",
         "region": "Leave it empty: the panel finds the region out during the check.",
         "secret_key": "It is kept sealed and is never shown again.",
         "storage_class": "As the storage calls it, for example STANDARD_IA. Empty means the usual one. Archive classes, where a file takes hours to come back, do not fit."
@@ -151,7 +168,14 @@
         "title": "Storages of copies"
       },
       "local": "This server",
+      "mode": "Why you change it",
+      "mode.change": "Just change it",
+      "mode.leaked": "Strangers learned it",
       "name": "Name",
+      "note": {
+        "open": "Without a password everyone with access to the bucket can read the copies: they hold the files of the sites, the databases and the mail. The copy of the panel itself is not sent to such a storage.",
+        "password": "Without this password nobody can open the copies: not you, not the storage, not the developers of Keel. This server opens them by itself, but asks for the password after a reinstall. Keep it where it outlives the server."
+      },
       "notice": {
         "alone": {
           "open": "Connect a storage",
@@ -165,8 +189,15 @@
       },
       "page": {
         "connection": "Connection",
-        "keeping": "How to keep"
+        "keeping": "How to keep",
+        "password": "Password for the copies"
       },
+      "password": "Password",
+      "password.caption.saved": "I keep the new password somewhere else than on this server",
+      "password.note.change": "All earlier copies open with the new password, nothing is sent again.",
+      "password.note.leaked": "New copies go with a new key. You open the earlier ones with the new password too, but a stranger may have kept the old key file: with access to the bucket he can read them until they go by the rules of keeping or you delete them yourself.",
+      "password.submit": "Change the password",
+      "password.title": "Change the password",
       "placeholder": {
         "kept": "unchanged"
       },
@@ -175,6 +206,12 @@
         "failed": "Does not work",
         "ok": "Works",
         "skipped": "Not checked"
+      },
+      "saved": "Password kept",
+      "seal": {
+        "local": "Not needed",
+        "off": "None",
+        "on": "Set"
       },
       "secretKey": "Secret key",
       "state": {

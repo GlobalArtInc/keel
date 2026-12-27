@@ -18,6 +18,8 @@ pub struct Model {
     pub limit_bytes: Option<i64>,
     pub state: String,
     pub error: Option<String>,
+    pub encrypt: bool,
+    pub key_id: Option<String>,
     pub checked_at: DateTimeUtc,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,

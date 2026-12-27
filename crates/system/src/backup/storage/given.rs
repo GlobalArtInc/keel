@@ -1,8 +1,11 @@
 use keel_sdk::prelude::*;
-use keel_storage::{Client, Keys, Place, Style};
+use keel_sdk::system::SecretCipher;
+use keel_storage::{Client, Invalid, Keys, Place, Style};
 
 use super::entity::Model;
 use super::reason::unfit;
+use super::seal::{PASSWORD_MAX, PASSWORD_MIN, accepted};
+use super::{ERROR_SEALED, unsealed};
 
 const NAME_MAX: usize = 60;
 const ENDPOINT_MAX: usize = 512;
@@ -18,6 +21,7 @@ const HTTPS: &str = "https://";
 const ARCHIVES: [&str; 2] = ["DEEP_ARCHIVE", "GLACIER"];
 const ERROR_NAME: &str = "backup.storage.error.name";
 const ERROR_ARCHIVE: &str = "backup.storage.error.archive";
+const ERROR_KEYED: &str = "backup.storage.error.keyed";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
@@ -82,11 +86,36 @@ pub(super) struct Given {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = CLASS_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.storage_class" })))]
     pub storage_class: Option<String>,
+    #[serde(default = "yes")]
+    #[schemars(extend("x-ui" = json!({ "help": "backup.storage.help.encrypt" })))]
+    pub encrypt: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "help": "backup.storage.help.password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
+    pub password: Option<Secret>,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "backup.storage.caption.saved" })))]
+    pub saved: bool,
+}
+
+impl Given {
+    pub(super) fn first_password(&self) -> Result<Option<&Secret>> {
+        self.encrypt
+            .then(|| accepted(self.password.as_ref(), self.saved))
+            .transpose()
+    }
+
+    pub(super) fn no_password(&self) -> Result<Option<&Secret>> {
+        match self.password {
+            Some(_) => Err(KeelError::validation(ERROR_KEYED).field("password")),
+            None => Ok(None),
+        }
+    }
 }
 
 pub(super) struct Wanted {
     pub name: String,
     pub place: Place,
+    pub encrypt: bool,
     region: Option<String>,
     addressing: Addressing,
     pub class: Option<String>,
@@ -130,6 +159,7 @@ impl Wanted {
         Ok(Self {
             name: name.to_owned(),
             place,
+            encrypt: given.encrypt,
             region: region.map(str::to_owned),
             addressing: given.addressing,
             class,
@@ -147,6 +177,12 @@ impl Wanted {
         )
     }
 
+    pub(super) fn is_at(&self, row: &Model) -> bool {
+        self.place.endpoint() == row.endpoint
+            && self.place.bucket() == row.bucket
+            && self.place.prefix() == row.prefix
+    }
+
     pub(super) fn is_as_checked(&self, row: &Model) -> bool {
         self.is_where(row)
             && row.prefix == self.place.prefix()
@@ -155,14 +191,10 @@ impl Wanted {
             && row.storage_class == self.class
     }
 
-    pub(super) fn client(&self, secret: &str) -> Result<Reached> {
-        reached(
-            self.place.clone(),
-            &self.access,
-            secret,
-            self.class.as_deref(),
-        )
-        .map_err(unfit)
+    pub(super) fn reached(&self, secret: &str) -> Result<Reached> {
+        Keys::new(&self.access, secret)
+            .and_then(|keys| Reached::new(self.place.clone(), keys, self.class.as_deref()))
+            .map_err(unfit)
     }
 }
 
@@ -173,27 +205,46 @@ pub(super) struct Reached {
     pub client: Client,
 }
 
-pub(super) fn reached(
-    place: Place,
-    access: &str,
-    secret: &str,
-    class: Option<&str>,
-) -> Result<Reached, keel_storage::Invalid> {
-    let keys = Keys::new(access, secret)?;
-    let client = Client::new(place.clone(), keys.clone(), None)?.with_class(class)?;
-    Ok(Reached {
-        place,
-        keys,
-        class: class.map(str::to_owned),
-        client,
-    })
+impl Reached {
+    fn new(place: Place, keys: Keys, class: Option<&str>) -> Result<Self, Invalid> {
+        let client = Client::new(place.clone(), keys.clone(), None)?.with_class(class)?;
+        Ok(Self {
+            place,
+            keys,
+            class: class.map(str::to_owned),
+            client,
+        })
+    }
+
+    pub(super) fn kept(row: &Model, cipher: &dyn SecretCipher) -> Result<Self> {
+        let secret = unsealed(cipher, &row.secret_sealed)?;
+        Keys::new(&row.access_key, secret.expose())
+            .and_then(|keys| Self::new(place_of(row)?, keys, row.storage_class.as_deref()))
+            .map_err(|invalid| match invalid {
+                Invalid::Trust => unfit(invalid),
+                _ => KeelError::unavailable(ERROR_SEALED),
+            })
+    }
+
+    pub(super) fn found(self, region: &str, style: Style) -> Result<Self> {
+        let place = &self.place;
+        Place::new(
+            place.endpoint(),
+            place.bucket(),
+            place.prefix(),
+            Some(region),
+            style,
+        )
+        .and_then(|place| Self::new(place, self.keys, self.class.as_deref()))
+        .map_err(unfit)
+    }
 }
 
 pub(super) fn is_same_place(row: &Model, endpoint: &str, bucket: &str, access: &str) -> bool {
     row.endpoint == endpoint && row.bucket == bucket && row.access_key == access
 }
 
-pub(super) fn place_of(row: &Model) -> Result<Place, keel_storage::Invalid> {
+fn place_of(row: &Model) -> Result<Place, Invalid> {
     let style = row.style.as_deref().and_then(style_of).unwrap_or_default();
     Place::new(
         &row.endpoint,
@@ -230,4 +281,8 @@ fn style_of(word: &str) -> Option<Style> {
 
 fn typed(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|text| !text.is_empty())
+}
+
+fn yes() -> bool {
+    true
 }

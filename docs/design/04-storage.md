@@ -244,7 +244,8 @@ module stores only their SHA-256 hashes, so a backup contains no usable token
 A backup copy that leaves for somebody else's storage is to be sealed on the server first. The
 library `keel-age` does it in the [age v1 format](https://c2sp.org/age), so a copy opens without
 Keel. It turns bytes into bytes in portions of any size, with thin wrappers over `Write` and `Read`,
-and knows neither files nor the network. No backup uses it yet.
+and knows neither files nor the network. The module `backup` makes the keys of the storages with it
+(see [Keys of the copies](#keys-of-the-copies)); no copy is sealed yet.
 
 - **Recipients.** A copy is sealed to the public half of an identity (the stanza `X25519`), a small
   secret such as the key file to a passphrase (the stanza `scrypt`, always alone in its header). A
@@ -353,7 +354,8 @@ so that the longest keys fit.
 
 The module `backup` keeps the storages an administrator connected in its table `backup_storage`,
 made by its own migrations with the ledger `keel_migration_backup`. The table says where copies can
-go; no copy is sent yet.
+go; no copy is sent yet. The keys that seal the copies are in a table of their own, see
+[Keys of the copies](#keys-of-the-copies).
 
 | Column | Content |
 |---|---|
@@ -362,6 +364,7 @@ go; no copy is sent yet.
 | `region`, `style` | what the check found out; `style` is `path`, `host`, or `NULL` while it is not known |
 | `storage_class` | `NULL` for the usual one; the archive classes `GLACIER` and `DEEP_ARCHIVE` are refused, `GLACIER_IR` is not |
 | `access_key`, `secret_sealed` | the secret key is sealed with the data key, see [Secrets](#secrets) |
+| `encrypt`, `key_id` | whether new copies are sealed, and the current key; `encrypt` without a key is refused by the table |
 | `limit_bytes` | the limit of space for this server, `NULL` without one; the form takes it in GiB |
 | `state`, `error` | `works`, `down` or `full`, and the reason or a warning as the text of an error with its parameters |
 | `checked_at`, `created_at`, `updated_at` | `updated_at` moves on with every change of the settings and not with a check |
@@ -384,6 +387,66 @@ no error and no journal entry.
 **A change in between wins.** The check ends long after the form was sent. The row is then locked and
 its `updated_at` compared with the one seen before the check. If it moved, the form is refused with a
 conflict, and the outcome of a check from the list is not written down.
+
+## Keys of the copies
+
+The copies in a storage are sealed with a key of `keel-age`. The key sealed with the password of the
+administrator is the *key file*. The bucket holds it twice, `v1/keys/<key_id>.copy.age` and
+`v1/keys/<key_id>.age` under the prefix of the storage, so that the password and the bucket are enough
+to open the copies when this server is gone. The panel keeps the key and the key file in the table
+`backup_storage_key` and does not keep the password anywhere.
+
+| Column | Content |
+|---|---|
+| `key_id` | random, says nothing about the key |
+| `storage_id` | the storage; its keys are deleted together with it |
+| `identity_sealed` | the key, sealed with the data key, see [Secrets](#secrets) |
+| `file` | the key file, byte for byte as it lies in the bucket |
+| `created_at`, `retired_at` | `retired_at` is `NULL` for the current key |
+
+**First the bucket, then the row.** The password has at least 12 characters and no space at its edges,
+and the administrator confirms that it is kept somewhere else; all of it is looked at before anything
+is sent. After the check of the storage the key file is made and written, first the `.copy.age`, then
+the `.age`, and after that the storage and the key are written in one transaction. When a file does
+not get there, nothing is kept. The file of a key that was never kept does no harm in the bucket.
+
+**On and off.** The encryption can be turned off and on again. The key stays when it is off, so no
+password is asked the second time, and a key file that went missing in the meantime is written again.
+Only a missing file, or one of another size, is written: a panel restored from an old copy of itself
+must not write its old key file over one under a newer password. When the address, the bucket or the
+folder changes, the files of all keys, the retired ones too, are written to the new place before the
+change is kept. They replace what lies there, because an earlier stay in the same folder may have left
+a file under an older password.
+
+**A new password.** After every change the last password opens every copy of the storage. The files of
+all its keys, the retired ones too, are made again under the new password; the copies stay as they are
+and nothing is sent again. There are two ways:
+
+- *Just change it*: the keys stay the same. This does not help against somebody who knows the old
+  password: he may have kept an earlier key file, and a storage with versions of files keeps it by
+  itself. The key in it is the same one.
+- *Strangers learned it*: besides that, a new key is made for the new copies and the current one is
+  retired. A stranger who kept an earlier key file can still read the earlier copies with it, until they
+  are deleted.
+
+A kept key that cannot be read, for example under another data key, stops the first way. The second way
+passes over it, and the copies under it open with the password they had.
+
+**One at a time.** Everything that writes key files stands in one queue of the process. The row is
+read in the queue and its `updated_at` compared again when it is written, so the bucket and the panel
+do not end up with different files. A storage that does not answer is found out before anything is
+written to it. A change of the password makes all files first, then writes them key by key, and then
+changes the rows of all keys in one transaction. When a file does not get there or the transaction
+fails, the earlier files of every key that was reached are put back from the database, the one that
+failed included, for a refusal does not prove that nothing was written. One file that cannot be put
+back does not stop the others; the form then says so and asks to keep both passwords. A process that
+dies between the bucket and the rows can leave new files in the bucket and the earlier ones in the
+panel. The keys are the same, and changing the password once more brings both together.
+
+**What is not told.** The password and the open key do not leave the function of the form. The internal
+functions get the keys sealed, and both they and the key files are masked in the journal. The file of
+the current key can be downloaded with `backup.storage.key`, but not with a token that only reads: with
+the file a password can be guessed at leisure.
 
 ## Kernel tables
 

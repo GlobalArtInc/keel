@@ -2,15 +2,15 @@ use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set};
 use keel_sdk::system::SecretCipher;
-use keel_storage::{Fault, Invalid, Place, Step};
+use keel_storage::{Fault, Place, Step};
 
 use super::entity::{ActiveModel, Entity, Model};
-use super::given::{address_of, place_of, reached, word_of};
-use super::probe::probe;
-use super::reason::{Reason, unfit};
+use super::given::{Reached, address_of, word_of};
+use super::probe::Reach;
+use super::reason::Reason;
 use super::{
-    CHECK, CHECKED, DOWN, ERROR_SEALED, EVENT_TESTED, FULL, ID_MAX, MANAGE, WORKS, Words,
-    continuation, found, missing, record, unsealed,
+    CHECK, CHECKED, DOWN, EVENT_TESTED, FULL, ID_MAX, MANAGE, WORKS, Words, continuation, found,
+    missing, record,
 };
 
 const SCOPE: &str = "storage";
@@ -133,24 +133,11 @@ impl ListSource for Checking {
             .and_then(Value::as_str)
             .ok_or_else(missing)?;
         let row = found(call.db(), id).await?;
-        let secret = unsealed(
-            call.require::<dyn SecretCipher>()?.as_ref(),
-            &row.secret_sealed,
-        )?;
-        let place = place_of(&row).map_err(|_| KeelError::unavailable(ERROR_SEALED))?;
-        let reached = reached(
-            place,
-            &row.access_key,
-            secret.expose(),
-            row.storage_class.as_deref(),
-        )
-        .map_err(|invalid| match invalid {
-            Invalid::Trust => unfit(invalid),
-            _ => KeelError::unavailable(ERROR_SEALED),
-        })?;
-        let checked = probe(call, &reached).await;
+        let cipher = call.require::<dyn SecretCipher>()?;
+        let reach = Reach::of(call, Reached::kept(&row, cipher.as_ref())?);
+        let checked = reach.check().await;
         let now = call.require::<dyn Clock>()?.now();
-        let place = &reached.place;
+        let place = reach.place();
         let reason = |(step, fault): &(Step, Fault)| Reason::of(*step, fault, place, now);
         let failed = checked.failed.as_ref();
         let outcome = Outcome {

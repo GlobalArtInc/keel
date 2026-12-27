@@ -24,7 +24,15 @@ default = [
   "plugins",
 ]
 audit = ["dep:tokio", "dep:tracing"]
-backup = ["tasks", "dep:keel-storage", "dep:tokio", "dep:tracing"]
+backup = [
+  "tasks",
+  "dep:base64",
+  "dep:keel-age",
+  "dep:keel-storage",
+  "dep:tokio",
+  "dep:tracing",
+  "dep:zeroize",
+]
 cron = ["dep:croner", "dep:tokio", "dep:tracing"]
 peers = [
   "auth",
@@ -96,6 +104,7 @@ futures = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 ipnet = { workspace = true, optional = true }
 jsonschema = { workspace = true, optional = true }
+keel-age = { workspace = true, optional = true }
 keel-sdk = { workspace = true }
 keel-storage = { workspace = true, optional = true }
 lettre = { workspace = true, optional = true }
@@ -111,6 +120,7 @@ subtle = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 axum = { workspace = true }

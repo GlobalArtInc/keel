@@ -6382,6 +6382,41 @@
                       "help": "backup.storage.help.storage_class"
                     }
                   },
+                  "encrypt": {
+                    "type": "boolean",
+                    "default": true,
+                    "x-ui": {
+                      "help": "backup.storage.help.encrypt"
+                    }
+                  },
+                  "password": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "generate": true,
+                      "help": "backup.storage.help.password"
+                    },
+                    "minLength": 12,
+                    "maxLength": 1024
+                  },
+                  "saved": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "backup.storage.caption.saved"
+                    }
+                  },
                   "secretKey": {
                     "$ref": "#/components/schemas/Secret",
                     "x-keel": {
@@ -6622,6 +6657,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "encrypt": {
+                          "type": "boolean"
+                        },
+                        "keyed": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -6632,7 +6673,9 @@
                         "folder",
                         "accessKey",
                         "region",
-                        "addressing"
+                        "addressing",
+                        "encrypt",
+                        "keyed"
                       ]
                     },
                     "meta": {
@@ -6650,6 +6693,147 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/x/backup/storage.key": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "backup.storage.manage"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "backup.storage.key.get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "The parameters as one JSON object; bare pairs of the query are accepted instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "BackupStoragePick",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "backup.storage.manage"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "backup.storage.key",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "BackupStoragePick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
           }
         }
       }
@@ -6863,6 +7047,116 @@
                       "required": [
                         "data",
                         "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/backup.storage.password": {
+      "post": {
+        "operationId": "backup.storage.password",
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "backup.storage.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "BackupStoragePassword",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "mode": {
+                    "$ref": "#/components/schemas/BackupStorageWhy",
+                    "default": "change",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "password": {
+                    "$ref": "#/components/schemas/Secret",
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "generate": true,
+                      "help": "backup.storage.help.password"
+                    },
+                    "minLength": 12,
+                    "maxLength": 1024
+                  },
+                  "saved": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "backup.storage.password.caption.saved"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "BackupStorageSaved",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
                       ]
                     },
                     "meta": {
@@ -7110,6 +7404,41 @@
                       "help": "backup.storage.help.storage_class"
                     }
                   },
+                  "encrypt": {
+                    "type": "boolean",
+                    "default": true,
+                    "x-ui": {
+                      "help": "backup.storage.help.encrypt"
+                    }
+                  },
+                  "password": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "generate": true,
+                      "help": "backup.storage.help.password"
+                    },
+                    "minLength": 12,
+                    "maxLength": 1024
+                  },
+                  "saved": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "backup.storage.caption.saved"
+                    }
+                  },
                   "secretKey": {
                     "anyOf": [
                       {
@@ -7128,6 +7457,12 @@
                       "placeholder": "backup.storage.placeholder.kept"
                     },
                     "maxLength": 1024
+                  },
+                  "keyed": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -63716,6 +64051,12 @@
             ],
             "format": "date-time"
           },
+          "seal": {
+            "type": "string"
+          },
+          "keyed": {
+            "type": "boolean"
+          },
           "place": {
             "type": "string"
           },
@@ -63731,6 +64072,8 @@
           "kind",
           "name",
           "state",
+          "seal",
+          "keyed",
           "place"
         ]
       },
@@ -63765,6 +64108,13 @@
           "id",
           "step",
           "result"
+        ]
+      },
+      "BackupStorageWhy": {
+        "type": "string",
+        "enum": [
+          "change",
+          "leaked"
         ]
       },
       "Blocker": {
