@@ -1559,7 +1559,7 @@ async fn a_stopped_container_is_not_published_on_a_port_another_one_listens_on()
     see(false, true).await;
     let mut wanted = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
     let refused = error(&harness, CREATE, wanted.clone()).await;
-    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.code, ErrorCode::Validation);
     let field = refused.fields.first().expect("a field");
     assert_eq!(field.path, "port");
     assert_eq!(field.key.as_deref(), Some(PORT_TAKEN));
