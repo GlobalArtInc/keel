@@ -7550,7 +7550,7 @@
         "menu": {
           "web": "Sites"
         },
-        "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, nginx does not check the document root itself, and a link in its place can open files of another account",
+        "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, the older block stays in force, without the guards of this version",
         "page": {
           "dns": "DNS",
           "main": "Site",

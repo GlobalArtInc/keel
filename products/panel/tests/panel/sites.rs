@@ -1074,7 +1074,13 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
     let harness = panel(&site).await;
     let alice = user(&harness, Who::A1, "alice").await;
     let home = format!("from={};", site.home("alice").display());
-    let domains = ["a.example", "b.example", "c.example", "d.example"];
+    let domains = [
+        "a.example",
+        "b.example",
+        "c.example",
+        "d.example",
+        "e.example",
+    ];
     let mut ids = Vec::new();
     for domain in domains {
         let id = site_of(
@@ -1085,10 +1091,10 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
         .await;
         served(&harness, &id, "active").await;
         let text = read(&site.vhost(domain));
-        let older = if domain == "d.example" {
-            format!("{text}# older\n")
-        } else {
-            text.replace(&home, "from=$document_root;")
+        let older = match domain {
+            "d.example" => format!("{text}# older\n"),
+            "e.example" => text.replace(NO_SOURCES, ""),
+            _ => text.replace(&home, "from=$document_root;"),
         };
         assert_ne!(older, text);
         fs::write(site.vhost(domain), older).expect("the block of an older version");
@@ -1112,9 +1118,10 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
     let problem = |domain: &str| {
         format!("{domain} critical - nginx: [emerg] the configuration of the test is broken")
     };
-    eventually("a problem for each block without the check", async || {
+    eventually("a problem for each block without a guard", async || {
         run_job(&harness, POLL_JOB).await;
-        rows(&harness, open).await == ["a.example", "b.example", "c.example"].map(problem)
+        rows(&harness, open).await
+            == ["a.example", "b.example", "c.example", "e.example"].map(problem)
     })
     .await;
 
@@ -1129,16 +1136,20 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
     run_job(&harness, POLL_JOB).await;
-    assert_eq!(rows(&harness, open).await, [problem("c.example")]);
+    assert_eq!(
+        rows(&harness, open).await,
+        ["c.example", "e.example"].map(problem)
+    );
     let database = harness.stop().await;
 
     let harness = composed(&site).database(database).boot().await;
-    eventually("the renewed block closes the last problem", async || {
+    eventually("the renewed blocks close the last problems", async || {
         run_job(&harness, POLL_JOB).await;
         rows(&harness, open).await.is_empty()
     })
     .await;
     assert!(read(&site.vhost("c.example")).contains(&home));
+    assert!(read(&site.vhost("e.example")).contains(NO_SOURCES));
     harness.finish().await;
 }
 

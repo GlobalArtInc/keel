@@ -2012,14 +2012,14 @@ site in `error` gets its files, its root only when the root was the error, and b
 they are accepted. A suspended site is rendered as suspended and keeps answering 403.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
-intervals, up to an hour. Where the block in force does not check the document root, the log says so at
-the level of an error with the domain, and the problem `hosting.site.outdated`, critical and for the
-admins alone, names the site and the reason. It closes with the next poll after a block of the site was
-accepted, by a retry or by an edit, or after the site was deleted. A
-site whose block is not on the host has no such problem, even when its user is missing too. While the agent does not answer at
-all, nothing is known of the blocks: the log says that, and the open problems stand. A
-`panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text and
-has to be brought up to date by hand.
+intervals, up to an hour. Where the block in force does not check the document root, or serves files
+without the 404 for the sources of PHP, the log says so at the level of an error with the domain, and
+the problem `hosting.site.outdated`, critical and for the admins alone, names the site and the
+reason. It closes with the next poll after a block of the site was accepted, by a retry or by an
+edit, or after the site was deleted. A site whose block is not on the host has no such problem, even
+when its user is missing too. While the agent does not answer at all, nothing is known of the blocks:
+the log says that, and the open problems stand. A `panel/nginx-site.conf.j2` an operator placed under
+`/etc/keel/templates` wins over the new text and has to be brought up to date by hand.
 
 A site that forwards to an application ([05-modules.md](05-modules.md)) gets a `location /` with
 `proxy_pass` to `http://<address>:<port>`. The address is an IP address and never a name:

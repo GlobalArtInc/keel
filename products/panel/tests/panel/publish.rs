@@ -332,6 +332,7 @@ async fn a_published_site_forwards_follows_its_application_and_keeps_its_address
     let id = published(&harness).await;
     let acme = "/var/lib/keel-panel-acme";
     assert_eq!(served(&site), block(&site, "", acme, 3000));
+    assert!(!served(&site).contains("return 404;"));
 
     let again = module(&harness, PUBLISH, application(&harness)).await;
     assert_eq!(data(&again)["id"], json!(id));
