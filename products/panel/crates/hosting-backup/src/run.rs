@@ -26,6 +26,7 @@ use crate::ops::{
     Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNFIT, UNPACK,
 };
 use crate::plan::Plan;
+use crate::rebuild::Share;
 use crate::sites::OfASite;
 use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names, rebuild};
 
@@ -61,6 +62,7 @@ const OWNER_BARRED: &str =
 const DATABASE_GONE: &str = "the user of the site has no database of that name now";
 const DATABASE_NOT_WORKING: &str =
     "the user of the site has no working database of that name on this server now";
+const FROM_ANOTHER: &str = "it comes back from a copy of another site of the same user";
 const DUMP_MISSING: &str = "the archive holds no dump of it";
 const FOREIGN: &str = "the copy was made by another server";
 const MARIADB_KIND: &str = "database";
@@ -406,23 +408,69 @@ struct Aim {
     passed: Vec<String>,
 }
 
-async fn aimed<P>(call: &Call<P>, row: &backup::Model, site: &Id) -> Result<Aim> {
+struct Wanted {
+    databases: Vec<String>,
+    postgres: Vec<String>,
+    left: Vec<String>,
+}
+
+impl Wanted {
+    fn of(row: &backup::Model, share: Option<&Share>) -> Self {
+        let Some(share) = share else {
+            return Self {
+                databases: row.databases.0.clone(),
+                postgres: row.postgres.0.clone(),
+                left: Vec::new(),
+            };
+        };
+        let mut left = Vec::new();
+        let mut kept = |kind: &str, names: &[String], own: &[String]| -> Vec<String> {
+            let (kept, others): (Vec<String>, Vec<String>) =
+                names.iter().cloned().partition(|name| own.contains(name));
+            left.extend(others.iter().map(|name| {
+                let why = if share.without.contains(name) && kind == POSTGRES_KIND {
+                    DATABASE_NOT_WORKING
+                } else {
+                    FROM_ANOTHER
+                };
+                skipped(kind, name, why)
+            }));
+            kept
+        };
+        let databases = kept(MARIADB_KIND, &row.databases.0, &share.databases);
+        let postgres = kept(POSTGRES_KIND, &row.postgres.0, &share.postgres);
+        Self {
+            databases,
+            postgres,
+            left,
+        }
+    }
+}
+
+async fn aimed<P>(
+    call: &Call<P>,
+    row: &backup::Model,
+    site: &Id,
+    share: Option<&Share>,
+) -> Result<Aim> {
     let db = call.db();
     let view = site_of(call, site).await?;
     let target = target(call, &view).await?;
     let lookup = call.require::<dyn Databases>()?;
     let held = lookup.of_user(db, &target.account, &target.user).await?;
-    let mut passed = not_working(&row.databases.0, &held);
+    let wanted = Wanted::of(row, share);
+    let mut passed = wanted.left;
+    passed.extend(not_working(&wanted.databases, &held));
     let databases: Vec<String> = held
         .into_iter()
-        .filter(|name| row.databases.0.contains(name))
+        .filter(|name| wanted.databases.contains(name))
         .collect();
     let mut postgres = lookup
         .postgres_of_user(db, &target.account, &target.user)
         .await?;
-    passed.extend(passed_over(&row.postgres.0, &postgres));
+    passed.extend(passed_over(&wanted.postgres, &postgres));
     postgres
-        .retain(|database| database.barred.is_none() && row.postgres.0.contains(&database.name));
+        .retain(|database| database.barred.is_none() && wanted.postgres.contains(&database.name));
     refuse_paused(call, &on_this_host(&databases, &postgres))?;
     let mailboxes: Vec<Mailbox> = call
         .require::<dyn Mailboxes>()?
@@ -449,15 +497,16 @@ async fn aimed<P>(call: &Call<P>, row: &backup::Model, site: &Id) -> Result<Aim>
     })
 }
 
-pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
+pub(crate) async fn restore<P>(call: &Call<P>, id: &Id, share: Option<&Share>) -> Result<Restored> {
     let Source { row, site, coming } = source(call, id).await?;
-    let aim = aimed(call, &row, &site).await?;
+    let aim = aimed(call, &row, &site, share).await?;
+    let lacks_php = rebuild::lacks_php(call, &row.site_id).await?;
     note(call, &format!("restoring {} from {}", row.domain, row.file)).await?;
     let restored = match coming {
         None => put_back(call, &row, &site, aim, None).await?,
         Some(coming) => {
             let landed = coming.fetched(call, &row).await?;
-            match aimed_again(call, id, &site, &landed).await {
+            match aimed_again(call, id, &site, share, &landed).await {
                 Ok(aim) => put_back(call, &row, &site, aim, Some(landed)).await?,
                 Err(refused) => {
                     landed.clear().await;
@@ -467,13 +516,19 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         }
     };
     let now = call.require::<dyn Clock>()?.now();
-    rebuild::returned(call.db(), now, &row, &restored).await?;
+    rebuild::returned(call.db(), now, &row, &restored, share, lacks_php).await?;
     Ok(restored)
 }
 
-async fn aimed_again<P>(call: &Call<P>, id: &Id, site: &Id, landed: &Landed) -> Result<Aim> {
+async fn aimed_again<P>(
+    call: &Call<P>,
+    id: &Id,
+    site: &Id,
+    share: Option<&Share>,
+    landed: &Landed,
+) -> Result<Aim> {
     let row = finished(call.db(), id).await?;
-    let aim = aimed(call, &row, site).await?;
+    let aim = aimed(call, &row, site, share).await?;
     Ok(Aim {
         request: landed.instead_of(aim.request),
         ..aim

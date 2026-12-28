@@ -6,6 +6,8 @@ use keel::sdk::serde_json;
 use keel::types::ErrorCode;
 use keel_host::api::Origin;
 
+use crate::repair;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostingUser {
     pub id: Id,
@@ -22,6 +24,17 @@ pub trait HostingUsers: Send + Sync {
     async fn sole(&self, db: &Db, scope: &AccountScope) -> Result<Option<HostingUser>>;
     async fn unconfirmed(&self, db: &Db) -> Result<Vec<HostingUser>>;
     async fn absent(&self, db: &Db) -> Result<Vec<HostingUser>>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hurdle {
+    Name,
+    Home(String),
+    Suspended,
+}
+
+pub async fn hurdles<P>(call: &Call<P>, users: &[Id]) -> Result<BTreeMap<Id, (String, Hurdle)>> {
+    repair::hurdles(call, users).await
 }
 
 const ACCOUNT_OPTIONS: &str = "keel.account.options";

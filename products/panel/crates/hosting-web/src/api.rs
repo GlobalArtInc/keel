@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use keel::prelude::*;
@@ -149,6 +149,12 @@ pub trait Sites: Send + Sync {
     async fn of_users(&self, db: &Db, users: &[Id]) -> Result<Vec<HousedSite>>;
     async fn taken(&self, db: &Db, names: &[String]) -> Result<Option<String>>;
     async fn forwarding(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>>;
+    async fn php_lacking(
+        &self,
+        db: &Db,
+        origin: Origin,
+        sites: &[String],
+    ) -> Result<BTreeMap<String, String>>;
     async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()>;
     async fn zone_failed(&self, db: &Db, site: &Id, error: Option<&str>) -> Result<()>;
     async fn zone_failures(&self, db: &Db) -> Result<Vec<ZoneFailure>>;

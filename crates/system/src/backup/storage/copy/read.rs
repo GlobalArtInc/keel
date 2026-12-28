@@ -1,10 +1,12 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::time::Duration;
 
 use keel_age::{Identity, Opener};
 use keel_sdk::bytes::Bytes;
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::EntityTrait;
+use keel_sdk::sea_orm::sea_query::PgFunc;
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel_sdk::system::SecretCipher;
 use keel_storage::{Client, Edition, Fault, Object, PAUSES, Place, Step};
 use ring::digest::{Context as Hash, SHA256};
@@ -12,12 +14,12 @@ use tokio::time::{Instant, sleep};
 
 use super::STORED;
 use super::archive::hex;
-use super::entity::Entity;
+use super::entity::{Column, Entity};
 use super::found::{Found, Now};
-use super::service::Parts;
+use super::service::{ERROR_ROW, Parts};
 use crate::backup::storage::given::Reached;
 use crate::backup::storage::reason::Reason;
-use crate::backup::storage::{entity as storage, key, missing, seal};
+use crate::backup::storage::{entity as storage, key, missing, seal, unsealed};
 
 const ERROR_NOT_STORED: &str = "backup.copy.error.not_stored";
 const ERROR_NO_KEY: &str = "backup.copy.error.no_key";
@@ -120,6 +122,55 @@ impl Held {
         tracing::warn!(copy = %self.copy, why, "a copy did not come back as it was sent");
         KeelError::conflict(ERROR_DAMAGED)
     }
+}
+
+pub(super) async fn locked(db: &Db, cipher: &dyn SecretCipher, ids: &[Id]) -> Result<BTreeSet<Id>> {
+    if ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let copies: Vec<(String, String, Option<String>)> = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .column(Column::StorageId)
+        .column(Column::KeyId)
+        .filter(Column::Id.into_expr().eq(PgFunc::any(ids)))
+        .into_tuple()
+        .all(db)
+        .await?;
+    let readable: BTreeSet<String> = storage::Entity::find()
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|storage| unsealed(cipher, &storage.secret_sealed).is_ok())
+        .map(|storage| storage.id)
+        .collect();
+    let mut opens: BTreeMap<String, bool> = BTreeMap::new();
+    let mut locked = BTreeSet::new();
+    for (id, storage, key) in copies {
+        let is_open = match key {
+            None => true,
+            Some(key) => match opens.get(&key) {
+                Some(is_open) => *is_open,
+                None => {
+                    let is_open = match identity_of(db, cipher, &key).await {
+                        Ok(_) => true,
+                        Err(error) if error.key() == ERROR_NO_KEY => false,
+                        Err(error) => return Err(error),
+                    };
+                    opens.insert(key, is_open);
+                    is_open
+                }
+            },
+        };
+        if !is_open || !readable.contains(&storage) {
+            locked.insert(
+                id.parse()
+                    .map_err(|_| KeelError::internal(ERROR_ROW).param("id", id.as_str()))?,
+            );
+        }
+    }
+    Ok(locked)
 }
 
 async fn identity_of(db: &Db, cipher: &dyn SecretCipher, key_id: &str) -> Result<Identity> {
