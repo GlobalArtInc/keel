@@ -27,6 +27,7 @@ describe('@globalart/keel-containers', () => {
       'containers.container.get',
       'containers.stack.save',
       'containers.stack.get',
+      'containers.server.create',
     ]);
     expect(CONTAINERS_VIEWS.map((view) => view.func)).toEqual(listed);
     TestBed.configureTestingModule({ providers: [provideKeelContainers()] });
