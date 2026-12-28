@@ -986,10 +986,12 @@ that the panel does not show the containers of Docker; root changes that with `e
 section. Without `--shared-ids=accept` the answer about Docker is `refuse`.
 
 **A section that is there already.** The setup changes two values in it and nothing else:
-`site_users`, and `shared_ids` when `--shared-ids` says otherwise than the file, with the same copy of
-the previous file and the same check. `accept` is written for Docker alone, and not for one with
-`userns-remap`, which shares no numbers; for Podman the key `--shared-ids=accept` changes nothing.
-Another `--engine` than the one in the section is refused.
+`site_users`, and `shared_ids` when `--shared-ids` says otherwise than the file, with the same copy
+of the previous file and the same check. `accept` is written only when a running Docker itself says
+that it has no `userns-remap`. With one that has it nothing is shared, and of a Docker that is
+stopped or does not answer it is not known: both get `refuse`, whatever the key says. For Podman the
+key `--shared-ids=accept` changes nothing, and the setup says so. An `accept` that is there already
+stays until `--shared-ids=refuse`. Another `--engine` than the one in the section is refused.
 
 **The check for a program.** `keel containers setup --check --json` asks nothing and prints one line
 of JSON of at most 16 KiB to the standard output; remarks go to the standard error. `--json` without
@@ -1001,6 +1003,7 @@ of JSON of at most 16 KiB to the standard output; remarks go to the standard err
 | `found` | the engines that are present |
 | `version`, `containers` | of `engine` when it is present, or of the only engine found when none is chosen; `null` when that engine does not say, for example a stopped Docker, which is not started |
 | `sharedIds` | `shared_ids` after the setup; `null` when the setup refuses before it is known |
+| `separateIds` | `true` when the engine gives containers user numbers apart from those of the server: Podman always, Docker with `userns-remap`; `false` for any other Docker; `null` when Docker does not say or no engine is known. With `engine: docker` and `sharedIds: refuse` the panel creates containers only when this is `true`. It is filled with a section that is there already too |
 | `other` | the engine that is present and would not be used |
 | `packages` | what would be installed |
 | `changes` | the lines the text form prints as "to do" |
@@ -1010,7 +1013,13 @@ The keys are `policy` (the policy does not load), `policy_not_plain`, `policy_la
 (the changed policy would not load or would read otherwise), `section`, `no_uid_range`, `two_engines`
 (the section leaves the choice open), `other_engine`, `not_debian`, `no_docker`, `open_storage`,
 `no_storage` and `name_server`. The exit code is 0 with a refusal too; another code means that the
-check itself broke, for example because a file cannot be read or a program does not run.
+check itself broke, for example because a file, the copy of the policy in `/run` included, cannot be
+read or a program does not run.
+
+The check changes nothing on the server, and `podman info` would: it makes the storage of a Podman
+that has never run, and after a reboot it renews the state Podman keeps of its containers. So the
+version comes from `podman --version`, and the containers are counted in the lists that Podman keeps
+in its storage.
 
 **Who says where the ports for sites stand.** `keel containers address --site <address>
 --panel <address>[,<address>…]`, run by root on the server. It writes `site_address` and
@@ -1040,17 +1049,21 @@ Podman 5.4 of Debian makes its storage, `/var/lib/containers/storage`, with the 
 agent does not work over an open storage. The setup makes it before the first start of Podman, or
 closes an open one, as `root:root 0700`, when it installs Podman itself or the storage holds no
 container, image or volume. An open storage in use is left as it is: the setup stops before any
-change and prints the `chmod` to run. It also stops there when somebody else can write to a directory
-above a storage that is still to be made. Where the storage is Podman itself says: before any change when
-it is there already, also with `--check`, otherwise right after its installation and before the
-policy is written. The service does not mend it either: it starts nothing and
-shows the problem `containers.failed.open_folder` of the server with the same command.
+change and prints the `chmod` to run. It also stops there when somebody else can write to a
+directory above a storage that is still to be made. Where the storage is Podman itself says when it
+has run since the boot, so that the question changes nothing, and right after its installation,
+before the policy is written. Of a Podman that has not run the setup reads `graphroot` in
+`/etc/containers/storage.conf` or, without that file, in `/usr/share/containers/storage.conf`, and
+takes the usual place when neither names one. Once the service runs, the setup looks at the storage
+the service names. The service does not mend it either: it starts nothing and shows the problem
+`containers.failed.open_folder` of the server with the same command.
 
 The question it asks about Docker: the user numbers of containers and server are shared; may the
 panel create containers? A break-in into the panel then equals root on this server. "Yes" writes
 `shared_ids: accept`. "No", the default, leaves viewing, logs, start and stop. The other ways are
 `userns-remap` on an empty Docker, or Podman. A stopped Docker is not asked, because a connection to
-its socket would start it: the setup says so and takes it for one that shares the numbers.
+its socket would start it: the setup says so and writes `refuse` without the question. Root starts
+Docker and runs the setup again with `--shared-ids=accept`.
 
 ## 16. Servers
 

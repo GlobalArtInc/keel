@@ -6,7 +6,7 @@ use crate::dir::{Walk, descend};
 use crate::error::Error;
 use crate::folders::Remap;
 use crate::paths::real_path;
-use crate::rights::closed_by_engine;
+use crate::rights::{can_hold_closed, closed_by_engine};
 
 const CONTAINERD: &str = "/var/lib/containerd";
 const MEMORY: &str = "meminfo";
@@ -69,6 +69,13 @@ impl Host {
             closed_by_engine(&steps, self.owner, remap.map(|remap| remap.gid))?;
         }
         Ok(())
+    }
+
+    pub fn can_hold_an_engine(&self, above: &Path) -> Result<(), Error> {
+        let walk = self.walk(above)?;
+        let mut steps = walk.above;
+        steps.push(walk.dir.rights()?);
+        can_hold_closed(&steps, self.owner)
     }
 
     pub fn has_room_for_images(&self, storage: &Storage, least: u64) -> Result<u64, Error> {

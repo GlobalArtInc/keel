@@ -278,7 +278,7 @@ before() {
     systemctl is-active keel-containers.service "$unit"
   verdict S1 "the storage of the engine after the setup" "closed" "open" storage_is_closed
   local again
-  again=$("$KEEL" containers setup --shared-ids=accept 2>>"$STAND_LOG")
+  again=$("$KEEL" containers setup 2>>"$STAND_LOG")
   verdict S1 "setup once more" "nothing to change" "it said: ${again//$'\n'/; }" \
     test "$again" = "nothing to change"
 
