@@ -1356,7 +1356,9 @@ with its field renamed to the one of the form (`target` is `port`).
 - Only a container Keel made itself is published, in a stack or not, and only a port at an address
   a website may lead to (above). A port elsewhere is refused with the address it should be at
   (`port_address`), `127.0.0.1` on the server of the panel. Ports the server needs itself are refused
-  by KeelPanel, which `hosting.site.admitted` answers beforehand.
+  by KeelPanel, which `hosting.site.admitted` answers beforehand. A container that does not run is not
+  published on a port another container of any kind, running by the last reading of the server, has at that
+  address or at every one (`containers.refusal.port_taken`): the domain would lead to that one.
 - While an operation on the container is under way, one on its stack included, `create` and `edit` are
   refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
   publication would pass that check by. An operation of either kind that did not succeed

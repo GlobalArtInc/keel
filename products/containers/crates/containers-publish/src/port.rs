@@ -98,6 +98,16 @@ fn holds_at(port: &HostPort, held: &str) -> bool {
         .is_some_and(|address| target(address, port.server_port) == held)
 }
 
+pub(crate) fn covers(port: &HostPort, target: SocketAddr) -> bool {
+    let address = port.address.parse::<IpAddr>().ok();
+    port.is_tcp()
+        && port.server_port == target.port()
+        && address.is_none_or(|address| {
+            let address = address.to_canonical();
+            address.is_unspecified() || address == target.ip().to_canonical()
+        })
+}
+
 pub(crate) fn place<'a>(ports: &'a [HostPort], port: u16, server: &Server) -> Option<&'a HostPort> {
     ranked(ports, port, server).into_iter().next()
 }
@@ -241,6 +251,24 @@ mod tests {
             site_told: Some(told),
             site_address: confirmed,
             panel_known,
+        }
+    }
+
+    #[test]
+    fn a_port_of_another_container_covers_its_own_address_or_every_one() {
+        let target = socket("http://127.0.0.1:8081").expect("a target");
+        for (address, server_port, container_port, expected) in [
+            ("127.0.0.1", 8081, "80/tcp", true),
+            ("::ffff:127.0.0.1", 8081, "80/tcp", true),
+            ("0.0.0.0", 8081, "80/tcp", true),
+            ("::", 8081, "80/tcp", true),
+            ("", 8081, "80/tcp", true),
+            ("192.0.2.1", 8081, "80/tcp", false),
+            ("127.0.0.1", 8082, "80/tcp", false),
+            ("127.0.0.1", 8081, "80/udp", false),
+        ] {
+            let port = at(address, server_port, container_port);
+            assert_eq!(covers(&port, target), expected, "{port:?}");
         }
     }
 
