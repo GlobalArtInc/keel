@@ -11,6 +11,7 @@ use keel_host::api::{Host, SystemInfo, Ticks};
 
 use crate::clean::{self, INNER, Losses, MOST, Sieve};
 use crate::ops;
+use crate::reach::{Fate, NO_ANSWER, fate_of};
 use crate::wire::{
     Addresses, Container, EngineInfo, Image, Listing, Network, Problem, Sample, Told, Usage, Volume,
 };
@@ -20,7 +21,7 @@ const SAMPLES_AT_ONCE: usize = 256;
 const BROKEN_TOLD: usize = 10;
 const MOST_LOAD: f32 = 10_000_000.0;
 const MACHINE: &str = "host.system.info";
-const NO_ANSWER: &str = "containers.server.error.no_answer";
+const OUTDATED: &str = "host.error.outdated";
 const BAD_ANSWER: &str = "containers.server.error.answer";
 const NO_SECTION: &str = "containers.server.error.policy";
 
@@ -234,7 +235,7 @@ impl Rest<'_> {
     fn kept<R>(&mut self, op: &str, answer: Result<R>) -> Option<R> {
         answer
             .inspect_err(|error| {
-                self.is_lost |= error.code() == ErrorCode::Unavailable;
+                self.is_lost |= error.code() == ErrorCode::Unavailable && error.key() != OUTDATED;
                 tracing::warn!(
                     op,
                     error = %error,
@@ -264,7 +265,9 @@ pub(crate) fn fault(error: &KeelError, texts: &dyn Texts) -> Fault {
     let Some(mut told) = Told::by_the_agent(error) else {
         return match error.key() {
             "host.error.policy" => plain(FaultKind::NoPolicy, NO_SECTION),
-            _ if error.code() == ErrorCode::Unavailable => no_answer(),
+            _ if error.code() == ErrorCode::Unavailable || fate_of(error) == Fate::Unsent => {
+                no_answer()
+            }
             _ => plain(FaultKind::Broken, BAD_ANSWER),
         };
     };

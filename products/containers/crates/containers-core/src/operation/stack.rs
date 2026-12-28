@@ -6,15 +6,14 @@ use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{SecretCipher, Texts};
-use keel::sdk::tokio::time::sleep;
+use keel::sdk::tokio::time::{Instant, sleep};
 use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, FileName};
 use keel_containers_rules::spec::{Restart, Spec};
 
 use super::{
     Accepted, Closing, Courier, EXISTS, EXPIRED, Ending, Errand, FAILED, Hidden, LEFT_NETWORK,
     LEFT_VOLUME, MAKING, MAKING_NETWORK, MAKING_VOLUMES, NOT_FOUND, NOT_RETURNED, Order, PATIENCE,
-    PAUSE, Place, ROLLED_BACK, State, TRIES_TO_REACH, counted, kept, may_leave_a_container,
-    start_with, written,
+    PAUSE, Place, ROLLED_BACK, Silence, State, kept, may_leave_a_container, start_with, written,
 };
 use crate::api::{StackEnd, StackLedger, StackOrder, StackOutcome, StackStep, StackValues, Until};
 use crate::busy::{IN_PROGRESS, of_network, of_new, of_row, of_stack, of_volume};
@@ -294,13 +293,17 @@ pub(super) async fn told_of<P>(
     ledger.closed(call.tx()?, &end).await
 }
 
-fn abandoned(row: &operation::Model, outcome: State) -> Result<StackEnd> {
+pub(super) fn may_have_begun(row: &operation::Model) -> Result<bool> {
     let plan: Plan = serde_json::from_value(row.args.clone())?;
     let sent = plan.sent.filter(|place| *place >= plan.done.len());
     let sent = sent.and_then(|place| plan.steps.get(place));
+    Ok(sent.is_some_and(|sent| is_change(&sent.step)))
+}
+
+fn abandoned(row: &operation::Model, outcome: State) -> Result<StackEnd> {
     let reason = (outcome == State::Cancelled).then(|| Reason::plain(EXPIRED));
     let closing = Closing {
-        begun: sent.is_some_and(|sent| is_change(&sent.step)),
+        begun: may_have_begun(row)?,
         ..Closing::of(row, outcome, reason)
     };
     end_of(row, &closing)
@@ -514,17 +517,18 @@ impl Courier<'_> {
         self.report(0, None, WAITING).await;
         let since = self.clock.now();
         let mut watch = Watch::default();
-        let mut unreached = 0;
+        let mut silence = Silence::default();
         loop {
             if let Some(ending) = self.halted() {
                 return Err(ending);
             }
             let seen = ask::<ContainerDetail>(self.host, ops::GET, json!({ "id": id })).await;
+            silence.heard(&seen);
             let now = self.clock.now();
             let over = |watch: &Watch| watch.is_over(until, now - since);
             let pause = match seen {
                 Ok(seen) => {
-                    unreached = 0;
+                    silence.tries = 0;
                     match watch.verdict(until, &seen, now) {
                         Some(verdict) => return verdict.map_err(Ending::Refused),
                         None => match over(&watch) {
@@ -539,8 +543,8 @@ impl Courier<'_> {
                         .as_ref()
                         .is_some_and(|told| GONE.contains(&told.key.as_str()));
                     tracing::warn!(container = %id, %error, "a container that is waited for is not seen");
-                    unreached = counted(&error, unreached);
-                    if is_gone || unreached >= TRIES_TO_REACH || over(&watch).is_some() {
+                    let is_silent = silence.is_too_long(&error, true, Instant::now());
+                    if is_gone || is_silent || over(&watch).is_some() {
                         return Err(told.map_or(Ending::Lost, Ending::Refused));
                     }
                     PAUSE
@@ -793,8 +797,8 @@ fn is_change(step: &StackStep) -> bool {
 
 fn left_by(step: &StackStep) -> Option<Reason> {
     match step {
-        StackStep::Volume { name } => Some(kept(LEFT_VOLUME, name)),
-        StackStep::Network { name } => Some(kept(LEFT_NETWORK, name)),
+        StackStep::Volume { name } => Some(kept(LEFT_VOLUME, name.as_str())),
+        StackStep::Network { name } => Some(kept(LEFT_NETWORK, name.as_str())),
         _ => None,
     }
 }
@@ -968,7 +972,10 @@ mod tests {
     #[test]
     fn a_change_that_may_have_begun_is_a_change() {
         let on = |step: &str| -> StackStep {
-            let one = json!({ "service": "web", "name": "web", "id": "a".repeat(64) });
+            let id = "a".repeat(64);
+            let one = json!({
+                "service": "web", "name": "web", "id": id, "container": { "id": id },
+            });
             serde_json::from_value(json!({ step: one })).expect("a step")
         };
         let spec = json!({
@@ -985,6 +992,8 @@ mod tests {
             (on("stop"), Ending::Refused(off()), true),
             (on("start"), Ending::Refused(Told::plain(BUSY)), false),
             (on("restart"), Ending::Stopped, false),
+            (on("remove"), Ending::Unsent(off()), false),
+            (on("remove"), Ending::Lost, true),
             (create.clone(), Ending::Refused(Told::plain(BUSY)), false),
             (create, Ending::Refused(off()), true),
             (recreate.clone(), Ending::Refused(off()), false),

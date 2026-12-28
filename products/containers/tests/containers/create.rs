@@ -16,12 +16,12 @@ use crate::support::{
 use crate::{REMOTE, run};
 
 pub(crate) const CREATE: &str = "containers.container.create";
-const PULL: &str = "containers.image.pull";
-const VOLUME: &str = "containers.volume.create";
+pub(crate) const PULL: &str = "containers.image.pull";
+pub(crate) const VOLUME: &str = "containers.volume.create";
 const NETWORK: &str = "containers.network.create";
 const NETWORKS: &str = "containers.network.list";
 pub(crate) const MAKE: &str = "containers.create";
-const WAIT: &str = "containers.op.wait";
+pub(crate) const WAIT: &str = "containers.op.wait";
 const CANCEL: &str = "containers.op.cancel";
 const STEPS: [&str; 4] = [PULL, VOLUME, NETWORK, MAKE];
 const PASSWORD: &str = "hunter2-of-the-registry";
@@ -29,7 +29,7 @@ const OPEN_VALUE: &str = "https-of-the-magazine";
 const SECRET: &str = "correct-horse-battery";
 const FAR: &str = "zz-silent";
 const DEFAULTS: &str = "containers.server.defaults";
-const NO_ANSWER: &str = "containers.server.error.no_answer";
+pub(crate) const NO_ANSWER: &str = "containers.server.error.no_answer";
 const LOGIN_HOST: &str = "auth.example.net";
 pub(crate) const SEALED: &str = "SELECT coalesce(values_sealed, '-') FROM containers_operation";
 const LAST: &str =
@@ -46,7 +46,7 @@ const WRITTEN: [&str; 5] = [
 
 struct Gate;
 
-static PROBER: ModuleDef = ModuleDef {
+pub(crate) static PROBER: ModuleDef = ModuleDef {
     id: "prober",
     version: "0.1.0",
     sdk: VERSION,
@@ -66,7 +66,7 @@ impl RegistryProbe for Gate {
         _: Option<&Host>,
         login: Option<&Login>,
     ) -> Result<(), Fault> {
-        assert_eq!(login.map(Login::password), Some(PASSWORD));
+        assert!(login.is_some_and(|login| login.password().starts_with(PASSWORD)));
         if host.as_str().starts_with("silent.") {
             return Err(Fault::Unreachable);
         }
@@ -85,9 +85,13 @@ pub(crate) async fn booted(agent: &Agent) -> Harness {
 }
 
 async fn keep_login(harness: &Harness, host: &str) {
+    keep_password(harness, host, PASSWORD).await;
+}
+
+pub(crate) async fn keep_password(harness: &Harness, host: &str, password: &str) {
     let cipher = harness.registry().services().get::<dyn SecretCipher>();
     let cipher = cipher.expect("the kernel provides the cipher");
-    let sealed = cipher.seal(PASSWORD.as_bytes()).expect("a sealed password");
+    let sealed = cipher.seal(password.as_bytes()).expect("a sealed password");
     harness
         .db()
         .execute_unprepared(&format!(
@@ -157,10 +161,14 @@ fn on_field<'a>(error: &'a CallError, path: &str) -> &'a str {
     error.fields[0].key.as_deref().expect("a key")
 }
 
-pub(crate) async fn stopped_halfway(harness: Harness) -> TestDatabase {
+pub(crate) async fn quieted(harness: &Harness) {
     let drain = harness.registry().services().get::<Drain>();
     let drain = drain.expect("the tasks module provides the drain");
     drain.quiesce(Id::generate()).await.expect("a quiet panel");
+}
+
+pub(crate) async fn stopped_halfway(harness: Harness) -> TestDatabase {
+    quieted(&harness).await;
     harness.stop().await
 }
 

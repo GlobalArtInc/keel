@@ -1148,15 +1148,45 @@ compares it with the one on the screen before confirming the server.
   this is told without words. So are the reasons of a snapshot past the limit on how much text of
   them is searched. Descriptions, settings files, logs and terminals are shown as they came, as the
   text of a program.
+- **The way to a server.** Everything the panel asks of a server goes to the host agent of that server:
+  `Reach` in `containers-core/src/reach.rs` names the node in the origin of the call
+  ([13-cluster.md](13-cluster.md)), and the poll, the operations, the logs and the terminal do not
+  differ from those on the server of the panel. Only a server whose recorded number of a node cannot be
+  read is refused beforehand, with `containers.server.error.no_answer`. That the link is down is found
+  out by the call. A reading that did not get an answer, for whatever reason of the way, says that the
+  host agent does not answer. That is so on purpose for a host that is only busy as well: a poll does not
+  wait for a free place, and after two polls in a row without an answer the server is `silent`. An
+  operation an older agent does not know leaves the former rows of that part alone. An open log and an open
+  terminal end with the link, as they do when the shell is lost.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **Buttons follow the refusal.** Containers, images, volumes, networks and Compose stacks of a
   server that is not `connected` offer no action that the same rule would refuse with
   `containers.server.error.not_connected`; restarting the engine asks only that the agent answers,
   and deleting a draft asks nothing of the server.
-- **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is
-  back the panel asks by the operation number. An update whose step has not changed for 16 minutes is
-  also shown as unknown: the longest step, the health check, takes up to 15.
+- **A change that did not leave.** The parameter `outcome` of an error is read in one place, `fate_of` in
+  `containers-core/src/reach.rs`. With `none` nothing was done, and the task sends the change again under
+  the same number: 6 times 5 seconds apart while the server is not reached, and for as long as the
+  operation may take while the host is busy, since that is a wait and not a refusal. Then the operation is
+  `failed` with the reason of the host. `host.error.outdated`, `host.error.frozen` and a request that is
+  too long end it at once. If an earlier try got further, that one decides: its refusal is told, or the
+  outcome is unknown.
+- **A lost answer** leaves the state "outcome unknown" with no blind retry: a change that may have left is
+  neither sent under a new number nor called a failure. The panel asks `containers.op.wait` by the
+  operation number and sends the change again, under the same number, only when the agent has not heard of
+  it. An error of the asking itself tells nothing of the change, even one with `none`. Another server gets
+  5 minutes without a connection to come back, counted from the first failure in a row, since a reboot or
+  an update of its agent takes longer than 6 tries and the work goes on there. Any answer, and a host that
+  is only busy or slow, begins the count anew, and the time the whole operation may take stays the upper
+  limit. The server of the panel gets the 6 tries. The rule is in `Silence` in
+  `containers-core/src/operation.rs`, and the change, the state of an update and the waiting of a stack for
+  a container go by it. When the time is over, or the agent does not know the end either, the operation is
+  `lost`, its words say that the server did not tell how it ended, and the server is read again at once.
+  This holds for every operation, those on volumes, networks and images too. An update whose step has not
+  changed for 16 minutes is also shown as unknown: the longest step, the health check, takes up to 15.
+- **An operation whose server lost its number** is not left open. One that was still waiting is `failed`.
+  One that was sent stays `sent` while the task looks for the way for half a minute, or for the next
+  start of the panel, and is `lost` after that.
 - **Updates and reboots** are completed by the server itself (section 11).
 - A server without a private network to the panel server cannot give its apps a domain (section 18).
 - A server with its own Keel installation is refused: a server has one owner. A KeelVM node is not
@@ -1467,8 +1497,10 @@ with its field renamed to the one of the form (`target` is `port`).
   `.follow` for these only, each in a transaction of its own: one that fails is told in the log and does
   not hinder the others. The check goes through every server, that of the panel first, and on one whose
   address may not be led to nothing moves. A server that cannot be looked at is told in the log by its
-  name and does not keep the next one back. While KeelPanel or the component Web server is off the
-  answer is empty, and the job catches up once they are on. If KeelPanel has no such website any more,
+  name and does not keep the next one back. There is one pass at a time: servers read together ask for it
+  together, those that ask while it goes share the one after it, and a website that has moved is not
+  called again, so one move leaves one record in the audit. While KeelPanel or the component Web server is
+  off the answer is empty, and the job catches up once they are on. If KeelPanel has no such website any more,
   the publication becomes `leaving` with `gone_at`, as after Unpublish.
 - The former port of the server is held in `containers_publication_port`, since nginx finishes requests
   with the former settings: after following, after `containers.publication.edit`, when a live publication
@@ -1669,9 +1701,11 @@ network included.
 it is the server of the panel; an unknown one is refused on `server`
 (`containers.container.error.server`). The lock, the names that are taken, the volumes, the network and
 the class of the task are those of the chosen server, and a network of another server is refused on
-`network`. While the server cannot be reached the answer is `containers.server.error.no_answer`, and
-neither an operation nor a task is made. `containers.network.options` takes the server in
-`scope.server` by the same rule and offers nothing for an unknown one. The forms of an image, a volume
+`network`. For a server whose number of a node cannot be read the answer is
+`containers.server.error.no_answer`, and for one the last poll did not find `connected` it is
+`containers.server.error.not_connected`; neither an operation nor a task is made then.
+`containers.network.options` takes the server in `scope.server` by the same rule and offers nothing for an
+unknown one. The forms of an image, a volume
 and a network are read with `containers.server.defaults`, which needs no permission beside the level, so
 it closes a form to nobody. It answers `severalServers`, whether there are several and the caller may
 read them, and then `server`, the one of the panel; the field is shown only while it has a value.

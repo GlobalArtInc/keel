@@ -12,8 +12,8 @@ use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, SecretCipher, TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio::time::{Instant, sleep};
 use keel::sdk::{TaskHandle, TaskStop};
-use keel::types::{ErrorCode, Scope, TaskLink, TaskState, TaskTitle};
-use keel_containers_rules::names::{Digest, ImageRef, Name};
+use keel::types::{Scope, TaskLink, TaskState, TaskTitle};
+use keel_containers_rules::names::{Digest, ImageRef};
 use keel_containers_rules::spec::Spec;
 use keel_containers_servers::api::{Server, Servers, is_agent_answering};
 use keel_host::api::Host;
@@ -32,7 +32,7 @@ use crate::offers::takes_actions;
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, Poller, Voice};
 use crate::ports;
-use crate::reach::{self, Reach};
+use crate::reach::{self, Fate, Reach, fate_of};
 use crate::read::ask;
 use crate::registry::login::{Access, credentials};
 use crate::text::say;
@@ -126,7 +126,8 @@ const NOT_A_CHANGE: &str = "containers.failed.not_a_change";
 const NOT_RETURNED: &str = "containers.failed.not_returned";
 const INTERRUPTED: &str = "containers.failed.interrupted";
 const UNREACHABLE: &str = "host.error.unreachable";
-const BROKEN_FRAME: &str = "host.error.frame";
+const NO_ROOM: &str = "host.error.busy";
+const MAY_COME_BACK: [&str; 3] = [NO_ROOM, "host.error.timeout", UNREACHABLE];
 const PASSING: [&str; 4] = [
     BUSY,
     "containers.failed.engine_broken",
@@ -153,6 +154,7 @@ const CHANGE_PATIENCE: Duration = Duration::from_secs(30 * 60);
 const UNPUBLISH_PATIENCE: TimeDelta = TimeDelta::minutes(10);
 const TRIES: u32 = 3;
 const TRIES_TO_REACH: u32 = 6;
+const TIME_TO_COME_BACK: Duration = Duration::from_secs(5 * 60);
 const STILL_FOR: TimeDelta = TimeDelta::minutes(16);
 const KEPT_FOR: TimeDelta = TimeDelta::days(30);
 const SHOWN_DIGITS: usize = 12;
@@ -160,6 +162,12 @@ const PRESENT: &str = "present";
 const ASKED: &str = "asked";
 pub(crate) const GIVEN: &str = "given";
 const CREDENTIALS: &str = "credentials";
+
+#[derive(Default)]
+struct Silence {
+    tries: u32,
+    since: Option<Instant>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -276,6 +284,7 @@ struct Pull {
 enum Ending {
     Done(Value),
     Same,
+    Unsent(Told),
     Refused(Told),
     Doubtful(Told),
     Lost,
@@ -504,12 +513,6 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     if row.state != State::Waiting.as_str() && row.state != State::Sent.as_str() {
         return Err(former(&row)?.error());
     }
-    let server = call
-        .require::<dyn Servers>()?
-        .get(db, &row.server_id)
-        .await?
-        .ok_or_else(|| KeelError::not_found(ERROR_SERVER))?;
-    let reach = Reach::of(call, &server)?;
     let voice = Voice {
         principal: call.principal().clone(),
         request_id: call.request_id().to_owned(),
@@ -522,6 +525,23 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     let lang = &call.principal().lang;
     let is_sent = row.state == State::Sent.as_str();
     let is_fresh = clock.now() - row.updated_at < FRESH;
+    let mut server = server_in(call, &row).await?;
+    let mut reach = Reach::of(call, &server);
+    for _ in 1..TRIES_TO_REACH {
+        if !is_sent || reach.is_ok() {
+            break;
+        }
+        if is_left(&drain) {
+            return Err(left_for_later(call));
+        }
+        sleep(PAUSE).await;
+        server = server_in(call, &row).await?;
+        reach = Reach::of(call, &server);
+    }
+    let reach = match reach {
+        Ok(reach) => reach,
+        Err(error) => return Err(cut_off(call, &voice, &row, error).await?),
+    };
     if !is_sent {
         halted(call, &voice, &row).await?;
         if !is_fresh {
@@ -593,7 +613,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         }
         Ending::Left => return Err(left_for_later(call)),
         Ending::Stopped => (State::Cancelled, Some(Reason::plain(STOPPED))),
-        Ending::Refused(told) | Ending::Doubtful(told) => {
+        Ending::Unsent(told) | Ending::Refused(told) | Ending::Doubtful(told) => {
             let told = if row.op == ops::UPDATE_REVERT {
                 of_revert(told, &row)
             } else {
@@ -659,6 +679,38 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     }
 }
 
+async fn server_in(call: &Call<Chosen>, row: &operation::Model) -> Result<Server> {
+    call.require::<dyn Servers>()?
+        .get(call.db(), &row.server_id)
+        .await?
+        .ok_or_else(|| KeelError::not_found(ERROR_SERVER))
+}
+
+async fn cut_off(
+    call: &Call<Chosen>,
+    voice: &Voice,
+    row: &operation::Model,
+    error: KeelError,
+) -> Result<KeelError> {
+    tracing::warn!(operation = row.id, %error, "there is no way to the server of an operation");
+    if row.state == State::Sent.as_str() {
+        let reason = kept(LOST, &row.name);
+        let closing = Closing {
+            begun: row.op == stack::OP && stack::may_have_begun(row)?,
+            ..Closing::of(row, State::Lost, Some(reason.clone()))
+        };
+        close(voice, closing).await?;
+        return Ok(reason.error());
+    }
+    halted(call, voice, row).await?;
+    let reason = Reason {
+        key: error.key().to_owned(),
+        params: error.params().clone(),
+    };
+    close(voice, Closing::of(row, State::Failed, Some(reason))).await?;
+    Ok(error)
+}
+
 async fn read_again(poller: &Poller, db: &Db, server: &Server, voice: &Voice) {
     if let Err(error) = poller.refresh(db, server, voice).await {
         tracing::warn!(
@@ -667,6 +719,13 @@ async fn read_again(poller: &Poller, db: &Db, server: &Server, voice: &Voice) {
             "the containers were not read again after an operation"
         );
     }
+}
+
+fn is_left(drain: &Drain) -> bool {
+    drain.is_quiesced().unwrap_or_else(|error| {
+        tracing::warn!(%error, "it is not known whether the tasks are being stopped");
+        false
+    })
 }
 
 fn left_for_later(call: &Call<Chosen>) -> KeelError {
@@ -865,7 +924,7 @@ fn errand_of(row: &operation::Model, args: Value) -> Errand<'_> {
     }
 }
 
-fn kept(key: &str, name: &Name) -> Reason {
+fn kept(key: &str, name: &str) -> Reason {
     Reason {
         key: key.to_owned(),
         params: Map::from_iter([("name".to_owned(), json!(name))]),
@@ -943,7 +1002,7 @@ impl Courier<'_> {
             self.report(0, None, MAKING_VOLUMES).await;
             let args = json!({ "op": volume.op, "name": volume.name });
             match self.make(ops::VOLUME_CREATE, &volume.op, args).await {
-                Ok(_) => left.push(kept(LEFT_VOLUME, &volume.name)),
+                Ok(_) => left.push(kept(LEFT_VOLUME, volume.name.as_str())),
                 Err(Ending::Refused(told)) if told.key == EXISTS => {}
                 Err(ending) => return Err(ending),
             }
@@ -952,7 +1011,7 @@ impl Courier<'_> {
             self.report(0, None, MAKING_NETWORK).await;
             let args = json!({ "op": network.op, "name": network.name, "internal": false });
             self.make(ops::NETWORK_CREATE, &network.op, args).await?;
-            left.push(kept(LEFT_NETWORK, &network.name));
+            left.push(kept(LEFT_NETWORK, network.name.as_str()));
         }
         self.report(0, None, MAKING).await;
         let args = json!({
@@ -970,7 +1029,7 @@ impl Courier<'_> {
             })
             .await;
         if made.as_ref().is_err_and(may_leave_a_container) {
-            left.push(kept(LEFT_CONTAINER, &asked.spec.name));
+            left.push(kept(LEFT_CONTAINER, asked.spec.name.as_str()));
         }
         made.map(Ending::Done)
     }
@@ -1028,22 +1087,23 @@ impl Courier<'_> {
     }
 
     async fn change(&self, errand: &Errand<'_>) -> Ending {
-        let refused = match self.carry(errand).await {
+        let mut silence = Silence::default();
+        let refused = match self.carry_on(errand, &mut silence).await {
             Ok(_) | Err(Ending::Lost) => None,
             Err(Ending::Refused(told)) => Some(told),
             Err(ending) => return ending,
         };
-        match (self.settle(errand.number).await, refused) {
+        silence.tries = 0;
+        match (self.settle(errand.number, silence).await, refused) {
             (None, Some(told)) => Ending::Refused(told),
             (Some(Ending::Lost), Some(told)) => Ending::Doubtful(told),
             (settled, _) => settled.unwrap_or(Ending::Lost),
         }
     }
 
-    async fn settle(&self, number: &str) -> Option<Ending> {
+    async fn settle(&self, number: &str, mut silence: Silence) -> Option<Ending> {
         let until = Instant::now() + CHANGE_PATIENCE;
         let mut shown = Shown::default();
-        let mut unreached = 0;
         let mut still = Still {
             step: None,
             since: self.clock.now(),
@@ -1053,13 +1113,16 @@ impl Courier<'_> {
                 return Some(Ending::Left);
             }
             let asked = json!({ "op": number });
-            let pause = match ask::<Underway>(self.host, ops::UPDATE_STATE, asked).await {
+            let answer = ask::<Underway>(self.host, ops::UPDATE_STATE, asked).await;
+            silence.heard(&answer);
+            let mut is_silent = false;
+            let pause = match answer {
                 Ok(Underway {
                     outcome: Some(outcome),
                     ..
                 }) => return Some(settled(outcome, self.texts)),
                 Ok(Underway { step, stuck, .. }) => {
-                    unreached = 0;
+                    silence.tries = 0;
                     if still.is_over(step.as_ref(), self.clock.now()) {
                         let key = if step.as_deref() == Some(COMMIT) {
                             UNRECORDED
@@ -1085,11 +1148,11 @@ impl Courier<'_> {
                         return None;
                     }
                     tracing::warn!(operation = number, %error, "the state of an update is not known yet");
-                    unreached = counted(&error, unreached);
+                    is_silent = silence.is_too_long(&error, true, Instant::now());
                     PAUSE
                 }
             };
-            if unreached >= TRIES_TO_REACH || Instant::now() >= until {
+            if is_silent || Instant::now() >= until {
                 return Some(Ending::Lost);
             }
             sleep(pause).await;
@@ -1097,14 +1160,18 @@ impl Courier<'_> {
     }
 
     async fn carry(&self, errand: &Errand<'_>) -> Result<Value, Ending> {
+        self.carry_on(errand, &mut Silence::default()).await
+    }
+
+    async fn carry_on(&self, errand: &Errand<'_>, silence: &mut Silence) -> Result<Value, Ending> {
         let until = Instant::now() + errand.patience;
         let in_the_background = ops::is_in_the_background(errand.op);
         let mut is_sent = self.is_sent;
         let mut is_begun = false;
+        let mut last = None;
         let mut is_told_to_stop = false;
         let mut shown = Shown::default();
         let mut refused = 0;
-        let mut unreached = 0;
         loop {
             let is_cancelled = self.is_cancelled();
             if self.is_left() {
@@ -1125,6 +1192,7 @@ impl Courier<'_> {
                 let args = self.filled(errand).await.map_err(Ending::Refused)?;
                 self.send(errand.op, args).await
             };
+            silence.heard(&answer);
             let is_over = Instant::now() >= until;
             match answer {
                 Ok(Work::Done { answer }) => return Ok(answer),
@@ -1140,7 +1208,7 @@ impl Courier<'_> {
                         return Err(Ending::Lost);
                     }
                     is_sent = true;
-                    unreached = 0;
+                    silence.tries = 0;
                     sleep(TICK).await;
                 }
                 Ok(Work::Refused { failure }) => {
@@ -1153,18 +1221,19 @@ impl Courier<'_> {
                     if is_enough || !is_passing(&failure) {
                         return Err(Ending::Refused(failure));
                     }
+                    last = Some(failure);
                     is_sent = false;
                     sleep(PAUSE).await;
                 }
-                Err(error) => match Told::by_the_agent(&error) {
-                    Some(told) if is_sent && told.key == NOT_FOUND => {
+                Err(error) => match (Told::by_the_agent(&error), fate_of(&error)) {
+                    (Some(told), _) if is_sent && told.key == NOT_FOUND => {
                         if !self.is_fresh || is_over || (is_cancelled && is_begun) {
                             return Err(Ending::Lost);
                         }
                         is_sent = false;
                         sleep(TICK).await;
                     }
-                    Some(told) if !is_sent => {
+                    (Some(told), _) if !is_sent => {
                         let may_wait = in_the_background && told.key == BUSY;
                         if !may_wait {
                             refused += 1;
@@ -1172,23 +1241,36 @@ impl Courier<'_> {
                         if !is_passing(&told) || refused >= TRIES || is_over {
                             return Err(Ending::Refused(told));
                         }
+                        last = Some(told);
                         sleep(PAUSE).await;
                     }
-                    None if !is_sent && !is_answer_lost(&error) => {
-                        return Err(Ending::Refused(Told {
-                            key: error.key().to_owned(),
-                            params: error.params().clone(),
-                            refusals: Vec::new(),
-                        }));
+                    (None, Fate::Unsent) if !is_sent => {
+                        let may_have_left = last.is_none() && (is_begun || self.is_sent);
+                        let is_silent = silence.is_too_long(&error, may_have_left, Instant::now());
+                        let may_come_back = MAY_COME_BACK.contains(&error.key());
+                        if !may_come_back || is_silent || is_over {
+                            return Err(match last {
+                                Some(told) => Ending::Refused(told),
+                                None if may_have_left => Ending::Lost,
+                                None => Ending::Unsent(by_the_host(&error)),
+                            });
+                        }
+                        tracing::warn!(operation = errand.number, %error, "an operation has not left for its server yet");
+                        sleep(PAUSE).await;
                     }
-                    _ => {
+                    (None, Fate::Answered) if !is_sent => {
+                        return Err(Ending::Refused(by_the_host(&error)));
+                    }
+                    (_, fate) => {
                         tracing::warn!(operation = errand.number, %error, "how an operation goes is not known yet");
-                        unreached = counted(&error, unreached);
-                        if unreached >= TRIES_TO_REACH || is_over {
+                        if silence.is_too_long(&error, true, Instant::now()) || is_over {
                             return Err(Ending::Lost);
                         }
                         if is_sent {
                             sleep(PAUSE).await;
+                        } else {
+                            is_begun |= fate == Fate::Unknown;
+                            last = None;
                         }
                         is_sent = true;
                     }
@@ -1281,10 +1363,7 @@ impl Courier<'_> {
     }
 
     fn is_left(&self) -> bool {
-        self.drain.is_quiesced().unwrap_or_else(|error| {
-            tracing::warn!(%error, "it is not known whether the tasks are being stopped");
-            false
-        })
+        is_left(self.drain)
     }
 
     fn halted(&self) -> Option<Ending> {
@@ -1391,15 +1470,42 @@ fn is_passing(told: &Told) -> bool {
     PASSING.contains(&told.key.as_str())
 }
 
-fn is_answer_lost(error: &KeelError) -> bool {
-    error.code() == ErrorCode::Unavailable || error.key() == BROKEN_FRAME
+fn by_the_host(error: &KeelError) -> Told {
+    Told {
+        params: error.params().clone(),
+        ..Told::plain(error.key())
+    }
 }
 
-fn counted(error: &KeelError, unreached: u32) -> u32 {
-    if error.key() == UNREACHABLE || !is_answer_lost(error) {
-        unreached + 1
-    } else {
-        0
+impl Silence {
+    fn heard<T>(&mut self, answer: &Result<T>) {
+        if answer
+            .as_ref()
+            .err()
+            .is_none_or(|error| fate_of(error) == Fate::Answered)
+        {
+            self.since = None;
+        }
+    }
+
+    fn is_too_long(&mut self, error: &KeelError, may_have_left: bool, now: Instant) -> bool {
+        match fate_of(error) {
+            Fate::Unsent if error.key() == NO_ROOM => {
+                self.since = None;
+                false
+            }
+            Fate::Unknown | Fate::Silent if error.key() != UNREACHABLE => {
+                *self = Self::default();
+                false
+            }
+            Fate::Unsent | Fate::Unknown if may_have_left => {
+                now - *self.since.get_or_insert(now) >= TIME_TO_COME_BACK
+            }
+            _ => {
+                self.tries += 1;
+                self.tries >= TRIES_TO_REACH
+            }
+        }
     }
 }
 
@@ -1574,4 +1680,61 @@ async fn renumber(tx: &Db, container: &str, made: &Made) -> Result<()> {
         .exec(tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn there(key: &str, outcome: &str) -> KeelError {
+        let error = KeelError::unavailable(key).param("node", "n");
+        error.param("outcome", outcome)
+    }
+
+    #[test]
+    fn another_server_that_may_have_the_change_is_waited_for_by_the_clock() {
+        let by_tries = Some(TRIES_TO_REACH - 1);
+        let by_clock = Some(60);
+        for (error, may_have_left, given_up) in [
+            (KeelError::unavailable(UNREACHABLE), true, by_tries),
+            (KeelError::unavailable(UNREACHABLE), false, by_tries),
+            (KeelError::unavailable("host.error.timeout"), true, None),
+            (KeelError::internal("host.error.frame"), true, None),
+            (KeelError::conflict(NO_ROOM), true, by_tries),
+            (KeelError::conflict(NOT_FOUND), true, by_tries),
+            (there(UNREACHABLE, "none"), false, by_tries),
+            (there("host.error.timeout", "none"), false, by_tries),
+            (there(NO_ROOM, "none"), false, None),
+            (there(UNREACHABLE, "none"), true, by_clock),
+            (there(UNREACHABLE, "unknown"), true, by_clock),
+            (there("host.error.timeout", "none"), true, by_clock),
+            (there("host.error.outdated", "none"), true, by_clock),
+            (there("host.error.timeout", "unknown"), true, None),
+            (there(NO_ROOM, "none"), true, None),
+            (KeelError::conflict(BUSY).param("node", "n"), true, by_tries),
+        ] {
+            let (start, mut silence) = (Instant::now(), Silence::default());
+            let at = |turn: &u32| start + PAUSE * *turn;
+            let ended = (0..100).find(|turn| silence.is_too_long(&error, may_have_left, at(turn)));
+            assert_eq!(ended, given_up, "{error:?} {may_have_left}");
+        }
+    }
+
+    #[test]
+    fn any_answer_of_the_other_server_begins_the_wait_anew() {
+        let lost = || there(UNREACHABLE, "unknown");
+        let not_known = KeelError::not_found(NOT_FOUND).param("node", "n");
+        for (answer, is_heard) in [
+            (Ok(()), true),
+            (Err(not_known), true),
+            (Err(there(UNREACHABLE, "none")), false),
+        ] {
+            let (start, mut silence) = (Instant::now(), Silence::default());
+            assert!(!silence.is_too_long(&lost(), true, start));
+            silence.heard(&answer);
+            let end = start + TIME_TO_COME_BACK;
+            assert_eq!(silence.is_too_long(&lost(), true, end), !is_heard);
+            assert!(silence.is_too_long(&lost(), true, end + TIME_TO_COME_BACK));
+        }
+    }
 }

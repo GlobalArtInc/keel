@@ -2409,6 +2409,8 @@ dependencies = [
  "saphyr-parser",
  "tempfile",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

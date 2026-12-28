@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{BufRead, BufReader, IoSlice, Write};
+use std::io::{self, BufRead, BufReader, IoSlice, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 use std::{env, fs, process, thread};
 
@@ -26,6 +26,18 @@ const UNKNOWN_OPERATION: &str = "host.error.args";
 const ENDED_POLLS: &str = "SELECT count(*)::text FROM cron_run WHERE job = 'containers.container.poll' AND outcome IN ('ok', 'failed')";
 
 static SOCKETS: AtomicU32 = AtomicU32::new(0);
+static JOURNAL: LazyLock<Journal> = LazyLock::new(|| {
+    let journal = Journal::default();
+    let writer = journal.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("debug,keel=trace")
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).expect("the only journal of the process");
+    tracing::callsite::rebuild_interest_cache();
+    journal
+});
 
 pub(crate) type Talk = Arc<dyn Fn(Caller) + Send + Sync>;
 
@@ -43,6 +55,9 @@ pub(crate) struct Caller {
     request: Value,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct Journal(Arc<Mutex<Vec<u8>>>);
+
 #[derive(Default)]
 struct State {
     usual: Mutex<BTreeMap<String, Answer>>,
@@ -53,6 +68,29 @@ struct State {
 pub(crate) struct Agent {
     path: PathBuf,
     state: Arc<State>,
+}
+
+impl Journal {
+    pub(crate) fn of_the_process() -> &'static Self {
+        &JOURNAL
+    }
+
+    pub(crate) fn about(&self, mark: &str) -> String {
+        let kept = String::from_utf8_lossy(&held(&self.0)).into_owned();
+        let own = kept.lines().filter(|line| line.contains(mark));
+        own.collect::<Vec<_>>().join("\n")
+    }
+}
+
+impl Write for Journal {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        held(&self.0).extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Agent {
@@ -73,6 +111,10 @@ impl Agent {
             agent.answers(op, Answer::Gives(answer));
         }
         agent
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub(crate) fn answers(&self, op: &str, answer: Answer) {
@@ -179,7 +221,7 @@ impl State {
             Some(Answer::Refuses(key, params)) => {
                 failed(key, json!({ "params": params, "refusals": [] }).to_string())
             }
-            Some(Answer::Fails(key)) => failed(key, "as the test asked".to_owned()),
+            Some(Answer::Fails(key)) => failed(key, "as the\n\u{202e}test asked".to_owned()),
             None => failed(UNKNOWN_OPERATION, "not in the world of the test".to_owned()),
             Some(Answer::Talks(talk)) => return talk(Caller { socket, request }),
             Some(Answer::Silent) => return,
