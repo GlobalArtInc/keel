@@ -1172,7 +1172,7 @@ channel_for_updates() {
 set_updates_channel() {
   local wanted answer scope
   wanted=$(channel_for_updates)
-  begin "setting the update channel of the panel to $wanted"
+  begin "reading the update channel of the panel"
   if answer=$(run_keel ctl settings.get key=update.channel --out table); then
     scope=$(awk '$1 == "scope" { print $2 }' <<<"$answer")
     if [ -n "$scope" ]; then
@@ -1180,13 +1180,16 @@ set_updates_channel() {
       say "the setting update.channel is already $updates_channel; kept as it is"
       return
     fi
-    if [ "$wanted" = "$DEFAULT_CHANNEL" ]; then
-      return
+    if [ "$wanted" != "$DEFAULT_CHANNEL" ]; then
+      begin "setting the update channel of the panel to $wanted"
+      if run_keel ctl settings.set key=update.channel value="$wanted" >/dev/null; then
+        updates_channel=$wanted
+        return
+      fi
     fi
-    if run_keel ctl settings.set key=update.channel value="$wanted" >/dev/null; then
-      updates_channel=$wanted
-      return
-    fi
+  fi
+  if [ "$wanted" = "$DEFAULT_CHANNEL" ]; then
+    return
   fi
   updates_missed=$wanted
   say "warning: the update channel was not set to $wanted; run: runuser -u keel -- keel ctl settings.set key=update.channel value=$wanted" >&2

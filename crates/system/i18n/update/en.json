@@ -17,7 +17,7 @@
       "text": "{version} available"
     },
     "blockedBy": {
-      "ahead": "The newest version of the channel is older than the running one",
+      "ahead": "The channel is older than the running version. Pre-release versions are updated from the beta channel.",
       "contract": "The update crosses a contract boundary",
       "min_upgrade_from": "The running version is below the minimum the channel upgrades from"
     },

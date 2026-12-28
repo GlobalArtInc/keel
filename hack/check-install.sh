@@ -156,8 +156,10 @@ printf "%s %s\n" "${setting:-stable}" "${updates_missed:-$updates_channel}"
 check "after --channel beta the setting update.channel is beta" test "$(updates_from '' 0.8.0-rc.1 --channel beta)" = "beta beta"
 check "without a channel the setting update.channel stays stable" test "$(updates_from '' 0.6.2)" = "stable stable"
 check "a pre-release from --binary sets update.channel to beta" test "$(updates_from '' 0.8.0-rc.1 --binary /tmp/keel)" = "beta beta"
+check "a pre-release from --version sets update.channel to beta" test "$(updates_from '' 0.8.0-rc.1 --version 0.8.0-rc.1)" = "beta beta"
 check "--channel stable stands over a pre-release from --binary" test "$(updates_from '' 0.8.0-rc.1 --binary /tmp/keel --channel stable)" = "stable stable"
 check "a stored update.channel is kept and named" test "$(updates_from stable 0.8.0-rc.1 --channel beta)" = "stable stable"
+check "an unreachable setting asks for nothing when the channel is stable" test "$(updates_from refused 0.6.2)" = "refused stable"
 check "an unreachable setting does not stop install.sh" test "$(updates_from refused 0.8.0-rc.1 --channel beta)" = "refused beta"
 check "uninstall.sh removes the agent and control sockets" grep -qF 'SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")' deploy/uninstall.sh
 check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN"; do' deploy/uninstall.sh
