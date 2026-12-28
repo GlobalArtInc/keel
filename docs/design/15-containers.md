@@ -1568,8 +1568,8 @@ without waiting for the answer to show the form. With several servers its first 
 with the one of the panel chosen; without them, and after any refusal or failure of that call, there is
 no field and `server` is not sent. Another choice reads the networks again with it in `scope.server`
 and drops the chosen network, and suggests only the volumes of that server, narrowed by `serverId`.
-For another server the hint of the port says that it opens on the address of that server for websites
-and lets only the panel in.
+For another server the hint of the port says that it opens at the address of that server for websites
+to the panel alone, and to that server alone while it has no such address.
 
 `containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
 (section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual
