@@ -23,6 +23,7 @@ const NOTES: &str = "/var/lib/keel-setup";
 const USERS: &str = "/etc/passwd";
 const GROUPS: &str = "/etc/group";
 const START: &str = "start";
+const RESTART: &str = "restart";
 const STALE: &str = "stale";
 const NEW: &str = ".keel-new";
 const FOLDERS: [&str; 4] = ["/usr/sbin", "/usr/bin", "/sbin", "/bin"];
@@ -60,6 +61,7 @@ const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const FOR_A_SERVICE: Duration = Duration::from_secs(4 * 60);
 const FOR_THE_LISTS: Duration = Duration::from_secs(10 * 60);
 const FOR_THE_PACKAGES: Duration = Duration::from_secs((5 + 30) * 60);
+const UNTIL_SETTLED: Duration = Duration::from_millis(500);
 const LOOK_EVERY: Duration = Duration::from_millis(10);
 const GRACE: Duration = Duration::from_secs(10);
 const KEPT: u64 = 1 << 20;
@@ -102,6 +104,8 @@ pub enum Fault {
         status: ExitStatus,
         message: String,
     },
+    #[error("{0} was started and does not run; journalctl -u {0} says why")]
+    Down(String),
     #[error("the answer of the check is over {max} bytes", max = ANSWER)]
     TooMuch,
 }
@@ -549,14 +553,14 @@ impl<'a> Setup<'a> {
             ));
         }
         let state = self.state("is-active", unit)?;
-        let is_running = matches!(state.as_str(), "active" | "reloading");
+        let is_running = is_up(&state);
         let is_down = matches!(state.as_str(), "" | "inactive" | "failed" | "unknown");
         let is_stale = self.stale.contains(unit) || self.is_marked(unit, STALE)?;
         if is_started && !is_enabled {
             self.turn("enable", unit)?;
         }
         if is_started && !is_running {
-            self.turn("start", unit)?;
+            self.turn(START, unit)?;
         } else if is_stale && !is_down {
             if service.refresh == Refresh::Restart && !self.asked.check {
                 self.mark(unit, START)?;
@@ -687,9 +691,17 @@ impl<'a> Setup<'a> {
     }
 
     fn turn(&mut self, verb: &str, unit: &str) -> Result<(), Fault> {
-        match self.plan(&format!("{verb} {unit}")) {
-            true => self.done(SYSTEMCTL, &[verb, unit], FOR_A_SERVICE),
-            false => Ok(()),
+        if !self.plan(&format!("{verb} {unit}")) {
+            return Ok(());
+        }
+        self.done(SYSTEMCTL, &[verb, unit], FOR_A_SERVICE)?;
+        if !matches!(verb, START | RESTART) {
+            return Ok(());
+        }
+        thread::sleep(UNTIL_SETTLED);
+        match is_up(&self.state("is-active", unit)?) {
+            true => Ok(()),
+            false => Err(Fault::Down(unit.to_owned())),
         }
     }
 
@@ -759,7 +771,7 @@ impl Refresh {
     fn verb(self) -> &'static str {
         match self {
             Self::Reload => "reload",
-            Self::Restart => "restart",
+            Self::Restart => RESTART,
         }
     }
 }
@@ -821,6 +833,10 @@ fn private(folder: &Path) -> Result<(), Fault> {
     let mut maker = DirBuilder::new();
     maker.recursive(true).mode(0o700);
     maker.create(folder).map_err(at(folder))
+}
+
+fn is_up(state: &str) -> bool {
+    matches!(state, "active" | "reloading")
 }
 
 fn beside(target: &Path) -> PathBuf {
