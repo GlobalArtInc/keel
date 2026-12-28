@@ -260,7 +260,8 @@ and raised to 45,000,000 bytes for the secondary DNS servers, to 48,000,000 for 
 60,000,000, 66,000,000 and then 70,000,000 for the products that follow in 0.8.0, and to
 80,000,000 when the release profile went from fat to thin LTO, which builds in 395 s against 796 s
 on a four-core runner for a binary of 75.6 MB against 66.2 MB, and to 85,000,000 for the copies of
-sites and of the panel in a storage and the terminal of a container;
+sites and of the panel in a storage and the terminal of a container, and to 90,000,000 for the
+programs installed from the panel, the rebuilding of a server from its copies and a second server;
 the crates of the products compiled for size (`opt-level = "s"`) since the import from another panel,
 and `keel-system` since the sign-in through outside services;
 `cargo` incremental builds in CI. The binary still embeds every chunk of the shell, since leaving
