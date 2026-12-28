@@ -42,7 +42,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-pub const FUNCTIONS: [&str; 38] = [
+pub const FUNCTIONS: [&str; 40] = [
     "keel.export",
     DOCTOR_RUN,
     LOGS_TAIL,
@@ -80,6 +80,8 @@ pub const FUNCTIONS: [&str; 38] = [
     components::PREVIEW,
     components::REMOVAL,
     components::SETTLE,
+    components::setup::ON_PREVIEW,
+    components::setup::SETUP,
     widgets::ACCOUNTS_WIDGET,
 ];
 
@@ -124,6 +126,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(components::preview())
         .function(components::removal())
         .function(components::settle())
+        .function(components::setup::on_preview())
+        .function(components::setup::setup())
         .before(components::ON, components::learn)
         .before(components::OFF, components::examine)
         .function(restart::restart())
@@ -207,7 +211,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_module_registers_its_thirty_seven_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
+    fn the_kernel_module_registers_its_thirty_nine_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -294,6 +298,7 @@ mod tests {
                 accounts::HOLD,
                 product_setup::SETUP,
                 components::SETTLE,
+                components::setup::SETUP,
                 RESTART,
                 IDEMPOTENCY_PRUNE
             ]

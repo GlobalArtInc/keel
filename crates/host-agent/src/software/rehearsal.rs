@@ -66,13 +66,13 @@ cp ROOT/installed.json ROOT/check.json
 const KEEL: &str = r#"#!/bin/sh
 echo "keel $*" >> ROOT/calls
 case "$*" in
-  "containers setup --check --json")
+  *" --check --json")
     if [ -f ROOT/commandless ]; then echo "error: unrecognized subcommand 'containers'" >&2; exit 2; fi
     [ -f ROOT/slow ] && sleep 30
     cat ROOT/check.json ;;
-  "containers setup --close-storage")
+  "containers setup --close-storage" | "panel setup mail --before-packages")
     if [ -f ROOT/open ]; then echo "error: the storage of Podman is not closed" >&2; exit 1; fi ;;
-  "containers setup")
+  "containers setup" | *" --turn-on")
     if [ -f ROOT/broken ]; then echo "error: the new policy is not taken" >&2; exit 1; fi
     [ -f ROOT/unproven ] || cp ROOT/done.json ROOT/check.json ;;
   *) exit 64 ;;
@@ -448,5 +448,52 @@ fn a_preview_passes_the_refusal_on_and_a_check_that_takes_too_long_is_not_one() 
     assert_eq!(seen["state"], "partial");
     for unknown in ["facts", "refusal", "download", "disk"] {
         assert_eq!(seen[unknown], Value::Null, "{unknown}");
+    }
+}
+
+#[test]
+fn bind_vsftpd_and_mail_are_set_up_by_the_commands_of_their_products_and_nothing_else() {
+    for (program, command, packages, before) in [
+        ("bind", "dns setup", &["bind9", "bind9-utils"][..], false),
+        ("vsftpd", "panel setup ftp", &["vsftpd"][..], false),
+        (
+            "mail",
+            "panel setup mail",
+            &["postfix", "dovecot-core"][..],
+            true,
+        ),
+    ] {
+        let server = Server::new();
+        let check = format!("keel {command} --turn-on --check --json");
+        let refusal = json!({ "key": "own_named_conf", "detail": "changed by hand" });
+        server.set("check.json", &told(&[], &[], &[], refusal));
+        let run = || {
+            let args = json!({ "program": program });
+            let answer = server.ask(SHIPPED, OP_INSTALL, args).unwrap();
+            server.work(SHIPPED, answer["job"].as_str().unwrap())
+        };
+        assert_eq!(run()["error"]["key"], "host.error.foreign", "{program}");
+        assert_eq!(server.calls(), ["systemd-run", check.as_str()]);
+
+        server.set(
+            "check.json",
+            &told(&[], packages, &["install"], Value::Null),
+        );
+        assert_eq!(run()["state"], "done", "{program}");
+        let calls = server.calls();
+        let of_keel: Vec<&str> = calls
+            .iter()
+            .filter(|call| call.starts_with("keel") || call.ends_with("install real"))
+            .map(String::as_str)
+            .collect();
+        let first = format!("keel {command} --before-packages");
+        let setup = format!("keel {command} --turn-on");
+        let mut expected = vec![check.as_str()];
+        expected.extend(before.then_some(first.as_str()));
+        expected.extend(["apt-get install real", setup.as_str(), check.as_str()]);
+        assert_eq!(of_keel, expected, "{program}");
+        assert_eq!(server.installed(), packages.len(), "{program}");
+        let removal = server.ask(SHIPPED, OP_REMOVE, json!({ "program": program }));
+        assert_eq!(key(removal), "host.error.unsupported", "{program}");
     }
 }

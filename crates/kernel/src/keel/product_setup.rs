@@ -24,18 +24,18 @@ pub(super) const SETUP: &str = "keel.product.setup";
 pub(super) const ENABLE_PREVIEW: &str = "keel.product.enable_preview";
 pub(super) const DISABLE_PREVIEW: &str = "keel.product.disable_preview";
 const CHANGED: &str = "keel.product.changed";
-const CLASS: &str = "product";
+pub(super) const CLASS: &str = "product";
 const PROGRESS_ENABLE: &str = "keel.product.setup.progress";
 const ERROR_DENIED: &str = "keel.product.error.denied";
 const ERROR_INLINE: &str = "keel.product.error.inline";
-const ERROR_INSTALLING: &str = "keel.product.error.installing";
+pub(super) const ERROR_INSTALLING: &str = "keel.product.error.installing";
 const ERROR_LACKING: &str = "keel.product.error.lacking";
 const ERROR_NOT_ALLOWED: &str = "keel.product.error.not_allowed";
 const ERROR_NOT_READY: &str = "keel.product.error.not_ready";
 const ERROR_NOT_READY_UNNAMED: &str = "keel.product.error.not_ready_unnamed";
-const ERROR_REFUSED: &str = "keel.product.error.refused";
+pub(super) const ERROR_REFUSED: &str = "keel.product.error.refused";
 const ERROR_SILENT: &str = "keel.product.error.silent";
-const ERROR_WITHDRAWN: &str = "keel.product.error.withdrawn";
+pub(super) const ERROR_WITHDRAWN: &str = "keel.product.error.withdrawn";
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(18);
 const PRESENCE_TIMEOUT: Duration = Duration::from_secs(3);
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -64,7 +64,7 @@ pub(super) enum Fate {
     Over,
 }
 
-enum Claim {
+pub(super) enum Claim {
     Ours,
     Recorded,
 }
@@ -106,16 +106,6 @@ impl Words<'_> {
     pub(super) fn reason(&self, error: &CallError) -> String {
         self.say(&error.key, Value::Object(error.params.clone()))
     }
-
-    fn refusal(&self, refusal: &ProgramRefusal) -> String {
-        let detail = refusal.detail.as_deref();
-        let Some(detail) = detail.filter(|detail| !detail.is_empty()) else {
-            return self.say(ERROR_NOT_READY_UNNAMED, json!({ "key": refusal.key }));
-        };
-        let params = json!({ "detail": detail });
-        self.find(&refusal.key, &params)
-            .unwrap_or_else(|| self.say(ERROR_NOT_READY, params))
-    }
 }
 
 pub(super) fn enable_preview() -> FunctionDef {
@@ -134,7 +124,7 @@ pub(super) fn enable_preview() -> FunctionDef {
             let Some(setup) = &manifest.setup else {
                 return Ok(plain(&words, "keel.product.confirm.enable"));
             };
-            let offers = offered(&call_with(&call, ()), setup).await;
+            let offers = offered(&call_with(&call, ()), setup.programs).await;
             let told = (setup.tell)(&offers);
             let enabled = products::enabled(call.db())
                 .await
@@ -148,10 +138,13 @@ pub(super) fn enable_preview() -> FunctionDef {
             if let Some(refusal) = refused(&words, &told, &offers) {
                 return Ok(closed(&words, title, &told, &refusal));
             }
-            let first = told
-                .installs
-                .as_ref()
-                .map(|what| installs(&words, &words.phrase(what), &offers));
+            let first = told.installs.as_ref().map(|what| {
+                installs(
+                    |key, params| words.say(key, params),
+                    &words.phrase(what),
+                    &offers,
+                )
+            });
             let restarts = !loaded(&call, manifest.id)?;
             Ok(window(&words, title, first, &told.on, restarts))
         })
@@ -173,7 +166,7 @@ pub(super) fn disable_preview() -> FunctionDef {
             let Some(setup) = &manifest.setup else {
                 return Ok(plain(&words, "keel.product.confirm.disable"));
             };
-            let offers = offered(&call_with(&call, ()), setup).await;
+            let offers = offered(&call_with(&call, ()), setup.programs).await;
             let told = (setup.tell)(&offers);
             let restarts = loaded(&call, manifest.id)?;
             Ok(window(
@@ -239,14 +232,18 @@ fn paragraph(words: &Words<'_>, parts: &[Phrase]) -> Option<String> {
     (!said.is_empty()).then(|| said.join(" "))
 }
 
-fn installs(words: &Words<'_>, what: &str, offers: &[ProgramOffer]) -> String {
+pub(super) fn installs(
+    say: impl Fn(&str, Value) -> String,
+    what: &str,
+    offers: &[ProgramOffer],
+) -> String {
     let sum = |part: fn(&ProgramOffer) -> Option<u64>| offers.iter().map(part).sum::<Option<u64>>();
     match (sum(|offer| offer.download), sum(|offer| offer.disk)) {
-        (Some(download), Some(disk)) if disk > 0 => words.say(
+        (Some(download), Some(disk)) if disk > 0 => say(
             "keel.product.setup.installs_size",
             json!({ "what": what, "download": megabytes(download), "disk": megabytes(disk) }),
         ),
-        _ => words.say("keel.product.setup.installs", json!({ "what": what })),
+        _ => say("keel.product.setup.installs", json!({ "what": what })),
     }
 }
 
@@ -265,7 +262,7 @@ fn refused(words: &Words<'_>, told: &SetupWords, offers: &[ProgramOffer]) -> Opt
         None => offers
             .iter()
             .filter(|offer| offer.state != ProgramPresence::Installed)
-            .find_map(|offer| objection(words, offer))?,
+            .find_map(|offer| objection(|key, params| words.find(key, params), offer))?,
     };
     let refusal = KeelError::conflict(ERROR_REFUSED)
         .param("name", words.name())
@@ -273,33 +270,39 @@ fn refused(words: &Words<'_>, told: &SetupWords, offers: &[ProgramOffer]) -> Opt
     Some(refusal)
 }
 
-fn objection(words: &Words<'_>, offer: &ProgramOffer) -> Option<String> {
-    if let Some(refusal) = &offer.refusal {
-        return Some(words.refusal(refusal));
+pub(super) fn objection(
+    find: impl Fn(&str, &Value) -> Option<String>,
+    offer: &ProgramOffer,
+) -> Option<String> {
+    let say = |key: &str, params: Value| find(key, &params).unwrap_or_else(|| key.to_owned());
+    if let Some(ProgramRefusal { key, detail }) = &offer.refusal {
+        let Some(detail) = detail.as_deref().filter(|detail| !detail.is_empty()) else {
+            return Some(say(ERROR_NOT_READY_UNNAMED, json!({ "key": key })));
+        };
+        let params = json!({ "detail": detail });
+        let known = find(key, &params);
+        return Some(known.unwrap_or_else(|| say(ERROR_NOT_READY, params)));
     }
     if offer.allowed {
         return None;
     }
     Some(match &offer.missing {
-        Some(policy) if !policy.remove.is_empty() => words.say(
+        Some(policy) if !policy.remove.is_empty() => say(
             ERROR_DENIED,
             json!({ "key": policy.key, "remove": policy.remove.join(", ") }),
         ),
-        Some(policy) if !policy.add.is_empty() => words.say(
+        Some(policy) if !policy.add.is_empty() => say(
             ERROR_LACKING,
             json!({ "key": policy.key, "add": policy.add.join(", ") }),
         ),
-        _ => words.say(ERROR_NOT_ALLOWED, Value::Null),
+        _ => say(ERROR_NOT_ALLOWED, Value::Null),
     })
 }
 
-async fn offered(call: &Call<()>, setup: &ProductSetup) -> Vec<ProgramOffer> {
+pub(super) async fn offered(call: &Call<()>, wanted: &[&'static str]) -> Vec<ProgramOffer> {
     let asked = async {
         let programs = call.require::<dyn ProgramSetup>()?;
-        let asked = setup
-            .programs
-            .iter()
-            .map(|program| programs.preview(call, program));
+        let asked = wanted.iter().map(|program| programs.preview(call, program));
         join_all(asked)
             .await
             .into_iter()
@@ -310,19 +313,18 @@ async fn offered(call: &Call<()>, setup: &ProductSetup) -> Vec<ProgramOffer> {
         .unwrap_or_else(|_| Err(KeelError::unavailable(ERROR_SILENT)));
     answered.unwrap_or_else(|error| {
         tracing::warn!(
-            programs = ?setup.programs,
+            programs = ?wanted,
             error = %error,
-            "the window of a product goes without what its programs say"
+            "a window goes without what its programs say"
         );
         Vec::new()
     })
 }
 
-pub(super) async fn lacking(call: &Call<()>, setup: &ProductSetup) -> Option<Vec<String>> {
+pub(super) async fn lacking(call: &Call<()>, wanted: &[&'static str]) -> Option<Vec<&'static str>> {
     let asked = async {
         let programs = call.require::<dyn ProgramSetup>()?;
-        let asked = setup
-            .programs
+        let asked = wanted
             .iter()
             .map(|program| programs.presence(call, program));
         join_all(asked)
@@ -335,21 +337,20 @@ pub(super) async fn lacking(call: &Call<()>, setup: &ProductSetup) -> Option<Vec
         .unwrap_or_else(|_| Err(KeelError::unavailable(ERROR_SILENT)));
     match answered {
         Ok(states) => Some(
-            setup
-                .programs
+            wanted
                 .iter()
                 .zip(states)
                 .filter(|(_, state)| {
                     matches!(state, ProgramPresence::Absent | ProgramPresence::Partial)
                 })
-                .map(|(program, _)| (*program).to_owned())
+                .map(|(program, _)| *program)
                 .collect(),
         ),
         Err(error) => {
             tracing::warn!(
-                programs = ?setup.programs,
+                programs = ?wanted,
                 error = %error,
-                "it is not known whether the programs of a product are installed"
+                "it is not known whether the programs are installed"
             );
             None
         }
@@ -392,44 +393,65 @@ pub(super) async fn begin<P>(
     manifest: &ProductManifest,
     enabled: bool,
 ) -> Result<Id> {
-    let runner = call
-        .require::<dyn TaskRunner>()
-        .map_err(|_| KeelError::unavailable(TASKS_UNAVAILABLE_KEY))?;
-    let tx = call.tx()?;
-    let mut principal = call.principal().clone();
-    principal.scope = Scope::Functions(vec![SETUP.to_owned()]);
     let title = if enabled {
         "keel.product.setup.finish_title"
     } else {
         "keel.product.setup.on_title"
     };
-    let title =
-        TaskTitle::new(title)?.with("name", products::brand(manifest, &call.principal().lang))?;
-    let task = runner
-        .enqueue(
-            tx,
-            TaskSpec {
-                function: SETUP.to_owned(),
-                params: json!({ "id": manifest.id }),
-                principal,
-                class: CLASS.to_owned(),
-                sequence: Vec::new(),
-                resumable: true,
-                request_id: Some(call.request_id().to_owned()),
-            },
-        )
-        .await?;
-    runner.title(tx, task, title).await?;
-    let attempt = Attempt {
-        task,
-        at: call.require::<dyn Clock>()?.now(),
-        by: call.principal().login.clone(),
-        error: None,
+    let order = Order {
+        function: SETUP,
+        params: json!({ "id": manifest.id }),
+        title: TaskTitle::new(title)?
+            .with("name", products::brand(manifest, &call.principal().lang))?,
+        keys: vec![manifest.id.to_owned()],
+        pressed: Vec::new(),
     };
-    attempts.insert(manifest.id.to_owned(), attempt);
-    product_setup::write(tx, attempts).await.map_err(stored)?;
-    call.after_commit(move |_| async move { runner.wake(task).await });
-    Ok(task)
+    order.queue(call, attempts).await
+}
+
+pub(super) struct Order {
+    pub(super) function: &'static str,
+    pub(super) params: Value,
+    pub(super) title: TaskTitle,
+    pub(super) keys: Vec<String>,
+    pub(super) pressed: Vec<String>,
+}
+
+impl Order {
+    pub(super) async fn queue<P>(self, call: &Call<P>, attempts: &mut Attempts) -> Result<Id> {
+        let runner = call
+            .require::<dyn TaskRunner>()
+            .map_err(|_| KeelError::unavailable(TASKS_UNAVAILABLE_KEY))?;
+        let tx = call.tx()?;
+        let mut principal = call.principal().clone();
+        principal.scope = Scope::Functions(vec![self.function.to_owned()]);
+        let task = runner
+            .enqueue(
+                tx,
+                TaskSpec {
+                    function: self.function.to_owned(),
+                    params: self.params,
+                    principal,
+                    class: CLASS.to_owned(),
+                    sequence: Vec::new(),
+                    resumable: true,
+                    request_id: Some(call.request_id().to_owned()),
+                },
+            )
+            .await?;
+        runner.title(tx, task, self.title).await?;
+        let attempt = Attempt {
+            task,
+            at: call.require::<dyn Clock>()?.now(),
+            by: call.principal().login.clone(),
+            pressed: self.pressed,
+            error: None,
+        };
+        attempts.extend(self.keys.into_iter().map(|key| (key, attempt.clone())));
+        product_setup::write(tx, attempts).await.map_err(stored)?;
+        call.after_commit(move |_| async move { runner.wake(task).await });
+        Ok(task)
+    }
 }
 
 pub(super) fn setup() -> FunctionDef {
@@ -449,17 +471,13 @@ pub(super) fn setup() -> FunctionDef {
                 dispatcher: lifecycle::dispatcher(&call, SETUP)?,
                 principal: call.principal().clone(),
                 request_id: call.request_id().to_owned(),
-                product: call.params().id.clone(),
+                event: CHANGED,
+                about: json!({ "id": call.params().id }),
+                keys: vec![call.params().id.clone()],
             };
             let steps = call.require::<Steps>()?;
             let outcome = run(&call, task, &news, &steps).await;
-            steps.finish(task.id());
-            if let Err(error) = &outcome
-                && task.stop() != Some(TaskStop::Interrupted)
-            {
-                news.ended(task.id(), error).await;
-            }
-            outcome
+            news.close(task, &steps, outcome).await
         })
 }
 
@@ -483,8 +501,32 @@ async fn run(
         return Ok(done(false, restart));
     }
     if let Some(setup) = &manifest.setup {
-        install(call, task, news, steps, manifest, setup).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let words = Words {
+            texts: texts.as_ref(),
+            lang: &call.principal().lang,
+            manifest,
+        };
+        let refusal = |offers: &[ProgramOffer]| refused(&words, &(setup.tell)(offers), offers);
+        let recipe = Recipe {
+            asking: call_with(call, ()),
+            programs: call.require::<dyn ProgramSetup>()?,
+            wanted: setup.programs,
+            task,
+            news,
+            steps,
+        };
+        recipe.install(refusal).await?;
     }
+    let last = last_step(task, steps, PROGRESS_ENABLE).await?;
+    let changed = record(news, id, task.id(), restart).await?;
+    if let Err(error) = task.progress(last, Some(last), Some(PROGRESS_ENABLE)).await {
+        tracing::warn!(product = id, error = %error, "the last step of a product is not reported");
+    }
+    Ok(done(changed, restart))
+}
+
+pub(super) async fn last_step(task: &TaskHandle, steps: &Steps, message: &str) -> Result<u64> {
     if let Some(stop) = task.stop() {
         return Err(task.stopped(stop));
     }
@@ -492,13 +534,8 @@ async fn run(
         Some(Step { total, .. }) => total,
         None => 1,
     };
-    task.progress(last - 1, Some(last), Some(PROGRESS_ENABLE))
-        .await?;
-    let changed = news.record(task.id(), restart).await?;
-    if let Err(error) = task.progress(last, Some(last), Some(PROGRESS_ENABLE)).await {
-        tracing::warn!(product = id, error = %error, "the last step of a product is not reported");
-    }
-    Ok(done(changed, restart))
+    task.progress(last - 1, Some(last), Some(message)).await?;
+    Ok(last)
 }
 
 fn claim(attempts: &Attempts, enabled: bool, id: &str, task: Id) -> Result<Claim> {
@@ -509,95 +546,75 @@ fn claim(attempts: &Attempts, enabled: bool, id: &str, task: Id) -> Result<Claim
     }
 }
 
-async fn install(
-    call: &Call<ProductPick>,
-    task: &TaskHandle,
-    news: &News,
-    steps: &Arc<Steps>,
-    manifest: &'static ProductManifest,
-    setup: &ProductSetup,
-) -> Result<()> {
-    let recipe = Recipe {
-        asking: call_with(call, ()),
-        programs: call.require::<dyn ProgramSetup>()?,
-        setup,
-        task,
-        news,
-        steps,
-    };
-    let mut mark: Mark = task.resume_from()?.unwrap_or_default();
-    if let Some(job) = mark.job.take() {
-        match recipe.follow(&job, &mark.done).await {
-            Ok(()) => {
-                mark.done.push(job.program);
-                task.checkpoint(&mark).await?;
-            }
-            Err(error) if error.code() == ErrorCode::NotFound => {
-                task.log(&format!(
-                    "the job {} of {} is not known any more, so its steps are checked again",
-                    job.id, job.program
-                ))
-                .await?;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    let mut offers = Vec::new();
-    for program in setup.programs {
-        if !mark.done.iter().any(|done| done == program) {
-            offers.push(recipe.preview(program).await?);
-        }
-    }
-    if offers.is_empty() {
-        return Ok(());
-    }
-    let texts = call.require::<dyn Texts>()?;
-    let words = Words {
-        texts: texts.as_ref(),
-        lang: &call.principal().lang,
-        manifest,
-    };
-    if let Some(refusal) = refused(&words, &(setup.tell)(&offers), &offers) {
-        return Err(refusal);
-    }
-    for offer in offers {
-        if offer.state == ProgramPresence::Installed {
-            task.log(&format!("{} is installed already", offer.program))
-                .await?;
-            continue;
-        }
-        if let Some(stop) = task.stop() {
-            return Err(task.stopped(stop));
-        }
-        let id = recipe
-            .programs
-            .start(&recipe.asking, &offer.program)
-            .await?;
-        let job = Job {
-            program: offer.program,
-            id,
-            state: None,
-        };
-        mark.job = Some(job.clone());
-        task.checkpoint(&mark).await?;
-        recipe.follow(&job, &mark.done).await?;
-        mark.job = None;
-        mark.done.push(job.program);
-        task.checkpoint(&mark).await?;
-    }
-    Ok(())
-}
-
-struct Recipe<'a> {
-    asking: Call<()>,
-    programs: Arc<dyn ProgramSetup>,
-    setup: &'a ProductSetup,
-    task: &'a TaskHandle,
-    news: &'a News,
-    steps: &'a Arc<Steps>,
+pub(super) struct Recipe<'a> {
+    pub(super) asking: Call<()>,
+    pub(super) programs: Arc<dyn ProgramSetup>,
+    pub(super) wanted: &'a [&'static str],
+    pub(super) task: &'a TaskHandle,
+    pub(super) news: &'a News,
+    pub(super) steps: &'a Arc<Steps>,
 }
 
 impl Recipe<'_> {
+    pub(super) async fn install(
+        &self,
+        refused: impl Fn(&[ProgramOffer]) -> Option<KeelError> + Send,
+    ) -> Result<()> {
+        let task = self.task;
+        let mut mark: Mark = task.resume_from()?.unwrap_or_default();
+        if let Some(job) = mark.job.take() {
+            match self.follow(&job, &mark.done).await {
+                Ok(()) => {
+                    mark.done.push(job.program);
+                    task.checkpoint(&mark).await?;
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    task.log(&format!(
+                        "the job {} of {} is not known any more, so its steps are checked again",
+                        job.id, job.program
+                    ))
+                    .await?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let mut offers = Vec::new();
+        for program in self.wanted {
+            if !mark.done.iter().any(|done| done == program) {
+                offers.push(self.preview(program).await?);
+            }
+        }
+        if offers.is_empty() {
+            return Ok(());
+        }
+        if let Some(refusal) = refused(&offers) {
+            return Err(refusal);
+        }
+        for offer in offers {
+            if offer.state == ProgramPresence::Installed {
+                task.log(&format!("{} is installed already", offer.program))
+                    .await?;
+                continue;
+            }
+            if let Some(stop) = task.stop() {
+                return Err(task.stopped(stop));
+            }
+            let id = self.programs.start(&self.asking, &offer.program).await?;
+            let job = Job {
+                program: offer.program,
+                id,
+                state: None,
+            };
+            mark.job = Some(job.clone());
+            task.checkpoint(&mark).await?;
+            self.follow(&job, &mark.done).await?;
+            mark.job = None;
+            mark.done.push(job.program);
+            task.checkpoint(&mark).await?;
+        }
+        Ok(())
+    }
+
     async fn preview(&self, program: &str) -> Result<ProgramOffer> {
         let mut waited = Duration::ZERO;
         loop {
@@ -616,7 +633,7 @@ impl Recipe<'_> {
     }
 
     async fn follow(&self, job: &Job, done: &[String]) -> Result<()> {
-        let programs = self.setup.programs;
+        let programs = self.wanted;
         let nth = programs
             .iter()
             .take_while(|program| **program != job.program)
@@ -642,15 +659,17 @@ pub(super) fn loaded<P>(call: &Call<P>, id: &str) -> Result<bool> {
 }
 
 #[derive(Clone)]
-struct News {
-    dispatcher: Dispatcher,
-    principal: Principal,
-    request_id: String,
-    product: String,
+pub(super) struct News {
+    pub(super) dispatcher: Dispatcher,
+    pub(super) principal: Principal,
+    pub(super) request_id: String,
+    pub(super) event: &'static str,
+    pub(super) about: Value,
+    pub(super) keys: Vec<String>,
 }
 
 impl News {
-    fn unit(&self) -> Unit<'_> {
+    pub(super) fn unit(&self) -> Unit<'_> {
         Unit {
             module: "keel",
             principal: &self.principal,
@@ -659,15 +678,30 @@ impl News {
         }
     }
 
-    async fn moved(&self) {
+    pub(super) async fn close<T>(
+        &self,
+        task: &TaskHandle,
+        steps: &Steps,
+        outcome: Result<T>,
+    ) -> Result<T> {
+        steps.finish(task.id());
+        if let Err(error) = &outcome
+            && task.stop() != Some(TaskStop::Interrupted)
+        {
+            self.ended(task.id(), error).await;
+        }
+        outcome
+    }
+
+    pub(super) async fn moved(&self) {
         let told = self
             .dispatcher
             .unit(self.unit(), (), |call: Call<()>| async move {
-                call.emit(CHANGED, &json!({ "id": self.product }))
+                call.emit(self.event, &self.about)
             })
             .await;
         if let Err(error) = told {
-            tracing::warn!(product = self.product, error = %error, "a step of a product is not announced");
+            tracing::warn!(about = %self.about, error = %error, "a step of an installation is not announced");
         }
     }
 
@@ -677,57 +711,62 @@ impl News {
             .unit(self.unit(), (), |call: Call<()>| async move {
                 let tx = call.tx()?;
                 let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
-                if let Some(attempt) = attempts.get_mut(&self.product)
-                    && attempt.task == task
-                {
-                    attempt.error = Some(reason.to_call_error());
+                let mut ours = 0;
+                for key in &self.keys {
+                    if let Some(attempt) = attempts.get_mut(key)
+                        && attempt.task == task
+                    {
+                        attempt.error = Some(reason.to_call_error());
+                        ours += 1;
+                    }
+                }
+                if ours > 0 {
                     product_setup::write(tx, &attempts).await.map_err(stored)?;
                 }
-                call.emit(CHANGED, &json!({ "id": self.product }))
+                call.emit(self.event, &self.about)
             })
             .await;
         if let Err(error) = kept {
             tracing::error!(
-                product = self.product,
+                about = %self.about,
                 reason = %reason,
                 error = %error,
-                "the reason a product was not turned on is not kept"
+                "the reason it was not turned on is not kept"
             );
         }
     }
+}
 
-    async fn record(&self, task: Id, restart: bool) -> Result<bool> {
-        let mut changed = false;
-        let outcome = &mut changed;
-        self.dispatcher
-            .unit(self.unit(), (), |call: Call<()>| async move {
-                let id = self.product.as_str();
-                let tx = call.tx()?;
-                let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
-                let enabled = products::enabled(tx).await.map_err(stored)?;
-                if let Claim::Recorded = claim(&attempts, enabled.contains_key(id), id, task)? {
-                    return Ok(());
-                }
-                let now = call.require::<dyn Clock>()?.now();
-                attempts.remove(id);
-                product_setup::write(tx, &attempts).await.map_err(stored)?;
-                *outcome = products::enable(tx, id, &self.principal.login, now)
-                    .await
-                    .map_err(stored)?;
-                if restart {
-                    restart_after(&call, id).await?;
-                }
-                call.emit(CHANGED, &json!({ "id": id }))
-            })
-            .await?;
-        tracing::info!(
-            product = self.product,
-            by = self.principal.login,
-            changed,
-            "the programs of the product are installed and the product is on"
-        );
-        Ok(changed)
-    }
+async fn record(news: &News, id: &str, task: Id, restart: bool) -> Result<bool> {
+    let mut changed = false;
+    let outcome = &mut changed;
+    news.dispatcher
+        .unit(news.unit(), (), |call: Call<()>| async move {
+            let tx = call.tx()?;
+            let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
+            let enabled = products::enabled(tx).await.map_err(stored)?;
+            if let Claim::Recorded = claim(&attempts, enabled.contains_key(id), id, task)? {
+                return Ok(());
+            }
+            let now = call.require::<dyn Clock>()?.now();
+            attempts.remove(id);
+            product_setup::write(tx, &attempts).await.map_err(stored)?;
+            *outcome = products::enable(tx, id, &news.principal.login, now)
+                .await
+                .map_err(stored)?;
+            if restart {
+                restart_after(&call, id).await?;
+            }
+            call.emit(CHANGED, &json!({ "id": id }))
+        })
+        .await?;
+    tracing::info!(
+        product = id,
+        by = news.principal.login,
+        changed,
+        "the programs of the product are installed and the product is on"
+    );
+    Ok(changed)
 }
 
 async fn restart_after(call: &Call<()>, id: &str) -> Result<()> {

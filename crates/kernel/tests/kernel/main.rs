@@ -6,6 +6,7 @@ mod cipher;
 mod component_functions;
 mod component_programs;
 mod component_services;
+mod component_setup;
 mod components;
 mod descriptors;
 mod disconnect;

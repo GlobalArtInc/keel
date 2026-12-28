@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 use super::apt::{self, Action};
 use super::catalogue::{Inventory, Kind, Presence, Program};
 use super::grant::Grant;
+use super::recipe::check;
 use super::{
     Order, clients_server, inventory_within, known, mariadb_unfinished, missing, names_containers,
-    recipe, supported, worker,
+    supported, worker,
 };
 use crate::node;
 use crate::policy::Policy;
@@ -102,11 +103,11 @@ impl Seen {
             return;
         }
         let mut order = Order::of(program, Vec::new(), program.release.to_owned());
-        if program.kind == Kind::Setup {
+        if let Kind::Setup(recipe) = program.kind {
             if self.state == Presence::Installed {
                 self.state = Presence::Partial;
             }
-            let checked = match clock.left().and_then(|left| recipe::check(policy, left)) {
+            let checked = match clock.left().and_then(|left| check(policy, recipe, left)) {
                 Ok(checked) => checked,
                 Err(failure) if failure.key == ERROR_TIMEOUT => {
                     unknown(program, "the check of the server", &failure);
@@ -195,7 +196,7 @@ fn surveyed(
             inventory.with_mariadb_unfinished(mariadb_unfinished(policy)?),
             None,
         ),
-        Kind::Setup => (inventory.with_containers(names_containers(policy)), None),
+        Kind::Setup(_) => (inventory.with_containers(names_containers(policy)), None),
         Kind::Packages | Kind::Php => (inventory, None),
     })
 }

@@ -1,0 +1,285 @@
+use keel_kernel::Composition;
+use keel_sdk::prelude::*;
+use keel_sdk::system::TaskSpec;
+use keel_sdk::{
+    ComponentServices, ProgramPolicy, Registrar, ServiceNow, ServiceOutcome, ServiceTarget,
+};
+use keel_types::Scope;
+
+use crate::product_setup::{Bench, CRANE, TASKS, bench_of};
+
+const EN: &str = r#"{ "yard": { "brand": "Yard", "component": {
+    "lift": "Lift", "gate": "Gate", "port": "Port", "keeps": "Loads are kept."
+} } }"#;
+const LIST: &str = "keel.component.list";
+const ON: &str = "keel.component.on";
+const ON_PREVIEW: &str = "keel.component.on_preview";
+const OFF: &str = "keel.component.off";
+const SETUP: &str = "keel.component.setup";
+const SETTLE: &str = "keel.component.settle";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Nothing {}
+
+struct Unit(String);
+
+#[async_trait]
+impl ComponentServices for Unit {
+    fn names(&self) -> Vec<String> {
+        vec![self.0.clone()]
+    }
+
+    async fn look(&self, _: Call<()>) -> Result<Vec<ServiceNow>> {
+        Ok(vec![ServiceNow {
+            name: self.0.clone(),
+            running: true,
+            enabled: Some(true),
+        }])
+    }
+
+    async fn bring(
+        &self,
+        _: Call<()>,
+        _: ServiceTarget,
+        _: &[String],
+    ) -> Result<Vec<ServiceOutcome>> {
+        Ok(Vec::new())
+    }
+}
+
+static YARD: ModuleDef = ModuleDef {
+    id: "yard",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r: &mut Registrar| {
+        for name in ["yard.lift.list", "yard.gate.list", "yard.port.list"] {
+            r.function(
+                function::<Nothing, Nothing>(name)
+                    .kind(Kind::Get)
+                    .level(Level::Admin)
+                    .unowned()
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            );
+        }
+        let part = |name: &str| {
+            ComponentDef::new(&format!("yard.{name}"), &format!("yard.component.{name}"))
+                .switch("yard.component.keeps", Unit(name.to_owned()))
+        };
+        r.contribute(part("lift").order(10).installs(&["podman"]))
+            .contribute(part("gate").order(20))
+            .contribute(
+                part("port")
+                    .order(30)
+                    .needs(["yard.gate"])
+                    .installs(&["podman"]),
+            )
+            .i18n("en", EN);
+        Ok(())
+    },
+};
+
+static BUNDLE: ProductManifest = ProductManifest {
+    id: "yard",
+    name: "yard.brand",
+    version: "0.1.0",
+    api: keel_types::DESCRIPTOR_VERSION,
+    brand: Brand {
+        logo: "yard.logo",
+        hue: 30,
+        chroma: 0.12,
+    },
+    modules: &[&YARD],
+    companion: false,
+    bridges: &[],
+    menu: &[],
+    levels: LevelLabels {
+        labels: &[],
+        disabled: &[],
+    },
+    account_kinds: &[],
+    i18n: &[],
+    assets: &[],
+    setup: None,
+};
+
+fn pick(ids: &[&str]) -> Value {
+    json!({ "ids": ids })
+}
+
+async fn yard() -> Bench {
+    let composition = Composition::new()
+        .module(&TASKS)
+        .module(&CRANE)
+        .product(&BUNDLE)
+        .enabled(["yard"]);
+    let bench = bench_of(composition).await;
+    bench.data(OFF, pick(&["yard.lift"])).await;
+    bench
+}
+
+async fn press(bench: &Bench) -> (Id, TaskSpec) {
+    let answer = bench.data(ON, pick(&["yard.lift"])).await;
+    let task = bench.crane.queued(SETUP).pop().expect("the task is queued");
+    let expected = json!({ "ids": ["yard.lift"], "changed": false, "task": { "id": task.0 } });
+    assert_eq!(answer, expected);
+    task
+}
+
+async fn row(bench: &Bench) -> [Value; 3] {
+    row_of(bench, "yard.lift").await
+}
+
+async fn row_of(bench: &Bench, id: &str) -> [Value; 3] {
+    let page = bench.data(LIST, json!({})).await;
+    let rows = page["data"].as_array().expect("the rows");
+    let row = rows.iter().find(|row| row["id"] == id).expect("the row");
+    ["state", "installs", "taskId"].map(|key| row[key].clone())
+}
+
+#[tokio::test]
+async fn one_press_installs_what_is_missing_then_turns_the_component_on_and_starts_its_services() {
+    let bench = yard().await;
+    assert_eq!(row(&bench).await, [json!("off"), json!(true), Value::Null]);
+    assert_eq!(
+        bench.data(ON_PREVIEW, pick(&["yard.lift"])).await,
+        json!({
+            "title": "Turn on Lift",
+            "items": ["Installed: Lift. 31 MB to download, 118 MB on the disk", "At the end the services start, and from then on they start with the server"]
+        })
+    );
+    let task = press(&bench).await;
+    assert_eq!(press(&bench).await.0, task.0);
+    assert_eq!(bench.crane.queued(SETUP).len(), 1);
+    let scope = Scope::Functions(vec![SETUP.to_owned()]);
+    assert_eq!((&task.1.principal.scope, task.1.resumable), (&scope, true));
+    let installing = [json!("installing"), Value::Null, json!(task.0)];
+    assert_eq!(row(&bench).await, installing);
+    for (func, ids) in [
+        (OFF, &["yard.lift"][..]),
+        (ON, &["yard.lift", "yard.port"][..]),
+    ] {
+        let (key, params) = bench.refusal(func, pick(ids)).await;
+        assert_eq!(key, "keel.product.error.installing", "{func}");
+        assert_eq!(params["task"], json!(task.0), "{func}");
+    }
+
+    let settles = bench.crane.queued(SETTLE).len();
+    let done = bench.run(&task, None).await.0.expect("the component is on");
+    assert_eq!(done["changed"], json!(true));
+    assert_eq!(row(&bench).await, [json!("on"), Value::Null, Value::Null]);
+    let queued = bench.crane.queued(SETTLE);
+    assert_eq!(queued.len(), settles + 1);
+    let raise = json!({ "ids": ["yard.lift"], "raise": true });
+    assert_eq!(queued.last().map(|(_, spec)| &spec.params), Some(&raise));
+
+    bench.data(OFF, pick(&["yard.lift"])).await;
+    let answer = bench.data(ON, pick(&["yard.lift"])).await;
+    assert_eq!(
+        (&answer["changed"], &answer["task"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(bench.crane.queued(SETUP).len(), 1);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_installation_leaves_the_component_off_with_the_reason_until_the_next_press() {
+    let bench = yard().await;
+    let settle = bench.crane.queued(SETTLE).pop().expect("the services stop");
+    bench.run(&settle, None).await.0.expect("nothing answers");
+    for step in ["start", "follow"] {
+        bench.crane.inner().fails = Some(step);
+        let task = press(&bench).await;
+        bench.run(&task, None).await.0.expect_err(step);
+        let failed = [json!("failed"), json!(true), json!(task.0)];
+        assert_eq!(row(&bench).await, failed, "{step}");
+        let page = bench.data(LIST, json!({})).await;
+        let running = json!("Off, lift is still running");
+        assert_eq!(page["data"][0]["stateText"], running, "{step}");
+        let notice = &page["notice"];
+        assert_eq!(notice["title"], json!("Lift was not turned on"));
+        assert_eq!(notice["open"]["params"]["id"], json!(task.0));
+        let text = notice["text"].as_str().expect("the reason");
+        assert!(text.starts_with("Reason: "), "{text}");
+    }
+    bench.crane.inner().fails = None;
+    let task = press(&bench).await;
+    bench.run(&task, None).await.0.expect("the repeat succeeds");
+    assert_eq!(row(&bench).await[0], json!("on"));
+    assert_eq!(bench.data(LIST, json!({})).await["notice"], Value::Null);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_component_with_nothing_to_install_is_held_while_its_neighbour_installs_and_bears_no_mark_of_it()
+ {
+    let bench = yard().await;
+    bench.data(OFF, pick(&["yard.gate"])).await;
+    let pair = pick(&["yard.gate", "yard.port"]);
+    bench.crane.inner().fails = Some("follow");
+    let answer = bench.data(ON, pair.clone()).await;
+    let task = bench.crane.queued(SETUP).pop().expect("the task is queued");
+    assert_eq!(answer["task"]["id"], json!(task.0));
+    assert_eq!(bench.data(ON, pair).await, answer);
+    bench.run(&task, None).await.0.expect_err("the port fails");
+    let off = [json!("off"), Value::Null, Value::Null];
+    assert_eq!(row_of(&bench, "yard.gate").await, off);
+
+    let answer = bench.data(ON, pick(&["yard.gate"])).await;
+    assert_eq!(
+        (&answer["changed"], &answer["task"]),
+        (&json!(true), &Value::Null)
+    );
+    let on = [json!("on"), Value::Null, Value::Null];
+    assert_eq!(row_of(&bench, "yard.gate").await, on);
+    let left = [json!("unfinished"), json!(true), json!(task.0)];
+    assert_eq!(row_of(&bench, "yard.port").await, left);
+
+    bench.data(ON, pick(&["yard.port"])).await;
+    let task = bench
+        .crane
+        .queued(SETUP)
+        .pop()
+        .expect("the port is repeated");
+    let (key, params) = bench.refusal(OFF, pick(&["yard.gate"])).await;
+    assert_eq!(key, "keel.product.error.installing");
+    assert_eq!(
+        (&params["name"], &params["task"]),
+        (&json!("Port"), &json!(task.0))
+    );
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn what_the_server_forbids_or_another_component_lacks_is_said_before_anything_changes() {
+    let bench = yard().await;
+    bench.data(OFF, pick(&["yard.gate"])).await;
+    for func in [ON, ON_PREVIEW] {
+        let (key, params) = bench.refusal(func, pick(&["yard.port"])).await;
+        assert_eq!(key, "keel.component.error.needs", "{func}");
+        assert_eq!(params["component"], json!("yard.gate"), "{func}");
+    }
+    assert!(bench.crane.queued(SETUP).is_empty());
+
+    bench.crane.inner().missing = Some(ProgramPolicy {
+        key: "software.deny".to_owned(),
+        add: Vec::new(),
+        remove: vec!["podman".to_owned()],
+    });
+    let window = bench.data(ON_PREVIEW, pick(&["yard.lift"])).await;
+    assert_eq!(window["refused"], json!(true));
+    let banner = window["banner"].as_str().expect("the reason");
+    assert!(
+        banner.starts_with("Lift cannot be turned on: root forbade podman on this server"),
+        "{banner}"
+    );
+    let task = press(&bench).await;
+    bench.crane.asked();
+    let refused = bench.run(&task, None).await.0.expect_err("refused");
+    assert_eq!(refused.key(), "keel.product.error.refused");
+    assert_eq!(bench.crane.asked(), ["preview"]);
+    assert_eq!(row(&bench).await[0], json!("failed"));
+    bench.finish().await;
+}

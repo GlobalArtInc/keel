@@ -281,7 +281,7 @@ async fn standing(
         Fate::Cancelled(_) | Fate::Over => None,
     };
     if on {
-        let lacks = lacking(&call_with(call, ()), setup).await;
+        let lacks = lacking(&call_with(call, ()), setup.programs).await;
         let lacks = lacks.is_some_and(|programs| !programs.is_empty());
         if !lacks && trouble.is_none() {
             return Ok((row, None));
@@ -345,7 +345,7 @@ pub fn enable() -> FunctionDef {
             let Some(setup) = &manifest.setup else {
                 return change(&call, id, ProductState::Enabled, false).await;
             };
-            let lacks = lacking(&call_with(&call, ()), setup).await;
+            let lacks = lacking(&call_with(&call, ()), setup.programs).await;
             let tx = call.tx()?;
             let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
             let on = products::enabled(tx)
@@ -363,10 +363,12 @@ pub fn enable() -> FunctionDef {
                 }
                 let needs = ProductNeeds {
                     checked: lacks.is_some(),
-                    programs: lacks.unwrap_or_else(|| {
-                        let all = setup.programs.iter();
-                        all.map(|program| (*program).to_owned()).collect()
-                    }),
+                    programs: lacks
+                        .as_deref()
+                        .unwrap_or(setup.programs)
+                        .iter()
+                        .map(|program| (*program).to_owned())
+                        .collect(),
                 };
                 return Ok(ProductChange {
                     needs: (!needs.programs.is_empty()).then_some(needs),

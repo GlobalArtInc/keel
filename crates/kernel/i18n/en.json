@@ -125,6 +125,7 @@
         "modules": "Modules",
         "off": "Turn off",
         "on": "Turn on",
+        "on_install": "Turn on",
         "remove": "Remove"
       },
       "column": {
@@ -137,6 +138,7 @@
       "error": {
         "addresses": "The addresses of this server cannot be read: {reason}",
         "carries_panel": "{name} cannot be stopped: the panel itself opens through it, since trusted_proxies in its configuration names {proxy}, and that is this server. The panel would close with it. {name} can only be hidden, with this command on the server as root: runuser -u keel -- keel ctl keel.component.off ids='[\"{id}\"]' hide=true",
+        "inline": "The programs of a component are installed in a task, never inline",
         "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
         "not_started": "{services} did not start. The log of the task says why",
         "not_stopped": "{services} did not stop. The log of the task says why",
@@ -186,11 +188,19 @@
       "settle": {
         "title": "Stop or start the services of components"
       },
+      "setup": {
+        "failed_text": "It is still off. Press Turn on again: finished steps are not repeated.",
+        "progress": "Turning the components on",
+        "starts": "At the end the services start, and from then on they start with the server",
+        "unfinished_text": "Press Turn on to try again: finished steps are not repeated."
+      },
       "state": {
         "absent": "Not installed",
+        "failed": "Not turned on",
         "hidden": "Hidden",
         "hiddenWith": "Hidden with {name}",
         "installed": "Installed",
+        "installing": "Installing",
         "off": "Off",
         "offBoot": "Off, {services} starts again with the server",
         "offBoot_many": "Off, {services} start again with the server",
@@ -199,6 +209,7 @@
         "offUnknown": "Off, the state of {services} is unknown",
         "offWith": "Off with {name}",
         "on": "On",
+        "onAbsent": "On, its programs are not installed",
         "onNoBoot": "On, {services} does not start with the server",
         "onNoBoot_many": "On, {services} do not start with the server",
         "onStopped": "On, {services} is stopped",
@@ -208,7 +219,8 @@
         "running": "Running",
         "starting": "Starting {services}",
         "stopped": "Stopped",
-        "stopping": "Stopping {services}"
+        "stopping": "Stopping {services}",
+        "unfinished": "On, not finished"
       }
     },
     "confirm": {

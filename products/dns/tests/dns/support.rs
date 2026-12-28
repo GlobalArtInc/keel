@@ -79,6 +79,10 @@ impl Site {
             ),
         );
         site.stub(
+            "dpkg-query",
+            "for name in bind9 bind9-utils bind9-dnsutils; do printf '%s\\tii \\t1:9.20.11-4+deb13u1\\n' \"$name\"; done",
+        );
+        site.stub(
             "systemctl",
             &format!(
                 "echo \"$@\" >> {calls}\ncase $1 in\n  show) state=active; boot=enabled; if [ -f {stopped} ]; then state=inactive; boot=disabled; fi; printf 'LoadState=loaded\\nActiveState=%s\\nUnitFileState=%s\\n' $state $boot;;\n  reload) if [ -f {stopped} ]; then echo \"$2.service is not active, cannot reload.\" >&2; exit 1; fi;;\n  disable) : > {stopped};;\n  enable) rm -f {stopped};;\nesac\nexit 0",
@@ -108,7 +112,7 @@ impl Site {
   checks: {{ named.check: [\"{bin}/named-checkconf\", \"-z\"] }}
   products:
     dns: {{ drop_in_prefix: keel-dns- }}
-  tools: {{ systemctl: {bin}/systemctl, getent: {bin}/getent }}
+  tools: {{ systemctl: {bin}/systemctl, getent: {bin}/getent, dpkg_query: {bin}/dpkg-query }}
 ",
             zones = self.path("zones").display(),
             named = self.path("named").display(),

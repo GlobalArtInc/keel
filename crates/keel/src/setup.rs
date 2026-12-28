@@ -19,7 +19,6 @@ use tempfile::NamedTempFile;
 const RUN: &str = "/run";
 const MARKS: &str = "/run/keel-setup";
 const LOCK: &str = "/run/keel-setup/lock";
-const NOTES: &str = "/var/lib/keel-setup";
 const USERS: &str = "/etc/passwd";
 const GROUPS: &str = "/etc/group";
 const START: &str = "start";
@@ -36,6 +35,7 @@ const ENVIRONMENT: [(&str, &str); 4] = [
 const APT_GET: &str = "apt-get";
 const DPKG_QUERY: &str = "dpkg-query";
 const SYSTEMCTL: &str = "systemctl";
+pub const BY_NAME_ALONE: &str = "APT::Cmd::Pattern-Only=true";
 const INSTALL: [&str; 15] = [
     "install",
     "--yes",
@@ -43,7 +43,7 @@ const INSTALL: [&str; 15] = [
     "--no-install-recommends",
     "--no-remove",
     "-o",
-    "APT::Cmd::Pattern-Only=true",
+    BY_NAME_ALONE,
     "-o",
     "Dpkg::Use-Pty=0",
     "-o",
@@ -440,21 +440,6 @@ impl<'a> Setup<'a> {
             .map_err(at(&path))?;
         names.sort_unstable();
         Ok(names)
-    }
-
-    pub fn note(&self, what: &str) -> Result<(), Fault> {
-        let notes = self.path(NOTES);
-        private(&notes)?;
-        settled(&notes)?;
-        let note = notes.join(what);
-        File::create(&note)
-            .and_then(|note| note.sync_all())
-            .map_err(at(&note))?;
-        settled(&note)
-    }
-
-    pub fn is_noted(&self, what: &str) -> Result<bool, Fault> {
-        is_taken(&self.path(NOTES).join(what))
     }
 
     pub fn file(&self, file: &'static str) -> Result<Found, Fault> {

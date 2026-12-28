@@ -27,6 +27,7 @@ pub(crate) fn definition() -> ComponentDef {
             NameServer(component_services(PRODUCT, [SERVICE])),
         )
         .programs(component_programs(PRODUCT, ["bind"]))
+        .installs(&["bind"])
 }
 
 #[async_trait]
