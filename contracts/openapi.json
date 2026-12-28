@@ -6578,7 +6578,6 @@
                   },
                   "customerData": {
                     "type": "boolean",
-                    "default": false,
                     "x-ui": {
                       "control": "checkbox",
                       "caption": "backup.schedule.caption.customerData",
@@ -6613,8 +6612,7 @@
                     "type": "integer",
                     "format": "uint32",
                     "minimum": 0,
-                    "maximum": 365,
-                    "default": 0
+                    "maximum": 365
                   }
                 },
                 "required": [
@@ -8298,7 +8296,6 @@
                   },
                   "addressing": {
                     "$ref": "#/components/schemas/BackupStorageAddressing",
-                    "default": "auto",
                     "x-ui": {
                       "control": "switcher",
                       "help": "backup.storage.help.addressing"
@@ -8328,7 +8325,6 @@
                   },
                   "encrypt": {
                     "type": "boolean",
-                    "default": true,
                     "x-ui": {
                       "help": "backup.storage.help.encrypt"
                     }

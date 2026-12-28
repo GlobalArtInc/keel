@@ -343,6 +343,46 @@ async fn a_storage_is_checked_kept_sealed_and_told_without_its_secret() {
 }
 
 #[tokio::test]
+async fn an_edit_of_a_storage_keeps_what_it_does_not_name_and_an_empty_value_clears() {
+    let harness = boot().await;
+    let bucket = "unnamed-copies";
+    let cold = json!({ "storageClass": "GLACIER_IR" });
+    let created = data(&harness, CREATE, with(given(bucket), cold)).await;
+    let id = &created["id"];
+    let named = |changes: Value| {
+        let least = json!({
+            "id": id, "name": "Renamed", "endpoint": "s3.example.com", "bucket": bucket,
+            "accessKey": ACCESS,
+        });
+        with(least, changes)
+    };
+    let sealing = async || {
+        let opened = data(&harness, GET, json!({ "id": id })).await;
+        json!([opened["encrypt"], opened["keyed"]])
+    };
+    data(&harness, UPDATE, named(json!({}))).await;
+    let place = format!("Renamed|https://s3.example.com/|{bucket}");
+    let kept = format!("{place}|server1|{REGION}|host|GLACIER_IR|{ACCESS}|1099511627776|works");
+    assert_eq!(stored(&harness).await, [kept]);
+    assert_eq!(sealing().await, json!([false, false]));
+    assert_eq!(asked(bucket).len(), 1);
+
+    let empty = json!({ "folder": null, "limitGib": null, "storageClass": "" });
+    data(&harness, UPDATE, named(empty)).await;
+    let cleared = format!("{place}||{REGION}|host|{ACCESS}|works");
+    assert_eq!(stored(&harness).await, [cleared]);
+
+    let password = json!({ "password": "correct horse battery", "saved": true });
+    data(&harness, UPDATE, named(password)).await;
+    assert_eq!(sealing().await, json!([true, true]));
+    data(&harness, UPDATE, named(json!({}))).await;
+    assert_eq!(sealing().await, json!([true, true]));
+    data(&harness, UPDATE, named(json!({ "encrypt": false }))).await;
+    assert_eq!(sealing().await, json!([false, true]));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_secret_never_goes_to_another_address_bucket_or_access_key() {
     let harness = boot().await;
     let bucket = "kept-copies";
