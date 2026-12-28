@@ -1,3 +1,4 @@
+mod address;
 mod command;
 mod section;
 mod service;

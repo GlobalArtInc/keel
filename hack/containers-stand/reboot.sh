@@ -12,6 +12,7 @@ ships; run.sh puts them there.
 
 before: with podman on an empty server and with docker beside Docker of Debian,
 keel containers setup prepares the server, its second run changes nothing, and
+keel containers address opens the ports on the address of the machine for the panel alone, and
 the test binary makes six containers: a wanted one with a port on the site address
 and one on 127.0.0.1, an older one that was given no name in its network, one with a port
 on 127.0.0.1 a person stopped, one with such a port that falls at once, one that ends and one
@@ -29,7 +30,7 @@ the server itself, a process of another user that takes the port of the stopped 
 falling one gets no connection until the rules are deleted, they come back, and a neighbour of
 the server reaches neither port and reaches them without the rules. run.sh then
 reaches the port from outside the machine as the address of the panel.
-stranger: the panel gets another address, so run.sh becomes a stranger.
+stranger: keel containers address gives the panel another address, so run.sh becomes a stranger.
 leave: the containers and the rules outlive the service, and uninstall.sh stops the
 containers, keeps them and the port of the name server of Podman, and removes the
 services and the rules.
@@ -135,6 +136,10 @@ service_said_later() { said_later "$(journalctl --no-pager -b -u keel-containers
 podman_is_new() {
   systemctl is-active keel-podman.service && [ "$(moment keel-podman.service MainPID)" != "$1" ]
 }
+service_is_new() {
+  systemctl is-active keel-containers.service \
+    && [ "$(moment keel-containers.service MainPID)" != "$1" ]
+}
 finds_by_name() {
   local asking
   asking=$("$engine" ps --format '{{.Names}}' | grep '^asking-') || return 1
@@ -159,6 +164,17 @@ names() {
     verdict N1 "BIND beside Podman" "it has taken $gateway:53" "it does not listen on $gateway:53" \
       eventually 30 listens named 53 "$gateway"
   fi
+}
+
+addresses() {
+  local panel=$1 earlier again
+  earlier=$(moment keel-containers.service MainPID)
+  run_fact "$KEEL" containers address --site "$SITE" --panel "$panel"
+  verdict S1 "the service after the address $panel of the panel" "it is restarted" \
+    "it is not restarted" service_is_new "$earlier"
+  again=$("$KEEL" containers address --site "$SITE" --panel "$panel" 2>>"$STAND_LOG")
+  verdict S1 "the same addresses once more" "nothing to change" "it said: ${again//$'\n'/; }" \
+    test "$again" = "nothing to change"
 }
 
 names_move() {
@@ -266,8 +282,7 @@ before() {
   verdict S1 "setup once more" "nothing to change" "it said: ${again//$'\n'/; }" \
     test "$again" = "nothing to change"
 
-  sed -i -E "s|^( +)shared_ids: .*|&\n\1site_address: $SITE\n\1panel_addresses: [$PANEL]|" "$POLICY"
-  run_fact systemctl restart keel-containers.service
+  addresses "$PANEL"
   local shared=refuse policy
   if [ "$engine" = docker ]; then
     shared=accept
@@ -336,8 +351,7 @@ after() {
 }
 
 stranger() {
-  sed -i -E "s|^( +panel_addresses: ).*|\1[$OTHER_PANEL]|" "$POLICY"
-  run_fact systemctl restart keel-containers.service
+  addresses "$OTHER_PANEL"
 }
 
 leave() {

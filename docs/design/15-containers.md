@@ -972,6 +972,26 @@ with a restart of a running `keel-privileged.service`, so one cut short is made 
 put in as text, so every other byte of the file stays; a file laid out in another way is refused with
 the lines to add by hand.
 
+**Who says where the ports for sites stand.** `keel containers address --site <address>
+--panel <address>[,<address>…]`, run by root on the server. It writes `site_address` and
+`panel_addresses` and nothing else; no operation of the panel does, or a break-in into the panel would
+open the ports of the server.
+
+- Refused before anything changes: a `--site` that is neither private nor loopback, or is not on an
+  interface of the server; a `--panel` that is not private; a `--site` other than loopback without
+  `--panel`, or with none of its family; a policy that does not load or has no section. The address
+  of the server itself is a valid `--panel`: the server of the panel is such a one.
+- `--site=127.0.0.1` is the way back. Without `--panel` it leaves `panel_addresses` as they are.
+- The file is replaced the way the setup does it: the new one is loaded and compared before it takes
+  the place of the old one, which is kept as `agent.yaml.before-containers`. Every other byte stays. A
+  class in braces, a list over several lines or an anchor is refused with the lines to write by hand.
+- Then `keel-containers.service` and `keel-privileged.service` are restarted, those that run. A repeat
+  says "nothing to change" and restarts nothing; so after a run that was cut between the two, or lines
+  written by hand, they are restarted by hand. `--check` shows what would be changed.
+- When the address was another one than loopback before, the command warns of the containers whose
+  ports stand there (section 9): they keep them while they run, for the panel alone, and do not start
+  again once they have stopped, until they are recreated.
+
 Podman 5.4 of Debian makes its storage, `/var/lib/containers/storage`, with the mode 0755, and the
 agent does not work over an open storage. The setup makes it before the first start of Podman, or
 closes an open one, as `root:root 0700`, when it installs Podman itself or the storage holds no
@@ -1229,8 +1249,8 @@ and the certificate are optional, as for any site.
 
 For an app on another server the path is visitor, nginx of the panel with the certificate, private
 network, port of the container. The port is closed to everyone but the panel server, whose address
-is written on that server and not in an operation. This leg is not encrypted, so only a private
-network or WireGuard is used; a public address is refused.
+is written on that server with `keel containers address` (section 15) and not in an operation. This
+leg is not encrypted, so only a private network or WireGuard is used; a public address is refused.
 
 ### Publications
 

@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use keel::{Command, ExitCode, agent};
+use keel_containers_agent::{Machine, System};
+use keel_containers_rules::policy::Policy;
 
+use crate::address::{self, Address};
 use crate::service;
 use crate::setup::{Asked, Setup};
 
@@ -40,6 +43,10 @@ enum Action {
         about = "Install the engine when there is none, write the section of agent.yaml and turn the services on"
     )]
     Setup(Asked),
+    #[command(
+        about = "Say on which address of this server the ports for sites are opened, and from which addresses the panel comes to them"
+    )]
+    Address(address::Asked),
 }
 
 fn run(args: &[OsString]) -> ExitCode {
@@ -54,6 +61,7 @@ fn run(args: &[OsString]) -> ExitCode {
     let ended = match cli.action {
         Action::Service { policy } => service::serve(&policy).map_err(|fault| fault.to_string()),
         Action::Setup(asked) => set_up(asked).map_err(|fault| fault.to_string()),
+        Action::Address(asked) => set_address(asked).map_err(|fault| fault.to_string()),
     };
     match ended {
         Ok(()) => ExitCode::SUCCESS,
@@ -65,13 +73,29 @@ fn run(args: &[OsString]) -> ExitCode {
 }
 
 fn set_up(asked: Asked) -> Result<(), crate::setup::Fault> {
-    if !rustix::process::geteuid().is_root() {
-        return Err(crate::setup::Fault::NotRoot);
-    }
+    as_root()?;
     Setup::new("/".into(), asked, &mut ask, &mut |line: &str| {
         println!("{line}")
     })
     .run()
+}
+
+fn set_address(asked: address::Asked) -> Result<(), address::Fault> {
+    as_root()?;
+    Address::new(
+        "/".into(),
+        asked,
+        &|policy: &Policy| Machine::new(policy.clone(), "/").interfaces(),
+        &mut |line: &str| println!("{line}"),
+    )
+    .run()
+}
+
+fn as_root() -> Result<(), crate::setup::Fault> {
+    match rustix::process::geteuid().is_root() {
+        true => Ok(()),
+        false => Err(crate::setup::Fault::NotRoot),
+    }
 }
 
 fn ask(question: &str) -> io::Result<Option<String>> {
@@ -101,6 +125,9 @@ mod tests {
         assert_eq!(code(&["--help"]), ExitCode::SUCCESS);
         assert_eq!(code(&["setup", "--help"]), ExitCode::SUCCESS);
         assert_eq!(code(&["setup", "--shared-ids=yes"]), ExitCode::from(2));
+        assert_eq!(code(&["address", "--help"]), ExitCode::SUCCESS);
+        assert_eq!(code(&["address"]), ExitCode::from(2));
+        assert_eq!(code(&["address", "--site=localhost"]), ExitCode::from(2));
         assert_eq!(code(&[]), ExitCode::from(2));
     }
 }
