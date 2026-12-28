@@ -1688,9 +1688,12 @@ in the words `.check` has for a database. The options are then the saved names, 
 One more warning names the closed databases that have neither a command nor the warning about large objects,
 and another the databases whose rights were not checked: each 10 names at most and the number of the rest. A
 further one says that the storage of the saved rule has no password. The last note gives the size of the
-databases that told it and the free space of the disk that holds the copies, and is a warning when that size
-times the copies kept on the server is more than is free. It is left out when no database told its size or
-the free space cannot be asked.
+databases the rule takes, of those that told it, and the free space of the disk that holds the copies. It is
+a warning with its own text when that size times the copies kept on the server, counted as at least one
+since a copy is made here before it is sent, and the 1 GiB a copy has to leave free do not fit into the free
+space and what the finished copies of this server already take there. The free space it names is that of the
+disk alone. The note is left out when no database the rule takes told its size or the free space cannot be
+asked.
 
 The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
 that came due in a transaction of its own, before it asks any server, so a panel that stops in between

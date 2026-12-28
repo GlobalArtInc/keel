@@ -116,6 +116,12 @@ pub(super) struct ServerRule {
     error_at: Option<DateTime<Utc>>,
 }
 
+impl ServerRule {
+    pub(super) fn takes(&self, database: &str) -> bool {
+        self.which == Which::All || self.databases.iter().any(|tick| tick.database == database)
+    }
+}
+
 pub(crate) fn ruled(saved: Option<rule::Model>) -> RuleView {
     match saved {
         Some(row) => RuleView::of(Some(row)),

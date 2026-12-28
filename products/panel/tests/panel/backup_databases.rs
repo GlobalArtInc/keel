@@ -686,7 +686,7 @@ async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_wha
     let site = Site::new();
     let harness = started(&site).await;
     let remote = ready(&harness).await;
-    let shut = remote.name("shut");
+    let shut = format!("0_{}", remote.name("shut"));
     execute(
         &harness,
         &format!("CREATE DATABASE \"{shut}\" CONNECTION LIMIT 0"),
@@ -708,7 +708,7 @@ async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_wha
 
     let (kept, notes) = opened().await;
     assert_eq!(kept, json!([3, null]));
-    let (_, room) = said(&notes, "The databases of this server take").expect("the room");
+    let (_, room) = said(&notes, "The databases to copy take").expect("the room");
     assert!(room.contains("free for copies"), "{room}");
     let (tone, unread) = said(&notes, "The rights were not checked").expect("the unchecked");
     assert_eq!(tone, "warning");
@@ -735,6 +735,7 @@ async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_wha
     assert_eq!(tone, "warning");
     assert!(bare.contains("Cellar"), "{bare}");
     assert!(said(&notes, "The rights were not checked").is_some());
+    execute(&harness, &format!("DROP DATABASE \"{shut}\" WITH (FORCE)")).await;
     clean(&harness, &remote).await;
     harness.finish().await;
 }

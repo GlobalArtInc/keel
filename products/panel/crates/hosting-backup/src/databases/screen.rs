@@ -1,17 +1,20 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel_system::backup::api::{StorageChoice, StorageState, choices as connected};
 use keel_system::cron::api::Timing;
 
 use super::look::{Found, Seen, seen};
 use super::making::known;
+use super::row::{Column, Entity};
 use super::rules::{OfServer, ServerRule, offered};
 use super::vault::Vault;
 use super::{SCOPE_SERVER, check::State};
+use crate::room::ROOM;
 use crate::rules::timed;
 use crate::seat::Voice;
-use crate::{READ, rule};
+use crate::{READ, STATE_ACTIVE, rule};
 
 const FORM: &str = "hosting.backup.database.rule.form";
 pub(super) const OPTIONS: &str = "hosting.backup.database.rule.options";
@@ -20,7 +23,8 @@ const REFUSED: &str = "hosting.backup.database.rule.note.refused";
 const BY_HAND: &str = "hosting.backup.database.rule.note.by_hand";
 const READ_ONLY: &str = "hosting.backup.database.rule.note.readable";
 const BEYOND: &str = "hosting.backup.database.rule.note.beyond";
-const ROOM: &str = "hosting.backup.database.rule.note.room";
+const SIZES: &str = "hosting.backup.database.rule.note.room";
+const TIGHT: &str = "hosting.backup.database.rule.note.tight";
 const UNCHECKED: &str = "hosting.backup.database.rule.note.unchecked";
 const CLOSED: &str = "hosting.backup.database.rule.note.closed";
 const MORE: &str = "hosting.backup.database.rule.note.more";
@@ -72,6 +76,7 @@ pub(crate) fn rule_form() -> FunctionDef {
             let seen = seen(&call, &server.id).await?;
             let storages = connected(call.db()).await?;
             let login = server.login.clone();
+            let id = server.id.clone();
             let beside = suggested(&storages).map(|storage| storage.id.clone());
             let rule = offered(&call, server, beside).await?;
             let voice = Voice::of(&call).await?;
@@ -81,11 +86,12 @@ pub(crate) fn rule_form() -> FunctionDef {
                 notes.push(Notice::new("").tone(NoticeTone::Warning).text(text));
             }
             if let Seen::Answered { databases, .. } = &*seen
+                && let Some(size) = summed(databases, |name| rule.takes(name))
                 && let Some(free) = free_for_copies(&call).await?
-                && let Some((size, tone)) = room_for(databases, rule.rule.keep_local, free)
             {
-                let params = json!({ "size": sized(&voice, size), "free": sized(&voice, free) });
-                notes.push(Notice::new("").tone(tone).text(voice.say(ROOM, params)));
+                let here = lying_here(call.db(), &id).await?;
+                let crowded = crowding(size, rule.rule.keep_local, free, here);
+                notes.push(room_note(&voice, size, free, crowded));
             }
             Ok(Opened { rule, notes })
         })
@@ -218,18 +224,61 @@ async fn free_for_copies<P>(call: &Call<P>) -> Result<Option<u64>> {
     }
 }
 
-fn room_for(databases: &[Found], copies: i32, free: u64) -> Option<(u64, NoticeTone)> {
-    let size = databases
+fn summed(databases: &[Found], takes: impl Fn(&str) -> bool) -> Option<u64> {
+    databases
         .iter()
+        .filter(|found| takes(&found.name))
         .filter_map(|found| found.size_bytes)
-        .reduce(u64::saturating_add)?;
+        .reduce(u64::saturating_add)
+}
+
+async fn lying_here(db: &Db, server: &str) -> Result<u64> {
+    let sizes: Vec<Option<i64>> = Entity::find()
+        .select_only()
+        .column(Column::Bytes)
+        .filter(Column::ServerId.eq(server))
+        .filter(Column::State.eq(STATE_ACTIVE))
+        .filter(Column::Local.eq(true))
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(sizes
+        .into_iter()
+        .flatten()
+        .map(|bytes| bytes.max(0).unsigned_abs())
+        .fold(0, u64::saturating_add))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Crowded {
+    copies: u64,
+    needed: u64,
+}
+
+fn crowding(size: u64, copies: i32, free: u64, here: u64) -> Option<Crowded> {
     let copies = u64::try_from(copies).unwrap_or(0).max(1);
-    let tone = if size.saturating_mul(copies) > free {
-        NoticeTone::Warning
-    } else {
-        NoticeTone::Info
-    };
-    Some((size, tone))
+    let needed = size.saturating_mul(copies);
+    let fits = needed.saturating_add(ROOM.spare) <= free.saturating_add(here);
+    (!fits).then_some(Crowded { copies, needed })
+}
+
+fn room_note(voice: &Voice, size: u64, free: u64, crowded: Option<Crowded>) -> Notice {
+    let free = sized(voice, free);
+    match crowded {
+        Some(Crowded { copies, needed }) => {
+            let needed = sized(voice, needed);
+            let params = json!({ "copies": copies, "needed": needed, "free": free });
+            Notice::new("")
+                .tone(NoticeTone::Warning)
+                .text(voice.say(TIGHT, params))
+        }
+        None => {
+            let params = json!({ "size": sized(voice, size), "free": free });
+            Notice::new("")
+                .tone(NoticeTone::Info)
+                .text(voice.say(SIZES, params))
+        }
+    }
 }
 
 fn choices(voice: &Voice, seen: &Seen, saved: Vec<String>) -> Vec<Choice> {
@@ -291,24 +340,31 @@ mod tests {
     }
 
     #[test]
-    fn the_room_is_a_warning_only_when_the_copies_would_not_fit() {
-        let sized = [
+    fn only_the_databases_the_rule_takes_are_summed_and_only_when_they_told_a_size() {
+        let databases = [
             found("shop", Some(20), State::Readable),
             found("wiki", Some(5), State::Readable),
             found("blog", None, State::Unchecked),
         ];
-        for (copies, free, tone) in [
-            (3, 75, NoticeTone::Info),
-            (3, 74, NoticeTone::Warning),
-            (1, 25, NoticeTone::Info),
-            (0, 24, NoticeTone::Warning),
+        assert_eq!(summed(&databases, |_| true), Some(25));
+        assert_eq!(summed(&databases, |name| name != "shop"), Some(5));
+        assert_eq!(summed(&databases, |name| name == "blog"), None);
+        assert_eq!(summed(&[], |_| true), None);
+    }
+
+    #[test]
+    fn the_copies_fit_with_the_spare_left_free_and_those_already_here_counted() {
+        let gib = ROOM.spare;
+        for (copies, free, here, needed) in [
+            (3, 4 * gib, 0, None),
+            (3, 4 * gib - 1, 0, Some((3, 3 * gib))),
+            (3, 2 * gib, 2 * gib, None),
+            (0, 2 * gib, 0, None),
+            (0, gib, 0, Some((1, gib))),
         ] {
-            let told = room_for(&sized, copies, free);
-            assert_eq!(told, Some((25, tone)), "{copies} {free}");
+            let told = crowding(gib, copies, free, here).map(|told| (told.copies, told.needed));
+            assert_eq!(told, needed, "{copies} {free} {here}");
         }
-        let unsized_ones = [found("shop", None, State::Readable)];
-        assert_eq!(room_for(&unsized_ones, 3, 0), None);
-        assert_eq!(room_for(&[], 3, 0), None);
     }
 
     #[test]
