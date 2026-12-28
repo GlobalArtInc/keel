@@ -1032,8 +1032,8 @@ check "stats.keys answers the account and principal counts of the kernel" json_i
 check "doctor exits 0 with the demo disabled" keel_ok "$site/doctor-2.out" doctor "${layout[@]}"
 check "doctor names the orphaned note module" grep -qE '^warn +orphans .*note' "$site/doctor-2.out"
 check "doctor reports that no product is enabled" grep -qE '^ok +products .*no product is enabled' "$site/doctor-2.out"
-check "doctor reports the agent as not in use without the host module" grep -qE '^ok +agent +not in use' "$site/doctor-2.out"
-check "the unclaimed host section is logged and ignored without the demo bundle" unclaimed_section_logged host
+check "doctor reports the agent in use with every product off, since containers is installed through the host module" grep -qE "^ok +agent .*in use and reachable at $site/agent/agent.sock" "$site/doctor-2.out"
+check "the host module claims the host section without the demo bundle" host_section_claimed
 check "ctl notify.problem.list --out json" keel_ok "$site/problems.json" ctl notify.problem.list --out json
 check "notify.problem.list answers no problem but the one the daily check of update may raise" json_is "$site/problems.json" 'doc["ok"] is True and doc["data"]["total"] == len(doc["data"]["data"]) and all(row["key"] == "update.available" for row in doc["data"]["data"])'
 check "ctl notify.message.list --out json" keel_ok "$site/messages.json" ctl notify.message.list --out json

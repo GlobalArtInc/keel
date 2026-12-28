@@ -89,7 +89,23 @@
             "type": "string"
           },
           "state": {
-            "$ref": "#/$defs/ProductState"
+            "$ref": "#/$defs/ProductStanding"
+          },
+          "stateText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "enabledAt": {
             "type": [
@@ -119,12 +135,21 @@
           "modules"
         ]
       },
-      "ProductState": {
+      "ProductStanding": {
         "type": "string",
         "enum": [
           "enabled",
-          "disabled"
+          "disabled",
+          "installing",
+          "failed",
+          "unfinished"
         ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
       },
       "Notice": {
         "type": "object",

@@ -47,6 +47,10 @@ const MARIADB_WAKES: &str = "mariadb-wakes";
 const MARIADB_SLEEPS: &str = "mariadb-sleeps";
 const MENDED: &str = "mended";
 const MARIADB_STARTED_WITH: &str = "mariadb-started-with";
+const OS_RELEASE: &str = "etc/os-release";
+const DEBIAN: &str = "ID=debian\nVERSION_ID=\"13\"\n";
+const CONTAINERS_UNSET: &str = "containers-unset";
+const CONTAINERS_DONE: &str = "containers-done";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
   left=$(($(cat ROOT/busy) - 1))
@@ -229,6 +233,13 @@ echo keel-end
 "#;
 const PHP_FPM: &str = r#"if [ -f ROOT/wrong ]; then cat ROOT/wrong >&2; exit 78; fi
 "#;
+const KEEL: &str = r#"case "$*" in
+  "containers setup --check --json")
+    if [ -e ROOT/containers-set ]; then cat ROOT/containers-done; else cat ROOT/containers-unset; fi ;;
+  "containers setup") : > ROOT/containers-set ;;
+  *) exit 64 ;;
+esac
+"#;
 const SYSTEMD_RUN: &str = r#"if [ -f ROOT/job ]; then echo "Failed to start transient service unit: Unit keel-software.service was already loaded" >&2; exit 1; fi
 while [ "$1" != -- ]; do shift; done
 shift
@@ -314,6 +325,22 @@ impl SoftwareHost {
             "php{PHP}-fpm.test: [{}, -t]",
             self.root.join("php-fpm").display()
         )
+    }
+
+    pub fn containers(&self) -> io::Result<String> {
+        fs::create_dir_all(self.system("etc"))?;
+        fs::write(self.system(OS_RELEASE), DEBIAN)?;
+        let unset = json!({
+            "found": [],
+            "packages": ["podman", "nftables"],
+            "changes": ["install podman"],
+            "refusal": null,
+        });
+        let done = json!({ "found": ["podman"], "packages": [], "changes": [], "refusal": null });
+        self.set(CONTAINERS_UNSET, &unset.to_string())?;
+        self.set(CONTAINERS_DONE, &done.to_string())?;
+        self.tool("keel", KEEL)?;
+        Ok(format!("keel: {}/keel", self.root.display()))
     }
 
     pub fn package(&self, name: &str, status: &str, version: &str) -> io::Result<()> {

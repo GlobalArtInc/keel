@@ -25,6 +25,7 @@ const AGENT_BUSY: &str = "host.error.busy";
 const BUSY: &str = "hosting.site.error.php_busy";
 const NOTHING: &str = "hosting.site.error.php_nothing";
 const DENIED: &str = "hosting.site.error.php_denied";
+const BARRED: &str = "hosting.site.error.php_barred";
 const CHANGED: &str = "hosting.site.error.php_changed";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -242,6 +243,10 @@ pub(crate) fn releases() -> FunctionDef {
 fn choice(program: &SoftwareProgram, module: &SoftwareModule, words: &Words) -> Choice {
     let reason = match &module.missing {
         _ if program.state == SoftwarePresence::Absent => None,
+        Some(missing) if !module.allowed && missing.add.is_empty() => Some(words.say(
+            "hosting.site.php.reason.barred",
+            json!({ "remove": PROGRAM, "key": missing.key }),
+        )),
         Some(missing) if !module.allowed => Some(words.say(
             "hosting.site.php.reason.denied",
             json!({ "add": missing.add.join(", "), "key": missing.key }),
@@ -362,9 +367,12 @@ async fn change(call: &Call<Save>) -> Result<TaskRef> {
             .filter(|module| !module.allowed)
             .find_map(|module| module.missing.as_ref())
     {
-        return Err(KeelError::forbidden(DENIED)
-            .param("add", missing.add.join(", "))
-            .param("key", missing.key.as_str()));
+        let refused = if missing.add.is_empty() {
+            KeelError::forbidden(BARRED).param("remove", PROGRAM)
+        } else {
+            KeelError::forbidden(DENIED).param("add", missing.add.join(", "))
+        };
+        return Err(refused.param("key", missing.key.as_str()));
     }
     let removed: Vec<&str> = removed.iter().map(|module| module.id.as_str()).collect();
     let added: Vec<&str> = added.iter().map(|module| module.id.as_str()).collect();

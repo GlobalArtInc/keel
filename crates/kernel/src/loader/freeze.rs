@@ -42,13 +42,14 @@ use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
 use crate::keel::{
-    COMPONENT_LIST, COMPONENT_REMOVAL, ProgramLinks, SetupHandle, StoredAccounts, StoredLimits,
-    StoredPrincipals, link_programs,
+    COMPONENT_LIST, COMPONENT_REMOVAL, PRODUCT_LIST, PRODUCT_TASK, ProgramLinks, SetupHandle,
+    StoredAccounts, StoredLimits, StoredPrincipals, link_programs, link_setups,
 };
 use crate::menu::{
     BRANCH_DEPTH, ENTRY_DEPTH, PLATFORM_GROUPS, SECTION_DEPTH, depth_of, group_of,
     has_empty_segment, is_under, label_of, parent_of,
 };
+use crate::product_setup::Steps;
 use crate::products::Composed;
 use crate::registry::{Function, Group, Hook, ModuleInfo, Registry, View};
 use crate::restart;
@@ -1350,6 +1351,7 @@ impl Initialised {
         freezer.groups.sort_by_key(|group| group.order);
         freezer.references();
         freezer.components(&self.graph);
+        freezer.setups(&self.graph);
         freezer.tasks();
         freezer.translations(self.graph.products());
         freezer.finish(self.graph)
@@ -1413,6 +1415,7 @@ impl Freezer {
         services.provide(Arc::new(doctor::Handle::new()));
         services.provide(Arc::new(restart::Handle::new(graph.clock().now())));
         services.provide(Arc::new(SetupHandle::new()));
+        services.provide(Arc::new(Steps::default()));
         services.provide(Arc::new(Extensions::new(self.extensions.clone())));
         if !self
             .services
@@ -2418,6 +2421,17 @@ impl Freezer {
         let list = self.functions.get_mut(COMPONENT_LIST);
         if let Some(ui) = list.and_then(|list| list.descriptor.ui.as_mut()) {
             link_programs(ui, &links);
+        }
+    }
+
+    fn setups(&mut self, graph: &Graph) {
+        if graph.manifests().iter().all(|known| known.setup.is_none()) {
+            return;
+        }
+        let tasks = self.known.contains_key(PRODUCT_TASK);
+        let list = self.functions.get_mut(PRODUCT_LIST);
+        if let Some(ui) = list.and_then(|list| list.descriptor.ui.as_mut()) {
+            link_setups(ui, tasks);
         }
     }
 
@@ -4123,6 +4137,7 @@ mod tests {
             ("ru", r#"{ "product": { "base": { "brand": "ru:Base" } } }"#),
         ],
         assets: &[],
+        setup: None,
     };
 
     fn base_init(r: &mut Registrar) -> Result<()> {
@@ -4282,6 +4297,7 @@ mod tests {
             r#"{ "product": { "ordered": { "brand": "Ordered" } }, "menu": { "late": "Late", "early": "Early" } }"#,
         )],
         assets: &[],
+        setup: None,
     };
 
     #[test]
@@ -4339,6 +4355,7 @@ mod tests {
             r#"{ "product": { "again": { "brand": "ru:Again" } } }"#,
         )],
         assets: &[],
+        setup: None,
     };
 
     #[test]
@@ -5214,6 +5231,7 @@ mod tests {
                 bytes: b"",
             },
         ],
+        setup: None,
     };
 
     #[test]
@@ -6005,6 +6023,7 @@ mod tests {
             account_kinds: &[],
             i18n: &[],
             assets: &[],
+            setup: None,
         }))
     }
 
@@ -6431,6 +6450,7 @@ mod tests {
             r#"{ "product": { "iconic": { "brand": "Iconic" } }, "menu": { "iconic": "Iconic" } }"#,
         )],
         assets: &[],
+        setup: None,
     };
 
     #[test]

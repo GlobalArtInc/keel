@@ -937,6 +937,13 @@ map is disabled: its modules are neither migrated nor initialised, and their `ke
 are `orphaned`. The set lives in `keel_kv` rather than in a ninth table because it is one
 instance-level value consulted once at boot, like the instance id.
 
+`product_setup` holds the last attempt to turn on a product that needs programs of the server,
+`{ "<id>": { "task": "<ULID>", "at": "<RFC 3339>", "by": "<login>", "error"?: CallError } }`, under
+the same lock. An entry without `error` belongs to the task it names; a task
+cancelled while it runs leaves its entry with the error `task.error.cancelled`; the transaction that
+puts the product into `products` removes it, and so does turning the product off
+([05-modules.md](05-modules.md#programs-a-product-needs)).
+
 `components` holds the components a person turned off, `{ "<id>": { "at": "<RFC 3339>", "by":
 "<login>", "mode": "stopped" | "hidden", "stopped": ["<service>"] } }`, and nothing about the ones
 that are off only because they need one of those ([05-modules.md](05-modules.md)). A program that is

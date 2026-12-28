@@ -265,6 +265,8 @@ pub struct ConfirmPreview {
     pub items: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<ConfirmOption>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refused: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -685,7 +687,11 @@ mod tests {
         );
         let answer = json!({ "title": "Turn off Web server?", "items": ["3 sites keep working"] });
         let preview = serde_json::from_value::<ConfirmPreview>(answer.clone()).unwrap();
-        assert!(preview.banner.is_none() && preview.text.is_none());
+        assert!(preview.banner.is_none() && preview.text.is_none() && !preview.refused);
+        assert_eq!(serde_json::to_value(&preview).unwrap(), answer);
+        let answer = json!({ "banner": "Only on Debian 13.", "items": [], "refused": true });
+        let preview = serde_json::from_value::<ConfirmPreview>(answer.clone()).unwrap();
+        assert!(preview.refused);
         assert_eq!(serde_json::to_value(&preview).unwrap(), answer);
     }
 

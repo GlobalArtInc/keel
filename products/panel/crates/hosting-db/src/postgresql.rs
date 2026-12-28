@@ -35,6 +35,7 @@ const ERROR_OFF: &str = "hosting.database.postgresql.error.off";
 const ERROR_REMOVE_OFF: &str = "hosting.database.postgresql.error.remove_off";
 const ERROR_UNKNOWN: &str = "hosting.database.postgresql.error.unknown";
 const ERROR_NOT_ALLOWED: &str = "hosting.database.postgresql.error.not_allowed";
+const ERROR_BARRED: &str = "hosting.database.postgresql.error.barred";
 const ERROR_PANEL_PORT: &str = "hosting.database.postgresql.error.panel_port";
 const ERROR_PORT_TAKEN: &str = "hosting.database.postgresql.error.port_taken";
 const ERROR_KEPT: &str = "hosting.database.postgresql.error.kept";
@@ -45,6 +46,7 @@ const PROGRAM: Program = Program {
     id: POSTGRESQL,
     unknown: ERROR_UNKNOWN,
     not_allowed: ERROR_NOT_ALLOWED,
+    barred: ERROR_BARRED,
     kept: ERROR_KEPT,
 };
 const MODULE: PhpModule = PhpModule {

@@ -78,6 +78,7 @@ pub(crate) struct Program {
     pub(crate) id: &'static str,
     pub(crate) unknown: &'static str,
     pub(crate) not_allowed: &'static str,
+    pub(crate) barred: &'static str,
     pub(crate) kept: &'static str,
 }
 
@@ -104,6 +105,11 @@ impl Program {
             return Ok(());
         }
         let (setting, add) = match &program.missing {
+            Some(missing) if missing.add.is_empty() => {
+                return Err(KeelError::forbidden(self.barred)
+                    .param("setting", missing.key.as_str())
+                    .param("remove", self.id));
+            }
             Some(missing) => (missing.key.as_str(), missing.add.join(", ")),
             None => (POLICY, self.id.to_owned()),
         };
@@ -338,6 +344,7 @@ mod tests {
         id: "demo",
         unknown: "demo.error.unknown",
         not_allowed: "demo.error.not_allowed",
+        barred: "demo.error.barred",
         kept: "demo.error.kept",
     };
     const MODULE: PhpModule = PhpModule {
@@ -388,6 +395,16 @@ mod tests {
         assert_eq!(refused.key(), DEMO.not_allowed);
         assert_eq!(refused.params()["setting"], "software.allow");
         assert_eq!(refused.params()["add"], "demo");
+        let denied = json!({
+            "allowed": false,
+            "missing": { "key": "software.deny", "add": [], "remove": ["demo"] },
+        });
+        let barred = DEMO
+            .allowed(&software(denied, json!({})))
+            .expect_err("a refusal");
+        assert_eq!(barred.key(), DEMO.barred);
+        assert_eq!(barred.params()["setting"], "software.deny");
+        assert_eq!(barred.params()["remove"], "demo");
         DEMO.allowed(&software(json!({}), json!({})))
             .expect("an allowed program");
     }

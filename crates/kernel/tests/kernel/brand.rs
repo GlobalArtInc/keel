@@ -46,6 +46,7 @@ static DEMO_BUNDLE: ProductManifest = ProductManifest {
             bytes: DEMO_MARK.as_bytes(),
         },
     ],
+    setup: None,
 };
 
 static BARE_BUNDLE: ProductManifest = ProductManifest {
@@ -69,6 +70,7 @@ static BARE_BUNDLE: ProductManifest = ProductManifest {
     account_kinds: &["user"],
     i18n: &[("en", r#"{ "product": { "bare": { "brand": "Bare" } } }"#)],
     assets: &[],
+    setup: None,
 };
 
 static FRONT_LOCAL: ModuleDef = ModuleDef {
@@ -126,6 +128,7 @@ static FRONT_BUNDLE: ProductManifest = ProductManifest {
             bytes: FRONT_MARK.as_bytes(),
         },
     ],
+    setup: None,
 };
 
 fn bridge_init(_: &mut Registrar) -> Result<()> {

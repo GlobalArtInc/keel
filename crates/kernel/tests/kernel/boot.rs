@@ -482,6 +482,7 @@ static PROBE_BUNDLE: ProductManifest = ProductManifest {
     account_kinds: &["user"],
     i18n: &[("en", BUNDLE_EN), ("ru", BUNDLE_RU)],
     assets: &[],
+    setup: None,
 };
 
 struct Bench {

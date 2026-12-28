@@ -3,8 +3,10 @@ mod command;
 mod section;
 mod service;
 mod setup;
+mod words;
 
 use keel::prelude::*;
+use keel::sdk::ProductSetup;
 
 pub use command::COMMAND;
 
@@ -62,6 +64,11 @@ pub static MANIFEST: ProductManifest = ProductManifest {
             bytes: include_bytes!("../brand/mark.svg"),
         },
     ],
+    setup: Some(ProductSetup {
+        programs: &["containers"],
+        through: &keel_host::MODULE,
+        tell: words::tell,
+    }),
 };
 
 #[cfg(test)]
@@ -86,6 +93,9 @@ mod tests {
                 "containers_stack"
             ]
         );
+        let setup = MANIFEST.setup.expect("the containers need an engine");
+        assert_eq!(setup.programs, ["containers"]);
+        assert_eq!(setup.through.id, "host");
         assert_eq!(MANIFEST.menu.len(), 1);
         assert_eq!(MANIFEST.menu[0].id, "containers");
         assert_eq!(MANIFEST.menu[0].label, "menu.containers");

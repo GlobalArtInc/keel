@@ -299,6 +299,14 @@ impl Composition {
                 }
             }
         }
+        for bundle in &manifests {
+            if let Some(setup) = &bundle.setup
+                && !modules.iter().any(|known| known.id == setup.through.id)
+            {
+                modules.push(setup.through);
+                origin.insert(setup.through.id, bundle.id);
+            }
+        }
         let mut unique: BTreeMap<&'static str, &'static ModuleDef> =
             BTreeMap::from([(keel::MODULE.id, &keel::MODULE)]);
         for def in &modules {
@@ -795,6 +803,9 @@ mod tests {
 
     macro_rules! bundle {
         ($name:ident, $id:literal, $api:expr, [$($module:expr),*], [$($kind:literal),*]) => {
+            bundle!($name, $id, $api, [$($module),*], [$($kind),*], None);
+        };
+        ($name:ident, $id:literal, $api:expr, [$($module:expr),*], [$($kind:literal),*], $setup:expr) => {
             static $name: ProductManifest = ProductManifest {
                 id: $id,
                 name: "product.x.brand",
@@ -816,6 +827,7 @@ mod tests {
                 account_kinds: &[$($kind),*],
                 i18n: &[],
                 assets: &[],
+                setup: $setup,
             };
         };
     }
@@ -850,11 +862,24 @@ mod tests {
         account_kinds: &["user"],
         i18n: &[],
         assets: &[],
+        setup: None,
     };
 
     bundle!(DNS_BUNDLE, "dns", API, [&DNS, &TASKS, &AUTH], ["user"]);
     bundle!(NOTIFY_BUNDLE, "notify", API, [&NOTIFY, &AUTH], []);
     bundle!(HALF_DNS_BUNDLE, "dns", API, [&DNS, &AUTH], []);
+    bundle!(
+        BOXES_BUNDLE,
+        "boxes",
+        API,
+        [&DNS],
+        [],
+        Some(keel_sdk::ProductSetup {
+            programs: &["podman"],
+            through: &NOTIFY,
+            tell: |_| keel_sdk::SetupWords::default(),
+        })
+    );
     bundle!(
         BROKEN_BUNDLE,
         "Broken-Id",
@@ -879,6 +904,22 @@ mod tests {
         let bare = Composition::new().resolve().unwrap();
         assert!(bare.products().is_empty());
         assert_eq!(bare.version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn the_module_a_product_is_installed_through_is_loaded_while_the_product_is_off() {
+        let composed = |enabled: &[&str]| {
+            Composition::new()
+                .module(&AUTH)
+                .product(&BOXES_BUNDLE)
+                .product(&NOTIFY_BUNDLE)
+                .enabled(enabled.iter().copied())
+                .resolve()
+                .unwrap()
+        };
+        assert_eq!(composed(&[]).ids(), ["keel", "auth", "notify"]);
+        assert_eq!(composed(&["notify"]).ids(), ["keel", "auth", "notify"]);
+        assert!(composed(&[]).products().is_empty());
     }
 
     #[test]

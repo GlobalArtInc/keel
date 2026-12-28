@@ -38,6 +38,26 @@
       },
       "restart": {
         "type": "boolean"
+      },
+      "task": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskLink"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "needs": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ProductNeeds"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -52,6 +72,41 @@
         "enum": [
           "enabled",
           "disabled"
+        ]
+      },
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "ProductNeeds": {
+        "type": "object",
+        "properties": {
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "checked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "programs",
+          "checked"
         ]
       }
     }

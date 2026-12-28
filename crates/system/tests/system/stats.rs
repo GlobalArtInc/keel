@@ -127,6 +127,7 @@ static UNITS_BUNDLE: ProductManifest = ProductManifest {
     account_kinds: &["user"],
     i18n: &[],
     assets: &[],
+    setup: None,
 };
 
 fn at(text: &str) -> DateTime<Utc> {

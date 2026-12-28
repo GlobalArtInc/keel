@@ -34,6 +34,7 @@ const LOG_MODULE_FAILED: &str = "hosting.database.mariadb.log.module_failed";
 const ERROR_OFF: &str = "hosting.database.mariadb.error.off";
 const ERROR_UNKNOWN: &str = "hosting.database.mariadb.error.unknown";
 const ERROR_NOT_ALLOWED: &str = "hosting.database.mariadb.error.not_allowed";
+const ERROR_BARRED: &str = "hosting.database.mariadb.error.barred";
 const ERROR_KEPT: &str = "hosting.database.mariadb.error.kept";
 const ERROR_CHANGED: &str = "hosting.database.mariadb.error.changed";
 const ERROR_NO_TASK: &str = "hosting.database.mariadb.error.no_task";
@@ -42,6 +43,7 @@ const PROGRAM: Program = Program {
     id: MARIADB,
     unknown: ERROR_UNKNOWN,
     not_allowed: ERROR_NOT_ALLOWED,
+    barred: ERROR_BARRED,
     kept: ERROR_KEPT,
 };
 const MODULE: PhpModule = PhpModule {

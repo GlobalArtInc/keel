@@ -1,3 +1,4 @@
+use keel_sdk::ProgramOffer;
 use keel_sdk::prelude::*;
 
 use super::Host;
@@ -198,6 +199,12 @@ impl<'a> Software<'a> {
 
     pub async fn list(&self) -> Result<SoftwareList> {
         self.host.call("host.software.list", json!({})).await
+    }
+
+    pub async fn preview(&self, program: &str) -> Result<ProgramOffer> {
+        self.host
+            .call("host.software.preview", json!({ "program": program }))
+            .await
     }
 
     pub async fn install(&self, program: &str, modules: &[&str]) -> Result<String> {

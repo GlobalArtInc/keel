@@ -28,6 +28,7 @@ import {
 } from '@globalart/keel/meta';
 import {
   PhxConfirmService,
+  PhxModalService,
   PhxToastService,
   type PhxConfirmCheckbox,
   type PhxConfirmOptions,
@@ -47,6 +48,7 @@ import { KeelTasks } from '../tasks/follow';
 import { KeelNotices } from '../tasks/notices';
 import { KEEL_WORKSPACE } from '../workspace';
 import { confirmKeyOf, doneTextOf, filledText, type Facts } from './facts';
+import { KeelRefusalComponent, REFUSAL_WIDTH } from './refusal.component';
 
 export const ROW_PLACEHOLDER = '$id';
 export const SCREEN_PARAM_PREFIX = '$screen.params.';
@@ -255,6 +257,7 @@ export class KeelActionRunner {
   private readonly descriptors = inject(KeelDescriptors);
   private readonly i18n = inject(KeelI18n);
   private readonly confirms = inject(PhxConfirmService);
+  private readonly modals = inject(PhxModalService);
   private readonly toasts = inject(PhxToastService);
   private readonly tasks = inject(KeelTasks);
   private readonly notices = inject(KeelNotices);
@@ -301,6 +304,14 @@ export class KeelActionRunner {
         return answer;
       }
       preview = answer.data;
+      if (preview.refused === true) {
+        this.modals.open(KeelRefusalComponent, {
+          title: preview.title ?? label,
+          width: REFUSAL_WIDTH,
+          data: preview,
+        });
+        return null;
+      }
     }
     const chosen = await this.confirmed(request, label, preview);
     if (chosen === null) {

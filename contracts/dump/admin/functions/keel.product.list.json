@@ -89,7 +89,23 @@
             "type": "string"
           },
           "state": {
-            "$ref": "#/$defs/ProductState"
+            "$ref": "#/$defs/ProductStanding"
+          },
+          "stateText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "enabledAt": {
             "type": [
@@ -119,12 +135,21 @@
           "modules"
         ]
       },
-      "ProductState": {
+      "ProductStanding": {
         "type": "string",
         "enum": [
           "enabled",
-          "disabled"
+          "disabled",
+          "installing",
+          "failed",
+          "unfinished"
         ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
       },
       "Notice": {
         "type": "object",
@@ -264,8 +289,23 @@
         "type": "status",
         "map": {
           "disabled": "neutral",
-          "enabled": "success"
-        }
+          "enabled": "success",
+          "failed": "danger",
+          "installing": "info",
+          "unfinished": "warning"
+        },
+        "links": [
+          {
+            "when": {
+              "truthy": "taskId"
+            },
+            "screen": "task.get",
+            "params": {
+              "id": "$taskId"
+            }
+          }
+        ],
+        "text_from": "stateText"
       },
       {
         "key": "enabledAt",
@@ -288,7 +328,31 @@
         "params": {
           "id": "$id"
         },
-        "confirm": true
+        "confirm": {
+          "from": "keel.product.enable_preview"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "state",
+                "enabled"
+              ]
+            },
+            {
+              "eq": [
+                "state",
+                "installing"
+              ]
+            },
+            {
+              "eq": [
+                "state",
+                "unfinished"
+              ]
+            }
+          ]
+        }
       },
       {
         "id": "disable",
@@ -297,12 +361,54 @@
         "params": {
           "id": "$id"
         },
-        "confirm": true
+        "confirm": {
+          "from": "keel.product.disable_preview"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "state",
+                "disabled"
+              ]
+            },
+            {
+              "eq": [
+                "state",
+                "failed"
+              ]
+            },
+            {
+              "eq": [
+                "state",
+                "installing"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "finish",
+        "role": "button",
+        "function": "keel.product.enable",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "from": "keel.product.enable_preview"
+        },
+        "hidden_if": {
+          "ne": [
+            "state",
+            "unfinished"
+          ]
+        }
       }
     ],
     "row_actions": [
       "enable",
-      "disable"
+      "disable",
+      "finish"
     ],
     "empty": {
       "title": "keel.product.empty"

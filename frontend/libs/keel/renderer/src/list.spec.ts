@@ -2349,3 +2349,64 @@ describe('the cells and the cards of a list', () => {
     ).toEqual([false, true]);
   });
 });
+
+describe('a state that leads somewhere', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  async function stated(narrow: boolean): Promise<HTMLElement> {
+    const descriptor: Descriptor = {
+      ...LIST,
+      ui: {
+        ...LIST.ui,
+        title: 'dns.zone.list.title',
+        columns: [
+          { key: 'name', type: 'text', primary: true },
+          {
+            key: 'status',
+            type: 'status',
+            map: { active: 'success', suspended: 'warning' },
+            text_from: 'statusText',
+            links: [{ when: { truthy: 'taskId' }, screen: 'task.get', params: { id: '$taskId' } }],
+          },
+        ],
+        actions: [],
+        row_actions: [],
+      },
+    };
+    const mock = client({ descriptors: [descriptor] }).answer(
+      'dns.zone.list',
+      page([
+        { id: 'z1', name: 'a.org', status: 'suspended', statusText: 'Step 2 of 5', taskId: 't1' },
+        { id: 'z2', name: 'b.org', status: 'active' },
+      ]),
+    );
+    const screen = of({ matches: narrow, breakpoints: {} });
+    const fixture = await render(mock, descriptor, undefined, [
+      { provide: BreakpointObserver, useValue: { observe: () => screen, isMatched: () => narrow } },
+    ]);
+    return fixture.nativeElement;
+  }
+
+  it('shows its own word beside the mark, and is a link only for a row with a target', async () => {
+    const element = await stated(false);
+    const [first, second] = rows(element).map((row) =>
+      must(row.querySelector<HTMLElement>('.linked-state'), 'state'),
+    );
+    expect(texts([first, second])).toEqual(['Step 2 of 5', 'Active']);
+    expect(first.querySelector('a')?.getAttribute('href')).toContain('task.get');
+    expect(first.querySelector('.card-state__mark')?.getAttribute('data-status')).toBe('warning');
+    expect(second.querySelector('a')).toBeNull();
+  });
+
+  it('is the same link at the head of a card on a narrow screen', async () => {
+    const element = await stated(true);
+    const [first, second] = [...element.querySelectorAll('.card__head .card-state')];
+    expect(first?.querySelector('a')?.getAttribute('href')).toContain('task.get');
+    expect(second?.querySelector('a')).toBeNull();
+  });
+});

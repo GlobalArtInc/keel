@@ -256,9 +256,11 @@ action, for a caller who may not call the function. A `count` of `null` and a re
 number, `0` shows `0`.
 
 `confirm.from` is called with exactly the parameters the action will be called with and answers a
-`ConfirmPreview { title?, banner?, banner_status?, text?, items, option? }`, every string already in
-the language of the caller; the dialog shows the title, the banner, the text and the items in this
-order. `banner_status` is `info`, the default, or `warning`. The freeze refuses a function that is
+`ConfirmPreview { title?, banner?, banner_status?, text?, items, option?, refused? }`, every string
+already in the language of the caller; the dialog shows the title, the banner, the text and the items
+in this order. `banner_status` is `info`, the default, or `warning`. With `refused: true` the action
+cannot run here: the dialog offers no button that runs it, only one that closes it, and the function
+of the action refuses on its own. The freeze refuses a function that is
 not registered or not a `get`, and a descriptor leaves `from` out, keeping the action and its
 confirmation, for a caller who may not call the function.
 

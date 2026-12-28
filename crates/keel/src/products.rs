@@ -43,7 +43,52 @@ pub(crate) enum Wanted {
 pub(crate) enum Switched {
     Stopped(Change),
     Running(Change),
+    Needing(Box<Switched>, Needs),
     Refused(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Needs {
+    programs: Vec<String>,
+    checked: bool,
+}
+
+impl Needs {
+    fn of(bundle: &ProductManifest) -> Option<Self> {
+        let setup = bundle.setup.as_ref()?;
+        Some(Self {
+            programs: setup.programs.iter().map(|id| (*id).to_owned()).collect(),
+            checked: false,
+        })
+    }
+
+    fn told(needs: &Value) -> Option<Self> {
+        let programs = needs["programs"].as_array()?;
+        Some(Self {
+            programs: programs
+                .iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect(),
+            checked: needs["checked"].as_bool().unwrap_or(false),
+        })
+    }
+}
+
+impl fmt::Display for Needs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let programs = self.programs.join(", ");
+        if self.checked {
+            write!(
+                f,
+                "this command installs no programs, and these are missing: {programs}\npress Finish in Installation, Products, and the panel installs them"
+            )
+        } else {
+            write!(
+                f,
+                "the product needs these programs: {programs}\nthis command installs none of them and did not check them; if one is missing, press Finish in Installation, Products"
+            )
+        }
+    }
 }
 
 impl Wanted {
@@ -64,6 +109,15 @@ impl Wanted {
     }
 }
 
+impl Switched {
+    fn needing(self, needs: Option<Needs>) -> Self {
+        match needs {
+            Some(needs) => Switched::Needing(Box::new(self), needs),
+            None => self,
+        }
+    }
+}
+
 impl fmt::Display for Switched {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -75,6 +129,7 @@ impl fmt::Display for Switched {
                 f.write_str("disabled; the service restarts without its modules")
             }
             Switched::Running(change) => write!(f, "{change}"),
+            Switched::Needing(switched, needs) => write!(f, "{switched}\n{needs}"),
             Switched::Refused(text) => f.write_str(text),
         }
     }
@@ -150,6 +205,13 @@ impl Runtime {
         if switch_remote {
             params["switchRemote"] = json!(true);
         }
+        let needs = match wanted {
+            Wanted::Enabled => self.bundle(id).and_then(Needs::of),
+            Wanted::Disabled => None,
+        };
+        if needs.is_some() {
+            params["install"] = json!(false);
+        }
         let request = ctl::Request {
             func: wanted.function().to_owned(),
             params,
@@ -165,18 +227,21 @@ impl Runtime {
                     Wanted::Enabled => self.enable_product(config, id).await?,
                     Wanted::Disabled => self.disable_bridged(config, id, switch_remote).await?,
                 };
-                return Ok(Switched::Stopped(change));
+                return Ok(Switched::Stopped(change).needing(needs));
             }
             Err(error) => return Err(error.into()),
         };
         if !output.ok {
             return Ok(Switched::Refused(output.text));
         }
-        let changed = serde_json::from_str::<Value>(&output.text)
+        let answer = serde_json::from_str::<Value>(&output.text)
             .ok()
-            .and_then(|envelope| envelope["data"]["changed"].as_bool());
-        Ok(match changed {
-            Some(changed) => Switched::Running(wanted.change(changed)),
+            .map(|envelope| envelope["data"].clone())
+            .unwrap_or_default();
+        Ok(match answer["changed"].as_bool() {
+            Some(changed) => {
+                Switched::Running(wanted.change(changed)).needing(Needs::told(&answer["needs"]))
+            }
             None => Switched::Refused(output.text),
         })
     }
@@ -329,6 +394,18 @@ mod tests {
             Switched::Refused("error: conflict x".into()).to_string(),
             "error: conflict x"
         );
+        assert_eq!(
+            Switched::Stopped(Change::Enabled).needing(None).to_string(),
+            "enabled"
+        );
+        let told = Needs::told(&json!({ "programs": ["podman"], "checked": true }));
+        assert_eq!(
+            Switched::Running(Change::AlreadyEnabled)
+                .needing(told)
+                .to_string(),
+            "already enabled\nthis command installs no programs, and these are missing: podman\npress Finish in Installation, Products, and the panel installs them"
+        );
+        assert_eq!(Needs::told(&Value::Null), None);
         assert_eq!(Wanted::Enabled.function(), "keel.product.enable");
         assert_eq!(Wanted::Disabled.function(), "keel.product.disable");
         assert_eq!(Wanted::Enabled.change(false), Change::AlreadyEnabled);

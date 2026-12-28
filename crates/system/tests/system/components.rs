@@ -46,6 +46,7 @@ static PRODUCT: ProductManifest = ProductManifest {
     account_kinds: &["user"],
     i18n: &[],
     assets: &[],
+    setup: None,
 };
 
 #[derive(Deserialize, Serialize, JsonSchema)]

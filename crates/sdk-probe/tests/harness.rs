@@ -30,6 +30,7 @@ static MANIFEST: ProductManifest = ProductManifest {
     account_kinds: &["user"],
     i18n: &[("en", r#"{ "product": { "probe": { "brand": "Probe" } } }"#)],
     assets: &[],
+    setup: None,
 };
 
 struct ItemFixture;

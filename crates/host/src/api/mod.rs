@@ -3,6 +3,7 @@ mod component;
 mod files;
 mod info;
 mod postgres;
+mod setup;
 mod software;
 mod software_task;
 mod system;
@@ -26,6 +27,7 @@ pub use component::{
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
 pub use postgres::{Postgres, PostgresCluster, PostgresLogin};
+pub(crate) use setup::Setup;
 pub use software::{
     Software, SoftwareAction, SoftwareFailure, SoftwareHolder, SoftwareList, SoftwareLog,
     SoftwareMissing, SoftwareModule, SoftwareOptions, SoftwarePackage, SoftwarePhase,

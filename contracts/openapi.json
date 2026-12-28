@@ -6129,6 +6129,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -8196,6 +8199,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -10695,6 +10701,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -10989,6 +10998,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -15377,6 +15389,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -23401,6 +23416,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -23849,6 +23867,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -25085,6 +25106,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -25578,6 +25602,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -29173,6 +29200,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -43207,6 +43237,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -43322,6 +43355,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -44802,6 +44838,26 @@
                         },
                         "restart": {
                           "type": "boolean"
+                        },
+                        "task": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskLink"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "needs": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ProductNeeds"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -44809,6 +44865,124 @@
                         "state",
                         "changed",
                         "restart"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/keel.product.disable_preview": {
+      "post": {
+        "operationId": "keel.product.disable_preview",
+        "tags": [
+          "keel"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ProductPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "refused": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "items"
                       ]
                     },
                     "meta": {
@@ -44848,11 +45022,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "ProductPick",
+                "title": "ProductEnable",
                 "type": "object",
                 "properties": {
                   "id": {
                     "type": "string"
+                  },
+                  "install": {
+                    "type": "boolean",
+                    "default": true
                   }
                 },
                 "required": [
@@ -44888,6 +45066,26 @@
                         },
                         "restart": {
                           "type": "boolean"
+                        },
+                        "task": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskLink"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "needs": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ProductNeeds"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -44895,6 +45093,124 @@
                         "state",
                         "changed",
                         "restart"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/keel.product.enable_preview": {
+      "post": {
+        "operationId": "keel.product.enable_preview",
+        "tags": [
+          "keel"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ProductPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "refused": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "items"
                       ]
                     },
                     "meta": {
@@ -54008,6 +54324,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "refused": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -76940,6 +77259,24 @@
           "updatedAt"
         ]
       },
+      "ProductNeeds": {
+        "type": "object",
+        "properties": {
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "checked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "programs",
+          "checked"
+        ]
+      },
       "ProductRow": {
         "type": "object",
         "properties": {
@@ -76953,7 +77290,23 @@
             "type": "string"
           },
           "state": {
-            "$ref": "#/components/schemas/ProductState"
+            "$ref": "#/components/schemas/ProductStanding"
+          },
+          "stateText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "enabledAt": {
             "type": [
@@ -76981,6 +77334,16 @@
           "version",
           "state",
           "modules"
+        ]
+      },
+      "ProductStanding": {
+        "type": "string",
+        "enum": [
+          "enabled",
+          "disabled",
+          "installing",
+          "failed",
+          "unfinished"
         ]
       },
       "ProductState": {

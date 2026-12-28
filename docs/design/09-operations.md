@@ -117,7 +117,9 @@ reported as good. The rule of admission on the side of the service is the same f
 call requests a restart), and a direct write of `keel_kv.products` under the
 `keelinst` lock while it is stopped; the enabled set is read once at boot. The direct path came
 first, in M0; the socket path and the restart came with the operator plane of M4. Any bundle the
-binary carries may be enabled: there are no editions and no license keys. The restart is a
+binary carries may be enabled: there are no editions and no license keys. `product enable` installs
+no programs: for a product that needs some it prints a line that names them, and the button Finish
+of the panel installs them ([05-modules.md](05-modules.md#programs-a-product-needs)). The restart is a
 distinguished exit status: the switch queues the internal task `keel.restart`, which drains the
 task queue, takes the pre-change dump into `backups/pre-restart-<version>-<instant>/`, removes the
 others by the rule of the pre-update dump and then makes the kernel exit with status `75`;

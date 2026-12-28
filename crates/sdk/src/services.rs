@@ -4,6 +4,26 @@ use std::collections::hash_map::Entry;
 use std::fmt;
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
+use crate::call::Call;
+use crate::error::Result;
+use crate::product::{ProgramOffer, ProgramPresence};
+use crate::task::TaskHandle;
+
+#[async_trait]
+pub trait ProgramSetup: Send + Sync {
+    async fn preview(&self, call: &Call<()>, program: &str) -> Result<ProgramOffer>;
+
+    async fn start(&self, call: &Call<()>, program: &str) -> Result<String>;
+
+    async fn follow(&self, call: &Call<()>, task: &TaskHandle, job: &str) -> Result<()>;
+
+    async fn presence(&self, call: &Call<()>, program: &str) -> Result<ProgramPresence> {
+        self.preview(call, program).await.map(|offer| offer.state)
+    }
+}
+
 #[derive(Default)]
 pub struct Services {
     entries: HashMap<TypeId, (&'static str, Box<dyn Any + Send + Sync>)>,

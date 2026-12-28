@@ -496,6 +496,7 @@ export interface ConfirmPreview {
   text?: string | null;
   items: string[];
   option?: ConfirmOption | null;
+  refused?: boolean;
 }
 export interface Context {
   fields?: Record<string, unknown>;

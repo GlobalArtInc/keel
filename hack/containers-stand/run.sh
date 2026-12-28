@@ -10,11 +10,14 @@ OUTER_PORT=${STAND_OUTER_PORT:-2280}
 SITE_PORT=18080
 MEM=${STAND_MEM:-4096}
 KEEL_FILES=(keel reboot agent.yaml uninstall.sh keel-privileged.service)
+TURN_ON_FILES=(keel deploy/install.sh deploy/uninstall.sh deploy/agent.yaml
+  deploy/config-sample.yaml deploy/systemd/keel.service)
 
 usage() {
   cat <<EOF
 usage: hack/containers-stand/run.sh <engine>
        hack/containers-stand/run.sh <setup-podman|setup-podman-bind|setup-docker>
+       hack/containers-stand/run.sh <turn-on-clean|turn-on-docker|turn-on-open-podman>
 
   engine is one of: $ENGINES
 
@@ -35,6 +38,10 @@ containers, open terminals in them, reboot the machine and look at what came up:
 reboot.sh. 127.0.0.1:$OUTER_PORT is forwarded to the port of a container, and QEMU makes
 it come from 10.0.2.2: the address of the panel at first, a stranger after the panel has
 moved to another address.
+
+turn-on-clean, turn-on-docker and turn-on-open-podman turn the product containers on from
+the panel: see turn-on.sh. They need \$STAND_KEEL with the binary keel, built with the
+products containers and demo, and the directory deploy. turn-on-clean reboots the machine.
 
 Each check prints result lines
 
@@ -57,6 +64,11 @@ case "$engine" in
   podman|docker-deb|docker-29|both) ;;
   setup-podman|setup-podman-bind|setup-docker)
     for file in "${KEEL_FILES[@]}"; do
+      [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
+    done
+    ;;
+  turn-on-clean|turn-on-docker|turn-on-open-podman)
+    for file in "${TURN_ON_FILES[@]}"; do
       [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
     done
     ;;
@@ -160,6 +172,30 @@ run_setup() {
   fi
 }
 
+turn_on_inside() {
+  inside "bash /root/stand/turn-on.sh $1 ${engine#turn-on-}" </dev/null 2>&1 \
+    | tee -a "$OUT/transcript.log"
+}
+
+run_turn_on() {
+  local broke=
+  tar -C "$PWD" -cf - . | inside \
+    'rm -rf /root/stand && mkdir -p /root/stand/bin && tar -C /root/stand -xf -'
+  tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -'
+  if ! turn_on_inside before; then
+    broke=before
+  elif [ "$engine" = turn-on-clean ]; then
+    reboot_inside
+    turn_on_inside after || broke=after
+  fi
+  inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
+  if [ -n "$broke" ]; then
+    tail -n 60 "$OUT"/logs/*.log || true
+    printf 'FAIL E0 harness — the phase %s did not reach its end; see the logs\n' "$broke" \
+      >>"$OUT/results.txt"
+  fi
+}
+
 run_inside() {
   tar -C "$PWD" -cf - . | inside \
     'rm -rf /root/stand && mkdir -p /root/stand && tar -C /root/stand -xf -'
@@ -187,6 +223,7 @@ boot
 wait_ssh
 case "$engine" in
   setup-*) run_setup ;;
+  turn-on-*) run_turn_on ;;
   *) run_inside ;;
 esac
 render

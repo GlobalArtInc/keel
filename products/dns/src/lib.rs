@@ -54,6 +54,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
             bytes: include_bytes!("../brand/mark.svg"),
         },
     ],
+    setup: None,
 };
 
 #[cfg(test)]

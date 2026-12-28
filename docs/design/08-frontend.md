@@ -403,7 +403,9 @@ stays off until the typed text equals it, Enter before that sends nothing; an ac
 `from` names a read function that is called with exactly the parameters of the action before the
 dialog opens, and the `ConfirmPreview` it answers fills the title, the banner (in the tone
 `banner_status`, `info` unless it says `warning`), the text and the items, the first six of them in
-sight and the rest one press away, the button keeping the label of the action; an `option` in the
+sight and the rest one press away, the button keeping the label of the action; an answer with
+`refused` opens a window with the title, the banner, the text, the items and one button, Close, and
+the action does not run; an `option` in the
 answer is drawn as a checkbox with its hint, or without one when it is `always` and its parameter
 goes with every confirmation, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
 a failed action's and the action does not run, and while it is pending no other confirmation

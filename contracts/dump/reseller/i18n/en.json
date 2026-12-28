@@ -563,12 +563,13 @@
       },
       "product": {
         "action": {
-          "disable": "Disable",
-          "enable": "Enable"
+          "disable": "Turn off",
+          "enable": "Turn on",
+          "finish": "Finish"
         },
         "column": {
-          "enabledAt": "Enabled at",
-          "enabledBy": "Enabled by",
+          "enabledAt": "Turned on",
+          "enabledBy": "By",
           "id": "Product",
           "modules": "Modules",
           "name": "Name",
@@ -576,21 +577,50 @@
           "version": "Version"
         },
         "confirm": {
-          "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
-          "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
+          "disable": "Turn off the product {id}? The service restarts without its modules; their tables stay in place and the product can be turned on again. To hide single sections, use Components.",
+          "enable": "Turn on the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
         },
         "empty": "No products are compiled into this installation",
         "error": {
           "bridged": "{by} reaches {id} on this installation through a local bridge; disabling {id} moves {by} to its remote side, which answers unavailable until a neighbour is paired. Pass switchRemote to accept that",
+          "denied": "root forbade {remove} on this server; to allow it, root removes {remove} from {key} in /etc/keel/agent.yaml and restarts keel-privileged.service",
+          "inline": "A product is turned on in a task, never inline",
+          "installing": "{name} is being turned on now. Wait until its task {task} ends",
+          "lacking": "the policy of this server does not let the panel install its programs; root has to add {add} to {key} in /etc/keel/agent.yaml and restart keel-privileged.service",
+          "not_allowed": "the panel is not allowed to install its programs on this server",
+          "not_ready": "the server is not ready for it: {detail}",
+          "not_ready_unnamed": "the server is not ready for it ({key})",
+          "refused": "{name} cannot be turned on: {reason}",
+          "silent": "The server did not answer in time",
           "stored": "The stored product set cannot be read: {reason}",
-          "unknown": "The product {id} is not carried by this installation"
+          "unknown": "The product {id} is not carried by this installation",
+          "withdrawn": "{id} was turned off while its programs were being installed, so it stays off"
         },
         "list": {
           "title": "Products"
         },
+        "setup": {
+          "failed": "{name} was not turned on",
+          "failed_text": "The product is still off. Press Turn on again: finished steps are not repeated.",
+          "finish_title": "Finish turning on {name}",
+          "installs": "Installed: {what}",
+          "installs_size": "Installed: {what}. {download} MB to download, {disk} MB on the disk",
+          "off_title": "Turn off {name}",
+          "on_title": "Turn on {name}",
+          "open_task": "Open the task",
+          "progress": "Turning the product on",
+          "reason": "Reason: {why}.",
+          "restarts": "At the end the panel restarts. This takes a few seconds, and you stay signed in",
+          "step": "Installing, step {step} of {steps}",
+          "unfinished": "{name} is on, but the installation of its programs is not finished",
+          "unfinished_text": "Press Finish to try again: finished steps are not repeated."
+        },
         "state": {
-          "disabled": "Disabled",
-          "enabled": "Enabled"
+          "disabled": "Off",
+          "enabled": "On",
+          "failed": "Not turned on",
+          "installing": "Installing",
+          "unfinished": "On, not finished"
         }
       },
       "report": {
@@ -7124,6 +7154,7 @@
             "title": "Removing MariaDB"
           },
           "error": {
+            "barred": "The policy of the host agent does not let the panel change MariaDB. Remove {remove} from {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
             "changed": "MariaDB on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components",
             "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first",
             "kept": "The host agent finished the removal, but MariaDB is still on this server",
@@ -7194,6 +7225,7 @@
           "error": {
             "absent": "PostgreSQL for the clients is not on this server; install it first",
             "address": "The host agent named {host}:{port} as the address of PostgreSQL, which is not an address of this machine",
+            "barred": "The policy of the host agent does not let the panel install PostgreSQL. Remove {remove} from {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
             "broken": "The registration of PostgreSQL broke off; run the installation again",
             "changed": "PostgreSQL on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components and remove it there if it still has to go",
             "kept": "The host agent finished the removal, but PostgreSQL is still on this server",
@@ -7542,6 +7574,7 @@
           "no_zone": "The account of the hosting user has no zone for this domain",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
+          "php_barred": "The host agent does not allow this: root has to remove {remove} from {key} in /etc/keel/agent.yaml",
           "php_busy": "The installer is busy with another job. Try again when it ends.",
           "php_catalogue": "The host agent does not list PHP among its programs",
           "php_changed": "The modules have changed since this page was opened. Reload it and save again.",
@@ -7618,6 +7651,7 @@
         "php.purpose.soap": "SOAP services",
         "php.purpose.xml": "XML and feeds",
         "php.purpose.zip": "archives, plugin updates",
+        "php.reason.barred": "root has to remove {remove} from {key} in /etc/keel/agent.yaml",
         "php.reason.denied": "root has to add {add} to {key} in /etc/keel/agent.yaml",
         "php.reason.part": "A part of PHP, it cannot be removed",
         "php.restart": "Version {version}. PHP restarts after saving",
@@ -9725,7 +9759,44 @@
         "brand": "KeelPanel"
       },
       "containers": {
-        "brand": "KeelContainers"
+        "brand": "KeelContainers",
+        "setup": {
+          "added_docker": "Added: one service of Keel and rules for published ports",
+          "added_podman": "Added: two services of Keel, rules for published ports, a limit of {memory} GB of memory for all containers together",
+          "added_section": "New for administrators: the section Containers in the menu",
+          "denied": "Containers are forbidden on this server: root put containers into software.deny in /etc/keel/agent.yaml.",
+          "docker_limited": "With this Docker the panel shows containers and their logs, starts and stops them. It does not create new ones: containers of this Docker share user numbers with the server, so if the panel could create them, a break-in into the panel would open the whole server.",
+          "docker_root": "Only root can allow that, on the server itself: {command}",
+          "docker_unanswered": "Docker does not say whether it separates user numbers, so the panel shows, starts and stops its containers and does not create new ones.",
+          "docker_unseen": "Docker is installed too. The panel takes Podman and does not show the containers of Docker; root changes that with engine: docker in the section of containers.",
+          "found": "{engine} {version} is already on this server with {count} containers. The panel uses it and installs no second engine. Running containers keep running.",
+          "found_empty": "{engine} {version} is already on this server. The panel uses it and installs no second engine.",
+          "found_one": "{engine} {version} is already on this server with {count} container. The panel uses it and installs no second engine. A running container keeps running.",
+          "found_unknown": "{engine} is already on this server. The panel uses it and installs no second engine.",
+          "installs_packages": "{packages}",
+          "installs_podman": "Podman {version} and {count} packages it needs",
+          "installs_podman_one": "Podman {version} and {count} package it needs",
+          "lacking": "The policy of this server does not let the panel install this. Root has to add {add} to {key} in /etc/keel/agent.yaml.",
+          "no_docker": "The policy of this server names Docker, and there is no Docker. Install it, or let root write engine: podman into the section of containers in /etc/keel/agent.yaml.",
+          "not_allowed": "The policy of this server does not let the panel install containers.",
+          "not_debian": "This server runs {system}. The panel can install a container engine only on Debian 13.",
+          "not_debian_unnamed": "The panel can install a container engine only on Debian 13.",
+          "off": "The section Containers leaves the menu. Running containers keep running and still start with the server.",
+          "off_blocked": "Nobody can stop or change a container from the panel until the product is on again",
+          "off_counted": "The section Containers leaves the menu. The {count} containers stay as they are: the running ones keep running and still start with the server.",
+          "off_counted_one": "The section Containers leaves the menu. The {count} container stays as it is: if it runs, it keeps running and still starts with the server.",
+          "off_kept": "Kept: {engine}, containers, images, volumes, stacks and the rules of published ports",
+          "off_kept_unnamed": "Kept: the container engine, containers, images, volumes, stacks and the rules of published ports",
+          "on_podman": "There is no container engine on this server yet. The panel installs Podman from Debian and prepares the server for it. Sites, mail, databases and DNS keep running.",
+          "on_unknown": "The panel installs a container engine if this server has none and prepares the server for it. Sites, mail, databases and DNS keep running.",
+          "open_storage": "The storage of Podman is not closed to everyone but root, and the panel leaves it as it is. As root on the server run: {command}",
+          "refused": "The server is not ready for containers: {detail}",
+          "refused_unnamed": "The server is not ready for containers ({key}).",
+          "two_engines": "Docker and Podman are both installed, and the policy does not say which one to use. Root writes engine: docker or engine: podman into the section of containers in /etc/keel/agent.yaml.",
+          "unchanged": "Nothing was changed.",
+          "unchanged_debian": "Nothing was changed. If Docker is installed on the server by hand, the panel will find it and use it.",
+          "unfinished": "On, the engine is missing"
+        }
       }
     }
   }

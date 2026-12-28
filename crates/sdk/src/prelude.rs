@@ -39,7 +39,9 @@ pub use crate::limit::{LimitDef, LimitUsage, UsageSource};
 pub use crate::list::{ListSource, ListSpec, count_rows, entity_source, fetch_page};
 pub use crate::module::ModuleDef;
 pub use crate::multipart;
-pub use crate::product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
+pub use crate::product::{
+    Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest, ProductSetup,
+};
 pub use crate::registrar::{
     Before, DescriptorPatch, MenuNode, MenuSection, MenuSwitcher, Registrar,
 };

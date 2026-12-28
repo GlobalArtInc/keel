@@ -30,6 +30,11 @@ impl TaskHandle {
         Self(sink)
     }
 
+    #[doc(hidden)]
+    pub fn sink(&self) -> Arc<dyn TaskSink> {
+        self.0.clone()
+    }
+
     pub fn id(&self) -> Id {
         self.0.id()
     }
