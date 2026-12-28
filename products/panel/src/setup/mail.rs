@@ -1147,6 +1147,7 @@ reload postfix.service
         quiet.put("/var/mail/nobody", "From a");
         quiet.put("/var/mail/root", "From a");
         quiet.run(APPLY).unwrap();
+        drop(quiet);
 
         let older = Room::with_mail();
         older.add_anna();
