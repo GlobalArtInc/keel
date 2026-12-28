@@ -452,7 +452,7 @@ fn a_preview_passes_the_refusal_on_and_a_check_that_takes_too_long_is_not_one() 
 }
 
 #[test]
-fn bind_vsftpd_and_mail_are_set_up_by_the_commands_of_their_products_and_nothing_else() {
+fn bind_vsftpd_mail_and_web_are_set_up_by_the_commands_of_their_products_and_nothing_else() {
     for (program, command, packages, before) in [
         ("bind", "dns setup", &["bind9", "bind9-utils"][..], false),
         ("vsftpd", "panel setup ftp", &["vsftpd"][..], false),
@@ -462,6 +462,7 @@ fn bind_vsftpd_and_mail_are_set_up_by_the_commands_of_their_products_and_nothing
             &["postfix", "dovecot-core"][..],
             true,
         ),
+        ("web", "panel setup web", &["nginx", "php-fpm"][..], false),
     ] {
         let server = Server::new();
         let check = format!("keel {command} --turn-on --check --json");

@@ -1,5 +1,6 @@
 mod ftp;
 mod mail;
+mod web;
 
 use std::ffi::OsString;
 
@@ -38,6 +39,10 @@ enum Part {
         about = "Install postfix and dovecot when they are missing, point them at the mailboxes of keel and start them when this run installed them"
     )]
     Mail(MailAsked),
+    #[command(
+        about = "Install nginx and PHP when they are missing, make the directories of the sites and start them when this run installed them"
+    )]
+    Web(Asked),
 }
 
 #[derive(Debug, Args)]
@@ -59,6 +64,7 @@ fn run(args: &[OsString]) -> ExitCode {
             action: Action::Setup(part),
         }) => match part {
             Part::Ftp(asked) => setup::perform(asked, ftp::steps),
+            Part::Web(asked) => setup::perform(asked, web::steps),
             Part::Mail(MailAsked {
                 asked,
                 before_packages,
@@ -91,7 +97,7 @@ mod tests {
             let args: Vec<OsString> = args.iter().map(OsString::from).collect();
             run(&args)
         };
-        for part in ["ftp", "mail"] {
+        for part in ["ftp", "mail", "web"] {
             assert_eq!(code(&["setup", part, "--help"]), ExitCode::SUCCESS);
             assert_eq!(code(&["setup", part, "--json"]), ExitCode::from(2));
         }

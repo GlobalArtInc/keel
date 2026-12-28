@@ -342,6 +342,21 @@ mod tests {
     }
 
     #[test]
+    fn the_web_server_is_allowed_with_both_of_its_parts_and_denied_with_any() {
+        let web = program("web").unwrap();
+        for (inside, expected) in [
+            ("allow: [nginx, php]", None),
+            ("allow: [nginx]", Some("software.allow lacks php")),
+            ("allow: [web], deny: [php]", Some("software.deny names php")),
+        ] {
+            let policy = policy(&format!("  software: {{ {inside} }}\n"));
+            let missing = Grant::of(&policy).program(web);
+            let said = missing.map(|missing| missing.to_string());
+            assert_eq!(said.as_deref(), expected, "{inside}");
+        }
+    }
+
+    #[test]
     fn a_shortened_list_allows_what_it_names_and_says_which_package_is_missing() {
         let policy = policy("  packages: { allow: [nginx, php-gd, dovecot-core] }\n");
         let grant = Grant::of(&policy);

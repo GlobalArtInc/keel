@@ -532,7 +532,8 @@ r.contribute(
   after a failure and answers what each service does afterwards.
 - `installs(programs)` names the programs of the catalogue of the host agent the component cannot
   work without: `bind` for DNS, `vsftpd` for the FTP server and `mail`, which is Postfix with
-  Dovecot, for the mail server. While one of them is missing, Turn on installs it first (see below).
+  Dovecot, for the mail server, and `web`, which is nginx with PHP, for the web server. While one of
+  them is missing, Turn on installs it first (see below).
   A component that names none is turned on as before.
 - `programs(programs)` names the programs the list of components shows in rows of their own under
   the component. `programs` is a `ComponentPrograms`: `list` answers a `ProgramNow` for each, with an

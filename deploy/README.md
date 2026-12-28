@@ -405,13 +405,13 @@ check the policy names for it, then enables and restarts `nginx`, `mariadb`, `po
 dovecot drop-in is written for dovecot 2.4, the one of Debian 13. `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that
 `systemctl show keel -p ReadWritePaths` names the transfer root. Enabling `panel` later on an
-installation of another product installs none of this. The mail and the FTP server are then prepared
-by `keel panel setup mail` and `keel panel setup ftp`, both run as root (see "Install KeelPanel" in
+installation of another product installs none of this. The web, the mail and the FTP server are
+then prepared by `keel panel setup web`, `mail` and `ftp`, run as root (see "Install KeelPanel" in
 [docs/operator/README.md](../docs/operator/README.md)).
 
-An operator who enables `panel` that way, with `keel product enable panel`, prepares by hand, as
-root and before the restart that command performs, the one root the kernel writes itself and the
-drop-in that lets the sandboxed unit write it; without them every upload and download of the file
+An operator who enables `panel` that way, with `keel product enable panel`, prepares with
+`keel panel setup web`, or by hand, as root and before the restart that command performs, the one
+root the kernel writes itself and the drop-in that lets the sandboxed unit write it; without them every upload and download of the file
 manager fails with `hosting.file.error.transfer` and `ReadOnlyFilesystem` in the journal:
 
 ```

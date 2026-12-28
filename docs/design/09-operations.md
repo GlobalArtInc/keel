@@ -400,15 +400,15 @@ previous one kept as `.orig`), checks each with the check the policy names, and 
 restarts `nginx`, `mariadb`, `postfix`, `dovecot`, `vsftpd` and every `php*-fpm` unit, stopping
 when one of them does not run. The preparation is idempotent and lives in the installer rather
 than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`,
-and for the mail and the FTP part of `panel` it is `keel panel setup mail` and `keel panel setup ftp`
-("Setups of products" below).
+and for the parts of `panel` it is `keel panel setup web`, `mail` and `ftp` ("Setups of products" below);
+the agent installs MariaDB itself ("Installing and removing MariaDB" in [06-host.md](06-host.md)).
 
 Installing a second product later is `keel product enable <id>` followed by the restart it
 requests; the restart runs the same drain and pre-change logical dump as an update, and the new
 product's modules migrate before the port opens. Enabling `panel` this way prepares none of its
-daemons; the operator runs `keel panel setup mail` and `keel panel setup ftp` and installs the others
-by hand, the transfer root and the `ReadWritePaths` drop-in of the unit included, followed by a
-`daemon-reload` before the restart ([deploy/README.md](../../deploy/README.md)). `uninstall.sh`
+daemons; the operator runs `keel panel setup web`, best before the restart, since `keel.service`
+may write the transfer root only after one, and `mail` and `ftp`, or turns the components on in the
+panel ([deploy/README.md](../../deploy/README.md)). `uninstall.sh`
 leaves the packages of a product and their configuration in place.
 
 `uninstall.sh --purge` removes the installation together with its data.
@@ -454,7 +454,7 @@ that sees both products ([../plan.md](../plan.md)).
 
 The programs a product drives are prepared on the server by a command of the product. Root runs it, or
 a job of the agent does when somebody turns the component on ([06-host.md](06-host.md)):
-`keel dns setup`, and `keel panel setup <part>` with two parts so far, `mail` and `ftp`.
+`keel dns setup`, and `keel panel setup <part>` with the parts `web`, `mail` and `ftp`.
 `keel containers setup` ([15-containers.md](15-containers.md)) is older and has code of its own. What
 such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade that every product
 bundle depends on. A product gives it one function of steps; the module runs them.
@@ -488,8 +488,8 @@ the check itself broke, and 2 that the command line is not known.
   enabled is not started then.
 - **Files of others.** A file is replaced by a rename, with its owner and mode kept, and only while it
   holds what the setup has read; a new one never takes the place of a file that appeared meanwhile.
-  A directory that is there is left as it is; only the setup of the mail gives those that belong to
-  keel alone their owner and mode back.
+  A directory that is there is left as it is; only the setups of the mail and of the web server give
+  those that belong to keel alone their owner and mode back.
 - Two setups never run at once: the second one ends with an error. Another program that is installing
   packages is waited for, up to five minutes.
 
@@ -578,6 +578,26 @@ chroot around, have to be absent or `NO`. Any other content is refused.
 | `own_vsftpd_conf` | `/etc/vsftpd.conf` is neither the file of the package nor the one of keel, with or without added keys |
 | `own_pam_service` | `/etc/pam.d/keel-panel-ftp` is there with another content |
 | `vsftpd_check` | vsftpd refuses the file that is there or the one keel would write |
+
+`keel panel setup web` installs `nginx`, and `php-fpm` with the modules `curl`, `gd`, `intl`, `mbstring`,
+`mysql`, `xml` and `zip`. Where PHP-FPM 8.2, 8.3 or 8.4 is installed it is taken as it is: neither
+`php-fpm` nor a missing module is added, and only one of these packages that dpkg left unfinished is
+finished. It makes the directories the installer makes, `/var/www`, `/var/lib/keel-panel-acme`,
+`/var/lib/keel-panel-dumps`, `/var/lib/keel-panel-backups`, `/etc/ssl/keel` and
+`/var/lib/keel-panel-transfer`, and the drop-in `keel.service.d/keel-panel.conf` with the
+`ReadWritePaths` of the last one. systemd is told to read its units again when the drop-in was written,
+or when it waits for that and does not know the path yet. `keel.service` itself is not restarted, for it
+follows the job: the path is writable after its next restart. No file of nginx or PHP is written.
+The services are `nginx.service` and those of the installed PHP-FPM.
+
+| Refusal | When |
+|---------|------|
+| `not_debian` | a package is missing and the server is not Debian 13; there is no `apt-get` |
+| `not_a_folder`, `not_plain`, `masked` | as above, for the files and services of this setup |
+| `port_taken` | a program other than the running `nginx.service` listens on port 80 or 443, by `ss`; the refusal names it |
+| `own_nginx_conf` | `nginx.conf`, a `conf.d/*.conf` or a file of `sites-enabled` is not a file of the packages of nginx, by its digest among their `Conffiles`, and its name does not begin with `keel-`. Not looked at once the drop-in is there: the server is prepared then, and settings root added since are his |
+| `nginx_check` | nginx is installed and `nginx -t` refuses the configuration |
+| `own_drop_in` | the drop-in is there and does not name `/var/lib/keel-panel-transfer` |
 
 ## TLS
 

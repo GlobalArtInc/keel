@@ -55,6 +55,7 @@ pub(crate) fn definition() -> ComponentDef {
                 },
             ),
         )
+        .installs(&["web"])
 }
 
 #[async_trait]
