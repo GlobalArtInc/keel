@@ -27,6 +27,7 @@ pub struct ComponentDef {
     programs: Option<Arc<dyn ComponentPrograms>>,
     program_switches: Vec<ProgramSwitch>,
     installs: &'static [&'static str],
+    restarts_if: Option<fn() -> bool>,
 }
 
 #[derive(Clone)]
@@ -215,6 +216,7 @@ impl ComponentDef {
             programs: None,
             program_switches: Vec::new(),
             installs: &[],
+            restarts_if: None,
         }
     }
 
@@ -286,6 +288,11 @@ impl ComponentDef {
         self
     }
 
+    pub fn restarts_if(mut self, check: fn() -> bool) -> Self {
+        self.restarts_if = Some(check);
+        self
+    }
+
     pub fn program_switch(mut self, switch: ProgramSwitch) -> Self {
         self.program_switches.push(switch);
         self
@@ -335,6 +342,10 @@ impl ComponentDef {
         self.installs
     }
 
+    pub fn needs_restart(&self) -> bool {
+        self.restarts_if.is_some_and(|check| check())
+    }
+
     pub fn program_switches(&self) -> &[ProgramSwitch] {
         &self.program_switches
     }
@@ -365,6 +376,7 @@ impl fmt::Debug for ComponentDef {
             )
             .field("programs", &self.programs.is_some())
             .field("installs", &self.installs)
+            .field("restarts_if", &self.restarts_if.is_some())
             .field(
                 "program_switches",
                 &self

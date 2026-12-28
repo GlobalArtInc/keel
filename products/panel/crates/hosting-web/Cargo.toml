@@ -15,6 +15,7 @@ keel-host = { workspace = true }
 keel-hosting-users = { workspace = true }
 keel-system = { workspace = true, features = ["cron", "notify"] }
 minijinja = { workspace = true }
+rustix = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

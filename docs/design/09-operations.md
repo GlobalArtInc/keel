@@ -586,16 +586,23 @@ finished. It makes the directories the installer makes, `/var/www`, `/var/lib/ke
 `/var/lib/keel-panel-dumps`, `/var/lib/keel-panel-backups`, `/etc/ssl/keel` and
 `/var/lib/keel-panel-transfer`, and the drop-in `keel.service.d/keel-panel.conf` with the
 `ReadWritePaths` of the last one. systemd is told to read its units again when the drop-in was written,
-or when it waits for that and does not know the path yet. `keel.service` itself is not restarted, for it
-follows the job: the path is writable after its next restart. No file of nginx or PHP is written.
-The services are `nginx.service` and those of the installed PHP-FPM.
+or when it waits for that and does not know the path yet. `keel.service` itself is not restarted by the
+command, for it follows the job: the path is writable after its next restart. When the panel turned the
+web server on, it queues that restart itself once the component is on, unless it can write the path
+already ([05-modules.md](05-modules.md)); after the command alone it is up to root. No file of nginx or
+PHP is written. The services are `nginx.service` and those of the installed PHP-FPM.
+
+A server counts as prepared when both the drop-in and `/etc/ssl/keel` are there. The installer and this
+setup make both, the manual way to the transfer root in [deploy/README.md](../../deploy/README.md) only
+the drop-in, so nginx is looked at after it as on any other server.
 
 | Refusal | When |
 |---------|------|
 | `not_debian` | a package is missing and the server is not Debian 13; there is no `apt-get` |
 | `not_a_folder`, `not_plain`, `masked` | as above, for the files and services of this setup |
-| `port_taken` | a program other than the running `nginx.service` listens on port 80 or 443, by `ss`; the refusal names it |
-| `own_nginx_conf` | `nginx.conf`, a `conf.d/*.conf` or a file of `sites-enabled` is not a file of the packages of nginx, by its digest among their `Conffiles`, and its name does not begin with `keel-`. Not looked at once the drop-in is there: the server is prepared then, and settings root added since are his |
+| `port_taken` | a program other than the running `nginx.service` of the package `nginx` listens on port 80 or 443, by `ss`; the refusal names it. Not looked at on a prepared server that has the package, where a proxy may stand in front of nginx |
+| `php_version` | no PHP-FPM 8.2, 8.3 or 8.4 is installed, and `php-fpm` is installed with another version or would bring one, by `apt-cache`, as with packages of another source. Asked again after `apt-get update`, before the packages |
+| `own_nginx_conf` | `nginx.conf`, a `conf.d/*.conf` or a file of `sites-enabled` is not a file of the packages of nginx, by its digest among their `Conffiles`, and its name does not begin with `keel-`. Not looked at on a prepared server, where settings root added since are his |
 | `nginx_check` | nginx is installed and `nginx -t` refuses the configuration |
 | `own_drop_in` | the drop-in is there and does not name `/var/lib/keel-panel-transfer` |
 

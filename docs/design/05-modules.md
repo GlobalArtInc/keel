@@ -535,6 +535,12 @@ r.contribute(
   Dovecot, for the mail server, and `web`, which is nginx with PHP, for the web server. While one of
   them is missing, Turn on installs it first (see below).
   A component that names none is turned on as before.
+- `restarts_if(check)` is for a component whose installation gives the panel a right that
+  `keel.service` has only after a restart. When its programs were installed and it is on, `check`
+  runs in the process of the panel, and `true` queues `keel.restart` in the same transaction, as the
+  installation of a product does. The window of Turn on runs `check` too and then says that the panel
+  restarts at the end. The web server asks whether it may write `/var/lib/keel-panel-transfer`: no
+  before the drop-in of `keel panel setup web` is in effect, yes afterwards.
 - `programs(programs)` names the programs the list of components shows in rows of their own under
   the component. `programs` is a `ComponentPrograms`: `list` answers a `ProgramNow` for each, with an
   id, a title, a `ProgramState` (`Running`, `Stopped`, `Installed`, `Partial`, `Absent` or

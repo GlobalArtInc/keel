@@ -2801,6 +2801,7 @@ dependencies = [
  "keel-system",
  "minijinja",
  "proptest",
+ "rustix",
  "tempfile",
  "tracing",
 ]

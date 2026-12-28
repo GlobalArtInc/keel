@@ -4,12 +4,15 @@ use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
 use keel_host::api::{
     HostExecutor, Origin, ServiceUnit, component_programs, component_services, package_fact,
 };
+use rustix::fs::{Access, access};
+use rustix::io::Errno;
 
 use crate::api::SiteCertificates;
 use crate::host::NGINX;
 use crate::{PRODUCT, modules, site};
 
 const PHP: &str = "PHP";
+const TRANSFER: &str = "/var/lib/keel-panel-transfer";
 
 struct WebServer<S>(S);
 
@@ -56,6 +59,14 @@ pub(crate) fn definition() -> ComponentDef {
             ),
         )
         .installs(&["web"])
+        .restarts_if(|| waits_for_a_restart(TRANSFER))
+}
+
+fn waits_for_a_restart(folder: &str) -> bool {
+    matches!(
+        access(folder, Access::WRITE_OK),
+        Err(Errno::ROFS | Errno::NOENT)
+    )
 }
 
 #[async_trait]
@@ -116,4 +127,17 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     Ok(package_fact(facts, PHP, php)
         .holds("hosting.site.component.sites", sites)
         .affects("hosting.site.component.certificates", renewed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_the_panel_may_write_asks_for_no_restart_and_a_missing_one_does() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_str().unwrap();
+        assert!(!waits_for_a_restart(path));
+        assert!(waits_for_a_restart(&format!("{path}/transfer")));
+    }
 }

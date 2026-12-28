@@ -40,6 +40,7 @@ const NGINX_FOLDERS: [(&str, &str); 2] = [
     ("/etc/nginx/sites-enabled", ""),
 ];
 const OF_KEEL: &str = "keel-";
+const CERTIFICATES: &str = "/etc/ssl/keel";
 const DROP_INS: &str = "/etc/systemd/system/keel.service.d";
 const DROP_IN: &str = "/etc/systemd/system/keel.service.d/keel-panel.conf";
 const DROP_IN_TEXT: &str = "[Service]\nReadWritePaths=/var/lib/keel-panel-transfer\n";
@@ -63,7 +64,7 @@ const FOLDERS: [(&str, Rights); 5] = [
     ("/var/lib/keel-panel-acme", OPEN),
     ("/var/lib/keel-panel-dumps", PASSABLE),
     ("/var/lib/keel-panel-backups", PASSABLE),
-    ("/etc/ssl/keel", CLOSED),
+    (CERTIFICATES, CLOSED),
     (
         TRANSFER,
         Rights {
@@ -79,6 +80,8 @@ const PLAIN: Rights = Rights {
 };
 const DPKG_QUERY: &str = "dpkg-query";
 const UNKNOWN_PACKAGE: i32 = 1;
+const APT_CACHE: &str = "apt-cache";
+const NOT_IN_THE_LISTS: i32 = 100;
 const SYSTEMCTL: &str = "systemctl";
 const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const FOR_A_CHANGE: Duration = Duration::from_secs(60);
@@ -106,15 +109,23 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         if !wanted.iter().all(|package| is_whole(package.name)) {
             needs_debian_13(setup)?;
         }
-        ports_are_free(setup)?;
-        if setup.look(DROP_IN)?.is_none() {
+        php_is_known(setup, &held)?;
+        let has_nginx = held.contains_key(NGINX);
+        let is_prepared = setup.look(DROP_IN)?.is_some() && setup.look(CERTIFICATES)?.is_some();
+        if !is_prepared || !has_nginx {
+            ports_are_free(setup, has_nginx)?;
+        }
+        if !is_prepared {
             serves_nobody(setup)?;
         }
         if is_whole(NGINX) {
             nginx_accepts(setup)?;
         }
     }
-    setup.install(&wanted)?;
+    setup.install_after(&wanted, |setup, _| {
+        let held = self::held(setup)?;
+        php_is_known(setup, &held)
+    })?;
     for folder in SHARED_FOLDERS {
         setup.folder(folder, OPEN)?;
     }
@@ -168,17 +179,57 @@ fn needs_debian_13(setup: &Setup<'_>) -> Result<(), Fault> {
     }
 }
 
-fn ports_are_free(setup: &Setup<'_>) -> Result<(), Fault> {
+fn php_is_known(setup: &Setup<'_>, held: &Held) -> Result<(), Fault> {
+    let is_whole = |package: &str| held.get(package) == Some(&true);
+    let has_known = PHP_SERVICES.iter().any(|(package, _)| is_whole(package));
+    if has_known || held.contains_key(PHP_OF_DEBIAN) {
+        return Ok(());
+    }
+    let brought = match is_whole(PHP) {
+        true => held.keys().cloned().collect::<Vec<_>>().join(" "),
+        false => offered(setup)?,
+    };
+    let is_fpm =
+        |package: &&str| *package != PHP && package.starts_with("php") && package.ends_with("-fpm");
+    let brought: Vec<&str> = brought.split([' ', ',', '|']).filter(is_fpm).collect();
+    if brought.is_empty() || brought.contains(&PHP_OF_DEBIAN) {
+        return Ok(());
+    }
+    Err(Fault::refused(
+        "php_version",
+        format!(
+            "the package {PHP} of this server stands for {}, and keel runs sites on PHP 8.2, 8.3 and 8.4. Install {PHP_OF_DEBIAN} with the modules the sites need and run the setup again",
+            brought.join(", ")
+        ),
+    ))
+}
+
+fn offered(setup: &Setup<'_>) -> Result<String, Fault> {
+    if !setup.has(APT_CACHE) {
+        return Ok(String::new());
+    }
+    let args = ["show", "--no-all-versions", PHP];
+    let shown = setup.ask(APT_CACHE, &args, FOR_A_QUESTION)?;
+    if shown.status.code() == Some(NOT_IN_THE_LISTS) {
+        return Ok(String::new());
+    }
+    let shown = shown.whole()?.out;
+    let mut lines = shown.lines();
+    let depends = lines.find_map(|line| line.strip_prefix("Depends:"));
+    Ok(depends.unwrap_or_default().to_owned())
+}
+
+fn ports_are_free(setup: &Setup<'_>, has_nginx: bool) -> Result<(), Fault> {
     let args = ["is-active", NGINX_SERVICE.unit];
     let state = setup.ask(SYSTEMCTL, &args, FOR_A_QUESTION)?.out;
-    let is_running = matches!(state.trim(), "active" | "reloading");
+    let is_ours = has_nginx && matches!(state.trim(), "active" | "reloading");
     let args = ["-Hltnp", "sport = :80 or sport = :443"];
     let listening = setup.ask("ss", &args, FOR_A_QUESTION)?.whole()?.out;
     let mut others = Vec::new();
     for line in listening.lines().filter(|line| !line.trim().is_empty()) {
         let quoted = line.split_once("((\"").map(|(_, rest)| rest);
         let holder = quoted.and_then(|rest| rest.split('"').next());
-        if is_running && holder.is_none_or(|holder| holder == NGINX) {
+        if is_ours && holder.is_none_or(|holder| holder == NGINX) {
             continue;
         }
         let is_address = |field: &&str| field.ends_with(":80") || field.ends_with(":443");
@@ -307,9 +358,11 @@ mod tests {
 
     const INSTALLER: &str = include_str!("../../../../deploy/install.sh");
     const STOCK: &str = "include /etc/nginx/conf.d/*.conf;\n";
+    const PHP_84: &str = "Package: php-fpm\nDepends: php8.4-fpm\n";
+    const PHP_85: &str = "Package: php-fpm\nDepends: php8.5-fpm, php-common\n";
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
     const APT_GET: &str = r#"echo "apt-get $1" >>"$here/log"
-[ "$1" = install ] || exit 0
+[ "$1" = install ] || { [ ! -e "$here/fresh" ] || cp "$here/fresh" "$here/offered"; exit 0; }
 for name; do
   case $name in nginx | php-*) printf 'installed\t%s\n' "$name" >>"$here/packages" ;; esac
   case $name in
@@ -375,6 +428,7 @@ esac
                 (SYSTEMCTL, SYSTEMCTL_SCRIPT),
                 (NGINX, NGINX_SCRIPT),
                 ("ss", "cat \"$here/ports\"\n"),
+                (APT_CACHE, "cat \"$here/offered\"\n"),
             ] {
                 let path = format!("usr/bin/{name}");
                 room.put(&path, &(HERE.to_owned() + script));
@@ -390,6 +444,7 @@ esac
                 ("conffiles", format!("\n {NGINX_CONF} {digest:x}\n")),
                 ("stock", STOCK.to_owned()),
                 ("packages", "installed\tbind9\n".to_owned()),
+                ("offered", PHP_84.to_owned()),
                 ("ports", String::new()),
                 ("shown", String::new()),
             ] {
@@ -534,6 +589,7 @@ esac
         room.put(NGINX_CONF, "worker_connections 4096;\n");
         room.put("/etc/nginx/conf.d/own.conf", "server { }\n");
         room.put(DROP_IN, &(DROP_IN_TEXT.to_owned() + "MemoryMax=4G\n"));
+        room.put("ports", &held_by("443", "haproxy"));
         let before = room.files();
         assert_eq!(room.run(TURN_ON).unwrap(), ["nothing to change"]);
         assert_eq!(room.files(), before);
@@ -569,7 +625,7 @@ esac
     #[test]
     fn what_belongs_to_somebody_else_is_refused_before_anything_changes() {
         type Case = (&'static str, &'static str, fn(&Room));
-        let cases: [Case; 9] = [
+        let cases: [Case; 13] = [
             ("not_debian", "ubuntu 24.04", |room| {
                 room.put(OS_RELEASE, "ID=ubuntu\nVERSION_ID=\"24.04\"\n");
             }),
@@ -586,7 +642,24 @@ esac
                 room.remove("active-nginx.service");
                 room.put("ports", "LISTEN 0 511 [::]:80 [::]:*\n");
             }),
+            ("port_taken", "0.0.0.0:80 is held by nginx", |room| {
+                room.put("packages", "installed\tbind9\n");
+            }),
+            ("php_version", "stands for php8.5-fpm", |room| {
+                room.put("offered", PHP_85);
+            }),
+            ("php_version", "stands for php8.5-fpm", |room| {
+                let packages = ["nginx", PHP, "php8.5-fpm"];
+                room.put(
+                    "packages",
+                    &packages.map(|name| format!("installed\t{name}\n")).concat(),
+                );
+            }),
             ("own_nginx_conf", NGINX_CONF, |room| {
+                room.put(NGINX_CONF, "http { }\n");
+            }),
+            ("own_nginx_conf", NGINX_CONF, |room| {
+                room.put(DROP_IN, DROP_IN_TEXT);
                 room.put(NGINX_CONF, "http { }\n");
             }),
             ("own_nginx_conf", "/etc/nginx/conf.d/shop.conf", |room| {
@@ -615,5 +688,15 @@ esac
             assert_eq!(room.files(), before, "{key}");
             assert_eq!(room.json()["refusal"]["key"], key);
         }
+    }
+
+    #[test]
+    fn a_newer_php_that_only_fresh_lists_know_stops_the_setup_before_the_packages() {
+        let room = Room::empty();
+        room.put("fresh", PHP_85);
+        let refused = room.run(APPLY).unwrap_err();
+        assert!(refused.to_string().contains("php8.5-fpm"), "{refused}");
+        assert_eq!(room.read("log"), "apt-get update\n");
+        assert!(!room.path(TRANSFER).exists() && !room.path(DROP_IN).exists());
     }
 }

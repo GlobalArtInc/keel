@@ -17,6 +17,7 @@ const ON_PREVIEW: &str = "keel.component.on_preview";
 const OFF: &str = "keel.component.off";
 const SETUP: &str = "keel.component.setup";
 const SETTLE: &str = "keel.component.settle";
+const RESTART: &str = "keel.restart";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Nothing {}
@@ -73,7 +74,8 @@ static YARD: ModuleDef = ModuleDef {
                 part("port")
                     .order(30)
                     .needs(["yard.gate"])
-                    .installs(&["podman"]),
+                    .installs(&["podman"])
+                    .restarts_if(|| true),
             )
             .i18n("en", EN);
         Ok(())
@@ -181,6 +183,28 @@ async fn one_press_installs_what_is_missing_then_turns_the_component_on_and_star
         (&json!(true), &Value::Null)
     );
     assert_eq!(bench.crane.queued(SETUP).len(), 1);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_component_whose_programs_need_it_restarts_the_panel_once_it_is_on_and_says_so_before() {
+    let bench = yard().await;
+    let port = pick(&["yard.port"]);
+    bench.data(OFF, port.clone()).await;
+    let window = bench.data(ON_PREVIEW, port.clone()).await;
+    let restart = "At the end the panel restarts. This takes a few seconds, and you stay signed in";
+    assert_eq!(window["items"][2], json!(restart));
+    let lift = press(&bench).await;
+    bench.data(ON, port).await;
+    let port = bench.crane.queued(SETUP).pop().expect("the port is queued");
+    for (task, restarts) in [(lift, 0), (port, 1)] {
+        bench.run(&task, None).await.0.expect("the component is on");
+        assert_eq!(bench.crane.queued(RESTART).len(), restarts);
+    }
+    let (_, spec) = bench.crane.queued(RESTART).remove(0);
+    assert_eq!(spec.params["reason"], json!("component on yard.port"));
+    let scope = Scope::Functions(vec![RESTART.to_owned()]);
+    assert_eq!(spec.principal.scope, scope);
     bench.finish().await;
 }
 
