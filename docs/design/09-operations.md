@@ -334,7 +334,7 @@ Unit=keel-update.service
 Type=oneshot
 User=root
 ExecStart=/opt/keel/bin/current privileged update --from-request
-TimeoutStartSec=900
+TimeoutStartSec=1800
 ```
 
 The request carries the version, the channel and the requesting principal, for example

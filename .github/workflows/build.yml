@@ -60,6 +60,9 @@ jobs:
           shared-key: musl-release
           cache-on-failure: true
 
+      - name: Every key the registry emits is translated in en and ru
+        run: cargo run -p keel-dev -- i18n missing --dump contracts/dump
+
       - name: Install node
         uses: actions/setup-node@v4
         with:
