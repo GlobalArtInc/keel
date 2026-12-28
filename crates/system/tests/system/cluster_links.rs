@@ -6,21 +6,23 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use keel_link::message::{
-    AgentState, Apply, Approved, Beat, EnrolReply, Hello, Hidden, REVISION, Refusal,
+    AgentState, Apply, Approved, Beat, EnrolRefusal, EnrolReply, Hello, Hidden, Kept, REVISION,
+    Refusal,
 };
 use keel_link::node::{
     self, Address, AgentSocket, Change, Config, Credentials, Linked, NodeSide, Timing,
 };
-use keel_link::panel::{Beaten, Gate, Greeting, Limits, Shown, listen};
-use keel_link::pki::NodeKey;
+use keel_link::panel::{Applied, Beaten, Gate, Greeting, Limits, Session, Shown, listen};
+use keel_link::pki::{Authority, Fingerprint, NodeKey, PublicKey};
 use keel_link::testing::Net;
 use keel_link::tls::{Identity, NodeTls, Now, PanelTls};
 use keel_sdk::chrono::TimeDelta;
 use keel_sdk::prelude::*;
-use keel_system::cluster::api::{ClusterNodes, ERROR_DOUBT, ERROR_REPLACED};
+use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+use keel_system::cluster::api::{ClusterNodes, ERROR_DOUBT, ERROR_PENDING, ERROR_REPLACED};
 use keel_system::cluster::{
-    APPROVE, INVITE, Keeper, Keeping, PROBLEM_LISTEN, RENAME, REVOKE, Registry, TAKE_OVER, TTL,
-    confirm, revoke, rolled_back,
+    APPROVE, GET, INVITE, Keeper, Keeping, PROBLEM_LISTEN, REJECT, RENAME, REVOKE, Registry,
+    TAKE_OVER, TTL, confirm, revoke, rolled_back,
 };
 use keel_testkit::{Harness, tokio};
 use tokio::net::{TcpListener, TcpStream};
@@ -75,6 +77,23 @@ impl Disk {
         }
     }
 
+    async fn unlisted(harness: &Harness, id: Id) -> Self {
+        let key = NodeKey::generate().unwrap();
+        let root = authority(harness).await.authority;
+        let now = harness.clock().now().into();
+        let issued = root.node(&id.to_string(), key.public_key(), now).unwrap();
+        Self {
+            id,
+            instance: harness.instance(),
+            root: root.certificate_pem().to_owned(),
+            certificate: issued.certificate,
+            key: key.pem(),
+            term: 0,
+            session: 0,
+            proof: None,
+        }
+    }
+
     fn enrolled(approved: Approved, key: &NodeKey) -> Self {
         Self {
             id: approved.node.parse().unwrap(),
@@ -114,7 +133,9 @@ impl Disk {
     fn shown(&self) -> Shown {
         Shown {
             node: self.id.to_string(),
+            public_key: self.key().public_key().clone(),
             fingerprint: self.key().fingerprint(),
+            authority: Fingerprint::of_certificate(&self.root).unwrap(),
             address: NODE_AT,
         }
     }
@@ -327,6 +348,14 @@ impl Panel {
         Machine::start(disk, run, address, &self.net, writes)
     }
 
+    async fn stands_still(&self, disk: &Disk) -> (Machine, Session) {
+        let node = self.start(disk, "run 1");
+        node.hears("On").await;
+        self.net.cables().last().unwrap().freeze();
+        let session = self.keeper.session(&disk.id.to_string()).unwrap();
+        (node, session)
+    }
+
     async fn greets(&self, disk: &Disk) -> Greeting {
         self.keeper.greet(disk.shown(), &disk.hello("run 1")).await
     }
@@ -450,11 +479,11 @@ async fn a_certificate_that_was_replaced_betrays_a_copy_and_one_that_was_revoked
         );
         execute(harness, &sql).await;
     }
-    let forgotten = format!(
-        "DELETE FROM cluster_certificate WHERE node_id = '{}'",
+    let expired = format!(
+        "UPDATE cluster_certificate SET not_after = issued_at WHERE node_id = '{}'",
         gamma.id
     );
-    execute(harness, &forgotten).await;
+    execute(harness, &expired).await;
     assert_eq!(panel.refuses(&alpha).await, Refusal::Superseded);
     assert_eq!(panel.refuses(&beta).await, Refusal::Revoked);
     assert_eq!(panel.refuses(&gamma).await, Refusal::Unknown);
@@ -559,17 +588,267 @@ async fn a_database_that_fails_leaves_the_session_alive_and_records_it_again_lat
 }
 
 #[tokio::test]
-async fn a_late_beat_of_a_former_session_proves_nothing_for_the_new_one() {
+async fn what_comes_late_from_a_session_whose_number_was_overtaken_changes_nothing() {
     let panel = Panel::open().await;
     let disk = Disk::new(&panel.harness, "alpha").await;
-    let node = panel.start(&disk, "run 1");
-    node.hears("On").await;
+    let (_node, session) = panel.stands_still(&disk).await;
     let name = disk.id.to_string();
-    let former = panel.keeper.session(&name).unwrap();
-    assert_eq!(panel.welcomes(&node.disk()).await.1, 2);
-    let late = panel.keeper.beat(&name, &former, &beat()).await;
-    assert!(matches!(late, Beaten::Close(_)), "{late:?}");
-    assert_eq!(rows(&panel.harness, NUMBERS).await, ["2 1"]);
+    let link = "SELECT concat_ws(' ', session_issued, session_proven, agent, lost_at IS NOT NULL, \
+        reason) FROM cluster_link";
+    for (issued, proven) in [(2, 1), (2, 2)] {
+        panel.counts(&disk, issued, proven).await;
+        let late = panel.keeper.beat(&name, &session, &beat()).await;
+        assert_eq!(late, Beaten::Close("replaced".to_owned()));
+        let facts = json!({ "version": "0.9.7", "ops": [] });
+        panel.keeper.facts(&name, &session, facts).await;
+        let stands = format!("{issued} {proven} 0.9.1 f");
+        assert_eq!(rows(&panel.harness, link).await, [stands]);
+    }
+    panel.keeper.closed(&name, &session, "lost");
+    assert!(panel.keeper.note_losses().await);
+    assert_eq!(rows(&panel.harness, link).await, ["2 2 0.9.1 f"]);
+    panel.counts(&disk, 1, 1).await;
+    panel.keeper.closed(&name, &session, "lost");
+    assert!(panel.keeper.note_losses().await);
+    assert_eq!(rows(&panel.harness, link).await, ["1 1 0.9.1 t lost"]);
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn facts_the_database_did_not_take_are_kept_and_only_a_difference_wakes_the_readers() {
+    let panel = Panel::open().await;
+    let disk = Disk::new(&panel.harness, "alpha").await;
+    let (_node, session) = panel.stands_still(&disk).await;
+    let name = disk.id.to_string();
+    let mut changes = panel.registry.changes();
+    let facts = |version: &str, uptime: i64| {
+        let agent = json!({ "version": version, "uptimeMs": uptime, "ops": ["host.node.facts"] });
+        panel.keeper.facts(&name, &session, agent)
+    };
+    let told = "SELECT concat_ws(' ', agent, facts_json->>'uptimeMs') FROM cluster_link";
+    execute(&panel.harness, "ALTER TABLE cluster_link RENAME TO away").await;
+    changes.borrow_and_update();
+    facts("0.9.2", 5).await;
+    assert!(!changes.has_changed().unwrap());
+    execute(&panel.harness, "ALTER TABLE away RENAME TO cluster_link").await;
+    assert_eq!(rows(&panel.harness, told).await, ["0.9.1"]);
+    let recorded = panel.keeper.beat(&name, &session, &beat()).await;
+    assert_eq!(recorded, Beaten::Recorded);
+    assert_eq!(rows(&panel.harness, told).await, ["0.9.2 5"]);
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    facts("0.9.2", 6).await;
+    assert_eq!(rows(&panel.harness, told).await, ["0.9.2 6"]);
+    assert!(!changes.has_changed().unwrap());
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn an_answer_of_the_original_is_good_for_the_next_copy_that_calls_right_after() {
+    let panel = Panel::open().await;
+    let disk = Disk::new(&panel.harness, "alpha").await;
+    let original = panel.start(&disk, "run 1");
+    original.hears("On").await;
+    let copy = original.disk();
+    let greets = |run: &str| {
+        let (keeper, shown, hello) = (panel.keeper.clone(), copy.shown(), copy.hello(run));
+        async move { keeper.greet(shown, &hello).await }
+    };
+    for run in ["run 2", "run 3"] {
+        let refused = greets(run).await;
+        assert!(
+            matches!(refused, Greeting::Refused(Refusal::Copied)),
+            "{refused:?}"
+        );
+        panel.net.cables().last().unwrap().freeze();
+    }
+    assert!(!original.heard("Off"));
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn a_certificate_the_database_does_not_know_asks_the_administrator_and_lets_nobody_in() {
+    let panel = Panel::open().await;
+    let harness = &panel.harness;
+    let alpha = invited(harness, "alpha").await;
+    Disk::of(harness, alpha).await;
+    let [alpha, stranger] = [
+        Disk::unlisted(harness, alpha).await,
+        Disk::unlisted(harness, Id::generate()).await,
+    ];
+    let states = "SELECT concat_ws(' ', node.name, node.state, request.keep, request.expires_at \
+        > request.created_at, request.fingerprint) FROM cluster_node node \
+        LEFT JOIN cluster_admission request ON request.node_id = node.id \
+        AND request.decided_at IS NULL ORDER BY node.name DESC";
+    let asked =
+        |name: &str, disk: &Disk| format!("{name} pending t t {}", disk.key().fingerprint());
+    let mut changes = panel.registry.changes();
+    for is_first in [true, false] {
+        changes.borrow_and_update();
+        assert_eq!(panel.refuses(&alpha).await, Refusal::Waiting);
+        assert_eq!(changes.has_changed().unwrap(), is_first);
+        assert_eq!(panel.refuses(&stranger).await, Refusal::Waiting);
+    }
+    let named = stranger.id.to_string().to_lowercase();
+    assert_eq!(
+        rows(harness, states).await,
+        [asked("alpha", &alpha), asked(&named, &stranger)]
+    );
+    assert_eq!(
+        usable(harness, &alpha.id).await,
+        Err(ERROR_PENDING.to_owned())
+    );
+    let card = answered(harness, GET, json!({ "id": alpha.id })).await;
+    assert_eq!(
+        (&card["waits"], &card["request"]["keep"]),
+        (&json!(true), &json!(true))
+    );
+
+    answered(harness, REJECT, json!({ "id": alpha.id })).await;
+    assert_eq!(usable(harness, &alpha.id).await, Ok(()));
+    assert_eq!(panel.refuses(&alpha).await, Refusal::Unknown);
+    assert_eq!(usable(harness, &alpha.id).await, Ok(()));
+    let fingerprint = stranger.key().fingerprint().to_string();
+    let seen = json!({ "id": stranger.id, "fingerprint": fingerprint });
+    answered(harness, APPROVE, seen).await;
+    assert_eq!(panel.welcomes(&stranger).await.1, 1);
+    assert_eq!(panel.doubts().await, [named, "alpha".to_owned()]);
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn a_revoked_a_removed_and_a_foreign_node_and_one_a_newer_panel_knows_ask_nobody() {
+    let panel = Panel::open().await;
+    let harness = &panel.harness;
+    let mut nodes = Vec::new();
+    for name in ["alpha", "beta", "gamma", "delta"] {
+        nodes.push(Disk::new(harness, name).await.id);
+    }
+    for (id, gone) in [
+        (nodes[0], "state = 'revoked'"),
+        (nodes[1], "removed_at = now()"),
+    ] {
+        let sql = format!("UPDATE cluster_node SET {gone} WHERE id = '{id}'");
+        execute(harness, &sql).await;
+    }
+    for id in &nodes[..2] {
+        let gone = Disk::unlisted(harness, *id).await;
+        assert_eq!(panel.refuses(&gone).await, Refusal::Revoked);
+    }
+    let foreign = Disk {
+        root: Authority::create(
+            &harness.instance().to_string(),
+            harness.clock().now().into(),
+        )
+        .unwrap()
+        .certificate_pem()
+        .to_owned(),
+        ..Disk::unlisted(harness, nodes[2]).await
+    };
+    assert_eq!(panel.refuses(&foreign).await, Refusal::Unknown);
+    let newer = panel.term().await + 5;
+    let renewed = Disk::unlisted(harness, nodes[3]).await;
+    let shown = renewed.showing(7, panel.proof(&renewed, newer, 7).await);
+    assert_eq!(panel.refuses(&shown).await, Refusal::Panel);
+    assert_eq!(panel.refuses(&renewed).await, Refusal::Panel);
+    let asked = "SELECT count(*)::text FROM cluster_admission WHERE decided_at IS NULL";
+    assert_eq!(rows(harness, asked).await, ["0"]);
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn a_session_with_the_certificate_the_database_knows_takes_the_request_back() {
+    let panel = Panel::open().await;
+    let harness = &panel.harness;
+    let known = Disk::new(harness, "alpha").await;
+    let next = Disk::unlisted(harness, known.id).await;
+    let requests = "SELECT count(*)::text FROM cluster_admission WHERE decided_at IS NULL";
+    assert_eq!(panel.refuses(&next).await, Refusal::Waiting);
+    assert_eq!(rows(harness, requests).await, ["1"]);
+    let node = panel.start(&known, "run 2");
+    node.hears("On").await;
+    assert_eq!(rows(harness, requests).await, ["0"]);
+    assert_eq!(usable(harness, &known.id).await, Ok(()));
+    assert_eq!(panel.doubts().await, ["alpha"]);
+    assert_eq!(panel.refuses(&next).await, Refusal::Copied);
+    assert!(!node.heard("Off"));
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn an_unused_certificate_keeps_the_way_in_open_for_a_day_and_not_for_its_year() {
+    let panel = Panel::open().await;
+    Disk::new(&panel.harness, "alpha").await;
+    for (hours, is_open) in [(0, true), (23, true), (2, false)] {
+        panel.harness.clock().advance(TimeDelta::hours(hours));
+        assert!(panel.keeper.look().await.unwrap().is_some());
+        assert_eq!(panel.keeper.enrolling(), is_open, "{hours}");
+    }
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_that_applies_again_from_its_port_is_asked_for_its_clock_and_its_node_again() {
+    let panel = Panel::open().await;
+    let harness = &panel.harness;
+    let from = SocketAddr::new(NODE_AT, 40_000);
+    let invited = answered(harness, INVITE, json!({ "name": "alpha" })).await;
+    let asked = applying(harness, &invited, NodeKey::generate().unwrap().public_key());
+    let kept = |instance: Id| Kept {
+        node: invited["id"].as_str().unwrap().to_owned(),
+        instance: instance.to_string(),
+    };
+    let late = asked.time - 90_000;
+    for (asked, refusal) in [
+        (asked.clone(), None),
+        (asked.clone(), None),
+        (
+            Apply {
+                time: late,
+                ..asked.clone()
+            },
+            Some(EnrolRefusal::Clock),
+        ),
+        (asked.clone(), None),
+        (
+            Apply {
+                keep: Some(kept(Id::generate())),
+                ..asked.clone()
+            },
+            Some(EnrolRefusal::Instance),
+        ),
+        (
+            Apply {
+                keep: Some(kept(harness.instance())),
+                ..asked
+            },
+            None,
+        ),
+    ] {
+        let told = match panel.keeper.apply(asked, from).await {
+            Applied::Waiting => None,
+            Applied::Refused(reason) => Some(reason),
+            Applied::Approved(approved) => panic!("{approved:?}"),
+        };
+        assert_eq!(told, refusal);
+    }
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn greetings_do_not_wait_for_each_other_at_the_authority() {
+    let panel = Panel::open().await;
+    let disk = Disk::new(&panel.harness, "alpha").await;
+    let other = begin(&panel.harness).await;
+    let read = "SELECT 1 FROM cluster_authority WHERE state = 'current' FOR SHARE";
+    other
+        .execute(Statement::from_string(DbBackend::Postgres, read))
+        .await
+        .unwrap();
+    let greeting = timeout(PATIENCE, panel.greets(&disk)).await;
+    let greeting = greeting.expect("nobody waits");
+    assert!(matches!(greeting, Greeting::Welcome { .. }), "{greeting:?}");
+    commit(other).await;
     panel.finish().await;
 }
 
@@ -746,6 +1025,20 @@ async fn a_greeting_waits_for_a_revocation_and_a_newer_panel_waits_for_work_just
     panel.finish().await;
 }
 
+fn applying(harness: &Harness, invited: &Value, key: &PublicKey) -> Apply {
+    Apply {
+        key: Hidden::new(invited["key"].as_str().unwrap()),
+        public_key: key.clone(),
+        name: "alpha".to_owned(),
+        os: "Debian 13".to_owned(),
+        version: "0.9.0".to_owned(),
+        arch: "x86_64".to_owned(),
+        boot: "boot 1".to_owned(),
+        time: harness.clock().now().timestamp_millis(),
+        keep: None,
+    }
+}
+
 async fn free_port() -> SocketAddr {
     let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     taken.local_addr().unwrap()
@@ -814,17 +1107,7 @@ async fn a_server_enrols_through_the_port_becomes_a_node_and_hears_the_panel_sto
     let invited = answered(&harness, INVITE, json!({ "name": "alpha" })).await;
     until(&harness, address, true).await;
     let key = NodeKey::generate().unwrap();
-    let asked = Apply {
-        key: Hidden::new(invited["key"].as_str().unwrap()),
-        public_key: key.public_key().clone(),
-        name: "alpha".to_owned(),
-        os: "Debian 13".to_owned(),
-        version: "0.9.0".to_owned(),
-        arch: "x86_64".to_owned(),
-        boot: "boot 1".to_owned(),
-        time: harness.clock().now().timestamp_millis(),
-        keep: None,
-    };
+    let asked = applying(&harness, &invited, key.public_key());
     let root = authority(&harness).await.authority.fingerprint();
     let mut replies = pin!(node::apply(Address::new(address.to_string()), root, asked));
     let waiting = replies.next().await.unwrap().unwrap();

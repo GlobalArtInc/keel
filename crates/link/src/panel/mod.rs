@@ -27,7 +27,7 @@ pub use self::tunnels::{Fault, LinkError, Pipe, Tunnel};
 use self::places::{Door, Evicted, Guest, Newcomer, Place, Places, door};
 use crate::http2::{CALLS, STREAMS};
 use crate::message::{Apply, Approved, Beat, EnrolRefusal, Hello, Hidden, Refusal};
-use crate::pki::Fingerprint;
+use crate::pki::{Fingerprint, PublicKey};
 use crate::tls::{Accepted, PanelTls};
 
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
@@ -72,7 +72,9 @@ pub trait Gate: Send + Sync + 'static {
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub node: String,
+    pub public_key: PublicKey,
     pub fingerprint: Fingerprint,
+    pub authority: Fingerprint,
     pub address: IpAddr,
 }
 

@@ -1,9 +1,11 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keel_link::panel::Session;
 use keel_link::pki::Fingerprint;
 use keel_sdk::chrono::{DateTime, Utc};
+use keel_sdk::serde_json::Value;
+use tokio::time::Instant;
 
 pub(super) const REPLACED: &str = "replaced";
 pub(super) const STOPPED: &str = "stopped";
@@ -14,6 +16,8 @@ pub(super) struct Live {
     pub(super) fingerprint: Fingerprint,
     pub(super) beaten: bool,
     pub(super) recorded: Option<bool>,
+    pub(super) answered: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    untold: Option<Arc<Value>>,
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +76,8 @@ impl Sessions {
                 fingerprint,
                 beaten: false,
                 recorded: None,
+                answered: Arc::default(),
+                untold: None,
             },
         );
     }
@@ -109,6 +115,27 @@ impl Sessions {
         memory
             .live_of(session)
             .is_some_and(|live| live.recorded.replace(agent_up) != Some(agent_up))
+    }
+
+    pub(super) fn tell(&self, session: &Session, facts: Value) {
+        if let Some(live) = self.memory().live_of(session) {
+            live.untold = Some(Arc::new(facts));
+        }
+    }
+
+    pub(super) fn untold(&self, session: &Session) -> Option<Arc<Value>> {
+        self.memory().live_of(session)?.untold.clone()
+    }
+
+    pub(super) fn told(&self, session: &Session, facts: &Arc<Value>) {
+        if let Some(live) = self.memory().live_of(session)
+            && live
+                .untold
+                .as_ref()
+                .is_some_and(|untold| Arc::ptr_eq(untold, facts))
+        {
+            live.untold = None;
+        }
     }
 
     pub(super) fn take_losses(&self) -> Vec<Loss> {

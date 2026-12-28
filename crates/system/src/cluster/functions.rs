@@ -174,7 +174,8 @@ struct Request {
 }
 
 fn row(node: node::Model, waits: bool) -> Result<Node> {
-    let state = if node.state == NodeState::Pending.as_str() && !waits {
+    let has_lapsed = !waits && node.approved_at.is_none();
+    let state = if node.state == NodeState::Pending.as_str() && has_lapsed {
         NodeState::Invited.as_str().to_owned()
     } else {
         node.state

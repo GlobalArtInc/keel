@@ -30,7 +30,8 @@ const ROLLED_BACK: &str = "WITH state AS ( \
         RETURNING term \
     ), doubted AS ( \
         UPDATE cluster_node SET doubt = 'restored', doubt_at = $2, \
-            state = CASE state WHEN 'pending' THEN 'invited' ELSE state END \
+            state = CASE WHEN state <> 'pending' THEN state \
+                WHEN approved_at IS NULL THEN 'invited' ELSE 'active' END \
         WHERE kind = 'remote' AND removed_at IS NULL AND doubt IS DISTINCT FROM 'copied' \
         RETURNING id \
     ), closed AS ( \

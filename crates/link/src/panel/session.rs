@@ -190,7 +190,9 @@ where
 {
     let shown = Shown {
         node: connected.node,
+        public_key: connected.public_key,
         fingerprint: connected.fingerprint,
+        authority: panel.tls.authority(),
         address,
     };
     let entered = panel

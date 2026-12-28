@@ -5,10 +5,14 @@ use x509_parser::extensions::GeneralName;
 use x509_parser::prelude::{FromDer, X509Certificate};
 
 use crate::names::Name;
-use crate::pki::{Fingerprint, PkiError};
+use crate::pki::{Fingerprint, PkiError, PublicKey};
 
 pub(crate) fn fingerprint(certificate: &CertificateDer<'_>) -> Result<Fingerprint, PkiError> {
     Ok(Fingerprint::of(parse(certificate)?.public_key().raw))
+}
+
+pub(crate) fn public_key(certificate: &CertificateDer<'_>) -> Result<PublicKey, PkiError> {
+    PublicKey::from_bytes(&parse(certificate)?.public_key().subject_public_key.data)
 }
 
 pub(crate) fn common_name(certificate: &CertificateDer<'_>) -> Result<String, PkiError> {

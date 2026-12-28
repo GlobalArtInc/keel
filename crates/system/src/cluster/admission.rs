@@ -2,7 +2,8 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use keel_link::message::{Apply, Approved, EnrolRefusal, Hidden, Kept};
+use keel_link::message::{Apply, Approved, EnrolRefusal, Hello, Hidden, Kept, Refusal};
+use keel_link::panel::Shown;
 use keel_link::pki::{Fingerprint, PublicKey};
 use keel_sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel_sdk::schemars::JsonSchema;
@@ -12,8 +13,9 @@ use keel_sdk::sea_orm::{
     QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement,
 };
 use keel_sdk::serde::{Deserialize, Serialize};
+use keel_sdk::serde_json::{self, Value};
 use keel_sdk::types::ErrorCode;
-use keel_sdk::{Db, Id, KeelError, Result, Secret, serde_json};
+use keel_sdk::{Db, Id, KeelError, Result, Secret};
 use rand::TryRng;
 use rand::rngs::SysRng;
 
@@ -39,11 +41,31 @@ const TEXT: usize = 128;
 const OPEN: &str = "INSERT INTO cluster_admission \
     (id, node_id, key_hash, products, keep, expires_at, created_at, created_by) \
     VALUES ($1, $2, $3, $4, false, $5, $6, $7)";
+const MET: &str = "INSERT INTO cluster_node (id, name, kind, state, created_at) \
+    VALUES ($1, lower($1), 'remote', 'pending', $2) ON CONFLICT DO NOTHING";
+const RETURNING: &str = "UPDATE cluster_node SET state = 'pending' \
+    WHERE id = $1 AND state IN ('invited', 'active')";
+const RETURNED: &str = "INSERT INTO cluster_admission \
+    (id, node_id, public_key, fingerprint, facts_json, addr, products, keep, expires_at, created_at) \
+    VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT former.products \
+        FROM cluster_admission former WHERE former.node_id = $2 \
+        ORDER BY former.created_at DESC, former.id DESC LIMIT 1), '{}'), true, $7, $8)";
+const SETTLED: &str = "UPDATE cluster_node node SET state = 'active' \
+    FROM cluster_certificate held, cluster_authority authority \
+    WHERE node.id = $1 AND node.state = 'pending' AND node.approved_at IS NOT NULL \
+    AND node.removed_at IS NULL AND held.node_id = node.id AND held.fingerprint = $2 \
+    AND held.ended_as IS NULL AND held.ended_at IS NULL AND held.not_after > $3 \
+    AND authority.id = held.authority_id AND authority.state = 'current'";
+const WITHDRAWN: &str = "DELETE FROM cluster_admission \
+    WHERE node_id = $1 AND key_hash IS NULL AND decided_at IS NULL";
 const PENDING: &str = "UPDATE cluster_node SET state = 'pending' \
     WHERE id = $1 AND state = 'invited'";
-const INVITED: &str = "UPDATE cluster_node SET state = 'invited' \
+const FORMER: &str = "UPDATE cluster_node \
+    SET state = CASE WHEN approved_at IS NULL THEN 'invited' ELSE 'active' END \
     WHERE id = $1 AND state = 'pending'";
-const INVITED_ALL: &str = "UPDATE cluster_node SET state = 'invited' WHERE state = 'pending'";
+const FORMER_ALL: &str = "UPDATE cluster_node \
+    SET state = CASE WHEN approved_at IS NULL THEN 'invited' ELSE 'active' END \
+    WHERE state = 'pending'";
 const DECIDE: &str = "UPDATE cluster_admission SET decided_at = $2, decided_by = $3 \
     WHERE id = $1 AND decided_at IS NULL";
 const CLOSE: &str = "UPDATE cluster_admission SET decided_at = $2, decided_by = $3, \
@@ -106,6 +128,20 @@ impl Server {
             boot: legible(&asked.boot),
         }
     }
+
+    fn returning(hello: &Hello) -> Self {
+        let told = |name: &str| {
+            let text = hello.agent.as_ref().and_then(|agent| agent.get(name));
+            legible(text.and_then(Value::as_str).unwrap_or_default())
+        };
+        Self {
+            name: told("host"),
+            os: told("os"),
+            version: legible(&hello.service),
+            arch: told("arch"),
+            boot: legible(&hello.boot),
+        }
+    }
 }
 
 pub async fn composition(tx: &Db, id: &Id) -> Result<Option<Vec<String>>> {
@@ -128,6 +164,7 @@ pub async fn open(
     now: DateTime<Utc>,
 ) -> Result<Invitation> {
     held(tx, id).await?;
+    execute(tx, WITHDRAWN, [id.to_string().into()]).await?;
     close(tx, id, by, now).await?;
     let key = generate()?;
     let expires_at = now + TTL;
@@ -212,6 +249,90 @@ pub async fn apply(
     })
 }
 
+pub(super) async fn returned(
+    tx: &Db,
+    shown: &Shown,
+    hello: &Hello,
+    now: DateTime<Utc>,
+) -> Result<(Refusal, bool)> {
+    transaction(tx)?;
+    let (node, fingerprint) = (shown.node.as_str(), shown.fingerprint.to_string());
+    let is_new = affected(tx, MET, [node.into(), now.into()]).await? > 0;
+    let requests = admission::Entity::find().filter(admission::Column::NodeId.eq(node));
+    let rejected = requests
+        .clone()
+        .filter(admission::Column::KeyHash.is_null())
+        .filter(admission::Column::Fingerprint.eq(fingerprint.as_str()))
+        .filter(admission::Column::DecidedBy.is_not_null());
+    if rejected.one(tx).await?.is_some() {
+        return Ok((Refusal::Unknown, false));
+    }
+    let undecided = requests
+        .filter(admission::Column::DecidedAt.is_null())
+        .lock_exclusive()
+        .all(tx)
+        .await?;
+    let is_open = |row: &admission::Model| row.expires_at > now;
+    if undecided
+        .iter()
+        .any(|row| row.key_hash.is_some() && is_open(row))
+    {
+        return Ok((Refusal::Waiting, false));
+    }
+    let former = undecided.into_iter().find(|row| row.key_hash.is_none());
+    let is_known = former
+        .as_ref()
+        .is_some_and(|row| is_open(row) && row.fingerprint.as_ref() == Some(&fingerprint));
+    let server = serde_json::to_value(Server::returning(hello))?;
+    let address = shown.address.to_canonical().to_string();
+    let expires_at = now + TTL;
+    if let Some(former) = former {
+        let mut again = former.into_active_model();
+        again.public_key = Set(Some(shown.public_key.to_string()));
+        again.fingerprint = Set(Some(fingerprint));
+        again.facts_json = Set(Some(server));
+        again.addr = Set(Some(address));
+        again.expires_at = Set(expires_at);
+        if !is_known {
+            again.created_at = Set(now);
+        }
+        again.update(tx).await?;
+    } else {
+        execute(
+            tx,
+            RETURNED,
+            [
+                Id::generate().to_string().into(),
+                node.into(),
+                shown.public_key.to_string().into(),
+                fingerprint.into(),
+                server.into(),
+                address.into(),
+                expires_at.into(),
+                now.into(),
+            ],
+        )
+        .await?;
+    }
+    let is_moved = affected(tx, RETURNING, [node.into()]).await? > 0;
+    Ok((Refusal::Waiting, is_new || is_moved || !is_known))
+}
+
+pub(super) async fn withdraw(
+    tx: &Db,
+    node: &str,
+    shown: Fingerprint,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    transaction(tx)?;
+    let values = [node.into(), shown.to_string().into(), now.into()];
+    let is_back = affected(tx, SETTLED, values).await? > 0;
+    if is_back {
+        execute(tx, WITHDRAWN, [node.into()]).await?;
+    }
+    Ok(is_back)
+}
+
 pub async fn standing(
     db: &Db,
     instance: &Id,
@@ -290,7 +411,7 @@ pub async fn reject(tx: &Db, id: &Id, by: &Id, now: DateTime<Utc>) -> Result<()>
 
 pub async fn close(tx: &Db, id: &Id, by: &Id, now: DateTime<Utc>) -> Result<()> {
     transaction(tx)?;
-    execute(tx, INVITED, [id.to_string().into()]).await?;
+    execute(tx, FORMER, [id.to_string().into()]).await?;
     execute(
         tx,
         CLOSE,
@@ -301,7 +422,7 @@ pub async fn close(tx: &Db, id: &Id, by: &Id, now: DateTime<Utc>) -> Result<()> 
 
 pub async fn close_all(tx: &Db, by: &Id, now: DateTime<Utc>) -> Result<()> {
     transaction(tx)?;
-    execute(tx, INVITED_ALL, []).await?;
+    execute(tx, FORMER_ALL, []).await?;
     execute(tx, CLOSE_ALL, [now.into(), by.to_string().into()]).await
 }
 
