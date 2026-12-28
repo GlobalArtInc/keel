@@ -81,7 +81,7 @@
       "id": "panel",
       "product": "panel",
       "label": "menu.panel",
-      "icon": "globe",
+      "icon": "layers",
       "items": [
         {
           "path": "panel/web",

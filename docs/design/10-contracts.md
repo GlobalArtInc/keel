@@ -1137,7 +1137,7 @@ descriptors are cached under.
   "principal": { "id": "01J8…", "login": "res1", "level": "reseller", "account": "01J8A…",
                  "lang": "ru", "tz": "Europe/Belgrade", "actor": null, "totp": true },
   "menu": [
-    { "id": "panel", "product": "panel", "label": "menu.panel", "icon": "globe",
+    { "id": "panel", "product": "panel", "label": "menu.panel", "icon": "layers",
       "items": [ { "path": "panel/sites", "label": "hosting.site.list.title",
                    "func": "hosting.site.list", "kind": "list" },
                  { "path": "panel/files", "label": "hosting.file-manager.title",

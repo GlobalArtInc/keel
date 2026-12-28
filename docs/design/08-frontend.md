@@ -1259,7 +1259,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   growing branches, so the server has applied the rights already: the leaves of every area and the
   `all` list of every switcher. Every word of the query must be found in the name, the branch or the area. Names that
   begin with the query come first, then names that hold it, then the matches of the place alone, in
-  the order of the menu inside each. Under the name stands the place, such as "Hosting, Databases",
+  the order of the menu inside each. Under the name stands the place, such as "Resources, Databases",
   without the area when there is one area, and the icon is that of the branch, else of the entry.
   While there is a query the found entries (`keel.shell.menu.found`) stand in place of the menu; Enter
   opens the first and the down arrow moves to it. An entry that needs a cluster is found and not
