@@ -28,12 +28,13 @@ installations, are a beta: pair only installations you run yourself.
 - Root, and network access to `https://dl.globalart.hu/keel/` and to the distribution's package
   mirror.
 - For KeelPanel, Debian 13: its mail needs dovecot 2.4, which Debian 12 and Ubuntu 24.04 do not have.
-- For KeelPanel, a server without mail of its own. When Postfix or Dovecot is already configured there,
-  or accounts of the server already have mail that Dovecot serves, the installer stops before it changes
-  anything and lists what it found, because the panel would replace those settings and hide that mail.
-  `--yes` does not skip this. Install KeelPanel on a clean server; KeelDNS alone, `--product dns`,
-  installs on this one too.
   And a host name that points at the machine if you want a Let's Encrypt certificate.
+- For KeelPanel, a server without mail of its own. When virtual domains are already set up in
+  Postfix, Dovecot is already configured, or accounts of the server already have mail that Dovecot
+  serves, the installer stops before it changes anything and lists what it found, because the panel
+  would replace those settings and hide that mail. Other settings of Postfix, such as `relayhost`, are
+  no obstacle. `--yes` does not skip this. Install KeelPanel on a clean server; KeelDNS alone,
+  `--product dns`, installs on this one too.
 
 ## Install KeelDNS
 

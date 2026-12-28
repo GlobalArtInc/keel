@@ -666,6 +666,12 @@ PANEL_MAIL_SPOOL=$dir/spool
 PANEL_MAIL_MAPS=$dir/maps
 PANEL_MAIL_DROP_IN=$dir/dovecot/conf.d/90-keel-panel.conf
 postconf() { sed -n "s|^$2 = ||p" "$dir/main.cf"; }
+if [ -e "$dir/no-postconf" ]; then
+  command() {
+    if [ "${2:-}" = postconf ]; then return 1; fi
+    builtin command "$@"
+  }
+fi
 dpkg-query() { case ${!#} in dovecot-core) printf installed ;; *) return 1 ;; esac; }
 ucfq() {
   case $2 in
@@ -701,6 +707,16 @@ check "install.sh --product panel takes a host with the postfix and dovecot of t
 printf '%s\n' 'virtual_mailbox_domains = example.test' 'virtual_mailbox_maps = ' 'virtual_alias_maps = $virtual_maps' 'virtual_transport = virtual' 'virtual_maps = ' >"$mail_dir/main.cf"
 check "install.sh --product panel refuses a postfix with virtual domains of its own" refuses_mail_host "$mail_dir" "  $mail_dir/main.cf: virtual_mailbox_domains is set to \"example.test\""
 check "install.sh --product dns takes a postfix with virtual domains of its own" takes_mail_host "$mail_dir" dns
+printf '%s\n' '# virtual_maps = hash:/etc/postfix/old' 'relayhost = relay.example.test' 'virtual_transport = virtual' 'virtual_alias_maps=hash:/etc/postfix/virtual' >"$mail_dir/main.cf"
+touch "$mail_dir/no-postconf"
+check "install.sh --product panel refuses the virtual settings a removed postfix left in main.cf" refuses_mail_host "$mail_dir" "  $mail_dir/main.cf: virtual_alias_maps is set to \"hash:/etc/postfix/virtual\""
+rm -rf "$mail_dir"
+mail_dir=$(mail_host)
+rm "$mail_dir/spool/ada"
+mkdir "$mail_dir/spool/ada"
+check "install.sh --product panel takes an empty mail directory of an account" takes_mail_host "$mail_dir"
+mkdir "$mail_dir/spool/ada/new"
+check "install.sh --product panel refuses a mail directory of an account that is not empty" refuses_mail_host "$mail_dir" "  $mail_dir/spool/ada: the account ada has mail there"
 rm -rf "$mail_dir"
 mail_dir=$(mail_host)
 echo Yes >"$mail_dir/modified"

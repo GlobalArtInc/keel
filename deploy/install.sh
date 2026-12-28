@@ -432,10 +432,21 @@ package_installed() {
   esac
 }
 
+find_unread_postfix_conflicts() {
+  local name=$1 stock=$2 ours=$3 line value
+  local pattern="^$name[[:space:]]*=[[:space:]]*(.*)\$"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ $pattern ]] || continue
+    value=${BASH_REMATCH[1]}
+    value=${value%"${value##*[![:space:]]}"}
+    if [ -z "$value" ] || { [ "$value" != "$stock" ] && [ "$value" != "$ours" ]; }; then
+      mail_conflicts+=("$PANEL_POSTFIX_MAIN: $name is set to \"$value\"")
+    fi
+  done <"$PANEL_POSTFIX_MAIN"
+}
+
 find_postfix_conflicts() {
-  if [ ! -e "$PANEL_POSTFIX_MAIN" ] || ! command -v postconf >/dev/null 2>&1; then
-    return 0
-  fi
+  [ -e "$PANEL_POSTFIX_MAIN" ] || return 0
   local -a own=()
   local setting default name stock ours value
   while IFS= read -r setting; do
@@ -450,7 +461,9 @@ find_postfix_conflicts() {
         ours=${setting#* = }
       fi
     done
-    if ! value=$(LC_ALL=C postconf -h "$name"); then
+    if ! command -v postconf >/dev/null 2>&1; then
+      find_unread_postfix_conflicts "$name" "$stock" "$ours"
+    elif ! value=$(LC_ALL=C postconf -h "$name"); then
       mail_conflicts+=("$PANEL_POSTFIX_MAIN: postconf cannot read $name")
     elif [ "$value" != "$stock" ] && [ "$value" != "$ours" ]; then
       mail_conflicts+=("$PANEL_POSTFIX_MAIN: $name is set to \"$value\"")
@@ -473,6 +486,16 @@ find_dovecot_conflicts() {
   done
 }
 
+holds_mail() {
+  local entries
+  if [ -d "$1" ]; then
+    entries=$(ls -A -- "$1") || fail "$1 cannot be listed, so whether it holds mail is unknown; nothing is installed"
+    [ -n "$entries" ]
+  else
+    [ -s "$1" ]
+  fi
+}
+
 find_mailbox_conflicts() {
   local accounts name uid home
   accounts=$(getent passwd) || fail "getent passwd failed, so whether the accounts of this host have mail is unknown; nothing is installed"
@@ -480,7 +503,7 @@ find_mailbox_conflicts() {
     if [ "$uid" -lt 1000 ] || [ "$uid" -eq 65534 ]; then
       continue
     fi
-    if [ -s "$PANEL_MAIL_SPOOL/$name" ]; then
+    if holds_mail "$PANEL_MAIL_SPOOL/$name"; then
       mail_conflicts+=("$PANEL_MAIL_SPOOL/$name: the account $name has mail there")
     fi
     if [ -n "$home" ] && [ -d "$home/mail" ]; then
