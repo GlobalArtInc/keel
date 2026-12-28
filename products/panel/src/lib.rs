@@ -1,4 +1,8 @@
+mod setup;
+
 use keel::prelude::*;
+
+pub use setup::COMMAND;
 
 const LOGO: &str = "product.panel.logo";
 const MARK: &str = "product.panel.mark";

@@ -131,8 +131,19 @@ is separate and not installed until somebody asks for it: [below](#postgresql-fo
 
 On a host that already runs KeelDNS, enabling the product switches the modules on and restarts
 the service once, and one login then sees both products, but it installs none of the panel's
-daemons: install the packages and prepare the directories and configuration as "Running
-KeelPanel" describes first.
+daemons. Prepare the mail first, as root:
+
+```
+keel panel setup mail --check
+keel panel setup mail
+```
+
+The first command shows what would be changed and changes nothing. The second installs Postfix and
+Dovecot when they are missing and points them at the mailboxes of the panel. A mail server that was
+there and is stopped stays stopped; `keel panel setup mail --turn-on` enables and starts it. When
+another mail server is installed, or `/etc/postfix/main.cf` already serves virtual mailboxes of its own,
+the command refuses before anything changes and says what to do. The other packages, directories and
+configuration are prepared by hand as "Running KeelPanel" describes. Then:
 
 ```
 runuser -u keel -- keel product enable panel

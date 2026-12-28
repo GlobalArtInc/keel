@@ -10,6 +10,7 @@ repository.workspace = true
 [lib]
 
 [dependencies]
+clap = { workspace = true }
 keel = { workspace = true }
 keel-dbclient = { workspace = true }
 keel-dns-local = { workspace = true }
