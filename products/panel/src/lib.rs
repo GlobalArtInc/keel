@@ -1,6 +1,8 @@
 mod setup;
+mod words;
 
 use keel::prelude::*;
+use keel::sdk::ProductSetup;
 
 pub use setup::COMMAND;
 
@@ -64,7 +66,11 @@ pub static MANIFEST: ProductManifest = ProductManifest {
             bytes: include_bytes!("../brand/mark.svg"),
         },
     ],
-    setup: None,
+    setup: Some(ProductSetup {
+        programs: &["web"],
+        through: &keel_host::MODULE,
+        tell: words::tell,
+    }),
 };
 
 #[cfg(test)]
@@ -98,6 +104,9 @@ mod tests {
         assert_eq!(MANIFEST.bridges[0].to, "dns");
         assert_eq!(MANIFEST.bridges[0].side(true).id, "dns_local");
         assert_eq!(MANIFEST.bridges[0].side(false).id, "dns_peer");
+        let setup = MANIFEST.setup.expect("the sites need a web server");
+        assert_eq!(setup.programs, ["web"]);
+        assert_eq!(setup.through.id, "host");
         assert_eq!(MANIFEST.menu.len(), 1);
         assert_eq!(MANIFEST.menu[0].id, "panel");
         assert_eq!(MANIFEST.menu[0].label, "menu.panel");

@@ -76,8 +76,8 @@ check fails. Only `keel privileged` runs as root; `ps -eo user,comm | grep keel`
 
 The installer of `--product dns` has already installed bind, created the two directories Keel
 writes into and the include line, and started `named`: `named-checkconf -z` passes and
-`systemctl status named` shows it running. On a host that enabled `dns` later with
-`keel product enable dns`, run as root:
+`systemctl status named` shows it running. Turning KeelDNS on later in Installation, Products does the
+same. On a host that enabled `dns` with the command `keel product enable dns`, run as root:
 
 ```
 keel dns setup --check
@@ -129,9 +129,12 @@ It also installs PostgreSQL when there is none. That one, on `127.0.0.1:5432`, h
 panel itself, and Components do not list it. The row PostgreSQL there is the server for clients, which
 is separate and not installed until somebody asks for it: [below](#postgresql-for-clients).
 
-On a host that already runs KeelDNS, enabling the product switches the modules on and restarts
-the service once, and one login then sees both products, but it installs none of the panel's
-daemons. Prepare the web, the mail and the FTP server first, as root:
+On a host that already runs KeelDNS, turn KeelPanel on in Installation, Products: the panel installs
+nginx and PHP when they are missing, restarts once, and one login then sees both products. Mail, FTP
+and MariaDB have buttons of their own in Installation, Components.
+
+The command `keel product enable panel` installs none of the panel's daemons. Before it, prepare the
+web, the mail and the FTP server as root:
 
 ```
 keel panel setup web --check

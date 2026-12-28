@@ -16,6 +16,7 @@ use tokio::time::{sleep, timeout};
 
 use super::lifecycle;
 use super::products::{ProductChange, ProductPick, ProductState, carried, restart_spec, stored};
+use crate::components::Switches;
 use crate::dispatcher::{Dispatcher, Unit};
 use crate::product_setup::{self, Attempt, Attempts, Step, Steps};
 use crate::products;
@@ -146,7 +147,7 @@ pub(super) fn enable_preview() -> FunctionDef {
                     &offers,
                 )
             });
-            let restarts = !loaded(&call, manifest.id)?;
+            let restarts = restarts(&call, manifest)?;
             Ok(window(&words, title, first, &told.on, restarts))
         })
 }
@@ -495,11 +496,10 @@ async fn run(
         restart,
         ..ProductChange::of(id, ProductState::Enabled)
     };
-    let restart = !loaded(call, id)?;
     let attempts = product_setup::attempts(call.db()).await.map_err(stored)?;
     let enabled = products::enabled(call.db()).await.map_err(stored)?;
     if let Claim::Recorded = claim(&attempts, enabled.contains_key(id), id, task.id())? {
-        return Ok(done(false, restart));
+        return Ok(done(false, !loaded(call, id)?));
     }
     if let Some(setup) = &manifest.setup {
         let texts = call.require::<dyn Texts>()?;
@@ -519,6 +519,7 @@ async fn run(
         };
         recipe.install(refusal).await?;
     }
+    let restart = restarts(call, manifest)?;
     let last = last_step(task, steps, PROGRESS_ENABLE).await?;
     let changed = record(news, id, task.id(), restart).await?;
     if let Err(error) = task.progress(last, Some(last), Some(PROGRESS_ENABLE)).await {
@@ -657,6 +658,23 @@ impl Recipe<'_> {
 pub(super) fn loaded<P>(call: &Call<P>, id: &str) -> Result<bool> {
     let installation = call.require::<Installation>()?;
     Ok(installation.products.iter().any(|known| known.id == id))
+}
+
+fn restarts<P>(call: &Call<P>, manifest: &ProductManifest) -> Result<bool> {
+    if !loaded(call, manifest.id)? {
+        return Ok(true);
+    }
+    let Some(setup) = &manifest.setup else {
+        return Ok(false);
+    };
+    let switches = call.require::<Switches>()?;
+    let waits = |def: &ComponentDef| {
+        def.to_install()
+            .iter()
+            .any(|id| setup.programs.contains(id))
+            && def.needs_restart()
+    };
+    Ok(switches.definitions().iter().any(waits))
 }
 
 #[derive(Clone)]

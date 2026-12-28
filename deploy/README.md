@@ -368,8 +368,9 @@ zone files in place, as it leaves the daemons of `panel`. The defaults of the `d
 The installer does not move bind off a port another service holds: where `named` cannot start,
 for example next to another DNS server such as unbound or dnsmasq on port 53, the installation
 stops with the message of `systemctl` and a hint to read `journalctl -u named` and to look for
-the holder of the port. Enabling `dns` later with `keel product enable dns` installs nothing;
-prepare bind first with `keel dns setup`, run as root (see "Create the first zone" in
+the holder of the port. Turning `dns` on later in Installation, Products
+installs and prepares bind; the command `keel product enable dns` installs nothing, so before it
+prepare bind with `keel dns setup`, run as root (see "Create the first zone" in
 [docs/operator/README.md](../docs/operator/README.md)).
 
 A zone is then created on the Zones screen, over the control socket or with an API token; its
@@ -404,8 +405,9 @@ check the policy names for it, then enables and restarts `nginx`, `mariadb`, `po
 `dovecot`, `vsftpd` and every `php*-fpm` unit and stops if one of them is not running. The
 dovecot drop-in is written for dovecot 2.4, the one of Debian 13. `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that
-`systemctl show keel -p ReadWritePaths` names the transfer root. Enabling `panel` later on an
-installation of another product installs none of this. The web, the mail and the FTP server are
+`systemctl show keel -p ReadWritePaths` names the transfer root. Turning `panel` on later in
+Installation, Products installs and prepares nginx and PHP; the command `keel product enable panel`
+installs none of this. The web, the mail and the FTP server are
 then prepared by `keel panel setup web`, `mail` and `ftp`, run as root (see "Install KeelPanel" in
 [docs/operator/README.md](../docs/operator/README.md)).
 
@@ -913,7 +915,7 @@ systemctl start keel
 
 `keel product disable dns` on an installation where `panel` uses `dns` for its
 sites is refused unless `--switch-remote` is given, after which the DNS operations of the sites
-answer `unavailable` until a peer is paired. Enabling `panel` this way installs none of its
+answer `unavailable` until a peer is paired. Enabling `panel` with the command installs none of its
 daemons: install the packages and prepare the roots and configuration as "Running KeelPanel"
 describes, or install on a fresh machine with `--product panel`.
 

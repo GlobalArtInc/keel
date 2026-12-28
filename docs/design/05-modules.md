@@ -115,8 +115,15 @@ leaves the product off, keeps its reason in `keel_kv` under `product_setup` and 
 list; the next press goes through the same steps, and what is there already is not installed again.
 The number of the running job is in the mark of the task, so after a restart of the panel the task
 follows the same job. A task that ends after the product was turned off by a command records
-nothing. An enabled product goes through the same task from its button Finish, which ends without
-a restart when the modules are loaded.
+nothing. An enabled product goes through the same task from its button Finish. When its modules are
+loaded, the task ends without a restart, unless a component that installs one of the same programs
+says that the panel has to restart: the drop-in of the web server, for example, is read only then.
+
+| Product      | `programs`   | What stays a separate button in Installation, Components |
+|--------------|--------------|----------------------------------------------------------|
+| `containers` | `containers` | |
+| `dns`        | `bind`       | |
+| `panel`      | `web`        | mail, FTP, MariaDB; the window says so |
 
 | State of a row | When |
 |----------------|------|
