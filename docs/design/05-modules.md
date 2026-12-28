@@ -1216,7 +1216,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   token or from userinfo, compared exactly at every sign-in and link. With `createLogin` the first
   sign-in of a member creates a login in the chosen account at the chosen level, role `owner`,
   language `en`, without a password, named by `preferred_username` in lower case; a taken name is
-  refused, never merged with the login that has it. Login, link and the event
+  refused, never merged with the login that has it. An edit that names another group has to say
+  anew whether its members get logins, and where, when the method creates them. Login, link and the event
   `keel.principal.created` are one transaction. Nothing later changes the level of such a login,
   and leaving the group takes effect at the next sign-in: open sessions and API tokens live on.
 - A person links a service or adds a passkey on the Security page: `auth.identity.overview`,
