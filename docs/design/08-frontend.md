@@ -138,7 +138,10 @@ The HTTP and SSE client.
   page: at once when the answer of an action, or the result of its task, holds `restart: true`; after
   two seconds without `GET /readyz` when the event stream drops, so that a proxy that closes an idle
   stream shows nothing. The cover ends when the stream or `/readyz` is back: `/boot` is fetched again,
-  the open list reloads, and a screen whose function no longer exists leads home. An announced restart
+  the open list reloads, and a screen whose function no longer exists leads home. The words come with
+  the menu: a `/boot` of another meta version, after a restart or otherwise, is held only once the
+  catalogue of the current language has been read again, and a catalogue that does not load leaves the
+  held payload in place. An announced restart
   that never comes ends it after a minute; after a minute of silence it offers a retry, and then any
   answer of `/boot`, an error envelope included, counts as the return. The cover is a native modal
   dialog, above the overlays of phoenix-ui and with the typed values left alone behind it; error
