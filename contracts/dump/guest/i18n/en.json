@@ -8035,9 +8035,15 @@
             "note": {
               "beyond": "These commands give more than reading: with them the panel can do more than read the databases. Run them on the database server only if you accept that; without them those databases will have no copies.",
               "by_hand": "Large objects in these databases belong to a privileged role, so the panel gives no command for them: {databases}. If a copy fails on a large object, give the login {login} the right to read those objects by hand on the database server, or copy these databases another way.",
+              "closed": "The panel cannot read these databases and has no command that would change it: {databases}. They will have no copies.",
+              "more": "{databases} and {count} more",
               "readable": "The login of the panel, {login}, cannot read all databases of this server, so those databases will have no copies. Run these commands once on the database server as its administrator: they give reading only, the panel will not be able to change data. Databases the panel created itself do not need them.",
               "refused": "The list of databases cannot be shown, and the saved choice stays as it is. {reason}",
-              "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is."
+              "room": "The databases to copy take {size}, and the disk has {free} free for copies. A copy is usually smaller than the database.",
+              "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is.",
+              "tight": "Copies that need room on the server: {copies}. They may take up to {needed}, and the disk has {free} free for copies. Keep fewer copies here or send them to a storage.",
+              "unchecked": "The rights were not checked on these databases: {databases}. A copy of such a database may fail; the reason will be in the list of copies.",
+              "unsealed": "The storage “{storage}” has no password: the copies lie there unencrypted."
             },
             "page": {
               "keeping": "Where and how many",
@@ -8810,6 +8816,9 @@
           "region": "Leave it empty: the panel finds the region out during the check.",
           "secret_key": "It is kept sealed and is never shown again.",
           "storage_class": "As the storage calls it, for example STANDARD_IA. Empty means the usual one. Archive classes, where a file takes hours to come back, do not fit."
+        },
+        "hint": {
+          "unsealed": "without a password: copies lie there unencrypted"
         },
         "limitGib": "Limit for this server, GiB",
         "list": {
