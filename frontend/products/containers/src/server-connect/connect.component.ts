@@ -490,6 +490,7 @@ export class ContainersServerConnectComponent {
     if (stage.step !== 'answered' || this.pending()) {
       return;
     }
+    const name = this.asked();
     this.begin();
     const envelope = await answerOf<unknown>(this.client, SERVER_APPROVE, {
       id: stage.invitation.id,
@@ -501,7 +502,7 @@ export class ContainersServerConnectComponent {
       void this.check();
       return;
     }
-    this.connected();
+    this.connected(name);
   }
 
   async reject(): Promise<void> {
@@ -616,7 +617,7 @@ export class ContainersServerConnectComponent {
     this.heldUnread.set(null);
     const card = envelope.data;
     if (card.approvedAt !== null) {
-      this.connected();
+      this.connected(this.asked());
       return;
     }
     const answer = card.request === null ? null : answerIn(card);
@@ -633,8 +634,7 @@ export class ContainersServerConnectComponent {
     this.stage.set({ step: 'expired', invitation: { ...invitation, key: '' } });
   }
 
-  private connected(): void {
-    const name = this.asked();
+  private connected(name: string): void {
     this.toasts.success(this.t(KEYS.connected, { name }));
     if (this.gone) {
       return;
