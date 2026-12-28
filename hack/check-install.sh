@@ -642,6 +642,81 @@ else
   echo "no dpkg on this host; the dovecot check of install.sh is not exercised here"
 fi
 
+mail_host() {
+  local dir
+  dir=$(mktemp -d)
+  mkdir -p "$dir/dovecot/conf.d" "$dir/spool" "$dir/home/ada"
+  printf '%s\n' 'virtual_mailbox_domains = $virtual_mailbox_maps' 'virtual_mailbox_maps = ' 'virtual_alias_maps = $virtual_maps' 'virtual_transport = virtual' 'virtual_maps = ' >"$dir/main.cf"
+  : >"$dir/dovecot/dovecot.conf"
+  : >"$dir/spool/ada"
+  echo mail >"$dir/spool/daemon"
+  echo No >"$dir/modified"
+  printf '%s\n' "$dir"
+}
+
+check_mail_under() {
+  local dir=$1 product=${2:-panel}
+  bash -c '
+set -Eeuo pipefail
+source deploy/install.sh
+dir=$1
+PANEL_POSTFIX_MAIN=$dir/main.cf
+PANEL_DOVECOT_DIR=$dir/dovecot
+PANEL_MAIL_SPOOL=$dir/spool
+PANEL_MAIL_MAPS=$dir/maps
+PANEL_MAIL_DROP_IN=$dir/dovecot/conf.d/90-keel-panel.conf
+postconf() { sed -n "s|^$2 = ||p" "$dir/main.cf"; }
+dpkg-query() { case ${!#} in dovecot-core) printf installed ;; *) return 1 ;; esac; }
+ucfq() {
+  case $2 in
+    */dovecot.conf) printf "%s:dovecot-core:Yes:%s\n" "$2" "$(cat "$dir/modified")" ;;
+    *) printf "%s::Yes:\n" "$2" ;;
+  esac
+}
+getent() { printf "%s\n" "daemon:x:999:999::/:/bin/sh" "ada:x:1000:1000::$dir/home/ada:/bin/sh"; }
+product_ids=("$2")
+check_panel_mail
+' bash "$dir" "$product" 2>&1
+}
+
+takes_mail_host() {
+  local out
+  out=$(check_mail_under "$@") && [ -z "$out" ]
+}
+
+refuses_mail_host() {
+  local dir=$1 out line
+  shift
+  if out=$(check_mail_under "$dir"); then
+    return 1
+  fi
+  for line in "$@" 'Nothing is installed or changed. Install KeelPanel on a clean server; KeelDNS alone installs on this host too: --product dns'; do
+    grep -qxF -- "$line" <<<"$out" || return 1
+  done
+  [ "$(wc -l <<<"$out" | tr -d ' ')" -eq "$(($# + 2))" ]
+}
+
+mail_dir=$(mail_host)
+check "install.sh --product panel takes a host with the postfix and dovecot of the distribution" takes_mail_host "$mail_dir"
+printf '%s\n' 'virtual_mailbox_domains = example.test' 'virtual_mailbox_maps = ' 'virtual_alias_maps = $virtual_maps' 'virtual_transport = virtual' 'virtual_maps = ' >"$mail_dir/main.cf"
+check "install.sh --product panel refuses a postfix with virtual domains of its own" refuses_mail_host "$mail_dir" "  $mail_dir/main.cf: virtual_mailbox_domains is set to \"example.test\""
+check "install.sh --product dns takes a postfix with virtual domains of its own" takes_mail_host "$mail_dir" dns
+rm -rf "$mail_dir"
+mail_dir=$(mail_host)
+echo Yes >"$mail_dir/modified"
+: >"$mail_dir/dovecot/local.conf"
+check "install.sh --product panel refuses a changed and an added file of dovecot" refuses_mail_host "$mail_dir" "  $mail_dir/dovecot/dovecot.conf: not the file the distribution installed" "  $mail_dir/dovecot/local.conf: not the file the distribution installed"
+rm -rf "$mail_dir"
+mail_dir=$(mail_host)
+echo mail >"$mail_dir/spool/ada"
+mkdir "$mail_dir/home/ada/mail"
+check "install.sh --product panel refuses the mail of an account behind dovecot" refuses_mail_host "$mail_dir" "  $mail_dir/spool/ada: the account ada has mail there" "  $mail_dir/home/ada/mail: the account ada has mail folders there"
+printf '%s\n' "virtual_mailbox_domains = hash:$mail_dir/maps/keel-panel-domains" "virtual_mailbox_maps = hash:$mail_dir/maps/keel-panel-mailboxes" "virtual_alias_maps = hash:$mail_dir/maps/keel-panel-aliases" 'virtual_transport = lmtp:unix:private/dovecot-lmtp' 'virtual_maps = ' >"$mail_dir/main.cf"
+: >"$mail_dir/dovecot/conf.d/90-keel-panel.conf"
+check "install.sh --product panel takes the postfix and dovecot it prepared before" takes_mail_host "$mail_dir"
+rm -rf "$mail_dir"
+check "install.sh looks at the mail of the host while it checks the host" test -n "$(sed -n '/^check_host() {/,/^}/p' deploy/install.sh | grep -x '  check_panel_mail')"
+
 panel_packages=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
 panel_units=(nginx.service mariadb.service postfix.service dovecot.service vsftpd.service php8.4-fpm.service)
 
@@ -847,6 +922,7 @@ rm -rf "$dns_prepared" "$dns_bare" "$dns_refused" "$dns_absent" "$dns_created" "
 main_line() {
   grep -nE "^  $1\$" deploy/install.sh | cut -d: -f1
 }
+check "install.sh checks the host before the confirmation" test "$(main_line check_host)" -lt "$(main_line confirm)"
 check "install.sh asks for dovecot 2.4 after the confirmation" test "$(main_line confirm)" -lt "$(main_line check_panel_packages)"
 check "install.sh asks for dovecot 2.4 before it installs anything" test "$(main_line check_panel_packages)" -lt "$(main_line ensure_tools)"
 check "install.sh writes the drop-in of keel.service before it installs the units and reloads systemd" test "$(main_line prepare_products)" -lt "$(main_line install_units)"

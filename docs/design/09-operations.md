@@ -20,8 +20,10 @@ operating system runs the privileged unit with the `update` policy alone
 
 Keel is installed only on a clean server, never in a container: `install.sh` refuses a host that
 already carries `/opt/keel` or `/var/lib/keel` (use `keel product enable`) and refuses to run
-inside a container, where the path-unit bridge for updates does not work. Container delivery and
-Windows are outside the project ([01-overview.md](01-overview.md)).
+inside a container, where the path-unit bridge for updates does not work. With `panel` it also
+refuses, before any change, a host whose postfix or dovecot is configured by its owner or whose
+accounts have mail the panel's dovecot configuration would hide. Container delivery and Windows are
+outside the project ([01-overview.md](01-overview.md)).
 
 ## The binary
 
