@@ -879,8 +879,10 @@ included, or a link among the letters. What was written by then stays.
 
 The panel encrypts the copies on this server before it sends them, unless you turn "Encrypt the
 copies" off. Without encryption everyone with access to the bucket can read them. The password is set
-now, while you connect the storage. It has at least 12 characters and no space at the beginning or the
-end. Keep it somewhere else than on this server and confirm that you did.
+while you connect the storage, or later: open the storage in "Backups", "Storages", turn "Encrypt the
+copies" on and give the password. The storage and the rules that send to it stay as they are; copies sent
+before that stay unencrypted in the bucket. The password has at least 12 characters and no space at the
+beginning or the end. Keep it somewhere else than on this server and confirm that you did.
 
 - **The panel does not keep the password.** It keeps the key that the password protects, so this server
   opens the copies by itself. After a reinstall, or on another server, the password is needed.
@@ -996,20 +998,24 @@ Bring them back in this order:
 2. Install the versions of PHP the sites use and point the domains to the new server.
 3. In the list of the hosting users press "Retry" at each one with the error "This user is not on this
    server". The panel creates the account with an empty home. When the home is there already, for example
-   because you copied the files over, move that directory aside and press "Retry" again. Then restart the
+   because you copied the files over, move that directory aside and press "Retry" again. When the name is
+   taken by another account, read on under [Run it](#run-it) before you change anything. Then restart the
    panel with `systemctl restart keel.service`: without that a site may wait for its server block up to an
    hour.
 4. In "Databases" press "Retry" at each MariaDB database in error. They get the error within an hour after
    the start. The databases are empty until their site is restored.
-5. If customers had PostgreSQL databases on the lost server, delete these databases and their users in the
-   panel, install PostgreSQL again and create both under the same names, for the same hosting users. The
-   panel refuses to install it while it still lists the former ones.
+5. If customers had PostgreSQL databases on the lost server, install PostgreSQL in Components. The task ends
+   with an error that says PostgreSQL was created anew, and the server for clients runs. Now delete the
+   former PostgreSQL databases and their users in the panel, install once more, and create both under the
+   same names for the same hosting users. Release a database or a user the panel took over instead of
+   deleting it.
 6. Open one mailbox and save it: that writes all the mailboxes. Save **every** FTP login.
 7. In "Backups" restore the newest backup of each site.
 8. The settings of a restored site hold the name and the password of its database user. Delete each
-   MariaDB user in the panel, create it again with that name and password and give it its rights. Set the
-   password of a PostgreSQL user the same way. A user the panel took over cannot be deleted there: create
-   it on the server by hand, with its rights.
+   MariaDB user in the panel, create it again with that name and password and give it its rights. The new
+   server does not know the former user, so deleting it may show an error although it is gone from the
+   list. A PostgreSQL user is there since step 5: only give it that password. A MariaDB user the panel took
+   over cannot be deleted there: create it on the server by hand, with its rights.
 9. Once a domain points here, delete its certificate and issue it again. Upload your own certificates again.
    Until then such a site does not open, not even over plain http.
 10. Look at each site, then turn the rule and the schedules on again.
