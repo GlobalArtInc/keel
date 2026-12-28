@@ -994,6 +994,8 @@ NODE_MARK=$OPT/node
 NODE_CONFIG=$ETC/node.yaml
 NODE_STATE=$dir/state
 NODE_LOCK=$dir/lock
+NODE_UPDATE=$OPT/node-update
+NODE_AGENT_TIMEOUT=0
 OS_RELEASE=$dir/os-release
 SYSTEMD_BOOTED=$dir
 SUBID_FILES=("$dir/subuid")
@@ -1013,7 +1015,14 @@ getent() {
 }
 groupadd() { record groupadd "$@"; touch "$dir/group"; }
 useradd() { record useradd "$@"; echo "keel:x:999:999::/nonexistent:/usr/sbin/nologin" >"$dir/passwd"; }
-systemctl() { record systemctl "$@"; }
+systemctl() {
+  record systemctl "$@"
+  [ "$1" = restart ] || return 0
+  [ ! -e "$dir/cut-off" ] || kill -KILL $$
+  [[ $(readlink "$OPT/bin/current") != "$OPT/versions/$(cat "$dir/broken" 2>/dev/null)/keel" ]]
+}
+journalctl() { :; }
+verify_signed() { cp "$1" "$3"; }
 agent_listens() { :; }
 ensure_tools() { :; }
 install() {
@@ -1037,14 +1046,17 @@ fetch_release() {
   record fetch_release
   [ ! -e "$dir/fetch-fails" ] || return 1
   tmp=$(mktemp -d)
-  version=1.4.0
+  version=$requested_version
   mkdir -p "$OPT/staging/deploy"
   cp -R deploy/systemd "$OPT/staging/deploy/systemd"
-  cp "$dir/fake" "$staged"
+  sed "s/1\.4\.0/$version/" "$dir/fake" >"$staged"
+  chmod 0755 "$staged"
+  printf "  \"min_upgrade_from\": \"%s\",\n  \"contract\": %s,\n" "$(cat "$dir/least" 2>/dev/null || echo 1.0.0)" "$(cat "$dir/contract" 2>/dev/null || echo 1)" >"$OPT/staging/manifest.json"
 }
 printf "%s\n" "#!/usr/bin/env bash" \
   "[ \"\$1\" != --version ] || { echo keel 1.4.0; exit; }" \
   "echo \"keel \$*\" >>\"\$calls\"" \
+  "[ \"\$*\" != \"agent status\" ] || echo \"agent: answers on the socket\"" \
   "[ ! -e \"\$dir/fails\" ] || [[ \"\$*\" != \$(cat \"\$dir/fails\")* ]]" >"$dir/fake"
 chmod 0755 "$dir/fake"
 for call in ensure_postgres pg_sql ensure_role_and_database check_peer_auth apt_install install_files install_units prepare_database start_service set_updates_channel psql runuser; do
@@ -1113,8 +1125,67 @@ check "a download that fails stops the installer of a node begun before" test -z
 check "it keeps the mark of a node whose policy and units are there and names them" test -f "$node_dir/opt/node" -a "$(grep -cE 'left in place: .*keel-privileged\.service' "$node_dir/out")" = "1" -a "$(grep -c 'left nothing of keel' "$node_dir/out")" = "0"
 rm -rf "$node_dir/fetch-fails" "$node_dir/opt/versions/1.4.0"
 mv "$node_dir/moved" "$node_dir/opt/versions/1.4.0"
-printf 'node: "01J9Q3W6B1R8N5X2K4T7M0V9Z3"\n' >"$node_dir/etc/node.yaml"
-check "a node that is enrolled is not installed again" grep -qF 'this server is a node already' <<<"$("${node_run[@]}")"
+printf 'version: 1\npanel: "panel.example.net:1501"\nca: "%s"\nnode: "01J9Q3W6B1R8N5X2K4T7M0V9Z3"\n' "$node_ca" >"$node_dir/etc/node.yaml"
+
+node_kept_files() {
+  cat "$node_dir/etc/node.yaml" "$node_dir/etc/agent.yaml"
+}
+
+node_links() {
+  local link
+  for link in current previous; do
+    readlink "$node_dir/opt/bin/$link" | sed -E 's|.*/versions/(.*)/keel$|\1|'
+  done | tr '\n' ' '
+}
+
+update_says() {
+  local outcome=$1 text=$2 version=$3 code=0
+  run_node_install "$node_dir" "${node_flags[@]}" --version "$version" --yes >"$node_dir/out" || code=1
+  [ "$code" = "$outcome" ] && grep -qF -- "$text" "$node_dir/out"
+}
+
+node_files=$(node_kept_files)
+check "the version a node has is not installed again" update_says 0 'is a node with keel 1.4.0 already; nothing was changed' 1.4.0
+check "a version older than that of the node is refused" update_says 1 'keel 1.3.0 is older than keel 1.4.0' 1.3.0
+check "a release candidate is older than its release" update_says 1 'is older than keel 1.4.0' 1.4.0-rc.10
+check "neither fetches a release nor restarts a service" test "$(grep -cE '^fetch_release|restart' "$node_dir/calls")" = "0"
+check "the panel of another cluster does not update a node" grep -qF 'An update keeps the panel' <<<"$(run_node_install "$node_dir" "${node_flags[@]}" --version 1.5.0 --panel other.example.net:1501 --yes)"
+check "another authority does not update a node" grep -qF 'An update keeps the panel' <<<"$(run_node_install "$node_dir" "${node_flags[@]}" --version 1.5.0 --ca "sha256:$(printf 'b%.0s' {1..64})" --yes)"
+echo 1.4.1 >"$node_dir/least"
+check "a release that does not update this version is refused" update_says 1 'updates keel 1.4.1 and newer' 1.5.0
+rm "$node_dir/least"
+echo "agent check --stage start" >"$node_dir/fails"
+check "a release that does not take what is on the node is refused" update_says 1 'the node stays on keel 1.4.0 as it was' 1.5.0
+rm "$node_dir/fails"
+check "a refused release leaves nothing" test "$(ls "$node_dir/opt/versions")" = "1.4.0" -a ! -e "$node_dir/opt/staging" -a ! -e "$node_dir/opt/node-update" -a ! -L "$node_dir/opt/bin/previous"
+echo 1.5.0 >"$node_dir/broken"
+check "the first update that does not start gives way to the version before" update_says 1 'keel 1.5.0 did not start; the node is back on keel 1.4.0' 1.5.0
+check "and leaves no previous version" test "$(node_links 2>/dev/null)" = "1.4.0 "
+rm "$node_dir/broken"
+touch "$node_dir/no-terminal"
+check "a newer version is installed and no key is asked for" update_says 0 'keel 1.5.0 is installed' 1.5.0
+rm "$node_dir/no-terminal"
+check "an update checks the node before it restarts the agent and then the link" node_order fetch_release 'keel agent check --stage start' \
+  'systemctl daemon-reload' 'systemctl restart keel-privileged.service' 'systemctl restart keel-link.service' 'keel agent status'
+check "an update neither enrols the node nor prepares its products" test "$(grep -cE 'agent enroll|containers setup|^forbidden' "$node_dir/calls")" = "0"
+check "an update keeps the version before" test "$(node_links)" = "1.5.0 1.4.0 "
+check "an update brings no unit of a panel" test ! -e "$node_dir/units/keel.service" -a ! -e "$node_dir/units/keel-update.path"
+echo 1.6.0 >"$node_dir/broken"
+check "a version that does not start gives way to the one before" update_says 1 'keel 1.6.0 did not start; the node is back on keel 1.5.0' 1.6.0
+check "both links are as they were" test "$(node_links)" = "1.5.0 1.4.0 " -a ! -e "$node_dir/opt/node-update"
+touch "$node_dir/cut-off"
+check "an update is cut off by the death of the installer" test -z "$(run_node_install "$node_dir" "${node_flags[@]}" --version 1.6.0 --yes >/dev/null 2>&1 && echo passed)"
+rm "$node_dir/cut-off"
+check "a cut off update is recorded" test -f "$node_dir/opt/node-update" -a "$(node_links)" = "1.6.0 1.5.0 "
+check "another version waits for the update that was cut off" update_says 1 'Finish it with --version 1.6.0 first' 1.7.0
+check "the same command finishes it and still finds the way back" update_says 1 'the node is back on keel 1.5.0' 1.6.0
+check "it does not fetch the release again" test "$(grep -c '^fetch_release' "$node_dir/calls")" = "0"
+check "the links are those before the update that was cut off" test "$(node_links)" = "1.5.0 1.4.0 "
+echo 2 >"$node_dir/contract"
+check "a version of another contract stays although it does not start" update_says 1 'it stays the current version: the return would cross a contract boundary, from the contract 2 to 1' 1.6.0
+check "and is the current one" test "$(node_links)" = "1.6.0 1.5.0 "
+rm "$node_dir/contract" "$node_dir/broken"
+check "no update touches what makes the server a node" test "$(node_kept_files)" = "$node_files"
 rm "$node_dir/opt/node"
 check "an installation of a panel is not taken for a node" grep -qF 'this host carries an installation' <<<"$("${node_run[@]}")"
 rm -rf "$node_dir"
@@ -1177,6 +1248,7 @@ rm -rf "$node_dir"
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
 check "the installer of a node never names Postgres" test "$(grep -ciE 'postgres|psql|pg_|run_keel|keel-update|keel\.service' <<<"$node_part")" = "0"
 check "the installer of a node evaluates nothing it is given" test "$(grep -cE '\beval\b|bash -c|sh -c' <<<"$node_part")" = "0"
+check "keel agent status says that the agent answers in the words the installer looks for" test "$(grep -cE '"agent: answers on \{\}"|, and the agent that answers is ' crates/keel/src/agent/status.rs)" -ge 2
 check "the step of enrolling is a command of the binary with the flags the installer gives" test "$("$keel" agent enroll --help | grep -cE '^ +--(panel|ca|key-file) ')" = "3"
 check "the checks of a server know the stages and the products the installer names" test "$("$keel" agent check --help | grep -cE '^ +--(stage|product) ')" = "2"
 check "the binary refuses a product it does not carry" test "$("$keel" agent check --stage bare --product=nosuch >/dev/null 2>&1; echo $?)" = "2"
