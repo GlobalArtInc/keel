@@ -54,9 +54,9 @@ pub trait Publications: Send + Sync {
     async fn may_take(
         &self,
         tx: &Db,
-        server: &str,
+        server: &Server,
         container: &str,
-        port: u16,
+        port: &HostPort,
         field: &str,
     ) -> Result<()>;
 

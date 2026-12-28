@@ -1918,17 +1918,39 @@ async fn a_previous_version_does_not_return_to_a_port_of_another_domain() {
     let user = hosted(&harness, "alice", 30001).await;
     let taken = asked(&harness, "jobs", &user, "80/tcp", DOMAIN).await;
     data(&harness, CREATE, taken).await;
-    let mut api = picked(&harness, "api").await;
-    api["open"] = json!(true);
-    for address in ["127.0.0.1", "10.20.0.5"] {
-        let mut before = opened(8083, 80);
-        before["address"] = json!(address);
-        remembers(&agent, own("api", 'a', true, 1), json!([before]));
-        let refused = not_returned(&harness, &agent, api.clone()).await;
-        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{address}");
-        assert_eq!(refused.code, ErrorCode::Conflict);
-        assert_eq!(refused.params["domain"], json!(DOMAIN));
-    }
+    let api = picked(&harness, "api").await;
+    let refused = not_returned(&harness, &agent, api).await;
+    assert_eq!(refused.key, SERVER_PORT_TAKEN);
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_does_not_return_to_a_former_address_a_website_leads_to() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let mut before = opened(8083, 80);
+    before["address"] = json!("10.20.0.5");
+    let agent = updated(json!([before]));
+    let mut api = own("api", 'a', true, 1);
+    api["record"]["has_previous"] = json!(true);
+    let mut jobs = own("jobs", 'b', true, 2);
+    jobs["ports"] = json!([port("10.20.0.5", 8083, "80/tcp")]);
+    let all = listing(vec![api, jobs], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    site_told(&agent, true);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let taken = asked(&harness, "jobs", &user, "80/tcp", DOMAIN).await;
+    data(&harness, CREATE, taken).await;
+    let other = json!({ "addresses": [], "site": "10.20.0.6", "panel_known": true });
+    agent.answers("containers.addresses", Answer::Gives(other));
+    polled(&harness).await;
+    let mut wanted = picked(&harness, "api").await;
+    wanted["open"] = json!(true);
+    let refused = not_returned(&harness, &agent, wanted).await;
+    assert_eq!(refused.key, SERVER_PORT_TAKEN);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
     harness.finish().await;
 }
 

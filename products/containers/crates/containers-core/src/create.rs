@@ -21,7 +21,7 @@ use crate::actions::{
     ERROR_NETWORK_ID, ERROR_NETWORK_NAME, ERROR_REFERENCE, ERROR_SERVER, ERROR_VOLUME_NAME, MANAGE,
     NAME_MAX, REFERENCE_MAX, SERVER_MAX, SERVERS, chosen, whole,
 };
-use crate::api::Publications;
+use crate::api::{HostPort, Publications};
 use crate::busy::{Busy, IN_PROGRESS, of_network, of_new, of_volume};
 use crate::entity::{container, network, operation as orders, volume};
 use crate::files::{ERROR_NAME as ERROR_FILE_NAME, ERROR_TOTAL, is_small, sealable, too_large};
@@ -247,9 +247,9 @@ pub(crate) fn create() -> FunctionDef {
             }
             let publications = call.require::<dyn Publications>()?;
             for port in &spec.ports {
-                let port = port.server_port.get();
+                let port = HostPort::at(server.site(), port);
                 publications
-                    .may_take(tx, &server.id, spec.name.as_str(), port, SERVER_PORT)
+                    .may_take(tx, &server, spec.name.as_str(), &port, SERVER_PORT)
                     .await?;
             }
             let volumes = missing(tx, &server.id, &busy, &spec.volumes).await?;

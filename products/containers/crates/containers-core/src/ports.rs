@@ -488,10 +488,11 @@ async fn altered<P>(
             return Err(on_field(KeelError::validation(PORT_CLOSED)));
         }
         let is_new = former.iter().all(|one| place_of(one, site) != place);
-        if is_new && is_tcp(port) {
+        if is_new {
             let name = field.unwrap_or(SERVER_PORT);
+            let port = HostPort::at(site, port);
             publications
-                .may_take(tx, &row.server_id, &row.name, number, name)
+                .may_take(tx, &server, &row.name, &port, name)
                 .await
                 .map_err(|error| match field {
                     Some(_) => error,

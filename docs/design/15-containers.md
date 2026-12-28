@@ -1330,10 +1330,13 @@ What happens when the address changes depends on the server.
   `address_changed` is never answered there.
 
 On either server the port stays taken while a website leads to it, at a former address too: the question
-who holds a port asks for the server and the number and not for the address. It is asked for every TCP
-port that is opened, at whatever address: the panel does not keep the former addresses of a server, and a
-stopped container does not hold its port. So a number a website of another container leads to is refused
-at a public address as well. A UDP port is not asked about, as no website leads to one.
+who holds a port asks for the server and the number and not for the address when the port is to stand
+where a website may lead, at `127.0.0.1`, `site_told` or `site_address`. A TCP port at any other address,
+a former one or a public one, is taken only while a website of another container leads to that very
+address and number: a stopped container does not hold its port. Two containers therefore share a number at
+two addresses. A number held after a website moved (below) counts only where a website may lead, since it
+is kept without its address. `Publications::may_take` tells the two cases apart for everyone who asks. A
+UDP port is never taken, as no website leads to one.
 
 A port described without an address stands on `site_told`, or on `127.0.0.1` while nothing is told,
 because the agent puts it there, and the panel compares, shows and names it at that address. Such a port
@@ -1398,7 +1401,8 @@ with its field renamed to the one of the form (`target` is `port`).
   that port, a `leaving` one has not rested its 60 seconds, or the port is held for another container.
   With KeelPanel off a website that is not known to be gone keeps the port, and the answer says to turn
   KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
-  port of every service it is to make, at whatever address, under the same lock.
+  port of every service it is to make, under the same lock, and at an address where no website may lead only a
+  website that leads to that very address counts (above).
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.
@@ -1416,7 +1420,7 @@ with its field renamed to the one of the form (`target` is `port`).
   lock.
 - `containers.container.revert` brings the previous version back with the ports it had, so once the
   ports it opens are confirmed (section 9) it asks the same as an apply: `may_change` with all those
-  ports, then `may_take` for every TCP port, at whatever address, under the lock of the server. The
+  ports, then `may_take` for every TCP port, under the lock of the server. The
   ports come from the agent (`containers.get`), which is asked before the transaction; what a caller
   sends in their place is overwritten. When the agent does not answer, its refusal is passed on and no operation is
   put. When it knows no previous version, or the container is not the one it told of, the answer is
@@ -1424,7 +1428,7 @@ with its field renamed to the one of the form (`target` is `port`).
   server is told to change it. The containers are read before the operation is closed and again after
   it: between its end and the reading nobody can publish a port that is gone.
 - The functions `containers.container.port.*` ask the same way: `may_change` with the whole new list and
-  `may_take` for a TCP port that is new, at whatever address. A published port is therefore neither
+  `may_take` for a TCP port that is new. A published port is therefore neither
   removed, nor opened to the internet, nor given another port inside (`port_published`); unpublish it
   first. It may
   get another port of the server, and the website follows it after the operation. When the new container

@@ -12,6 +12,37 @@ use crate::api::{Asking, Deed, Websites};
 const TCP: &str = "tcp";
 const TARGETS_AT_ONCE: usize = 100;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    Number(u16),
+    Exact(SocketAddr),
+}
+
+impl Spot {
+    pub(crate) fn of(port: &HostPort, server: &Server) -> Self {
+        let address = port.tcp_address().map(|address| address.to_canonical());
+        match address.filter(|address| !server.may_have_websites_at(*address)) {
+            Some(address) => Self::Exact(SocketAddr::new(address, port.server_port)),
+            None => Self::Number(port.server_port),
+        }
+    }
+
+    pub(crate) fn number(self) -> u16 {
+        match self {
+            Self::Number(number) => number,
+            Self::Exact(place) => place.port(),
+        }
+    }
+
+    pub(crate) fn has(self, target: &str) -> Result<bool> {
+        let led = socket(target)?;
+        Ok(match self {
+            Self::Number(number) => led.port() == number,
+            Self::Exact(place) => SocketAddr::new(led.ip().to_canonical(), led.port()) == place,
+        })
+    }
+}
+
 pub(crate) fn inside(text: &str) -> Option<u16> {
     let (number, protocol) = text.split_once('/')?;
     let port: u16 = number.parse().ok()?;
@@ -267,6 +298,25 @@ mod tests {
         assert!(!leads(&ports, 80, &target(THERE, 8090)));
         assert!(holds(&ports, &target(HERE, 8090)));
         assert!(!holds(&ports, &target(HERE, 5353)));
+    }
+
+    #[test]
+    fn a_port_is_held_by_its_number_where_a_website_may_lead_and_elsewhere_by_its_exact_place() {
+        let server = server(THERE, None, true);
+        for (address, target, is_held) in [
+            ("127.0.0.1", "http://10.20.0.9:8081", true),
+            ("10.20.0.5", "http://127.0.0.1:8081", true),
+            ("10.20.0.5", "http://127.0.0.1:8082", false),
+            ("", "http://127.0.0.1:8081", true),
+            ("203.0.113.10", "http://127.0.0.1:8081", false),
+            ("10.20.0.9", "http://127.0.0.1:8081", false),
+            ("10.20.0.9", "http://10.20.0.9:8081", true),
+            ("10.20.0.9", "http://10.20.0.9:8082", false),
+            ("fd00:0:0::9", "http://[fd00::9]:8081", true),
+        ] {
+            let spot = Spot::of(&at(address, 8081, "80/tcp"), &server);
+            assert_eq!(spot.has(target).ok(), Some(is_held), "{address} {target}");
+        }
     }
 
     #[test]

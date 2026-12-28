@@ -189,21 +189,12 @@ async fn a_port_another_domain_leads_to_is_refused_before_the_agent_is_asked() {
     let agent = docker();
     let harness = booted(&agent, with_panel(transfer.path())).await;
     published(&harness, "jobs").await;
-    let id = api(&harness).await;
-    let elsewhere = format!("{id}/192.0.2.1:9000/tcp");
-    for (function, wanted) in [
-        (ADD, json!({ "id": id, "port": 82, "serverPort": 8083 })),
-        (
-            EDIT,
-            json!({ "id": elsewhere, "port": 9000, "serverPort": 8083 }),
-        ),
-    ] {
-        let refused = error(&harness, function, wanted).await;
-        let field = refused.fields.first().expect("a field");
-        assert_eq!(field.path, "serverPort", "{function}");
-        assert_eq!(field.key.as_deref(), Some(SERVER_PORT_TAKEN));
-        assert_eq!(field.params["domain"], json!(DOMAIN));
-    }
+    let wanted = json!({ "id": api(&harness).await, "port": 82, "serverPort": 8083 });
+    let refused = error(&harness, ADD, wanted).await;
+    let field = refused.fields.first().expect("a field");
+    assert_eq!(field.path, "serverPort");
+    assert_eq!(field.key.as_deref(), Some(SERVER_PORT_TAKEN));
+    assert_eq!(field.params["domain"], json!(DOMAIN));
     nothing_is_ordered(&harness, &agent).await;
     harness.finish().await;
 }

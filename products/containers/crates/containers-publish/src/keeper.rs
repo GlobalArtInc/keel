@@ -14,6 +14,7 @@ use crate::api::{Asking, Forgetting, Standing, Websites};
 use crate::change::{NOT_FOUND, PORT_LEAVING, key_of};
 use crate::entity::{LEAVING, held_port, publication};
 use crate::list::may_list;
+use crate::port::Spot;
 use crate::{held, port};
 
 const NOT_STARTED: &str = "containers.publication.error.not_started";
@@ -122,12 +123,13 @@ impl Keeper {
         db: &Db,
         server: &str,
         container: &str,
-        port: u16,
+        spot: Spot,
     ) -> Result<()> {
-        let rows = of_others(server, container, port)
+        let rows = of_others(server, container, spot.number())
             .filter(publication::Column::State.eq(LEAVING))
             .all(db)
             .await?;
+        let rows = on_spot(rows, spot)?;
         self.attached()?.confirm(&unconfirmed(&rows)).await
     }
 
@@ -136,14 +138,15 @@ impl Keeper {
         db: &Db,
         server: &str,
         container: &str,
-        port: u16,
+        spot: Spot,
     ) -> Result<Option<Occupied>> {
         let attached = self.attached()?;
         let now = attached.clock.now();
-        let rows = of_others(server, container, port)
+        let rows = of_others(server, container, spot.number())
             .order_by_asc(publication::Column::Domain)
             .all(db)
             .await?;
+        let rows = on_spot(rows, spot)?;
         let by = |key: &'static str, domain: &str| {
             Ok(Some(Occupied {
                 key,
@@ -164,6 +167,9 @@ impl Keeper {
         if let Some(row) = rows.iter().find(|row| is_resting(row, now)) {
             return by(SERVER_PORT_RESTS, &row.domain);
         }
+        let Spot::Number(port) = spot else {
+            return Ok(None);
+        };
         for row in held::of_others(db, server, container, port).await? {
             if row.until > now || !attached.is_released(&row).await? {
                 return by(unknown, &row.domain);
@@ -264,6 +270,16 @@ fn of_others(server: &str, container: &str, port: u16) -> Select<publication::En
         .filter(publication::Column::ServerId.eq(server))
         .filter(publication::Column::Target.ends_with(format!(":{port}")))
         .filter(of_another)
+}
+
+fn on_spot(rows: Vec<publication::Model>, spot: Spot) -> Result<Vec<publication::Model>> {
+    let mut there = Vec::with_capacity(rows.len());
+    for row in rows {
+        if spot.has(&row.target)? {
+            there.push(row);
+        }
+    }
+    Ok(there)
 }
 
 fn of_container(server: &str, container: &str) -> Condition {
@@ -372,16 +388,20 @@ impl Publications for Keeper {
     async fn may_take(
         &self,
         tx: &Db,
-        server: &str,
+        server: &Server,
         container: &str,
-        port: u16,
+        port: &HostPort,
         field: &str,
     ) -> Result<()> {
-        self.confirm_on(tx, server, container, port).await?;
-        match self.occupied(tx, server, container, port).await? {
+        if !port.is_tcp() {
+            return Ok(());
+        }
+        let spot = Spot::of(port, server);
+        self.confirm_on(tx, &server.id, container, spot).await?;
+        match self.occupied(tx, &server.id, container, spot).await? {
             Some(by) => Err(KeelError::conflict(by.key)
                 .field(field)
-                .param("port", port.to_string())
+                .param("port", port.server_port.to_string())
                 .param("domain", by.domain)),
             None => Ok(()),
         }

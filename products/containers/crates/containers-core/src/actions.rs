@@ -273,13 +273,10 @@ fn revert() -> FunctionDef {
                 .may_change(tx, &row.server_id, &row.name, &ports)
                 .await?;
             for port in &ports {
-                if port.is_tcp() {
-                    let port = port.server_port;
-                    publications
-                        .may_take(tx, &row.server_id, &row.name, port, FIELD_PORTS)
-                        .await
-                        .map_err(without_field)?;
-                }
+                publications
+                    .may_take(tx, &server, &row.name, port, FIELD_PORTS)
+                    .await
+                    .map_err(without_field)?;
             }
             operation::start(
                 &call,

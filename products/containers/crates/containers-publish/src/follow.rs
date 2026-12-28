@@ -13,6 +13,7 @@ use crate::asker::Asker;
 use crate::change::{NOT_FOUND, Nothing, Opening, Pick, held, lead, server_of};
 use crate::entity::{LEAVING, publication};
 use crate::keeper::{Keeper, Rows};
+use crate::port::Spot;
 use crate::{MANAGE, READ, port};
 
 const FOLLOW: &str = "containers.publication.follow";
@@ -81,9 +82,9 @@ async fn followed(call: &Call<Pick>, keeper: &Keeper) -> Result<Option<String>> 
         return Ok(None);
     };
     let tx = call.tx()?;
-    let port = port::on_server(&to.target)?;
+    let spot = Spot::Number(port::on_server(&to.target)?);
     if keeper
-        .occupied(tx, &row.server_id, name, port)
+        .occupied(tx, &row.server_id, name, spot)
         .await?
         .is_some()
     {
@@ -202,11 +203,11 @@ async fn published_on(
 }
 
 async fn is_open(db: &Db, keeper: &Keeper, found: &Subject, to: &Opening) -> Result<bool> {
-    let port = port::on_server(&to.target)?;
+    let spot = Spot::Number(port::on_server(&to.target)?);
     keeper
-        .confirm_on(db, &found.server, &found.name, port)
+        .confirm_on(db, &found.server, &found.name, spot)
         .await?;
-    let occupied = keeper.occupied(db, &found.server, &found.name, port);
+    let occupied = keeper.occupied(db, &found.server, &found.name, spot);
     Ok(occupied.await?.is_none())
 }
 

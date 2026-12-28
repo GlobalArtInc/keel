@@ -94,9 +94,8 @@ async fn told(
             from_address: moved.from_address,
             to_address: moved.to_address,
         }));
-        for port in ports.iter().filter(|port| port.is_tcp()) {
-            let port = port.server_port;
-            let take = publications.may_take(db, &server.id, turn.name(), port, FIELD_PORTS);
+        for port in &ports {
+            let take = publications.may_take(db, server, turn.name(), port, FIELD_PORTS);
             told.unless_refused(take.await)?;
         }
     }

@@ -466,10 +466,15 @@ async fn a_port_of_another_domain_is_not_given_to_a_service_until_it_has_rested(
     let mut api = own("api", 'a', true, 1);
     api["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
     serves(&agent, vec![api]);
+    let here = json!({ "addresses": ["203.0.113.10"] });
+    agent.answers("containers.addresses", Answer::Gives(here));
     let harness = booted(&agent, with_panel(transfer.path())).await;
     published_from(&harness, "api").await;
 
     let mut stack = saves(&harness, FILE, None).await;
+    let beside = web("ports: ['203.0.113.10:8081:80']");
+    let plan = looked_at(&harness, &mut stack, &beside).await;
+    assert!(blocked(&plan).is_empty());
     let plan = looked_at(&harness, &mut stack, &web("ports: ['8081:80']")).await;
     assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN]);
     unpublished(&harness).await;
@@ -489,7 +494,7 @@ async fn a_port_at_a_former_address_of_the_server_is_not_given_while_a_website_l
     api["ports"] = json!([port("10.20.0.5", 8081, "80/tcp")]);
     serves(&agent, vec![api]);
     let tells = |site: &str| {
-        let own = ["10.20.0.5", "10.20.0.6"];
+        let own = ["10.20.0.5", "10.20.0.6", "10.20.0.7"];
         let told = json!({ "addresses": own, "site": site, "panel_known": true });
         agent.answers("containers.addresses", Answer::Gives(told));
     };
@@ -507,9 +512,11 @@ async fn a_port_at_a_former_address_of_the_server_is_not_given_while_a_website_l
     let taken = web("ports: ['10.20.0.5:8081:80']");
     let plan = looked_at(&harness, &mut stack, &taken).await;
     assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN]);
-    let free = web("ports: ['10.20.0.5:8090:80']");
-    let plan = looked_at(&harness, &mut stack, &free).await;
-    assert!(blocked(&plan).is_empty());
+    for free in ["10.20.0.5:8090:80", "10.20.0.7:8081:80"] {
+        let free = web(&format!("ports: ['{free}']"));
+        let plan = looked_at(&harness, &mut stack, &free).await;
+        assert!(blocked(&plan).is_empty(), "{plan}");
+    }
     harness.finish().await;
 }
 
