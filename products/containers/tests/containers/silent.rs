@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel_testkit::{Harness, tokio};
 
-use crate::support::{Agent, Answer, id_of, listed, polled, refused, rows};
+use crate::support::{Agent, Answer, id_of, listed, listing, own, polled, refused, rows};
 use crate::{REMOTE, data, run};
 
 const INFO: &str = "containers.engine.info";
@@ -42,6 +42,10 @@ async fn of_page(harness: &Harness, function: &str, id: &str) -> Vec<String> {
 #[tokio::test]
 async fn a_server_that_is_not_connected_offers_nothing_until_it_answers_again() {
     let agent = Agent::start();
+    let mut web = own("web", 'a', true, 1);
+    web["record"]["stack"] = json!("site");
+    let all = listing(vec![web, own("db", 'b', false, 2)], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
     let harness = agent.boot().await;
     polled(&harness).await;
     run(harness.db(), STACKS).await;
