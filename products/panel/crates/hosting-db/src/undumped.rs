@@ -18,22 +18,16 @@ pub(crate) const SOURCE: &str = "hosting_database.undumped";
 const FILE: &str = "databases.json";
 const TURNED_OFF: &str = "turned_off";
 const OMITTED: &str = "omitted";
+const NOT_LOADED: &str = "the restore does not load the dumps of the archive";
 const NO_DUMP: &str = "hosting.database.error.no_dump";
 const LIST: &str = "hosting.database.error.undumped_list";
-const BATCH: usize = 1000;
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 struct Undumped {
     #[serde(default)]
     reason: String,
-    databases: Vec<Named>,
-}
-
-#[derive(Deserialize)]
-#[serde(crate = "keel::sdk::serde")]
-struct Named {
-    id: String,
+    databases: Vec<Value>,
 }
 
 pub(crate) async fn write(dir: &BackupDir) -> Result<()> {
@@ -69,35 +63,47 @@ async fn listed(file: &Path, reason: &str, left: &[database::Model]) -> Result<(
 }
 
 pub(crate) async fn mark(dir: &BackupDir) -> Result<()> {
-    let file = dir.path().join(FILE);
-    let text = match tokio::fs::read(&file).await {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(unusable(&file, error)),
-    };
-    let left: Undumped = serde_json::from_slice(&text).map_err(|error| unusable(&file, error))?;
-    let reason = match left.reason.as_str() {
-        OMITTED => "it was asked for without the data of customers",
-        TURNED_OFF => "MariaDB was turned off when it was taken",
-        _ => "this version does not know the reason",
-    };
-    let ids: Vec<String> = left.databases.into_iter().map(|row| row.id).collect();
-    let mut marked = 0;
-    for batch in ids.chunks(BATCH) {
-        marked += database::Entity::update_many()
-            .col_expr(database::Column::Undumped, Expr::value(true))
-            .filter(database::Column::ServerId.eq(LOCAL))
-            .filter(database::Column::Id.is_in(batch.iter().cloned()))
-            .exec(dir.db())
-            .await?
-            .rows_affected;
+    let marked = database::Entity::update_many()
+        .col_expr(database::Column::Undumped, Expr::value(true))
+        .filter(database::Column::ServerId.eq(LOCAL))
+        .filter(database::Column::State.eq(database::STATE_ACTIVE))
+        .exec(dir.db())
+        .await?
+        .rows_affected;
+    let mut listed = 0;
+    if let Some(left) = list_of(&dir.path().join(FILE)).await? {
+        let reason = match left.reason.as_str() {
+            OMITTED => "it was asked for without the data of customers",
+            TURNED_OFF => "MariaDB was turned off when it was taken",
+            _ => "this version does not know the reason",
+        };
+        listed = left.databases.len() as u64;
+        tracing::warn!(
+            databases = listed,
+            reason,
+            "the backup carries no dumps of these databases; those that MariaDB of this server does not have get an error once it runs"
+        );
     }
-    tracing::warn!(
-        databases = marked,
-        reason,
-        "the backup carries no dumps of these databases; those that MariaDB of this server does not have get an error once it runs"
-    );
+    let unlisted = marked.saturating_sub(listed);
+    if unlisted > 0 {
+        tracing::warn!(
+            databases = unlisted,
+            reason = NOT_LOADED,
+            "the content of these databases does not come back; those that MariaDB of this server does not have get an error once it runs"
+        );
+    }
     Ok(())
+}
+
+async fn list_of(file: &Path) -> Result<Option<Undumped>> {
+    let text = match tokio::fs::read(file).await {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(unusable(file, error)),
+    };
+    serde_json::from_slice(&text)
+        .map(Some)
+        .map_err(|error| unusable(file, error))
 }
 
 pub(crate) async fn check(
@@ -138,7 +144,7 @@ pub(crate) async fn settle(db: &Db, listed: &AgentList, now: DateTime<Utc>) -> R
         if lost > 0 {
             tracing::warn!(
                 database = row.name.as_str(),
-                "the restored backup has no dump of a database and MariaDB does not have it"
+                "the restore did not bring back a database and MariaDB does not have it"
             );
         }
     }

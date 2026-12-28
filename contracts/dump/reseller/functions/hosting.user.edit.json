@@ -99,7 +99,10 @@
           "string",
           "null"
         ],
-        "maxLength": 4096
+        "maxLength": 4096,
+        "x-ui": {
+          "helpFrom": "homeHint"
+        }
       },
       "passwordSet": {
         "type": [

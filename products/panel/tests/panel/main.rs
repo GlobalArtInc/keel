@@ -35,6 +35,7 @@ mod provision;
 mod publish;
 mod reach;
 mod remote;
+mod restored;
 mod screens;
 mod servers;
 mod services;

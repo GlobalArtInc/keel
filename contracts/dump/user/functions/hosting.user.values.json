@@ -45,6 +45,12 @@
           "null"
         ]
       },
+      "homeHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "shell": {
         "type": "boolean"
       },

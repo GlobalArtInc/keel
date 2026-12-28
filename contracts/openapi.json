@@ -37863,7 +37863,10 @@
                       "string",
                       "null"
                     ],
-                    "maxLength": 4096
+                    "maxLength": 4096,
+                    "x-ui": {
+                      "helpFrom": "homeHint"
+                    }
                   },
                   "passwordSet": {
                     "type": [
@@ -39237,6 +39240,12 @@
                           "type": "string"
                         },
                         "home": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "homeHint": {
                           "type": [
                             "string",
                             "null"
