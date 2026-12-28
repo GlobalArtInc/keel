@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 
-use super::{BLOCKS, DEPTH_MAX, DIRECTIVES, pool, server};
+use super::{BLOCKS, DEPTH_MAX, DIRECTIVES, lines, pool, server};
 use crate::names::{ALIASES_MAX, aliases, host_name};
 
 const CASES: u32 = 2048;
@@ -343,4 +343,24 @@ fn the_nginx_model_reads_quotes_escapes_comments_and_blocks_like_nginx() {
         holds_the_server_block(&["access_log /tmp/x;"]),
         Err("access_log passed as a directive".to_owned())
     );
+}
+
+#[test]
+fn a_brace_after_a_variable_sign_opens_a_block_only_where_nginx_opens_one() {
+    for (head, opens) in [
+        ("location ^/(.*)${", false),
+        ("location ${", false),
+        (r"location ^/x\\${", false),
+        (r"location ^/x\${", true),
+        ("location ^/x$ {", true),
+        ("location \"a$\"{", true),
+    ] {
+        let text = format!("{head}\n}}");
+        assert_eq!(server(&text).is_ok(), opens, "{text:?}");
+        assert_eq!(
+            holds_the_server_block(&lines(&text)).is_ok(),
+            opens,
+            "{text:?}"
+        );
+    }
 }

@@ -155,6 +155,9 @@ fn server_line(line: &str) -> Option<Shape> {
         return Some(Shape::Close);
     }
     if let Some(head) = line.strip_suffix('{') {
+        if ends_with_variable_sign(head) {
+            return None;
+        }
         let words = words(head)?;
         let (name, args) = words.split_first()?;
         return (BLOCKS.contains(name) && !args.is_empty()).then_some(Shape::Open);
@@ -162,6 +165,13 @@ fn server_line(line: &str) -> Option<Shape> {
     let words = words(line.strip_suffix(';')?)?;
     let (name, _) = words.split_first()?;
     DIRECTIVES.contains(name).then_some(Shape::Plain)
+}
+
+fn ends_with_variable_sign(head: &str) -> bool {
+    head.strip_suffix('$').is_some_and(|before| {
+        let kept = before.trim_end_matches('\\');
+        (before.len() - kept.len()).is_multiple_of(2)
+    })
 }
 
 fn words(text: &str) -> Option<Vec<&str>> {
@@ -316,6 +326,8 @@ mod tests {
             ("add_header X y #;", 1),
             ("location /a {\nlocation /b {\nlocation /c {\n}\n}\n}", 3),
             ("location {", 1),
+            ("gzip on;\nlocation ^/(.*)${\n}", 2),
+            ("location ^/x\\\\${\n}", 1),
             ("add_header X ${uri};", 1),
             ("try_files $uri /../../etc/passwd =404;", 1),
             ("location ~ ^/(..)$ {", 1),
