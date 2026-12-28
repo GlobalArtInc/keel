@@ -217,7 +217,9 @@ pnpm test-storybook
 ```
 
 The job `rehearsal` builds the shell and then `bin/keel` in a throwaway workspace whose `dns`
-module crates come from the pushed revision by git:
+module crates come from the pushed revision by git. Its `[patch]` gives them the `keel-words` of
+the checkout, so the script brings the dictionaries into the revision's checkout itself; a consumer
+without such a patch gets `keel-words` from the same checkout as the crates and needs no step:
 
 ```
 pnpm install --frozen-lockfile
