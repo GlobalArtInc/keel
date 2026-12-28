@@ -277,17 +277,21 @@ async fn standing(
             return Ok((row, None));
         }
         Fate::Failed(task, reason) => Some(Trouble { task, reason }),
-        Fate::Over => None,
+        Fate::Cancelled(task) if on => Some(Trouble { task, reason: None }),
+        Fate::Cancelled(_) | Fate::Over => None,
     };
     if on {
         let lacks = lacking(&call_with(call, ()), setup).await;
-        if lacks.is_none_or(|programs| programs.is_empty()) {
+        let lacks = lacks.is_some_and(|programs| !programs.is_empty());
+        if !lacks && trouble.is_none() {
             return Ok((row, None));
         }
         row.state = ProductStanding::Unfinished;
-        row.state_text = (setup.tell)(&[])
-            .unfinished
-            .map(|phrase| words.phrase(&phrase));
+        if lacks {
+            row.state_text = (setup.tell)(&[])
+                .unfinished
+                .map(|phrase| words.phrase(&phrase));
+        }
     }
     let Some(trouble) = trouble else {
         return Ok((row, None));
@@ -348,9 +352,10 @@ pub fn enable() -> FunctionDef {
                 .await
                 .map_err(stored)?
                 .contains_key(id);
-            let live = match fate(&call, &attempts, id).await? {
-                Fate::Live(task) => Some(task),
-                Fate::Failed(..) | Fate::Over => None,
+            let (live, broken) = match fate(&call, &attempts, id).await? {
+                Fate::Live(task) => (Some(task), false),
+                Fate::Failed(..) | Fate::Cancelled(_) => (None, true),
+                Fate::Over => (None, false),
             };
             if !call.params().install {
                 if let Some(task) = live {
@@ -375,7 +380,7 @@ pub fn enable() -> FunctionDef {
             };
             let task = match live {
                 Some(task) => task,
-                None if on && lacks.is_some_and(|programs| programs.is_empty()) => {
+                None if on && !broken && lacks.is_some_and(|programs| programs.is_empty()) => {
                     return Ok(ProductChange::of(id, state));
                 }
                 None => begin(&call, &mut attempts, manifest, on).await?,

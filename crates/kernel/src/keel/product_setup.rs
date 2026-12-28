@@ -5,10 +5,11 @@ use futures::future::join_all;
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::TASKS_UNAVAILABLE_KEY;
 use keel_sdk::system::{Installation, TaskRunner, TaskSink, TaskSpec, Texts, call_with};
+use keel_sdk::task::CANCELLED_KEY;
 use keel_sdk::types::{CallError, ErrorCode, TaskState, TaskTitle};
 use keel_sdk::{
-    Phrase, ProgramOffer, ProgramPresence, ProgramSetup, SetupWords, TaskHandle, TaskStop,
-    WindowWords,
+    Phrase, ProgramOffer, ProgramPresence, ProgramRefusal, ProgramSetup, SetupWords, TaskHandle,
+    TaskStop, WindowWords,
 };
 use keel_types::Scope;
 use tokio::time::{sleep, timeout};
@@ -25,9 +26,13 @@ pub(super) const DISABLE_PREVIEW: &str = "keel.product.disable_preview";
 const CHANGED: &str = "keel.product.changed";
 const CLASS: &str = "product";
 const PROGRESS_ENABLE: &str = "keel.product.setup.progress";
+const ERROR_DENIED: &str = "keel.product.error.denied";
 const ERROR_INLINE: &str = "keel.product.error.inline";
 const ERROR_INSTALLING: &str = "keel.product.error.installing";
+const ERROR_LACKING: &str = "keel.product.error.lacking";
 const ERROR_NOT_ALLOWED: &str = "keel.product.error.not_allowed";
+const ERROR_NOT_READY: &str = "keel.product.error.not_ready";
+const ERROR_NOT_READY_UNNAMED: &str = "keel.product.error.not_ready_unnamed";
 const ERROR_REFUSED: &str = "keel.product.error.refused";
 const ERROR_SILENT: &str = "keel.product.error.silent";
 const ERROR_WITHDRAWN: &str = "keel.product.error.withdrawn";
@@ -55,6 +60,7 @@ struct Job {
 pub(super) enum Fate {
     Live(Id),
     Failed(Id, Option<CallError>),
+    Cancelled(Id),
     Over,
 }
 
@@ -99,6 +105,16 @@ impl Words<'_> {
 
     pub(super) fn reason(&self, error: &CallError) -> String {
         self.say(&error.key, Value::Object(error.params.clone()))
+    }
+
+    fn refusal(&self, refusal: &ProgramRefusal) -> String {
+        let detail = refusal.detail.as_deref();
+        let Some(detail) = detail.filter(|detail| !detail.is_empty()) else {
+            return self.say(ERROR_NOT_READY_UNNAMED, json!({ "key": refusal.key }));
+        };
+        let params = json!({ "detail": detail });
+        self.find(&refusal.key, &params)
+            .unwrap_or_else(|| self.say(ERROR_NOT_READY, params))
     }
 }
 
@@ -244,26 +260,36 @@ fn megabytes(bytes: u64) -> String {
 }
 
 fn refused(words: &Words<'_>, told: &SetupWords, offers: &[ProgramOffer]) -> Option<KeelError> {
-    let refuse = |reason: String| {
-        KeelError::conflict(ERROR_REFUSED)
-            .param("name", words.name())
-            .param("reason", reason)
+    let reason = match &told.refusal {
+        Some(phrase) => words.phrase(phrase),
+        None => offers
+            .iter()
+            .filter(|offer| offer.state != ProgramPresence::Installed)
+            .find_map(|offer| objection(words, offer))?,
     };
-    if let Some(phrase) = &told.refusal {
-        return Some(refuse(words.phrase(phrase)));
+    let refusal = KeelError::conflict(ERROR_REFUSED)
+        .param("name", words.name())
+        .param("reason", reason);
+    Some(refusal)
+}
+
+fn objection(words: &Words<'_>, offer: &ProgramOffer) -> Option<String> {
+    if let Some(refusal) = &offer.refusal {
+        return Some(words.refusal(refusal));
     }
-    let mut lacking = offers
-        .iter()
-        .filter(|offer| offer.state != ProgramPresence::Installed);
-    lacking.find_map(|offer| match (&offer.refusal, &offer.missing) {
-        (Some(refusal), _) => Some(
-            refuse(refusal.key.clone()).param("detail", refusal.detail.clone().unwrap_or_default()),
+    if offer.allowed {
+        return None;
+    }
+    Some(match &offer.missing {
+        Some(policy) if !policy.remove.is_empty() => words.say(
+            ERROR_DENIED,
+            json!({ "key": policy.key, "remove": policy.remove.join(", ") }),
         ),
-        (None, _) if offer.allowed => None,
-        (None, Some(policy)) => {
-            Some(refuse(policy.key.clone()).param("add", policy.add.join(", ")))
-        }
-        (None, None) => Some(refuse(ERROR_NOT_ALLOWED.to_owned())),
+        Some(policy) if !policy.add.is_empty() => words.say(
+            ERROR_LACKING,
+            json!({ "key": policy.key, "add": policy.add.join(", ") }),
+        ),
+        _ => words.say(ERROR_NOT_ALLOWED, Value::Null),
     })
 }
 
@@ -334,8 +360,10 @@ pub(super) async fn fate<P>(call: &Call<P>, attempts: &Attempts, id: &str) -> Re
     let Some(attempt) = attempts.get(id) else {
         return Ok(Fate::Over);
     };
-    if let Some(error) = &attempt.error {
-        return Ok(Fate::Failed(attempt.task, Some(error.clone())));
+    match &attempt.error {
+        Some(error) if error.key == CANCELLED_KEY => return Ok(Fate::Cancelled(attempt.task)),
+        Some(error) => return Ok(Fate::Failed(attempt.task, Some(error.clone()))),
+        None => {}
     }
     let Ok(runner) = call.require::<dyn TaskRunner>() else {
         return Ok(Fate::Over);
@@ -345,7 +373,8 @@ pub(super) async fn fate<P>(call: &Call<P>, attempts: &Attempts, id: &str) -> Re
             Ok(Fate::Live(attempt.task))
         }
         Ok(TaskState::Failed) => Ok(Fate::Failed(attempt.task, None)),
-        Ok(TaskState::Done | TaskState::Cancelled) => Ok(Fate::Over),
+        Ok(TaskState::Cancelled) => Ok(Fate::Cancelled(attempt.task)),
+        Ok(TaskState::Done) => Ok(Fate::Over),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(Fate::Over),
         Err(error) => Err(error),
     }
@@ -426,9 +455,9 @@ pub(super) fn setup() -> FunctionDef {
             let outcome = run(&call, task, &news, &steps).await;
             steps.finish(task.id());
             if let Err(error) = &outcome
-                && task.stop().is_none()
+                && task.stop() != Some(TaskStop::Interrupted)
             {
-                news.failed(task.id(), error).await;
+                news.ended(task.id(), error).await;
             }
             outcome
         })
@@ -642,7 +671,7 @@ impl News {
         }
     }
 
-    async fn failed(&self, task: Id, reason: &KeelError) {
+    async fn ended(&self, task: Id, reason: &KeelError) {
         let kept = self
             .dispatcher
             .unit(self.unit(), (), |call: Call<()>| async move {

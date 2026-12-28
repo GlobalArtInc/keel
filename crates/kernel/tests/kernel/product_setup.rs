@@ -8,8 +8,8 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSink, TaskSpec};
 use keel_sdk::types::TaskState;
 use keel_sdk::{
-    Phrase, ProgramOffer, ProgramPackage, ProgramPresence, ProgramSetup, ProgramSystem, Registrar,
-    SetupWords, TaskHandle, TaskStop, WindowWords,
+    Phrase, ProgramOffer, ProgramPackage, ProgramPolicy, ProgramPresence, ProgramRefusal,
+    ProgramSetup, ProgramSystem, Registrar, SetupWords, TaskHandle, TaskStop, WindowWords,
 };
 use keel_testkit::TestDatabase;
 use keel_types::{Scope, Via};
@@ -19,7 +19,8 @@ use tokio::sync::Notify;
 const EN: &str = r#"{ "product": { "boxes": { "brand": "KeelBoxes",
     "missing": "On, the engine is missing", "kept": "Kept: {count} boxes",
     "engine": "Podman and {count} packages it needs", "old": "this server is too old",
-    "needs": "There is no engine on this server yet." } } }"#;
+    "needs": "There is no engine on this server yet.", "shut": "the store is shut: {detail}"
+} } }"#;
 
 static CRANE: ModuleDef = ModuleDef {
     id: "crane",
@@ -32,6 +33,27 @@ static CRANE: ModuleDef = ModuleDef {
         r.provide::<dyn TaskRunner>(crane.clone())
             .provide::<dyn ProgramSetup>(crane.clone())
             .provide::<Crane>(crane);
+        Ok(())
+    },
+};
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Nothing {}
+
+static TASKS: ModuleDef = ModuleDef {
+    id: "task",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.function(
+            function::<Nothing, Nothing>("task.get")
+                .kind(Kind::Get)
+                .level(Level::Admin)
+                .unowned()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        );
         Ok(())
     },
 };
@@ -98,7 +120,10 @@ struct State {
     installed: bool,
     sizeless: bool,
     old: bool,
+    missing: Option<ProgramPolicy>,
+    refusal: Option<ProgramRefusal>,
     fails: Option<&'static str>,
+    stop: Option<TaskStop>,
     held: bool,
 }
 
@@ -158,8 +183,8 @@ impl ProgramSetup for Crane {
             } else {
                 ProgramPresence::Absent
             },
-            allowed: true,
-            missing: None,
+            allowed: state.missing.is_none(),
+            missing: state.missing.clone(),
             system: ProgramSystem {
                 fits: !state.old,
                 ..ProgramSystem::default()
@@ -171,7 +196,7 @@ impl ProgramSetup for Crane {
             download: size(31_400_000),
             disk: size(118_000_000),
             facts: None,
-            refusal: None,
+            refusal: state.refusal.clone(),
         })
     }
 
@@ -252,6 +277,7 @@ struct Sink {
     id: Id,
     mark: Mutex<Option<Value>>,
     steps: Mutex<Vec<(u64, Option<u64>)>>,
+    stop: Option<TaskStop>,
 }
 
 #[async_trait]
@@ -283,7 +309,7 @@ impl TaskSink for Sink {
     }
 
     fn stop(&self) -> Option<TaskStop> {
-        None
+        self.stop
     }
 
     fn output_path(&self) -> PathBuf {
@@ -322,6 +348,7 @@ async fn bench() -> Bench {
     let database = TestDatabase::create().await;
     let storage = database.storage().await;
     let composition = Composition::new()
+        .module(&TASKS)
         .product(&PRODUCT)
         .enabled(Vec::<String>::new());
     let kernel = Kernel::boot(composition, &storage)
@@ -394,6 +421,7 @@ impl Bench {
             id: *id,
             mark: Mutex::new(mark),
             steps: Mutex::default(),
+            stop: self.crane.inner().stop,
         });
         let options = CallerOptions {
             request_id: None,
@@ -545,6 +573,7 @@ async fn a_task_resumed_after_a_restart_goes_on_from_its_mark_and_records_once()
 async fn a_task_between_the_installation_and_the_record_asks_nothing_again() {
     let bench = bench().await;
     let task = bench.press().await;
+    bench.crane.asked();
     let (outcome, _) = bench.run(&task, Some(json!({ "done": ["podman"] }))).await;
     assert_eq!(outcome.expect("the product is on")["changed"], json!(true));
     assert!(bench.crane.asked().is_empty());
@@ -623,6 +652,119 @@ async fn the_windows_say_what_is_installed_and_go_without_sizes_nobody_knows() {
         "keel.product.error.refused"
     );
     assert_eq!(bench.crane.asked(), ["preview"]);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_refusal_the_product_does_not_name_is_told_in_words_and_never_as_a_key() {
+    let bench = bench().await;
+    let policy = |key: &str, add: &[&str], remove: &[&str]| ProgramPolicy {
+        key: key.to_owned(),
+        add: add.iter().map(|&name| name.to_owned()).collect(),
+        remove: remove.iter().map(|&name| name.to_owned()).collect(),
+    };
+    let refusal = |key: &str, detail: Option<&str>| ProgramRefusal {
+        key: key.to_owned(),
+        detail: detail.map(str::to_owned),
+    };
+    for (missing, refusal, reason) in [
+        (
+            Some(policy("software.deny", &[], &["podman"])),
+            None,
+            "root forbade podman on this server; to allow it, root removes podman from software.deny in /etc/keel/agent.yaml and restarts keel-privileged.service",
+        ),
+        (
+            Some(policy("software.allow", &["podman"], &[])),
+            None,
+            "the policy of this server does not let the panel install its programs; root has to add podman to software.allow in /etc/keel/agent.yaml and restart keel-privileged.service",
+        ),
+        (
+            Some(policy("software.later", &[], &[])),
+            None,
+            "the panel is not allowed to install its programs on this server",
+        ),
+        (
+            None,
+            Some(refusal("product.boxes.shut", Some("no key"))),
+            "the store is shut: no key",
+        ),
+        (
+            None,
+            Some(refusal("two_doors", Some("choose one"))),
+            "the server is not ready for it: choose one",
+        ),
+        (
+            None,
+            Some(refusal("two_doors", None)),
+            "the server is not ready for it (two_doors)",
+        ),
+    ] {
+        {
+            let mut state = bench.crane.inner();
+            state.missing = missing;
+            state.refusal = refusal;
+        }
+        let window = bench
+            .data("keel.product.enable_preview", json!({ "id": "boxes" }))
+            .await;
+        assert_eq!(window["refused"], json!(true), "{reason}");
+        assert_eq!(
+            window["banner"],
+            json!(format!("KeelBoxes cannot be turned on: {reason}"))
+        );
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_cancelled_task_is_announced_and_leaves_the_product_off() {
+    let bench = bench().await;
+    let task = bench.press().await;
+    bench.crane.inner().stop = Some(TaskStop::Cancelled);
+    let (outcome, _) = bench.run(&task, None).await;
+    assert_eq!(
+        outcome.expect_err("cancelled").key(),
+        "task.error.cancelled"
+    );
+    let told = "SELECT count(*)::text FROM keel_outbox WHERE type = 'keel.product.changed'";
+    assert_eq!(bench.database.rows(told).await, ["1"]);
+    let page = bench.page().await;
+    assert_eq!(page["data"][0]["state"], json!("disabled"));
+    assert_eq!(page["notice"], Value::Null);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_enabled_product_stays_unfinished_after_a_broken_attempt_whatever_the_list_says() {
+    let bench = bench().await;
+    let by_command = json!({ "id": "boxes", "install": false });
+    bench.data("keel.product.enable", by_command).await;
+    for (fails, stop) in [(Some("follow"), None), (None, Some(TaskStop::Cancelled))] {
+        {
+            let mut state = bench.crane.inner();
+            (state.installed, state.fails, state.stop) = (false, fails, stop);
+        }
+        let task = bench.press().await;
+        bench.run(&task, None).await.0.expect_err("broken");
+        {
+            let mut state = bench.crane.inner();
+            (state.installed, state.fails, state.stop) = (true, None, None);
+        }
+        let page = bench.page().await;
+        let row = &page["data"][0];
+        assert_eq!(row["state"], json!("unfinished"), "{stop:?}");
+        assert_eq!(row["stateText"], Value::Null, "{stop:?}");
+        assert_eq!(row["taskId"], json!(task.0), "{stop:?}");
+        assert_eq!(
+            page["notice"]["title"],
+            json!("KeelBoxes is on, but the installation of its programs is not finished")
+        );
+        let task = bench.press().await;
+        bench.run(&task, None).await.0.expect("finished");
+        let page = bench.page().await;
+        assert_eq!(page["data"][0]["state"], json!("enabled"), "{stop:?}");
+        assert_eq!(page["notice"], Value::Null, "{stop:?}");
+    }
     bench.finish().await;
 }
 

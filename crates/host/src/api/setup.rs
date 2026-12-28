@@ -229,6 +229,7 @@ mod tests {
         let denied = ProgramPolicy {
             key: "software.deny".to_owned(),
             add: Vec::new(),
+            remove: vec!["containers".to_owned()],
         };
         assert_eq!(offer.missing, Some(denied));
         assert_eq!(

@@ -433,14 +433,19 @@ fn a_preview_passes_the_refusal_on_and_a_check_that_takes_too_long_is_not_one() 
         (&refusal, &json!("partial"))
     );
 
+    server.set("packages", "podman\tii \t5.4.2\n");
+    let looks_whole =
+        format!("{SHIPPED}  products: {{ containers: {{ classes: {{ containers: {{}} }} }} }}\n");
     server.set("commandless", "");
-    let seen = server.preview(SHIPPED);
+    let seen = server.preview(&looks_whole);
     assert_eq!(seen["refusal"]["key"], "host.error.unsupported");
+    assert_eq!(seen["state"], "partial");
     fs::remove_file(server.path("commandless")).unwrap();
 
     server.set("slow", "");
     let limit = Duration::from_secs(3);
-    let seen = previewed(&server.policy(SHIPPED), "containers", limit).unwrap();
+    let seen = previewed(&server.policy(&looks_whole), "containers", limit).unwrap();
+    assert_eq!(seen["state"], "partial");
     for unknown in ["facts", "refusal", "download", "disk"] {
         assert_eq!(seen[unknown], Value::Null, "{unknown}");
     }

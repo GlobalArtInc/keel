@@ -583,9 +583,13 @@
         "empty": "No products are compiled into this installation",
         "error": {
           "bridged": "{by} reaches {id} on this installation through a local bridge; disabling {id} moves {by} to its remote side, which answers unavailable until a neighbour is paired. Pass switchRemote to accept that",
+          "denied": "root forbade {remove} on this server; to allow it, root removes {remove} from {key} in /etc/keel/agent.yaml and restarts keel-privileged.service",
           "inline": "A product is turned on in a task, never inline",
           "installing": "{name} is being turned on now. Wait until its task {task} ends",
+          "lacking": "the policy of this server does not let the panel install its programs; root has to add {add} to {key} in /etc/keel/agent.yaml and restart keel-privileged.service",
           "not_allowed": "the panel is not allowed to install its programs on this server",
+          "not_ready": "the server is not ready for it: {detail}",
+          "not_ready_unnamed": "the server is not ready for it ({key})",
           "refused": "{name} cannot be turned on: {reason}",
           "silent": "The server did not answer in time",
           "stored": "The stored product set cannot be read: {reason}",
@@ -608,7 +612,7 @@
           "reason": "Reason: {why}.",
           "restarts": "At the end the panel restarts. This takes a few seconds, and you stay signed in",
           "step": "Installing, step {step} of {steps}",
-          "unfinished": "{name} is on, but its programs are not installed",
+          "unfinished": "{name} is on, but the installation of its programs is not finished",
           "unfinished_text": "Press Finish to try again: finished steps are not repeated."
         },
         "state": {

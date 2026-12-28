@@ -86,7 +86,7 @@ nothing but `kube` enabled can still turn `containers` on. That module provides 
 |------------------------------|----------|
 | `preview(call, program)`     | A `ProgramOffer`: what the agent answers for the program, `{ program, state, allowed, missing, system, packages, download, disk, facts, refusal }`. Reads only. An unknown size is `None`. |
 | `start(call, program)`       | Starts the recipe and answers the number of the job. While a job of the same program runs, it answers the number of that job and starts nothing. |
-| `follow(call, task, job)`    | Reports the steps and the log of the job through `task`, the handle it is given and not `call.task()`, and returns when the job is done or failed. It may be called again for a job it followed before. A job that is not known any more is `not_found`. |
+| `follow(call, task, job)`    | Reports the steps and the log of the job through `task`, the handle it is given and not `call.task()`, until the job ends. `Ok` means that the job succeeded; a job that failed, was interrupted or is left because the task is stopping is an error. It may be called again for a job it followed before. A job that is not known any more is `not_found`. |
 | `presence(call, program)`    | `installed`, `partial`, `foreign` or `absent`. The list asks it on every read and waits three seconds, so it must be cheap; the default asks `preview`. `installed` means that the whole recipe is done, not only that the package is there. |
 
 The calls run inside the kernel's own functions: nothing in them may open a function whose scope
@@ -100,7 +100,7 @@ words must hold without it.
 
 | Member       | Where it is shown |
 |--------------|-------------------|
-| `refusal`    | The reason the product cannot be turned on here. It stops the window and the task. |
+| `refusal`    | The reason the product cannot be turned on here. It stops the window and the task. Without it the kernel words an offer that cannot be installed itself: the text of the key of its `refusal` with `detail`, or that the server is not ready, and for a program the policy keeps out what root has to add or remove and in which setting. |
 | `installs`   | What the line `Installed:` names. The kernel adds the sizes, or leaves them out when one is unknown. |
 | `on`, `off`  | `WindowWords { banner, text, items }` of the windows of turning on and off. The kernel adds the title and the line about the restart. |
 | `unfinished` | The word of the row when the product is on and a program is missing, such as `On, the engine is missing`. |
@@ -120,11 +120,11 @@ a restart when the modules are loaded.
 
 | State of a row | When |
 |----------------|------|
-| `disabled`     | Never turned on, turned off, or the task was cancelled. |
+| `disabled`     | Never turned on, turned off, or the task was cancelled while the product was off. |
 | `installing`   | The task runs. `stateText` carries the step, and the state leads to the task `taskId`. |
 | `failed`       | The last attempt failed and the product is off. |
-| `enabled`      | The programs are there, or the server did not say within three seconds. |
-| `unfinished`   | The product is on and a program is `absent` or `partial`: it was enabled by a command, or root removed the program. |
+| `enabled`      | The last attempt did not break off, and the programs are there or the server did not say within three seconds. |
+| `unfinished`   | The product is on and a program is `absent` or `partial`: it was enabled by a command, or root removed the program. Or the last attempt failed or was cancelled, whatever `presence` says: it sees the packages and the policy, not a service that did not start. Finish then always queues the task, and the task that ends well clears the state. |
 
 `keel.product.disable` answers `conflict` with the number of the task while the product is being
 turned on. Turning off removes no program and stops none. The data of the two windows comes from

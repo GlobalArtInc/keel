@@ -73,6 +73,8 @@ pub struct ProgramPolicy {
     pub key: String,
     #[serde(default)]
     pub add: Vec<String>,
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

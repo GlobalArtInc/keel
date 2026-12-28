@@ -103,6 +103,9 @@ impl Seen {
         }
         let mut order = Order::of(program, Vec::new(), program.release.to_owned());
         if program.kind == Kind::Setup {
+            if self.state == Presence::Installed {
+                self.state = Presence::Partial;
+            }
             let checked = match clock.left().and_then(|left| recipe::check(policy, left)) {
                 Ok(checked) => checked,
                 Err(failure) if failure.key == ERROR_TIMEOUT => {

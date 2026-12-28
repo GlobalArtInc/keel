@@ -112,10 +112,12 @@ the database over its own connection ([04-storage.md](04-storage.md)). The full 
 ### The host policy
 
 `keel_host::MODULE`, module id `host`, is part of the composition of `keel`; it is loaded when an
-enabled bundle names `host` in its `modules`, and product modules that need the executor declare
-`requires: ["host"]`. While `host` is not loaded the kernel never connects to `agent.sock`,
-`doctor` reports the agent as not in use, and the privileged unit — always installed and running
-— serves the `update` policy only. Everything that follows in this document is the host policy.
+enabled bundle names `host` in its `modules`, or when a bundle the binary carries, enabled or not, is
+installed through it ([05-modules.md](05-modules.md#programs-a-product-needs)), which is so in every
+binary with `containers`. Product modules that need the executor declare `requires: ["host"]`. While
+`host` is not loaded the kernel never connects to `agent.sock`, `doctor` reports the agent as not in
+use, and the privileged unit — always installed and running — serves the `update` policy only.
+Everything that follows in this document is the host policy.
 
 ## Crates
 
@@ -319,7 +321,8 @@ program the policy does not allow is not looked into further: `packages` is empt
 The sizes come from `apt-get --simulate` and `--print-uris` over the lists on the disk, since a preview
 refreshes nothing. What cannot be told in time or at all is `null`, `download` and `disk` first, with a
 line in the journal of the agent, and is no `refusal`: the job refreshes the lists and judges for
-itself.
+itself. `containers` is `installed` only when the check of its setup says so: without an answer of the
+check a server whose packages and policy look whole is `partial`, since its services are not known.
 
 These operations are taken before the section of the product, since a product whose program is not
 installed yet may have none; the `product` of a request is a name the panel sends, and what decides is
