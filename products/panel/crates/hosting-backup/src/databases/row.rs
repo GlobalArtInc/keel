@@ -40,6 +40,9 @@ pub struct Model {
     pub unsent: Option<String>,
     pub created_at: DateTimeUtc,
     pub finished_at: Option<DateTimeUtc>,
+    #[sea_orm(column_type = "JsonBinary")]
+    #[serde(skip)]
+    pub shape: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

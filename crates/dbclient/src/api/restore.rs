@@ -55,6 +55,7 @@ pub enum Returned {
 pub struct Withdrawn {
     pub left: Vec<String>,
     pub is_finished: bool,
+    pub is_whole: bool,
 }
 
 #[async_trait]

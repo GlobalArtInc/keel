@@ -8,6 +8,8 @@ use keel::sdk::sea_orm::{
 };
 use keel_system::backup::api::Copies;
 
+use super::record::record;
+use super::returned::latest;
 use super::row::{Column as Field, Entity, Model, RUNNING};
 use super::{SCOPE_DATABASE, SCOPE_SERVER, SOURCE};
 use crate::STATE_PENDING;
@@ -133,7 +135,8 @@ impl ListSource for Listing {
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let database = scoped(call.params(), SCOPE_DATABASE)?;
         let mut select = Entity::find();
-        if let Some(server) = scoped(call.params(), SCOPE_SERVER)? {
+        let server = scoped(call.params(), SCOPE_SERVER)?;
+        if let Some(server) = server {
             select = select.filter(Field::ServerId.eq(server));
         }
         if let Some(database) = database {
@@ -143,6 +146,11 @@ impl ListSource for Listing {
         let db = call.db();
         let voice = Voice::of(call).await?;
         let heading = database.map(|database| voice.say(HEADING, json!({ "database": database })));
+        let now = call.require::<dyn Clock>()?.now();
+        let notice = latest(db, server, database)
+            .await?
+            .and_then(|row| record(|key, params| voice.say(key, params), &row, now))
+            .map(Box::new);
         let sending = sending_servers(db, &page.data).await?;
         let ids: Vec<String> = page.data.iter().map(|row| row.id.clone()).collect();
         let copies = call.require::<dyn Copies>()?;
@@ -172,7 +180,7 @@ impl ListSource for Listing {
             heading: heading.or(page.heading),
             notes: page.notes,
             footer: page.footer,
-            notice: page.notice,
+            notice: notice.or(page.notice),
             columns: page.columns,
         })
     }

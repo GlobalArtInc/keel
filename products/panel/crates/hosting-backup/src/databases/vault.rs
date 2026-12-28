@@ -71,6 +71,12 @@ impl Vault {
         .await
     }
 
+    pub(super) async fn borrow(&self, file: &str, id: &str) -> Result<()> {
+        let (file, draft) = (file.to_owned(), format!("{id}{DRAFT}"));
+        self.with(move |directory| fs::hard_link(directory.join(file), directory.join(draft)))
+            .await
+    }
+
     pub(crate) async fn ready(&self) -> Result<()> {
         self.with(|directory| {
             DirBuilder::new()
@@ -242,6 +248,31 @@ mod tests {
         assert_eq!(fs::read(&dump).expect("the dump"), b"one");
         vault.remove(&file).await.expect("both names go");
         assert!(!dump.exists() && !draft.exists());
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_borrowed_dump_outlives_its_own_name_and_is_no_dump() {
+        let data = tempfile::tempdir().expect("a temporary directory");
+        let vault = Vault::default();
+        vault.attach(data.path()).expect("the first directory");
+        vault.ready().await.expect("the directory");
+        let [dump, borrower] = [(); 2].map(|()| Id::generate().to_string());
+        let file = file_of(&dump);
+        fs::write(vault.path(&file).unwrap(), "whole").expect("a dump");
+        vault.borrow(&file, &borrower).await.expect("a second name");
+        vault.remove(&file).await.expect("the dump goes");
+        assert!(vault.files().await.expect("the dumps").is_empty());
+        let borrowed = vault.draft(&file_of(&borrower)).unwrap();
+        assert_eq!(fs::read(&borrowed).expect("the borrowed dump"), b"whole");
+        vault
+            .discard(&borrower)
+            .await
+            .expect("the second name goes");
+        assert!(!borrowed.exists());
+        assert_eq!(
+            vault.borrow(&file, &borrower).await.unwrap_err().key(),
+            VAULT
+        );
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

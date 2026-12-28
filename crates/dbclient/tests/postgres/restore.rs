@@ -146,6 +146,7 @@ fn withdrawn(is_finished: bool) -> Withdrawn {
     Withdrawn {
         left: Vec::new(),
         is_finished,
+        is_whole: is_finished,
     }
 }
 
@@ -243,6 +244,24 @@ async fn a_copy_comes_back_beside_the_database_and_is_handed_over_to_its_owner()
         shop.cluster.sql(&mark).await;
         let again = copied.put(unwatched()).await.unwrap();
         assert!(matches!(again, Returned::Done { .. }), "{again:?}");
+        assert_eq!(copied.withdraw().await, withdrawn(true));
+        let (login, other) = (copied.login(), copied.shop.cluster.name("held"));
+        for sql in [
+            format!("CREATE ROLE {login}"),
+            format!("COMMENT ON ROLE {login} IS '{}'", copied.mark()),
+            format!("CREATE DATABASE {other} OWNER {login}"),
+        ] {
+            copied.shop.cluster.sql(&sql).await;
+        }
+        let stuck = copied.withdraw().await;
+        assert!(stuck.is_whole && !stuck.is_finished, "{stuck:?}");
+        assert!(stuck.left.iter().any(|left| left.contains(&login)));
+        for sql in [
+            format!("DROP DATABASE {other}"),
+            format!("DROP ROLE {login}"),
+        ] {
+            copied.shop.cluster.sql(&sql).await;
+        }
         assert_eq!(copied.withdraw().await, withdrawn(true));
         assert_eq!(copied.identity(back).await, made);
         assert_eq!(copied.text(back, CONTENT).await, content);

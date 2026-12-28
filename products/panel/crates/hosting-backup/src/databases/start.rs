@@ -7,7 +7,7 @@ use keel::types::Scope;
 use keel_system::tasks::api::waiting;
 
 use super::row::{Column, Entity, RUNNING};
-use super::{TAKE, class_of};
+use super::{TAKE, class_of, returned};
 use crate::rule;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -44,7 +44,8 @@ pub(super) async fn enqueued<P>(
 ) -> Result<Vec<Id>> {
     rule::of_server(server).lock_exclusive().one(tx).await?;
     let underway = underway(tx, server).await?;
-    databases.retain(|database| !underway.contains(database));
+    let in_work = returned::in_work(tx, server).await?;
+    databases.retain(|database| !underway.contains(database) && !in_work.contains(database));
     let runner = call.require::<dyn TaskRunner>()?;
     let mut principal = call.principal().clone();
     principal.scope = Scope::Functions(vec![TAKE.to_owned()]);

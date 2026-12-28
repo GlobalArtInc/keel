@@ -646,6 +646,7 @@ pub(crate) async fn withdraw(server: &Server, claim: &Claim) -> Result<Withdrawn
     Ok(Withdrawn {
         left,
         is_finished: is_whole && is_login_gone,
+        is_whole,
     })
 }
 
