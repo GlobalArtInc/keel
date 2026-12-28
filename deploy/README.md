@@ -123,8 +123,31 @@ system one or has a shell to log in with.
 
 An attempt that fails from step 3 on stays, the installer names what is there, and the same command goes
 on from it: the empty file `/opt/keel/node` tells such an attempt from the installation of a panel. It goes
-on with the version it began with; another `--version` is refused. On a node that is enrolled the
-command changes nothing and says so.
+on with the version it began with; another `--version` is refused.
+
+### Updating a node
+
+Update the panel first, a node is never newer than its panel. Then run the same command on the node with
+the new `--version`. The key is not asked for, and `--panel` and `--ca` have to be those of
+`/etc/keel/node.yaml`. The version the node has changes nothing; an older one is refused.
+
+1. Fetches the release and verifies it as an installation does, and refuses it when the version of the
+   node is below its `min_upgrade_from`.
+2. `keel agent check --stage start` of the new binary. Until here the node is as it was.
+3. Records the update in `/opt/keel/node-update`, points `bin/previous` and `bin/current` at the two
+   versions, refreshes the units that are on the node and restarts `keel-privileged.service` and
+   `keel-link.service`.
+4. Waits up to 30 seconds until both are active and the agent answers `keel agent status`.
+
+When the new version does not start, the node returns to the version before and the command fails with
+the reason. It returns only when the binary of that version is there and both manifests are signed by the
+release key and carry the same `contract`; otherwise the new version stays the current one and the
+installer says why. A version from `--binary` has no signed manifest, so there is no return from it. An
+update that was cut off goes on when the same command is run again; another `--version` waits for it.
+
+`node.yaml`, `agent.yaml` and the key of the node are never touched, which is why the update does not run
+`keel containers setup`: it writes the policy and may ask questions. The units it installed are refreshed
+from the release. Run it by hand when the notes of a release ask for it.
 
 ## What the installer does, in order
 

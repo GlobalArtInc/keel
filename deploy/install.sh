@@ -83,6 +83,7 @@ NODE_MARK=$OPT/node
 NODE_CONFIG=$ETC/node.yaml
 NODE_STATE=/var/lib/keel-link
 NODE_LOCK=/run/keel-install.lock
+NODE_UPDATE=$OPT/node-update
 OS_RELEASE=/etc/os-release
 SYSTEMD_BOOTED=/run/systemd/system
 
@@ -106,6 +107,11 @@ node_ca=""
 node_key_file=""
 node_kept=0
 node_done=0
+node_update=0
+node_resumed=0
+node_switched=0
+node_from=""
+node_previous=none
 yes=0
 step="parsing the arguments"
 tmp=""
@@ -156,6 +162,11 @@ and no database, no panel and no open port. It has to be a clean Debian 13. The 
 that work on a node: ${NODE_PRODUCTS[*]}. The last step is keel agent enroll, which
 asks for the one-time key and waits until the node is approved in the panel. An
 attempt that was cut off goes on when the same command is run again.
+
+On a server that is a node already the same command with a newer --version updates
+it: the key is not asked for, --panel and --ca have to be those of the node, and
+when the new version does not start the server returns to the one it had. Update
+the panel first, a node is never newer than its panel.
 
   --product <id>[,<id>]   product bundles to enable (required), for example demo
   --channel <name>        the release channel, stable or beta (default $DEFAULT_CHANNEL);
@@ -1557,6 +1568,10 @@ os_value() {
   sed -nE "s/^$1=[\"']?([^\"']*)[\"']?$/\1/p" "$OS_RELEASE" 2>/dev/null | head -n 1
 }
 
+is_version() {
+  [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]
+}
+
 is_enrolled() {
   [ -f "$NODE_CONFIG" ] && [ ! -e "$NODE_STATE/identity.pending.json" ] \
     && grep -qE '^node:[[:space:]]*"?[0-9A-Z]{26}"?[[:space:]]*$' "$NODE_CONFIG"
@@ -1582,7 +1597,7 @@ check_node_host() {
   if [ -z "$binary" ] && [ "$(uname -m)" != "x86_64" ]; then
     fail "the channel publishes $ARCHIVE_TARGET alone; this host is $(uname -m). Pass --binary with a build for it"
   fi
-  need apt-get tar useradd groupadd getent sha256sum install hostname awk base64 sed flock sync
+  need apt-get dpkg tar useradd groupadd getent sha256sum install hostname awk base64 sed flock sync
   exec 9>"$NODE_LOCK"
   if ! flock -n 9; then
     fail "another install.sh --node is running on this server"
@@ -1632,7 +1647,8 @@ find_node_attempt() {
     return
   fi
   if is_enrolled; then
-    fail "this server is a node already. keel agent status tells what became of its link; to use a new key, run keel agent enroll with --keep"
+    find_node_update
+    return
   fi
   local dir
   local -a found=()
@@ -1699,7 +1715,7 @@ get_node_release() {
     : >"$NODE_MARK"
     rm -rf "$OPT/staging"
     fetch_release
-    if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+    if ! is_version "$version"; then
       fail "the binary prints \"$version\" as its version, which is not a semantic version"
     fi
     if [ -n "$requested_version" ] && [ "$version" != "$requested_version" ]; then
@@ -1854,6 +1870,9 @@ has_node_parts() {
 
 on_node_exit() {
   local code=$1
+  if [ "$node_update" -eq 1 ]; then
+    on_update_exit "$code"
+  fi
   if [ "$node_done" -eq 0 ]; then
     [ "$code" -ne 0 ] || code=1
     if [ "$node_kept" -eq 1 ] || { [ "$opt_installed" -eq 1 ] && has_node_parts; }; then
@@ -1886,8 +1905,277 @@ tell_node_leftovers() {
   say "install.sh: run the same command again and it goes on from here."
 }
 
+node_value() {
+  sed -nE "s/^$1:[[:space:]]*[\"']?([^\"']*)[\"']?$/\1/p" "$NODE_CONFIG" | head -n 1
+}
+
+linked_version() {
+  local target
+  target=$(readlink "$OPT/bin/$1") || return 1
+  [[ $target == "$OPT"/versions/*/keel ]] || return 1
+  target=${target#"$OPT/versions/"}
+  target=${target%/keel}
+  is_version "$target" || return 1
+  printf '%s\n' "$target"
+}
+
+is_older() {
+  local code=0 tilde='~'
+  dpkg --compare-versions "${1/-/$tilde}" lt "${2/-/$tilde}" || code=$?
+  if [ "$code" -gt 1 ]; then
+    fail "dpkg does not compare the versions $1 and $2"
+  fi
+  return "$code"
+}
+
+find_node_update() {
+  node_update=1
+  local panel ca to
+  panel=$(node_value panel)
+  ca=$(node_value ca)
+  if [ "$panel" != "$node_panel" ] || [ "$ca" != "$node_ca" ]; then
+    fail "this server is a node of the panel $panel with the authority $ca, and the command names $node_panel with $node_ca. An update keeps the panel; to enrol the node again, run keel agent enroll with --keep"
+  fi
+  if [ ! -e "$NODE_UPDATE" ]; then
+    node_from=$(linked_version current) || fail "$OPT/bin/current does not point at a version under $OPT/versions, so there is nothing to update from"
+    node_previous=$(linked_version previous) || node_previous=none
+    return
+  fi
+  if ! { read -r to && read -r node_from && read -r node_previous; } <"$NODE_UPDATE" \
+    || ! is_version "$to" || ! is_version "$node_from" \
+    || { [ "$node_previous" != "none" ] && ! is_version "$node_previous"; }; then
+    fail "$NODE_UPDATE, the record of an update that was cut off, is not one install.sh wrote; look at $OPT/bin and remove it"
+  fi
+  if [ -n "$requested_version" ] && [ "$requested_version" != "$to" ]; then
+    fail "an update of this node to keel $to was cut off, and the command asks for $requested_version. Finish it with --version $to first: it either starts or gives way to keel $node_from"
+  fi
+  requested_version=$to
+  node_resumed=1
+}
+
+node_answers() {
+  local unit told
+  for unit in "${NODE_UNITS[@]}"; do
+    systemctl is-active --quiet "$unit" || return 1
+  done
+  told=$("$OPT/bin/current" agent status </dev/null 2>/dev/null) || true
+  grep -q '^agent: answers on ' <<<"$told" && ! grep -q 'the agent that answers is' <<<"$told"
+}
+
+is_new_version() {
+  if [ "$1" = "$node_from" ]; then
+    if ! node_answers; then
+      fail "this server is a node with keel $1 already, but ${NODE_UNITS[*]} do not both work and answer; nothing was changed. See keel agent status and journalctl -u $NODE_AGENT_UNIT -u $LINK_UNIT"
+    fi
+    say "this server is a node with keel $1 already; nothing was changed"
+    node_done=1
+    return 1
+  fi
+  if is_older "$1" "$node_from"; then
+    fail "keel $1 is older than keel $node_from, which this node runs; the installer does not take a node back"
+  fi
+}
+
+confirm_update() {
+  say ""
+  say "This will update $(hostname), a node of the panel $node_panel, from keel $node_from:"
+  if [ -n "$binary" ]; then
+    say "  binary:     $binary (an override; the manifest signature is not checked)"
+  else
+    say "  release:    keel $requested_version from $channel_url"
+    say "  key:        ${RELEASE_KEY#ed25519 }"
+  fi
+  say "  The panel has to run this version or a newer one."
+  say ""
+  if [ "$yes" -eq 1 ]; then
+    return
+  fi
+  if ! has_terminal; then
+    fail "there is no terminal to ask on; pass --yes to confirm"
+  fi
+  local answer
+  read -r -p 'Type "yes" to continue: ' answer </dev/tty
+  if [ "$answer" != "yes" ]; then
+    fail "cancelled"
+  fi
+}
+
+signed_manifest() {
+  [ -f "$1/manifest.json" ] && verify_signed "$1/manifest.json" "$RELEASE_KEY" "$2" 2>/dev/null
+}
+
+get_update() {
+  rm -rf "$OPT/staging"
+  fetch_release
+  if ! is_version "$version"; then
+    fail "the binary prints \"$version\" as its version, which is not a semantic version"
+  fi
+  if [ -n "$requested_version" ] && [ "$version" != "$requested_version" ]; then
+    fail "the binary is keel $version, and --version asks for $requested_version"
+  fi
+  if [ "$node_resumed" -eq 0 ]; then
+    is_new_version "$version" || return 0
+  fi
+  if [ -z "$binary" ]; then
+    local least
+    signed_manifest "$OPT/staging" "$tmp/update.json" || fail "the manifest of keel $version is not signed by the release key"
+    least=$(json_string "$tmp/update.json" min_upgrade_from)
+    is_version "$least" || fail "the manifest of keel $version does not say which versions it updates"
+    if is_older "$node_from" "$least"; then
+      fail "keel $version updates keel $least and newer, and this node runs $node_from; update it to $least first"
+    fi
+  fi
+  begin "checking whether keel $version starts with what is on this node"
+  "$staged" agent check --stage start </dev/null || fail "keel $version does not start with what is on this node; the lines above say why"
+  begin "installing keel $version under $OPT/versions/$version"
+  sync -f "$OPT/staging"
+  rm -rf "${OPT:?}/versions/$version"
+  mv "$OPT/staging" "$OPT/versions/$version"
+  printf '%s\n' "$version" "$node_from" "$node_previous" >"$NODE_UPDATE.new"
+  sync "$NODE_UPDATE.new"
+  mv -f "$NODE_UPDATE.new" "$NODE_UPDATE"
+  sync -f "$OPT"
+}
+
+point_link() {
+  ln -sfn "$OPT/versions/$2/keel" "$OPT/bin/.$1.new" && mv -f "$OPT/bin/.$1.new" "$OPT/bin/$1"
+}
+
+refresh_node_units() {
+  local file unit
+  for file in "$OPT/versions/$1/deploy/systemd"/keel*; do
+    unit=${file##*/}
+    if [ -f "$file" ] && [ -f "$UNIT_DIR/$unit" ]; then
+      install -m 0644 -o root -g root "$file" "$UNIT_DIR/.$unit.new" || return 1
+      mv -f "$UNIT_DIR/.$unit.new" "$UNIT_DIR/$unit" || return 1
+    fi
+  done
+}
+
+start_node() {
+  local unit deadline
+  begin "restarting ${NODE_UNITS[*]} on keel $1"
+  refresh_node_units "$1" || return 1
+  systemctl daemon-reload || return 1
+  for unit in "${NODE_UNITS[@]}"; do
+    systemctl restart "$unit" || return 1
+  done
+  deadline=$((SECONDS + NODE_AGENT_TIMEOUT))
+  until node_answers; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 1
+  done
+}
+
+contract_of() {
+  local contract
+  signed_manifest "$OPT/versions/$1" "$tmp/contract-$1.json" || return 1
+  contract=$(json_number "$tmp/contract-$1.json" contract)
+  [ -n "$contract" ] && printf '%s\n' "$contract"
+}
+
+why_no_return() {
+  local new old
+  if [ ! -x "$OPT/versions/$node_from/keel" ]; then
+    say "keel $node_from has no binary under $OPT/versions"
+  elif ! new=$(contract_of "$version"); then
+    say "keel $version has no manifest signed by the release key, so its contract is not known"
+  elif ! old=$(contract_of "$node_from"); then
+    say "keel $node_from has no manifest signed by the release key, so its contract is not known"
+  elif [ "$new" != "$old" ]; then
+    say "the return would cross a contract boundary, from the contract $new to $old"
+  fi
+}
+
+point_back() {
+  point_link current "$node_from" || return 1
+  if [ "$node_previous" = "none" ]; then
+    rm -f "$OPT/bin/previous"
+  else
+    point_link previous "$node_previous"
+  fi
+}
+
+return_node() {
+  local reason
+  journalctl -u "$NODE_AGENT_UNIT" -u "$LINK_UNIT" --no-pager -n 40 >&2 || true
+  reason=$(why_no_return)
+  if [ -n "$reason" ]; then
+    rm -f "$NODE_UPDATE"
+    fail "keel $version did not start; it stays the current version: $reason"
+  fi
+  say "keel $version did not start, returning to keel $node_from" >&2
+  point_back || fail "keel $version did not start, and the links under $OPT/bin were not put back to keel $node_from"
+  if start_node "$node_from"; then
+    rm -f "$NODE_UPDATE"
+    fail "keel $version did not start; the node is back on keel $node_from"
+  fi
+  rm -f "$NODE_UPDATE"
+  fail "keel $version did not start; the return to keel $node_from failed too: it is the current version again and does not answer. See journalctl -u $NODE_AGENT_UNIT -u $LINK_UNIT"
+}
+
+update_node() {
+  if [ "$node_resumed" -eq 1 ]; then
+    say "an update of this node from keel $node_from to $requested_version was cut off; it goes on"
+  else
+    if [ -n "$requested_version" ]; then
+      is_new_version "$requested_version" || return 0
+    fi
+    confirm_update
+  fi
+  ensure_tools
+  if [ "$node_resumed" -eq 1 ] && [ "$("$OPT/versions/$requested_version/keel" --version 2>&1)" = "keel $requested_version" ]; then
+    version=$requested_version
+    tmp=$(mktemp -d /tmp/keel-install.XXXXXX)
+  else
+    get_update
+    [ "$node_done" -eq 0 ] || return 0
+  fi
+  begin "making keel $version the current version"
+  node_switched=1
+  point_link previous "$node_from"
+  point_link current "$version"
+  start_node "$version" || return_node
+  rm -f "$NODE_UPDATE"
+  node_done=1
+  report_update
+}
+
+report_update() {
+  say ""
+  say "keel $version is installed on $(hostname), a node of the panel $node_panel; keel $node_from is kept as the previous version"
+  say ""
+  say "$NODE_CONFIG, $AGENT_POLICY and the key of the node are as they were. What a"
+  say "product prepared on this server is as well; keel containers setup, run by hand, renews it."
+  say ""
+  say "Checks:"
+  say "  keel agent status"
+  say "  keel agent check --stage running"
+}
+
+on_update_exit() {
+  local code=$1
+  if [ "$node_done" -eq 0 ]; then
+    [ "$code" -ne 0 ] || code=1
+    if [ -e "$NODE_UPDATE" ]; then
+      say "install.sh: the update did not complete; run the same command again and it goes on from here." >&2
+    elif [ "$node_switched" -eq 0 ] && [ -n "$node_from" ]; then
+      say "install.sh: the node stays on keel $node_from as it was" >&2
+    fi
+  fi
+  rm -rf "$OPT/staging"
+  if [ -n "$tmp" ] && [ -d "$tmp" ]; then
+    rm -rf "$tmp"
+  fi
+  exit "$code"
+}
+
 install_node() {
   check_node_host
+  if [ "$node_update" -eq 1 ]; then
+    update_node
+    return
+  fi
   confirm_node
   refuse_other_installation
   get_node_release
