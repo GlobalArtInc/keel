@@ -682,6 +682,65 @@ async fn the_form_of_a_rule_marks_what_cannot_be_read_and_keeps_the_choice_while
 }
 
 #[tokio::test]
+async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_what_is_at_risk() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let shut = format!("0_{}", remote.name("shut"));
+    execute(
+        &harness,
+        &format!("CREATE DATABASE \"{shut}\" CONNECTION LIMIT 0"),
+    )
+    .await;
+    let of = json!({ "server": remote.server });
+    let opened = async || {
+        let form = harness.call(Who::Admin, RULE_FORM, of.clone()).await;
+        let form = data(&form);
+        let notes = form["notes"].as_array().expect("notes").clone();
+        (json!([form["keepLocal"], form["storage"]]), notes)
+    };
+    let said = |notes: &[Value], words: &str| {
+        let found = notes
+            .iter()
+            .find(|note| note["text"].as_str().unwrap_or_default().contains(words));
+        found.map(|note| (note["tone"].clone(), note["text"].to_string()))
+    };
+
+    let (kept, notes) = opened().await;
+    assert_eq!(kept, json!([3, null]));
+    let (_, room) = said(&notes, "The databases to copy take").expect("the room");
+    assert!(room.contains("free for copies"), "{room}");
+    let (tone, unread) = said(&notes, "The rights were not checked").expect("the unchecked");
+    assert_eq!(tone, "warning");
+    assert!(unread.contains(&shut), "{unread}");
+
+    execute(&harness, CONNECTED).await;
+    execute(&harness, "UPDATE backup_storage SET state = 'works'").await;
+    let (kept, notes) = opened().await;
+    assert_eq!(kept, json!([3, null]));
+    assert_eq!(said(&notes, "has no password"), None);
+    execute(
+        &harness,
+        "UPDATE backup_storage SET encrypt = true, key_id = 'one'",
+    )
+    .await;
+    assert_eq!(opened().await.0, json!([1, STORAGE]));
+    execute(&harness, "UPDATE backup_storage SET encrypt = false").await;
+
+    let rule = json!({ "server": remote.server, "enabled": true, "every": "day", "at": "03:00", "which": "chosen", "databases": [{ "database": shut, "copy": true }], "keepLocal": 3, "keepRemote": 30, "storage": STORAGE });
+    data(&harness.call(Who::Admin, RULE_EDIT, rule).await);
+    let (kept, notes) = opened().await;
+    assert_eq!(kept, json!([3, STORAGE]));
+    let (tone, bare) = said(&notes, "has no password").expect("the bare storage");
+    assert_eq!(tone, "warning");
+    assert!(bare.contains("Cellar"), "{bare}");
+    assert!(said(&notes, "The rights were not checked").is_some());
+    execute(&harness, &format!("DROP DATABASE \"{shut}\" WITH (FORCE)")).await;
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn databases_stand_in_the_rules_and_in_the_copies_of_the_administrator_alone() {
     let site = Site::new();
     let harness = started(&site).await;
