@@ -89,6 +89,8 @@ answers 429 or 5xx, `fetch` takes the releases of an earlier run from the cache 
 that cannot be read as words fails the run. `release.yml` downloads them without the cache and fails
 when it cannot, or when they lost a key the artifact `words` of the last green CI run of `dev` holds;
 the artifact is kept for 14 days, and without one the release warns and goes on.
+A job that sets `KEEL_WORDS_FROM` takes the words after the Rust setup: restoring a build cache
+that does not match entirely empties `target/`.
 
 ## Building and running
 
