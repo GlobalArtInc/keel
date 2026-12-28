@@ -9,10 +9,11 @@ mod restore;
 
 use std::collections::BTreeSet;
 
+use keel_sdk::NodeProduct;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{ContextExt, Installation, SecretCipher};
 
-use api::{ClusterNodes, NodeProduct};
+use api::ClusterNodes;
 
 pub use admission::{
     Applied, ERROR_ENTROPY, ERROR_FINGERPRINT, ERROR_REQUEST, KEY_PREFIX, KEY_SYMBOLS, SKEW,
