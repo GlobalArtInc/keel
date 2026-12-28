@@ -25,6 +25,9 @@ pub(crate) const NGINX_CHECK: &str = "nginx.test";
 
 pub(crate) const NGINX: &str = "nginx";
 const VHOSTS: &str = "vhosts";
+const SERVES_FILES: &str = "    location ~ /\\.(?!well-known/) {\n";
+const NO_SOURCES: &str =
+    "    location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {\n        return 404;\n    }\n";
 const DROP_IN_PREFIX: &str = "keel-panel-";
 const SOCKETS: &str = "/run/php";
 const MODE: &str = "0644";
@@ -337,7 +340,7 @@ impl Effects {
             );
             return;
         }
-        let unread = match self.leaves_root_unchecked(host, db, row).await {
+        let unread = match self.lacks_a_guard(host, db, row).await {
             Ok(false) => {
                 self.turn.outdated.clear(&row.id);
                 tracing::warn!(
@@ -345,7 +348,7 @@ impl Effects {
                     domain = row.domain,
                     error = error.key(),
                     detail = detail(error),
-                    "the server block of a site could not be brought up to date; it already checks the document root or is not there"
+                    "the server block of a site could not be brought up to date; the block in force has every guard or is not there"
                 );
                 return;
             }
@@ -358,23 +361,18 @@ impl Effects {
             error = error.key(),
             detail = detail(error),
             unread,
-            "the server block of a site could not be brought up to date; the block in force does not check the document root itself, so a link in its place can open files of another account"
+            "the server block of a site could not be brought up to date; the older block stays in force, without the guards of this version"
         );
         self.turn.outdated.mark(&row.id, detail(error));
     }
 
-    async fn leaves_root_unchecked(
-        &self,
-        host: &Host<'_>,
-        db: &Db,
-        row: &site::Model,
-    ) -> Result<bool> {
+    async fn lacks_a_guard(&self, host: &Host<'_>, db: &Db, row: &site::Model) -> Result<bool> {
         let file = file_of(&names::host_name(&row.domain, "domain")?);
         let Some(installed) = installed_file(host, &Dest::new(VHOSTS, &file)).await? else {
             return Ok(false);
         };
         let (_, home) = self.owner(db, row).await?;
-        Ok(!installed.contains(&link_check(&home)))
+        Ok(unguarded(&installed, &home))
     }
 
     pub(crate) async fn trial(
@@ -382,15 +380,17 @@ impl Effects {
         db: &Db,
         origin: Origin,
         id: &Id,
-        server_config: String,
-        pool_config: String,
+        server_config: Option<String>,
+        pool_config: Option<String>,
     ) -> Result<()> {
         let _turn = self.turn.lock().await;
-        let candidate = site::Model {
-            server_config,
-            pool_config,
-            ..functions::staying(functions::load(db, id).await?)?
-        };
+        let mut candidate = functions::staying(functions::load(db, id).await?)?;
+        if let Some(server_config) = server_config {
+            candidate.server_config = server_config;
+        }
+        if let Some(pool_config) = pool_config {
+            candidate.pool_config = pool_config;
+        }
         let host = self.host.on(origin.clone());
         let tried = self.render(&host, db, &candidate, Blame::Field).await;
         if tried.is_err() {
@@ -933,6 +933,11 @@ fn link_check(home: &str) -> String {
     format!("disable_symlinks if_not_owner from={home};")
 }
 
+fn unguarded(block: &str, home: &str) -> bool {
+    !block.contains(&link_check(home))
+        || (block.contains(SERVES_FILES) && !block.contains(NO_SOURCES))
+}
+
 fn forwards(row: &site::Model) -> bool {
     row.target.is_some() || row.is_removing()
 }
@@ -1000,6 +1005,19 @@ fn detail(error: &KeelError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_needs_the_link_check_and_where_it_serves_files_the_refusal_of_sources() {
+        let home = "/home/alice";
+        let check = link_check(home);
+        assert!(!unguarded(&check, home));
+        assert!(!unguarded(
+            &format!("{check}{SERVES_FILES}{NO_SOURCES}"),
+            home
+        ));
+        assert!(unguarded(&format!("{check}{SERVES_FILES}"), home));
+        assert!(unguarded(&format!("{SERVES_FILES}{NO_SOURCES}"), home));
+    }
 
     #[test]
     fn the_files_of_a_site_carry_the_drop_in_prefix_and_the_php_version() {

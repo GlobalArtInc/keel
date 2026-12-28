@@ -47,7 +47,7 @@
           "type": "string"
         },
         "maxItems": 16,
-        "default": [],
+        "default": null,
         "x-ui": {
           "control": "tags"
         }
@@ -58,7 +58,7 @@
           "type": "string"
         },
         "maxItems": 16,
-        "default": [],
+        "default": null,
         "x-keel": {
           "check": "email"
         },

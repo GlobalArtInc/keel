@@ -78,6 +78,9 @@ async fn an_override_is_rendered_into_the_server_block_and_the_pool_and_answered
     );
     let pool = read(&site.pool(DOMAIN));
     assert!(pool.ends_with("/:/tmp/\npm.max_children = 8\n"), "{pool}");
+    let own = vhost.find("location /status {").expect("the override");
+    let refused = vhost.find("location ~* \\.(php").expect("the refusal");
+    assert!(own < refused, "{vhost}");
     active(&harness, &id).await;
 
     let got = harness.call(Who::Admin, GET, json!({ "id": id })).await;
@@ -110,6 +113,31 @@ async fn an_override_is_rendered_into_the_server_block_and_the_pool_and_answered
         Some("hosting.site.config.error.text")
     );
     assert_eq!(read(&site.vhost(DOMAIN)), vhost);
+
+    for (named, server, pool) in [
+        (json!({ "id": id, "pool": "" }), SERVER, ""),
+        (json!({ "id": id, "pool": POOL }), SERVER, POOL),
+        (json!({ "id": id, "server": "" }), "", POOL),
+    ] {
+        let saved = harness.call(Who::Admin, SET, named.clone()).await;
+        assert_eq!(*data(&saved), named);
+        active(&harness, &id).await;
+        let kept = harness.call(Who::Admin, GET, json!({ "id": id })).await;
+        assert_eq!(data(&kept)["server"], json!(server));
+        assert_eq!(data(&kept)["pool"], json!(pool));
+        let vhost = read(&site.vhost(DOMAIN));
+        assert_eq!(
+            vhost.contains("location /status {"),
+            !server.is_empty(),
+            "{vhost}"
+        );
+        let text = read(&site.pool(DOMAIN));
+        assert_eq!(
+            text.contains("pm.max_children = 8"),
+            !pool.is_empty(),
+            "{text}"
+        );
+    }
     harness.finish().await;
 }
 

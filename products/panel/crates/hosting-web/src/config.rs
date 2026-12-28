@@ -1,5 +1,5 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ActiveModelTrait, Set};
+use keel::sdk::sea_orm::{ActiveModelTrait, NotSet, Set};
 use keel::sdk::serde_json;
 use keel_host::api::Origin;
 
@@ -19,12 +19,12 @@ const CONFIG_MAX: usize = 16_384;
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct SiteConfigSet {
     id: Id,
-    #[serde(default)]
-    #[schemars(length(max = CONFIG_MAX), extend("x-ui" = json!({ "control": "code" })))]
-    server: String,
-    #[serde(default)]
-    #[schemars(length(max = CONFIG_MAX), extend("x-ui" = json!({ "control": "code" })))]
-    pool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String", length(max = CONFIG_MAX), extend("x-ui" = json!({ "control": "code" })))]
+    server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String", length(max = CONFIG_MAX), extend("x-ui" = json!({ "control": "code" })))]
+    pool: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -91,10 +91,10 @@ pub(crate) fn set(turn: Turn) -> FunctionDef {
                 let current = claim(tx, &params.id).await?;
                 let now = call.require::<dyn Clock>()?.now();
                 let lacking = lacks_root(&current);
-                site::ActiveModel {
-                    id: Set(current.id.clone()),
-                    server_config: Set(params.server.clone()),
-                    pool_config: Set(params.pool.clone()),
+                let row = site::ActiveModel {
+                    id: Set(current.id),
+                    server_config: params.server.clone().map_or(NotSet, Set),
+                    pool_config: params.pool.clone().map_or(NotSet, Set),
                     state: Set(site::STATE_PENDING.to_owned()),
                     error: Set(current.error.filter(|_| lacking)),
                     updated_at: Set(now),
@@ -102,7 +102,7 @@ pub(crate) fn set(turn: Turn) -> FunctionDef {
                 }
                 .update(tx)
                 .await?;
-                apply_after_commit(&call, &turn, vec![current.id], Files::Keep)?;
+                apply_after_commit(&call, &turn, vec![row.id], Files::Keep)?;
                 Ok(params.clone())
             }
         })
@@ -124,7 +124,9 @@ pub(crate) async fn trial(call: Call<Value>, turn: Turn) -> Result<Before> {
 }
 
 fn plain(params: &SiteConfigSet) -> Result<()> {
-    for (field, text) in [(SERVER, &params.server), (POOL, &params.pool)] {
+    let server = params.server.as_deref().unwrap_or_default();
+    let pool = params.pool.as_deref().unwrap_or_default();
+    for (field, text) in [(SERVER, server), (POOL, pool)] {
         if text
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
@@ -132,8 +134,8 @@ fn plain(params: &SiteConfigSet) -> Result<()> {
             return Err(KeelError::validation(TEXT).field(field));
         }
     }
-    overrides::server(&params.server)?;
-    overrides::pool(&params.pool)?;
+    overrides::server(server)?;
+    overrides::pool(pool)?;
     Ok(())
 }
 
@@ -149,8 +151,8 @@ mod tests {
     fn a_control_character_other_than_a_line_break_or_a_tab_is_refused_on_its_field() {
         let set = |server: &str, pool: &str| SiteConfigSet {
             id: Id::generate(),
-            server: server.to_owned(),
-            pool: pool.to_owned(),
+            server: Some(server.to_owned()),
+            pool: Some(pool.to_owned()),
         };
         assert!(plain(&set("gzip on;\r\n\tgzip_types text/css;\n", "")).is_ok());
         let error = plain(&set("access_log /root/.profile;", "")).expect_err("a file");
