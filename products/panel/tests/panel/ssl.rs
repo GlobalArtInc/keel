@@ -12,7 +12,7 @@ use keel::sdk::system::SecretCipher;
 use keel::{ExitCode, Runtime};
 use keel_kernel::socket::Socket;
 use keel_kernel::{Log, LogFormat, logging, support};
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Builder, Harness, Who, tokio};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use testcontainers::core::{ContainerPort, WaitFor};
@@ -20,6 +20,7 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 use crate::mail::{domain_of_a1, mail};
+use crate::sites::{ROWS, execute, make_older, outdated_becomes};
 use crate::support::{Site, composed, create, data, eventually, rows, run_job, state_becomes};
 
 const DIRECTORY_VARIABLE: &str = "KEEL_TEST_ACME_URL";
@@ -183,18 +184,19 @@ fn served_leaf(chain: &Path, key: &Path, root: &[u8], name: &str) -> Vec<u8> {
     leaf
 }
 
+fn configured(site: &Site) -> Builder {
+    composed(site).section(
+        "hosting_certificate",
+        json!({
+            "certs_dir": site.path("certs").display().to_string(),
+            "challenges_dir": site.path("acme").display().to_string(),
+            "directory_ca": minica().display().to_string(),
+        }),
+    )
+}
+
 async fn panel(site: &Site, pebble: Option<&Pebble>) -> Harness {
-    let harness = composed(site)
-        .section(
-            "hosting_certificate",
-            json!({
-                "certs_dir": site.path("certs").display().to_string(),
-                "challenges_dir": site.path("acme").display().to_string(),
-                "directory_ca": minica().display().to_string(),
-            }),
-        )
-        .boot()
-        .await;
+    let harness = configured(site).boot().await;
     if let Some(pebble) = pebble {
         data(
             &harness
@@ -272,6 +274,28 @@ async fn issued(harness: &Harness) -> u64 {
     .first()
     .and_then(|count| count.parse().ok())
     .expect("a count")
+}
+
+fn self_signed(expiry: DateTime<Utc>) -> (String, String) {
+    let mut params = rcgen::CertificateParams::new(vec![DOMAIN.to_owned(), ALIAS.to_owned()])
+        .expect("certificate parameters");
+    params.not_after = rcgen::date_time_ymd(
+        expiry.year(),
+        u8::try_from(expiry.month()).expect("a month"),
+        u8::try_from(expiry.day()).expect("a day"),
+    );
+    let key = rcgen::KeyPair::generate().expect("a key");
+    let certificate = params.self_signed(&key).expect("a certificate");
+    (certificate.pem(), key.serialize_pem())
+}
+
+async fn uploaded(harness: &Harness, site_id: &str) {
+    let (certificate, key) = self_signed(harness.clock().now() + Days::new(90));
+    let params = json!({ "site": site_id, "certificate": certificate, "key": key });
+    let reply = harness
+        .call(Who::A1, "hosting.certificate.upload", params)
+        .await;
+    data(&reply);
 }
 
 fn mode(path: &Path) -> u32 {
@@ -421,22 +445,13 @@ async fn an_uploaded_certificate_is_installed_and_its_near_expiry_is_a_problem()
     let site = Site::new();
     let harness = panel(&site, None).await;
     let site_id = site_for(&harness, false).await;
-    let expiry = harness.clock().now() + Days::new(10);
-    let mut params = rcgen::CertificateParams::new(vec![DOMAIN.to_owned(), ALIAS.to_owned()])
-        .expect("certificate parameters");
-    params.not_after = rcgen::date_time_ymd(
-        expiry.year(),
-        u8::try_from(expiry.month()).expect("a month"),
-        u8::try_from(expiry.day()).expect("a day"),
-    );
-    let key = rcgen::KeyPair::generate().expect("a key");
-    let certificate = params.self_signed(&key).expect("a certificate");
+    let (certificate, key) = self_signed(harness.clock().now() + Days::new(10));
 
     let refused = harness
         .call(
             Who::A1,
             "hosting.certificate.upload",
-            json!({ "site": site_id, "certificate": certificate.pem(), "key": rcgen::KeyPair::generate().expect("a key").serialize_pem() }),
+            json!({ "site": site_id, "certificate": certificate, "key": rcgen::KeyPair::generate().expect("a key").serialize_pem() }),
         )
         .await;
     let error = refused.error().expect("a mismatched key is refused");
@@ -455,7 +470,7 @@ async fn an_uploaded_certificate_is_installed_and_its_near_expiry_is_a_problem()
             .call(
                 Who::A1,
                 "hosting.certificate.upload",
-                json!({ "site": site_id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
+                json!({ "site": site_id, "certificate": certificate, "key": key }),
             )
             .await,
     );
@@ -508,6 +523,52 @@ async fn an_uploaded_certificate_is_installed_and_its_near_expiry_is_a_problem()
     .await;
     let vhost = fs::read_to_string(site.vhost(DOMAIN)).expect("the server block");
     assert!(!vhost.contains("listen 443 ssl;"), "{vhost}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_keeps_https_and_leaves_a_block_whose_certificate_is_not_known() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let site_id = site_for(&harness, false).await;
+    uploaded(&harness, &site_id).await;
+    let stem = installed_becomes_other_than(&harness, &site, "-").await;
+    let block = || fs::read_to_string(site.vhost(DOMAIN)).expect("the server block");
+    let current = block();
+    assert!(current.contains("listen 443 ssl;"), "{current}");
+    let older = make_older(&site, DOMAIN);
+    let database = harness.stop().await;
+
+    let mut harness = configured(&site).database(database).boot().await;
+    eventually("the block is up to date with https in it", async || {
+        block() == current
+    })
+    .await;
+    make_older(&site, DOMAIN);
+    let stored = rows(&harness, ROWS).await;
+    assert!(stored[0].starts_with(&format!("{DOMAIN} active - ")));
+    for (change, reason) in [
+        (
+            "UPDATE hosting_certificate SET installed = 'not a name'",
+            "hosting.site.error.tls_path",
+        ),
+        (
+            "DELETE FROM hosting_certificate",
+            "it serves https and the panel holds no certificate of the site; upload the certificate it uses",
+        ),
+    ] {
+        execute(&harness, change).await;
+        let database = harness.stop().await;
+        harness = configured(&site).database(database).boot().await;
+        outdated_becomes(&harness, &[format!("{DOMAIN} critical - {reason}")]).await;
+        assert_eq!(block(), older);
+        assert_eq!(rows(&harness, ROWS).await, stored);
+    }
+
+    uploaded(&harness, &site_id).await;
+    let renewed = installed_becomes_other_than(&harness, &site, "-").await;
+    assert_eq!(block(), current.replace(&stem, &renewed));
+    outdated_becomes(&harness, &[]).await;
     harness.finish().await;
 }
 

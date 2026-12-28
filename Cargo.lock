@@ -2556,7 +2556,9 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-hosting-users",
+ "keel-system",
  "proptest",
+ "tracing",
 ]
 
 [[package]]

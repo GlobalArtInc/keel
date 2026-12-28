@@ -23,7 +23,7 @@ const GROUPADD: &str =
     "echo \"groupadd $*\" >> LOG\nprintf '%s:x:%s:\\n' \"$3\" \"$2\" >> ROOT/group\n";
 const GROUPDEL: &str = "echo \"groupdel $*\" >> LOG\nawk -F: -v k=\"$1\" '$1 != k' ROOT/group > ROOT/group.new && mv ROOT/group.new ROOT/group\n";
 const CHECK: &str = "echo \"NAME $*\" >> LOG\nif [ -f FLAG ]; then echo \"NAME: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nexit 0\n";
-const NGINX: &str = "echo \"nginx $*\" >> LOG\nif [ -f FLAG ]; then echo \"nginx: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nif grep -qs keel_test_refused ROOT/vhosts/*.conf; then echo \"nginx: [emerg] unknown directive \\\"keel_test_refused\\\" in ROOT/vhosts\" >&2; exit 1; fi\nexit 0\n";
+const NGINX: &str = "echo \"nginx $*\" >> LOG\nwhile [ -f ROOT/nginx.held ]; do sleep 0.05; done\nif [ -f FLAG ]; then echo \"nginx: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nif grep -qs keel_test_refused ROOT/vhosts/*.conf; then echo \"nginx: [emerg] unknown directive \\\"keel_test_refused\\\" in ROOT/vhosts\" >&2; exit 1; fi\nexit 0\n";
 const SYSTEMCTL: &str = r#"echo "systemctl $*" >> LOG
 case $1 in
   list-unit-files) printf 'php8.4-fpm.service enabled enabled\nphp8.3-fpm.service enabled enabled\n' ;;
@@ -232,6 +232,15 @@ impl Site {
         }
     }
 
+    pub(crate) fn hold_nginx(&self, held: bool) {
+        let flag = self.path("nginx.held");
+        if held {
+            fs::write(flag, "").expect("the flag of a held check");
+        } else {
+            fs::remove_file(flag).expect("the flag of a held check is removed");
+        }
+    }
+
     pub(crate) fn vhost(&self, domain: &str) -> PathBuf {
         self.path("vhosts")
             .join(format!("keel-panel-{domain}.conf"))
@@ -285,6 +294,12 @@ pub(crate) async fn panel(site: &Site) -> Harness {
 }
 
 pub(crate) fn composed(site: &Site) -> Builder {
+    without_agent(site)
+        .agent(&site.policy())
+        .setpriv(site.path("bin/setpriv"))
+}
+
+pub(crate) fn without_agent(site: &Site) -> Builder {
     Harness::new()
         .product(&keel_panel::MANIFEST)
         .module(&keel_system::tasks::MODULE)
@@ -296,8 +311,6 @@ pub(crate) fn composed(site: &Site) -> Builder {
             "hosting",
             json!({ "transfer_dir": site.path("transfer").display().to_string() }),
         )
-        .agent(&site.policy())
-        .setpriv(site.path("bin/setpriv"))
 }
 
 pub(crate) fn data(reply: &Reply) -> &Value {

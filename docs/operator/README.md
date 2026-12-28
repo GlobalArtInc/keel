@@ -257,7 +257,11 @@ The commands marked `keel` run as the unix user `keel`: the control socket admit
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
 An update drains the task queue, takes a dump of the database, hands the new version to the root
 unit and keeps the previous version for a rollback. It reads only a head of the release channel
-that is signed and has not expired.
+that is signed and has not expired. After it the panel writes the files `keel-panel-*.conf` of the sites
+anew, for nginx and php-fpm. Lines added to them by hand are not kept: before the update move them into
+the configuration of the site or into a template of your own. A `panel/nginx-site.conf.j2` of your own
+under `/etc/keel/templates` stays in force, so compare it with the one of the new version and bring it up
+to date.
 
 When a backup of a site is restored, each MariaDB database is loaded by an account of that database
 alone, `keel.definer.<database>`, which stays locked and owns its views, triggers, routines and events
