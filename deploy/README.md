@@ -144,6 +144,8 @@ whole directory is copied; a release archive carries all of them under `deploy/`
    `keel-update.path` (watches `/var/lib/keel/update.request`) and `keel-update.service` (the
    root oneshot `keel privileged update --from-request` the path unit starts). The first three
    are enabled; the oneshot has no install section and runs only when the path unit fires.
+   `keel-link.service`, the link of a node to its panel, is copied as well when the release has it
+   and stays off: `keel agent enroll` enables it on a server that becomes a node.
 10. As user `keel`: `keel migrate`, `keel product enable <id>` for each product, `keel migrate`
     again so that the products' migrations are applied before the first start.
 11. Starts `keel-privileged.service` and `keel-update.path`, then `keel.service`, which
@@ -201,6 +203,7 @@ prepares them again.
 | `keel-privileged.service` | root | `keel privileged --socket /run/keel/agent.sock --policy /etc/keel/agent.yaml`: the one root code path, serving the update policy and the host agent |
 | `keel-update.path` | root | watches `/var/lib/keel/update.request` and starts the oneshot below |
 | `keel-update.service` | root | `keel privileged update --from-request`, the root half of an update |
+| `keel-link.service` | `keel` | `keel link`, on a node of a cluster alone: the link to its panel; off until `keel agent enroll` |
 
 After the installer exits, `keel privileged` is the only process of keel running as root, which
 `ps -eo user,comm | grep keel` shows.
@@ -922,7 +925,7 @@ describes, or install on a fresh machine with `--product panel`.
 ## Uninstalling
 
 ```
-./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
+./uninstall.sh            # stops and disables the units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
 ./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```

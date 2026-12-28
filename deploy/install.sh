@@ -12,6 +12,7 @@ RUN=/run/keel
 UNIT_DIR=/etc/systemd/system
 UNITS=(keel.service keel-privileged.service keel-update.path keel-update.service)
 ENABLED_UNITS=(keel.service keel-privileged.service keel-update.path)
+LINK_UNIT=keel-link.service
 LINK=/usr/local/bin/keel
 CERT=$LIB/tls/cert.pem
 AGENT_POLICY=$ETC/agent.yaml
@@ -110,7 +111,8 @@ this script before anything is unpacked, then Postgres from the distribution
 when no server answers on the unix socket, the role and database keel, the unix
 user keel with the uid range the host agent may manage, $OPT, $ETC, $LIB, the
 policy $AGENT_POLICY, the systemd units keel.service, keel-privileged.service,
-keel-update.path and keel-update.service, and the enabled products. The first
+keel-update.path and keel-update.service, and the enabled products. The unit
+$LINK_UNIT comes along switched off: keel agent enroll enables it on a node. The first
 administrator is created in the browser through the one-time setup link the
 service prints at its first start; the installer prints that link.
 
@@ -185,7 +187,7 @@ on_exit() {
     if [ "$unit_installed" -eq 1 ]; then
       systemctl disable "${ENABLED_UNITS[@]}" >/dev/null 2>&1 || true
       local unit
-      for unit in "${UNITS[@]}"; do
+      for unit in "${UNITS[@]}" "$LINK_UNIT"; do
         rm -f "$UNIT_DIR/$unit"
       done
       systemctl daemon-reload >/dev/null 2>&1 || true
@@ -1018,6 +1020,12 @@ install_units() {
     fi
     install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$unit" "$UNIT_DIR/$unit"
   done
+  if [ -f "$OPT/versions/$version/deploy/systemd/$LINK_UNIT" ]; then
+    install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$LINK_UNIT" "$UNIT_DIR/$LINK_UNIT"
+    say "$LINK_UNIT stays off until this server is enrolled as a node"
+  else
+    say "the release carries no $LINK_UNIT, so this version cannot be a node of a cluster"
+  fi
   unit_installed=1
   systemctl daemon-reload
   systemctl enable "${ENABLED_UNITS[@]}"
