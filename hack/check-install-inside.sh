@@ -10,6 +10,12 @@ ADDRESS=127.0.0.1:1500
 WAIT=120
 WORK=$(mktemp -d)
 DATABASE_PASSWORD=
+PHP_DOMAIN=php-$DOMAIN
+PHP_ROOT=$HOME_DIR/$PHP_DOMAIN
+LINK_DOMAIN=link-$DOMAIN
+LINK_TARGET=/srv/keel-check-$STAMP
+OWN_DOMAIN=own-$DOMAIN
+OWN_TARGET=$HOME_DIR/own-files
 passed=0
 
 check() {
@@ -63,6 +69,19 @@ answer_code() {
 
 answers_200() {
   [ "$(answer_code "$1")" = 200 ]
+}
+
+request() {
+  : >"$WORK/body"
+  curl -s --connect-timeout 5 --max-time 10 -o "$WORK/body" -w '%{http_code}' -H "Host: $1" "http://127.0.0.1$2" 2>/dev/null || true
+}
+
+shows() {
+  [ "$(request "$1" "$2")" = 200 ] && [ "$(cat "$WORK/body")" = "$3" ]
+}
+
+refuses() {
+  [[ $(request "$1" "$2") =~ ^($3)$ ]] && ! grep -qF -- "$4" "$WORK/body"
 }
 
 running_version() {
@@ -147,14 +166,24 @@ newer_than_060() {
   [ "$1" != 0.6.0 ] && [ "$(printf '0.6.0\n%s\n' "$1" | sort -V | tail -n 1)" = "$1" ]
 }
 
+older_than_062() {
+  [ "$1" != 0.6.2 ] && [ "$(printf '0.6.2\n%s\n' "$1" | sort -V | head -n 1)" = "$1" ]
+}
+
 definer_locked() {
   local out
   out=$(sql "SHOW CREATE USER 'keel.definer.$DATABASE'@'localhost'") || return 1
   grep -qF 'ACCOUNT LOCK' <<<"$out"
 }
 
+plain_site() {
+  local made
+  made=$(call hosting.site.create "user=$1" "domain=$2" | field data.id) || fail "keel ctl hosting.site.create of $2 failed"
+  check "the site $2 turns active" eventually site_state_is "$made" active
+}
+
 seed_and_copy() {
-  local account id database user task
+  local account id database user task php scripted
 
   say "--- a site with a database"
   DATABASE_PASSWORD=kc$(openssl rand -hex 18)
@@ -163,6 +192,12 @@ seed_and_copy() {
   check "the hosting user $NAME turns active" eventually state_is "$id" active
   site=$(call hosting.site.create "user=$id" "domain=$DOMAIN" | field data.id) || fail "keel ctl hosting.site.create failed"
   check "the site $DOMAIN turns active" eventually site_state_is "$site" active
+  php=$(php_version)
+  [ -n "$php" ] || fail "no php-fpm under /etc/php"
+  scripted=$(call hosting.site.create "user=$id" "domain=$PHP_DOMAIN" "php=\"$php\"" | field data.id) || fail "keel ctl hosting.site.create with PHP failed"
+  check "the site $PHP_DOMAIN with PHP $php turns active" eventually site_state_is "$scripted" active
+  plain_site "$id" "$LINK_DOMAIN"
+  plain_site "$id" "$OWN_DOMAIN"
   database=$(call hosting.database.create "name=$DATABASE" | field data.id) || fail "keel ctl hosting.database.create failed"
   check "the database $DATABASE turns active" eventually database_state_is "$database" active
   user=$(call hosting.database.user.create "name=$DATABASE_USER" "password=\"$DATABASE_PASSWORD\"" "databases=[\"$database\"]" | field data.id) || fail "keel ctl hosting.database.user.create failed"
@@ -179,7 +214,15 @@ INSERT INTO items VALUES (2, 'вторая строка');
 SQL
   snapshot >"$WORK/before" || fail "the database could not be read before the copy"
   check "the row keeps its Cyrillic and emoji" grep -qF F09F9A80 "$WORK/before"
+  chmod o+x "$HOME_DIR"
   runuser -u "$USER_NAME" -- /bin/sh -c "mkdir -p '$DOC_ROOT' && printf '%s' 'backup-$STAMP' > '$DOC_ROOT/index.php'"
+  runuser -u "$USER_NAME" -- /bin/sh -c "cd '$DOC_ROOT' && printf '%s' 'page-$STAMP' > page.html && printf '%s' 'loud-$STAMP' > LOUD.PHTML && printf '%s' 'old-$STAMP' > old.php5 && chmod 0755 . && chmod 0644 index.php page.html LOUD.PHTML old.php5"
+  runuser -u "$USER_NAME" -- /bin/sh -c "mkdir -p '$PHP_ROOT' && printf '%s' '<?php echo \"sum-\" . ($STAMP + 1);' > '$PHP_ROOT/run.php' && chmod 0755 '$PHP_ROOT' && chmod 0644 '$PHP_ROOT/run.php'"
+  install -d -m 0755 "$LINK_TARGET"
+  printf '%s' "link-$STAMP" >"$LINK_TARGET/page.html"
+  chmod 0644 "$LINK_TARGET/page.html"
+  runuser -u "$USER_NAME" -- /bin/sh -c "cd '$HOME_DIR' && { [ ! -d '$LINK_DOMAIN' ] || rmdir '$LINK_DOMAIN'; } && ln -s '$LINK_TARGET' '$LINK_DOMAIN'" || fail "the directory of $LINK_DOMAIN could not be made a link"
+  runuser -u "$USER_NAME" -- /bin/sh -c "mkdir -p '$OWN_TARGET' && printf '%s' 'own-$STAMP' > '$OWN_TARGET/page.html' && chmod 0755 '$OWN_TARGET' && chmod 0644 '$OWN_TARGET/page.html' && cd '$HOME_DIR' && { [ ! -d '$OWN_DOMAIN' ] || rmdir '$OWN_DOMAIN'; } && ln -s '$OWN_TARGET' '$OWN_DOMAIN'" || fail "the directory of $OWN_DOMAIN could not be made a link"
 
   say "--- a copy of the site on $(keel --version)"
   task=$(call hosting.backup.create "site=$site" | field data.task.id) || fail "keel ctl hosting.backup.create failed"
@@ -220,6 +263,24 @@ SQL
   fi
 }
 
+sites_serve_their_own() {
+  say "--- what the sites serve on $1"
+  check "page.html of $DOMAIN answers 200 with its text" eventually shows "$DOMAIN" /page.html "page-$STAMP"
+  check "index.php of $DOMAIN answers 404 without its text" eventually refuses "$DOMAIN" /index.php 404 "backup-$STAMP"
+  check "LOUD.PHTML of $DOMAIN answers 404 without its text" refuses "$DOMAIN" /LOUD.PHTML 404 "loud-$STAMP"
+  check "old.php5 of $DOMAIN answers 404 without its text" refuses "$DOMAIN" /old.php5 404 "old-$STAMP"
+  check "run.php of $PHP_DOMAIN is executed, not sent as text" eventually shows "$PHP_DOMAIN" /run.php "sum-$((STAMP + 1))"
+  check "page.html of $LINK_DOMAIN, linked to a directory of another owner, is refused" eventually refuses "$LINK_DOMAIN" /page.html '403|404' "link-$STAMP"
+  check "page.html of $OWN_DOMAIN, linked to a directory of its owner, answers 200 with its text" eventually shows "$OWN_DOMAIN" /page.html "own-$STAMP"
+  check "nginx accepts the configuration" nginx -t
+}
+
+restart_service() {
+  say "--- the restart of keel.service"
+  systemctl restart keel.service || fail "keel.service did not restart"
+  eventually answers_200 /readyz || fail "keel.service did not answer /readyz after the restart"
+}
+
 switched_to() {
   [ "$(readlink -f /opt/keel/bin/current)" = "/opt/keel/versions/$1/keel" ] && answers_200 /readyz && [ "$(running_version)" = "$1" ]
 }
@@ -248,7 +309,9 @@ case ${1:-} in
     prepare_tools
     install_and_check dns,panel "$target"
     seed_and_copy
+    sites_serve_their_own "$target"
     damage_and_return "$target"
+    sites_serve_their_own "$target"
     say "--- hack/panel-vm.sh backup"
     check "hack/panel-vm.sh backup passes" bash "$here/panel-vm.sh" backup
     ;;
@@ -258,9 +321,17 @@ case ${1:-} in
     prepare_tools
     install_and_check dns,panel "$from"
     seed_and_copy
+    if older_than_062 "$from"; then
+      check "index.php of $DOMAIN is served as text on $from" eventually shows "$DOMAIN" /index.php "backup-$STAMP"
+      check "page.html of $LINK_DOMAIN is served on $from" eventually shows "$LINK_DOMAIN" /page.html "link-$STAMP"
+    fi
     update_to "$target"
     installation_checks "$target" dns,panel
+    sites_serve_their_own "$target"
+    restart_service
+    sites_serve_their_own "$target"
     damage_and_return "$target"
+    sites_serve_their_own "$target"
     ;;
   dns)
     target=${2:?the version}

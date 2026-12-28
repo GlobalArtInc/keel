@@ -2,7 +2,7 @@ name: Check install
 
 on:
   push:
-    branches: [check/install-0.6.1]
+    branches: [check/install-0.6.2]
   workflow_dispatch:
 
 permissions:
@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TARGET: '0.6.1'
-  FROM: '0.6.0'
+  TARGET: '0.6.2'
+  FROM: '0.6.1'
 
 jobs:
   check:
