@@ -40,4 +40,5 @@ keel-system = { workspace = true, features = ["auth", "settings", "tasks", "cron
 keel-testkit = { workspace = true }
 schemars = { workspace = true }
 sea-orm = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tokio-rustls = { workspace = true }
