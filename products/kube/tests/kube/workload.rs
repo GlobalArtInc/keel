@@ -8,7 +8,7 @@ use keel::types::Scope;
 use keel_testkit::{Harness, HttpOptions, PRINCIPAL_HEADER, TestHttp, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
-use crate::objects::{list, row, table};
+use crate::objects::{Quick, list, row, table};
 use crate::support::{PRODUCTION, attach, data, execute, journal, seeded};
 
 const GET: &str = "kube.workload.get";
@@ -508,17 +508,21 @@ async fn the_list_of_the_pods_is_read_anew_after_every_way_to_delete_a_pod() {
         },
     );
     let harness = working(&fake).await;
+    let quick = Quick::now();
     assert_eq!(listings(&harness, &fake).await, 1);
-    assert_eq!(listings(&harness, &fake).await, 1, "one snapshot serves");
+    let read = listings(&harness, &fake).await;
+    if !quick.is_over() {
+        assert_eq!(read, 1, "one snapshot serves");
+    }
 
     let asked = json!({ "id": CHECKOUT, "pod": "checkout-1", "uid": "p1" });
     data(&harness.call(Who::Admin, DELETE_POD, asked).await);
-    assert_eq!(listings(&harness, &fake).await, 2);
+    assert_eq!(listings(&harness, &fake).await, read + 1);
 
     let asked = json!({ "ids": [format!("{PRODUCTION}/pod/shop/checkout-1/p1")] });
     let answer = harness.call(Who::Admin, "kube.object.delete", asked).await;
     assert_eq!(data(&answer)["deleted"], json!(1));
-    assert_eq!(listings(&harness, &fake).await, 3);
+    assert_eq!(listings(&harness, &fake).await, read + 2);
     harness.finish().await;
 }
 

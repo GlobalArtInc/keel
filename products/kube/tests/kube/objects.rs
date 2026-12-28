@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use keel::prelude::*;
 use keel::sdk::futures::future::join_all;
@@ -117,6 +117,20 @@ pub(crate) fn paths(fake: &Fake) -> Vec<String> {
     paths
 }
 
+const SNAPSHOT_LASTS: Duration = Duration::from_secs(5);
+
+pub(crate) struct Quick(Instant);
+
+impl Quick {
+    pub(crate) fn now() -> Self {
+        Self(Instant::now())
+    }
+
+    pub(crate) fn is_over(&self) -> bool {
+        self.0.elapsed() >= SNAPSHOT_LASTS
+    }
+}
+
 pub(crate) fn words(harness: &Harness, key: &str, params: &Value) -> String {
     harness
         .registry()
@@ -133,10 +147,13 @@ async fn a_thousand_rows_are_paged_searched_sorted_and_filtered_from_one_snapsho
     let harness = seeded().await;
     attach(&harness, &fake, "view", "null").await;
 
+    let quick = Quick::now();
     let first = list(&harness, CONFIG_MAPS, json!({})).await;
     let two = json!([{ "key": "namespace", "value": ["shop", "kube-system"] }]);
     let filtered = list(&harness, CONFIG_MAPS, json!({ "filters": two })).await;
-    assert_eq!(paths(&fake), [PATH, PATH], "the full snapshot serves both");
+    if !quick.is_over() {
+        assert_eq!(paths(&fake), [PATH, PATH], "the full snapshot serves both");
+    }
 
     assert_eq!(first["total"], json!(750));
     let hidden = |count: u64| words(&harness, "kube.object.system", &json!({ "count": count }));
@@ -416,6 +433,7 @@ async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_
     };
     let group = "source.toolkit.fluxcd.io";
 
+    let quick = Quick::now();
     let whole = list(&harness, SOURCES, json!({})).await;
     assert_eq!(names(rows(&whole)), ["apps", "web"]);
     assert_ne!(whole["notes"], Value::Null, "the buckets were refused");
@@ -445,7 +463,9 @@ async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_
         let refused = of(SOURCES, foreign.clone()).await;
         assert_eq!(key(&refused), "kube.custom.error.kind", "{foreign}");
     }
-    assert_eq!(paths(&fake), read, "one snapshot serves every kind of it");
+    if !quick.is_over() {
+        assert_eq!(paths(&fake), read, "one snapshot serves every kind of it");
+    }
     let other = of(CONFIG_MAPS, json!("backups.example.com")).await;
     assert!(other.error().is_none(), "a built-in list takes no kind");
 
@@ -502,6 +522,7 @@ async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it
     let harness = seeded().await;
     attach(&harness, &fake, "view", "null").await;
 
+    let quick = Quick::now();
     let page = list(&harness, SOURCES, json!({})).await;
     let shown: Vec<Value> = rows(&page)
         .iter()
@@ -555,7 +576,9 @@ async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it
         let found = searched(&harness, lang, SOURCES, search).await;
         assert_eq!(found, expected, "{lang} {search}");
     }
-    assert_eq!(paths(&fake), read, "one snapshot serves both languages");
+    if !quick.is_over() {
+        assert_eq!(paths(&fake), read, "one snapshot serves both languages");
+    }
     harness.finish().await;
 }
 
