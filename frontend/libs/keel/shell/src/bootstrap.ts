@@ -1,3 +1,4 @@
+import { OVERLAY_DEFAULT_CONFIG } from '@angular/cdk/overlay';
 import { provideHttpClient, withFetch } from '@angular/common/http';
 import {
   inject,
@@ -27,6 +28,8 @@ export interface KeelShellOptions {
 
 export function keelProviders(options: KeelShellOptions = {}): (Provider | EnvironmentProviders)[] {
   return [
+    provideZoneChangeDetection(),
+    { provide: OVERLAY_DEFAULT_CONFIG, useValue: { usePopover: false } },
     provideKeelRouter(),
     provideHttpClient(withFetch()),
     providePhoenixIcons(options.icons ?? {}),
@@ -46,7 +49,5 @@ export function keelProviders(options: KeelShellOptions = {}): (Provider | Envir
 }
 
 export function bootstrapKeel(options: KeelShellOptions = {}): Promise<ApplicationRef> {
-  return bootstrapApplication(KeelShellComponent, {
-    providers: [provideZoneChangeDetection(), ...keelProviders(options)],
-  });
+  return bootstrapApplication(KeelShellComponent, { providers: keelProviders(options) });
 }

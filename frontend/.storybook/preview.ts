@@ -1,3 +1,4 @@
+import { OVERLAY_DEFAULT_CONFIG } from '@angular/cdk/overlay';
 import { provideZoneChangeDetection } from '@angular/core';
 import { registerKeelDumps } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
@@ -35,7 +36,13 @@ const preview: Preview = {
     },
   },
   decorators: [
-    applicationConfig({ providers: [provideZoneChangeDetection(), providePhoenixIcons()] }),
+    applicationConfig({
+      providers: [
+        provideZoneChangeDetection(),
+        { provide: OVERLAY_DEFAULT_CONFIG, useValue: { usePopover: false } },
+        providePhoenixIcons(),
+      ],
+    }),
     withThemeByDataAttribute({
       themes: { light: 'light', dark: 'dark' },
       defaultTheme: 'light',
