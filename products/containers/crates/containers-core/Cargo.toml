@@ -19,3 +19,6 @@ keel-host = { workspace = true }
 keel-registry = { workspace = true }
 keel-system = { workspace = true, features = ["cron", "tasks"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

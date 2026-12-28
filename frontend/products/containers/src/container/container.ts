@@ -67,6 +67,7 @@ export const KEYS = {
   addressColumn: `${VIEW}.address.address`,
   inside: `${VIEW}.address.inside`,
   openTo: `${VIEW}.address.open`,
+  reachPanel: `${VIEW}.address.panel`,
   addressActions: `${VIEW}.address.actions`,
   certificateUntil: `${VIEW}.address.certificateUntil`,
   certificatePending: `${VIEW}.address.certificatePending`,
@@ -133,6 +134,7 @@ export interface PortView {
   serverPort: number;
   containerPort: string;
   reach: 'internet' | 'panel' | 'server' | null;
+  forWebsites: boolean;
 }
 
 export interface PublicationRow {
@@ -141,6 +143,7 @@ export interface PublicationRow {
   containerName: string;
   port: string;
   address: string | null;
+  forWebsites: boolean;
   publication: string | null;
   domain: string | null;
   url: string | null;

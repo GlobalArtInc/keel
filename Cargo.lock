@@ -2450,6 +2450,7 @@ dependencies = [
  "keel-host",
  "keel-registry",
  "keel-system",
+ "tokio",
  "tracing",
 ]
 
@@ -2514,6 +2515,7 @@ name = "keel-containers-servers"
 version = "0.8.0-rc.55"
 dependencies = [
  "keel",
+ "tracing",
 ]
 
 [[package]]

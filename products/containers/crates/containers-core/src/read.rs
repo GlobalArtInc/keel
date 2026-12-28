@@ -1,9 +1,10 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
+use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel::types::ErrorCode;
 use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen, Site};
 use keel_host::api::{Host, SystemInfo, Ticks};
@@ -18,6 +19,7 @@ const ENGINES: [&str; 2] = ["docker", "podman"];
 const SAMPLES_AT_ONCE: usize = 256;
 const BROKEN_TOLD: usize = 10;
 const MOST_LOAD: f32 = 10_000_000.0;
+const MACHINE: &str = "host.system.info";
 const NO_ANSWER: &str = "containers.server.error.no_answer";
 const BAD_ANSWER: &str = "containers.server.error.answer";
 const NO_SECTION: &str = "containers.server.error.policy";
@@ -49,11 +51,31 @@ pub(crate) struct Former {
     problems: Vec<Told>,
 }
 
-pub(crate) async fn read(
+impl Former {
+    fn follow(
+        &mut self,
+        running: &[&str],
+        samples: BTreeMap<String, Sample>,
+        ticks: Option<Ticks>,
+    ) {
+        let running: HashSet<&str> = running.iter().copied().collect();
+        self.samples.retain(|id, _| running.contains(id.as_str()));
+        self.samples.extend(samples);
+        self.ticks = ticks.or(self.ticks);
+    }
+}
+
+pub(crate) struct Basis<'a> {
+    engine: EngineInfo,
+    listing: Listing,
+    sieve: Sieve<'a>,
+}
+
+pub(crate) async fn begin<'a>(
     host: &Host<'_>,
     former: &mut Former,
-    texts: &dyn Texts,
-) -> std::result::Result<Reading, Fault> {
+    texts: &'a dyn Texts,
+) -> std::result::Result<Basis<'a>, Fault> {
     let mut sieve = Sieve::new(texts);
     let mut engine: EngineInfo = ask(host, ops::ENGINE_INFO, json!({}))
         .await
@@ -84,47 +106,80 @@ pub(crate) async fn read(
     if untold > 0 {
         tracing::warn!(count = untold, "more records of containers are not read");
     }
-    let mut rest = Rest { host, lost: false };
-    let machine = rest.machine().await;
-    let mut images = rest.ask(ops::IMAGE_LIST, json!({})).await;
-    images.iter_mut().for_each(|found| sieve.images(found));
-    let mut volumes = rest.ask(ops::VOLUME_LIST, json!({})).await;
-    volumes.iter_mut().for_each(|found| sieve.volumes(found));
-    let mut networks = rest.ask(ops::NETWORK_LIST, json!({})).await;
-    networks.iter_mut().for_each(|found| sieve.networks(found));
-    let mut usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
-    usage.iter_mut().for_each(|found| sieve.usage(found));
-    let mut problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
-    problems.iter_mut().for_each(|found| sieve.problems(found));
-    let samples = rest.samples(&listing.containers).await;
-    let load = samples
-        .iter()
-        .map(|(id, sample)| (id.clone(), load_of(former.samples.get(id), sample)))
-        .collect();
-    let addresses: Option<Addresses> = rest.ask(ops::ADDRESSES, json!({})).await;
-    let seen = seen(
-        &engine,
-        &listing,
-        usage.as_ref(),
-        machine.as_ref(),
-        former.ticks.as_ref(),
-        problems.as_deref(),
-        addresses.as_ref(),
-    );
-    former.samples = samples;
-    former.ticks = machine.and_then(|machine| machine.ticks);
-    Ok(Reading {
+    Ok(Basis {
         engine,
         listing,
-        images,
-        volumes,
-        networks,
-        usage,
-        problems,
-        load,
-        seen,
-        losses: sieve.losses(),
+        sieve,
     })
+}
+
+impl Basis<'_> {
+    pub(crate) async fn complete(
+        self,
+        host: &Host<'_>,
+        former: &mut Former,
+        server: &str,
+        until: Instant,
+    ) -> Reading {
+        let Self {
+            engine,
+            listing,
+            mut sieve,
+        } = self;
+        let mut rest = Rest {
+            host,
+            until,
+            is_lost: false,
+            late: BTreeSet::new(),
+        };
+        let machine = rest.machine().await;
+        let addresses: Option<Addresses> = rest.ask(ops::ADDRESSES, json!({})).await;
+        let mut problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
+        let mut networks: Option<Vec<Network>> = rest.ask(ops::NETWORK_LIST, json!({})).await;
+        let mut volumes: Option<Vec<Volume>> = rest.ask(ops::VOLUME_LIST, json!({})).await;
+        let mut images: Option<Vec<Image>> = rest.ask(ops::IMAGE_LIST, json!({})).await;
+        let running = running_in(&listing.containers);
+        let samples = rest.samples(&running).await;
+        let mut usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
+        if !rest.late.is_empty() {
+            tracing::warn!(
+                server,
+                late = ?rest.late,
+                "the time for a server ran out before these parts were read; their former rows stay"
+            );
+        }
+        images.iter_mut().for_each(|found| sieve.images(found));
+        volumes.iter_mut().for_each(|found| sieve.volumes(found));
+        networks.iter_mut().for_each(|found| sieve.networks(found));
+        usage.iter_mut().for_each(|found| sieve.usage(found));
+        problems.iter_mut().for_each(|found| sieve.problems(found));
+        let load = samples
+            .iter()
+            .map(|(id, sample)| (id.clone(), load_of(former.samples.get(id), sample)))
+            .collect();
+        let seen = seen(
+            &engine,
+            &listing,
+            usage.as_ref(),
+            machine.as_ref(),
+            former.ticks.as_ref(),
+            problems.as_deref(),
+            addresses.as_ref(),
+        );
+        former.follow(&running, samples, machine.and_then(|machine| machine.ticks));
+        Reading {
+            engine,
+            listing,
+            images,
+            volumes,
+            networks,
+            usage,
+            problems,
+            load,
+            seen,
+            losses: sieve.losses(),
+        }
+    }
 }
 
 pub(crate) async fn ask<R: DeserializeOwned>(host: &Host<'_>, op: &str, args: Value) -> Result<R> {
@@ -133,29 +188,40 @@ pub(crate) async fn ask<R: DeserializeOwned>(host: &Host<'_>, op: &str, args: Va
 
 struct Rest<'a> {
     host: &'a Host<'a>,
-    lost: bool,
+    until: Instant,
+    is_lost: bool,
+    late: BTreeSet<&'static str>,
 }
 
 impl Rest<'_> {
-    async fn ask<R: DeserializeOwned>(&mut self, op: &str, args: Value) -> Option<R> {
-        if self.lost {
-            return None;
-        }
-        let answer = ask(self.host, op, args).await;
-        self.kept(op, answer)
+    async fn ask<R: DeserializeOwned>(&mut self, op: &'static str, args: Value) -> Option<R> {
+        let host = self.host;
+        self.in_time(op, ask(host, op, args)).await
     }
 
     async fn machine(&mut self) -> Option<SystemInfo> {
-        let answer = self.host.system_info().await;
-        self.kept("host.system.info", answer)
+        let host = self.host;
+        self.in_time(MACHINE, host.system_info()).await
     }
 
-    async fn samples(&mut self, containers: &[Container]) -> BTreeMap<String, Sample> {
-        let running: Vec<&str> = containers
-            .iter()
-            .filter(|one| one.running && !one.is_previous)
-            .map(|one| one.id.as_str())
-            .collect();
+    async fn in_time<R>(
+        &mut self,
+        op: &'static str,
+        answer: impl Future<Output = Result<R>>,
+    ) -> Option<R> {
+        if self.is_lost {
+            return None;
+        }
+        if self.late.is_empty()
+            && let Ok(answer) = timeout_at(self.until, answer).await
+        {
+            return self.kept(op, answer);
+        }
+        self.late.insert(op);
+        None
+    }
+
+    async fn samples(&mut self, running: &[&str]) -> BTreeMap<String, Sample> {
         let mut samples = BTreeMap::new();
         for ids in running.chunks(SAMPLES_AT_ONCE) {
             let answer: Option<BTreeMap<String, Sample>> =
@@ -168,7 +234,7 @@ impl Rest<'_> {
     fn kept<R>(&mut self, op: &str, answer: Result<R>) -> Option<R> {
         answer
             .inspect_err(|error| {
-                self.lost |= error.code() == ErrorCode::Unavailable;
+                self.is_lost |= error.code() == ErrorCode::Unavailable;
                 tracing::warn!(
                     op,
                     error = %error,
@@ -177,6 +243,14 @@ impl Rest<'_> {
             })
             .ok()
     }
+}
+
+fn running_in(containers: &[Container]) -> Vec<&str> {
+    containers
+        .iter()
+        .filter(|one| one.running && !one.is_previous)
+        .map(|one| one.id.as_str())
+        .collect()
 }
 
 fn asked_for(
@@ -190,7 +264,7 @@ pub(crate) fn fault(error: &KeelError, texts: &dyn Texts) -> Fault {
     let Some(mut told) = Told::by_the_agent(error) else {
         return match error.key() {
             "host.error.policy" => plain(FaultKind::NoPolicy, NO_SECTION),
-            _ if error.code() == ErrorCode::Unavailable => plain(FaultKind::Silent, NO_ANSWER),
+            _ if error.code() == ErrorCode::Unavailable => no_answer(),
             _ => plain(FaultKind::Broken, BAD_ANSWER),
         };
     };
@@ -209,6 +283,10 @@ pub(crate) fn fault(error: &KeelError, texts: &dyn Texts) -> Fault {
         key: told.key,
         params: told.params,
     }
+}
+
+pub(crate) fn no_answer() -> Fault {
+    plain(FaultKind::Silent, NO_ANSWER)
 }
 
 fn plain(kind: FaultKind, key: &str) -> Fault {
@@ -322,7 +400,146 @@ fn whole(bytes: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+    use std::time::Duration;
+
+    use keel::sdk::serde_json;
+    use keel_containers_agent::{ContainerView, Listed, PortView, RecordView, Want};
+    use keel_containers_rules::kind::Kind;
+    use keel_containers_rules::names::{AdoptedName, Digest, ImageRef};
+    use keel_host::api::{HostExecutor, Origin};
+
     use super::*;
+
+    const MOST_FOR_ONE_ANSWER: usize = 3 * 1024 * 1024;
+
+    fn ordinary(number: u16) -> ContainerView {
+        let name = format!("shop-production-backend-{number:03}");
+        let image = format!("registry.example.com/shop/production/backend-{number:03}:1.24.3");
+        let labels = [
+            ("com.docker.compose.project", "shop-production"),
+            ("com.docker.compose.service", "backend"),
+            ("org.opencontainers.image.created", "2026-01-02T03:04:05Z"),
+            (
+                "org.opencontainers.image.description",
+                "The backend of the shop with its queue and its scheduled jobs",
+            ),
+            (
+                "org.opencontainers.image.revision",
+                "0123456789abcdef0123456789abcdef01234567",
+            ),
+            (
+                "org.opencontainers.image.source",
+                "https://git.example.com/shop/production/backend",
+            ),
+            ("org.opencontainers.image.title", "backend"),
+            ("org.opencontainers.image.version", "1.24.3"),
+        ];
+        ContainerView {
+            id: format!("{number:064x}"),
+            name: name.clone(),
+            kind: Kind::Own,
+            reasons: Vec::new(),
+            shares_ids: false,
+            drifted: false,
+            is_previous: false,
+            status: "running".to_owned(),
+            running: true,
+            health: Some("healthy".to_owned()),
+            exit_code: 0,
+            created: "2026-01-02T03:04:05.123456789Z".to_owned(),
+            started_at: "2026-01-02T03:04:06.123456789Z".to_owned(),
+            finished_at: "0001-01-01T00:00:00Z".to_owned(),
+            restarts: 0,
+            image: image.clone(),
+            labels: labels
+                .map(|(label, value)| (label.to_owned(), value.to_owned()))
+                .into(),
+            volumes: vec![format!("{name}-data"), format!("{name}-cache")],
+            networks: vec!["shop-production_default".to_owned()],
+            ports: (0..5)
+                .map(|port| PortView {
+                    address: "192.168.100.100".to_owned(),
+                    server_port: 20_000 + number * 5 + port,
+                    container_port: format!("{}/tcp", 8080 + port),
+                })
+                .collect(),
+            record: Some(RecordView {
+                number: serde_json::from_value(json!(number)).expect("a number"),
+                stack: AdoptedName::new("shop-production").ok(),
+                service: AdoptedName::new("backend").ok(),
+                name,
+                want: Want::Running,
+                reference: ImageRef::new(image).expect("an image"),
+                image: Digest::new(format!("sha256:{number:064x}")).expect("a digest"),
+                has_previous: true,
+                operation: None,
+            }),
+        }
+    }
+
+    struct Mute;
+
+    impl Texts for Mute {
+        fn text(&self, _: &str, _: &str, _: &Value) -> Option<String> {
+            None
+        }
+    }
+
+    struct Slow;
+
+    #[async_trait]
+    impl HostExecutor for Slow {
+        async fn execute(&self, _: &Origin, op: &str, args: Value) -> Result<Value> {
+            Ok(match op {
+                ops::ENGINE_INFO => json!({
+                    "kind": "docker", "version": "29.1.3", "root_dir": "/var/lib/docker",
+                    "shares_ids": true, "accepts_shared_ids": true,
+                }),
+                ops::LIST => json!({ "containers": [ordinary(1)], "missing": [], "broken": [] }),
+                ops::ADDRESSES => json!({ "addresses": [] }),
+                ops::SAMPLES => {
+                    let id = args["ids"][0].as_str().expect("a container");
+                    json!({ id: {
+                        "cpu_total": 1, "cpu_system": 10, "online_cpus": 2, "memory_usage": 9,
+                        "memory_inactive_file": 0, "memory_limit": 0,
+                    } })
+                }
+                ops::USAGE => pending().await,
+                MACHINE => json!({ "cpu": { "cores": 4 } }),
+                _ => json!([]),
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_part_that_is_late_is_left_out_and_everything_else_is_taken() {
+        let executor: &dyn HostExecutor = &Slow;
+        let host = executor.on(Origin::installation("containers", "r"));
+        let mut former = Former::default();
+        let started = Instant::now();
+        let until = started + Duration::from_secs(40);
+        let basis = begin(&host, &mut former, &Mute).await.ok();
+        let basis = basis.expect("the engine and the containers");
+        let reading = basis.complete(&host, &mut former, "s", until).await;
+        assert_eq!(started.elapsed().as_secs(), 40);
+        assert!(reading.usage.is_none() && reading.seen.images_size.is_none());
+        assert!(reading.images.is_some() && reading.volumes.is_some());
+        assert!(reading.networks.is_some() && reading.problems.is_some());
+        assert_eq!((reading.load.len(), reading.seen.cores), (1, Some(4)));
+        assert!(reading.seen.site.is_some());
+    }
+
+    #[test]
+    fn five_hundred_ordinary_containers_fit_into_one_answer_of_a_server() {
+        let listed = Listed {
+            containers: (1..=500).map(ordinary).collect(),
+            missing: Vec::new(),
+            broken: Vec::new(),
+        };
+        let size = serde_json::to_vec(&listed).expect("the listing").len();
+        assert!(size < MOST_FOR_ONE_ANSWER, "{size} bytes");
+    }
 
     #[test]
     fn the_load_is_counted_between_two_samples_and_without_the_file_cache() {
@@ -348,6 +565,36 @@ mod tests {
             load_of(Some(&sample(200, 1000)), &sample(1, 2000)).cpu,
             None
         );
+    }
+
+    #[test]
+    fn a_missed_sample_leaves_the_former_one_while_its_container_runs() {
+        let samples = |of: &[(&str, u64)]| -> BTreeMap<String, Sample> {
+            let samples = of.iter().map(|(id, cpu_total)| {
+                let sample = Sample {
+                    cpu_total: *cpu_total,
+                    cpu_system: 1,
+                    online_cpus: 1,
+                    memory_usage: 0,
+                    memory_inactive_file: 0,
+                    memory_limit: 0,
+                };
+                ((*id).to_owned(), sample)
+            });
+            samples.collect()
+        };
+        let ticks = Some(Ticks { busy: 1, total: 2 });
+        let mut former = Former::default();
+        former.follow(
+            &["a", "b", "gone"],
+            samples(&[("a", 1), ("b", 1), ("gone", 1)]),
+            ticks,
+        );
+        former.follow(&["a", "b"], samples(&[("a", 2)]), None);
+        let kept = former.samples.iter();
+        let kept: Vec<(&str, u64)> = kept.map(|(id, one)| (id.as_str(), one.cpu_total)).collect();
+        assert_eq!(kept, [("a", 2), ("b", 1)]);
+        assert_eq!(former.ticks, ticks);
     }
 
     #[test]

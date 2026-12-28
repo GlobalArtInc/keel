@@ -1706,7 +1706,7 @@
           "add_secret": "Add a secret",
           "add_variable": "Add a variable",
           "add_volume": "Add a volume",
-          "appears": "Will be created on this server:",
+          "appears": "Will be created:",
           "cancel": "Cancel",
           "cpu": "CPU cores",
           "error": {
@@ -1752,6 +1752,7 @@
           "networks_unlisted": "The list of networks could not be read: {reason}. The container can still get a network of its own",
           "own_network": "A network of its own",
           "port_local": "Only this server can open the published port, it is not reachable from outside",
+          "port_panel": "The port opens at the address of that server for websites, and only the panel is let in. While the server has no such address, only the server itself can open the port",
           "several_lines": "Several lines",
           "volumes_unlisted": "The list of volumes could not be read: {reason}. Type the name of a volume"
         },
@@ -1824,6 +1825,7 @@
         "restart.no": "Never",
         "restart.on-failure": "After a failure",
         "secrets": "Secrets",
+        "server": "Server",
         "serverPort": "Port on the server",
         "status": {
           "created": "Created",
@@ -2081,6 +2083,7 @@
           "title": "Pull an image"
         },
         "reference": "Image",
+        "server": "Server",
         "state": {
           "kept": "Kept for rollback",
           "ready": "Ready for an update",
@@ -2123,7 +2126,8 @@
         "name": "Name",
         "page": {
           "main": "Network"
-        }
+        },
+        "server": "Server"
       },
       "refusal": {
         "capability_both": "The capability {capability} is both given and taken away",
@@ -2365,7 +2369,8 @@
         "name": "Name",
         "page": {
           "main": "Volume"
-        }
+        },
+        "server": "Server"
       },
       "publication": {
         "action": {
@@ -2777,6 +2782,7 @@
             "volumes_stay": "Volumes stay",
             "website": {
               "follows": "{domain} follows {service}",
+              "moved": "The website passes requests to another address: {from} → {to}",
               "text": "The website passes requests to port {to}"
             },
             "why": {

@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+
 use keel_containers_engine::Kind;
 use keel_containers_rules::policy::{SITE_USERS, Span as Ids};
 use saphyr_parser::{Event, Marker, Parser, ScanError, Span};
@@ -6,6 +9,8 @@ const POLICY: &str = "policy";
 const PRODUCTS: &str = "products";
 const OWN: &str = "containers";
 const CLASSES: &str = "classes";
+pub(crate) const SITE_ADDRESS: &str = "site_address";
+pub(crate) const PANEL_ADDRESSES: &str = "panel_addresses";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Fault {
@@ -23,6 +28,54 @@ pub(crate) enum Fault {
         "the policy is not laid out the way this command can change; write this into the class containers by hand and run it again:\n\n{0}"
     )]
     Users(String),
+    #[error(
+        "the policy is not laid out the way this command can change; write this into the class containers by hand and then run systemctl try-restart keel-containers.service keel-privileged.service:\n\n{0}"
+    )]
+    Addresses(String),
+}
+
+pub(crate) struct Field {
+    name: &'static str,
+    line: String,
+    after_value: fn(&str) -> Option<&str>,
+}
+
+impl Field {
+    fn site_users(users: Ids) -> Self {
+        Self {
+            name: SITE_USERS,
+            line: site_users(users),
+            after_value: after_range,
+        }
+    }
+
+    pub(crate) fn site_address(address: IpAddr) -> Self {
+        Self {
+            name: SITE_ADDRESS,
+            line: format!("{SITE_ADDRESS}: {}", scalar(address)),
+            after_value: after_address,
+        }
+    }
+
+    pub(crate) fn panel_addresses(addresses: &BTreeSet<IpAddr>) -> Self {
+        let addresses: Vec<_> = addresses.iter().copied().map(scalar).collect();
+        Self {
+            name: PANEL_ADDRESSES,
+            line: format!("{PANEL_ADDRESSES}: [{}]", addresses.join(", ")),
+            after_value: after_addresses,
+        }
+    }
+
+    pub(crate) fn line(&self) -> &str {
+        &self.line
+    }
+}
+
+fn scalar(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => format!("\"{address}\""),
+    }
 }
 
 struct Map {
@@ -79,35 +132,72 @@ pub(crate) fn text(kind: Kind, accepts_shared_ids: bool, users: Ids, indent: usi
 }
 
 pub(crate) fn with_site_users(policy: &str, users: Ids) -> Result<String, Fault> {
-    let wanted = site_users(users);
-    let by_hand = || Fault::Users(wanted.clone());
-    let root = root(policy)?.ok_or_else(by_hand)?;
-    let class = [POLICY, PRODUCTS, OWN, CLASSES, OWN]
-        .into_iter()
-        .try_fold(&root, |map, name| map.get(name)?.inside.as_ref())
-        .ok_or_else(by_hand)?;
-    let Some(entry) = class.get(SITE_USERS) else {
-        let (place, indent) = first_line(policy, class).ok_or_else(by_hand)?;
-        let (before, after) = policy.split_at(place);
-        return Ok(format!("{before}{:indent$}{wanted}\n{after}", ""));
-    };
-    let (start, rest) = line_at(policy, entry.at).ok_or_else(by_hand)?;
-    let line = rest.lines().next().unwrap_or_default();
-    let (key, _) = line
-        .char_indices()
-        .nth(entry.at.col())
-        .ok_or_else(by_hand)?;
-    let length = range_after_key(&line[key..]).ok_or_else(by_hand)?;
-    let (from, to) = (start + key, start + key + length);
-    Ok([&policy[..from], &wanted, &policy[to..]].concat())
+    let field = Field::site_users(users);
+    let root = root(policy)?;
+    let changed = class_of(root.as_ref()).and_then(|class| with_field(policy, class, &field));
+    changed.ok_or(Fault::Users(field.line))
 }
 
-fn range_after_key(text: &str) -> Option<usize> {
-    let value = text.strip_prefix(SITE_USERS)?.trim_start();
-    let inside = value.strip_prefix(':')?.trim_start().strip_prefix('{')?;
+pub(crate) fn with_addresses(policy: &str, fields: &[Field]) -> Result<String, Fault> {
+    let lines: Vec<_> = fields.iter().map(Field::line).collect();
+    let mut text = policy.to_owned();
+    for field in fields.iter().rev() {
+        let root = root(&text)?;
+        let changed = class_of(root.as_ref()).and_then(|class| {
+            first_line(&text, class)?;
+            with_field(&text, class, field)
+        });
+        text = changed.ok_or_else(|| Fault::Addresses(lines.join("\n")))?;
+    }
+    Ok(text)
+}
+
+fn class_of(root: Option<&Map>) -> Option<&Map> {
+    [POLICY, PRODUCTS, OWN, CLASSES, OWN]
+        .into_iter()
+        .try_fold(root?, |map, name| map.get(name)?.inside.as_ref())
+}
+
+fn with_field(policy: &str, class: &Map, field: &Field) -> Option<String> {
+    let wanted = field.line();
+    let Some(entry) = class.get(field.name) else {
+        let (place, indent) = first_line(policy, class)?;
+        let (before, after) = policy.split_at(place);
+        return Some(format!("{before}{:indent$}{wanted}\n{after}", ""));
+    };
+    let (start, rest) = line_at(policy, entry.at)?;
+    let line = rest.lines().next().unwrap_or_default();
+    let (key, _) = line.char_indices().nth(entry.at.col())?;
+    let value = line[key..].strip_prefix(field.name)?.trim_start();
+    let left = (field.after_value)(value.strip_prefix(':')?.trim_start())?;
+    let (from, to) = (start + key, start + line.len() - left.len());
+    Some([&policy[..from], wanted, &policy[to..]].concat())
+}
+
+fn after_range(value: &str) -> Option<&str> {
+    let inside = value.strip_prefix('{')?;
     let end = inside.find(['{', '}', '#'])?;
-    let rest = inside[end..].strip_prefix('}')?;
-    Some(text.len() - rest.len())
+    inside[end..].strip_prefix('}')
+}
+
+fn after_address(value: &str) -> Option<&str> {
+    let quote = value.chars().next().filter(|first| "\"'".contains(*first));
+    let inside = quote.map_or(Some(value), |quote| value.strip_prefix(quote))?;
+    let left = inside.trim_start_matches(is_of_address);
+    if left.len() == inside.len() {
+        return None;
+    }
+    quote.map_or(Some(left), |quote| left.strip_prefix(quote))
+}
+
+fn after_addresses(value: &str) -> Option<&str> {
+    let is_inside = |one: char| is_of_address(one) || " \t,\"'".contains(one);
+    let left = value.strip_prefix('[')?.trim_start_matches(is_inside);
+    left.strip_prefix(']')
+}
+
+fn is_of_address(one: char) -> bool {
+    one.is_ascii_hexdigit() || matches!(one, '.' | ':')
 }
 
 pub(crate) fn added(
@@ -269,6 +359,57 @@ mod tests {
         ] {
             let refused = with_site_users(&class(inside), users());
             assert!(matches!(refused, Err(Fault::Users(_))), "{inside:?}");
+        }
+    }
+
+    #[test]
+    fn the_addresses_are_changed_or_added_and_nothing_else_is() {
+        let class = |inside: &str| {
+            format!(
+                "# тест\npolicy:\n  products:\n    containers:\n      classes:\n        containers:{inside}\n"
+            )
+        };
+        let address = |text: &str| text.parse::<IpAddr>().unwrap();
+        let panels = BTreeSet::from(["fd00::1", "10.20.0.2", "10.20.0.1"].map(address));
+        let fields = [
+            Field::site_address(address("10.20.0.5")),
+            Field::panel_addresses(&panels),
+        ];
+        let site = "site_address: 10.20.0.5";
+        let list = "panel_addresses: [10.20.0.1, 10.20.0.2, \"fd00::1\"]";
+        let at = "\n          ";
+        for (before, after) in [
+            (
+                format!("{at}# т{at}engine: auto # т"),
+                format!("{at}# т{at}{site}{at}{list}{at}engine: auto # т"),
+            ),
+            (
+                format!("{at}panel_addresses: []   # т{at}allow: []{at}site_address: '::1' # т"),
+                format!("{at}{list}   # т{at}allow: []{at}{site} # т"),
+            ),
+            (
+                format!(
+                    "{at}site_address:  127.0.0.1{at}panel_addresses: [ \"fd00::1\",10.0.0.1 ]"
+                ),
+                format!("{at}{site}{at}{list}"),
+            ),
+        ] {
+            let changed = with_addresses(&class(&before), &fields).unwrap();
+            assert_eq!(changed, class(&after));
+        }
+        for inside in [
+            " { site_address: 127.0.0.1, panel_addresses: [] }".to_owned(),
+            format!("{at}panel_addresses: [10.0.0.1,{at}  10.0.0.2]"),
+            format!("{at}panel_addresses:{at}  - 10.0.0.1"),
+            format!("{at}panel_addresses: &panel [10.0.0.1]"),
+            format!("{at}site_address: &site 127.0.0.1"),
+            format!("{at}engine: &site auto{at}site_address: *site"),
+        ] {
+            let refused = with_addresses(&class(&inside), &fields);
+            let Err(Fault::Addresses(lines)) = &refused else {
+                panic!("{inside:?} {refused:?}");
+            };
+            assert_eq!(*lines, format!("{site}\n{list}"));
         }
     }
 

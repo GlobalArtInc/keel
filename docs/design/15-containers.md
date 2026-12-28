@@ -354,9 +354,14 @@ there.
 The table is made from the addresses recorded with each container when it was created, recreated or
 adopted, and never from its description and the policy of today: the engine publishes a port where
 it was told to at the creation. After a change of `site_address` the ports of the containers made
-before stay closed at the old address to everyone but the panel, whether they run or not. Such a
-container is not started again (`containers.failed.address_changed`); recreating it moves it to the
-new address.
+before stay closed at the old address to everyone but the panel, whether they run or not, and to the
+panel too when `panel_addresses` has none of that family. Such a container is not started again
+(`containers.failed.address_changed`). Recreating it moves a port without an address of its own to
+the new address. A port whose description names the old address stays there and is open to everyone
+from then on, for that address is no longer the one for sites; the panel does not ask about it.
+
+Rule 2 also holds for a port that was opened to everyone on an address before it became
+`site_address`: neighbours lose it, and get it back when `site_address` moves on.
 
 - **The addresses of the panel are taken only from `agent.yaml` of this server.** Root writes them
   when the server is connected. An empty list refuses publication from this server. The frame of an
@@ -426,10 +431,13 @@ The ports of a single container of Keel on the server of the panel are added, ch
 and removed in the panel (`containers.container.port.*`, section 19). The ports of a service of a stack
 are in the file of the stack, and those of a container somebody else made are not touched.
 
-- A new port is always TCP and stands on `127.0.0.1`. Opening it to the internet is a step of its own:
-  the port moves from `127.0.0.1` to one address out of those the agent tells of at that moment. The
-  panel refuses every other address, and `0.0.0.0`, `::`, a loopback and a multicast one even if the
-  agent named it. Closing brings the port back to `127.0.0.1`.
+- A new port is always TCP and stands on `127.0.0.1` of the server of the panel. For another server the
+  panel sends a port that is closed to the world, a new one or one just closed, without an address, and
+  the agent puts it on its `site_address`. Opening it to the internet is a step of its own: the port
+  moves from there to one address out of those the agent tells of at that moment. The panel refuses
+  every other address, and `0.0.0.0`, `::`, a loopback and a multicast one even if the agent named it.
+  Closing brings the port back to where a new one stands. A change of the numbers keeps the address, and
+  a port of another server that has none is sent without one again.
 - A port is open or closed by where it stands and not by a rule of nftables. The engine writes the
   address into the container, so it holds without Keel, after a restart of the server and with any
   firewall, and the list shows what the engine does. A port behind a rule would be open to everyone for
@@ -972,6 +980,30 @@ with a restart of a running `keel-privileged.service`, so one cut short is made 
 put in as text, so every other byte of the file stays; a file laid out in another way is refused with
 the lines to add by hand.
 
+**Who says where the ports for sites stand.** `keel containers address --site <address>
+--panel <address>[,<address>…]`, run by root on the server. It writes `site_address` and
+`panel_addresses` and nothing else; no operation of the panel does, or a break-in into the panel would
+open the ports of the server.
+
+- Refused before anything changes: a `--site` that is neither private nor loopback, or is not on an
+  interface of the server; a `--panel` that is not private; a `--site` other than loopback without
+  `--panel`, or with none of its family; a policy that does not load or has no section. The address
+  of the server itself is a valid `--panel`: the server of the panel is such a one.
+- `--site=127.0.0.1` is the way back. Without `--panel` it leaves `panel_addresses` as they are.
+- The file is replaced the way the setup does it: the new one is loaded and compared before it takes
+  the place of the old one, which is kept as `agent.yaml.before-containers`. Every other byte stays. A
+  class in braces, a list over several lines or an anchor is refused with the lines to write by hand.
+- Then `keel-containers.service` and `keel-privileged.service` are restarted, those that run; the
+  second brings up the first, and when it still does not run the command says so. A repeat
+  says "nothing to change" and restarts nothing; so after a run that was cut between the two, or lines
+  written by hand, they are restarted by hand. `--check` shows what would be changed.
+- When `--site` becomes another address than loopback, a port already open to everyone on it is closed
+  to everyone but the panel, and the command says so (section 9).
+- When the address was another one than loopback before, the command warns of the containers whose
+  ports for sites stand there: they keep them while they run, for the panel alone or, when `--panel`
+  has none of that family, for nobody, and do not start again once they have stopped, until they are
+  recreated. A port whose description names the old address is then open to everyone there.
+
 Podman 5.4 of Debian makes its storage, `/var/lib/containers/storage`, with the mode 0755, and the
 agent does not work over an open storage. The setup makes it before the first start of Podman, or
 closes an open one, as `root:root 0700`, when it installs Podman itself or the storage holds no
@@ -998,11 +1030,27 @@ compares it with the one on the screen before confirming the server.
   authority and the registry passwords are sealed in the database of the panel. After a break-in
   into the panel the authority is replaced and the servers are connected again. After a break-in
   into a server it is revoked and the passwords that were sent to it are changed.
-- **The poll.** The job `containers.container.poll` reads a server every minute, and once right after
-  the panel has started. The start does not wait for it, and two runs never overlap. The load of a
-  processor needs two readings: until the second one a running container shows `…`. The last thing it
-  asks is `containers.addresses`, for `site` and `panel_known` (section 18). When a server refuses it,
-  the rest of the reading is taken all the same and the former two stay; an agent too old to tell them
+- **The poll.** The job `containers.container.poll` reads every server it can reach once a minute,
+  and once right after the panel has started. The start does not wait for it, and two runs never
+  overlap. Up to eight servers are read at once, those that let the time run out the last time last.
+  A server has 40 seconds to tell of its engine and its containers, and one that does not counts as
+  silent. The next time it has 10. A refusal that comes at once does not shorten the time, and the
+  time of the server of the panel is never shortened. A server that hung still gets the full 40
+  seconds in every fifth poll, each server in a minute of its own turn, and in the reading after an
+  operation, so one that is only slow comes back. The rest is read until 40 seconds have passed
+  since the beginning, the sizes on the disk last: what is not read by then keeps its former rows,
+  and the server is not silent for it. What was read is always written to the end. One server is
+  never read twice at the same time: the job passes by a server that is being read, and the reading
+  after an operation waits for its turn. A failure of one server does not stop the others, and the
+  job fails only when no server could be polled. `containers.container.polled` is called once for
+  every server that has changed, with its number in `serverId`, and the events of the lists carry
+  the same `serverId`. The minute that comes while the job still runs is skipped. More than 25
+  servers that hang every time take a minute or longer, and then the others are read every second
+  minute or rarer; when many begin to hang at once, or the panel has just started, that poll is
+  longer. The load of a processor needs two readings: until the second one a running container shows
+  `…`, and a missed reading leaves the former one for the next. The poll also asks
+  `containers.addresses`, for `site` and `panel_known` (section 18). When a server refuses it, the
+  rest of the reading is taken all the same and the former two stay; an agent too old to tell them
   counts as one that has not told.
 - **What an engine tells of itself** (kind, version, API, storage, separation of user numbers) is read
   once while its process lives. Podman looks for the packages of its programs with `dpkg-query` on
@@ -1116,7 +1164,9 @@ when a published port of the stack itself would disappear with its service, with
 `container_name` or with another port inside. A service that takes the container name of another one
 does not take its domain: the former container counts as going away, whatever ports the new one has.
 The website is not withdrawn by itself, since a slip in the file would cost its certificate. A published port that only gets another number on the server is applied,
-and `websites` in the answer lists it: `service`, `domain`, `from` and `to`. The website moves after the
+and `websites` in the answer lists it: `service`, `domain`, `from` and `to`, the numbers of the port
+before and after. When the website would lead to another address too, the row has `fromAddress` and
+`toAddress`, both as address and port, and the screen shows those. The website moves after the
 end of the operation; if the apply fails and the former container is back, it has not moved. The rows are
 part of the mark, so if a port that the apply moves or drops is published or unpublished after the look,
 the mark is another one or there is no plan any more, and the apply is refused. A caller who may not read
@@ -1232,8 +1282,8 @@ and the certificate are optional, as for any site.
 
 For an app on another server the path is visitor, nginx of the panel with the certificate, private
 network, port of the container. The port is closed to everyone but the panel server, whose address
-is written on that server and not in an operation. This leg is not encrypted, so only a private
-network or WireGuard is used; a public address is refused.
+is written on that server with `keel containers address` (section 15) and not in an operation. This
+leg is not encrypted, so only a private network or WireGuard is used; a public address is refused.
 
 ### The address of a server
 
@@ -1500,6 +1550,26 @@ it is sent to the agent, after the same check as `containers.registry.check`. If
 reach the registry, the image is asked for without the login. The right
 `containers.container.manage` is enough for all of it, the kept login, the new volumes and the new
 network included.
+
+`containers.image.pull`, `containers.volume.create`, `containers.network.create` and
+`containers.container.create` take `server`, the number of a server. Without it, or with an empty one,
+it is the server of the panel; an unknown one is refused on `server`
+(`containers.container.error.server`). The lock, the names that are taken, the volumes, the network and
+the class of the task are those of the chosen server, and a network of another server is refused on
+`network`. While the server cannot be reached the answer is `containers.server.error.no_answer`, and
+neither an operation nor a task is made. `containers.network.options` takes the server in
+`scope.server` by the same rule and offers nothing for an unknown one. The forms of an image, a volume
+and a network are read with `containers.server.defaults`, which needs no permission beside the level, so
+it closes a form to nobody. It answers `severalServers`, whether there are several and the caller may
+read them, and then `server`, the one of the panel; the field is shown only while it has a value.
+
+The screen of a new container is a view of its own and asks `containers.server.defaults` by itself,
+without waiting for the answer to show the form. With several servers its first field is the server,
+with the one of the panel chosen; without them, and after any refusal or failure of that call, there is
+no field and `server` is not sent. Another choice reads the networks again with it in `scope.server`
+and drops the chosen network, and suggests only the volumes of that server, narrowed by `serverId`.
+For another server the hint of the port says that it opens at the address of that server for websites
+to the panel alone, and to that server alone while it has no such address.
 
 `containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
 (section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual

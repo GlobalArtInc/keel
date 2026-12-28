@@ -26,6 +26,7 @@ interface AddressLine extends ShownPublication {
   service: string;
   inside: string;
   reach: string;
+  mark: string | null;
 }
 
 @Component({
@@ -75,6 +76,9 @@ interface AddressLine extends ShownPublication {
                       }
                     } @else {
                       {{ line.reach }}
+                      @if (line.mark; as mark) {
+                        <span class="detail">{{ mark }}</span>
+                      }
                     }
                   </td>
                   <td class="actions">
@@ -175,11 +179,13 @@ export class StackAddressesComponent {
     return (this.publications.published()?.rows ?? []).map((row) => {
       const member = members.get(row.container);
       const address = row.address ?? EMPTY_VALUE;
+      const isLocal = address.startsWith(LOOPBACK);
       return {
         key: row.id,
         service: member?.service ?? member?.name ?? row.containerName,
         inside: row.port,
-        reach: address.startsWith(LOOPBACK) ? this.t(KEYS.serverOnly) : address,
+        reach: isLocal ? this.t(KEYS.serverOnly) : address,
+        mark: !isLocal && row.forWebsites ? this.t(CONTAINER_KEYS.reachPanel) : null,
         ...this.publications.shownOf(row),
       };
     });

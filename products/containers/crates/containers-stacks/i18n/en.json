@@ -295,6 +295,7 @@
           "volumes_stay": "Volumes stay",
           "website": {
             "follows": "{domain} follows {service}",
+            "moved": "The website passes requests to another address: {from} → {to}",
             "text": "The website passes requests to port {to}"
           },
           "why": {

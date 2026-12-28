@@ -425,6 +425,18 @@
             "format": "uint16",
             "minimum": 0,
             "maximum": 65535
+          },
+          "fromAddress": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "toAddress": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
