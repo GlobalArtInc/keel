@@ -14,13 +14,15 @@ use super::transaction;
 const VERSION: &str = "version";
 const SUPERSEDED: &str = "superseded";
 
-const STANDING: &str = "SELECT node.state, node.removed_at IS NOT NULL AS removed, \
-    held.ended_as, held.ended_at IS NOT NULL AS ended, \
-    held.not_after > $3 AND authority.state = 'current' AS valid \
+const STANDING: &str = "SELECT held.node_id, node.state, node.approved_at IS NOT NULL AS approved, \
+    node.removed_at IS NOT NULL AS removed, held.ended_as, held.ended_at IS NOT NULL AS ended, \
+    held.not_after > $2 AND authority.state = 'current' AS valid \
     FROM cluster_certificate held \
     JOIN cluster_authority authority ON authority.id = held.authority_id \
     JOIN cluster_node node ON node.id = held.node_id \
-    WHERE held.fingerprint = $1 AND held.node_id = $2";
+    WHERE held.fingerprint = $1";
+const UNLISTED: &str = "SELECT kind = 'local' AS local, \
+    state = 'revoked' OR removed_at IS NOT NULL AS gone FROM cluster_node WHERE id = $1";
 const LOCK: &str = "SELECT 1 FROM cluster_node WHERE id = $1 FOR UPDATE";
 const KNOWN: &str = "INSERT INTO cluster_link (node_id) VALUES ($1) ON CONFLICT DO NOTHING";
 const NUMBERS: &str =
@@ -36,17 +38,24 @@ const LOST: &str = "UPDATE cluster_link SET lost_at = COALESCE(lost_at, $3), rea
 const LEFT: &str = "UPDATE cluster_link SET lost_at = COALESCE(seen_at, $1), reason = $2, \
     agent_up = false WHERE lost_at IS NULL AND session_issued > 0";
 
+macro_rules! its_certificate {
+    () => {
+        "cluster_node node, cluster_certificate held, cluster_authority authority \
+         WHERE link.node_id = $1 AND link.session_issued = $2 \
+         AND node.id = link.node_id AND node.state = 'active' AND node.removed_at IS NULL \
+         AND held.fingerprint = $3 AND held.node_id = link.node_id \
+         AND held.ended_as IS NULL AND held.ended_at IS NULL AND held.not_after > $4 \
+         AND authority.id = held.authority_id AND authority.state = 'current'"
+    };
+}
+
 macro_rules! while_it_holds_its_certificate {
     ($set:literal) => {
         concat!(
             "UPDATE cluster_link link SET ",
             $set,
-            " FROM cluster_node node, cluster_certificate held, cluster_authority authority \
-             WHERE link.node_id = $1 AND link.session_issued = $2 \
-             AND node.id = link.node_id AND node.state = 'active' AND node.removed_at IS NULL \
-             AND held.fingerprint = $3 AND held.node_id = link.node_id \
-             AND held.ended_as IS NULL AND held.ended_at IS NULL AND held.not_after > $4 \
-             AND authority.id = held.authority_id AND authority.state = 'current'"
+            " FROM ",
+            its_certificate!()
         )
     };
 }
@@ -58,7 +67,21 @@ const PROVEN: &str = while_it_holds_its_certificate!(
     "seen_at = $4, lost_at = NULL, reason = NULL, agent_up = $5, clock_ms = $6, \
      session_proven = $2, connected_at = $4"
 );
-const FACTS: &str = while_it_holds_its_certificate!("agent = $5, facts_json = $6");
+const FACTS: &str = concat!(
+    "WITH present AS (SELECT link.node_id, link.agent IS DISTINCT FROM $5 \
+     OR (link.facts_json - 'uptimeMs') IS DISTINCT FROM ($6 - 'uptimeMs') AS differs \
+     FROM cluster_link link, ",
+    its_certificate!(),
+    " FOR UPDATE OF link), told AS (UPDATE cluster_link link SET agent = $5, facts_json = $6 \
+     FROM present WHERE link.node_id = present.node_id) SELECT differs FROM present"
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Standing {
+    Holds,
+    Unlisted,
+    Refused(Refusal),
+}
 
 pub(super) struct Numbers {
     pub(super) issued: i64,
@@ -71,38 +94,56 @@ pub(super) struct Carried<'a> {
     pub(super) fingerprint: Fingerprint,
 }
 
-pub(super) async fn refusal(
+pub(super) async fn standing(
     db: &Db,
     node: &str,
     fingerprint: Fingerprint,
     now: DateTime<Utc>,
-) -> Result<Option<Refusal>> {
+) -> Result<Standing> {
     let asked = Statement::from_sql_and_values(
         DbBackend::Postgres,
         STANDING,
-        [fingerprint.to_string().into(), node.into(), now.into()],
+        [fingerprint.to_string().into(), now.into()],
     );
     let Some(found) = db.query_one(asked).await? else {
-        return Ok(Some(Refusal::Unknown));
+        return unlisted(db, node).await;
     };
+    if found.try_get::<String>("", "node_id")? != node {
+        return Ok(Standing::Refused(Refusal::Unknown));
+    }
     let state: NodeState = found.try_get::<String>("", "state")?.parse()?;
+    let is_returning = state == NodeState::Pending && found.try_get("", "approved")?;
     let ended_as: Option<String> = found.try_get("", "ended_as")?;
     let ended = ended_as.is_some() || found.try_get("", "ended")?;
     Ok(
         if state == NodeState::Revoked || found.try_get("", "removed")? {
-            Some(Refusal::Revoked)
+            Standing::Refused(Refusal::Revoked)
         } else if ended_as.as_deref() == Some(SUPERSEDED) {
-            Some(Refusal::Superseded)
+            Standing::Refused(Refusal::Superseded)
         } else if ended {
-            Some(Refusal::Revoked)
+            Standing::Refused(Refusal::Revoked)
         } else if !found.try_get::<bool>("", "valid")? {
-            Some(Refusal::Unknown)
-        } else if state == NodeState::Active {
-            None
+            Standing::Refused(Refusal::Unknown)
+        } else if state == NodeState::Active || is_returning {
+            Standing::Holds
         } else {
-            Some(Refusal::Waiting)
+            Standing::Refused(Refusal::Waiting)
         },
     )
+}
+
+async fn unlisted(db: &Db, node: &str) -> Result<Standing> {
+    let asked = Statement::from_sql_and_values(DbBackend::Postgres, UNLISTED, [node.into()]);
+    let Some(found) = db.query_one(asked).await? else {
+        return Ok(Standing::Unlisted);
+    };
+    Ok(if found.try_get("", "local")? {
+        Standing::Refused(Refusal::Unknown)
+    } else if found.try_get("", "gone")? {
+        Standing::Refused(Refusal::Revoked)
+    } else {
+        Standing::Unlisted
+    })
 }
 
 pub(super) async fn lock(tx: &Db, node: &str) -> Result<()> {
@@ -195,7 +236,7 @@ pub(super) async fn told(
     carried: &Carried<'_>,
     facts: Value,
     now: DateTime<Utc>,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let values = [
         carried.node.into(),
         carried.number.into(),
@@ -204,7 +245,9 @@ pub(super) async fn told(
         version(&facts).into(),
         facts.into(),
     ];
-    Ok(affected(db, FACTS, values).await? > 0)
+    let asked = Statement::from_sql_and_values(DbBackend::Postgres, FACTS, values);
+    let present = db.query_one(asked).await?;
+    Ok(present.map(|row| row.try_get("", "differs")).transpose()?)
 }
 
 pub(super) async fn lost(db: &Db, loss: &Loss) -> Result<()> {

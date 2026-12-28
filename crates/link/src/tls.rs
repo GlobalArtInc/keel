@@ -89,12 +89,14 @@ pub enum Accepted<IO> {
 
 pub struct NodeStream<IO> {
     pub node: String,
+    pub public_key: PublicKey,
     pub fingerprint: Fingerprint,
     pub stream: ServerStream<IO>,
 }
 
 pub struct PanelTls {
     instance: String,
+    authority: Fingerprint,
     now: Now,
     acceptor: TlsAcceptor,
     nodes_only: TlsAcceptor,
@@ -114,14 +116,16 @@ impl PanelTls {
             &[NODE_ALPN, ENROL_ALPN],
             now.clone(),
         )?;
-        Ok(Self::of(authority.instance(), config, now))
+        let fingerprint = authority.fingerprint();
+        Ok(Self::of(authority.instance(), fingerprint, config, now))
     }
 
-    fn of(instance: &str, config: ServerConfig, now: Now) -> Self {
+    fn of(instance: &str, authority: Fingerprint, config: ServerConfig, now: Now) -> Self {
         let mut nodes_only = config.clone();
         nodes_only.alpn_protocols = vec![NODE_ALPN.to_vec()];
         Self {
             instance: instance.to_owned(),
+            authority,
             now,
             acceptor: Arc::new(config).into(),
             nodes_only: Arc::new(nodes_only).into(),
@@ -130,6 +134,10 @@ impl PanelTls {
 
     pub fn instance(&self) -> &str {
         &self.instance
+    }
+
+    pub fn authority(&self) -> Fingerprint {
+        self.authority
     }
 
     pub(crate) fn now(&self) -> &Now {
@@ -327,9 +335,11 @@ where
 
 fn named<IO>(stream: ServerStream<IO>, instance: &str) -> Result<NodeStream<IO>, TlsError> {
     let certificate = leaf(stream.get_ref().1.peer_certificates())?;
+    let public_key = x509::public_key(certificate)?;
     Ok(NodeStream {
         node: node_of(certificate, instance)?,
-        fingerprint: x509::fingerprint(certificate)?,
+        fingerprint: public_key.fingerprint(),
+        public_key,
         stream,
     })
 }
@@ -594,7 +604,9 @@ mod tests {
             &[NODE_ALPN, ENROL_ALPN],
             at(SystemTime::now()),
         );
-        PanelTls::of(&identity.instance, config.unwrap(), at(SystemTime::now()))
+        let root = Fingerprint::of_certificate(&identity.root).unwrap();
+        let now = at(SystemTime::now());
+        PanelTls::of(&identity.instance, root, config.unwrap(), now)
     }
 
     fn showing(
@@ -606,7 +618,7 @@ mod tests {
         let signer = provider().key_provider.load_private_key(key.der()).unwrap();
         let mut config = ServerConfig::clone(honest.acceptor.config());
         config.cert_resolver = Arc::new(SingleCertAndKey::from(CertifiedKey::new(chain, signer)));
-        PanelTls::of(&honest.instance, config, honest.now)
+        PanelTls::of(&honest.instance, honest.authority, config, honest.now)
     }
 
     fn panel_named(authority: &Authority, names: &[String]) -> PanelTls {
@@ -695,6 +707,7 @@ mod tests {
         };
         assert_eq!(shown.node, FIRST);
         assert_eq!(shown.fingerprint, identity.key.fingerprint());
+        assert_eq!(&shown.public_key, identity.key.public_key());
     }
 
     #[tokio::test]
@@ -839,7 +852,8 @@ mod tests {
             &[ENROL_ALPN],
             at(SystemTime::now()),
         );
-        let forged = PanelTls::of(INSTANCE, config.unwrap(), at(SystemTime::now()));
+        let now = at(SystemTime::now());
+        let forged = PanelTls::of(INSTANCE, ours.fingerprint(), config.unwrap(), now);
         let (accepted, connected) = enrol(&forged, &newcomer).await;
         let refused = distrust(connected);
         assert!(

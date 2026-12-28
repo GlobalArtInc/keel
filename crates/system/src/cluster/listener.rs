@@ -83,8 +83,12 @@ impl Listener {
     }
 
     fn note(&self, address: SocketAddr, served: Result<(), String>) {
-        *self.failed() = served.err().map(|reason| {
-            tracing::error!(%address, reason, "the panel cannot listen for its nodes");
+        let mut failed = self.failed();
+        let former = failed.take();
+        *failed = served.err().map(|reason| {
+            if former.is_none_or(|former| former.reason != reason) {
+                tracing::error!(%address, reason, "the panel cannot listen for its nodes");
+            }
             Failed { address, reason }
         });
     }

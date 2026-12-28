@@ -147,9 +147,10 @@ administrator gave, the installation is the one the panel proved to be, and the 
 issued by that authority to that node for the key this server made. Anything else is an error, and
 nothing of it reaches the disk.
 
-The panel agrees to `keel-enrol/1` only while somebody is invited, or was approved and has not used
-the certificate yet, since a server whose connection broke between the two asks for it again;
-otherwise the handshake itself fails, and a stranger learns nothing. While it does, anybody on the network may connect, so:
+The panel agrees to `keel-enrol/1` only while somebody is invited, or was approved within the last day
+and has not used the certificate yet, since a server whose connection broke between the two asks for it
+again; otherwise the handshake itself fails, and a stranger learns nothing. While it does, anybody on the
+network may connect, so:
 
 | What | Limit |
 |------|-------|
@@ -244,7 +245,11 @@ that key before it keeps it. It then ends the session and calls with the new one
 beat makes the new certificate the only one, and a `renew` that comes before it waits for it. A node
 that could not write the key down does not answer; the panel holds a renewal open for 5 minutes and may
 then ask again. When the panel answers `unknown` to the new certificate, and to nothing else, the node
-shows the former one once more, and if that is recorded, the new one is forgotten.
+shows the former one once more, and if that is recorded, the new one is forgotten. `waiting` is the other
+answer to a certificate the panel does not know
+([A certificate the database does not know](#a-certificate-the-database-does-not-know)), and it is a duty
+of the service on the node to take it for the same: whoever hears `waiting` to the new certificate tries
+the former one.
 
 **What a hostile node or stranger can take.** Every connection to the port is a stranger until it has
 shown a certificate, and every node may have been broken into:
@@ -982,7 +987,7 @@ server. `cluster.node.approve` takes the fingerprint that was looked at, not onl
 when another server has taken the place of the first in the meantime, the answer is a conflict and nobody
 gets a certificate. A node that is invited again stays `active` until the new server is approved, so
 an invitation alone never takes a working node away. A `pending` node whose server was not approved within
-the 30 minutes is shown as `invited` again.
+the 30 minutes is shown as `invited` again, unless it was approved before.
 
 `waits` tells, in the list and in the card alike, that a server has shown the key and an administrator has
 to decide. It is present and true only then. The state alone does not tell it: a node that was invited again
@@ -1061,8 +1066,8 @@ takes the cluster over from a newer panel. All three lead to one function, which
 - moves the term to the largest of the stored one plus 1, the one it was told of plus 1, and the
   present time, so it grows even when the clock went back;
 - forgets the newer panel, if there was one;
-- closes every open request, and a `pending` node is `invited` again: the copy may hold a request that was
-  refused after it was made;
+- closes every open request, and a `pending` node is again what it was, `invited` or `active`: the copy may
+  hold a request that was refused after it was made;
 - writes when it happened, which `restored_at` tells the products;
 - puts every remote node in doubt as `restored`. A node may have been removed or revoked after the
   copy was made, and the restored database knows nothing of it, so an administrator confirms each.
@@ -1100,6 +1105,37 @@ approval that cannot come; one that was approved before does not get its certifi
 Taking access away always works, so a server can still be refused and a node revoked, and nodes can be
 renamed, confirmed and read.
 
+### A certificate the database does not know
+
+A database may be older than a certificate it stands for: the node was approved, or its certificate
+renewed, after the copy was made. Such a certificate passes the handshake, because the authority is the
+same, and its row is missing. The panel does not let the node in on the strength of the handshake alone,
+since the lost part of the database may have held a revocation too. It asks the administrator instead:
+
+- a node the database knows becomes `pending`, and a number it does not know gets a row of its own, named by
+  the number until somebody renames it;
+- the open request carries the public key of the certificate, what the node said of its server, and `keep`,
+  because the authority itself vouches for the number. It has no key of an invitation;
+- the node hears `waiting` and calls again every minute. Every call makes the 30 minutes of the request start
+  over, and approving it lists the key the node has already, so the next call is let in.
+
+| Who shows a certificate without a row | Answer | Request |
+|---------------------------------------|--------|---------|
+| a node that was revoked or removed | `revoked` | none |
+| anybody, when the certificate is of a former authority or has run out | `unknown` | none |
+| a node with a proof of a higher term, or any node of a panel that was replaced | `panel` | none: the newer panel issued it |
+| a node whose other session answers | `copied`, and the node is in doubt | none |
+| a server an administrator has rejected | `unknown` | none, or it would be there again a minute later |
+| a node with an open invitation | `waiting` | none; the invitation stays as it is |
+| any other | `waiting` | its own; of two such certificates of one node the last one shown |
+
+Rejecting the request, inviting the node again and revoking it end the request, and a node that was approved
+before is `active` again in the first two cases. There is one more way back. A node in the middle of a renewal has two
+certificates, and the database may lack only the newer: it hears `waiting`, shows the former one and is let
+in, `pending` or not. The first beat of that session withdraws the request and makes the node `active`,
+because the machine that asked is the one that is here. A request an administrator has decided, and one with
+the key of an invitation, are never withdrawn.
+
 What the source writes into the archive is the term, for people to read: the hook does not depend on
 it, since a damaged file must not keep the nodes from the doubt. On a database this binary has not
 migrated yet it writes no term, and the backup is taken.
@@ -1108,10 +1144,12 @@ A transaction that locks more than one of these takes them in this order: `clust
 authority, the node, its request, its certificates, its link. The request is found by its key or its
 number without a lock, and is read again under its own lock once the node is held. Whoever may write
 `cluster_state` later in the transaction locks it for the write at once: two transactions that both hold
-it shared would wait for each other. A greeting holds the state shared, then the authority, the node and
-its link. When what the node shows has to change the state, the greeting gives up all of it, begins again
+it shared would wait for each other. A greeting holds the state and the authority shared, so greetings do
+not wait for each other, then the node and its link, or the node and its request when the certificate is not
+known. When what the node shows has to change the state, the greeting gives up all of it, begins again
 with the state locked for the write and decides anew. A beat locks the link alone, the first one of a
-session the certificate before it. The end of a session locks the link.
+session the certificate before it, and when there is a request to withdraw, the node and the request before
+that. The end of a session locks the link.
 
 ## Doubt
 
@@ -1135,8 +1173,9 @@ There are two doubts, and they differ in who can lift them:
 3. *The other one answers.* A node calls while it has a session. When the start of the service it names is
    the one of that session, it is the same service, and the old session is closed. Otherwise the panel
    sends an `ask` over the old session and waits for 5 seconds: an answer means that both are there, and the
-   caller is refused as `copied`; silence means that the old connection is dead, and it is closed. The panel
-   does not ask whether the server has started again, since a copy could say the same.
+   caller is refused as `copied`; silence means that the old connection is dead, and it is closed. An answer
+   is good for 5 seconds, so callers with a copied disk cannot keep the original busy with questions. The
+   panel does not ask whether the server has started again, since a copy could say the same.
 
 A session without a beat yet proves nothing by its silence, because the node may still be writing the
 number to a slow disk. Such a session is not asked; the number and its proof decide, and the session
@@ -1206,7 +1245,9 @@ Written with its step.
 | the database, while a node is greeted | nobody is let in; the panel tries again every second for 15 seconds, then the node calls again |
 | the database, while a server enrols | the server goes on waiting |
 | the database, at the end of a session | the end is written later; the panel tries again every 5 seconds |
+| the database, while the facts of an agent are written | they are kept with the session and written with the next beat |
 | the certificate, the node or the authority is taken away, by a function or in the database itself | the next beat is not recorded, and the session ends as `revoked` |
+| the node was given a later number | the next beat of the session before it is not recorded, and that session ends as `replaced` |
 | the port is taken | the problem `cluster.listen`; the panel works on without its nodes |
 | the panel stops | every node hears `stopped`; the panel waits up to 5 seconds for them to leave |
 | the panel is killed | the next start writes the last beat as the time the node was lost |

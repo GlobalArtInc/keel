@@ -43,12 +43,20 @@ impl Authorities {
         Self { cipher, instance }
     }
 
-    pub async fn current(&self, db: &Db, now: DateTime<Utc>) -> Result<Option<Current>> {
-        let found = match held(db).await? {
-            None => held(db).await?,
-            found => found,
+    pub(super) async fn shared(&self, tx: &Db) -> Result<Option<Current>> {
+        transaction(tx)?;
+        let Some(row) = present(tx, LockType::Share).await? else {
+            return Ok(None);
         };
-        let Some(row) = found else {
+        let authority = self.opened(&row)?;
+        Ok(Some(Current {
+            id: row.id,
+            authority,
+        }))
+    }
+
+    pub async fn current(&self, db: &Db, now: DateTime<Utc>) -> Result<Option<Current>> {
+        let Some(row) = present(db, LockType::NoKeyUpdate).await? else {
             return Ok(None);
         };
         match self.opened(&row) {
@@ -121,10 +129,17 @@ impl Authorities {
     }
 }
 
-async fn held(db: &Db) -> Result<Option<authority::Model>> {
+async fn present(db: &Db, lock: LockType) -> Result<Option<authority::Model>> {
+    match held(db, lock).await? {
+        None => held(db, lock).await,
+        found => Ok(found),
+    }
+}
+
+async fn held(db: &Db, lock: LockType) -> Result<Option<authority::Model>> {
     Ok(authority::Entity::find()
         .filter(authority::Column::State.eq(authority::CURRENT))
-        .lock(LockType::NoKeyUpdate)
+        .lock(lock)
         .one(db)
         .await?)
 }

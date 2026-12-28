@@ -3,9 +3,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use keel_link::message::{Apply, Beat, EnrolRefusal, Hello, Refusal};
+use keel_link::message::{Apply, Beat, EnrolRefusal, Hello, Kept, Refusal};
 use keel_link::panel::{Applied, Beaten, Gate, Greeting, Session, Shown};
-use keel_link::pki::Fingerprint;
+use keel_link::pki::{Authority, Fingerprint};
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::sea_orm::sea_query::LockType;
@@ -22,7 +22,7 @@ use super::authority::{Authorities, Current, ERROR_AUTHORITY, broken};
 use super::entity::state;
 use super::nodes::{Registry, doubt};
 use super::number::{Counted, Decision, decide};
-use super::records::{self, Carried};
+use super::records::{self, Carried, Standing};
 use super::sessions::{Live, REPLACED, Sessions};
 use super::{begin, commit, restore, rollback};
 
@@ -30,19 +30,24 @@ const SILENT: &str = "silent";
 const REVOKED: &str = "revoked";
 const FAREWELL: Duration = Duration::from_secs(5);
 const FORGOTTEN: Duration = Duration::from_secs(60);
+const ASKED_AGAIN: Duration = Duration::from_secs(5);
+const DRIFT_MS: u64 = 1000;
 
 const EXPECTED: &str = "WITH valid AS ( \
-        SELECT held.not_after, held.used_at, held.ended_as, held.ended_at \
+        SELECT held.not_after, held.issued_at, held.used_at, held.ended_as, held.ended_at \
         FROM cluster_certificate held \
         JOIN cluster_authority authority ON authority.id = held.authority_id \
         WHERE authority.state = 'current' AND held.not_after > $1 \
     ), waiting AS ( \
-        SELECT expires_at AS until FROM cluster_admission \
+        SELECT key_hash, expires_at FROM cluster_admission \
         WHERE decided_at IS NULL AND expires_at > $1 \
+    ), enrolling AS ( \
+        SELECT expires_at AS until FROM waiting WHERE key_hash IS NOT NULL \
         UNION ALL \
-        SELECT not_after FROM valid \
+        SELECT LEAST(not_after, issued_at + INTERVAL '1 day') FROM valid \
         WHERE used_at IS NULL AND ended_as IS NULL AND ended_at IS NULL \
-    ) SELECT EXISTS (SELECT 1 FROM valid) AS called, (SELECT max(until) FROM waiting) AS until";
+    ) SELECT EXISTS (SELECT 1 FROM valid) OR EXISTS (SELECT 1 FROM waiting) AS called, \
+        (SELECT max(until) FROM enrolling) AS until";
 const ADDRESSES: &str = "SELECT DISTINCT link.addr FROM cluster_link link \
     JOIN cluster_node node ON node.id = link.node_id \
     WHERE node.state = 'active' AND node.removed_at IS NULL AND link.addr IS NOT NULL";
@@ -66,8 +71,36 @@ struct Expected {
 struct Applying {
     key: String,
     server: Fingerprint,
+    keep: Option<Kept>,
+    time: i64,
+    since: Instant,
     admission: Id,
     asked: Instant,
+}
+
+impl Applying {
+    fn is_repeated_by(&self, asked: &Apply, key: &str, server: Fingerprint) -> bool {
+        let waited = i64::try_from(self.since.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let time = self.time.saturating_add(waited);
+        self.key == key
+            && self.server == server
+            && self.keep == asked.keep
+            && asked.time.abs_diff(time) <= DRIFT_MS
+    }
+}
+
+struct Met<'a> {
+    shown: &'a Shown,
+    hello: &'a Hello,
+    is_copy: bool,
+    lock: LockType,
+}
+
+impl Met<'_> {
+    fn proven_at(&self, authority: &Authority) -> Option<i64> {
+        let proof = self.hello.proof.as_ref()?;
+        authority.proves(&self.shown.node, self.hello.session, proof.expose())
+    }
 }
 
 pub struct Keeper {
@@ -103,7 +136,7 @@ impl Keeper {
         self.lost.notified().await;
     }
 
-    pub(super) async fn look(&self) -> Result<Option<Current>> {
+    pub async fn look(&self) -> Result<Option<Current>> {
         let (db, now) = (&self.with.db, self.with.clock.now());
         let asked = Statement::from_sql_and_values(DbBackend::Postgres, EXPECTED, [now.into()]);
         let row = db
@@ -111,7 +144,7 @@ impl Keeper {
             .await?
             .ok_or_else(|| KeelError::internal(ERROR_STORED))?;
         let until: Option<DateTime<Utc>> = row.try_get("", "until")?;
-        let is_called = until.is_some() || row.try_get("", "called")?;
+        let is_called = row.try_get("", "called")?;
         let addresses = Statement::from_string(DbBackend::Postgres, ADDRESSES);
         let known = db
             .query_all(addresses)
@@ -130,17 +163,18 @@ impl Keeper {
         }
     }
 
-    pub(super) async fn note_losses(&self) -> bool {
+    pub async fn note_losses(&self) -> bool {
         let _turn = self.noting.lock().await;
-        let mut noted = true;
-        for loss in self.sessions.take_losses() {
+        let mut losses = self.sessions.take_losses().into_iter();
+        while let Some(loss) = losses.next() {
             if let Err(error) = records::lost(&self.with.db, &loss).await {
                 tracing::warn!(node = loss.node, error = %error, "the end of a session was not recorded; it is tried again");
                 self.sessions.put_back(loss);
-                noted = false;
+                losses.for_each(|loss| self.sessions.put_back(loss));
+                return false;
             }
         }
-        noted
+        true
     }
 
     pub(super) async fn stop(&self) {
@@ -172,14 +206,22 @@ impl Keeper {
 
     async fn greeted(&self, shown: &Shown, hello: &Hello) -> Result<Greeting> {
         let now = self.with.clock.now();
-        let refusal = records::refusal(&self.with.db, &shown.node, shown.fingerprint, now).await?;
-        let is_copy = match refusal {
-            None => self.is_second(hello, self.sessions.of(&shown.node)).await?,
-            Some(Refusal::Superseded) => false,
-            Some(refusal) => return Ok(Greeting::Refused(refusal)),
+        let db = &self.with.db;
+        let is_copy = match records::standing(db, &shown.node, shown.fingerprint, now).await? {
+            Standing::Holds | Standing::Unlisted => {
+                self.is_second(hello, self.sessions.of(&shown.node)).await?
+            }
+            Standing::Refused(Refusal::Superseded) => false,
+            Standing::Refused(refusal) => return Ok(Greeting::Refused(refusal)),
         };
         for lock in [LockType::Share, LockType::Update] {
-            if let Some(greeting) = self.settled(shown, hello, is_copy, lock).await? {
+            let met = Met {
+                shown,
+                hello,
+                is_copy,
+                lock,
+            };
+            if let Some(greeting) = self.settled(met).await? {
                 return Ok(greeting);
             }
         }
@@ -191,6 +233,7 @@ impl Keeper {
             session,
             fingerprint,
             beaten,
+            answered,
             ..
         }) = present
         else {
@@ -201,46 +244,51 @@ impl Keeper {
             return Ok(false);
         }
         let now = self.with.clock.now();
-        let refusal = records::refusal(&self.with.db, session.node(), fingerprint, now).await?;
-        if refusal.is_some() {
+        let standing = records::standing(&self.with.db, session.node(), fingerprint, now).await?;
+        if standing != Standing::Holds {
             session.close(REVOKED);
             return Ok(false);
         }
         if !beaten {
             return Ok(false);
         }
-        let answered = session.ask(self.with.patience).await;
-        if !answered {
+        let mut answered = answered.lock().await;
+        if answered.is_some_and(|at| at.elapsed() < ASKED_AGAIN) {
+            return Ok(true);
+        }
+        let is_there = session.ask(self.with.patience).await;
+        if is_there {
+            *answered = Some(Instant::now());
+        } else {
             session.close(SILENT);
         }
-        Ok(answered)
+        Ok(is_there)
     }
 
-    async fn settled(
-        &self,
-        shown: &Shown,
-        hello: &Hello,
-        is_copy: bool,
-        lock: LockType,
-    ) -> Result<Option<Greeting>> {
+    async fn settled(&self, met: Met<'_>) -> Result<Option<Greeting>> {
+        let Met { shown, hello, .. } = met;
         let (node, now) = (shown.node.as_str(), self.with.clock.now());
         let tx = begin(&self.with.db).await?;
-        let state: state::Model = restore::held(&tx, lock)
+        let state: state::Model = restore::held(&tx, met.lock)
             .await?
             .ok_or_else(|| KeelError::internal(ERROR_STORED))?;
         let Current { authority, .. } = self
             .with
             .authorities
-            .current(&tx, now)
+            .shared(&tx)
             .await?
             .ok_or_else(|| KeelError::conflict(ERROR_AUTHORITY))?;
         records::lock(&tx, node).await?;
-        if let Some(refusal) = records::refusal(&tx, node, shown.fingerprint, now).await? {
-            let is_copy = refusal == Refusal::Superseded;
-            let doubted = is_copy && doubt(&tx, node, Doubt::Copied, now).await?;
-            return self.refused(tx, refusal, doubted).await;
+        match records::standing(&tx, node, shown.fingerprint, now).await? {
+            Standing::Holds => {}
+            Standing::Unlisted => return self.unlisted(tx, &state, &authority, met).await,
+            Standing::Refused(refusal) => {
+                let is_copy = refusal == Refusal::Superseded;
+                let doubted = is_copy && doubt(&tx, node, Doubt::Copied, now).await?;
+                return self.refused(tx, refusal, doubted).await;
+            }
         }
-        if is_copy {
+        if met.is_copy {
             let doubted = doubt(&tx, node, Doubt::Copied, now).await?;
             return self.refused(tx, Refusal::Copied, doubted).await;
         }
@@ -251,11 +299,8 @@ impl Keeper {
             proven: numbers.proven,
             replaced: state.replaced_by.is_some(),
         };
-        let proven_at = hello
-            .proof
-            .as_ref()
-            .and_then(|proof| authority.proves(node, hello.session, proof.expose()));
-        let (term, number, changed) = match decide(counted, hello.session, proven_at) {
+        let decision = decide(counted, hello.session, met.proven_at(&authority));
+        let (term, number, changed) = match decision {
             Decision::Issue(number) => (state.term, number, false),
             Decision::CatchUp(number) => {
                 let doubted = doubt(&tx, node, Doubt::Restored, now).await?;
@@ -265,21 +310,10 @@ impl Keeper {
                 let doubted = doubt(&tx, node, Doubt::Copied, now).await?;
                 return self.refused(tx, Refusal::Copied, doubted).await;
             }
-            Decision::Newer(term) if state.replaced_by >= Some(term) => {
-                return self.refused(tx, Refusal::Panel, false).await;
-            }
-            Decision::Newer(_) | Decision::RolledBack { .. } if lock != LockType::Update => {
+            Decision::Newer(term) => return self.replaced(tx, &state, term, &met).await,
+            Decision::RolledBack { .. } if met.lock != LockType::Update => {
                 rollback(tx).await?;
                 return Ok(None);
-            }
-            Decision::Newer(term) => {
-                restore::replace(&tx, term).await?;
-                tracing::warn!(
-                    node,
-                    term,
-                    "a node has met a newer panel of this installation; this one no longer manages the cluster"
-                );
-                return self.refused(tx, Refusal::Panel, true).await;
             }
             Decision::RolledBack { term, number } => {
                 let back = restore::rolled_back(&tx, Some(term), now).await?;
@@ -306,6 +340,62 @@ impl Keeper {
         }))
     }
 
+    async fn unlisted(
+        &self,
+        tx: Db,
+        state: &state::Model,
+        authority: &Authority,
+        met: Met<'_>,
+    ) -> Result<Option<Greeting>> {
+        let (shown, now) = (met.shown, self.with.clock.now());
+        if shown.authority != authority.fingerprint() {
+            return self.refused(tx, Refusal::Unknown, false).await;
+        }
+        match met.proven_at(authority) {
+            Some(term) if term > state.term => return self.replaced(tx, state, term, &met).await,
+            _ if state.replaced_by.is_some() => {
+                return self.refused(tx, Refusal::Panel, false).await;
+            }
+            _ => {}
+        }
+        if met.is_copy {
+            let doubted = doubt(&tx, &shown.node, Doubt::Copied, now).await?;
+            return self.refused(tx, Refusal::Copied, doubted).await;
+        }
+        let (refusal, changed) = admission::returned(&tx, shown, met.hello, now).await?;
+        self.committed(tx, changed).await?;
+        if changed {
+            tracing::warn!(
+                node = shown.node,
+                "a node shows a certificate this database does not know; an administrator has to decide"
+            );
+        }
+        Ok(Some(Greeting::Refused(refusal)))
+    }
+
+    async fn replaced(
+        &self,
+        tx: Db,
+        state: &state::Model,
+        term: i64,
+        met: &Met<'_>,
+    ) -> Result<Option<Greeting>> {
+        if state.replaced_by >= Some(term) {
+            return self.refused(tx, Refusal::Panel, false).await;
+        }
+        if met.lock != LockType::Update {
+            rollback(tx).await?;
+            return Ok(None);
+        }
+        restore::replace(&tx, term).await?;
+        tracing::warn!(
+            node = met.shown.node,
+            term,
+            "a node has met a newer panel of this installation; this one no longer manages the cluster"
+        );
+        self.refused(tx, Refusal::Panel, true).await
+    }
+
     async fn refused(&self, tx: Db, refusal: Refusal, changed: bool) -> Result<Option<Greeting>> {
         if changed {
             self.committed(tx, true).await?;
@@ -315,30 +405,72 @@ impl Keeper {
         Ok(Some(Greeting::Refused(refusal)))
     }
 
-    async fn beaten(&self, live: &Live, beat: &Beat) -> Result<bool> {
-        let (carried, now) = (carried(live), self.with.clock.now());
-        if live.recorded.is_some() {
-            return records::beaten(&self.with.db, &carried, beat, now).await;
+    async fn beaten(&self, live: &Live, beat: &Beat) -> Result<Option<&'static str>> {
+        let (db, carried, now) = (&self.with.db, carried(live), self.with.clock.now());
+        let is_proven = live.recorded.is_some();
+        if is_proven && records::beaten(db, &carried, beat, now).await? {
+            return Ok(None);
         }
-        let tx = begin(&self.with.db).await?;
-        if records::proven(&tx, &carried, beat, now).await? {
-            commit(tx).await?;
-            Ok(true)
+        let tx = begin(db).await?;
+        let is_back = admission::withdraw(&tx, carried.node, carried.fingerprint, now).await?;
+        let is_recorded = if is_proven {
+            is_back && records::beaten(&tx, &carried, beat, now).await?
         } else {
-            rollback(tx).await?;
-            Ok(false)
+            records::proven(&tx, &carried, beat, now).await?
+        };
+        if is_recorded {
+            self.committed(tx, is_back).await?;
+            return Ok(None);
+        }
+        rollback(tx).await?;
+        let standing = records::standing(db, carried.node, carried.fingerprint, now).await?;
+        Ok(Some(match standing {
+            Standing::Holds => REPLACED,
+            Standing::Unlisted | Standing::Refused(_) => REVOKED,
+        }))
+    }
+
+    async fn tell(&self, session: &Session) {
+        let node = session.node();
+        let Some(live) = self
+            .sessions
+            .of(node)
+            .filter(|live| live.session == *session)
+        else {
+            return;
+        };
+        let Some(facts) = self.sessions.untold(session) else {
+            return;
+        };
+        let now = self.with.clock.now();
+        let told = records::told(&self.with.db, &carried(&live), Value::clone(&facts), now).await;
+        match told {
+            Ok(Some(differs)) => {
+                self.sessions.told(session, &facts);
+                if differs {
+                    self.with.registry.changed();
+                }
+            }
+            Ok(None) => tracing::debug!(
+                node,
+                "the facts of a session that is over were not recorded"
+            ),
+            Err(error) => {
+                tracing::warn!(node, error = %error, "the facts of the agent of a node were not recorded; they are tried again");
+            }
         }
     }
 
     async fn applied(&self, asked: &Apply, from: SocketAddr) -> Result<Verdict> {
         let (db, instance) = (&self.with.db, &self.with.instance);
         let (key, server) = (hash(asked.key.expose()), asked.public_key.fingerprint());
+        let since = Instant::now();
         let known = {
             let mut applying = locked(&self.applying);
             applying.retain(|_, other| other.asked.elapsed() < FORGOTTEN);
             applying
                 .get_mut(&from)
-                .filter(|other| other.key == key && other.server == server)
+                .filter(|other| other.is_repeated_by(asked, &key, server))
                 .map(|other| {
                     other.asked = Instant::now();
                     other.admission
@@ -357,6 +489,9 @@ impl Keeper {
                 Applying {
                     key,
                     server,
+                    keep: asked.keep.clone(),
+                    time: asked.time,
+                    since,
                     admission,
                     asked: Instant::now(),
                 },
@@ -394,18 +529,26 @@ impl Gate for Keeper {
             return Beaten::Close(REPLACED.to_owned());
         };
         match self.beaten(&live, beat).await {
-            Ok(true) => {
+            Ok(None) => {
                 if self.sessions.record(session, records::is_up(beat)) {
                     self.with.registry.changed();
                 }
+                self.tell(session).await;
                 Beaten::Recorded
             }
-            Ok(false) => {
-                tracing::warn!(
-                    node,
-                    "the certificate of a session no longer holds; the session ends"
-                );
-                Beaten::Close(REVOKED.to_owned())
+            Ok(Some(reason)) => {
+                if reason == REPLACED {
+                    tracing::info!(
+                        node,
+                        "a later number was given to the node; the session ends"
+                    );
+                } else {
+                    tracing::warn!(
+                        node,
+                        "the certificate of a session no longer holds; the session ends"
+                    );
+                }
+                Beaten::Close(reason.to_owned())
             }
             Err(error) => {
                 tracing::warn!(node, error = %error, "a signal of a node was not recorded");
@@ -414,22 +557,9 @@ impl Gate for Keeper {
         }
     }
 
-    async fn facts(&self, node: &str, session: &Session, facts: Value) {
-        let Some(live) = self
-            .sessions
-            .of(node)
-            .filter(|live| live.session == *session)
-        else {
-            return;
-        };
-        let now = self.with.clock.now();
-        match records::told(&self.with.db, &carried(&live), facts, now).await {
-            Ok(true) => self.with.registry.changed(),
-            Ok(false) => tracing::debug!(node, "the facts of a session that is over were dropped"),
-            Err(error) => {
-                tracing::warn!(node, error = %error, "the facts of the agent of a node were not recorded");
-            }
-        }
+    async fn facts(&self, _: &str, session: &Session, facts: Value) {
+        self.sessions.tell(session, facts);
+        self.tell(session).await;
     }
 
     async fn renewed(&self, node: &str, _: &Session, _: &str, _: &[u8]) -> Option<String> {
