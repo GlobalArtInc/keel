@@ -65,7 +65,7 @@ const UNPUBLISH: &str = "unpublish";
 const OPEN: &str = "open";
 const FIELD_PORTS: &str = "ports";
 pub(crate) const FIELD_SERVER: &str = "server";
-const SEVERAL_SERVERS: &str = "severalServers";
+const SERVER_OFFERED: &str = "!empty(server)";
 
 pub(crate) const NAME_MAX: usize = 63;
 pub(crate) const REFERENCE_MAX: usize = 255;
@@ -103,46 +103,30 @@ struct Reversion {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ContainersImagePull",
-    rename_all = "camelCase"
-)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersImagePull")]
 struct Pull {
     #[schemars(length(min = 1, max = REFERENCE_MAX), extend("x-ui" = json!({ "help": "containers.image.hint.reference" })))]
     reference: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
     server: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    several_servers: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ContainersVolumeCreate",
-    rename_all = "camelCase"
-)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersVolumeCreate")]
 struct NewVolume {
     #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "containers.volume.hint.name" })))]
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
     server: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    several_servers: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ContainersNetworkCreate",
-    rename_all = "camelCase"
-)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersNetworkCreate")]
 struct NewNetwork {
     #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "containers.network.hint.name" })))]
     name: String,
@@ -152,8 +136,6 @@ struct NewNetwork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
     server: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    several_servers: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -436,7 +418,7 @@ fn image_pull() -> FunctionDef {
             .submit("containers.image.pull.submit")
             .page("main", ["reference", FIELD_SERVER])
             .field(FIELD_SERVER)
-            .show_if(SEVERAL_SERVERS))
+            .show_if(SERVER_OFFERED))
         .audit_result()
         .handler(|call: Call<Pull>| async move {
             let reference = whole(&call.params().reference);
@@ -504,7 +486,7 @@ fn volume_create() -> FunctionDef {
             .read(SERVER_DEFAULTS)
             .page("main", ["name", FIELD_SERVER])
             .field(FIELD_SERVER)
-            .show_if(SEVERAL_SERVERS))
+            .show_if(SERVER_OFFERED))
         .audit_result()
         .handler(|call: Call<NewVolume>| async move {
             let name = Name::new(call.params().name.trim())
@@ -565,7 +547,7 @@ fn network_create() -> FunctionDef {
             .read(SERVER_DEFAULTS)
             .page("main", ["name", FIELD_SERVER, "internal"])
             .field(FIELD_SERVER)
-            .show_if(SEVERAL_SERVERS))
+            .show_if(SERVER_OFFERED))
         .audit_result()
         .handler(|call: Call<NewNetwork>| async move {
             let params = call.params();
@@ -734,7 +716,51 @@ pub(crate) fn whole(asked: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use keel::types::{Scope, Via};
+
     use super::*;
+
+    struct Held(&'static [&'static str]);
+
+    impl PermissionCatalogue for Held {
+        fn registered(&self, _: &str) -> bool {
+            true
+        }
+
+        fn holds(&self, _: &Principal, key: &str) -> bool {
+            self.0.contains(&key)
+        }
+    }
+
+    #[test]
+    fn a_server_is_chosen_only_with_the_permission_and_a_token_that_reach_the_servers() {
+        let narrow = Scope::Functions(vec![IMAGE_PULL.to_owned()]);
+        let wide = Scope::Functions(vec!["containers.server.*".to_owned()]);
+        for (scope, held, expected) in [
+            (Scope::Full, Held(&[SERVER_READ]), true),
+            (Scope::Full, Held(&[IMAGE_MANAGE]), false),
+            (wide, Held(&[SERVER_READ]), true),
+            (narrow, Held(&[SERVER_READ]), false),
+        ] {
+            let principal = Principal {
+                id: Id::generate(),
+                login: "caller".to_owned(),
+                level: Level::Admin,
+                account_id: Id::generate(),
+                role: "owner".to_owned(),
+                actor: None,
+                scope,
+                via: Via::Http,
+                external_id: None,
+                origin: None,
+                lang: "en".to_owned(),
+                grants: BTreeMap::new(),
+            };
+            assert_eq!(may_choose(&principal, &held), expected, "{principal:?}");
+        }
+    }
 
     #[test]
     fn a_short_name_of_an_image_is_completed_with_its_registry_and_tag() {
