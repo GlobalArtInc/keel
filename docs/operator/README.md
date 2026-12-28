@@ -1172,6 +1172,17 @@ that is signed and has not expired. After an update three versions stay on the h
 one, the previous one and the newest of the others. Older versions do
 not stay, and an update never returns to a version older than the previous one.
 
+After an update the panel writes the files `keel-panel-*.conf` of the sites anew, for nginx and php-fpm.
+Lines added to them by hand are not kept: before the update move them into the configuration of the site
+or into a template of your own. A `panel/nginx-site.conf.j2` of your own under `/etc/keel/templates` stays
+in force, so compare it with the one of the new version and bring it up to date. Only a site on https
+whose certificate the panel does not hold keeps its file, until you upload that certificate to the panel.
+
+nginx opens a site through a link only when the owner of the link owns its target: a site whose directory
+is reached through a link made by root answers 403 or 404 until the link is made again as the hosting
+user, with `runuser -u <user> -- ln -sfn <target> <link>`. The panel names such sites, except those in a
+home that is closed to the panel itself: for them there is only a line in the log.
+
 ## When something is wrong
 
 | Symptom | Look at |

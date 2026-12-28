@@ -7,6 +7,7 @@ use keel_testkit::{Builder, Harness, Who, tokio};
 
 use crate::remote::execute;
 use crate::restored::forget_the_marks_of;
+use crate::sites::{OUTDATED, problems_become};
 use crate::support::{Site, composed, create, data, eventually, rows, run_job, state_becomes};
 
 const SOURCE: &str = "hosting_certificate.confirmed";
@@ -44,6 +45,11 @@ async fn hosted(harness: &Harness, site: &Site, user: &str, domain: &str) -> (St
         )
         .await;
     let id = data(&made)["id"].as_str().expect("a site id").to_owned();
+    let stem = uploaded(harness, site, &id, domain).await;
+    (id, stem)
+}
+
+async fn uploaded(harness: &Harness, site: &Site, id: &str, domain: &str) -> String {
     let key = rcgen::KeyPair::generate().expect("a key");
     let certificate = rcgen::CertificateParams::new(vec![domain.to_owned()])
         .expect("certificate parameters")
@@ -64,7 +70,7 @@ async fn hosted(harness: &Harness, site: &Site, user: &str, domain: &str) -> (St
         !rows(harness, &sql).await.is_empty() && block(site, domain).contains("listen 443 ssl;")
     })
     .await;
-    (id, rows(harness, &sql).await.remove(0))
+    rows(harness, &sql).await.remove(0)
 }
 
 fn block(site: &Site, domain: &str) -> String {
@@ -248,6 +254,76 @@ async fn a_row_older_than_the_pair_in_force_takes_that_pair_and_the_site_keeps_t
     assert_eq!(rows(&harness, queue).await, valid);
     assert_eq!(blocks(), before);
     assert_eq!(called(&site, "systemctl reload nginx"), reloads);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_leaves_a_site_on_https_whose_certificate_the_panel_does_not_hold() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let home = format!("from={};", site.home("shop").display());
+    let domains = ["gone.example", "hand.example", "own.example"];
+    let mut ids = Vec::new();
+    for domain in domains {
+        let (id, stem) = hosted(&harness, &site, &user, domain).await;
+        ids.push(id);
+        let pair = site.path("certs").join(&stem);
+        let mut older = block(&site, domain).replace(&home, "from=$document_root;");
+        assert!(!older.contains(&home), "{older}");
+        if domain == "gone.example" {
+            for suffix in ["crt", "key"] {
+                fs::remove_file(pair.with_extension(suffix)).expect("the pair goes");
+            }
+        }
+        if domain == "hand.example" {
+            let pair = pair.display().to_string();
+            older = older.replace(&pair, "/etc/letsencrypt/live/hand.example/pair");
+            assert!(!older.contains(&pair), "{older}");
+        }
+        fs::write(site.vhost(domain), older).expect("the block of an older version");
+    }
+    let kept = || ["hand.example", "own.example"].map(|domain| block(&site, domain));
+    let before = kept();
+    execute(&harness, "DELETE FROM hosting_certificate").await;
+
+    let harness = started_again(harness, &site).await;
+    let left = |domain: &str| {
+        format!(
+            "{domain} critical - it serves https and the panel holds no certificate of the site; upload the certificate it uses"
+        )
+    };
+    let open = [left("hand.example"), left("own.example")];
+    problems_become(&harness, OUTDATED, &open).await;
+    assert_eq!(kept(), before);
+    let renewed = block(&site, "gone.example");
+    assert!(
+        renewed.contains(&home) && !renewed.contains("listen 443"),
+        "{renewed}"
+    );
+
+    uploaded(&harness, &site, &ids[2], "own.example").await;
+    problems_become(&harness, OUTDATED, &open[..1]).await;
+    let served = block(&site, "own.example");
+    assert!(
+        served.contains(&home) && served.contains("listen 443 ssl;"),
+        "{served}"
+    );
+    let edited = harness
+        .call(
+            Who::A1,
+            "hosting.site.edit",
+            json!({ "id": ids[1], "root": "hand.example" }),
+        )
+        .await;
+    data(&edited);
+    problems_become(&harness, OUTDATED, &[]).await;
+    let written = block(&site, "hand.example");
+    assert!(
+        written.contains(&home) && !written.contains("listen 443"),
+        "{written}"
+    );
     harness.finish().await;
 }
 

@@ -17,7 +17,8 @@ use keel_system::cron::api::owner;
 use crate::api::{
     DocumentRoot, ServedBlock, SiteCertificates, SiteTls, Sites, StandingSite, TlsPair, ZoneFailure,
 };
-use crate::problems::Outdated;
+use crate::links::{Looks, Refused, Way};
+use crate::problems::{Outdated, Watch, Watched};
 use crate::target::Target;
 use crate::{PRODUCT, functions, names, overrides, page, site};
 
@@ -27,6 +28,7 @@ pub(crate) const NGINX_CHECK: &str = "nginx.test";
 
 pub(crate) const NGINX: &str = "nginx";
 const VHOSTS: &str = "vhosts";
+const CERTS: &str = "certs";
 const SERVES_FILES: &str = "    location ~ /\\.(?!well-known/) {\n";
 const NO_SOURCES: &str =
     "    location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {\n        return 404;\n    }\n";
@@ -37,6 +39,7 @@ const BODY_SIZE: &str = "client_max_body_size";
 const USER_GONE: &str = "hosting.site.error.user_gone";
 pub(crate) const DETACHED: &str = "hosting.site.error.detached";
 const SITE_ID: &str = "hosting.site.error.site_id";
+const HTTPS_KEPT: &str = "it serves https and the panel holds no certificate of the site; upload the certificate it uses";
 const REFRESH_AGAIN: Duration = Duration::from_secs(30);
 const REFRESH_AGAIN_MAX: Duration = Duration::from_secs(3600);
 
@@ -46,6 +49,8 @@ pub(crate) type Turn = Arc<Blocks>;
 pub(crate) struct Blocks {
     turn: Mutex<()>,
     outdated: Outdated,
+    links: Watched,
+    looks: Looks,
     left: std::sync::Mutex<BTreeSet<String>>,
     woken: Notify,
 }
@@ -74,6 +79,7 @@ impl Blocks {
 
 enum Settled {
     Served,
+    HttpsKept,
     Refused(KeelError),
     Emptied,
     Stuck(KeelError),
@@ -188,7 +194,7 @@ impl Effects {
         let mut first = None;
         for id in ids {
             match self.settle(db, origin, id, files).await {
-                Ok(Settled::Served) => {}
+                Ok(Settled::Served | Settled::HttpsKept) => {}
                 Ok(Settled::Refused(error)) => {
                     first.get_or_insert(error);
                 }
@@ -260,6 +266,7 @@ impl Effects {
                 Ok(Some(row)) => row,
                 Ok(None) => {
                     self.turn.outdated.clear(&id);
+                    self.turn.links.forget(&id);
                     continue;
                 }
                 Err(error) => {
@@ -277,6 +284,10 @@ impl Effects {
                 .await
             {
                 Ok(Settled::Served) => {}
+                Ok(Settled::HttpsKept) => {
+                    let kept = KeelError::new(ErrorCode::Conflict).param("detail", HTTPS_KEPT);
+                    self.left_behind(&host, db, &row, &kept).await;
+                }
                 Ok(Settled::Emptied) => {
                     drop(turn);
                     if let Err(error) = self.finish(db, &id).await {
@@ -289,12 +300,15 @@ impl Effects {
                         );
                         waiting.push(id);
                     }
+                    continue;
                 }
                 Ok(Settled::Refused(error) | Settled::Stuck(error)) | Err(error) => {
                     self.left_behind(&host, db, &row, &error).await;
                     waiting.push(id);
                 }
             }
+            drop(turn);
+            self.name_refused_link(db, &row).await;
         }
         if !unloaded.is_empty() {
             let _turn = self.turn.lock().await;
@@ -322,6 +336,9 @@ impl Effects {
     ) -> Result<Settled> {
         let files = match row.state.as_str() {
             site::STATE_ACTIVE => {
+                if self.keeps_https(host, db, row).await? {
+                    return Ok(Settled::HttpsKept);
+                }
                 if !self.write(host, db, row, Blame::Row).await? && forwards(row) {
                     unloaded.push(row.id.clone());
                 }
@@ -331,6 +348,95 @@ impl Effects {
             _ => Files::Keep,
         };
         self.settle(db, origin, &row.id, files).await
+    }
+
+    async fn keeps_https(&self, host: &Host<'_>, db: &Db, row: &site::Model) -> Result<bool> {
+        if row.suspended || forwards(row) {
+            return Ok(false);
+        }
+        let tls = self.tls(db, &row.id).await?;
+        if tls.is_some_and(|tls| tls.pair.is_some()) {
+            return Ok(false);
+        }
+        let Some(block) = block_of(host, row).await?.filter(|text| serves_https(text)) else {
+            return Ok(false);
+        };
+        let Some(files) = own_pair(&block) else {
+            return Ok(true);
+        };
+        let listed = host.fs().list(CERTS).await?;
+        Ok(files
+            .iter()
+            .all(|file| listed.iter().any(|entry| entry.name == *file)))
+    }
+
+    async fn name_refused_link(&self, db: &Db, row: &site::Model) {
+        self.turn.links.set(&row.id, Watch::Due);
+        match self.look(db, row).await {
+            Ok(Some((user, refused))) => tracing::error!(
+                site = row.id,
+                domain = row.domain,
+                path = refused.path,
+                user,
+                leads_to = ?refused.target,
+                "nginx does not follow a link on the way to a site unless the owner of the link owns its target"
+            ),
+            Ok(None) => self.turn.links.set(&row.id, Watch::Off),
+            Err(error) => unlooked(row, &error),
+        }
+    }
+
+    pub(crate) async fn look(
+        &self,
+        db: &Db,
+        row: &site::Model,
+    ) -> Result<Option<(String, Refused)>> {
+        if forwards(row) {
+            return Ok(None);
+        }
+        let (user, home) = match self.owner(db, row).await {
+            Err(error) if error.key() == USER_GONE => {
+                self.turn.links.set(&row.id, Watch::Off);
+                return Ok(None);
+            }
+            owner => owner?,
+        };
+        let root = names::root(&row.root)?;
+        let path = document_path(&home, &root)?;
+        let refused = match self.turn.looks.way(&row.id, home.clone(), root).await {
+            Ok(Way::Open) => return Ok(None),
+            Ok(Way::Refused(refused)) => refused,
+            Ok(Way::Hidden) => {
+                tracing::warn!(
+                    site = row.id,
+                    domain = row.domain,
+                    path,
+                    "the panel may not look at the way to a site, so a link nginx does not follow stays unnamed"
+                );
+                self.turn.links.set(&row.id, Watch::Off);
+                return Ok(None);
+            }
+            Err(error) => {
+                return Err(KeelError::new(ErrorCode::Internal)
+                    .param("detail", format!("{path}: {error}"))
+                    .source(error));
+            }
+        };
+        if self.turn.links.of(&row.id) != Some(Watch::On) {
+            let request = Id::generate().to_string();
+            let host = self.host.on(Origin::installation(PRODUCT, &request));
+            let block = block_of(&host, row).await?;
+            if !block.is_some_and(|text| compares_owners(&text, &home)) {
+                self.turn.links.set(&row.id, Watch::Off);
+                return Ok(None);
+            }
+            self.turn.links.set(&row.id, Watch::On);
+        }
+        Ok(Some((user, refused)))
+    }
+
+    pub(crate) fn links(&self) -> &Watched {
+        &self.turn.links
     }
 
     async fn left_behind(&self, host: &Host<'_>, db: &Db, row: &site::Model, error: &KeelError) {
@@ -369,8 +475,7 @@ impl Effects {
     }
 
     async fn lacks_a_guard(&self, host: &Host<'_>, db: &Db, row: &site::Model) -> Result<bool> {
-        let file = file_of(&names::host_name(&row.domain, "domain")?);
-        let Some(installed) = installed_file(host, &Dest::new(VHOSTS, &file)).await? else {
+        let Some(installed) = block_of(host, row).await? else {
             return Ok(false);
         };
         let (_, home) = self.owner(db, row).await?;
@@ -640,7 +745,9 @@ impl Effects {
             .await
             .map_err(|error| blame.on(overrides::SERVER, error));
         let (kept, dropped) = if served.is_ok() {
-            self.turn.outdated.clear(&row.id);
+            if self.turn.outdated.clear(&row.id) {
+                self.turn.links.set(&row.id, Watch::Due);
+            }
             (php.as_deref(), applied.as_deref())
         } else {
             (applied.as_deref(), php.as_deref())
@@ -747,7 +854,7 @@ impl Renderer {
         Ok(())
     }
 
-    fn attached(&self) -> Result<&Effects> {
+    pub(crate) fn attached(&self) -> Result<&Effects> {
         self.effects
             .get()
             .ok_or_else(|| KeelError::internal(DETACHED))
@@ -815,9 +922,8 @@ impl Sites for Renderer {
         let Some(row) = site::Entity::find_by_id(site.to_string()).one(db).await? else {
             return Ok(None);
         };
-        let file = file_of(&names::host_name(&row.domain, "domain")?);
         let host = effects.host.on(origin);
-        let block = installed_file(&host, &Dest::new(VHOSTS, &file)).await?;
+        let block = block_of(&host, &row).await?;
         Ok(block.map(|block| ServedBlock {
             pair: pair_of(&block),
         }))
@@ -937,6 +1043,24 @@ fn awaits_user(error: &KeelError) -> bool {
     error.key() == functions::USER_PENDING
 }
 
+pub(crate) fn unlooked(row: &site::Model, error: &KeelError) {
+    if awaits_user(error) {
+        tracing::debug!(
+            site = row.id,
+            domain = row.domain,
+            "the links on the way to a site wait until its hosting user is compared with the host"
+        );
+        return;
+    }
+    tracing::warn!(
+        site = row.id,
+        domain = row.domain,
+        error = error.key(),
+        detail = detail(error),
+        "the links on the way to a site could not be looked at"
+    );
+}
+
 pub(crate) fn lacks_root(row: &site::Model) -> bool {
     matches!(row.error.as_deref(), Some(names::ROOT | names::UNPREPARED))
 }
@@ -947,6 +1071,11 @@ async fn installed_file(host: &Host<'_>, dest: &Dest) -> Result<Option<String>> 
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+async fn block_of(host: &Host<'_>, row: &site::Model) -> Result<Option<String>> {
+    let file = file_of(&names::host_name(&row.domain, "domain")?);
+    installed_file(host, &Dest::new(VHOSTS, &file)).await
 }
 
 fn pair_of(block: &str) -> Option<TlsPair> {
@@ -965,13 +1094,43 @@ fn pair_of(block: &str) -> Option<TlsPair> {
     })
 }
 
+fn own_pair(block: &str) -> Option<[String; 2]> {
+    let pair = pair_of(block)?;
+    let own = |path: &str| {
+        path.rsplit('/')
+            .next()
+            .filter(|name| name.starts_with(DROP_IN_PREFIX))
+            .map(str::to_owned)
+    };
+    Some([own(&pair.certificate)?, own(&pair.key)?])
+}
+
+fn serves_https(block: &str) -> bool {
+    block.lines().map(str::trim).any(|line| {
+        line.starts_with("ssl_certificate") || (line.starts_with("listen") && line.contains("443"))
+    })
+}
+
+fn has_line(block: &str, rule: &str) -> bool {
+    block.lines().any(|line| line.trim() == rule)
+}
+
 fn link_check(home: &str) -> String {
     format!("disable_symlinks if_not_owner from={home};")
 }
 
+fn compares_owners(block: &str, home: &str) -> bool {
+    has_line(block, &link_check(home))
+}
+
+fn checks_links(block: &str, home: &str) -> bool {
+    compares_owners(block, home)
+        || has_line(block, "disable_symlinks on;")
+        || has_line(block, &format!("disable_symlinks on from={home};"))
+}
+
 fn unguarded(block: &str, home: &str) -> bool {
-    !block.contains(&link_check(home))
-        || (block.contains(SERVES_FILES) && !block.contains(NO_SOURCES))
+    !checks_links(block, home) || (block.contains(SERVES_FILES) && !block.contains(NO_SOURCES))
 }
 
 fn forwards(row: &site::Model) -> bool {
@@ -1045,7 +1204,7 @@ mod tests {
     #[test]
     fn a_block_needs_the_link_check_and_where_it_serves_files_the_refusal_of_sources() {
         let home = "/home/alice";
-        let check = link_check(home);
+        let check = format!("    {}\n", link_check(home));
         assert!(!unguarded(&check, home));
         assert!(!unguarded(
             &format!("{check}{SERVES_FILES}{NO_SOURCES}"),
@@ -1053,6 +1212,45 @@ mod tests {
         ));
         assert!(unguarded(&format!("{check}{SERVES_FILES}"), home));
         assert!(unguarded(&format!("{SERVES_FILES}{NO_SOURCES}"), home));
+    }
+
+    #[test]
+    fn a_stricter_check_of_the_links_in_a_template_is_enough() {
+        let home = "/home/alice";
+        for (rule, lacks) in [
+            ("disable_symlinks on;", false),
+            ("disable_symlinks on from=/home/alice;", false),
+            ("disable_symlinks on from=/home/bob;", true),
+            ("disable_symlinks off;", true),
+            ("# disable_symlinks on;", true),
+        ] {
+            let block = format!("    {rule}\n");
+            assert_eq!(unguarded(&block, home), lacks, "{rule}");
+            assert!(!compares_owners(&block, home), "{rule}");
+        }
+    }
+
+    #[test]
+    fn a_block_serves_https_by_its_port_or_its_certificate() {
+        assert!(serves_https("    listen [::]:443 ssl;\n"));
+        assert!(serves_https("    ssl_certificate /etc/ssl/a.crt;\n"));
+        assert!(!serves_https("    listen 80;\n    # listen 443 ssl;\n"));
+    }
+
+    #[test]
+    fn only_a_pair_with_names_of_the_panel_is_its_own() {
+        let block = |name: &str| {
+            format!(
+                "    ssl_certificate /etc/ssl/{name}.crt;\n    ssl_certificate_key /etc/ssl/{name}.key;\n"
+            )
+        };
+        assert_eq!(
+            own_pair(&block("keel/keel-panel-a")),
+            Some(["keel-panel-a.crt".to_owned(), "keel-panel-a.key".to_owned()])
+        );
+        for name in ["example.com", "keel-panel-a/chain"] {
+            assert_eq!(own_pair(&block(name)), None, "{name}");
+        }
     }
 
     #[test]

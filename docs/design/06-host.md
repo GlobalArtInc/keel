@@ -2173,8 +2173,30 @@ cannot undo it, since `root`, `alias` and `disable_symlinks` are not among the d
 
 The owner of the link counts, not who may read the target. A document root, or a directory above it,
 that is a link of another owner than its target, as `ln -s` run by root makes it, answers 403 or 404
-from the first start with this template on, though it was served before; `chown -h <user> <link>`,
-with the owner of the target, brings the site back.
+from the first start with this template on, though it was served before; the link made again as the
+hosting user opens the site. A `chown` by root is not the way: the directories above the link belong to
+the customer, so its path may lead elsewhere by the time the command runs.
+
+At every start, once the block of a site is written, `hosting-web` compares the owners on every level
+from the home to the document root as nginx does, from the process of the panel, and reports the first
+link nginx does not follow. The problem is `hosting.site.link`, with the hosting user to make the link
+again as, when the target belongs to the owner of the home, and `hosting.site.link_foreign` when it does
+not: such a site needs a directory of its own user. When a link does not belong to the owner of the home
+and the panel may not see its target, as below `/home` and `/root`, which `keel.service` hides,
+`hosting.site.link_unseen` asks to open the site and check it. All three are critical and for the admins
+alone. A suspended site is looked at as well and reported once it is resumed. A site that forwards, a
+directory that is not there and a link to nowhere are not reported. A home the panel may not search, as
+the agent makes it with mode 0710 for `names: bare`, is only named in the log.
+
+Every poll looks at the reported sites again, so the problem closes once the owner is right, the site
+has another root, or it is suspended or deleted. The next poll also looks at a site whose older block an
+edit has replaced. Until a start has come to a site, its open problem stands. So it does when the look
+fails or takes longer than two seconds, as on a file system that does not answer; the other sites go on.
+A look runs in a thread of its own, since a call into such a file system cannot be interrupted: a site
+gets no second look while the first one lasts, and no more than sixteen go on at once.
+
+A template of the operator may be stricter: `disable_symlinks on;`, also with `from=<home>`, counts as
+the check. nginx follows no link then, so the owners are not compared for such a site.
 
 The server block of a site that serves files answers 404 for a name that ends in `.php`, also with
 digits after it, `.phtml`, `.pht`, `.phps` or `.phar`, in letters of any case. A file with another
@@ -2192,6 +2214,16 @@ change, whatever the outcome, and its files are not touched. A `pending` site, o
 cut short, gets its document root prepared and then its files, and becomes `active` or `error`; a
 site in `error` gets its files, its root only when the root was the error, and becomes `active` when
 they are accepted. A suspended site is rendered as suspended and keeps answering 403.
+
+The block of an active site that serves https while the panel holds no certificate of the site, as after
+a change by hand or by another ACME client, is left as it is until the certificate it uses is uploaded.
+The log names the site, and so does the problem below when the block lacks a guard. A pair with the
+names of the panel, `keel-panel-*`, counts only while both files are in `certs`: a block that names
+files which are gone would be refused by nginx, so it is written without TLS. Only this pass leaves a
+block on https: an edit of the site, its suspension, its resumption and the request of a certificate
+write it without TLS, and a start writes the block of a suspended site and of one that forwards in any
+case. A site whose TLS stands in a `panel/nginx-site.conf.j2` of the operator stays in this state too,
+until the certificate is uploaded to the panel.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
 intervals, up to an hour. Where the block in force does not check the document root, or serves files
