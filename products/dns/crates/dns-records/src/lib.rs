@@ -1,3 +1,4 @@
+mod address;
 pub mod api;
 mod functions;
 mod handover;
@@ -6,6 +7,7 @@ mod record;
 mod value;
 
 use keel::prelude::*;
+use keel::sdk::AddressRecords;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::Texts;
 use keel_dns_zones::api::{ZoneHandover, ZoneHeads, ZoneRecords, Zones};
@@ -34,6 +36,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Texts>()
         .provide::<dyn ZoneRecords>(Arc::new(Lines))
         .provide::<dyn ZoneHandover>(Arc::new(Handover))
+        .provide::<dyn AddressRecords>(Arc::new(address::Pointing))
         .function(functions::list())
         .function(functions::get())
         .function(functions::create())

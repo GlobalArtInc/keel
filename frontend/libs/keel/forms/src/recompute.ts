@@ -232,8 +232,9 @@ export function applyAnswer(form: KeelForm, answer: RecomputeAnswer): void {
     if (field === undefined) {
       continue;
     }
-    if (field.options !== null) {
-      field.options.replace(choices);
+    const remote = field.switched?.current()?.options ?? field.options;
+    if (remote !== null) {
+      remote.replace(choices);
     } else {
       field.choices.set(choices);
     }

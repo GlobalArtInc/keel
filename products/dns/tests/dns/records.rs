@@ -161,7 +161,15 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
         .descriptor()
         .clone();
     assert_eq!(descriptor.module, "dns_record");
-    let cases = &descriptor.params.as_value()["properties"]["value"]["x-keel"]["checkBy"];
+    let attrs = &descriptor.params.as_value()["properties"]["value"]["x-keel"];
+    assert_eq!(
+        attrs["optionsBy"],
+        json!({
+            "field": "type",
+            "cases": { "A": "host.address.options", "AAAA": "host.address.options6" }
+        })
+    );
+    let cases = &attrs["checkBy"];
     assert_eq!(cases["field"], json!("type"));
     assert_eq!(
         cases["cases"],
@@ -793,5 +801,105 @@ async fn record_numbers_admit_no_unlimited_and_priority_starts_at_ten() {
     assert_eq!(properties["priority"]["default"], json!(10));
     assert_eq!(properties["weight"]["default"], json!(0));
     assert_eq!(properties["port"]["default"], Value::Null);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_new_outside_address_replaces_the_old_one_in_the_records_only_when_asked() {
+    let site = Site::new();
+    let harness = composed(&site)
+        .module(&keel_system::settings::MODULE)
+        .boot()
+        .await;
+    let listed = harness
+        .call(Who::Admin, "host.address.list", json!({}))
+        .await;
+    let inner = data(&listed)["data"][0]["id"]
+        .as_str()
+        .expect("the main address")
+        .to_owned();
+    let mut zones = Vec::new();
+    for (who, name, records) in [
+        (
+            Who::A1,
+            "one.example",
+            vec![
+                ("A", "@", inner.clone()),
+                ("A", "@", "203.0.113.10".to_owned()),
+                ("A", "www", inner.clone()),
+                ("A", "www", inner.clone()),
+                ("A", "far", "192.0.2.77".to_owned()),
+                ("TXT", "@", format!("\"{inner}\"")),
+            ],
+        ),
+        (Who::A2, "two.example", vec![("A", "@", inner.clone())]),
+        (
+            Who::A1,
+            "three.example",
+            vec![("A", "@", "192.0.2.77".to_owned())],
+        ),
+    ] {
+        let zone = create(&harness, who, name).await;
+        for (kind, name, value) in records {
+            let params = json!({ "zone": zone, "type": kind, "name": name, "value": value });
+            record(&harness, who, params).await;
+        }
+        zones.push(zone);
+    }
+    let serials = async || {
+        let mut serials = Vec::new();
+        for zone in &zones {
+            serials.push(serial(&harness, zone).await);
+        }
+        serials
+    };
+    let pointing = async |address: &str| {
+        let sql = format!(
+            "SELECT z.name || ' ' || r.type || ' ' || r.name FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id \
+             WHERE r.value = '{address}' ORDER BY 1"
+        );
+        rows(&harness, &sql).await
+    };
+    let edit = async |outside: Value, records: bool| {
+        let params = json!({ "id": inner, "outside": outside, "records": records });
+        data(&harness.call(Who::Admin, "host.address.edit", params).await);
+    };
+    let held = [
+        "one.example A @",
+        "one.example A www",
+        "one.example A www",
+        "two.example A @",
+    ];
+    let moved = ["one.example A @", "one.example A www", "two.example A @"];
+    let before = serials().await;
+    let read = harness
+        .call(Who::Admin, "host.address.get", json!({ "id": inner }))
+        .await;
+    assert_eq!(data(&read)["recordsOffered"], json!(true));
+
+    edit(json!("203.0.113.10"), false).await;
+    assert_eq!(pointing(&inner).await, held);
+    assert_eq!(serials().await, before);
+    edit(Value::Null, false).await;
+
+    edit(json!("203.0.113.10"), true).await;
+    assert!(pointing(&inner).await.is_empty());
+    assert_eq!(pointing("203.0.113.10").await, moved);
+    let deleted = "SELECT count(*)::text FROM keel_outbox WHERE type = 'dns.record.deleted'";
+    assert_eq!(rows(&harness, deleted).await, ["2"]);
+    assert_eq!(
+        pointing("192.0.2.77").await,
+        ["one.example A far", "three.example A @"]
+    );
+    assert_eq!(serials().await, [before[0] + 1, before[1] + 1, before[2]]);
+    zone_file_has(
+        &site,
+        "two.example",
+        &["@ 3600 IN A 203.0.113.10".to_owned()],
+    )
+    .await;
+
+    edit(Value::Null, true).await;
+    assert_eq!(pointing(&inner).await, moved);
     harness.finish().await;
 }

@@ -344,7 +344,7 @@ the kernel:
 - compiles every condition and checks each field name against the schema;
 - validates every descriptor (enum membership, icons against the embedded icon set of
   `contracts/icons.json`, every function, action and permission it names is registered, `ui.read`
-  is a `get` and `x-keel.options` an `options` function, a function with `ui.read` names a key
+  is a `get`, `x-keel.options` and every case of `x-keel.optionsBy` an `options` function, a function with `ui.read` names a key
   among its parameters to call that `get` with, or reads a `get` without required parameters, `settings.set`, which a view of its own opens,
   being the one exception) and checks that i18n keys exist at least for `en`;
 - checks the task rules: a `result: task` function needs a module providing the `TaskRunner`, a
@@ -614,8 +614,19 @@ the parameters, and fails with `code: check.<preset>`, `key: keel.check.<preset>
 path of the value (`records[1].ip`) and the offending `value` in `params`. A field with
 `checkBy { field, cases }` is checked with the preset its sibling's value selects; the freeze
 refuses a `checkBy` naming no sibling, and a form checks such a field again when the sibling
-changes. A
-`secret` field is accepted on input and masked everywhere on output, including the audit record:
+changes.
+
+`optionsBy { field, cases }` is built like `checkBy` and may stand beside it: each case names a
+`kind: options` function by a value of the sibling. While the value of the sibling is among the
+cases, the form draws the field as a select with the choices of that function; with any other value
+it draws the field as if `optionsBy` were not there. The record type picks the addresses of the
+server for an `A` and an `AAAA` this way and leaves the other records a text field. The choices are
+a help for the form and not a check: the server takes any value the schema and the preset admit.
+The freeze refuses an `optionsBy` that names no sibling or the field itself, has no case, names a
+function that is not registered or not `options`, or stands beside `options`; it does not stand in
+for the `options` a matrix, an array select or `upload` needs.
+
+A `secret` field is accepted on input and masked everywhere on output, including the audit record:
 the kernel replaces its value with `***` in every response, in the record an `Idempotency-Key`
 replays from and in the audit event, whatever type the handler returned it as. A value that is
 not of the shape its schema gives, a string or an array where an object with a `secret` field is

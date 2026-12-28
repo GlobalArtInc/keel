@@ -10,6 +10,7 @@ import {
   optionsQuery,
   toSelectOption,
   type FormField,
+  type KeelForm,
 } from '@globalart/keel/forms';
 import type { Choices, Descriptor, Envelope } from '@globalart/keel/meta';
 import { KeelMockClient, errorEnvelope } from '@globalart/keel/testing';
@@ -336,5 +337,149 @@ describe('a value the options do not hold yet', () => {
     expect(options.options()).toEqual([]);
     options.replace([{ value: 'r', label: 'R' }]);
     expect(options.options()).toEqual([{ value: 'r', label: 'R' }]);
+  });
+});
+
+const RECORD: Descriptor = {
+  keel: 1,
+  name: 'dns.record.create',
+  module: 'dns',
+  kind: 'form',
+  mode: 'write',
+  access: { level: 'user' },
+  params: {
+    type: 'object',
+    properties: {
+      type: { type: 'string' },
+      value: {
+        type: 'string',
+        'x-keel': {
+          optionsBy: {
+            field: 'type',
+            cases: { A: 'host.address.options', AAAA: 'host.address.options6' },
+          },
+        },
+      },
+    },
+  },
+  result: { type: 'object' },
+};
+
+function record(
+  client: KeelClient,
+  values: Record<string, unknown>,
+): { form: KeelForm; field: FormField } {
+  const form = buildForm(RECORD, { client, values });
+  const field = form.field('value');
+  if (field === undefined) {
+    throw new Error('no field value');
+  }
+  return { form, field };
+}
+
+function switchedOptions(field: FormField): RemoteOptions {
+  const switched = field.switched?.current();
+  if (!switched) {
+    throw new Error('the field is not switched to a select');
+  }
+  return switched.options;
+}
+
+describe('options chosen by a sibling value', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('draws a select for a value with a case and a text field otherwise, keeping the text', async () => {
+    const client = new DeferredClient();
+    const { form, field } = record(client, { type: 'MX', value: 'mail.example.com' });
+    const fixture = await render(field, client);
+    const element: HTMLElement = fixture.nativeElement;
+    const input = () => element.querySelector<HTMLInputElement>('phx-input input');
+    const trigger = () => element.querySelector('phx-select .trigger');
+    const asked = () => client.calls.map((call) => call.func);
+    const choose = async (type: string): Promise<void> => {
+      form.group.controls['type']?.setValue(type);
+      fixture.detectChanges();
+      await fixture.whenStable();
+    };
+    await fixture.whenStable();
+    expect(input()?.value).toBe('mail.example.com');
+    expect(trigger()).toBeNull();
+    expect(asked()).toEqual([]);
+
+    await choose('A');
+    expect(input()).toBeNull();
+    expect(trigger()?.textContent?.trim()).toBe('mail.example.com');
+    expect(asked()).toEqual(['host.address.options']);
+
+    await choose('AAAA');
+    expect(asked()).toEqual(['host.address.options', 'host.address.options6']);
+
+    await choose('MX');
+    expect(trigger()).toBeNull();
+    expect(input()?.value).toBe('mail.example.com');
+    expect(field.control.value).toBe('mail.example.com');
+    form.destroy();
+  });
+
+  it('drops what the function of the former case has not answered yet', () => {
+    const client = new DeferredClient();
+    const { form, field } = record(client, { type: 'A' });
+    const former = switchedOptions(field);
+    former.search('');
+    form.group.controls['type']?.setValue('AAAA');
+    const next = switchedOptions(field);
+    next.search('');
+    client.reply(page(['2001:db8::1'], false));
+    expect(next.options().map((option) => option.value)).toEqual(['2001:db8::1']);
+    expect(former.options()).toEqual([]);
+    expect(() => client.reply(page(['192.0.2.1'], false))).toThrow('no call is waiting');
+    form.destroy();
+  });
+
+  it('shows a saved value outside the first page as itself until the values answer names it', async () => {
+    const client = new DeferredClient();
+    const { form, field } = record(client, { type: 'A', value: '198.51.100.7' });
+    const fixture = await render(field, client);
+    const trigger = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('phx-select .trigger')
+        ?.textContent?.trim();
+    expect(trigger()).toBe('198.51.100.7');
+    expect(client.calls.map((call) => call.params)).toEqual([
+      { limit: OPTIONS_LIMIT, search: '198.51.100.7', values: ['198.51.100.7'] },
+    ]);
+    client.reply({
+      ok: true,
+      data: { data: [{ value: '198.51.100.7', label: '198.51.100.7 on eth1' }], more: false },
+      meta: { requestId: 'req-options' },
+    });
+    fixture.detectChanges();
+    expect(trigger()).toBe('198.51.100.7 on eth1');
+    form.destroy();
+  });
+
+  it('keeps showing the saved value itself when the server refuses the lookup', async () => {
+    const client = new DeferredClient();
+    const { form, field } = record(client, { type: 'A', value: '198.51.100.7' });
+    const fixture = await render(field, client);
+    client.reply({ ok: false, error: { code: 'forbidden', key: 'keel.error.forbidden' } });
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('phx-select .trigger')?.textContent?.trim()).toBe('198.51.100.7');
+    form.destroy();
+  });
+
+  it('keeps a chosen value among the options through a later search', () => {
+    const client = new DeferredClient();
+    const { form, field } = record(client, { type: 'A' });
+    const options = switchedOptions(field);
+    options.search('');
+    client.reply(page(['a', 'b'], false));
+    field.control.setValue('a');
+    options.search('b');
+    client.reply(page(['b'], false));
+    expect(options.options().map((option) => option.value)).toEqual(['b', 'a']);
+    expect(client.calls).toHaveLength(2);
+    form.destroy();
   });
 });

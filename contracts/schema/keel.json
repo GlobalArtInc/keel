@@ -2521,6 +2521,16 @@
             "null"
           ]
         },
+        "optionsBy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OptionsBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "upload": {
           "type": [
             "string",
@@ -2886,6 +2896,24 @@
         "info",
         "warning",
         "error"
+      ]
+    },
+    "OptionsBy": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "cases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "field",
+        "cases"
       ]
     },
     "OptionsQuery": {

@@ -36,7 +36,12 @@ const PASSWORD: &str = "kV7r-p2Qx-9mTz-LwE4";
 const LIMITS: &str = "SELECT account_id || ' ' || key || ' ' || value::text FROM keel_limit WHERE key LIKE 'hosting.%.max' OR key = 'dns.zones' ORDER BY 1";
 const OPEN_DOWN: &str = "SELECT subject FROM notify_problem WHERE key = 'hosting.service.down' AND open ORDER BY subject";
 pub(crate) const REMOTE: &str = "INSERT INTO hosting_database_server (id, name, kind, via, host, port, login, password_enc, tls, state, created_at, updated_at) VALUES ('remote', 'Remote', 'postgresql', 'network', 'db.example.net', 5432, 'keel', 'sealed', 'off', 'connected', now(), now()) RETURNING id";
-const ALWAYS: [&str; 2] = ["hosting.users", "import.secret.prune"];
+const ALWAYS: [&str; 4] = [
+    "host.address.main",
+    "host.address.outside",
+    "hosting.users",
+    "import.secret.prune",
+];
 const SYSTEMCTL: &str = r#"#!/bin/sh
 case $1 in
   list-unit-files) printf 'php8.4-fpm.service enabled enabled\n' ;;

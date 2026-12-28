@@ -26,12 +26,7 @@ pub(crate) fn addresses(
     if new_zone && (ip.is_some() || ip6.is_some()) {
         return Err(KeelError::validation(ZONE_AND_ADDRESS).field(DNS_ZONE));
     }
-    let ip = ip
-        .map(|text| {
-            text.parse::<Ipv4Addr>()
-                .map_err(|_| refused(Check::Ipv4, "ip", text))
-        })
-        .transpose()?;
+    let ip = ip.map(ipv4).transpose()?;
     let ip6 = ip6
         .map(|text| {
             text.parse::<Ipv6Addr>()
@@ -43,6 +38,10 @@ pub(crate) fn addresses(
         .into_iter()
         .chain(ip6.map(IpAddr::from))
         .collect())
+}
+
+pub(crate) fn ipv4(text: &str) -> Result<Ipv4Addr> {
+    text.parse().map_err(|_| refused(Check::Ipv4, "ip", text))
 }
 
 fn refused(check: Check, field: &str, text: &str) -> KeelError {

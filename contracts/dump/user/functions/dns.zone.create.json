@@ -43,7 +43,12 @@
           "null"
         ],
         "x-keel": {
-          "check": "ipv4"
+          "check": "ipv4",
+          "options": "host.address.options"
+        },
+        "x-ui": {
+          "control": "select",
+          "help": "dns.zone.ip_help"
         }
       },
       "ip6": {
@@ -181,6 +186,7 @@
   },
   "ui": {
     "title": "dns.zone.create.title",
+    "read": "dns.zone.defaults",
     "pages": [
       {
         "id": "main",

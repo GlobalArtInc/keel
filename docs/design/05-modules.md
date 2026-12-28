@@ -302,7 +302,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   first path segment names a menu group declared by a bundle or one of the platform groups
   `access`, `monitor` and `system`. `monitor` is read as Server and gathers in one flat list, without
   sections, what an administrator watches on the machine: `monitor/problems`, `monitor/services`,
-  `monitor/health`, a line, `monitor/tasks`, `monitor/schedule`, a line, `monitor/audit`,
+  `monitor/addresses`, `monitor/health`, a line, `monitor/tasks`, `monitor/schedule`, a line, `monitor/audit`,
   `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
   into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
   and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a

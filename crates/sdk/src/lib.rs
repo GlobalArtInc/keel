@@ -1,4 +1,5 @@
 pub mod access;
+pub mod address;
 pub mod backup;
 pub mod clock;
 pub mod component;
@@ -53,6 +54,7 @@ pub use serde_json;
 pub use tokio;
 
 pub use access::{AccountScope, DefaultScopePolicy, Owned, ScopePolicy, scope_by_account};
+pub use address::{AddressRecords, RecordCount, ServerAddress, ServerAddresses};
 pub use backup::{BackupDir, BackupSource};
 pub use call::{AfterContext, Call};
 pub use clock::Clock;

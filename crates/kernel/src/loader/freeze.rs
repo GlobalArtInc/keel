@@ -17,7 +17,7 @@ use keel_sdk::{
     FunctionDef, MenuNode, MenuSection, MenuSwitcher, ProductManifest, ProgramState,
     SettingsSource, StatCollector,
 };
-use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
+use keel_types::descriptor::{Control, KeelAttrs, OptionsBy, UiAttrs, X_KEEL, X_UI};
 use keel_types::ui::{
     ActionRole, ColumnFilter, ColumnType, Confirm, ConfirmInput, Layout, ScreenResult, ScreenUi,
 };
@@ -276,6 +276,18 @@ pub enum FreezeProblem {
         field: String,
         sibling: String,
     },
+    #[error(
+        "function {function}: field {field} chooses its options by {sibling}, which is not a parameter beside it"
+    )]
+    OptionsBySibling {
+        function: String,
+        field: String,
+        sibling: String,
+    },
+    #[error("function {function}: field {field} has {X_KEEL}.optionsBy without a case")]
+    OptionsByWithoutCases { function: String, field: String },
+    #[error("function {function}: field {field} has both {X_KEEL}.options and {X_KEEL}.optionsBy")]
+    OptionsByWithOptions { function: String, field: String },
     #[error("function {function}: field {field} has the matrix control without {X_KEEL}.options")]
     MatrixWithoutOptions { function: String, field: String },
     #[error("function {function}: field {field} has the matrix control, but {problem}")]
@@ -3119,6 +3131,11 @@ impl References<'_> {
                             Some(Kind::Options),
                         );
                     }
+                    if let Some(by) = &attrs.options_by {
+                        let beside = by.field != *field
+                            && properties.is_some_and(|all| all.contains_key(&by.field));
+                        self.options_by(field, by, beside, options_named);
+                    }
                     if let Some(upload) = &attrs.upload {
                         self.upload(field, property, defs, &attrs, upload);
                     }
@@ -3161,6 +3178,35 @@ impl References<'_> {
                     .any(|name| name.as_str() == Some(field.as_str()))
             });
             self.clearable(field, &schema, property, defs, is_required);
+        }
+    }
+
+    fn options_by(&mut self, field: &str, by: &OptionsBy, beside: bool, options: bool) {
+        if !beside {
+            self.problems.push(FreezeProblem::OptionsBySibling {
+                function: self.function.to_owned(),
+                field: field.to_owned(),
+                sibling: by.field.clone(),
+            });
+        }
+        if by.cases.is_empty() {
+            self.problems.push(FreezeProblem::OptionsByWithoutCases {
+                function: self.function.to_owned(),
+                field: field.to_owned(),
+            });
+        }
+        if options {
+            self.problems.push(FreezeProblem::OptionsByWithOptions {
+                function: self.function.to_owned(),
+                field: field.to_owned(),
+            });
+        }
+        for (case, target) in &by.cases {
+            self.function(
+                &format!("field {field} {X_KEEL}.optionsBy.cases.{case}"),
+                target,
+                Some(Kind::Options),
+            );
         }
     }
 
@@ -6545,6 +6591,57 @@ mod tests {
                 "function attributed.item.edit: field wrong x-keel.options names base.item.get, which is a get function, not options",
                 "function attributed.item.edit: field x_self chooses its check by x_self, which is not a parameter beside it",
                 "function attributed.item.edit: field x_stray chooses its check by missing, which is not a parameter beside it",
+            ]
+        );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Sourced {
+        kind: String,
+        #[schemars(extend("x-keel" = json!({
+            "checkBy": { "field": "kind", "cases": { "v4": "ipv4" } },
+            "optionsBy": { "field": "kind", "cases": { "v4": "base.item.options" } }
+        })))]
+        picked: String,
+        #[schemars(extend("x-keel" = json!({
+            "options": "base.item.options",
+            "optionsBy": { "field": "kind", "cases": { "v4": "base.item.options" } }
+        })))]
+        x_both: String,
+        #[schemars(extend("x-keel" = json!({ "optionsBy": { "field": "kind", "cases": {} } })))]
+        x_empty: String,
+        #[schemars(extend("x-keel" = json!({ "optionsBy": { "field": "kind", "cases": { "v4": "base.item.options", "v6": "base.item.get" } } })))]
+        x_get: String,
+        #[schemars(extend("x-keel" = json!({ "optionsBy": { "field": "kind", "cases": { "v4": "base.item.lost" } } })))]
+        x_lost: String,
+        #[schemars(extend("x-keel" = json!({ "optionsBy": { "field": "x_self", "cases": { "v4": "base.item.options" } } })))]
+        x_self: String,
+        #[schemars(extend("x-keel" = json!({ "optionsBy": { "field": "missing", "cases": { "v4": "base.item.options" } } })))]
+        x_stray: String,
+    }
+
+    fn sourced_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Sourced, Nothing>("sourced.item.edit")
+                .kind(Kind::Form)
+                .handler(|_: Call<Sourced>| async { Ok(Nothing {}) }),
+        );
+        Ok(())
+    }
+
+    module!(SOURCED, "sourced", ["base"], sourced_init);
+
+    #[test]
+    fn options_by_a_sibling_name_a_field_beside_and_an_options_function_per_case() {
+        assert_eq!(
+            problems(&[&BASE, &SOURCED], &[&BASE_BUNDLE]),
+            [
+                "function sourced.item.edit: field x_both has both x-keel.options and x-keel.optionsBy",
+                "function sourced.item.edit: field x_empty has x-keel.optionsBy without a case",
+                "function sourced.item.edit: field x_get x-keel.optionsBy.cases.v6 names base.item.get, which is a get function, not options",
+                "function sourced.item.edit: field x_lost x-keel.optionsBy.cases.v4 names base.item.lost, which is not registered",
+                "function sourced.item.edit: field x_self chooses its options by x_self, which is not a parameter beside it",
+                "function sourced.item.edit: field x_stray chooses its options by missing, which is not a parameter beside it",
             ]
         );
     }

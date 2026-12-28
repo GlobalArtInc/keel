@@ -15,8 +15,12 @@ use crate::{LIMIT, record};
 const READ: &str = "dns.zone.read";
 const MANAGE: &str = "dns.zone.manage";
 const SUBJECT: &str = "dns.record";
+pub(crate) const UPDATED: &str = "dns.record.updated";
+pub(crate) const DELETED: &str = "dns.record.deleted";
 const PARENT: &str = "zone_id";
 const ZONES: &str = "dns.zone.options";
+const ADDRESSES: &str = "host.address.options";
+const ADDRESSES6: &str = "host.address.options6";
 const ZONE_PARAM: &str = "zone";
 const ZONE_CONTEXT: &str = "$screen.params.zone";
 const ZONE_FROM_LIST: &str = "$screen.params.zone_id";
@@ -32,12 +36,18 @@ fn ttl() -> u32 {
     DEFAULT_TTL
 }
 
-fn value_check() -> Value {
+fn value_attrs() -> Value {
     let cases: keel::sdk::serde_json::Map<String, Value> = RecordType::ALL
         .iter()
         .map(|kind| (kind.as_str().to_owned(), json!(kind.check().as_str())))
         .collect();
-    json!({ "checkBy": { "field": "type", "cases": cases } })
+    json!({
+        "checkBy": { "field": "type", "cases": cases },
+        "optionsBy": { "field": "type", "cases": {
+            (RecordType::A.as_str()): ADDRESSES,
+            (RecordType::Aaaa.as_str()): ADDRESSES6
+        } }
+    })
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -59,7 +69,7 @@ struct RecordCreate {
     name: String,
     #[schemars(
         length(min = 1, max = VALUE_MAX),
-        extend("x-keel" = value_check())
+        extend("x-keel" = value_attrs())
     )]
     value: String,
     #[serde(default = "ttl")]
@@ -84,7 +94,7 @@ struct RecordEdit {
     name: String,
     #[schemars(
         length(min = 1, max = VALUE_MAX),
-        extend("x-keel" = value_check())
+        extend("x-keel" = value_attrs())
     )]
     value: String,
     #[schemars(range(min = 60, max = 604_800))]
@@ -429,7 +439,7 @@ pub(crate) fn edit() -> FunctionDef {
             }
             .update(tx)
             .await?;
-            announce(&call, "dns.record.updated", &row, &zone)?;
+            announce(&call, UPDATED, &row, &zone)?;
             publish_after_commit(&call, zone.id)?;
             Ok(row)
         })
@@ -461,7 +471,7 @@ pub(crate) fn delete() -> FunctionDef {
                 .rows_affected;
             for row in &rows {
                 if let Some(zone) = zones.iter().find(|zone| zone.id.to_string() == row.zone_id) {
-                    announce(&call, "dns.record.deleted", row, zone)?;
+                    announce(&call, DELETED, row, zone)?;
                 }
             }
             for zone in zones {
@@ -483,7 +493,7 @@ fn conditions(form: Form) -> Form {
         .required_if("type == 'SRV'")
 }
 
-async fn change<P>(
+pub(crate) async fn change<P>(
     call: &Call<P>,
     zone: &str,
     now: keel::sdk::chrono::DateTime<keel::sdk::chrono::Utc>,
@@ -496,13 +506,18 @@ async fn change<P>(
         .await
 }
 
-fn publish_after_commit<P>(call: &Call<P>, zone: Id) -> Result<()> {
+pub(crate) fn publish_after_commit<P>(call: &Call<P>, zone: Id) -> Result<()> {
     let zones = call.require::<dyn Zones>()?;
     call.after_commit(move |ctx| async move { zones.publish(&ctx, &zone).await });
     Ok(())
 }
 
-fn announce<P>(call: &Call<P>, kind: &str, row: &record::Model, zone: &ZoneRef) -> Result<()> {
+pub(crate) fn announce<P>(
+    call: &Call<P>,
+    kind: &str,
+    row: &record::Model,
+    zone: &ZoneRef,
+) -> Result<()> {
     let id: Id = row
         .id
         .parse()

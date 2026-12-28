@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
-use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
@@ -9,6 +8,7 @@ use keel::sdk::sea_orm::{
     QueryOrder, QuerySelect, Set, Statement,
 };
 use keel::sdk::system::AccountSource;
+use keel::sdk::{ServerAddresses, escape_like};
 use keel::types::ErrorCode;
 
 use crate::api::{Expansion, RecordSeed, ZoneTemplates};
@@ -23,6 +23,8 @@ const DNSSEC_GET: &str = "dns.zone.dnssec.get";
 const SUBJECT: &str = "dns.zone";
 const RECORD_CREATE: &str = "dns.record.create";
 const TEMPLATES: &str = "dns.template.options";
+const ADDRESSES: &str = "host.address.options";
+const DEFAULTS: &str = "dns.zone.defaults";
 const TEMPLATE_RECORD: &str = "dns.zone.error.template";
 const TEMPLATE_STORED: &str = "dns.account.error.template";
 const CLAIM: &str = "dns.zone.claim";
@@ -104,7 +106,7 @@ struct ZoneCreate {
     name: String,
     #[schemars(extend("x-keel" = json!({ "options": TEMPLATES }), "x-ui" = json!({ "control": "select" })))]
     template: Option<Id>,
-    #[schemars(extend("x-keel" = json!({ "check": "ipv4" })))]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv4", "options": ADDRESSES }), "x-ui" = json!({ "control": "select", "help": "dns.zone.ip_help" })))]
     ip: Option<String>,
     #[schemars(extend("x-keel" = json!({ "check": "ipv6" })))]
     ip6: Option<String>,
@@ -371,6 +373,7 @@ pub(crate) fn create() -> FunctionDef {
         .access(Level::User, MANAGE)
         .owned::<zone::Entity>()
         .ui(Form::new("dns.zone.create.title")
+            .read(DEFAULTS)
             .page(
                 "main",
                 [
@@ -409,6 +412,29 @@ pub(crate) fn create() -> FunctionDef {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct NoParams {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ZoneDefaults")]
+struct Defaults {
+    ip: Option<String>,
+}
+
+pub(crate) fn defaults() -> FunctionDef {
+    function::<NoParams, Defaults>(DEFAULTS)
+        .kind(Kind::Get)
+        .access(Level::User, MANAGE)
+        .unowned()
+        .handler(|call: Call<NoParams>| async move {
+            let main = call
+                .require::<dyn ServerAddresses>()?
+                .main_v4(call.db())
+                .await?;
+            Ok(Defaults {
+                ip: main.map(|main| main.to_string()),
+            })
+        })
+}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]

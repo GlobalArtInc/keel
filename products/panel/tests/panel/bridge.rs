@@ -20,6 +20,7 @@ struct Seen {
     function: &'static str,
     transaction: String,
     principal: Id,
+    ip: Value,
 }
 
 static PROBE: ModuleDef = ModuleDef {
@@ -52,6 +53,7 @@ async fn seen(call: Call<Value>, function: &'static str, field: &str) -> Result<
         function,
         transaction,
         principal: call.principal().id,
+        ip: call.params()["ip"].clone(),
     });
     Ok(())
 }
@@ -135,6 +137,44 @@ async fn a_site_with_a_zone_commits_both_in_one_transaction_under_the_same_accou
             rows(&harness, &sql).await == ["active"]
         })
         .await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_zone_of_a_site_gets_the_given_address_or_the_main_one_of_the_server() {
+    let site = Site::new();
+    let harness = with_dns(&site).module(&PROBE).boot().await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let listed = harness
+        .call(Who::Admin, "host.address.list", json!({}))
+        .await;
+    let main = data(&listed)["data"][0]["id"].clone();
+    let outside = json!({ "id": main, "outside": "203.0.113.10" });
+    data(&harness.call(Who::Admin, "host.address.edit", outside).await);
+    for function in ["hosting.site.defaults", "dns.zone.defaults"] {
+        let defaults = harness.call(Who::A1, function, json!({})).await;
+        assert_eq!(data(&defaults)["ip"], json!("203.0.113.10"), "{function}");
+    }
+    for (domain, zone, ip, expected) in [
+        ("main.example", true, Value::Null, Some("203.0.113.10")),
+        (
+            "given.example",
+            true,
+            json!("198.51.100.7"),
+            Some("198.51.100.7"),
+        ),
+        ("bare.example", false, json!("198.51.100.7"), None),
+    ] {
+        let params = json!({ "user": alice, "domain": domain, "dnsZone": zone, "ip": ip });
+        data(&harness.call(Who::A1, CREATE, params).await);
+        let given: Vec<Value> = seen_for(domain)
+            .into_iter()
+            .filter(|seen| seen.function == ZONE_CREATE)
+            .map(|seen| seen.ip)
+            .collect();
+        let expected: Vec<Value> = expected.into_iter().map(Value::from).collect();
+        assert_eq!(given, expected, "{domain}");
     }
     harness.finish().await;
 }

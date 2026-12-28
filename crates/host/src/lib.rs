@@ -1,3 +1,4 @@
+mod address;
 pub mod api;
 mod config;
 mod frame;
@@ -12,6 +13,7 @@ use keel_sdk::ProgramSetup;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{NodeLinks, PluginLauncher, Texts};
 
+use address::Addresses;
 use api::{HostExecutor, Setup};
 use config::{HostConfig, SECTION};
 use local::Local;
@@ -34,6 +36,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let machine = Arc::new(Machine::new(routed.clone()));
     let started = Arc::clone(&machine);
     let setup = Arc::new(Setup::new(routed.clone()));
+    let addresses = Arc::new(Addresses::new(address::Kernel));
+    address::register(r, &addresses);
     r.provide::<dyn HostExecutor>(routed)
         .provide::<dyn PluginLauncher>(local)
         .provide::<dyn ProgramSetup>(setup)
@@ -54,6 +58,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .attach(move |ctx| async move {
+            addresses.attach(&ctx)?;
             let config = ctx.config::<HostConfig>()?;
             let links = ctx.require::<dyn NodeLinks>().ok();
             if !attached.attach(config.target(), links) {
@@ -70,7 +75,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_module_provides_the_executor_the_launcher_the_setup_of_programs_its_section_its_dictionaries_the_system_reads_the_system_card_and_three_series()
+    fn the_module_registers_its_services_its_functions_its_section_its_dictionaries_its_settings_its_menu_node_the_system_card_and_three_series()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -85,6 +90,12 @@ mod tests {
         assert_eq!(
             functions,
             [
+                (address::LIST, Kind::List, Mode::Read, Level::Admin),
+                (address::GET, Kind::Get, Mode::Read, Level::Admin),
+                (address::EDIT, Kind::Form, Mode::Write, Level::Admin),
+                (address::MAIN, Kind::Action, Mode::Write, Level::Admin),
+                (address::OPTIONS, Kind::Options, Mode::Read, Level::User),
+                (address::OPTIONS6, Kind::Options, Mode::Read, Level::User),
                 (machine::GET, Kind::Get, Mode::Read, Level::Admin),
                 (summary::SUMMARY, Kind::Get, Mode::Read, Level::Admin)
             ]
@@ -131,12 +142,38 @@ mod tests {
                 (machine::DISK_USED, "percent", 60, false),
             ]
         );
-        assert!(registrations.menu.is_empty());
+        let menu: Vec<(&str, &str)> = registrations
+            .menu
+            .iter()
+            .map(|node| (node.path(), node.func()))
+            .collect();
+        assert_eq!(menu, [(address::MENU_PATH, address::LIST)]);
+        let settings: Vec<(&str, Level)> = registrations
+            .contributions
+            .of::<SettingDef>()
+            .map(|setting| (setting.key(), setting.level_value()))
+            .collect();
+        assert_eq!(
+            settings,
+            [
+                (address::OUTSIDE_KEY, Level::Admin),
+                (address::MAIN_KEY, Level::Admin)
+            ]
+        );
         assert_eq!(
             registrations.requires,
-            [keel_sdk::runtime::ServiceKey::of::<dyn Texts>()]
+            [
+                keel_sdk::runtime::ServiceKey::of::<dyn SettingsSource>(),
+                keel_sdk::runtime::ServiceKey::of::<dyn Texts>()
+            ]
         );
-        assert_eq!(registrations.provides.keys().count(), 3);
+        assert_eq!(registrations.provides.keys().count(), 4);
+        assert!(
+            registrations
+                .provides
+                .get::<dyn keel_sdk::ServerAddresses>()
+                .is_some()
+        );
         assert!(registrations.provides.get::<dyn HostExecutor>().is_some());
         assert!(registrations.provides.get::<dyn PluginLauncher>().is_some());
         assert!(registrations.provides.get::<dyn ProgramSetup>().is_some());

@@ -3,7 +3,7 @@ mod neighbour;
 mod problems;
 mod zone;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::OnceLock;
 
 use keel::prelude::*;
@@ -138,11 +138,12 @@ impl DnsProvider for Peer {
         after: &AfterCommit<'_>,
         site: &Id,
         _: &SiteZone,
+        ip: Option<Ipv4Addr>,
     ) -> Result<()> {
         let runner = Arc::clone(&self.started()?.runner);
         let site = *site;
         after(Box::new(move |ctx: AfterContext| {
-            Box::pin(async move { zone::spawn(runner.as_ref(), &ctx, site).await })
+            Box::pin(async move { zone::spawn(runner.as_ref(), &ctx, site, ip).await })
         }));
         Ok(())
     }

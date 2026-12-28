@@ -28,6 +28,12 @@
       "dnsOffered": {
         "type": "boolean"
       },
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "noUser": {
         "type": [
           "string",

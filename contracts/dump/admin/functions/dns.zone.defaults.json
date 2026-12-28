@@ -1,0 +1,27 @@
+{
+  "keel": 1,
+  "name": "dns.zone.defaults",
+  "module": "dns",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "dns.zone.manage"
+  },
+  "params": {
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "title": "ZoneDefaults",
+    "type": "object",
+    "properties": {
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  }
+}

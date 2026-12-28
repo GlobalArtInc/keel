@@ -21,6 +21,7 @@ import { Subject, Subscription } from 'rxjs';
 import { applyConditions, contextOf, holds, type ConditionScope } from './conditions';
 import { mapControl, type ControlMapping, type FieldSchema } from './mapping';
 import { RemoteOptions } from './options';
+import { OptionsSwitch } from './options-by';
 import { RECOMPUTE_DEBOUNCE_MS, bindRecompute } from './recompute';
 import {
   defsOf,
@@ -63,6 +64,7 @@ export interface FormField {
   readonly mapping: ControlMapping;
   readonly control: FormControl<unknown>;
   readonly options: RemoteOptions | null;
+  readonly switched: OptionsSwitch | null;
   readonly upload: RemoteUpload | null;
   readonly choices: WritableSignal<readonly Choice[] | null>;
   readonly cut: WritableSignal<boolean>;
@@ -193,6 +195,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
   const group = new FormGroup<FormControls>(controls);
   values.set(group.getRawValue());
   revalidateChoices(fields);
+  followSelectors(fields, values());
   const visiblePages = computed(() => pages.filter((page) => page.visible()));
   const teardown = new Subscription();
   const refused = new Subject<void>();
@@ -235,6 +238,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
         } else if (envelope !== null) {
           for (const field of fields) {
             field.options?.refresh();
+            field.switched?.current()?.options.refresh();
           }
           refused.next();
         }
@@ -247,6 +251,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
       teardown.unsubscribe();
       for (const field of fields) {
         field.options?.destroy();
+        field.switched?.destroy();
         field.upload?.destroy();
       }
     },
@@ -263,6 +268,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
         values.set(group.getRawValue());
         applyConditions(form);
         revalidateChoices(form.fields);
+        followSelectors(form.fields, values());
       } finally {
         applying = false;
       }
@@ -328,6 +334,7 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
     mapping,
     control,
     options,
+    switched: optionsSwitchOf(shape, site),
     upload: remoteUploadOf(shape, mapping, control, options, site),
     choices: signal<readonly Choice[] | null>(null),
     cut: signal(false),
@@ -386,6 +393,20 @@ function remoteOptionsOf(shape: FieldSchema, site: Site): RemoteOptions | null {
     return null;
   }
   return new RemoteOptions(site.client, func, site.scope);
+}
+
+function optionsSwitchOf(shape: FieldSchema, site: Site): OptionsSwitch | null {
+  const by = shape.keel.optionsBy ?? null;
+  if (by === null || (shape.keel.options ?? null) !== null || site.client === null) {
+    return null;
+  }
+  return new OptionsSwitch(site.client, by, site.scope, shape.keel.check ?? null);
+}
+
+function followSelectors(fields: readonly FormField[], values: Record<string, unknown>): void {
+  for (const field of fields) {
+    field.switched?.follow(values, field.control.value);
+  }
 }
 
 function remoteUploadOf(

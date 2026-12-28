@@ -892,7 +892,7 @@ panel bundle's bridge `Bridge { to: "dns", local: &keel_dns_local::MODULE, remot
 ```rust
 #[async_trait]
 pub trait DnsProvider: Send + Sync {
-    async fn add_zone(&self, invoke: &Invoke<'_>, after: &AfterCommit<'_>, site: &Id, zone: &SiteZone) -> Result<()>;
+    async fn add_zone(&self, invoke: &Invoke<'_>, after: &AfterCommit<'_>, site: &Id, zone: &SiteZone, ip: Option<Ipv4Addr>) -> Result<()>;
     async fn foreign(&self, invoke: &Invoke<'_>, zone: &SiteZone) -> Result<bool>;
     async fn add_records(&self, invoke: &Invoke<'_>, zone: &SiteZone, records: &[ZoneRecord]) -> Result<bool>;
     async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
@@ -906,7 +906,8 @@ pub trait DnsProvider: Send + Sync {
 is the closure through which a local provider runs `dns.zone.*` inside the call's transaction, and
 `AfterCommit` the one through which a provider registers an after-commit hook; `hosting-web`
 generates the site's id before the insert so that `add_zone` can name it. `add_zone` creates the
-zone of a site the create wizard asks for; `foreign` answers whether a zone enclosing the name
+zone of a site the create wizard asks for, with the address of the wizard or the main one of the server
+([06-host.md](06-host.md#the-addresses-of-the-server)) as its `ip`; `foreign` answers whether a zone enclosing the name
 belongs to another account of this installation, and a site, an alias or a mail domain inside such
 a zone is refused (`hosting.site.error.foreign_zone`, `hosting.mail.domain.error.foreign_zone`),
 since the name would otherwise pass the site's ACME challenge and receive the mail this host sends
@@ -1011,11 +1012,11 @@ outside the contract `502 dns_peer.error.answer { url, status, reason }` and a r
 refuses `500 dns_peer.error.client`.
 
 **After commit.** `dns-peer`'s `add_zone` registers an after-commit hook that spawns its internal
-read task `dns_peer.zone.create { site }` (class `dns_peer.zone`, not resumable) as the caller with
+read task `dns_peer.zone.create { site, ip }` (class `dns_peer.zone`, not resumable) as the caller with
 its scope widened to full, since the task continues a call its credential was admitted to, so a
 token narrowed to `hosting.site.create` still gets its zone. The task reads the site through
 `hosting.site.get` under that principal, ends without a zone when the site is gone, syncs the
-customer and calls `dns.zone.create { name }` on behalf with the key
+customer and calls `dns.zone.create { name, ip }` on behalf with the key
 `dns_peer.zone.create:<site>:<request id of the task>`, so the client's retries create one zone. A
 failure after commit is reported three ways: the task fails with the mapped error; the site row's
 column `zone_error`, `zoneError` in the site's answers and a column of `hosting.site.list`, holds

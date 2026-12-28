@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::ConnectionTrait;
 use keel::sdk::system::{Caller, CallerOptions};
@@ -20,6 +22,8 @@ pub(crate) const PEER_CREATE: &str = "peer.create";
 const REFUSED_ZONE: &str = "refused.example";
 const PROBE_REFUSED: &str = "probe.error.refused";
 
+static GIVEN: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
 static PROBE: ModuleDef = ModuleDef {
     id: "probe",
     version: "0.0.1",
@@ -32,6 +36,10 @@ static PROBE: ModuleDef = ModuleDef {
 fn probe(r: &mut Registrar) -> Result<()> {
     r.within(ZONE_CREATE, |call: Call<Value>| async move {
         if call.params()["name"] == json!(REFUSED_ZONE) {
+            GIVEN
+                .lock()
+                .expect("the probe")
+                .push(call.params()["ip"].clone());
             return Err(KeelError::conflict(PROBE_REFUSED).param("name", REFUSED_ZONE));
         }
         Ok(())
@@ -593,6 +601,12 @@ async fn a_zone_refused_after_commit_marks_the_site_row_and_raises_a_problem() {
     let listed = panel.call(Who::A1, "hosting.site.list", json!({})).await;
     assert_eq!(data(&listed)["data"][0]["zoneError"], json!(PROBE_REFUSED));
     assert!(zone_owner(dns, REFUSED_ZONE).await.is_empty());
+    let defaults = panel
+        .call(Who::A1, "hosting.site.defaults", json!({}))
+        .await;
+    let main = data(&defaults)["ip"].clone();
+    assert!(main.is_string(), "{main:?}");
+    assert_eq!(GIVEN.lock().expect("the probe").first(), Some(&main));
 
     let open = "SELECT key || ' ' || subject || ' ' || coalesce(account_id, '-') || ' ' || severity || ' ' || (params_json->>'zone') || ' ' || (params_json->>'error') FROM notify_problem WHERE cleared_at IS NULL AND key LIKE 'dns_peer.%'";
     run_job(panel, POLL_JOB).await;

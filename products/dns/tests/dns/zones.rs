@@ -12,6 +12,20 @@ use crate::support::{
 };
 
 #[tokio::test]
+async fn a_new_zone_is_offered_the_main_address_of_the_server() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let defaults = harness.call(Who::A1, "dns.zone.defaults", json!({})).await;
+    let options = harness
+        .call(Who::A1, "host.address.options", json!({}))
+        .await;
+    let main = data(&defaults)["ip"].clone();
+    assert!(main.is_string(), "{main:?}");
+    assert_eq!(main, data(&options)["data"][0]["value"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_zone_created_by_a_user_renders_its_file_and_include_after_commit_and_lists_under_its_account()
  {
     let site = Site::new();

@@ -88,9 +88,11 @@
         ],
         "default": null,
         "x-keel": {
-          "check": "ipv4"
+          "check": "ipv4",
+          "options": "host.address.options"
         },
         "x-ui": {
+          "control": "select",
           "help": "containers.publication.hint.ip"
         }
       },

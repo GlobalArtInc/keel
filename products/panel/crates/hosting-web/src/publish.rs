@@ -135,6 +135,7 @@ pub(crate) fn publish(turn: Turn) -> FunctionDef {
                         target: Some(target),
                         origin: Some(params.origin.clone()),
                         dns_zone: params.dns_zone,
+                        ip: None,
                         record,
                         lets_encrypt: params.lets_encrypt,
                     },
@@ -166,6 +167,7 @@ async fn repeat(
     let missing = zone && !has_zone(call, account, &row.domain).await?;
     let asked = Asked {
         zone: missing,
+        ip: None,
         record: record.as_ref(),
         certificate,
     };

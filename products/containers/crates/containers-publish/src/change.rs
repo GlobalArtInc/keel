@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::sdk::ServerAddresses;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set,
 };
@@ -20,6 +21,7 @@ pub(crate) const EDIT: &str = "containers.publication.edit";
 pub(crate) const DELETE: &str = "containers.publication.delete";
 const DEFAULTS: &str = "containers.publication.defaults";
 const GET: &str = "containers.publication.get";
+const ADDRESSES: &str = "host.address.options";
 
 pub(crate) const NOT_FOUND: &str = "keel.error.not_found";
 const FOREIGN: &str = "containers.publication.error.foreign";
@@ -82,7 +84,7 @@ struct NewPublication {
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "containers.publication.caption.dns_record", "help": "containers.publication.hint.dns_record" })))]
     dns_record: bool,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "check": "ipv4" }), "x-ui" = json!({ "help": "containers.publication.hint.ip" })))]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv4", "options": ADDRESSES }), "x-ui" = json!({ "control": "select", "help": "containers.publication.hint.ip" })))]
     ip: Option<String>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "check": "ipv6" }), "x-ui" = json!({ "help": "containers.publication.hint.ip6" })))]
@@ -138,6 +140,7 @@ struct Defaults {
     user: Option<String>,
     lets_encrypt: bool,
     dns_offered: bool,
+    ip: Option<String>,
     no_user: Option<String>,
 }
 
@@ -285,7 +288,12 @@ pub(crate) fn defaults() -> FunctionDef {
             } else {
                 HOSTING_OFF
             };
+            let main = call
+                .require::<dyn ServerAddresses>()?
+                .main_v4(call.db())
+                .await?;
             Ok(Defaults {
+                ip: main.map(|main| main.to_string()),
                 no_user: users.data.is_empty().then(|| asker.say(missing, json!({}))),
                 user: match users.data.as_slice() {
                     [only] if !users.more => Some(only.value.clone()),

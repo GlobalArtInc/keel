@@ -674,3 +674,70 @@ export const UploadDone: Story = {
     );
   },
 };
+
+const RECORD_FORM: Descriptor = {
+  keel: 1,
+  name: 'demo.record.create',
+  module: 'demo',
+  kind: 'form',
+  mode: 'write',
+  access: { level: 'user' },
+  params: {
+    type: 'object',
+    properties: {
+      type: { type: 'string', enum: ['A', 'TXT'] },
+      value: {
+        type: 'string',
+        'x-keel': {
+          checkBy: { field: 'type', cases: { A: 'ipv4' } },
+          optionsBy: { field: 'type', cases: { A: 'demo.address.options' } },
+        },
+      },
+    },
+  },
+  result: { type: 'object' },
+  ui: { title: 'demo.record.create.title' },
+};
+
+const RECORD_MESSAGES = {
+  demo: {
+    record: {
+      create: { title: 'New record' },
+      type: 'Type',
+      'type.A': 'A',
+      'type.TXT': 'TXT',
+      value: 'Value',
+      'value.hint.A': 'An IPv4 address',
+    },
+  },
+};
+
+const ADDRESSES: Choices = {
+  data: [
+    { value: '192.0.2.10', label: '192.0.2.10', hint: 'eth0' },
+    { value: '198.51.100.7', label: '198.51.100.7', hint: 'eth1' },
+  ],
+  more: false,
+};
+
+export const AddressOfARecord: Story = {
+  decorators: [withKeel({ boot: KEEL_BOOT.one, messages: RECORD_MESSAGES })],
+  render: () => ({
+    props: {
+      form: buildForm(RECORD_FORM, {
+        values: { type: 'A', value: '192.0.2.10' },
+        client: new KeelMockClient({
+          answers: { 'demo.address.options': okEnvelope(ADDRESSES) },
+        }),
+      }),
+    },
+    template: '<keel-form [form]="form" />',
+  }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() =>
+      expect(canvasElement.querySelectorAll('phx-select .trigger')).toHaveLength(2),
+    );
+    await expect(canvasElement.textContent).toContain('192.0.2.10');
+    await expect(canvasElement.textContent).toContain('An IPv4 address');
+  },
+};

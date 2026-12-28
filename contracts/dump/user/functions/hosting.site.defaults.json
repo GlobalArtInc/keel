@@ -1,0 +1,27 @@
+{
+  "keel": 1,
+  "name": "hosting.site.defaults",
+  "module": "hosting_site",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.site.manage"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "HostingSiteDefaults",
+    "type": "object",
+    "properties": {
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  }
+}

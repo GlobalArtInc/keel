@@ -75,6 +75,22 @@
           "component": "dns"
         }
       },
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-keel": {
+          "check": "ipv4",
+          "options": "host.address.options",
+          "component": "dns"
+        },
+        "x-ui": {
+          "control": "select",
+          "help": "hosting.site.hint.ip"
+        }
+      },
       "letsEncrypt": {
         "type": "boolean",
         "default": false
@@ -172,6 +188,7 @@
   },
   "ui": {
     "title": "hosting.site.create.title",
+    "read": "hosting.site.defaults",
     "pages": [
       {
         "id": "site",
@@ -191,7 +208,8 @@
       {
         "id": "dns",
         "fields": [
-          "dnsZone"
+          "dnsZone",
+          "ip"
         ]
       },
       {
@@ -200,6 +218,13 @@
           "letsEncrypt"
         ]
       }
-    ]
+    ],
+    "fields": {
+      "ip": {
+        "show_if": {
+          "truthy": "dnsZone"
+        }
+      }
+    }
   }
 }

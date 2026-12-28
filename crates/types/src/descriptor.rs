@@ -136,6 +136,8 @@ pub struct KeelAttrs {
     pub check_by: Option<CheckBy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<String>,
+    #[serde(default, rename = "optionsBy", skip_serializing_if = "Option::is_none")]
+    pub options_by: Option<OptionsBy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +160,12 @@ impl CheckBy {
             .and_then(|case| self.cases.get(case))
             .copied()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OptionsBy {
+    pub field: String,
+    pub cases: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -468,6 +476,23 @@ mod tests {
         );
         let unknown = json_schema!({ "x-keel": { "checkBy": { "field": "type", "cases": { "A": "phone" } } } });
         assert!(KeelAttrs::of(&unknown).is_err());
+    }
+
+    #[test]
+    fn options_chosen_by_a_sibling_name_the_field_and_a_function_per_value() {
+        let attrs = json!({
+            "checkBy": { "field": "type", "cases": { "A": "ipv4" } },
+            "optionsBy": { "field": "type", "cases": { "A": "host.address.options" } }
+        });
+        let keel = KeelAttrs::of(&json_schema!({ "type": "string", "x-keel": attrs }))
+            .unwrap()
+            .unwrap();
+        let by = keel.options_by.as_ref().expect("the optionsBy attribute");
+        assert_eq!(by.field, "type");
+        assert_eq!(by.cases["A"], "host.address.options");
+        assert_eq!(serde_json::to_value(&keel).unwrap(), attrs);
+        let bare = json_schema!({ "x-keel": { "optionsBy": { "field": "type" } } });
+        assert!(KeelAttrs::of(&bare).is_err());
     }
 
     #[test]
