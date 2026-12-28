@@ -95,7 +95,7 @@ struct Edit {
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "options": STORAGES }),
-            "x-ui" = json!({ "help": "hosting.backup.help.storage", "clearable": true })
+            "x-ui" = json!({ "help": "hosting.backup.help.storage", "helpFrom": "storageHint", "clearable": true })
         )
     )]
     storage: Option<Option<String>>,

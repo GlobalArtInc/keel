@@ -124,6 +124,18 @@
         "items": {
           "$ref": "#/$defs/Notice"
         }
+      },
+      "keepingNotes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Notice"
+        }
+      },
+      "storageHint": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
@@ -136,7 +148,8 @@
       "every",
       "keepLocal",
       "keepRemote",
-      "notes"
+      "notes",
+      "keepingNotes"
     ],
     "$defs": {
       "HostingBackupDatabaseWhich": {

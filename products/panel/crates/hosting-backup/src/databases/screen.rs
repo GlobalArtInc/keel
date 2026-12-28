@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel::sdk::serde_json::Map;
 use keel_system::backup::api::{StorageChoice, StorageState, choices as connected};
 use keel_system::cron::api::Timing;
 
@@ -12,12 +13,18 @@ use super::rules::{OfServer, ServerRule, offered};
 use super::vault::Vault;
 use super::{SCOPE_SERVER, check::State};
 use crate::room::ROOM;
-use crate::rules::timed;
+use crate::rules::{stored, timed};
 use crate::seat::Voice;
-use crate::{READ, STATE_ACTIVE, rule};
+use crate::{KEEP_MAX, READ, STATE_ACTIVE, rule};
 
 const FORM: &str = "hosting.backup.database.rule.form";
 pub(super) const OPTIONS: &str = "hosting.backup.database.rule.options";
+const RECOMPUTE: &str = "hosting.backup.database.rule.recompute";
+const FIELD_SERVER: &str = "server";
+const FIELD_WHICH: &str = "which";
+const FIELD_DATABASES: &str = "databases";
+const FIELD_KEEP_LOCAL: &str = "keepLocal";
+const FIELD_STORAGE: &str = "storage";
 const SILENT: &str = "hosting.backup.database.rule.note.silent";
 const REFUSED: &str = "hosting.backup.database.rule.note.refused";
 const BY_HAND: &str = "hosting.backup.database.rule.note.by_hand";
@@ -25,6 +32,8 @@ const READ_ONLY: &str = "hosting.backup.database.rule.note.readable";
 const BEYOND: &str = "hosting.backup.database.rule.note.beyond";
 const SIZES: &str = "hosting.backup.database.rule.note.room";
 const TIGHT: &str = "hosting.backup.database.rule.note.tight";
+const TIGHT_SENT: &str = "hosting.backup.database.rule.note.tight_sent";
+const PASSING: &str = "hosting.backup.database.rule.note.passing";
 const UNCHECKED: &str = "hosting.backup.database.rule.note.unchecked";
 const CLOSED: &str = "hosting.backup.database.rule.note.closed";
 const MORE: &str = "hosting.backup.database.rule.note.more";
@@ -51,6 +60,41 @@ struct Opened {
     #[serde(flatten)]
     rule: ServerRule,
     notes: Vec<Notice>,
+    #[serde(flatten)]
+    keeping: Keeping,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupDatabaseRuleKeeping",
+    rename_all = "camelCase"
+)]
+struct Keeping {
+    keeping_notes: Vec<Notice>,
+    storage_hint: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupDatabaseRuleChanged"
+)]
+struct Changed {
+    values: Map<String, Value>,
+    changed: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingBackupDatabaseRuleRecounted"
+)]
+struct Recounted {
+    values: Keeping,
 }
 
 pub(super) fn form() -> Form {
@@ -61,9 +105,17 @@ pub(super) fn form() -> Form {
             .hint_from("serverName")
             .notes_from("notes"),
         Timing::FIELDS,
+        Some("keepingNotes"),
     )
-    .field("databases")
+    .field(FIELD_WHICH)
+    .recompute(RECOMPUTE)
+    .field(FIELD_DATABASES)
     .show_if("which == 'chosen'")
+    .recompute(RECOMPUTE)
+    .field(FIELD_KEEP_LOCAL)
+    .recompute(RECOMPUTE)
+    .field(FIELD_STORAGE)
+    .recompute(RECOMPUTE)
 }
 
 pub(crate) fn rule_form() -> FunctionDef {
@@ -80,20 +132,41 @@ pub(crate) fn rule_form() -> FunctionDef {
             let beside = suggested(&storages).map(|storage| storage.id.clone());
             let rule = offered(&call, server, beside).await?;
             let voice = Voice::of(&call).await?;
-            let mut notes = notes(&voice, &login, &seen);
-            if let Some(storage) = unsealed(rule.rule.storage.as_deref(), &storages) {
-                let text = voice.say(UNSEALED, json!({ "storage": storage.name }));
-                notes.push(Notice::new("").tone(NoticeTone::Warning).text(text));
-            }
-            if let Seen::Answered { databases, .. } = &*seen
-                && let Some(size) = summed(databases, |name| rule.takes(name))
-                && let Some(free) = free_for_copies(&call).await?
-            {
-                let here = lying_here(call.db(), &id).await?;
-                let crowded = crowding(size, rule.rule.keep_local, free, here);
-                notes.push(room_note(&voice, size, free, crowded));
-            }
-            Ok(Opened { rule, notes })
+            let notes = notes(&voice, &login, &seen);
+            let to_keep =
+                weighed(&seen, |name| rule.takes(name)).map(|size| (size, rule.rule.keep_local));
+            let storage = chosen(rule.rule.storage.as_deref(), &storages);
+            let keeping = keeping(&call, &voice, &id, to_keep, storage).await?;
+            Ok(Opened {
+                rule,
+                notes,
+                keeping,
+            })
+        })
+}
+
+pub(crate) fn rule_recompute() -> FunctionDef {
+    function::<Changed, Recounted>(RECOMPUTE)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .access(Level::Admin, READ)
+        .unowned()
+        .handler(|call: Call<Changed>| async move {
+            let values = &call.params().values;
+            let server = values
+                .get(FIELD_SERVER)
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let server = known(&call, server).await?;
+            let seen = seen(&call, &server.id).await?;
+            let storages = connected(call.db()).await?;
+            let voice = Voice::of(&call).await?;
+            let to_keep = kept_here(values)
+                .and_then(|copies| weighed(&seen, taken(values)).map(|size| (size, copies)));
+            let storage = values.get(FIELD_STORAGE).and_then(Value::as_str);
+            let storage = chosen(storage, &storages);
+            let keeping = keeping(&call, &voice, &server.id, to_keep, storage).await?;
+            Ok(Recounted { values: keeping })
         })
 }
 
@@ -197,17 +270,72 @@ fn shortened(names: &[&str]) -> (String, usize) {
     (shown.join(", "), names.len() - shown.len())
 }
 
+async fn keeping<P>(
+    call: &Call<P>,
+    voice: &Voice,
+    server: &str,
+    to_keep: Option<(u64, i32)>,
+    storage: Option<&StorageChoice>,
+) -> Result<Keeping> {
+    let mut keeping_notes = Vec::new();
+    if let Some((size, copies)) = to_keep
+        && let Some(free) = free_for_copies(call).await?
+    {
+        let here = lying_here(call.db(), server).await?;
+        let crowded = crowding(size, copies, free, here);
+        let tight = tight_text(copies, storage.is_some());
+        keeping_notes.push(room_note(voice, size, free, crowded, tight));
+    }
+    let storage_hint = storage
+        .filter(|storage| !storage.sealed)
+        .map(|storage| voice.say(UNSEALED, json!({ "storage": storage.name })));
+    Ok(Keeping {
+        keeping_notes,
+        storage_hint,
+    })
+}
+
+fn taken(values: &Map<String, Value>) -> impl Fn(&str) -> bool {
+    let which = values.get(FIELD_WHICH).and_then(Value::as_str);
+    let ticked: BTreeSet<&str> = values
+        .get(FIELD_DATABASES)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("copy").and_then(Value::as_bool) == Some(true))
+        .filter_map(|row| row.get("database").and_then(Value::as_str))
+        .collect();
+    move |name| match which {
+        Some("all") => true,
+        Some("chosen") => ticked.contains(name),
+        _ => false,
+    }
+}
+
+fn kept_here(values: &Map<String, Value>) -> Option<i32> {
+    let copies = values.get(FIELD_KEEP_LOCAL)?.as_u64()?;
+    u32::try_from(copies)
+        .ok()
+        .filter(|copies| *copies <= KEEP_MAX)
+        .map(stored)
+}
+
+fn weighed(seen: &Seen, takes: impl Fn(&str) -> bool) -> Option<u64> {
+    match seen {
+        Seen::Answered { databases, .. } => summed(databases, takes),
+        Seen::Silent(_) => None,
+    }
+}
+
 fn suggested(storages: &[StorageChoice]) -> Option<&StorageChoice> {
     storages
         .iter()
         .find(|storage| storage.sealed && storage.state == StorageState::Works)
 }
 
-fn unsealed<'a>(saved: Option<&str>, storages: &'a [StorageChoice]) -> Option<&'a StorageChoice> {
-    let saved = saved?;
-    storages
-        .iter()
-        .find(|storage| storage.id == saved && !storage.sealed)
+fn chosen<'a>(named: Option<&str>, storages: &'a [StorageChoice]) -> Option<&'a StorageChoice> {
+    let named = named?;
+    storages.iter().find(|storage| storage.id == named)
 }
 
 async fn free_for_copies<P>(call: &Call<P>) -> Result<Option<u64>> {
@@ -262,7 +390,15 @@ fn crowding(size: u64, copies: i32, free: u64, here: u64) -> Option<Crowded> {
     (!fits).then_some(Crowded { copies, needed })
 }
 
-fn room_note(voice: &Voice, size: u64, free: u64, crowded: Option<Crowded>) -> Notice {
+fn tight_text(copies_here: i32, is_sent: bool) -> &'static str {
+    match (is_sent, copies_here) {
+        (false, _) => TIGHT,
+        (true, ..=0) => PASSING,
+        (true, _) => TIGHT_SENT,
+    }
+}
+
+fn room_note(voice: &Voice, size: u64, free: u64, crowded: Option<Crowded>, tight: &str) -> Notice {
     let free = sized(voice, free);
     match crowded {
         Some(Crowded { copies, needed }) => {
@@ -270,7 +406,7 @@ fn room_note(voice: &Voice, size: u64, free: u64, crowded: Option<Crowded>) -> N
             let params = json!({ "copies": copies, "needed": needed, "free": free });
             Notice::new("")
                 .tone(NoticeTone::Warning)
-                .text(voice.say(TIGHT, params))
+                .text(voice.say(tight, params))
         }
         None => {
             let params = json!({ "size": sized(voice, size), "free": free });
@@ -353,6 +489,40 @@ mod tests {
     }
 
     #[test]
+    fn an_unfinished_form_takes_only_what_is_ticked_and_a_sound_number_of_copies() {
+        let ticks = json!([
+            { "database": "shop", "copy": true },
+            { "database": "wiki", "copy": false },
+            { "database": "blog" },
+        ]);
+        for (which, databases, expected) in [
+            (json!("all"), Value::Null, [true, true, true]),
+            (json!("chosen"), ticks.clone(), [true, false, false]),
+            (json!("chosen"), Value::Null, [false, false, false]),
+            (Value::Null, ticks, [false, false, false]),
+        ] {
+            let values = Map::from_iter([
+                (FIELD_WHICH.to_owned(), which),
+                (FIELD_DATABASES.to_owned(), databases),
+            ]);
+            let takes = taken(&values);
+            assert_eq!(["shop", "wiki", "blog"].map(takes), expected, "{values:?}");
+        }
+        for (told, copies) in [
+            (json!(0), Some(0)),
+            (json!(KEEP_MAX), Some(30)),
+            (json!(KEEP_MAX + 1), None),
+            (json!(-1), None),
+            (json!(1.5), None),
+            (json!(""), None),
+            (Value::Null, None),
+        ] {
+            let values = Map::from_iter([(FIELD_KEEP_LOCAL.to_owned(), told)]);
+            assert_eq!(kept_here(&values), copies, "{values:?}");
+        }
+    }
+
+    #[test]
     fn the_copies_fit_with_the_spare_left_free_and_those_already_here_counted() {
         let gib = ROOM.spare;
         for (copies, free, here, needed) in [
@@ -413,14 +583,26 @@ mod tests {
     }
 
     #[test]
-    fn only_the_saved_storage_without_a_password_is_spoken_of() {
+    fn only_a_storage_the_panel_has_counts_as_chosen() {
         let storages = [
             storage("bare", StorageState::Works, false),
             storage("locked", StorageState::Works, true),
         ];
-        let spoken = |saved| unsealed(saved, &storages).map(|storage| storage.id.as_str());
-        assert_eq!(spoken(Some("bare")), Some("bare"));
-        assert_eq!(spoken(Some("locked")), None);
-        assert_eq!(spoken(None), None);
+        let named = |name| chosen(name, &storages).map(|storage| storage.id.as_str());
+        assert_eq!(named(Some("locked")), Some("locked"));
+        assert_eq!(named(Some("gone")), None);
+        assert_eq!(named(None), None);
+    }
+
+    #[test]
+    fn the_copies_that_do_not_fit_are_told_of_by_the_storage_and_the_number_here() {
+        for (copies, is_sent, text) in [
+            (0, false, TIGHT),
+            (3, false, TIGHT),
+            (0, true, PASSING),
+            (1, true, TIGHT_SENT),
+        ] {
+            assert_eq!(tight_text(copies, is_sent), text, "{copies} {is_sent}");
+        }
     }
 }

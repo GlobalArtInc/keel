@@ -140,6 +140,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(databases::edit())
         .function(databases::rule_form())
         .function(databases::rule_options())
+        .function(databases::rule_recompute())
         .function(databases::run_rule())
         .function(databases::due())
         .function(databases::check())
