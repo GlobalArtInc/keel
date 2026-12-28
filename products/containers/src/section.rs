@@ -197,16 +197,19 @@ fn after_range(value: &str) -> Option<&str> {
 }
 
 fn after_word(value: &str) -> Option<&str> {
-    let left = value.trim_start_matches(|one: char| one.is_ascii_alphabetic());
+    let left = after_scalar(value, |one| one.is_ascii_alphabetic())?;
     let ends = |one: char| one.is_whitespace() || matches!(one, ',' | '}');
-    let is_whole = left.len() < value.len() && left.chars().next().is_none_or(ends);
-    is_whole.then_some(left)
+    left.chars().next().is_none_or(ends).then_some(left)
 }
 
 fn after_address(value: &str) -> Option<&str> {
+    after_scalar(value, is_of_address)
+}
+
+fn after_scalar(value: &str, is_inside: fn(char) -> bool) -> Option<&str> {
     let quote = value.chars().next().filter(|first| "\"'".contains(*first));
     let inside = quote.map_or(Some(value), |quote| value.strip_prefix(quote))?;
-    let left = inside.trim_start_matches(is_of_address);
+    let left = inside.trim_start_matches(is_inside);
     if left.len() == inside.len() {
         return None;
     }
@@ -369,6 +372,11 @@ mod tests {
             ),
             ("{shared_ids: refuse}", "{shared_ids: accept}"),
             (
+                "\n          shared_ids: \"refuse\"  # т",
+                "\n          shared_ids: accept  # т",
+            ),
+            ("{shared_ids: 'refuse'}", "{shared_ids: accept}"),
+            (
                 "\n          engine: docker",
                 "\n          shared_ids: accept\n          engine: docker",
             ),
@@ -378,7 +386,6 @@ mod tests {
         }
         for inside in [
             "{ engine: docker }",
-            "\n          shared_ids: \"refuse\"",
             "\n          shared_ids: &a refuse",
             "\n          shared_ids:\n            refuse",
         ] {

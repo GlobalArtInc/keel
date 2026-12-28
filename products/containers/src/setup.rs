@@ -27,6 +27,7 @@ const STORAGE_FILES: [&str; 2] = [
     "etc/containers/storage.conf",
     "usr/share/containers/storage.conf",
 ];
+const GRAPH_ROOT: &str = "graphroot";
 const STORAGE_MARKS: [&str; 2] = ["db.sql", "libpod/bolt_state.db"];
 const CONTAINER_LISTS: [&str; 2] = ["containers.json", "volatile-containers.json"];
 const PODMAN_SINCE_BOOT: &str = "run/libpod/alive";
@@ -116,6 +117,11 @@ pub(crate) enum Fault {
     NameServer(Error),
     #[error("Podman does not name the folder of its storage: it says {0:?}")]
     NoStorage(String),
+    #[error(
+        "{} names graphroot in a way this command does not read; write it under [storage] as graphroot = \"/the/folder\" and run the setup again",
+        .0.display()
+    )]
+    UnreadStorage(PathBuf),
     #[error("the answer of the check is over {max} bytes", max = ANSWER)]
     TooLong,
 }
@@ -144,7 +150,7 @@ impl Fault {
             Self::NotDebian(_) => Some("not_debian"),
             Self::NoDocker => Some("no_docker"),
             Self::OpenStorage(_) => Some("open_storage"),
-            Self::NoStorage(_) => Some("no_storage"),
+            Self::NoStorage(_) | Self::UnreadStorage(_) => Some("no_storage"),
             Self::NameServer(_) => Some("name_server"),
         }
     }
@@ -209,6 +215,13 @@ struct Wanted {
     engine: Kind,
     policy: Policy,
     text: Option<(String, String)>,
+}
+
+#[derive(Clone, Copy)]
+enum PodmanIs {
+    ToInstall,
+    JustInstalled,
+    There,
 }
 
 struct About {
@@ -363,15 +376,20 @@ impl<'a> Setup<'a> {
                 (self.say)(PODMAN_SEPARATES);
             }
             self.names().plan().map_err(Fault::NameServer)?;
-            if !brings_podman {
-                storage = self.known_storage()?;
-            }
-            self.close_storage(&storage, brings_podman)?;
+            let podman = match brings_podman {
+                true => PodmanIs::ToInstall,
+                false => PodmanIs::There,
+            };
+            storage = match podman {
+                PodmanIs::There => self.known_storage()?,
+                PodmanIs::ToInstall | PodmanIs::JustInstalled => self.named_storage()?,
+            };
+            self.close_storage(&storage, podman)?;
         }
         self.install(wanted.engine)?;
         if brings_podman && !self.asked.check {
             storage = self.storage_of_podman()?;
-            self.close_storage(&storage, brings_podman)?;
+            self.close_storage(&storage, PodmanIs::JustInstalled)?;
         }
         if let Some((before, after)) = &wanted.text {
             self.replace_policy(before, after, &wanted.policy)?;
@@ -528,16 +546,18 @@ impl<'a> Setup<'a> {
         Ok(accepts)
     }
 
-    fn known_storage(&self) -> Result<PathBuf, Fault> {
-        let mut known = PathBuf::from(STORAGE);
+    fn named_storage(&self) -> Result<PathBuf, Fault> {
         for file in STORAGE_FILES {
-            if let Some(text) = text_of(&self.base.join(file))? {
-                if let Some(root) = root_named_in(&text) {
-                    known = whole_path(root)?;
-                }
-                break;
+            let file = self.base.join(file);
+            if let Some(text) = text_of(&file)? {
+                return whole_path(root_named_in(&text, &file)?.unwrap_or(STORAGE));
             }
         }
+        Ok(STORAGE.into())
+    }
+
+    fn known_storage(&self) -> Result<PathBuf, Fault> {
+        let known = self.named_storage()?;
         let storage = self.under_base(&known);
         let is_used = STORAGE_MARKS.iter().any(|mark| storage.join(mark).exists());
         match is_used && self.base.join(PODMAN_SINCE_BOOT).exists() {
@@ -556,10 +576,10 @@ impl<'a> Setup<'a> {
         self.base.join(path.strip_prefix("/").unwrap_or(path))
     }
 
-    fn close_storage(&mut self, root: &Path, is_new: bool) -> Result<(), Fault> {
+    fn close_storage(&mut self, root: &Path, podman: PodmanIs) -> Result<(), Fault> {
         let path = self.under_base(root);
         let shown = root.display();
-        if !path.try_exists().map_err(at(&path))? {
+        if !is_taken(&path)? {
             self.can_be_closed(root)?;
             if self.plan(&format!("make {shown} for root alone")) {
                 let above = path.parent().unwrap_or(&path);
@@ -576,7 +596,7 @@ impl<'a> Setup<'a> {
             return Ok(());
         };
         let is_itself = matches!(&open, Error::Open { path, .. } if path == root);
-        if !is_itself || (!is_new && !is_unused(&path)?) {
+        if !is_itself || !self.may_be_closed(root, podman)? {
             return Err(Fault::OpenStorage(open));
         }
         if self.plan(&format!("close {shown} to everyone but root")) {
@@ -590,9 +610,19 @@ impl<'a> Setup<'a> {
         Ok(())
     }
 
+    fn may_be_closed(&self, root: &Path, podman: PodmanIs) -> Result<bool, Fault> {
+        let path = self.under_base(root);
+        let is_usual = root == Path::new(STORAGE);
+        match podman {
+            PodmanIs::ToInstall | PodmanIs::JustInstalled if is_usual => Ok(true),
+            PodmanIs::ToInstall => is_empty(&path),
+            PodmanIs::JustInstalled | PodmanIs::There => is_unused(&path),
+        }
+    }
+
     fn can_be_closed(&self, root: &Path) -> Result<(), Fault> {
         let mut above = root.ancestors().skip(1);
-        let above = above.find(|above| self.under_base(above).exists());
+        let above = above.find(|above| fs::symlink_metadata(self.under_base(above)).is_ok());
         self.host()
             .can_hold_an_engine(above.unwrap_or(Path::new("/")))
             .map_err(Fault::OpenStorage)
@@ -910,6 +940,19 @@ fn ourselves() -> (u32, u32) {
     (owner, rustix::process::getegid().as_raw())
 }
 
+fn is_taken(path: &Path) -> Result<bool, Fault> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(at(path)(source)),
+    }
+}
+
+fn is_empty(folder: &Path) -> Result<bool, Fault> {
+    let mut entries = fs::read_dir(folder).map_err(at(folder))?;
+    Ok(entries.next().is_none())
+}
+
 fn is_unused(storage: &Path) -> Result<bool, Fault> {
     for entry in fs::read_dir(storage).map_err(at(storage))? {
         let entry = entry.map_err(at(storage))?;
@@ -968,9 +1011,14 @@ fn listed_in(folder: &Path, lists: &[&str]) -> Result<Option<usize>, Fault> {
     Ok(Some(number))
 }
 
-fn root_named_in(text: &str) -> Option<&str> {
-    let mut is_storage = false;
+fn root_named_in<'t>(text: &'t str, file: &Path) -> Result<Option<&'t str>, Fault> {
+    let unread = || Fault::UnreadStorage(file.to_owned());
+    let (mut is_storage, mut is_mentioned) = (false, false);
     for line in text.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        is_mentioned |= line.contains(GRAPH_ROOT);
         if line.starts_with('[') {
             is_storage = line.starts_with("[storage]");
             continue;
@@ -978,14 +1026,24 @@ fn root_named_in(text: &str) -> Option<&str> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if is_storage && key.trim_end() == "graphroot" {
-            let value = value.trim_start();
-            let quote = value.chars().next().filter(|first| "\"'".contains(*first));
-            let inside = quote.and_then(|quote| value.strip_prefix(quote)?.split(quote).next());
-            return Some(inside.unwrap_or(value));
+        if is_storage && key.trim_end() == GRAPH_ROOT {
+            let root = inside_quotes(value.trim_start()).ok_or_else(unread)?;
+            return Ok(Some(root).filter(|root| !root.is_empty()));
         }
     }
-    None
+    match is_mentioned {
+        true => Err(unread()),
+        false => Ok(None),
+    }
+}
+
+fn inside_quotes(value: &str) -> Option<&str> {
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (inside, left) = value.strip_prefix(quote)?.split_once(quote)?;
+    let left = left.trim_start();
+    let is_whole = left.is_empty() || left.starts_with('#');
+    let is_plain = quote == '\'' || !inside.contains('\\');
+    (is_whole && is_plain).then_some(inside)
 }
 
 fn whole_path(root: &str) -> Result<PathBuf, Fault> {
@@ -1094,6 +1152,8 @@ echo "$root"
 esac
 "#;
     pub(crate) const FOREIGN: &str = "# written by hand\npolicy:\n  uid_range: { from: 100000, to: 165535 }\n  products:\n    # zones\n    dns: { drop_in_prefix: keel-dns- } # keep\n";
+
+    type Case = (&'static str, fn(&Room));
 
     pub(crate) struct Room {
         temporary: tempfile::TempDir,
@@ -1524,7 +1584,7 @@ esac
             let policy = policy.replacen("engine: docker", engine, 1);
             room.put(POLICY, &policy, 0o640);
         }
-        let cases: [(&str, fn(&Room)); 11] = [
+        let cases: [Case; 14] = [
             ("policy", |room| room.put(POLICY, "policy: [\n", 0o640)),
             ("policy_not_plain", |room| {
                 fs::rename(room.path(POLICY), room.path("elsewhere.yaml")).unwrap();
@@ -1555,9 +1615,21 @@ esac
             ("open_storage", |room| {
                 room.folder("var/lib/containers", 0o777);
             }),
+            ("open_storage", |room| {
+                room.folder("var/lib/containers", 0o755);
+                symlink("/no/such/disk", room.path(&STORAGE[1..])).unwrap();
+            }),
+            ("open_storage", |room| {
+                room.folder("var/lib", 0o755);
+                symlink("/no/such/disk", room.path("var/lib/containers")).unwrap();
+            }),
             ("no_storage", |room| {
                 room.put_podman("usr/bin/podman");
                 let storage = "[storage]\ngraphroot = 'nowhere'\n";
+                room.put(STORAGE_FILES[0], storage, 0o644);
+            }),
+            ("no_storage", |room| {
+                let storage = "[ storage ]\ngraphroot = \"/data/podman\"\n";
                 room.put(STORAGE_FILES[0], storage, 0o644);
             }),
         ];
@@ -1725,6 +1797,56 @@ esac
         room.put("graphroot", "/data/podman\n", 0o644);
         room.run(Asked::default(), None).unwrap();
         assert_eq!(room.mode("data/podman"), 0o700);
+    }
+
+    #[test]
+    fn a_folder_named_for_a_podman_to_install_is_looked_at_before_the_installation() {
+        let room = Room::new();
+        let storage = "[storage]\ngraphroot = \"/data/podman\"\n";
+        room.put(STORAGE_FILES[0], storage, 0o644);
+        room.put("graphroot", "/data/podman\n", 0o644);
+        room.put(PODMAN_SINCE_BOOT, "", 0o644);
+        room.folder("data/podman", 0o755);
+        room.put("data/podman/db.sql", "", 0o600);
+        let before = room.files();
+        for check in [true, false] {
+            let asked = Asked {
+                check,
+                ..Asked::default()
+            };
+            let refused = room.run(asked, None).unwrap_err();
+            assert!(matches!(refused, Fault::OpenStorage(_)), "{refused}");
+            assert!(refused.to_string().ends_with(" /data/podman"), "{refused}");
+            assert_eq!(room.files(), before);
+        }
+        fs::remove_file(room.path("data/podman/db.sql")).unwrap();
+        room.run(Asked::default(), None).unwrap();
+        assert_eq!(room.mode("data/podman"), 0o700);
+        assert!(!room.path(&STORAGE[1..]).exists());
+    }
+
+    #[test]
+    fn the_folder_in_the_file_of_podman_is_read_or_the_file_is_named() {
+        let file = Path::new("/etc/containers/storage.conf");
+        for (text, root) in [
+            ("[storage]\ngraphroot = '/a' # b\n", Some("/a")),
+            ("[storage]\ngraphroot = \"\"\n", None),
+            ("# graphroot = \"/a\"\n[storage]\n", None),
+        ] {
+            assert_eq!(root_named_in(text, file).unwrap(), root, "{text}");
+        }
+        for text in [
+            "[ storage ]\ngraphroot = \"/a\"\n",
+            "storage.graphroot = \"/a\"\n",
+            "[storage]\n\"graphroot\" = \"/a\"\n",
+            "storage = { graphroot = \"/a\" }\n",
+            "[storage]\ngraphroot = \"\"\"/a\"\"\"\n",
+        ] {
+            let refused = root_named_in(text, file).unwrap_err();
+            assert_eq!(refused.refusal(), Some("no_storage"), "{text}");
+            let refused = refused.to_string();
+            assert!(refused.starts_with("/etc/containers/storage.conf names"));
+        }
     }
 
     #[test]
