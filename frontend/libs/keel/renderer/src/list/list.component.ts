@@ -630,6 +630,31 @@ export interface BesideTag {
               }
             </ng-template>
           }
+          @for (key of linkedStateKeys(); track key) {
+            <ng-template [phxTableCell]="key" let-value let-row="row">
+              @let state = stateOfCell(value);
+              @if (state.label) {
+                <span class="linked-state">
+                  <span
+                    class="card-state__mark"
+                    [attr.data-status]="state.status"
+                    aria-hidden="true"
+                  ></span>
+                  @if (linkHref(key, row); as href) {
+                    <a
+                      class="link"
+                      [attr.href]="href"
+                      [attr.title]="state.label"
+                      (click)="followLink($event, key, row, state.label)"
+                      >{{ state.label }}</a
+                    >
+                  } @else {
+                    <span class="plain" [attr.title]="state.label">{{ state.label }}</span>
+                  }
+                </span>
+              }
+            </ng-template>
+          }
           @for (key of bytesKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
               @if (emptyOf(key, value); as word) {
@@ -741,6 +766,7 @@ export interface BesideTag {
     </ng-template>
     <ng-template #cardState let-row="row">
       @let state = cardStateOf(row);
+      @let key = cardStateKey();
       @if (state !== null) {
         <span class="card-state">
           <span
@@ -748,7 +774,16 @@ export interface BesideTag {
             [attr.data-status]="state.status"
             aria-hidden="true"
           ></span>
-          {{ state.label }}
+          @if (key !== null && linkHref(key, row); as href) {
+            <a
+              class="link"
+              [attr.href]="href"
+              (click)="followLink($event, key, row, state.label)"
+              >{{ state.label }}</a
+            >
+          } @else {
+            {{ state.label }}
+          }
         </span>
       }
     </ng-template>
@@ -1084,6 +1119,12 @@ export interface BesideTag {
     }
     :host ::ng-deep .card_open .card-state {
       display: none;
+    }
+    .linked-state {
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+      min-width: 0;
     }
     .remote {
       min-width: 0;
@@ -1553,7 +1594,19 @@ export class KeelListComponent {
   );
   readonly linkedKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
-      .filter((column) => (column.type === 'link' || mayBePlain(column)) && !this.dresses(column))
+      .filter(
+        (column) =>
+          column.type !== 'status' &&
+          (column.type === 'link' || mayBePlain(column)) &&
+          !this.dresses(column),
+      )
+      .map((column) => column.key),
+  );
+  readonly linkedStateKeys = computed(() =>
+    (this.descriptor().ui?.columns ?? [])
+      .filter(
+        (column) => column.type === 'status' && hasAlternatives(column) && !this.dresses(column),
+      )
       .map((column) => column.key),
   );
   readonly wrappedKeys = computed(() =>
@@ -1740,6 +1793,10 @@ export class KeelListComponent {
   private readonly stateColumn = computed(() =>
     stateColumnOf(this.descriptor(), this.columns(), this.shownHidden()),
   );
+  readonly cardStateKey = computed(() => {
+    const key = this.stateColumn()?.key;
+    return key !== undefined && this.linkedStateKeys().includes(key) ? key : null;
+  });
   readonly tableColumns = computed<PhxColumn<Row>[]>(() => {
     const columns = this.columns();
     const state = this.stateColumn();
@@ -1802,6 +1859,10 @@ export class KeelListComponent {
   protected readonly tagSlotOf = (key: string, value: unknown): number => this.tagSlot(key, value);
   protected readonly parts = partsOf;
   protected readonly longWord = LONG_WORD_LENGTH;
+
+  protected stateOfCell(value: unknown): PhxStatusValue {
+    return value as PhxStatusValue;
+  }
 
   protected cardStateOf(row: Row): PhxStatusValue | null {
     return stateOf(this.stateColumn(), row);

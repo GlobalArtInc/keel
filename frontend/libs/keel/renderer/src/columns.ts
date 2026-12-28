@@ -168,7 +168,7 @@ export function toColumn(
   if (words !== null) {
     mapped.type = 'status';
   }
-  if (mayBePlain(column)) {
+  if (mayBePlain(column) && column.type !== 'status') {
     mapped.type = 'text';
   }
   if (column.sortable) {
