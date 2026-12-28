@@ -78,9 +78,11 @@ every first-party product, with the one shell build embedded:
   ready against 796 s and 667 s, and the binary grows from 66.2 MB to 75.6 MB; thin LTO over 16
   codegen units was slower, 468 s, and larger, 93.1 MB. The cap went to 80,000,000 bytes with it.
   The copies of sites in a storage brought rc.49 to 79,846,384 and the terminal of a container the
-  next build to 80,059,792, without a new dependency, so `hack/size-cap` holds 85,000,000 bytes for
-  the backups of the panel and of databases on other servers that follow. `hack/check-size.sh`
-  measures the stripped musl binary against it with `wc -c`, in the Build workflow after
+  next build to 80,059,792, without a new dependency, and the cap went to 85,000,000. The backups of
+  databases on other servers, the containers turned on from the panel and the installation of the
+  programs of a component brought rc.63 to 84,978,384 and the next build to 85,256,944, again code of
+  the product, so `hack/size-cap` holds 90,000,000 bytes for the rebuilding of a server from its
+  copies and for a second server. `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build workflow after
   `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
   its 40 MB limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes;
