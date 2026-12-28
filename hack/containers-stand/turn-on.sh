@@ -22,8 +22,8 @@ agent socket and through the panel, a request with anything more than the name o
 program is refused, Turn on restarts neither Docker nor the container, the panel creates
 nothing there and no request gets shared_ids: accept.
 
-open-podman: Podman with a container and a storage others can enter. Turn on is refused and
-nothing on the server changes.
+open-podman: Podman with a container and a storage others can enter. Turn on is refused with
+the command that closes the storage, and nothing on the server changes.
 EOF
 }
 
@@ -44,6 +44,8 @@ export DEBIAN_FRONTEND=noninteractive
 KEEL=/opt/keel/bin/current
 POLICY=/etc/keel/agent.yaml
 STORAGE=/var/lib/containers/storage
+CLOSES="chmod [^ ]+ $STORAGE"
+DENIED='software[.]deny'
 NAMES=/etc/containers/containers.conf.d/10-keel.conf
 VOLUMES='volumes=[{"name":"data","target":"/data"}]'
 EXTRAS=(
@@ -113,6 +115,10 @@ task_ends() {
 }
 turns_on() { turn_on && task_ends "done"; }
 fails_to_turn_on() { turn_on && task_ends failed; }
+reason_names() {
+  ctl task.get "id=$TASK" | jq -e --arg words "$1" \
+    '.data.error.key == "keel.product.error.refused" and (.data.error.params.reason | test($words))'
+}
 turns_off() {
   local answer
   PANEL_BEFORE=$(panel_pid)
@@ -130,7 +136,7 @@ window_refuses() {
   local answer
   answer=$(ctl keel.product.enable_preview id=containers) || true
   log "keel.product.enable_preview: $answer"
-  jq -e '.error.key == "keel.product.error.refused"' <<<"$answer"
+  jq -e --arg words "$1" '.data.refused == true and (.data.banner | test($words))' <<<"$answer"
 }
 
 names_of() { "$engine" ps --format '{{.Names}}' | grep -E "^$1(-|$)"; }
@@ -170,6 +176,7 @@ refuses_creation() {
 }
 has_only_the_old_container() { [ "$(docker ps --all --format '{{.Names}}')" = before ]; }
 
+others_enter_the_storage() { runuser -u nobody -- ls "$STORAGE"; }
 storage_is() { [ "$(stat -c '%u:%g %a' "$STORAGE")" = "$1" ]; }
 has_table() { nft list table inet keel_containers; }
 has_no_engine() { ! command -v podman && ! command -v docker; }
@@ -203,11 +210,11 @@ neighbours_are_the_same() { diff <(neighbours) out/neighbours; }
 agent_answers() { ask host.software.list '{}' | jq -e '.ok'; }
 restart_agent() { systemctl restart keel-privileged.service && eventually 30 agent_answers; }
 older_policy() {
-  sed -i -E '/^  software:/s/, containers\]/]/' "$POLICY" \
-    && ! grep -qE '^  software:.*containers' "$POLICY" && restart_agent
+  sed -i -E '/^  software:/s/, containers\], deny: \[\]/]/' "$POLICY" \
+    && ! grep -qE '^  software:.*(containers|deny)' "$POLICY" && restart_agent
 }
 deny_containers() {
-  sed -i -E '/^  software:/s/ \}$/, deny: [containers] }/' "$POLICY" \
+  sed -i -E '/^  software:/s/deny: \[\]/deny: [containers]/' "$POLICY" \
     && grep -qF 'deny: [containers]' "$POLICY" && restart_agent
 }
 allow_containers() {
@@ -262,7 +269,7 @@ before_clean() {
   run_fact apt-get install -y -q --no-install-recommends nginx bind9 postfix
   install_panel
   verdict E1 "the server before Turn on" "it has no engine" "an engine is there" has_no_engine
-  must E1 "the policy from before the containers" "software.allow does not name them" \
+  must E1 "the policy from before the containers" "software names neither them nor deny" \
     "it is not put back" older_policy
   verdict E2 "what is beside the panel" "nginx, BIND, postfix and Postgres run" \
     "one of them does not" eventually 60 neighbours_run
@@ -329,7 +336,11 @@ before_docker() {
   verdict E7 "an install as keel on the agent socket under deny" "refused by the policy" \
     "taken, or refused for something else" \
     socket_refuses host.error.policy '{"program":"containers"}'
+  verdict E7 "the window of Turn on under deny" "it refuses and names software.deny" \
+    "it does not refuse, or says something else" window_refuses "$DENIED"
   verdict E7 "Turn on under deny" "the task fails" "it does not fail" fails_to_turn_on
+  verdict E7 "the reason of that task" "it names software.deny" "it is another" \
+    reason_names "$DENIED"
   verdict E7 "the product after that" "failed" "another state" state_is failed
   verdict E7 "the policy after the refusals" "not changed" "changed" cmp out/denied.yaml "$POLICY"
   verdict E7 "the server after the refusals" "no service of containers" "there is one" has_no_units
@@ -368,16 +379,20 @@ before_open-podman() {
     podman crun uidmap netavark aardvark-dns catatonit nftables
   pull "$IMG_NGINX" podman
   run_fact podman run --detach --name before "$IMG_NGINX"
-  chmod 0755 "$STORAGE"
+  chmod 0755 "${STORAGE%/*}" "$STORAGE"
   install_panel
   remember_run before
   packages >out/packages
   cp "$POLICY" out/agent.yaml
+  must E6 "the mode of the storage of Podman before Turn on" "0755" "another" storage_is "0:0 755"
   must E6 "the storage of Podman before Turn on" "others can enter it" "it is closed" \
-    storage_is "0:0 755"
+    others_enter_the_storage
 
-  verdict E6 "the window of Turn on" "it refuses" "it does not" window_refuses
+  verdict E6 "the window of Turn on" "it refuses and gives the chmod to run" \
+    "it does not refuse, or says something else" window_refuses "$CLOSES"
   verdict E6 "Turn on" "the task fails" "it does not fail" fails_to_turn_on
+  verdict E6 "the reason of that task" "it gives the chmod to run" "it is another" \
+    reason_names "$CLOSES"
   verdict E6 "the product after that" "failed" "another state" state_is failed
   verdict E6 "the policy" "not changed" "changed" cmp out/agent.yaml "$POLICY"
   verdict E6 "the packages" "the same" "they differ" packages_are_the_same
