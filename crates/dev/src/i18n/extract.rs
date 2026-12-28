@@ -201,11 +201,34 @@ pub(super) mod tests {
     use keel_types::{BootSwitcher, BootSwitcherLink, BootSwitcherNarrow};
     use serde_json::Value;
 
+    use super::super::nest;
     use super::super::tests::projects as fixture;
     use super::*;
+    use crate::descriptors::I18N_DIR;
 
     pub(in super::super) fn repository() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn dump_with_words(repository: &Path, projects: &Projects) -> (tempfile::TempDir, PathBuf) {
+        let temporary = tempfile::tempdir().unwrap();
+        let dump = temporary.path().join("dump");
+        let level = dump.join(DUMP_LEVEL.as_str());
+        let committed = repository.join("contracts/dump").join(DUMP_LEVEL.as_str());
+        fs::create_dir_all(level.join(FUNCTIONS_DIR)).unwrap();
+        fs::create_dir_all(level.join(I18N_DIR)).unwrap();
+        fs::copy(committed.join(BOOT_FILE), level.join(BOOT_FILE)).unwrap();
+        for path in sorted_files(&committed.join(FUNCTIONS_DIR)).unwrap() {
+            let name = path.file_name().unwrap();
+            fs::copy(&path, level.join(FUNCTIONS_DIR).join(name)).unwrap();
+        }
+        let words = Catalogue::of_dictionaries(projects, repository, REQUIRED_LANGUAGE).unwrap();
+        let catalogue = serde_json::json!({ "messages": nest(&words.leaves()) });
+        let path = level
+            .join(I18N_DIR)
+            .join(format!("{REQUIRED_LANGUAGE}.json"));
+        fs::write(path, catalogue.to_string()).unwrap();
+        (temporary, dump)
     }
 
     fn read(path: &Path) -> BTreeMap<String, String> {
@@ -323,7 +346,8 @@ pub(super) mod tests {
     #[test]
     fn extract_derives_the_keys_of_a_dump_by_the_key_table_and_keeps_its_explicit_ones() {
         let repository = repository();
-        let dump = repository.join("contracts/dump");
+        let projects = Projects::load(&repository.join(super::super::PROJECTS_FILE)).unwrap();
+        let (_keep, dump) = dump_with_words(&repository, &projects);
         let required = required(&dump).unwrap();
         let find = |key: &str| {
             required
@@ -376,7 +400,6 @@ pub(super) mod tests {
             "error keys are not derived from descriptors"
         );
 
-        let projects = Projects::load(&repository.join(super::super::PROJECTS_FILE)).unwrap();
         let temporary = tempfile::tempdir().unwrap();
         let out = temporary.path().join("extract");
         let extracted = extract(&dump, &projects, None, "en", &repository, &out).unwrap();

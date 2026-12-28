@@ -34,6 +34,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
   stand:
     name: ${{ matrix.engine }}
     runs-on: ubuntu-24.04
@@ -96,6 +110,7 @@ jobs:
 
   setup:
     name: setup and reboot with ${{ matrix.engine }}
+    needs: words
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -111,6 +126,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -164,6 +184,7 @@ jobs:
 
   turn-on:
     name: turn on from the panel, ${{ matrix.scenario }}
+    needs: words
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -179,6 +200,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup

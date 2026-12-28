@@ -17,14 +17,34 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
   linux-musl:
     name: keel for x86_64-unknown-linux-musl
+    needs: words
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Install Rust toolchain
         run: |
@@ -116,6 +136,7 @@ jobs:
   cache:
     name: build cache of the task checks
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: words
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -125,6 +146,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup

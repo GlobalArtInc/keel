@@ -1,7 +1,6 @@
 mod extract;
 mod keys;
 mod missing;
-mod pull;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,7 +15,6 @@ use crate::descriptors::I18N_DIR;
 
 pub use extract::extract;
 pub use missing::missing;
-pub use pull::{Pull, pull};
 
 pub const PROJECTS_FILE: &str = "contracts/i18n.json";
 pub const REQUIRED_LANGUAGE: &str = "en";
@@ -48,34 +46,16 @@ pub enum Error {
     },
     #[error("the prefix {prefix} of {project} is retired and also claimed by a directory")]
     RetiredClaimed { prefix: String, project: String },
-    #[error("the HTTP client failed: {0}")]
-    Http(#[from] reqwest::Error),
-    #[error("GET {url} answered {status}: {body}")]
-    Answered {
-        url: String,
-        status: u16,
-        body: String,
-    },
-    #[error("GET {url} answered {expected}, not a {found}")]
-    Payload {
-        url: String,
-        expected: &'static str,
-        found: &'static str,
-    },
-    #[error("GET {url} answered a release without {missing}")]
-    Incomplete { url: String, missing: String },
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Projects {
-    pub url: String,
     pub projects: Vec<Project>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Project {
     pub name: String,
-    pub distribution: String,
     pub directories: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub retired: Vec<String>,
@@ -139,10 +119,6 @@ impl Project {
             })
             .filter(|(_, prefix)| covers(prefix, key))
             .max_by_key(|(_, prefix)| prefix.len())
-    }
-
-    fn is_retired(&self, key: &str) -> bool {
-        self.retired.iter().any(|prefix| covers(prefix, key))
     }
 }
 
@@ -256,6 +232,7 @@ fn collect(
     }
 }
 
+#[cfg(test)]
 pub fn nest(flat: &BTreeMap<String, String>) -> Map<String, Value> {
     let mut root = Map::new();
     for (key, text) in flat {
@@ -264,6 +241,7 @@ pub fn nest(flat: &BTreeMap<String, String>) -> Map<String, Value> {
     root
 }
 
+#[cfg(test)]
 fn insert(node: &mut Map<String, Value>, key: &str, text: &str) {
     if let Some((head, tail)) = key.split_once('.') {
         if !node.contains_key(head) {
@@ -306,11 +284,9 @@ mod tests {
 
     pub(super) fn projects() -> Projects {
         Projects {
-            url: "https://api.ownlate.test".to_owned(),
             projects: vec![
                 Project {
                     name: "keel-core".to_owned(),
-                    distribution: "core-key".to_owned(),
                     directories: BTreeMap::from([
                         (
                             "crates/kernel/i18n".to_owned(),
@@ -329,7 +305,6 @@ mod tests {
                 },
                 Project {
                     name: "keel-demo".to_owned(),
-                    distribution: "demo-key".to_owned(),
                     directories: BTreeMap::from([
                         (
                             "products/demo/i18n".to_owned(),
@@ -429,8 +404,7 @@ mod tests {
         )
         .unwrap();
         let projects = Projects::load(&path).unwrap();
-        assert_eq!(projects.url, "https://api.ownlate.test");
-        assert_eq!(projects.projects[0].distribution, "core-key");
+        assert_eq!(projects.projects[0].name, "keel-core");
         let missing = Projects::load(&temporary.path().join("nowhere.json")).unwrap_err();
         assert!(matches!(missing, Error::Io { .. }), "{missing}");
     }
@@ -455,8 +429,7 @@ mod tests {
         save(json!({ "crates/kernel/i18n": ["keel"] }));
         let projects = Projects::load(&path).unwrap();
         let core = projects.named("keel-core").unwrap();
-        assert!(core.is_retired("license.action.install"));
-        assert!(!core.is_retired("licensed.x"));
+        assert_eq!(core.retired, ["license"]);
         assert!(core.place("license.action.install").is_none());
         save(json!({ "crates/kernel/i18n": ["keel", "license"] }));
         let error = Projects::load(&path).unwrap_err();

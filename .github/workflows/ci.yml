@@ -48,6 +48,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
       - name: Decide which jobs the change needs
         id: scope
         env:
@@ -88,6 +93,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -146,12 +156,27 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check out the baseline and stand in for the dictionaries it does not track
+        if: steps.baseline.outputs.present == 'true'
+        env:
+          BASELINE_REV: ${{ steps.baseline.outputs.rev }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE_REV"
+          cd "$RUNNER_TEMP/baseline"
+          directories=$(jq -r '.projects[].directories | keys[]' contracts/i18n.json)
+          while read -r directory; do
+            mkdir -p "$directory"
+            for lang in en ru; do
+              test -f "$directory/$lang.json" || echo '{}' > "$directory/$lang.json"
+            done
+          done <<<"$directories"
+
       - name: Public API of the facade
         if: steps.baseline.outputs.present == 'true'
         uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           package: keel
-          baseline-rev: ${{ steps.baseline.outputs.rev }}
+          baseline-root: ${{ runner.temp }}/baseline
 
       - name: Show the disk
         if: always()
@@ -217,6 +242,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -308,6 +338,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
@@ -360,6 +395,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -495,6 +535,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
       - name: Wait for the test services
         uses: ./.github/actions/wait-for-services
         with:
@@ -569,6 +614,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -653,6 +703,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -862,6 +917,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
@@ -914,6 +974,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
       - name: Set up the frontend toolchain
         uses: ./.github/actions/frontend-setup
         with:
@@ -945,6 +1010,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up the frontend toolchain
         uses: ./.github/actions/frontend-setup
@@ -991,6 +1061,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up the frontend toolchain
         uses: ./.github/actions/frontend-setup

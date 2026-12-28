@@ -8127,16 +8127,15 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   shell with `pnpm install --frozen-lockfile` and `pnpm build` in `frontend/`, then runs
   `hack/rehearsal.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"` and
   `hack/check-test-databases.sh` against Postgres. The Build workflow builds the
-  musl release with its size check on a push to `dev` or `main`, and `release.yml` compares the
-  dictionaries with the translation projects and publishes an annotated `keel-v*` tag to the release
-  channel.
+  musl release with its size check on a push to `dev` or `main`, and `release.yml` downloads the
+  words of the latest releases and publishes an annotated `keel-v*` tag to the release channel.
 - A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*`, `ci/*` or `test/*`, runs the
   workflow `Task check` over what the branch changed; CI does not run on a pull request into the
   accumulating branches `containers` and `kube`, whose whole set runs once, on the pull request of
   such a branch into `dev`. While a branch has an open pull request into `dev`, the Rust,
   frontend, storage and containers agent jobs of `Task check` are left to CI.
 - A gap in `ru` is a red build: `keel-dev i18n missing` runs in the job `binary` after
-  `hack/descriptors.sh`, and the dictionaries are the per-language source between pulls.
+  `hack/descriptors.sh`, and OwnLate is the one source of the dictionaries, which every run downloads.
 - English everywhere in the repository: code, documentation, tests, CI, commit messages.
 - No comments in code. Explanations go into the commit message or into `docs/`; the only
   exception is a link to an RFC next to the code that implements it.

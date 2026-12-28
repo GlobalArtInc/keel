@@ -1,0 +1,90 @@
+name: Bring the words
+description: Download the dictionaries of the published releases once in a run and hand them to the other jobs
+
+inputs:
+  mode:
+    description: fetch downloads the words and hands them out as the artifact words, use takes that artifact
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: The mode is known
+      if: inputs.mode != 'fetch' && inputs.mode != 'use'
+      shell: bash -e {0}
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        echo "::error::the mode of the words action is fetch or use, not $MODE"
+        exit 1
+
+    - name: The files of the words
+      id: files
+      if: inputs.mode == 'fetch'
+      shell: bash -e {0}
+      run: |
+        paths=$(jq -r '.projects[].directories | keys[] | "\(.)/en.json", "\(.)/ru.json"' contracts/i18n.json)
+        {
+          echo 'paths<<PATHS'
+          echo "$paths"
+          echo target/words.json
+          echo PATHS
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore the words of an earlier run
+      id: cache
+      if: inputs.mode == 'fetch'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.files.outputs.paths }}
+        key: words-${{ github.run_id }}
+        restore-keys: words-
+
+    - name: Download the words
+      id: download
+      if: inputs.mode == 'fetch'
+      shell: bash -e {0}
+      env:
+        CACHED: ${{ steps.cache.outputs.cache-matched-key }}
+        FILES: ${{ steps.files.outputs.paths }}
+      run: |
+        code=0
+        python3 hack/words.py || code=$?
+        if [ "$code" = 0 ]; then
+          echo "fresh=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ "$code" != 3 ] || [ -z "$CACHED" ]; then
+          exit "$code"
+        fi
+        while read -r file; do
+          if [ ! -f "$file" ]; then
+            echo "::error::OwnLate is unavailable and the cache $CACHED has no $file"
+            exit 1
+          fi
+        done <<<"$FILES"
+        echo "::warning::OwnLate is unavailable, so this run takes the words of the cache $CACHED"
+        cat target/words.json
+
+    - name: Keep the words for a later run
+      if: inputs.mode == 'fetch' && steps.download.outputs.fresh == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.files.outputs.paths }}
+        key: words-${{ github.run_id }}
+
+    - name: Hand the words to the other jobs
+      if: inputs.mode == 'fetch'
+      uses: actions/upload-artifact@v4
+      with:
+        name: words
+        path: ${{ steps.files.outputs.paths }}
+        retention-days: 3
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Take the words of this run
+      if: inputs.mode == 'use'
+      uses: actions/download-artifact@v4
+      with:
+        name: words

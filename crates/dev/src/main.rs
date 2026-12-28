@@ -56,7 +56,7 @@ enum Command {
     },
     #[command(
         subcommand,
-        about = "The translation pipeline: the keys of the dump per project, the pull of the projects into the dictionaries and the check for gaps"
+        about = "The translation checks: the keys of the dump per project and the gaps of the dictionaries"
     )]
     I18n(I18n),
 }
@@ -81,16 +81,7 @@ enum I18n {
         out: PathBuf,
     },
     #[command(
-        about = "Fetches every project of the projects file and writes each language nested by key into the directory its prefix names under <out>"
-    )]
-    Pull {
-        #[arg(long, default_value = i18n::PROJECTS_FILE)]
-        projects: PathBuf,
-        #[arg(long)]
-        out: PathBuf,
-    },
-    #[command(
-        about = "Prints every key the dump requires that the committed dictionaries do not translate per language and exits non-zero on any"
+        about = "Prints every key the dump requires that the dictionaries under --root do not translate per language and exits non-zero on any"
     )]
     Missing {
         #[arg(long)]
@@ -211,12 +202,6 @@ async fn run(command: Command) -> Result<bool, Error> {
                 "{}",
                 i18n::extract(&dump, &projects, project.as_deref(), &lang, &root, &out)?
             );
-            Ok(true)
-        }
-        Command::I18n(I18n::Pull { projects, out }) => {
-            let projects = i18n::Projects::load(&projects)?;
-            let pull = i18n::Pull::from_env(&projects);
-            println!("{}", i18n::pull(&projects, &pull, &out).await?);
             Ok(true)
         }
         Command::I18n(I18n::Missing {

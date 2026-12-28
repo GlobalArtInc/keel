@@ -1065,7 +1065,7 @@ non-zero above 20 % ([08-frontend.md](08-frontend.md)); `openapi --dump --out [-
 --dump --out [--projects] [--project] [--lang]` writes the flat catalogue of the admin dump split
 per translation project of `contracts/i18n.json`, `i18n missing --dump [--langs]` derives every
 key the descriptors emit by the key table of [08-frontend.md](08-frontend.md) and prints the ones
-the committed dictionaries do not translate, and `i18n pull --out` rewrites the dictionaries from
+the dictionaries do not translate, and `hack/words.py` writes the dictionaries from
 the translation service ([08-frontend.md](08-frontend.md)). What follows: `new-module` and
 `new-product` (a bundle lib crate), `migrate create`, `check` and `docs`. `check` lints prefixes,
 foreign keys, imports, `.owned()` /

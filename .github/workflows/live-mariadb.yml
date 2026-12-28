@@ -45,6 +45,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:

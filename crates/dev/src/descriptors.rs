@@ -534,8 +534,19 @@ pub fn diff(a: &Path, b: &Path) -> Result<Diff, Error> {
 }
 
 pub fn diff_labelled(a: &Path, b: &Path, label_a: &str, label_b: &str) -> Result<Diff, Error> {
+    diff_where(a, b, label_a, label_b, |_| true)
+}
+
+fn diff_where(
+    a: &Path,
+    b: &Path,
+    label_a: &str,
+    label_b: &str,
+    compares: impl Fn(&str) -> bool,
+) -> Result<Diff, Error> {
     let mut paths = files_under(a)?;
     paths.extend(files_under(b)?);
+    paths.retain(|path| compares(path));
     let mut files = Vec::new();
     for path in &paths {
         let old = read_present(&a.join(path))?;
@@ -610,11 +621,12 @@ pub async fn check(
 ) -> Result<Diff, Error> {
     let temporary = tempfile::tempdir().map_err(io(&std::env::temp_dir()))?;
     dump(url, cacert, temporary.path(), logins).await?;
-    diff_labelled(
+    diff_where(
         dir,
         temporary.path(),
         &dir.display().to_string(),
         BINARY_LABEL,
+        |path| path.split('/').nth(1) != Some(I18N_DIR),
     )
 }
 
@@ -1032,9 +1044,11 @@ mod tests {
         assert!(!stale.exists());
         assert!(out.join("user/boot.json").exists());
 
+        fs::remove_dir_all(out.join("admin/i18n")).unwrap();
+        fs::write(out.join("user/i18n/en.json"), "{}\n").unwrap();
         let clean = check(&url, None, &out, &logins).await.unwrap();
         assert!(clean.is_empty(), "{clean}");
-        assert_eq!(clean.compared, 16);
+        assert_eq!(clean.compared, 10);
         fs::write(
             out.join("admin/functions/note.list.json"),
             "{\n  \"name\": \"note.list\",\n  \"module\": \"tags\"\n}\n",

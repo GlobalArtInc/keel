@@ -37,8 +37,25 @@ defaults:
     shell: bash
 
 jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
   dumps:
     name: dumps and restores against PostgreSQL 17
+    needs: words
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -47,6 +64,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -72,6 +94,7 @@ jobs:
 
   remote:
     name: copies of another server on PostgreSQL ${{ matrix.server }} by the programs of ${{ matrix.client }}
+    needs: words
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -92,6 +115,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
