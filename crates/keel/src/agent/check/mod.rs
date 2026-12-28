@@ -573,7 +573,7 @@ fn running(
     let (clock, units, jobs, panel) = waited(async {
         tokio::join!(
             server::clock(host),
-            server::units(host),
+            server::units(host, grounds.node()),
             server::jobs(host),
             node::panel(&grounds.node),
         )
@@ -772,6 +772,7 @@ mod testing {
             );
             site.write("proc/1/cgroup", "0::/init.scope\n");
             site.write("units/keel-privileged.service", "[Service]\n");
+            site.write("units/keel-link.service", "[Service]\n");
             site.write("etc/keel/agent.yaml", "policy: {}\n");
             site.node(Some(NODE), "panel.example.net:1501", "c");
             let identity = json!({ "version": 1, "current": { "key": SECRET } });
@@ -1070,6 +1071,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_policy_install_sh_writes_on_a_node_is_read_and_allots_the_users_alone() {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/install.sh");
+        let written = std::process::Command::new("bash")
+            .args([
+                "-c",
+                "source \"$1\"; uid_from=100000; uid_to=165535; render_node_policy",
+            ])
+            .args(["bash", script])
+            .output()
+            .unwrap();
+        assert!(written.status.success(), "{written:?}");
+        let site = Site::new();
+        site.write(
+            "etc/keel/agent.yaml",
+            &String::from_utf8(written.stdout).unwrap(),
+        );
+        let policy = Policy::load(&site.host.policy).unwrap();
+        assert_eq!(policy.uids(), Some((100_000, 165_535)));
+        assert!(policy.class("panel", "backup").is_none());
+        let table = checked(&site.host, CheckStage::Start);
+        assert!(statuses(&table).contains(&("policy", Fine)), "{table:?}");
     }
 
     #[test]
