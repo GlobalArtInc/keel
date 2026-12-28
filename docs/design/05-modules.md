@@ -2124,7 +2124,7 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 
 | Crate | Module | What it keeps |
 |-------|--------|---------------|
-| `hosting-users` | `hosting` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` or left `pending` (see below); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
+| `hosting-users` | `hosting` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell, the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` or left `pending` (see below); `confirmed`, a column the restore of the panel forgets, so that the users are compared with the host at the next start ([09-operations.md](09-operations.md)); `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
 | `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problems `hosting.site.outdated` and `hosting.site.stuck`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; a site that forwards to an application, by the internal `hosting.site.publish`, `.retarget` and `.unpublish` (see below); the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats`; the modules of PHP, `hosting.site.php.*` (see below), which makes it require `task` |
 | `hosting-ssl` | `hosting_certificate` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before |
 | `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron`; `RemotePostgres` of its `api`, the PostgreSQL servers of the network and their databases for the copies `hosting-backup` makes |
@@ -2190,7 +2190,9 @@ domain of one customer to a port that another one has by then. The first step co
 `removing` and renders the block without an address, with `503` for every request. Only when the
 agent has accepted that block is `target` cleared, and the second step, a `hosting.site.delete` of
 the installation itself, removes the row, the certificate and the block; a block that stays after
-that forwards nowhere. While the agent does not answer or refuses the block, the row stays in
+that forwards nowhere. The block of the first step needs nothing of the hosting user: when that user
+is in `error` and has no home to name, the block leaves out `disable_symlinks`, which guards files the
+block does not serve. While the agent does not answer or refuses the block, the row stays in
 `removing` with the error, and its certificate stays too; the module tries again by itself, after 30
 seconds and then more rarely, up to once an hour, and at every start. The problem
 `hosting.site.stuck`, critical and for the admins alone, names the site and the error until the row
@@ -2739,17 +2741,27 @@ hint that picks the action, from one query per page. "Delete" of a single row le
 the account, and its confirmation says so.
 
 "Retry" (`hosting.user.repair`) acts only on a row in `error`, or `pending` for over a minute, of an
-account in service and never takes over an account the host already has. The optional flag
-`retryable` of `hosting.user.list` and `hosting.user.get` names such a row and shows the action. A
+account in service and takes over an account the host already has only for a row that recorded its
+home. The optional flag `retryable` of `hosting.user.list` and `hosting.user.get` names such a row and shows the action. A
 `pending` row that is being made at that moment, or a row of either state whose account the panel
 remembers the agent made for it, goes straight to the create, which settles it by the rules of
 [06-host.md](06-host.md). For every other row its `before` hook asks `host.user.check` once, before
 the transaction and so never under the lock of the row, and the handler sets the row back to
 `pending` only when that answer found no account of that name on the host and every home of it
 free, whichever answer the failed attempt left in `on_host`; a row that changed meanwhile is
-refused with `hosting.user.error.unchecked`. The create that follows treats `created: false` as a
-taken name, as a first create does. An account the host holds, even one the failed attempt itself
-may have made before its answer was lost, is refused: an administrator gets
+refused with `hosting.user.error.unchecked`. A row that recorded a `home` was made by the panel
+before, so an account in the uid range with exactly that home is its own, by the rule of the
+comparison after a restore ([09-operations.md](09-operations.md)): the row becomes `active` with the
+uid of the host, nothing is created, and the lock and the shell of the account are set as the row
+says.
+Any other account or group of that name stays as it is, and an administrator gets
+`hosting.user.error.moved` with both homes, or `hosting.user.error.foreign` when the agent does not call
+the account its own and tells no home. Neither advises to remove the account. "Retry" takes the mark
+`confirmed` from the row until the agent has answered, and its `home` too when the host has no account
+of that name, so a later retry does not compare with a home that is gone. For a row without a home
+the create that follows treats `created: false` as a taken name, as a first create does, and an
+account the host holds, even one the failed attempt itself may have made before its answer was lost,
+is refused: an administrator gets
 `hosting.user.error.held` with the command that removes it when the agent calls the account its
 own, and the reason in words otherwise; everybody else gets the plain answer that the name is
 taken. A row of an account that is suspended or being deleted, itself or an ancestor, is refused
@@ -2757,7 +2769,7 @@ with `hosting.user.error.out_of_service`; an account suspended while a row was `
 caught by the create hook, which, after it marked the row `active`, reads the account and, unless
 it is `active`, moves the row to `suspended` and locks the account on the host, as a suspension
 does, so that a resume finds it. Of an account of unknown origin nothing proves that its files are
-the customer's, so the panel adopts none.
+the customer's, so a row without a home adopts none.
 
 `hosting.user.options` gives a caller whose scope holds several accounts, an administrator or a
 reseller, the account of each user as the `hint` of its choice: the label `keel.account.options`

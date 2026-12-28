@@ -329,6 +329,14 @@ impl Effects {
     }
 
     async fn left_behind(&self, host: &Host<'_>, db: &Db, row: &site::Model, error: &KeelError) {
+        if awaits_user(error) {
+            tracing::debug!(
+                site = row.id,
+                domain = row.domain,
+                "the server block of a site waits until its hosting user is compared with the host"
+            );
+            return;
+        }
         let unread = match self.leaves_root_unchecked(host, db, row).await {
             Ok(false) => {
                 self.turn.outdated.clear(&row.id);
@@ -361,10 +369,12 @@ impl Effects {
         db: &Db,
         row: &site::Model,
     ) -> Result<bool> {
-        let (_, home) = self.owner(db, row).await?;
         let file = file_of(&names::host_name(&row.domain, "domain")?);
-        let installed = installed_file(host, &Dest::new(VHOSTS, &file)).await?;
-        Ok(installed.is_some_and(|text| !text.contains(&link_check(&home))))
+        let Some(installed) = installed_file(host, &Dest::new(VHOSTS, &file)).await? else {
+            return Ok(false);
+        };
+        let (_, home) = self.owner(db, row).await?;
+        Ok(!installed.contains(&link_check(&home)))
     }
 
     pub(crate) async fn trial(
@@ -407,6 +417,11 @@ impl Effects {
             let Some(row) = site::Entity::find_by_id(id).one(db).await? else {
                 return Ok(Settled::Served);
             };
+            if let Err(error) = self.owner(db, &row).await
+                && awaits_user(&error)
+            {
+                return Ok(Settled::Stuck(error));
+            }
             let removing = row.is_removing();
             let unprepared = if !removing && (files == Files::Prepare || lacks_root(&row)) {
                 self.unprepared(origin, db, &row).await
@@ -521,6 +536,11 @@ impl Effects {
             .home
             .as_deref()
             .ok_or_else(|| KeelError::internal(USER_GONE).param("user", user.name.as_str()))?;
+        if !user.confirmed {
+            return Err(
+                KeelError::conflict(functions::USER_PENDING).param("user", user.name.as_str())
+            );
+        }
         let home = names::home(home)?.to_owned();
         Ok((user.name, home))
     }
@@ -545,15 +565,22 @@ impl Effects {
         row: &site::Model,
         blame: Blame,
     ) -> Result<bool> {
-        let (user, home) = self.owner(db, row).await?;
+        let removing = row.is_removing();
+        let owner = match self.owner(db, row).await {
+            Err(error) if removing && row.php.is_none() && error.key() == USER_GONE => None,
+            owner => Some(owner?),
+        };
+        let (user, home) = owner.unzip();
         let domain = names::host_name(&row.domain, "domain")?;
         let aliases = names::aliases(&domain, &row.aliases.0)?;
-        let root = document_path(&home, &row.root)?;
+        let root = home
+            .as_deref()
+            .map(|home| document_path(home, &row.root))
+            .transpose()?;
         let php = names::php(row.php.as_deref())?;
         let applied = names::php(row.php_applied.as_deref())?;
         let file = file_of(&domain);
         let socket = php.as_deref().map(|version| socket_of(&row.id, version));
-        let removing = row.is_removing();
         let custom = if removing {
             Vec::new()
         } else {
@@ -566,7 +593,9 @@ impl Effects {
             .map(Target::parse)
             .transpose()?;
         let tls = self.tls(db, &row.id).await?;
-        if let (Some(version), Some(socket)) = (php.as_deref(), socket.as_deref()) {
+        if let (Some(version), Some(socket), Some(user), Some(home)) =
+            (php.as_deref(), socket.as_deref(), user, home.as_deref())
+        {
             host.template(POOL_TEMPLATE)
                 .vars(&json!({
                     "pool": pool_of(&domain),
@@ -589,7 +618,7 @@ impl Effects {
                 "domain": domain,
                 "aliases": aliases,
                 "home": home,
-                "root": (row.target.is_none() && !removing).then_some(root),
+                "root": root.filter(|_| row.target.is_none() && !removing),
                 "socket": socket,
                 "suspended": row.suspended,
                 "removing": removing,
@@ -882,6 +911,10 @@ impl Sites for Renderer {
             })
             .collect()
     }
+}
+
+fn awaits_user(error: &KeelError) -> bool {
+    error.key() == functions::USER_PENDING
 }
 
 pub(crate) fn lacks_root(row: &site::Model) -> bool {
