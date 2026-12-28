@@ -147,8 +147,9 @@ administrator gave, the installation is the one the panel proved to be, and the 
 issued by that authority to that node for the key this server made. Anything else is an error, and
 nothing of it reaches the disk.
 
-The panel agrees to `keel-enrol/1` only while somebody is invited; otherwise the handshake itself
-fails, and a stranger learns nothing. While it does, anybody on the network may connect, so:
+The panel agrees to `keel-enrol/1` only while somebody is invited, or was approved and has not used
+the certificate yet, since a server whose connection broke between the two asks for it again;
+otherwise the handshake itself fails, and a stranger learns nothing. While it does, anybody on the network may connect, so:
 
 | What | Limit |
 |------|-------|
@@ -892,7 +893,7 @@ cluster:
   address: panel.example.com:1501
 ```
 
-`listen` is where the panel will wait for its nodes, `address` the name and the port under which they
+`listen` is where the panel waits for its nodes, `address` the name and the port under which they
 find it. The address has no default. It becomes a part of the command that installs a node, so
 anything but a name or an address in brackets, a colon and a port stops the panel at its start.
 
@@ -914,6 +915,13 @@ the installation got another number. That is looked at in every start, in the re
 backup and a restore never reach, so the throwaway key they run with cannot lose anything. The
 problem `cluster.authority.lost` stands until the next invitation makes a new authority. Every node
 has to be enrolled again then: the old key is gone, and with it the only thing the nodes trust.
+
+**The port** is open only while somebody may call: a server with an open request, or a node with a
+certificate of the present authority that has not run out, a revoked one too, because that node has to
+hear that it is revoked. The panel looks at this after every change of a node and once a minute. When
+the authority is replaced, the port is closed, which ends the sessions of all the former certificates,
+and opened with the new one. A port that cannot be opened stops nothing else: the critical problem
+`cluster.listen` names the address and the error, and the panel tries again every 5 seconds.
 
 **An invitation** lets one server in. `cluster.node.invite` takes a name for a new node or the number of
 a known one and answers a key and a command. The key, `NODE-` and 16 symbols, works once and for 30
@@ -1100,11 +1108,63 @@ A transaction that locks more than one of these takes them in this order: `clust
 authority, the node, its request, its certificates, its link. The request is found by its key or its
 number without a lock, and is read again under its own lock once the node is held. Whoever may write
 `cluster_state` later in the transaction locks it for the write at once: two transactions that both hold
-it shared would wait for each other.
+it shared would wait for each other. A greeting holds the state shared, then the authority, the node and
+its link. When what the node shows has to change the state, the greeting gives up all of it, begins again
+with the state locked for the write and decides anew. A beat locks the link alone, the first one of a
+session the certificate before it. The end of a session locks the link.
 
 ## Doubt
 
-Written with its step.
+A node in doubt keeps its session and can be read, but nothing new is placed on it: `usable` refuses it.
+There are two doubts, and they differ in who can lift them:
+
+| Doubt | What the panel knows | What lifts it |
+|-------|----------------------|---------------|
+| `copied` | two machines hold the certificate of one node, and nothing tells which of them is the right one | only a new enrolment, which gives one of them a certificate the other does not have; `cluster.node.confirm` answers `cluster.node.error.copied` |
+| `restored` | the database is an older copy and may not know that the node was removed or revoked | `cluster.node.confirm`, or a new enrolment |
+
+`copied` takes the place of `restored`, never the other way round.
+
+**Three signs give a copy away**, each of them alone:
+
+1. *It shows a certificate that was replaced.* The node that replaced it has the new one. The caller is
+   refused as `superseded`.
+2. *The number of its last session is behind.* The panel has seen a beat of a later number, so a machine
+   that shows an earlier one is not the one that sent the beat. A number without its proof counts the same.
+   The caller is refused as `copied`.
+3. *The other one answers.* A node calls while it has a session. When the start of the service it names is
+   the one of that session, it is the same service, and the old session is closed. Otherwise the panel
+   sends an `ask` over the old session and waits for 5 seconds: an answer means that both are there, and the
+   caller is refused as `copied`; silence means that the old connection is dead, and it is closed. The panel
+   does not ask whether the server has started again, since a copy could say the same.
+
+A session without a beat yet proves nothing by its silence, because the node may still be writing the
+number to a slow disk. Such a session is not asked; the number and its proof decide, and the session
+is closed when the new one opens. A session whose own certificate has ended is not asked either.
+
+**What a number means.** The greeting reads the term, the last number given and the last one proven under
+one lock, decides and writes the new number in the same transaction, so nothing the panel answers is
+older than what it has stored:
+
+| What the node shows | Decision |
+|---------------------|----------|
+| no number, and none was ever proven | the next number |
+| no number, although one was proven | `copied` |
+| a number without a proof, or with one of another node, number or authority | `copied`; the number is used for nothing |
+| a proof of a higher term | the panel is replaced: `replaced_by` keeps the highest such term, the node is refused as `panel` |
+| the present term and a number above the last one given | the database is an older copy: the term rises, every remote node is `restored`, and the numbers go on from the one shown |
+| a lower term and a number above the last one given | only this node is `restored`; the term stays, and the numbers go on from the one shown |
+| a number below the last one proven | `copied` |
+| any other | the next number |
+
+A panel that is replaced already does not read the fifth row as a restore. That would raise its term above
+the one of the newer panel and take the cluster over with nobody asked, so it refuses the node as `panel`
+and changes nothing.
+
+**When it is written.** The number is in the database before the node hears of it, on the disk of the node
+before its first beat, and proven by that beat. A connection that breaks at any of these moments leaves the
+node with a number that is not below the proven one, so an honest node is never in doubt over it. A beat
+belongs to its session: one that comes late from a former session changes nothing of the new one.
 
 ## The node service
 
@@ -1140,4 +1200,19 @@ Written with its step.
 
 ## Failures
 
-Written with its step.
+| What fails | What happens |
+|------------|--------------|
+| the database, during a session | the beat is answered with `recorded: false` and the session goes on; the node ends it after 3 minutes |
+| the database, while a node is greeted | nobody is let in; the panel tries again every second for 15 seconds, then the node calls again |
+| the database, while a server enrols | the server goes on waiting |
+| the database, at the end of a session | the end is written later; the panel tries again every 5 seconds |
+| the certificate, the node or the authority is taken away, by a function or in the database itself | the next beat is not recorded, and the session ends as `revoked` |
+| the port is taken | the problem `cluster.listen`; the panel works on without its nodes |
+| the panel stops | every node hears `stopped`; the panel waits up to 5 seconds for them to leave |
+| the panel is killed | the next start writes the last beat as the time the node was lost |
+| a node is switched off without a word | the session ends within 30 seconds, or 5 seconds after the node calls again |
+
+`cluster_link.lost_at` is the time since which the node has not been heard: it is written at the end of a
+session, kept over sessions that end without a beat, and cleared by the first beat of the next. `clock_ms`
+is how far the clock of the node is ahead of the panel's. The reason of an end that begins with `node: ` is
+the node's own word; it is shown and never acted upon.

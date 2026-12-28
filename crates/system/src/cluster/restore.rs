@@ -7,6 +7,8 @@ use keel_sdk::{BackupDir, BackupSource, Db, KeelError, Result};
 use super::api::ERROR_REPLACED;
 use super::config::SECTION;
 use super::entity::state;
+use super::nodes::execute;
+use super::transaction;
 use crate::notify::api::{ProblemSource, Raise, Severity};
 
 pub const BACKUP: &str = "cluster";
@@ -35,6 +37,7 @@ const ROLLED_BACK: &str = "WITH state AS ( \
         UPDATE cluster_admission SET decided_at = $2, expires_at = LEAST(expires_at, $2) \
         WHERE decided_at IS NULL \
     ) SELECT term, (SELECT count(*) FROM doubted) AS doubted FROM state";
+const NEWER: &str = "UPDATE cluster_state SET replaced_by = GREATEST(replaced_by, $1)";
 const MIGRATED: &str = "SELECT to_regclass('cluster_state') IS NOT NULL AS migrated";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,12 +98,20 @@ pub(super) async fn restored_at(db: &Db) -> Result<Option<DateTime<Utc>>> {
     Ok(stored(db).await?.and_then(|state| state.restored_at))
 }
 
-pub(super) async fn replaced_by(tx: &Db, lock: LockType) -> Result<Option<i64>> {
+pub(super) async fn held(tx: &Db, lock: LockType) -> Result<Option<state::Model>> {
     Ok(state::Entity::find_by_id(state::ID)
         .lock(lock)
         .one(tx)
-        .await?
-        .and_then(|state| state.replaced_by))
+        .await?)
+}
+
+pub(super) async fn replaced_by(tx: &Db, lock: LockType) -> Result<Option<i64>> {
+    Ok(held(tx, lock).await?.and_then(|state| state.replaced_by))
+}
+
+pub(super) async fn replace(tx: &Db, newer: i64) -> Result<()> {
+    transaction(tx)?;
+    execute(tx, NEWER, [newer.into()]).await
 }
 
 pub(super) async fn managing(tx: &Db, lock: LockType) -> Result<()> {

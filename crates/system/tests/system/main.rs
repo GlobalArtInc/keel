@@ -71,6 +71,8 @@ mod backup_schedule;
 mod backup_storages;
 #[cfg(feature = "cluster")]
 mod cluster;
+#[cfg(feature = "cluster")]
+mod cluster_links;
 #[cfg(all(
     feature = "cron",
     feature = "notify",
