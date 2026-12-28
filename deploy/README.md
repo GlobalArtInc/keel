@@ -119,7 +119,7 @@ place where there is no terminal. The key is never an argument.
 There is no Postgres, no `config.yaml`, no `/var/lib/keel`, no `keel.service` and no `keel-update.*`
 on a node. A server that has `config.yaml` or `/var/lib/keel` is refused, and so is one with an
 `agent.yaml` of an earlier installation, which may grant more, or with an account `keel` that is not a
-system one.
+system one or has a shell to log in with.
 
 An attempt that fails from step 3 on stays, the installer names what is there, and the same command goes
 on from it: the empty file `/opt/keel/node` tells such an attempt from the installation of a panel. It goes
@@ -970,7 +970,7 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /var/lib/keel-link, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 

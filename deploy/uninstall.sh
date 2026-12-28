@@ -6,11 +6,14 @@ ETC=/etc/keel
 LIB=/var/lib/keel
 SOFTWARE=/var/lib/keel-software
 AGENT=/var/lib/keel-agent
+NODE_STATE=/var/lib/keel-link
 RUN=/run/keel
 UNIT_DIR=/etc/systemd/system
 UNITS=(keel.service keel-privileged.service keel-link.service keel-update.path keel-update.service)
 UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 UNIT_DROP_INS=(keel-panel.conf)
+NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
+NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
 CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)
 CONTAINER_SLICE=keel-containers.slice
 CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
@@ -37,14 +40,15 @@ usage: uninstall.sh [--purge [--keep-backups]] [--yes]
 Without --purge: stops and disables keel.service, keel-privileged.service,
 keel-link.service, keel-update.path and keel-update.service, ends the jobs of the host agent that
 run ($JOBS), removes the units, the drop-in
-$UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the drop-in of
+$UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the drop-in
+$NODE_DROP_IN of a node, the drop-in of
 the jobs, the sockets $RUN/agent.sock and $RUN/core.sock they left
 behind, $LINK and $OPT.
 The configuration in $ETC (config.yaml and the host agent policy agent.yaml),
 the data in $LIB, the records of the software jobs in $SOFTWARE,
 the key of the host agent and the records of its other jobs in
-$AGENT, the unix user keel and the Postgres database keel stay in
-place.
+$AGENT, the key of a node in $NODE_STATE, the unix user keel and the
+Postgres database keel stay in place.
 
 On a server prepared by keel containers setup it also stops the containers keel
 runs and removes ${CONTAINER_UNITS[*]}
@@ -55,7 +59,7 @@ $CONTAINER_NAMES stays as well: it names the port of
 the name server of Podman, and the containers left depend on it.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE,
-$AGENT, $RUN, $AGENT_RUN, the unix user and group keel, and drops the
+$AGENT, $NODE_STATE, $RUN, $AGENT_RUN, the unix user and group keel, and drops the
 database keel and the role keel from the Postgres server on $PG_SOCKET_DIR.
 The Postgres server itself is left installed. The backup archives under
 $LIB/backups go with $LIB; take one with "keel backup --with-secret-key"
@@ -128,7 +132,7 @@ confirm() {
   say ""
   if [ "$purge" -eq 1 ]; then
     say "This removes keel from $(hostname) together with its data:"
-    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $AGENT, $RUN, $AGENT_RUN,"
+    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $AGENT, $NODE_STATE, $RUN, $AGENT_RUN,"
     say "  the unix user and group keel, the database keel and the role keel."
     if [ "$keep_backups" -eq 1 ]; then
       say "  $LIB/backups is kept."
@@ -189,6 +193,11 @@ remove_service() {
   done
   if [ -d "$UNIT_DROP_IN_DIR" ] && rmdir "$UNIT_DROP_IN_DIR" 2>/dev/null; then
     say "removed $UNIT_DROP_IN_DIR"
+  fi
+  if [ -f "$NODE_DROP_IN" ]; then
+    rm -f "$NODE_DROP_IN"
+    rmdir "$NODE_DROP_IN_DIR" 2>/dev/null || true
+    say "removed $NODE_DROP_IN"
   fi
   if [ -e "$JOBS_DROP_IN_DIR" ]; then
     rm -rf "$JOBS_DROP_IN_DIR"
@@ -393,6 +402,10 @@ remove_data() {
       say "removed $path"
     fi
   done
+  if [ -e "$NODE_STATE" ]; then
+    rm -rf "$NODE_STATE"
+    say "removed $NODE_STATE"
+  fi
   if [ ! -e "$LIB" ]; then
     return
   fi

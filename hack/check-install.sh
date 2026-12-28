@@ -1032,8 +1032,10 @@ install() {
     cp "${paths[0]}" "${paths[1]}"
   fi
 }
+hostname() { [ ! -e "$dir/panel-comes" ] || mkdir -p "$OPT/versions/1.3.0"; echo node.example.net; }
 fetch_release() {
   record fetch_release
+  [ ! -e "$dir/fetch-fails" ] || return 1
   tmp=$(mktemp -d)
   version=1.4.0
   mkdir -p "$OPT/staging/deploy"
@@ -1086,7 +1088,7 @@ node_enroll="keel agent enroll --panel=panel.example.net:1501 --ca=$node_ca"
 echo "agent check --stage bare" >"$node_dir/fails"
 check "a server that does not do for a node stops the installer" test -z "$("${node_run[@]}" >"$node_dir/out" && echo passed)"
 check "that server is left clean" test ! -e "$node_dir/opt" -a ! -e "$node_dir/etc" -a ! -e "$node_dir/passwd" -a -z "$(ls -A "$node_dir/units")"
-check "the installer says that nothing is left" grep -qF 'nothing of keel is left on the host' "$node_dir/out"
+check "the installer says that nothing is left" grep -qF 'this attempt left nothing of keel on the host' "$node_dir/out"
 echo "containers setup" >"$node_dir/fails"
 check "a product that is not prepared stops the installer" test -z "$("${node_run[@]}" >"$node_dir/out" && echo passed)"
 check "a node is not enrolled before its products are prepared" test "$(grep -c '^keel agent enroll' "$node_dir/calls")" = "0"
@@ -1105,6 +1107,12 @@ check "another version does not go on with the attempt of this one" grep -qF 'th
 check "a node has neither a panel nor its directories" test ! -e "$node_dir/etc/config.yaml" -a ! -e "$node_dir/lib" -a ! -e "$node_dir/units/keel.service" -a ! -e "$node_dir/units/keel-update.path"
 check "a node grants nothing but the range of its users" test "$(cat "$node_dir/etc/agent.yaml")" = "$(printf 'policy:\n  uid_range: { from: 100000, to: 165535 }')"
 check "the drop-in of a node names nothing the agent does not answer" test "$(cat "$node_dir/units/keel-privileged.service.d/keel-node.conf")" = "$(printf '[Service]\nOOMScoreAdjust=-900')"
+mv "$node_dir/opt/versions/1.4.0" "$node_dir/moved"
+touch "$node_dir/fetch-fails"
+check "a download that fails stops the installer of a node begun before" test -z "$("${node_run[@]}" >"$node_dir/out" && echo passed)"
+check "it keeps the mark of a node whose policy and units are there and names them" test -f "$node_dir/opt/node" -a "$(grep -cE 'left in place: .*keel-privileged\.service' "$node_dir/out")" = "1" -a "$(grep -c 'left nothing of keel' "$node_dir/out")" = "0"
+rm -rf "$node_dir/fetch-fails" "$node_dir/opt/versions/1.4.0"
+mv "$node_dir/moved" "$node_dir/opt/versions/1.4.0"
 printf 'node: "01J9Q3W6B1R8N5X2K4T7M0V9Z3"\n' >"$node_dir/etc/node.yaml"
 check "a node that is enrolled is not installed again" grep -qF 'this server is a node already' <<<"$("${node_run[@]}")"
 rm "$node_dir/opt/node"
@@ -1123,12 +1131,47 @@ check "a server of a panel is not made a node" node_refusal 'this server runs a 
 rm "$node_dir/etc/config.yaml" "$node_dir/etc/agent.yaml"
 echo "keel:x:1000:1000::/home/keel:/bin/bash" >"$node_dir/passwd"
 check "an account of a person named keel is not given the way to the agent" node_refusal 'not an account of a service'
+echo "keel:x:999:999::/home/keel:/bin/bash" >"$node_dir/passwd"
+check "a system account keel somebody can log in to is refused" node_refusal 'has the shell "/bin/bash"'
 rm "$node_dir/passwd"
 touch "$node_dir/no-terminal"
 check "without a terminal and a file there is no key" node_refusal 'give a file with it to --key-file'
 rm "$node_dir/no-terminal"
 printf 'ID=debian\nVERSION_ID="12"\n' >"$node_dir/os-release"
 check "a node runs Debian 13 alone" node_refusal 'a node runs Debian 13'
+rm "$node_dir/os-release"
+touch "$node_dir/panel-comes"
+check "an installation that came during the confirmation is refused" grep -qF 'this host carries an installation' <<<"$(run_node_install "$node_dir" "${node_flags[@]}" --yes)"
+check "and it is not removed" test -d "$node_dir/opt/versions/1.3.0" -a ! -e "$node_dir/opt/node"
+rm -rf "$node_dir"
+
+uninstall_under() {
+  bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+dir=$1
+OPT=$dir/opt ETC=$dir/etc LIB=$dir/lib SOFTWARE=$dir/software AGENT=$dir/agent RUN=$dir/run AGENT_RUN=$dir/agent-run
+UNIT_DIR=$dir/units
+UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
+NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
+NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
+NODE_STATE=$dir/state
+JOBS_DROP_IN_DIR=$dir/jobs.d
+SOCKETS=("$dir/agent.sock")
+systemctl() { :; }
+remove_service
+[ "$2" = keep ] || remove_data
+' bash "$1" "$2" >/dev/null
+}
+
+node_dir=$(mktemp -d)
+mkdir -p "$node_dir/units/keel-privileged.service.d" "$node_dir/state"
+touch "$node_dir/units/keel-privileged.service.d/keel-node.conf" "$node_dir/state/identity.json"
+check "uninstall.sh runs on a node" uninstall_under "$node_dir" keep
+check "uninstall.sh removes the drop-in of a node and keeps its key" test ! -e "$node_dir/units/keel-privileged.service.d" -a -f "$node_dir/state/identity.json"
+check "uninstall.sh --purge runs on a node" uninstall_under "$node_dir" purge
+check "uninstall.sh --purge removes the key of a node" test ! -e "$node_dir/state"
+check "uninstall.sh names the paths install.sh --node makes" test "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/install.sh)" = "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/uninstall.sh)"
 rm -rf "$node_dir"
 
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
