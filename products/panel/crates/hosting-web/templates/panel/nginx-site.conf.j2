@@ -9,7 +9,7 @@ server {
 {%- endif %}
     server_name {{ domain }}{% for alias in aliases %} {{ alias }}{% endfor %};
     root {{ root }};
-    disable_symlinks if_not_owner from=$document_root;
+    disable_symlinks if_not_owner from={{ home }};
 {%- for line in custom %}
 {% if line %}    {{ line }}{% endif %}
 {%- endfor %}
@@ -17,6 +17,7 @@ server {
 
     location ~ "^/\.well-known/acme-challenge/([-_A-Za-z0-9]+)$" {
         default_type text/plain;
+        disable_symlinks off;
         alias {{ acme }}/keel-panel-$1;
     }
 {%- endif %}

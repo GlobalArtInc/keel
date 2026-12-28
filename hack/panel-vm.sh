@@ -17,6 +17,10 @@ STAMP=$(date +%s)
 NAME=vm$STAMP
 USER_NAME=hp_$NAME
 HOME_DIR=$WWW/keel-panel-$NAME
+OTHER_NAME=${NAME}b
+OTHER_USER=hp_$OTHER_NAME
+OTHER_HOME=$WWW/keel-panel-$OTHER_NAME
+OTHER_CONTENT="other-account $STAMP"
 NOLOGIN=/usr/sbin/nologin
 LOGIN_SHELL=/bin/bash
 DOMAIN=$NAME.test
@@ -104,11 +108,17 @@ $DOMAIN with the alias $ALIAS on the newest PHP of /etc/php, waits for it to
 turn active, finds its server block in /etc/nginx/conf.d and its pool in the
 pool.d of that PHP, both accepted by nginx -t and php-fpm -t, writes an
 index.php into $DOC_ROOT as $USER_NAME and fetches it through nginx. It
-suspends the account and finds $USER_NAME locked and expired and the site
-answering 403, resumes it and finds both open again, then deletes the
-account and finds the server block, the pool, $USER_NAME and its home gone,
-with every change in the journal of $AGENT_UNIT. While the site has its PHP, a
-.phtml file beside index.php answers 404.
+creates the second hosting user $OTHER_NAME with a file of mode 0644, puts a
+link to its directory in the place of the document root of $USER_NAME, then in
+the place of a directory above the root, and finds nginx answering 403 or 404
+and never the file, while a link to another directory of the home of
+$USER_NAME is served. The same link made by root answers 403 or 404 until
+$USER_NAME makes it again. It suspends the account and finds $USER_NAME
+locked and expired and the site answering 403, resumes it and finds both open
+again, then deletes the account and finds the server block, the pool, both
+hosting users and their homes gone, with every change in the journal of
+$AGENT_UNIT. While the site has its PHP, a .phtml file beside index.php answers
+404.
 
 "ssl <domain> [--production]" needs a domain whose address is this machine,
 with port 80 reachable from the internet. It points the setting
@@ -389,6 +399,10 @@ gone() {
   ! getent passwd "$USER_NAME" >/dev/null && [ ! -e "$HOME_DIR" ]
 }
 
+other_gone() {
+  ! getent passwd "$OTHER_USER" >/dev/null && [ ! -e "$OTHER_HOME" ]
+}
+
 agent_logged() {
   journalctl -u "$AGENT_UNIT" --since "$1" --no-pager | grep -F -- "$2" >/dev/null
 }
@@ -411,6 +425,52 @@ fetched() {
 
 serves_index() {
   [ "$(curl -fsS -H "Host: $1" http://127.0.0.1/ 2>/dev/null)" = "keel-panel" ]
+}
+
+shows() {
+  [ "$(curl -fsS -H "Host: $DOMAIN" "http://127.0.0.1$1" 2>/dev/null)" = "$2" ]
+}
+
+withheld() {
+  local answer code
+  answer=$(curl -s -w '\n%{http_code}' -H "Host: $DOMAIN" "http://127.0.0.1$1") || return 1
+  code=${answer##*$'\n'}
+  { [ "$code" = 403 ] || [ "$code" = 404 ]; } && ! grep -qF -- "$OTHER_CONTENT" <<<"$answer"
+}
+
+as_user() {
+  runuser -u "$USER_NAME" -- /bin/sh -c "$1"
+}
+
+links_proof() {
+  local account=$1 site=$2 php=$3 other
+  say "--- a link in the place of the document root"
+  other=$(call hosting.user.create "name=$OTHER_NAME" "account=$account" | field data.id) || fail "keel ctl hosting.user.create of $OTHER_NAME failed"
+  check "the hosting user $OTHER_NAME turns active" eventually state_is "$other" active
+  chmod o+x "$OTHER_HOME"
+  runuser -u "$OTHER_USER" -- /bin/sh -c "mkdir -p '$OTHER_HOME/$DOMAIN/public' && printf '%s' '$OTHER_CONTENT' | tee '$OTHER_HOME/$DOMAIN/file.txt' '$OTHER_HOME/$DOMAIN/public/file.txt' '$OTHER_HOME/$DOMAIN/public/index.html' > '$OTHER_HOME/$DOMAIN/index.html' && chmod 0755 '$OTHER_HOME/$DOMAIN' '$OTHER_HOME/$DOMAIN/public' && chmod 0644 '$OTHER_HOME/$DOMAIN/file.txt' '$OTHER_HOME/$DOMAIN/index.html' '$OTHER_HOME/$DOMAIN/public/file.txt' '$OTHER_HOME/$DOMAIN/public/index.html'"
+  check "the user of nginx can read the file of $OTHER_NAME, so only the link check stands before it" runuser -u www-data -- test -r "$OTHER_HOME/$DOMAIN/file.txt"
+  as_user "printf own > '$DOC_ROOT/file.txt' && chmod 0644 '$DOC_ROOT/file.txt' && mv '$DOC_ROOT' '$DOC_ROOT.own' && ln -s '$OTHER_HOME/$DOMAIN' '$DOC_ROOT'"
+  check "nginx does not serve the file of $OTHER_NAME through a link in the place of the root" withheld /file.txt
+  check "nginx does not serve the index of $OTHER_NAME through it" withheld /
+  as_user "rm '$DOC_ROOT' && ln -s '$DOC_ROOT.own' '$DOC_ROOT'"
+  check "a link to another directory of the home of $USER_NAME is served" shows /file.txt own
+  check "the index.php behind that link is served through the pool" serves_index "$DOMAIN"
+  as_user "rm '$DOC_ROOT'"
+  ln -s "$DOC_ROOT.own" "$DOC_ROOT"
+  check "the same link made by root is not followed" withheld /file.txt
+  check "$USER_NAME makes the link again" runuser -u "$USER_NAME" -- ln -sfn "$DOC_ROOT.own" "$DOC_ROOT"
+  check "the link made again is served" shows /file.txt own
+  as_user "rm '$DOC_ROOT' && mv '$DOC_ROOT.own' '$DOC_ROOT' && mkdir '$DOC_ROOT/public' && printf own > '$DOC_ROOT/public/file.txt' && chmod 0755 '$DOC_ROOT/public' && chmod 0644 '$DOC_ROOT/public/file.txt'"
+  check "keel ctl hosting.site.edit moves the root to $DOMAIN/public" call hosting.site.edit "id=$site" "aliases=[\"$ALIAS\"]" "root=$DOMAIN/public" "php=\"$php\""
+  check "the site $DOMAIN turns active under the new root" eventually site_state_is "$site" active
+  check "nginx serves the new root" eventually shows /file.txt own
+  as_user "mv '$DOC_ROOT' '$DOC_ROOT.own' && ln -s '$OTHER_HOME/$DOMAIN' '$DOC_ROOT'"
+  check "nginx does not serve the file of $OTHER_NAME through a link above the root" withheld /file.txt
+  as_user "rm '$DOC_ROOT' && mv '$DOC_ROOT.own' '$DOC_ROOT'"
+  check "keel ctl hosting.site.edit moves the root back" call hosting.site.edit "id=$site" "aliases=[\"$ALIAS\"]" "root=$DOMAIN" "php=\"$php\""
+  check "the site $DOMAIN is active again" eventually site_state_is "$site" active
+  check "nginx serves the index.php of $DOMAIN again" eventually serves_index "$DOMAIN"
 }
 
 task_done() {
@@ -456,7 +516,7 @@ run_proof() {
   check "the site $DOMAIN turns active" eventually site_state_is "$site" active
   check "the server block $VHOST serves $DOMAIN and $ALIAS" grep -qF "server_name $DOMAIN $ALIAS;" "$VHOST"
   check "the server block passes PHP to the pool of php$php" grep -qF "fastcgi_pass unix:/run/php/keel-panel-$site-$php.sock;" "$VHOST"
-  check "the server block refuses symlinks another account owns" grep -qF 'disable_symlinks if_not_owner from=$document_root;' "$VHOST"
+  check "the server block refuses symlinks another account owns, from the home down" grep -qF "disable_symlinks if_not_owner from=$HOME_DIR;" "$VHOST"
   check "the pool $pool runs as $USER_NAME" grep -qxF "user = $USER_NAME" "$pool"
   check "nginx accepts the configuration" nginx -t
   check "php-fpm$php accepts the configuration" "php-fpm$php" -t
@@ -467,6 +527,8 @@ run_proof() {
   runuser -u "$USER_NAME" -- /bin/sh -c "printf '%s' source > '$DOC_ROOT/source.phtml' && chmod 0644 '$DOC_ROOT/source.phtml'"
   check "the site $DOMAIN answers 404 for a .phtml file its pool does not take" answers 404 /source.phtml
   check "nginx serves it under the alias $ALIAS" serves_index "$ALIAS"
+
+  links_proof "$account" "$site" "$php"
 
   say "--- suspend and resume"
   check "keel ctl keel.account.suspend suspends $account" call keel.account.suspend "id=$account"
@@ -483,6 +545,7 @@ run_proof() {
   check "keel ctl keel.account.delete queues a task" test -n "$task"
   check "the deletion task is done" eventually task_done "$task"
   check "$USER_NAME and its home are gone" eventually gone
+  check "$OTHER_USER and its home are gone" eventually other_gone
   check "the server block $VHOST is gone" test ! -e "$VHOST"
   check "the pool $pool is gone" test ! -e "$pool"
   check "nginx still accepts the configuration" nginx -t

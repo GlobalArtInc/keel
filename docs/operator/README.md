@@ -261,7 +261,10 @@ that is signed and has not expired. After it the panel writes the files `keel-pa
 anew, for nginx and php-fpm. Lines added to them by hand are not kept: before the update move them into
 the configuration of the site or into a template of your own. A `panel/nginx-site.conf.j2` of your own
 under `/etc/keel/templates` stays in force, so compare it with the one of the new version and bring it up
-to date.
+to date. nginx opens a site through a link only when the
+owner of the link owns its target: a site whose directory is reached through a link made by root answers
+403 or 404 until the link is made again as the hosting user, with
+`runuser -u <user> -- ln -sfn <target> <link>`. The panel names such sites.
 
 When a backup of a site is restored, each MariaDB database is loaded by an account of that database
 alone, `keel.definer.<database>`, which stays locked and owns its views, triggers, routines and events

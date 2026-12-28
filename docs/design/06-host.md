@@ -323,7 +323,7 @@ typed:
 | Module | Roots | Templates, checks and services |
 |--------|-------|--------------------------------|
 | `hosting-users` | homes under `www` | `host.user.create` and `modify`; the file manager through `host.home.*` and `transfer` |
-| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=$document_root`, so a tenant never serves another tenant's files through a link, and a suspended site answers `403` inside `location /`, after the challenge location; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
+| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
 | `hosting-ssl` | `certs` (`keel-panel-<id>.crt` `0644` and `.key` `0600`, a fresh id per installation so the previous pair stays valid until `nginx -t` accepts the new block), `acme` (`keel-panel-<token>`, served by a regex location through `alias` and removed when the order ends) | the server block again with `listen 443 ssl` |
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
 | `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest` |
@@ -474,6 +474,35 @@ before this rule. nginx takes the first regular expression that matches, and the
 stand before both, so a `location ~ \.phar$` of an administrator wins; a `location` by prefix needs `^~`
 for that.
 
+nginx does not check the part of a path named in `from`, so `from` ends at the home: it lies in a
+directory that belongs to root and that nobody else may write to, so the account can change the mode of
+its home but not put a link in its place. Every level below it, the document root itself among them, is
+checked: a link is followed only when its owner owns the target. The challenge location lies outside the
+homes, in a directory of root, and switches the check off for itself; `try_files` of nginx makes the same
+check before a request goes to the pool. The overrides of the configuration editor cannot undo it, since
+`root`, `alias` and `disable_symlinks` are not among the directives they admit.
+
+The owner of the link counts, not who may read the target. A document root, or a directory above it,
+that is a link of another owner than its target, as `ln -s` run by root makes it, answers 403 or 404;
+the link made again as the hosting user opens the site. A `chown` by root is not the way: the directories
+above the link belong to the customer, so its path may lead elsewhere by the time the command runs.
+
+After the block of a site is written at a start, `hosting-web` compares the owners on every level from
+the home to the document root as nginx does, from the process of the panel, and reports the first link
+nginx does not follow. The problem is `hosting.site.link`, with the hosting user to make the link again
+as, when the target belongs to the owner of the home, and `hosting.site.link_foreign` when it does not:
+such a site needs a directory of its own user. When a link does not belong to the owner of the home and
+the panel may not see its target, as below `/home` and `/root`, which `keel.service` hides,
+`hosting.site.link_unseen` asks to open the site and check it. All three are critical and for the admins
+alone. Every poll looks at the reported sites again, so the problem closes once the owner is right, the
+site has another root, or it is suspended or deleted; a suspended site is looked at as well and reported
+once it is resumed. A directory that is not there and a link to nowhere are not reported, and a path the
+panel may not search is named in the log. A failure of the look itself leaves the open problems as they
+are.
+
+A template of the operator may be stricter: `disable_symlinks on;`, also with `from=<home>`, counts as the
+check. nginx follows no link then, so the owners are not compared for such a site.
+
 At every start `hosting-web` renders the files of the sites that are there once more, in the background
 and one site after another, so a site made by an older version gets the template of the new one without
 an edit. A file that is already current costs neither a check nor a reload. The row of an active site
@@ -489,13 +518,13 @@ date and the certificate is uploaded to the panel.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
 intervals, up to an hour; the other sites do not wait for it. The log names the site and the reason at
-the level of an error, and where the block in force serves files without the rule above, the problem
-`hosting.site.outdated`, critical and for the admins alone, does the same. It closes with a poll after
-the rule is there, by a retry or by an edit, or after the site was suspended or deleted. While the agent
-does not answer nothing is known of the blocks, and the open problems stand. A
-`panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text. When it
-lacks the rule, the sites are written without it, the problem says so, and the file has to be brought up
-to date by hand.
+the level of an error, and where the block in force does not check the links from the home down, or serves
+files without the rule for the sources of PHP, the problem `hosting.site.outdated`, critical and for the
+admins alone, does the same. It closes with a poll after both rules are there, by a retry or by an edit,
+or after the site was suspended or deleted. While the agent does not answer nothing is known of the
+blocks, and the open problems stand. A `panel/nginx-site.conf.j2` an operator placed under
+`/etc/keel/templates` wins over the new text. When it lacks one of the two rules, the sites are written
+without it, the problem says which, and the file has to be brought up to date by hand.
 
 ## The agent protocol
 

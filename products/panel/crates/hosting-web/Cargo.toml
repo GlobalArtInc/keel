@@ -13,7 +13,9 @@ keel = { workspace = true }
 keel-host = { workspace = true }
 keel-hosting-users = { workspace = true }
 keel-system = { workspace = true, features = ["notify"] }
+rustix = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+tempfile = { workspace = true }

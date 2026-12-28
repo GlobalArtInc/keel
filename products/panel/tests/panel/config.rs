@@ -70,9 +70,10 @@ async fn an_override_is_rendered_into_the_server_block_and_the_pool_and_answered
     assert_eq!(data(&saved)["server"], json!(SERVER));
     let vhost = read(&site.vhost(DOMAIN));
     assert!(
-        vhost.contains(
-            "disable_symlinks if_not_owner from=$document_root;\n    client_max_body_size 64m;\n\n    location /status {\n        return 204;\n    }\n\n"
-        ),
+        vhost.contains(&format!(
+            "disable_symlinks if_not_owner from={};\n    client_max_body_size 64m;\n\n    location /status {{\n        return 204;\n    }}\n\n",
+            site.home("alice").display()
+        )),
         "{vhost}"
     );
     let pool = read(&site.pool(DOMAIN));

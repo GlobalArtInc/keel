@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -13,7 +14,8 @@ use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_users::api::HostingUsers;
 
 use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, ZoneFailure};
-use crate::problems::Marks;
+use crate::links::{self, Refused, Way};
+use crate::problems::{self, Marks};
 use crate::{PRODUCT, functions, names, overrides, site};
 
 pub(crate) const SERVER_TEMPLATE: &str = "panel/nginx-site.conf.j2";
@@ -31,6 +33,8 @@ const SITE_ID: &str = "hosting.site.error.site_id";
 const NO_SOURCES: &str = "location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {";
 const REFUSES_ALL: &str = "    location / {\n        return 403;\n    }\n";
 const TEMPLATE_BEHIND: &str = "the template panel/nginx-site.conf.j2 in /etc/keel/templates has no rule for the sources of PHP";
+const NO_LINK_CHECK: &str = "the template panel/nginx-site.conf.j2 in /etc/keel/templates does not check the links of a site from the home down";
+const NEITHER_RULE: &str = "the template panel/nginx-site.conf.j2 in /etc/keel/templates neither checks the links of a site from the home down nor has a rule for the sources of PHP";
 const HTTPS_KEPT: &str = "it serves https and the panel holds no certificate of the site; upload the certificate it uses";
 const AGAIN: Duration = Duration::from_secs(30);
 const AGAIN_MAX: Duration = Duration::from_secs(3600);
@@ -41,6 +45,7 @@ pub(crate) type Turn = Arc<Blocks>;
 pub(crate) struct Blocks {
     turn: Mutex<()>,
     outdated: Marks,
+    linked: Marks,
 }
 
 impl Blocks {
@@ -128,9 +133,10 @@ impl Effects {
     }
 
     async fn apply_on(&self, db: &Db, origin: Origin, ids: &[String]) -> Result<()> {
-        let _turn = self.turn.lock().await;
+        let turn = self.turn.lock().await;
         let host = self.host.on(origin);
         let mut first = None;
+        let mut linked = Vec::new();
         for id in ids {
             let Some(row) = site::Entity::find_by_id(id.as_str()).one(db).await? else {
                 continue;
@@ -139,8 +145,16 @@ impl Effects {
                 Some(error) => {
                     first.get_or_insert(error);
                 }
-                None => self.look_again(&host, &row).await,
+                None => {
+                    if self.look_again(&host, db, &row).await {
+                        linked.push(row);
+                    }
+                }
             }
+        }
+        drop(turn);
+        for row in &linked {
+            self.name_refused_link(db, row).await;
         }
         first.map_or(Ok(()), Err)
     }
@@ -152,7 +166,7 @@ impl Effects {
         stored: &site::Model,
         candidate: &site::Model,
     ) -> Result<()> {
-        let _turn = self.turn.lock().await;
+        let turn = self.turn.lock().await;
         let host = self.host.on(origin);
         let tried = self.render(&host, db, candidate, Blame::Field).await;
         let written = if tried.is_ok() {
@@ -161,8 +175,11 @@ impl Effects {
             let refused = self.settle(&host, db, stored).await?;
             refused.is_none().then_some(stored)
         };
-        if let Some(row) = written {
-            self.look_again(&host, row).await;
+        if let Some(row) = written
+            && self.look_again(&host, db, row).await
+        {
+            drop(turn);
+            self.name_refused_link(db, row).await;
         }
         tried
     }
@@ -172,7 +189,7 @@ impl Effects {
         let host = self.host.on(Origin::installation(PRODUCT, &request));
         let mut waiting = Vec::new();
         for (at, id) in ids.iter().enumerate() {
-            let _turn = self.turn.lock().await;
+            let turn = self.turn.lock().await;
             let row = match site::Entity::find_by_id(id.as_str()).one(db).await {
                 Ok(Some(row)) => row,
                 Ok(None) => continue,
@@ -206,21 +223,28 @@ impl Effects {
             };
             let block = block.as_deref();
             match self.renew(&host, db, &row, block).await {
-                Ok(Renewal::Written) => {
-                    if !self.look(&host, &row).await {
-                        waiting.push(id.clone());
+                Ok(Renewal::Written) => match self.look(&host, db, &row).await {
+                    Some(owners_compared) => {
+                        drop(turn);
+                        if owners_compared {
+                            self.name_refused_link(db, &row).await;
+                        }
                     }
-                }
+                    None => waiting.push(id.clone()),
+                },
                 Ok(Renewal::HttpsKept) => {
-                    self.left_behind(&row, block.is_some_and(serves_sources), HTTPS_KEPT);
+                    let unguarded = self.unguarded(db, &row, block).await;
+                    self.left_behind(&row, unguarded, HTTPS_KEPT);
                 }
                 Err(error) => {
-                    self.left_behind(&row, block.is_some_and(serves_sources), &detail(&error));
+                    let unguarded = self.unguarded(db, &row, block).await;
+                    self.left_behind(&row, unguarded, &detail(&error));
                     waiting.push(id.clone());
                 }
             }
         }
         self.turn.outdated.tried();
+        self.turn.linked.tried();
         waiting
     }
 
@@ -257,30 +281,42 @@ impl Effects {
         }
     }
 
-    async fn look_again(&self, host: &Host<'_>, row: &site::Model) {
-        if self.turn.outdated.marked(&row.id) {
-            self.look(host, row).await;
-        }
+    async fn unguarded(&self, db: &Db, row: &site::Model, block: Option<&str>) -> bool {
+        let Some(block) = block else {
+            return false;
+        };
+        serves_sources(block)
+            || self
+                .owner(db, row)
+                .await
+                .is_ok_and(|(_, home)| !checks_links(block, &home))
     }
 
-    async fn look(&self, host: &Host<'_>, row: &site::Model) -> bool {
-        if row.suspended {
-            return true;
-        }
-        match block_of(host, row).await {
-            Ok(block) if block.as_deref().is_some_and(serves_sources) => {
-                tracing::error!(
-                    site = row.id,
-                    domain = row.domain,
-                    reason = TEMPLATE_BEHIND,
-                    "the server block of a site is written without a rule of this version"
-                );
-                self.turn.outdated.mark(&row.id, TEMPLATE_BEHIND);
-                true
-            }
-            Ok(_) => {
+    async fn look_again(&self, host: &Host<'_>, db: &Db, row: &site::Model) -> bool {
+        self.turn.outdated.marked(&row.id) && self.look(host, db, row).await == Some(true)
+    }
+
+    async fn look(&self, host: &Host<'_>, db: &Db, row: &site::Model) -> Option<bool> {
+        match self.block_and_home(host, db, row).await {
+            Ok((None, _)) => {
                 self.turn.outdated.clear(&row.id);
-                true
+                Some(false)
+            }
+            Ok((Some(block), home)) => {
+                match missing(&block, &home) {
+                    _ if row.suspended => {}
+                    Some(reason) => {
+                        tracing::error!(
+                            site = row.id,
+                            domain = row.domain,
+                            reason,
+                            "the server block of a site is written without a rule of this version"
+                        );
+                        self.turn.outdated.mark(&row.id, reason);
+                    }
+                    None => self.turn.outdated.clear(&row.id),
+                }
+                Some(compares_owners(&block, &home))
             }
             Err(error) => {
                 tracing::warn!(
@@ -290,7 +326,65 @@ impl Effects {
                     detail = detail(&error),
                     "the server block of a site was written but could not be read back"
                 );
-                false
+                None
+            }
+        }
+    }
+
+    async fn block_and_home(
+        &self,
+        host: &Host<'_>,
+        db: &Db,
+        row: &site::Model,
+    ) -> Result<(Option<String>, String)> {
+        let block = block_of(host, row).await?;
+        let (_, home) = self.owner(db, row).await?;
+        Ok((block, home))
+    }
+
+    async fn name_refused_link(&self, db: &Db, row: &site::Model) {
+        match self.refused_link(db, row).await {
+            Ok(Some((user, refused))) => {
+                tracing::error!(
+                    site = row.id,
+                    domain = row.domain,
+                    path = refused.path,
+                    user,
+                    leads_to = ?refused.target,
+                    "nginx does not follow a link on the way to a site unless the owner of the link owns its target"
+                );
+                self.turn.linked.mark(&row.id, &refused.path);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                unlooked(row, &error);
+                self.turn.linked.mark(&row.id, &row.root);
+            }
+        }
+    }
+
+    async fn refused_link(&self, db: &Db, row: &site::Model) -> Result<Option<(String, Refused)>> {
+        let (user, home) = self.owner(db, row).await?;
+        let root = names::root(&row.root)?;
+        let path = document_path(&home, &root)?;
+        let looked = tokio::task::spawn_blocking(move || links::way(&home, &root))
+            .await
+            .unwrap_or_else(|error| Err(io::Error::other(error)));
+        match looked {
+            Ok(Way::Open) => Ok(None),
+            Ok(Way::Refused(refused)) => Ok(Some((user, refused))),
+            Err(error) => Err(KeelError::new(ErrorCode::Internal)
+                .param("detail", format!("{path}: {error}"))
+                .source(error)),
+            Ok(Way::Hidden) => {
+                tracing::warn!(
+                    site = row.id,
+                    domain = row.domain,
+                    path,
+                    "the panel may not look at the way to a site, so a link nginx does not follow stays unnamed"
+                );
+                self.turn.linked.clear(&row.id);
+                Ok(None)
             }
         }
     }
@@ -393,6 +487,7 @@ impl Effects {
             .vars(&json!({
                 "domain": domain,
                 "aliases": aliases,
+                "home": home,
                 "root": root,
                 "socket": socket,
                 "suspended": row.suspended,
@@ -497,6 +592,30 @@ impl Renderer {
         let effects = Effects::started(ctx, &self.turn)?;
         let _ = self.effects.set(effects);
         Ok(())
+    }
+
+    pub(crate) async fn refused_links(
+        &self,
+        db: &Db,
+    ) -> Result<Vec<(site::Model, String, Refused)>> {
+        let effects = self
+            .effects
+            .get()
+            .ok_or_else(|| KeelError::unavailable(DETACHED))?;
+        let mut refused = Vec::new();
+        for row in problems::rows(db, &self.turn.linked.reasons()?).await? {
+            match effects.refused_link(db, &row).await {
+                Ok(Some((user, link))) => refused.push((row, user, link)),
+                Ok(None) => {}
+                Err(error) => {
+                    unlooked(&row, &error);
+                    if error.key() != USER_GONE {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Ok(refused)
     }
 
     pub(crate) fn catch_up(self: Arc<Self>, ctx: &Context) {
@@ -634,6 +753,42 @@ fn serves_sources(block: &str) -> bool {
     !block.contains(REFUSES_ALL) && !block.lines().any(|line| line.trim() == NO_SOURCES)
 }
 
+fn unlooked(row: &site::Model, error: &KeelError) {
+    tracing::warn!(
+        site = row.id,
+        domain = row.domain,
+        error = error.key(),
+        detail = detail(error),
+        "the links on the way to a site could not be looked at"
+    );
+}
+
+fn compares_owners(block: &str, home: &str) -> bool {
+    has_line(
+        block,
+        &format!("disable_symlinks if_not_owner from={home};"),
+    )
+}
+
+fn checks_links(block: &str, home: &str) -> bool {
+    compares_owners(block, home)
+        || has_line(block, "disable_symlinks on;")
+        || has_line(block, &format!("disable_symlinks on from={home};"))
+}
+
+fn has_line(block: &str, rule: &str) -> bool {
+    block.lines().any(|line| line.trim() == rule)
+}
+
+fn missing(block: &str, home: &str) -> Option<&'static str> {
+    match (checks_links(block, home), serves_sources(block)) {
+        (true, false) => None,
+        (true, true) => Some(TEMPLATE_BEHIND),
+        (false, false) => Some(NO_LINK_CHECK),
+        (false, true) => Some(NEITHER_RULE),
+    }
+}
+
 fn serves_https(block: &str) -> bool {
     block.lines().map(str::trim).any(|line| {
         line.starts_with("ssl_certificate") || (line.starts_with("listen") && line.contains("443"))
@@ -709,6 +864,35 @@ mod tests {
         assert!(serves_sources(&older));
         assert!(serves_sources(&format!("{older}    # {NO_SOURCES}\n")));
         assert!(!serves_sources(&format!("{older}{REFUSES_ALL}")));
+    }
+
+    #[test]
+    fn the_reason_names_what_a_template_of_the_operator_lacks() {
+        let shipped = SHIPPED.replace("{{ home }}", "/var/www/a");
+        let older = shipped.replace(REFUSES_ALL, "").replace(NO_SOURCES, "");
+        assert_eq!(missing(&shipped, "/var/www/a"), None);
+        assert_eq!(missing(&older, "/var/www/a"), Some(TEMPLATE_BEHIND));
+        assert_eq!(missing(&shipped, "/var/www/b"), Some(NO_LINK_CHECK));
+        assert_eq!(missing(&older, "/var/www/b"), Some(NEITHER_RULE));
+    }
+
+    #[test]
+    fn a_stricter_check_of_the_links_in_a_template_is_enough() {
+        let with = |rule| SHIPPED.replace("disable_symlinks if_not_owner from={{ home }};", rule);
+        for rule in [
+            "disable_symlinks on;",
+            "disable_symlinks on from=/var/www/a;",
+        ] {
+            assert_eq!(missing(&with(rule), "/var/www/a"), None, "{rule}");
+            assert!(!compares_owners(&with(rule), "/var/www/a"), "{rule}");
+        }
+        for rule in [
+            "disable_symlinks off;",
+            "disable_symlinks on from=/var/www/b;",
+        ] {
+            let lacks = missing(&with(rule), "/var/www/a");
+            assert_eq!(lacks, Some(NO_LINK_CHECK), "{rule}");
+        }
     }
 
     #[test]
