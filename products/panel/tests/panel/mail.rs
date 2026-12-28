@@ -28,6 +28,10 @@ pub(crate) fn mail(site: &Site, builder: Builder) -> Builder {
     .expect("the dovecot user");
     let group = fs::read_to_string(site.path("group")).expect("group");
     fs::write(site.path("group"), format!("{group}dovecot:x:{gid}:\n")).expect("the dovecot group");
+    mail_again(site, builder)
+}
+
+pub(crate) fn mail_again(site: &Site, builder: Builder) -> Builder {
     builder.section(
         "hosting_mail",
         json!({

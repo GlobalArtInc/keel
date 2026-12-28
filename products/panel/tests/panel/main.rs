@@ -37,6 +37,7 @@ mod publish;
 mod reach;
 mod remote;
 mod restored;
+mod restored_services;
 mod screens;
 mod servers;
 mod services;
