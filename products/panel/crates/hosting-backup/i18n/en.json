@@ -64,7 +64,7 @@
         "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
         "incomplete": "This backup is incomplete: files of another user of the system or links among the letters are not in it ({count}) and do not come back.",
         "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
-        "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
+        "restore": "The files and mailboxes of the site are put back as they were in this backup, and so are all databases of its user the backup holds, those of their other sites too. Changes made since are overwritten.",
         "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
         "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out.",
         "run_server": "Back up now the databases of this server that its rule takes? A database that already waits or is being copied is left out."
