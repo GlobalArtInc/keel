@@ -180,6 +180,7 @@ pub struct Answer {
 
 pub type Say<'a> = &'a mut dyn FnMut(&str);
 pub type Steps = fn(&mut Setup<'_>) -> Result<(), Fault>;
+pub type Prepare = fn(&mut Setup<'_>, &[&'static str]) -> Result<(), Fault>;
 
 pub struct Setup<'a> {
     base: PathBuf,
@@ -316,6 +317,14 @@ impl<'a> Setup<'a> {
     }
 
     pub fn install(&mut self, packages: &[Package]) -> Result<Vec<&'static str>, Fault> {
+        self.install_after(packages, |_, _| Ok(()))
+    }
+
+    pub fn install_after(
+        &mut self,
+        packages: &[Package],
+        prepare: Prepare,
+    ) -> Result<Vec<&'static str>, Fault> {
         if [APT_GET, DPKG_QUERY].iter().any(|name| !self.has(name)) {
             return Err(Fault::refused(
                 "not_debian",
@@ -339,6 +348,7 @@ impl<'a> Setup<'a> {
             return Ok(missing);
         }
         self.done(APT_GET, &["update", "--quiet"], FOR_THE_LISTS)?;
+        prepare(self, &missing)?;
         for unit in &self.brought {
             self.mark(unit, START)?;
         }
