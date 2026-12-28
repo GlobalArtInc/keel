@@ -33,6 +33,7 @@ mod widget;
 mod zone;
 
 use keel::prelude::*;
+use keel::sdk::ServerAddresses;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::{AccountSource, Caller, ContextExt, PeerLinks, SecretCipher, Texts};
 use keel_host::api::HostExecutor;
@@ -97,6 +98,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Caller>()
         .require::<dyn SecretCipher>()
         .require::<dyn Texts>()
+        .require::<dyn ServerAddresses>()
         .require::<dyn SettingsSource>()
         .require::<Scheduler>()
         .provide::<dyn DnsProvider>(bind)
@@ -111,6 +113,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::check())
         .function(functions::dnssec())
         .function(functions::create())
+        .function(functions::defaults())
         .function(functions::adopt())
         .function(functions::nameservers(named))
         .function(functions::hold())

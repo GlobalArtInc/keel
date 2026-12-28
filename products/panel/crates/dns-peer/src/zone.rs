@@ -1,3 +1,5 @@
+use std::net::Ipv4Addr;
+
 use keel::prelude::*;
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
@@ -16,6 +18,9 @@ const SITE: &str = "dns_peer.error.site";
 #[schemars(crate = "keel::sdk::schemars")]
 struct ZoneTask {
     site: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv4" })))]
+    ip: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -47,13 +52,18 @@ pub(crate) fn create(peer: Arc<Peer>) -> FunctionDef {
         })
 }
 
-pub(crate) async fn spawn(runner: &dyn TaskRunner, ctx: &AfterContext, site: Id) -> Result<()> {
+pub(crate) async fn spawn(
+    runner: &dyn TaskRunner,
+    ctx: &AfterContext,
+    site: Id,
+    ip: Option<Ipv4Addr>,
+) -> Result<()> {
     let mut principal = ctx.principal().clone();
     principal.scope = Scope::Full;
     runner
         .spawn(TaskSpec {
             function: CREATE.to_owned(),
-            params: json!({ "site": site }),
+            params: json!({ "site": site, "ip": ip }),
             principal,
             class: CLASS.to_owned(),
             sequence: Vec::new(),
@@ -78,7 +88,9 @@ async fn create_zone(call: &Call<ZoneTask>, peer: &Peer) -> Result<ZoneCreated> 
     let created = async {
         let neighbour = peer.neighbour(call.db(), &view.domain, false).await?;
         let customer = peer.customer(view.account_id)?;
-        neighbour.create(&customer, &view.domain, &key).await
+        neighbour
+            .create(&customer, &view.domain, call.params().ip.as_deref(), &key)
+            .await
     }
     .await;
     let sites = peer.sites()?;

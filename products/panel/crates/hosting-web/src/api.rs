@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use keel::prelude::*;
 use keel::sdk::futures::future::BoxFuture;
@@ -66,6 +66,7 @@ pub trait DnsProvider: Send + Sync {
         after: &AfterCommit<'_>,
         site: &Id,
         zone: &SiteZone,
+        ip: Option<Ipv4Addr>,
     ) -> Result<()>;
     async fn foreign(&self, invoke: &Invoke<'_>, zone: &SiteZone) -> Result<bool>;
     async fn add_records(

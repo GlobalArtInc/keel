@@ -220,6 +220,42 @@ is asking, and the failure of the job itself comes inside an answer, never as an
 `presence` reads `host.software.list` and says `partial` while an installation of the program still
 runs.
 
+### The addresses of the server
+
+The `host` module knows which addresses the server has and which one visitors reach it at. It provides
+`keel_sdk::ServerAddresses`: `list(db)` answers `ServerAddress { address, interface, outside, is_main }`,
+the main one first, and `main_v4(db)` the first IPv4 of that list as visitors see it: `outside`, or the
+address itself when there is none, an internal one too.
+
+**What counts.** The kernel process reads the interfaces with `getifaddrs` on every call and asks no
+agent. Left out are interfaces that are down, loopback, unspecified, multicast and link-local addresses,
+and the interfaces of bridges and of the ends of containers and virtual machines, told by their names:
+`docker*`, `podman*`, `br-*`, `veth*`, `virbr*`, `cni*`, `flannel*`, `cali*`, `cilium*`, `lxc*` and
+`tap*`. A point-to-point interface counts only when the main address is on it.
+
+**The main one** is the address saved in the setting `host.address.main` while the server still has it.
+Otherwise it is the source address the kernel picks for a route outside, read from a UDP socket that is
+connected and sends nothing; then the first public address, then the first of the list.
+
+**The outside address.** Behind NAT the interfaces do not show the address visitors use, so an
+administrator enters it: the setting `host.address.outside` maps an address of the server to the one
+visitors see, both of the same family. An entry whose address left the server stays and works again when
+the address returns. Both settings are written through `settings.set`, in the transaction of the call.
+
+`host.address.list`, `host.address.get`, `host.address.edit` and `host.address.main` are for
+administrators; the list is the node `monitor/addresses`. A main address that is private, of
+`100.64.0.0/10` or a unique local IPv6 one and has no outside address stands as `inside`, and the list
+carries a notice that leads to its form. `host.address.options` and `host.address.options6` serve the
+fields of other modules to every level: the addresses as visitors see them, IPv4 or IPv6, the main one
+first. A caller below the administrator sees neither the address on the server in the hint nor an
+internal address that is not the main one. An address of the family that is typed in, or that a form holds
+already, is offered as another address, so a field is not limited to the list.
+
+`dns.zone.create`, `hosting.site.create` and `containers.publication.create` use the options and fill in
+the main address through a `defaults` function of their own. A call of `hosting.site.create` with `dnsZone`
+and without `ip` takes the main address too, while `dns.zone.create` without `ip` leaves the records of
+the template that need one out.
+
 ### keel-host-agent — the server side
 
 `keel-host-agent` is what the `privileged` subcommand runs under the `host` policy: the socket

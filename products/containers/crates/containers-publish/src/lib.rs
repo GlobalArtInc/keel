@@ -11,6 +11,7 @@ mod port;
 mod removal;
 
 use keel::prelude::*;
+use keel::sdk::ServerAddresses;
 use keel::sdk::system::{Caller, PermissionCatalogue, Texts};
 use keel_containers_core::api::Publications;
 use keel_containers_servers::api::Servers;
@@ -44,6 +45,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn api::Websites>()
         .require::<dyn Caller>()
         .require::<dyn PermissionCatalogue>()
+        .require::<dyn ServerAddresses>()
         .require::<dyn Servers>()
         .require::<dyn Texts>()
         .provide::<dyn Publications>(keeper)

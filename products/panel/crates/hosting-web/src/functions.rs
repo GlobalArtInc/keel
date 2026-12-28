@@ -1,4 +1,7 @@
+use std::net::Ipv4Addr;
+
 use keel::prelude::*;
+use keel::sdk::ServerAddresses;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
 use keel::sdk::sea_orm::{
@@ -23,6 +26,8 @@ pub(crate) const MANAGE: &str = "hosting.site.manage";
 pub(crate) const LIST: &str = "hosting.site.list";
 const GET: &str = "hosting.site.get";
 const CREATE: &str = "hosting.site.create";
+const DEFAULTS: &str = "hosting.site.defaults";
+const ADDRESSES: &str = "host.address.options";
 const EDIT: &str = "hosting.site.edit";
 pub(crate) const DELETE: &str = "hosting.site.delete";
 const OPEN_ZONE: &str = "hosting.site.open_zone";
@@ -70,7 +75,22 @@ struct SiteCreate {
     #[schemars(extend("x-keel" = json!({ "component": "dns" })))]
     dns_zone: bool,
     #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "check": "ipv4", "options": ADDRESSES, "component": "dns" }), "x-ui" = json!({ "control": "select", "help": "hosting.site.hint.ip" })))]
+    ip: Option<String>,
+    #[serde(default)]
     lets_encrypt: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingSiteDefaults")]
+struct Defaults {
+    ip: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -236,10 +256,13 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
         .access(Level::User, MANAGE)
         .owned::<site::Entity>()
         .ui(Form::new("hosting.site.create.title")
+            .read(DEFAULTS)
             .page("site", ["user", "domain", "aliases", "root"])
             .page("php", ["php"])
-            .page("dns", ["dnsZone"])
-            .page("tls", ["letsEncrypt"]))
+            .page("dns", ["dnsZone", "ip"])
+            .page("tls", ["letsEncrypt"])
+            .field("ip")
+            .show_if("dnsZone"))
         .handler(move |call: Call<SiteCreate>| {
             let turn = Arc::clone(&turn);
             async move {
@@ -250,6 +273,12 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
                 let aliases = names::aliases(&domain, &params.aliases)?;
                 let root = names::chosen_root(params.root.as_deref().unwrap_or(&domain), None)?;
                 let php = names::php(params.php.as_deref())?;
+                let ip = params
+                    .ip
+                    .as_deref()
+                    .filter(|_| params.dns_zone)
+                    .map(record::ipv4)
+                    .transpose()?;
                 place(
                     &call,
                     &turn,
@@ -263,12 +292,29 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
                         target: None,
                         origin: None,
                         dns_zone: params.dns_zone,
+                        ip,
                         record: None,
                         lets_encrypt: params.lets_encrypt,
                     },
                 )
                 .await
             }
+        })
+}
+
+pub(crate) fn defaults() -> FunctionDef {
+    function::<Nothing, Defaults>(DEFAULTS)
+        .kind(Kind::Get)
+        .access(Level::User, MANAGE)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let main = call
+                .require::<dyn ServerAddresses>()?
+                .main_v4(call.db())
+                .await?;
+            Ok(Defaults {
+                ip: main.map(|main| main.to_string()),
+            })
         })
 }
 
@@ -282,6 +328,7 @@ pub(crate) struct NewSite {
     pub(crate) target: Option<String>,
     pub(crate) origin: Option<String>,
     pub(crate) dns_zone: bool,
+    pub(crate) ip: Option<Ipv4Addr>,
     pub(crate) record: Option<Record>,
     pub(crate) lets_encrypt: bool,
 }
@@ -326,6 +373,7 @@ pub(crate) async fn place<P: Send + Sync>(
     .await?;
     let asked = Asked {
         zone,
+        ip: new.ip,
         record: new.record.as_ref(),
         certificate: new.lets_encrypt,
     };
@@ -359,6 +407,7 @@ pub(crate) fn zone_of<P>(call: &Call<P>, account: Id, domain: &str) -> SiteZone 
 
 pub(crate) struct Asked<'a> {
     pub(crate) zone: bool,
+    pub(crate) ip: Option<Ipv4Addr>,
     pub(crate) record: Option<&'a Record>,
     pub(crate) certificate: bool,
 }
@@ -374,7 +423,15 @@ pub(crate) async fn ask<P: Send + Sync>(
     if asked.zone {
         let dns = call.require::<dyn DnsProvider>()?;
         let after = |hook: Deferred| call.after_commit(hook);
-        dns.add_zone(&invoke, &after, id, &zone_of(call, account, domain))
+        let ip = match asked.ip {
+            Some(ip) => Some(ip),
+            None => {
+                call.require::<dyn ServerAddresses>()?
+                    .main_v4(call.tx()?)
+                    .await?
+            }
+        };
+        dns.add_zone(&invoke, &after, id, &zone_of(call, account, domain), ip)
             .await?;
     }
     if let Some(record) = asked.record {

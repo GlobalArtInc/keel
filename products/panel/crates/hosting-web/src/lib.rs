@@ -22,6 +22,7 @@ mod target;
 mod widget;
 
 use keel::prelude::*;
+use keel::sdk::ServerAddresses;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::{AccountSource, Caller, PermissionCatalogue, TaskRunner};
 use keel_host::api::HostExecutor;
@@ -58,6 +59,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn HostingUsers>()
         .require::<dyn HostingHomes>()
         .require::<dyn AccountSource>()
+        .require::<dyn ServerAddresses>()
         .require::<dyn Caller>()
         .require::<dyn PermissionCatalogue>()
         .require::<dyn TaskRunner>()
@@ -67,6 +69,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(widget::sites(COUNT, TOTAL))
         .function(functions::get())
         .function(functions::create(Arc::clone(&turn)))
+        .function(functions::defaults())
         .function(functions::edit(Arc::clone(&turn)))
         .function(functions::delete(Arc::clone(&turn)))
         .function(publish::publish(Arc::clone(&turn)))

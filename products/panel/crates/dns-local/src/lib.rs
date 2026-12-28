@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
@@ -23,6 +23,7 @@ const WHOLE_PAGE: u32 = 200;
 const ZONE_NAME: &str = "name";
 const SITE_DOMAIN: &str = "domain";
 const SITE_ZONE: &str = "dnsZone";
+const IP: &str = "ip";
 
 pub static MODULE: ModuleDef = ModuleDef {
     id: "dns_local",
@@ -48,12 +49,16 @@ impl DnsProvider for Local {
         _: &AfterCommit<'_>,
         _: &Id,
         zone: &SiteZone,
+        ip: Option<Ipv4Addr>,
     ) -> Result<()> {
         let account = (!zone.own_account).then_some(zone.account);
-        invoke(CREATE, json!({ "name": zone.name, "account": account }))
-            .await
-            .map(drop)
-            .map_err(onto_the_site)
+        invoke(
+            CREATE,
+            json!({ "name": zone.name, "account": account, "ip": ip }),
+        )
+        .await
+        .map(drop)
+        .map_err(onto_the_site)
     }
 
     async fn foreign(&self, invoke: &Invoke<'_>, zone: &SiteZone) -> Result<bool> {
@@ -351,10 +356,10 @@ fn moved(error: KeelError, place: fn(&str) -> &'static str) -> KeelError {
 }
 
 fn site_field(path: &str) -> &'static str {
-    if path == ZONE_NAME {
-        SITE_DOMAIN
-    } else {
-        SITE_ZONE
+    match path {
+        ZONE_NAME => SITE_DOMAIN,
+        IP => IP,
+        _ => SITE_ZONE,
     }
 }
 
@@ -376,11 +381,13 @@ mod tests {
             Some("dns.zone.error.exists")
         );
         assert_eq!(moved.fields[0].params["name"], json!("example.com"));
-        let other = KeelError::validation("dns.zone.error.template").field("template");
-        assert_eq!(
-            onto_the_site(other).to_call_error().fields[0].path,
-            "dnsZone"
-        );
+        for (field, expected) in [("template", "dnsZone"), ("ip", "ip")] {
+            let other = KeelError::validation("dns.zone.error.template").field(field);
+            assert_eq!(
+                onto_the_site(other).to_call_error().fields[0].path,
+                expected
+            );
+        }
     }
 
     #[test]

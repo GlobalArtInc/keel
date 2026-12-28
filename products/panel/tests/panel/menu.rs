@@ -105,6 +105,7 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administra
             expected(&[
                 ("monitor/problems", &[]),
                 ("monitor/services", &[]),
+                ("monitor/addresses", &[]),
                 ("monitor/health", &[]),
                 ("monitor/tasks", &[]),
                 ("monitor/schedule", &[]),

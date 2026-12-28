@@ -103,10 +103,16 @@ impl Neighbour {
             .map_err(|error| self.refused(error))
     }
 
-    pub(crate) async fn create(&self, customer: &Customer, name: &str, key: &str) -> Result<Value> {
+    pub(crate) async fn create(
+        &self,
+        customer: &Customer,
+        name: &str,
+        ip: Option<&str>,
+        key: &str,
+    ) -> Result<Value> {
         self.sync(customer).await?;
         self.client
-            .call::<Value>(ZONE_CREATE, json!({ "name": name }))
+            .call::<Value>(ZONE_CREATE, json!({ "name": name, "ip": ip }))
             .on_behalf(customer.on_behalf()?)
             .idempotency_key(key)
             .await

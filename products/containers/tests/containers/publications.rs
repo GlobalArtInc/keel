@@ -1924,6 +1924,9 @@ async fn a_publication_adds_the_record_when_it_is_asked_to_and_a_refusal_leaves_
     let user = hosted(&harness, "alice", 30001).await;
     let defaults = data(&harness, DEFAULTS, json!({})).await;
     assert_eq!(defaults["dnsOffered"], json!(true));
+    let offered = data(&harness, "host.address.options", json!({})).await;
+    assert!(defaults["ip"].is_string(), "{defaults}");
+    assert_eq!(defaults["ip"], offered["data"][0]["value"]);
     let account = harness.fixtures().accounts.a1;
     let zone = json!({ "name": DOMAIN, "account": account });
     data(&harness, "dns.zone.create", zone).await;
