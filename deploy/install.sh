@@ -2104,7 +2104,7 @@ return_node() {
     rm -f "$NODE_UPDATE"
     fail "keel $version did not start; it stays the current version: $reason"
   fi
-  say "keel $version did not start, returning to keel $node_from" >&2
+  say "keel $version did not start, returning to keel $node_from" >&2 || true
   point_back || fail "keel $version did not start, and the links under $OPT/bin were not put back to keel $node_from"
   if start_node "$node_from"; then
     rm -f "$NODE_UPDATE"
@@ -2132,6 +2132,7 @@ update_node() {
     [ "$node_done" -eq 0 ] || return 0
   fi
   begin "making keel $version the current version"
+  trap '' HUP PIPE
   node_switched=1
   point_link previous "$node_from"
   point_link current "$version"
@@ -2158,7 +2159,7 @@ on_update_exit() {
   if [ "$node_done" -eq 0 ]; then
     [ "$code" -ne 0 ] || code=1
     if [ -e "$NODE_UPDATE" ]; then
-      say "install.sh: the update did not complete; run the same command again and it goes on from here." >&2
+      say "install.sh: the update did not complete; run the same command again and it goes on from here." >&2 || true
     elif [ "$node_switched" -eq 0 ] && [ -n "$node_from" ]; then
       say "install.sh: the node stays on keel $node_from as it was" >&2
     fi
