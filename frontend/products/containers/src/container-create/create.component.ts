@@ -1086,8 +1086,7 @@ export class ContainersCreateComponent {
       this.wipe();
     });
     void this.loadDefaults();
-    void this.loadVolumes();
-    void this.loadNetworks();
+    this.loadLists();
   }
 
   t(key: string, params?: Record<string, unknown>): string {
@@ -1637,11 +1636,18 @@ export class ContainersCreateComponent {
       control.setValue(null, { emitEvent: false });
     }
     this.restart.setValue('always', { emitEvent: false });
-    this.server.setValue(this.home() ?? '', { emitEvent: false });
+    const home = this.home() ?? '';
+    this.server.setValue(home, { emitEvent: false });
     this.idempotencyKey = null;
     this.refused.set(new Map());
     this.heldGeneral.set([]);
     this.revision.update((held) => held + 1);
+    if (this.listedServer !== home) {
+      this.listedServer = home;
+      if (!this.gone) {
+        this.loadLists();
+      }
+    }
   }
 
   private async loadDefaults(): Promise<void> {
@@ -1665,9 +1671,17 @@ export class ContainersCreateComponent {
       return;
     }
     this.listedServer = server;
+    for (const spot of [this.name, this.serverPort, ...this.volumes().map((row) => row.name)]) {
+      this.forget(spot);
+    }
+    this.heldGeneral.set([]);
     this.network.setValue('');
-    void this.loadNetworks();
+    this.loadLists();
+  }
+
+  private loadLists(): void {
     void this.loadVolumes();
+    void this.loadNetworks();
   }
 
   private async loadVolumes(): Promise<void> {
