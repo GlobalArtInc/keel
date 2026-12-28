@@ -45,7 +45,7 @@ export function actionOf(descriptor: Descriptor, id: string): Action | null {
 }
 
 export function inPanel(action: Action): boolean {
-  return action.row_only !== true;
+  return action.row_only !== true && action.notice_only !== true;
 }
 
 export function isBulk(action: Action): boolean {

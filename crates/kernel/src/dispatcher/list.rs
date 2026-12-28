@@ -1,6 +1,7 @@
 use keel_sdk::runtime::ListSpec;
+use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{FunctionDef, KeelError};
-use keel_types::{Kind, ListQuery, Total};
+use keel_types::{Kind, ListQuery, ScreenUi, Total};
 use serde_json::{Map, Number, Value};
 
 pub fn admitted(
@@ -67,18 +68,36 @@ pub fn totals(spec: &ListSpec, visible: impl Fn(&str) -> bool, page: &mut Value)
     page["totals"] = Value::Object(totals);
 }
 
-pub fn notice(page: &mut Value, callable: impl Fn(&str) -> bool) {
+pub fn notice(page: &mut Value, callable: impl Fn(&str) -> bool, runs: impl Fn(&str) -> bool) {
     let Some(notice) = page.get_mut("notice").and_then(Value::as_object_mut) else {
         return;
     };
-    let opens = notice
-        .get("open")
-        .and_then(|open| open.get("screen"))
-        .and_then(Value::as_str)
-        .is_some_and(callable);
+    let opens = notice.get("open").is_some_and(|open| {
+        open.get("screen")
+            .and_then(Value::as_str)
+            .is_some_and(callable)
+            && open
+                .get("action")
+                .is_none_or(|action| action.as_str().is_some_and(runs))
+    });
     if !opens {
         notice.remove("open");
     }
+}
+
+pub fn without_rows<'a>(ui: Option<&'a ScreenUi>, name: &str) -> Option<&'a keel_types::Action> {
+    let ui = ui?;
+    let action = ui.actions.iter().find(|action| action.id == name)?;
+    let by_rows = ui.row_actions.contains(&action.id)
+        || matches!(
+            action.role,
+            keel_types::ActionRole::Delete | keel_types::ActionRole::Group
+        )
+        || action
+            .params
+            .values()
+            .any(|value| value.as_str() == Some(SELECTED_TOKEN));
+    (!by_rows).then_some(action)
 }
 
 fn aggregate(total: Total, values: &[&Number]) -> Value {
@@ -167,22 +186,53 @@ mod tests {
     fn a_notice_keeps_its_link_only_for_a_screen_the_caller_may_open() {
         let cut = |open: Value| {
             let mut page = json!({ "data": [], "notice": { "title": "t", "open": open } });
-            notice(&mut page, |screen| screen == "t.item.edit");
+            notice(
+                &mut page,
+                |screen| screen == "t.item.edit",
+                |action| action == "back",
+            );
             page["notice"].clone()
         };
         let kept = json!({ "label": "l", "screen": "t.item.edit" });
         assert_eq!(cut(kept.clone()), json!({ "title": "t", "open": kept }));
+        let runs = json!({ "label": "l", "screen": "t.item.edit", "action": "back" });
+        assert_eq!(cut(runs.clone()), json!({ "title": "t", "open": runs }));
         for open in [
             json!({ "label": "l", "screen": "t.item.purge" }),
             json!({ "label": "l", "screen": 7 }),
             json!({ "label": "l" }),
+            json!({ "label": "l", "screen": "t.item.edit", "action": "purge" }),
             Value::Null,
         ] {
             assert_eq!(cut(open), json!({ "title": "t" }));
         }
         let mut bare = json!({ "data": [] });
-        notice(&mut bare, |_| false);
+        notice(&mut bare, |_| false, |_| false);
         assert_eq!(bare, json!({ "data": [] }));
+    }
+
+    #[test]
+    fn a_notice_runs_only_an_action_that_needs_no_rows() {
+        let button = |id: &str, role| Action::new(id, role).function("t.item.run");
+        let def = function::<ListQuery, Page<Value>>("t.item.list")
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new("t.item.list.title")
+                .column(Column::new("title", ColumnType::Text))
+                .action(button("back", ActionRole::Button))
+                .action(button("each", ActionRole::Button))
+                .action(button("drop", ActionRole::Delete))
+                .action(button("stop", ActionRole::Group))
+                .action(button("take", ActionRole::Button).params([("ids", "$selected")]))
+                .row_actions(["each"]))
+            .handler(|_: Call<ListQuery>| async { unreachable!() });
+        let ui = def.descriptor().unwrap().ui;
+        let runs = |name| without_rows(ui.as_ref(), name).is_some();
+        assert!(runs("back"));
+        for name in ["each", "drop", "stop", "take", "purge"] {
+            assert!(!runs(name), "{name}");
+        }
     }
 
     #[test]

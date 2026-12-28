@@ -191,6 +191,12 @@
           "params": {
             "type": "object",
             "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

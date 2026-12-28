@@ -1496,6 +1496,7 @@ impl Action {
                 disabled: None,
                 count_from: None,
                 row_only: false,
+                notice_only: false,
                 label: None,
             },
             hidden_if: None,
@@ -1537,6 +1538,11 @@ impl Action {
 
     pub fn row_only(mut self) -> Self {
         self.inner.row_only = true;
+        self
+    }
+
+    pub fn notice_only(mut self) -> Self {
+        self.inner.notice_only = true;
         self
     }
 

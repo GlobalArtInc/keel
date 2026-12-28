@@ -147,6 +147,9 @@
         "row_only": {
           "type": "boolean"
         },
+        "notice_only": {
+          "type": "boolean"
+        },
         "label": {
           "type": [
             "string",
@@ -2823,6 +2826,12 @@
         "params": {
           "type": "object",
           "additionalProperties": true
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

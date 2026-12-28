@@ -546,6 +546,12 @@ pub enum FreezeProblem {
         "function {function}: the action {action} is offered only in a row but is not a row action"
     )]
     ActionRowOnly { function: String, action: String },
+    #[error("function {function}: the action {action} is offered only by a notice, but {problem}")]
+    ActionNoticeOnly {
+        function: String,
+        action: String,
+        problem: &'static str,
+    },
     #[error(
         "function {function}: {member} names the permission {permission}, which no module registers"
     )]
@@ -2758,6 +2764,7 @@ impl References<'_> {
             self.worded_rows(descriptor, ui);
             self.selected_rows(descriptor, ui);
             self.action_counts(descriptor, ui);
+            self.notice_actions(descriptor, ui);
             self.read_key(descriptor, ui);
             self.multi(descriptor, ui);
             self.layout(descriptor.kind, ui);
@@ -3873,6 +3880,36 @@ impl References<'_> {
                     function: self.function.to_owned(),
                     action: action.id.clone(),
                     count_from: count_from.clone(),
+                    problem,
+                });
+            }
+        }
+    }
+
+    fn notice_actions(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let on_empty = ui.empty.as_ref().and_then(|empty| empty.action.as_ref());
+        for action in ui.actions.iter().filter(|action| action.notice_only) {
+            let elsewhere = ui.row_actions.contains(&action.id)
+                || on_empty == Some(&action.id)
+                || action.default;
+            let by_rows = matches!(
+                action.role,
+                ActionRole::Delete | ActionRole::Group | ActionRole::Export | ActionRole::Edit
+            );
+            let selected = action
+                .params
+                .values()
+                .any(|value| value.as_str() == Some(SELECTED_TOKEN));
+            let problem = list_problem(descriptor.kind, ui)
+                .or(elsewhere.then_some("it is offered elsewhere too"))
+                .or(by_rows.then_some("its role works on rows"))
+                .or(selected.then_some("it passes the selected rows"))
+                .or((action.function.is_none() && action.screen.is_none())
+                    .then_some("it neither calls a function nor opens a screen"));
+            if let Some(problem) = problem {
+                self.problems.push(FreezeProblem::ActionNoticeOnly {
+                    function: self.function.to_owned(),
+                    action: action.id.clone(),
                     problem,
                 });
             }
@@ -7661,6 +7698,64 @@ mod tests {
     }
 
     module!(ROWED, "rowed", [], row_only_init);
+
+    fn notice_only_init(r: &mut Registrar) -> Result<()> {
+        let only = || {
+            Action::new("open", ActionRole::Button)
+                .screen("hinted.item.total")
+                .notice_only()
+        };
+        r.function(get("hinted.item.total"))
+            .function(picking_list(
+                "hinted.item.alone",
+                true,
+                picking_screen().action(only()),
+            ))
+            .function(picking_list(
+                "hinted.item.inrow",
+                true,
+                picking_screen().action(only()).row_actions(["open"]),
+            ))
+            .function(picking_list(
+                "hinted.item.inert",
+                true,
+                picking_screen().action(Action::new("open", ActionRole::Button).notice_only()),
+            ))
+            .function(picking_list(
+                "hinted.item.picked",
+                true,
+                picking_screen().action(only().params([("ids", "$selected")])),
+            ))
+            .function(picking_list(
+                "hinted.item.purge",
+                true,
+                picking_screen().action(
+                    Action::new("open", ActionRole::Delete)
+                        .screen("hinted.item.total")
+                        .notice_only(),
+                ),
+            ));
+        Ok(())
+    }
+
+    module!(HINTED, "hinted", [], notice_only_init);
+
+    #[test]
+    fn an_action_offered_only_by_a_notice_stands_nowhere_else_and_does_something() {
+        let listed: Vec<String> = problems(&[&HINTED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("offered only by a notice"))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "function hinted.item.inert: the action open is offered only by a notice, but it neither calls a function nor opens a screen",
+                "function hinted.item.inrow: the action open is offered only by a notice, but it is offered elsewhere too",
+                "function hinted.item.picked: the action open is offered only by a notice, but it passes the selected rows",
+                "function hinted.item.purge: the action open is offered only by a notice, but its role works on rows",
+            ]
+        );
+    }
 
     #[test]
     fn an_action_offered_only_in_a_row_must_be_a_row_action() {

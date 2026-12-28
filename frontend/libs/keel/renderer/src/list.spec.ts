@@ -1227,6 +1227,13 @@ describe('the list renderer', () => {
   });
 });
 
+function uiOf(descriptor: Descriptor): NonNullable<Descriptor['ui']> {
+  if (!descriptor.ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  return descriptor.ui;
+}
+
 function withFunctionActions(descriptor: Descriptor): Descriptor {
   const ui = descriptor.ui;
   if (!ui) {
@@ -1956,6 +1963,38 @@ describe('a list whose page carries a notice', () => {
     expect(panel.querySelector('phx-clipboard')).not.toBeNull();
     must(panel.querySelector<HTMLButtonElement>('button[data-notice-open]'), 'open').click();
     expect(opened).toHaveBeenCalledWith({ screen: 'dns.zone.edit', params: { id: 'z1' } });
+  });
+
+  const REBUILD: Action = {
+    id: 'rebuild',
+    role: 'button',
+    function: 'dns.zone.rebuild',
+    notice_only: true,
+  };
+
+  async function offered(action: Action): Promise<HTMLElement> {
+    const descriptor: Descriptor = {
+      ...LIST,
+      ui: { ...uiOf(LIST), actions: [...(uiOf(LIST).actions ?? []), action] },
+    };
+    const open = { label: 'Restore', screen: 'dns.zone.list', action: action.id };
+    const answer = ok({ data: [], total: 0, totals: null, notice: { ...NOTICE, open } });
+    const fixture = await render(client().answer('dns.zone.list', answer), descriptor);
+    return fixture.nativeElement;
+  }
+
+  it('runs an action of the list from the button of the notice and keeps it off the header', async () => {
+    const element = await offered(REBUILD);
+    const ran = jest.spyOn(TestBed.inject(KeelActionRunner), 'run').mockResolvedValue(null);
+    expect(element.querySelector('[data-action="rebuild"]')).toBeNull();
+    must(element.querySelector<HTMLButtonElement>('button[data-notice-open]'), 'run').click();
+    expect(ran).toHaveBeenCalledWith(expect.objectContaining({ action: REBUILD, rows: [] }));
+  });
+
+  it('offers no button for an action that lacks a param of the screen', async () => {
+    const element = await offered({ ...REBUILD, params: { source: '$screen.params.source_id' } });
+    expect(element.querySelector('keel-list-notice')).not.toBeNull();
+    expect(element.querySelector('button[data-notice-open]')).toBeNull();
   });
 
   it('draws the rows under the notice, and the table alone once the notice is gone', async () => {

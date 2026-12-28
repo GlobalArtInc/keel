@@ -95,6 +95,8 @@ pub struct NoticeLink {
     pub screen: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub params: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -143,6 +145,22 @@ impl Notice {
             label: label.into(),
             screen: screen.into(),
             params: params.into_iter().collect(),
+            action: None,
+        });
+        self
+    }
+
+    pub fn run(
+        mut self,
+        label: impl Into<String>,
+        list: impl Into<String>,
+        action: impl Into<String>,
+    ) -> Self {
+        self.open = Some(NoticeLink {
+            label: label.into(),
+            screen: list.into(),
+            params: Map::new(),
+            action: Some(action.into()),
         });
         self
     }

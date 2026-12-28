@@ -325,6 +325,7 @@ pub(super) fn button(id: &str) -> WireAction {
         disabled: None,
         count_from: None,
         row_only: false,
+        notice_only: false,
         label: None,
     }
 }

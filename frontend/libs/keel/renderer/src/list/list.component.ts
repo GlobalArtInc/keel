@@ -148,6 +148,7 @@ import { KEEL_WORKSPACE, TAB_PARAM, type WorkspaceListState } from '../workspace
 import {
   EXPORT_FUNCTION,
   actionOf,
+  actionsOf,
   appearanceOf,
   defaultActionOf,
   emptyActionOf,
@@ -325,7 +326,11 @@ export interface BesideTag {
         }
       </ng-template>
       @if (compactNotice(); as shownNotice) {
-        <keel-list-notice [notice]="shownNotice" />
+        <keel-list-notice
+          [notice]="shownNotice"
+          [actions]="actionIds()"
+          (act)="runNoticed($event)"
+        />
       }
       @if (compactLoaded()) {
         <keel-compact-table
@@ -538,7 +543,11 @@ export interface BesideTag {
           </phx-banner>
         }
         @if (notice(); as shownNotice) {
-          <keel-list-notice [notice]="shownNotice" />
+          <keel-list-notice
+            [notice]="shownNotice"
+            [actions]="actionIds()"
+            (act)="runNoticed($event)"
+          />
         }
         <phx-data-table
           [class.table_gone]="tableGone()"
@@ -1324,6 +1333,11 @@ export class KeelListComponent {
   );
   readonly noteLines = computed(() => this.fetch().notes());
   readonly notice = computed(() => this.fetch().notice());
+  protected readonly actionIds = computed(() =>
+    actionsOf(this.descriptor())
+      .filter((action) => !this.unresolved(action))
+      .map((action) => action.id),
+  );
   readonly emptyNotes = computed(
     () => this.fetch().total() === 0 && this.noteLines().length > 0 && this.notice() === null,
   );
@@ -2503,6 +2517,13 @@ export class KeelListComponent {
             this.refresh();
           }
         });
+    }
+  }
+
+  protected runNoticed(id: string): void {
+    const action = actionOf(this.descriptor(), id);
+    if (action !== null) {
+      this.run(action);
     }
   }
 
