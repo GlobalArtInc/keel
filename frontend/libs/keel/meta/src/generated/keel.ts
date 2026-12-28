@@ -724,9 +724,16 @@ export interface KeelAttrs {
   check?: Check | null;
   checkBy?: CheckBy | null;
   options?: string | null;
+  optionsBy?: OptionsBy | null;
   upload?: string | null;
   file?: FileAttrs | null;
   component?: string | null;
+}
+export interface OptionsBy {
+  field: string;
+  cases: {
+    [k: string]: string;
+  };
 }
 export interface ListQuery {
   page?: number;

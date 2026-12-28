@@ -142,6 +142,17 @@ export class RemoteOptions {
     );
   }
 
+  keep(value: string): void {
+    const held = this.held().find((choice) => choice.value === value);
+    if (held === undefined) {
+      this.resolve(value);
+      return;
+    }
+    if (!this.picked().some((choice) => choice.value === value)) {
+      this.picked.update((picked) => [...picked, held]);
+    }
+  }
+
   destroy(): void {
     this.cancel();
     for (const lookup of this.lookups) {

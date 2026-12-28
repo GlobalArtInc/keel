@@ -37,6 +37,8 @@ export { KEEL_WIDGETS, injectKeelWidgets, provideKeelWidgets, widgetOf } from '.
 export type { KeelWidget } from './widgets';
 export { OPTIONS_LIMIT, RemoteOptions, isIconName, optionsQuery, toSelectOption } from './options';
 export type { OptionsScope } from './options';
+export { OptionsSwitch } from './options-by';
+export type { SwitchedSelect } from './options-by';
 export { FILE_TOO_LARGE_KEY, RemoteUpload, uploadShapeOf } from './upload';
 export type { UploadFailure, UploadNotice, UploadShape, UploadState } from './upload';
 export {

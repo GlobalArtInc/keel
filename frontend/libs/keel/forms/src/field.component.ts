@@ -268,22 +268,24 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
                   <ng-container [ngTemplateOutlet]="selectControl" />
                 }
                 <ng-template #selectControl>
-                  <phx-select
-                    [formControl]="control()"
-                    [options]="choices()"
-                    [multiple]="multiple()"
-                    [display]="multiple() ? 'chips' : 'summary'"
-                    [remote]="remote() !== null"
-                    [clearable]="clearable()"
-                    [loading]="loading()"
-                    [more]="more()"
-                    (searchChange)="search($event)"
-                    (loadMore)="loadMore()"
-                    [placeholder]="placeholder()"
-                    [required]="required()"
-                    [error]="error()"
-                    width="full"
-                  />
+                  @for (source of [remote()]; track source) {
+                    <phx-select
+                      [formControl]="control()"
+                      [options]="choices()"
+                      [multiple]="multiple()"
+                      [display]="multiple() ? 'chips' : 'summary'"
+                      [remote]="remote() !== null"
+                      [clearable]="clearable()"
+                      [loading]="loading()"
+                      [more]="more()"
+                      (searchChange)="search($event)"
+                      (loadMore)="loadMore()"
+                      [placeholder]="placeholder()"
+                      [required]="required()"
+                      [error]="error()"
+                      width="full"
+                    />
+                  }
                 </ng-template>
               }
               @case ('phx-toggle') {
@@ -644,7 +646,9 @@ export class KeelFieldComponent {
   readonly labels: PhxLabels = scopedLabels(this.parentLabels, this.emptyLabel);
 
   protected readonly control = computed(() => this.field().control);
-  protected readonly mapping = computed(() => this.field().mapping);
+  private readonly switched = computed(() => this.field().switched?.current() ?? null);
+  private readonly remoteOptions = computed(() => this.switched()?.options ?? this.field().options);
+  protected readonly mapping = computed(() => this.switched()?.mapping ?? this.field().mapping);
   protected readonly component = computed(() => this.mapping().component);
   readonly narrow = computed(() => !WIDE_COMPONENTS.includes(this.component()));
   protected readonly required = computed(() => this.field().required());
@@ -729,28 +733,34 @@ export class KeelFieldComponent {
   );
   private readonly optionsSource = computed(
     () =>
-      this.field().options?.func ??
+      this.remoteOptions()?.func ??
       member(this.mapping(), 'phx-select')?.remote ??
       member(this.mapping(), 'phx-transfer-list')?.remote ??
       member(this.mapping(), 'keel-matrix')?.remote ??
       null,
   );
-  protected readonly choices = computed<PhxSelectOption<string>[]>(() =>
-    this.multiple() ? withSelected(this.listed(), this.state().value) : this.listed(),
-  );
+  protected readonly choices = computed<PhxSelectOption<string>[]>(() => {
+    if (this.multiple()) {
+      return withSelected(this.listed(), this.state().value);
+    }
+    const value = this.state().value;
+    return this.switched() !== null && value !== ''
+      ? withSelected(this.listed(), [value])
+      : this.listed();
+  });
   private readonly listed = computed<PhxSelectOption<string>[]>(() => {
     const served = this.field().choices();
     if (served !== null) {
       return served.map((choice) => toSelectOption(this.worded(choice)));
     }
-    const options = this.field().options;
+    const options = this.remoteOptions();
     if (options !== null) {
       return options.options().map((option) => this.worded(option));
     }
     return (member(this.mapping(), 'phx-select')?.choices ?? []).map((value) => this.choice(value));
   });
-  protected readonly loading = computed(() => this.field().options?.loading() ?? false);
-  protected readonly more = computed(() => this.field().options?.more() ?? false);
+  protected readonly loading = computed(() => this.remoteOptions()?.loading() ?? false);
+  protected readonly more = computed(() => this.remoteOptions()?.more() ?? false);
   protected readonly cut = computed(() => (this.field().cut() ? this.i18n.t(CUT_KEY) : null));
   protected readonly switcherOptions = computed<PhxSwitcherOption<string>[]>(() => {
     const served = this.field().choices();
@@ -802,7 +812,7 @@ export class KeelFieldComponent {
     () => member(this.mapping(), 'phx-key-value-field')?.keyPattern ?? null,
   );
   protected readonly transferItems = computed<PhxTransferItem[]>(() => {
-    const served = this.field().choices() ?? this.field().options?.choices() ?? null;
+    const served = this.field().choices() ?? this.remoteOptions()?.choices() ?? null;
     if (served !== null) {
       return served.map((choice) => toTransferItem(this.worded(choice)));
     }
@@ -816,7 +826,7 @@ export class KeelFieldComponent {
     () => member(this.mapping(), 'keel-matrix')?.shape ?? { key: '', columns: [] },
   );
   protected readonly matrixChoices = computed<readonly Choice[]>(() =>
-    (this.field().choices() ?? this.field().options?.choices() ?? []).map((choice) =>
+    (this.field().choices() ?? this.remoteOptions()?.choices() ?? []).map((choice) =>
       this.worded(choice),
     ),
   );
@@ -891,11 +901,11 @@ export class KeelFieldComponent {
     effect(() => {
       const listed =
         member(this.mapping(), 'phx-transfer-list') ?? member(this.mapping(), 'keel-matrix');
-      const options = listed ? this.field().options : null;
+      const options = listed ? this.remoteOptions() : null;
       untracked(() => options?.search(''));
     });
     effect(() => {
-      const options = member(this.mapping(), 'keel-matrix') ? this.field().options : null;
+      const options = member(this.mapping(), 'keel-matrix') ? this.remoteOptions() : null;
       if (options?.more() && !options.loading() && options.failure() === null) {
         untracked(() => options.loadMore());
       }
@@ -941,11 +951,11 @@ export class KeelFieldComponent {
   }
 
   protected search(query: string): void {
-    this.field().options?.search(query);
+    this.remoteOptions()?.search(query);
   }
 
   protected loadMore(): void {
-    this.field().options?.loadMore();
+    this.remoteOptions()?.loadMore();
   }
 
   private describe(): void {
