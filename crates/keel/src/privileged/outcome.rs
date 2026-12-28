@@ -88,12 +88,16 @@ fn own_directory(dir: &Path) -> io::Result<()> {
 }
 
 pub(super) fn one_line(text: &str) -> String {
+    clipped(text, MAX_ERROR)
+}
+
+pub(super) fn clipped(text: &str, limit: usize) -> String {
     let plain: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let words: Vec<&str> = plain.split_whitespace().collect();
-    words.join(" ").chars().take(MAX_ERROR).collect()
+    words.join(" ").chars().take(limit).collect()
 }
 
 #[cfg(test)]

@@ -989,8 +989,23 @@ An update runs in two halves separated by the privilege boundary:
    removed is a warning in the journal and the update still counts as done. A failed restart and a
    rollback remove nothing.
 
+   When `systemctl` cannot restart the services on the version just switched to, up or down, the
+   root side returns to the version that ran before: `bin/current` points at it again, then
+   `bin/previous` at what it named before the update, or is removed when there was none, the unit
+   files of that version are put back and the services restart. It does so only within a contract,
+   the rule of a rollback: both installed manifests must verify and carry the same `contract`, and
+   the binary must still be there. Otherwise the new version stays current and the error says why.
+   A request that finishes a cut installation returns to `bin/previous` under the same rule and
+   then removes that link, since what it named before the switch is no longer known. The update has
+   failed either way: the exit code is not zero and the outcome names the version that did not
+   start, the error of `systemctl` and the version the server is back on, or both errors when the
+   return fails too; the links then stay on the former version. A rollback by the operator, with or
+   without `--restore`, never returns by itself.
+
    How the run ended is left in `/run/keel-update/result.json` as `{"version","requested_by",
-   "finished_at","ok","error"}`, before the services are restarted when it succeeded. Root creates
+   "finished_at","ok","error"}`, before the services are restarted when it succeeded, and before
+   they are restarted on the former version when the new one did not start, so that the kernel that
+   comes back finds the failure and shows it on the screen "Updates". Root creates
    the directory (0755) and replaces the file (0644) atomically, and does not write into a
    directory that is a link, belongs to another account or is open to others; it never writes the
    outcome under `/var/lib/keel` or `/run/keel`, which belong to `keel`. `error` is one line of at

@@ -1056,7 +1056,9 @@ async fn perform_update(
             let request = asked.insert(Request::consume(&args.request)?);
             let installed = runner.install(request).await?;
             report.succeeded(request);
-            runner.restart(false).await?;
+            runner
+                .start(&installed, |error| report.failed(Some(&*request), error))
+                .await?;
             if installed.version >= installed.previous {
                 runner.prune();
             }
