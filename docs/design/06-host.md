@@ -213,6 +213,9 @@ a product needs ([05-modules.md](05-modules.md#programs-a-product-needs)). `prev
 agent answers `host.error.busy` and the unfinished job of `host.software.list` installs that same
 program, it answers the number of that job. `follow` reads `host.software.progress` into the task it
 is given and waits out 60 seconds of an agent that does not answer, since a recipe may restart it.
+A read of the progress that ends with `host.error.exec_failed` is repeated within the same 60 seconds,
+here and in the look of `start` for the unfinished job: the restart also kills the `systemctl` the agent
+is asking, and the failure of the job itself comes inside an answer, never as an error of the read.
 `presence` reads `host.software.list` and says `partial` while an installation of the program still
 runs.
 

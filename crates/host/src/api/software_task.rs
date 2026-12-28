@@ -8,7 +8,9 @@ use super::{
     Host, Origin, SoftwareAction, SoftwareFailure, SoftwareHolder, SoftwarePhase, SoftwareStage,
     SoftwareStep, SoftwareStepPhase,
 };
-use crate::frame::{ERROR_BUSY, ERROR_TIMEOUT, ERROR_UNREACHABLE, failure_of_job, unread};
+use crate::frame::{
+    ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_TIMEOUT, ERROR_UNREACHABLE, failure_of_job, unread,
+};
 
 const POLL: Duration = Duration::from_secs(1);
 const SILENCE_PATIENCE: Duration = Duration::from_secs(60);
@@ -25,6 +27,10 @@ pub struct Patience {
 impl Patience {
     pub fn covers(error: &KeelError) -> bool {
         [ERROR_UNREACHABLE, ERROR_TIMEOUT].contains(&error.key())
+    }
+
+    pub(super) fn covers_a_read(error: &KeelError) -> bool {
+        Self::covers(error) || error.key() == ERROR_EXEC_FAILED
     }
 
     pub async fn wait(&mut self, error: KeelError) -> Result<()> {
@@ -54,7 +60,7 @@ pub async fn follow_software(task: &TaskHandle, host: &Host<'_>, job: &str) -> R
         }
         let progress = match software.progress(job, from).await {
             Ok(progress) => progress,
-            Err(error) if Patience::covers(&error) || is_busy_node(host, &error) => {
+            Err(error) if Patience::covers_a_read(&error) || is_busy_node(host, &error) => {
                 patience.wait(error).await?;
                 continue;
             }
