@@ -28,15 +28,16 @@ use crate::config::DatabaseConfig;
 use crate::road::{Engine, Lanes, Road, Verdict, Ways, gone};
 use crate::server::{self, LOCAL, UNREACHED, VIA_NETWORK};
 use crate::survey::detail_of;
-use crate::{PRODUCT, database, grant, limit, login, undumped};
+use crate::{PRODUCT, database, grant, kept, limit, login, undumped};
 
 const OP: &str = "mariadb.exec";
 const DUMP_ROOT: &str = "dumps";
 const DUMP_PREFIX: &str = "keel-panel-";
-const NOT_STARTED: &str = "hosting.database.error.detached";
-const BACKUP_FAILED: &str = "hosting.database.error.backup";
+pub(crate) const NOT_STARTED: &str = "hosting.database.error.detached";
+pub(crate) const BACKUP_FAILED: &str = "hosting.database.error.backup";
 pub(crate) const DATABASE_TAKEN: &str = "hosting.database.error.exists";
 pub(crate) const LOGIN_TAKEN: &str = "hosting.database.error.user_exists";
+pub(crate) const PASSWORD_AGAIN: &str = "hosting.database.error.password_again";
 const HOST_POLICY: &str = "host.error.policy";
 const HOST_EXEC: &str = "host.error.exec_failed";
 const DISCONNECTED: [&str; 4] = ["ERROR 2002 ", "ERROR 2003 ", "ERROR 2006 ", "ERROR 2013 "];
@@ -364,7 +365,7 @@ impl Effects {
         &self,
         ctx: &AfterContext,
         id: &str,
-        password: &Secret,
+        password: Option<&Secret>,
         again: bool,
     ) -> Result<()> {
         let db = ctx.db()?;
@@ -383,7 +384,9 @@ impl Effects {
             Ok(road) => road,
             Err(error) => {
                 let previous = again.then_some(row.on_host);
-                self.unsent_login(db, id, from, previous, &error).await?;
+                let detail = kept::trace(&row).or_else(|| row.detail.clone());
+                self.unsent_login(db, id, from, previous, &error, detail)
+                    .await?;
                 return Err(error);
             }
         };
@@ -399,15 +402,37 @@ impl Effects {
             row
         };
         let previous = again.then_some(row.on_host);
-        let created = match road.create_login(&row.name, password, &row.hosts).await {
-            Err(error) if previous == Some(Some(true)) && road.found(&error) => {
+        let sent = match password {
+            Some(password) => road.create_login(&row.name, password, &row.hosts).await,
+            None => match kept::former(self.ways.cipher.as_ref(), &row) {
+                Some(former) => road.restore_login(&row.name, &former, &row.hosts).await,
+                None => Err(KeelError::validation(PASSWORD_AGAIN).field("password")),
+            },
+        };
+        let there = match &sent {
+            Err(refused) if again && kept::returning(&row) => {
+                made_after_all(&road, &row.name, refused).await
+            }
+            _ => false,
+        };
+        let created = match (sent, password) {
+            (Err(error), Some(password))
+                if there || (previous == Some(Some(true)) && road.found(&error)) =>
+            {
                 road.set_password(&row.name, password).await
             }
-            created => created,
+            (Err(_), None) if there => Ok(()),
+            (sent, _) => sent,
         };
+        let previous = if there { Some(Some(true)) } else { previous };
         let (on_host, created, detail) = self
             .answer(&road, created, LOGIN_TAKEN, &row.name, previous)
             .await;
+        let detail = if there || created.is_ok() {
+            detail
+        } else {
+            kept::trace(&row).or(detail)
+        };
         let mut reply = login::Entity::update_many()
             .col_expr(login::Column::OnHost, Expr::value(on_host))
             .col_expr(login::Column::Detail, Expr::value(detail))
@@ -420,6 +445,9 @@ impl Effects {
                 .col_expr(login::Column::State, Expr::value(login::STATE_PENDING))
                 .col_expr(login::Column::Error, Expr::value(Option::<String>::None)),
         };
+        if there || created.is_ok() {
+            reply = kept::spent(reply);
+        }
         let answered = reply
             .filter(login::Column::Id.eq(id))
             .filter(login::Column::State.eq(from))
@@ -457,11 +485,13 @@ impl Effects {
         from: &str,
         previous: Option<Option<bool>>,
         error: &KeelError,
+        detail: Option<String>,
     ) -> Result<()> {
         let on_host = previous.unwrap_or(Some(false));
         login::Entity::update_many()
             .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
             .col_expr(login::Column::Error, Expr::value(error.key()))
+            .col_expr(login::Column::Detail, Expr::value(detail))
             .col_expr(login::Column::OnHost, Expr::value(on_host))
             .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(login::Column::Id.eq(id))
@@ -802,6 +832,12 @@ impl Effects {
                 .exec(&tx)
                 .await?;
         }
+        if sent.is_ok() && matches!(touch, Touch::Password(_)) && row.kept_secret_enc.is_some() {
+            kept::spent(login::Entity::update_many())
+                .filter(login::Column::Id.eq(id))
+                .exec(&tx)
+                .await?;
+        }
         let settled = matches!(touch, Touch::State)
             && row.behind
             && match &sent {
@@ -1050,6 +1086,16 @@ impl Effects {
         .await
     }
 
+    pub(crate) async fn check_uncompared(&self, errand: &Errand) -> Result<()> {
+        kept::check(
+            &self.ways,
+            &errand.db,
+            errand.origin.clone(),
+            self.clock.now(),
+        )
+        .await
+    }
+
     async fn over_network(&self, errand: &Errand, id: &str) -> Result<Option<String>> {
         let db = &errand.db;
         let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
@@ -1188,6 +1234,28 @@ fn transition(previous: Option<Option<bool>>, verdict: Option<Verdict>) -> Optio
         (Some(made), Some(_)) => made,
         (None, Some(Verdict::Unknown)) => None,
         (None, Some(Verdict::Taken | Verdict::Refused)) => Some(false),
+    }
+}
+
+async fn made_after_all(road: &Road, login: &str, refused: &KeelError) -> bool {
+    match road.holds_login(login).await {
+        Ok(true) => {
+            tracing::info!(
+                login,
+                error = refused.key(),
+                "a database user of a restored panel is on its server although its create failed; it is taken as created"
+            );
+            true
+        }
+        Ok(false) => false,
+        Err(failure) => {
+            tracing::warn!(
+                login,
+                error = failure.key(),
+                "the logins of a server could not be read after a create failed; the database user waits for another retry"
+            );
+            false
+        }
     }
 }
 

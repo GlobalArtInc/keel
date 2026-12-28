@@ -693,3 +693,58 @@ CREATE EVENT e ON SCHEDULE EVERY 1 YEAR STARTS '2030-01-01' DO DELETE FROM hp_be
     );
     live.root("DROP DATABASE hp_kept; DROP DATABASE hp_beside; DROP DATABASE hp_apart; DROP USER 'keel.definer.hp_kept'@'localhost', 'hp_kept_own'@'localhost'; DROP DATABASE IF EXISTS keel_agent;");
 }
+
+#[test]
+#[ignore = "needs root, setpriv and a MariaDB client in KEEL_TEST_MARIADB"]
+fn a_live_login_comes_back_with_its_former_password() {
+    let live = Live::new();
+    let clean = "DROP DATABASE IF EXISTS keel_agent; DROP USER IF EXISTS 'alice'@'localhost', 'alice'@'%', 'hp_alice'@'localhost', 'admin'@'localhost';";
+    for (names, user, hosts, taken) in [
+        ("", "hp_alice", &["localhost"][..], ERROR_EXEC_FAILED),
+        (
+            ", names: bare",
+            "alice",
+            &["%", "localhost"][..],
+            ERROR_EXISTS,
+        ),
+    ] {
+        live.root(clean);
+        live.root("CREATE USER 'admin'@'localhost' IDENTIFIED BY 'adm';");
+        let policy = live.policy(names);
+        let run = |args: Value| live.run(&policy, args).unwrap();
+        let former = || {
+            let answer = run(json!({ "statement": "user.secrets" }));
+            let users = answer["users"].as_array().unwrap();
+            assert!(users.iter().all(|kept| kept["name"] != "admin"), "{user}");
+            let kept = users.iter().find(|kept| kept["name"] == user);
+            kept.unwrap().clone()
+        };
+        let back = |kept: &Value| json!({ "statement": "user.restore", "user": user, "method": kept["method"], "secret": kept["secret"], "hosts": hosts });
+        let login = [format!("--user={user}"), format!("--password={ALICE}")];
+        let sign_in = || {
+            live.client(
+                &login.each_ref().map(String::as_str),
+                "SELECT CURRENT_USER()",
+            )
+        };
+        run(json!({ "statement": "user.create", "user": user, "password": ALICE, "hosts": hosts }));
+        let kept = former();
+        assert_eq!(kept["method"], "mysql_native_password");
+        refused(live.run(&policy, back(&kept)), taken, user);
+        run(json!({ "statement": "user.drop", "user": user }));
+        assert!(sign_in().is_err());
+        run(back(&kept));
+        assert_eq!(sign_in().unwrap(), format!("{user}@localhost"));
+        assert_eq!(former(), kept);
+
+        live.root(&format!("INSTALL PLUGIN IF NOT EXISTS ed25519 SONAME 'auth_ed25519'; ALTER USER '{user}'@'{}' IDENTIFIED VIA ed25519 USING PASSWORD('other');", hosts[0]));
+        let kept = former();
+        assert_eq!(kept["method"], "ed25519");
+        run(json!({ "statement": "user.drop", "user": user }));
+        run(back(&kept));
+        assert_eq!(former(), kept);
+        run(json!({ "statement": "user.drop", "user": user }));
+    }
+    live.root(clean);
+    live.root("UNINSTALL PLUGIN IF EXISTS ed25519;");
+}

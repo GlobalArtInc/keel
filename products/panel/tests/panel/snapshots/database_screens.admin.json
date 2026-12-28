@@ -3407,6 +3407,15 @@
         },
         "reach": {
           "type": "string"
+        },
+        "keepsPassword": {
+          "type": "boolean"
+        },
+        "passwordHint": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3424,7 +3433,8 @@
         "rights",
         "grants",
         "identity",
-        "reach"
+        "reach",
+        "keepsPassword"
       ],
       "$defs": {
         "Id": {

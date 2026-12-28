@@ -21,14 +21,14 @@ use crate::databases::{
     Batch, Deleted, MANAGE, NOT_ADMIN, OPTIONS, READ, SERVERS, USERS, networked, taken_or,
 };
 use crate::grant::{ALL, completed};
-use crate::host::{CHANGE_OWNED, Change, Effects, Errand, Named};
+use crate::host::{CHANGE_OWNED, Change, Effects, Errand, Named, PASSWORD_AGAIN};
 use crate::names::{LOGIN_MAX, NAME, NAME_MAX, OWNER, check_password, owner_on};
 use crate::place::Place;
 use crate::release::USER_RELEASE;
 use crate::road::{Engine, Ways, gone};
 use crate::server::{self, LOCAL, VIA_NETWORK};
 use crate::servers::DEFAULTS;
-use crate::{PRODUCT, database, grant, limit, login, servers};
+use crate::{PRODUCT, database, grant, kept, limit, login, servers};
 
 pub(crate) const LIST: &str = "hosting.database.user.list";
 const GET: &str = "hosting.database.user.get";
@@ -47,7 +47,6 @@ const REPAIR_FIRST: &str = "hosting.database.error.repair_first";
 const ADOPTED: &str = "hosting.database.error.user_adopted";
 const NOT_FAILED: &str = "hosting.database.error.not_failed";
 const OWNS: &str = "hosting.database.error.owns";
-const PASSWORD_AGAIN: &str = "hosting.database.error.password_again";
 const ACCOUNT: &str = "hosting.database.error.account";
 pub(crate) const CHOOSE_LOGIN: &str = "hosting.database.error.choose_user";
 const NEEDED: &str = "hosting.database.error.needed";
@@ -59,6 +58,7 @@ pub(crate) const PASSWORD_MAX: u32 = 128;
 const MAX_OPTIONS: u32 = 100;
 const IDENTITY: &str = "hosting.database.user.identity";
 const REACH: &str = "hosting.database.user.reach";
+const KEEPS_PASSWORD: &str = "hosting.database.user.repair.password.kept";
 const SCOPE_DATABASE: &str = "database";
 const HEADING: &str = "hosting.database.user.list.heading";
 
@@ -135,7 +135,7 @@ struct DatabaseUserEdit {
 struct Repair {
     id: Id,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "helpFrom": "passwordHint" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
 }
 
@@ -164,6 +164,9 @@ struct DatabaseUserView {
     grants: Vec<GrantView>,
     identity: String,
     reach: String,
+    keeps_password: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    password_hint: Option<String>,
 }
 
 #[derive(Default)]
@@ -289,7 +292,10 @@ impl ListSource for Listing {
                         count: held.names.len() as u64,
                         databases: held.names,
                         addresses: (!row.hosts.is_empty()).then(|| row.hosts.join(", ")),
-                        detail: row.detail.clone().filter(|_| admin),
+                        detail: row
+                            .detail
+                            .clone()
+                            .filter(|told| admin && told != kept::ABSENT),
                         row,
                     }
                 })
@@ -489,9 +495,22 @@ pub(crate) fn get() -> FunctionDef {
                 });
             }
             let (identity, reach) = described(&call, &login).await?;
+            let keeps_password = kept::waits(&login);
+            let password_hint = if keeps_password {
+                Some(servers::say(
+                    call.require::<dyn Texts>()?.as_ref(),
+                    call.principal().lang.as_str(),
+                    KEEPS_PASSWORD,
+                    json!({}),
+                ))
+            } else {
+                None
+            };
             Ok(DatabaseUserView {
                 identity,
                 reach,
+                keeps_password,
+                password_hint,
                 detail: login.detail.clone().filter(|_| admin),
                 login,
                 databases,
@@ -573,6 +592,9 @@ impl Fresh {
             detail: Set(None),
             on_host: Set(None),
             behind: Set(false),
+            uncompared: Set(false),
+            kept_method: Set(None),
+            kept_secret_enc: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -630,7 +652,9 @@ pub(crate) fn create() -> FunctionDef {
             let id = row.id.clone();
             let password = fresh.password;
             call.after_commit(move |ctx| async move {
-                effects.create_login(&ctx, &id, &password, false).await
+                effects
+                    .create_login(&ctx, &id, Some(&password), false)
+                    .await
             });
             Ok(row)
         })
@@ -814,12 +838,14 @@ pub(crate) fn repair() -> FunctionDef {
             let effects = Effects::of(&call)?;
             let id = current.id.clone();
             if current.on_host != Some(true) {
-                let password = params
-                    .password
-                    .clone()
-                    .ok_or_else(|| KeelError::validation(PASSWORD_AGAIN).field("password"))?;
+                let password = params.password.clone();
+                if password.is_none() && current.kept_secret_enc.is_none() {
+                    return Err(KeelError::validation(PASSWORD_AGAIN).field("password"));
+                }
                 call.after_commit(move |ctx| async move {
-                    effects.create_login(&ctx, &id, &password, true).await
+                    effects
+                        .create_login(&ctx, &id, password.as_ref(), true)
+                        .await
                 });
                 return Ok(current);
             }

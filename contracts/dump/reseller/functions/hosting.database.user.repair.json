@@ -30,7 +30,8 @@
           "secret": true
         },
         "x-ui": {
-          "control": "password"
+          "control": "password",
+          "helpFrom": "passwordHint"
         },
         "minLength": 8,
         "maxLength": 128

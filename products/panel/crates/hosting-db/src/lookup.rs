@@ -265,6 +265,9 @@ mod tests {
             detail: None,
             on_host: None,
             behind: false,
+            uncompared: false,
+            kept_method: None,
+            kept_secret_enc: None,
             created_at: now,
             updated_at: now,
         }

@@ -34,6 +34,8 @@ const USES_ANOTHER: &str = "usesAnotherDatabase";
 const HOST: &str = LOCALHOST;
 const NAME_LIMIT: usize = 64;
 const PASSWORD_LIMIT: usize = 256;
+const NATIVE_HASH: usize = 40;
+const ED25519_HASH: usize = 43;
 const REDACTED: &str = "***";
 const REDACTED_LENGTH: usize = 4;
 const WITHHELD: &str = "the client failed; its message is withheld, since a password this short cannot be masked in it";
@@ -89,6 +91,14 @@ pub(super) enum Statement {
         #[serde(default)]
         hosts: Option<Vec<String>>,
     },
+    #[serde(rename = "user.restore")]
+    UserRestore {
+        user: String,
+        method: Method,
+        secret: String,
+        #[serde(default)]
+        hosts: Option<Vec<String>>,
+    },
     #[serde(rename = "user.password")]
     UserPassword { user: String, password: String },
     #[serde(rename = "user.drop")]
@@ -99,6 +109,8 @@ pub(super) enum Statement {
     UserUnlock { user: String },
     #[serde(rename = "user.list")]
     UserList {},
+    #[serde(rename = "user.secrets")]
+    UserSecrets {},
     #[serde(rename = "grant")]
     Grant { user: String, database: String },
     #[serde(rename = "revoke")]
@@ -143,6 +155,70 @@ impl Statement {
             _ => return Ok(None),
         };
         Ok(Some(Object::MariadbDatabase(database.to_owned())))
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+pub(super) enum Method {
+    #[serde(rename = "mysql_native_password")]
+    Native,
+    #[serde(rename = "ed25519")]
+    Ed25519,
+}
+
+impl Method {
+    const ALL: [Self; 2] = [Self::Native, Self::Ed25519];
+
+    fn plugin(self) -> &'static str {
+        match self {
+            Self::Native => "mysql_native_password",
+            Self::Ed25519 => "ed25519",
+        }
+    }
+
+    fn takes(self, secret: &str) -> bool {
+        match self {
+            Self::Native => secret.strip_prefix('*').is_some_and(|digest| {
+                digest.len() == NATIVE_HASH
+                    && digest
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+            }),
+            Self::Ed25519 => {
+                secret.len() == ED25519_HASH
+                    && secret
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+            }
+        }
+    }
+}
+
+enum SignIn<'a> {
+    Password(&'a str),
+    Former(Method, &'a str),
+}
+
+impl SignIn<'_> {
+    fn clause(&self) -> Result<String, Failure> {
+        match self {
+            Self::Password(password) => Ok(format!("IDENTIFIED BY {}", password_of(password)?)),
+            Self::Former(method, secret) if method.takes(secret) => Ok(format!(
+                "IDENTIFIED VIA {} USING {}",
+                method.plugin(),
+                literal(secret)
+            )),
+            Self::Former(method, _) => Err(Failure::args(format!(
+                "the secret is not a string the method {} stores",
+                method.plugin()
+            ))),
+        }
+    }
+
+    fn secret(&self) -> &str {
+        match self {
+            Self::Password(secret) | Self::Former(_, secret) => secret,
+        }
     }
 }
 
@@ -208,12 +284,19 @@ pub(super) fn exec(
             user,
             password,
             hosts,
-        } => scope.create_user(&user, &password, hosts.as_deref()),
+        } => scope.create_user(&user, &SignIn::Password(&password), hosts.as_deref()),
+        Statement::UserRestore {
+            user,
+            method,
+            secret,
+            hosts,
+        } => scope.create_user(&user, &SignIn::Former(method, &secret), hosts.as_deref()),
         Statement::UserPassword { user, password } => scope.password(&user, &password),
         Statement::UserDrop { user } => scope.drop_user(&user),
         Statement::UserLock { user } => scope.lock(&user, "LOCK"),
         Statement::UserUnlock { user } => scope.lock(&user, "UNLOCK"),
         Statement::UserList {} => scope.users(),
+        Statement::UserSecrets {} => scope.secrets(),
         Statement::Grant { user, database } => scope.grant(&user, &database),
         Statement::Revoke { user, database } => scope.revoke(&user, &database),
         Statement::PrivilegesSet {
@@ -360,12 +443,12 @@ impl<'a> Scope<'a> {
     fn create_user(
         &self,
         user: &str,
-        password: &str,
+        sign_in: &SignIn<'_>,
         hosts: Option<&[String]>,
     ) -> Result<Value, Failure> {
         let name = self.name(user)?;
         let hosts = self.addresses(hosts)?;
-        let secret = password_of(password)?;
+        let identified = sign_in.clause()?;
         let mut block = Block::default();
         if self.bare() {
             block
@@ -385,14 +468,14 @@ impl<'a> Scope<'a> {
             "CREATE USER {};",
             hosts
                 .iter()
-                .map(|host| format!("{} IDENTIFIED BY {secret}", account(name, host)))
+                .map(|host| format!("{} {identified}", account(name, host)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
         for host in &hosts {
             block.then(self.journal.claim(USER, name, host));
         }
-        self.apply(&block, Some(password))
+        self.apply(&block, Some(sign_in.secret()))
     }
 
     fn password(&self, user: &str, password: &str) -> Result<Value, Failure> {
@@ -604,6 +687,39 @@ impl<'a> Scope<'a> {
         }))
     }
 
+    fn secrets(&self) -> Result<Value, Failure> {
+        let host = (!self.bare()).then_some(HOST);
+        let output = self
+            .read(&self.journal.secrets_read(host))
+            .map_err(|failure| without_rows(&failure))?;
+        let mut users = Vec::new();
+        let mut last = None;
+        for row in rows(&output, 4)? {
+            let name = unhex(&row[0])?;
+            if self.name(&name).is_err() || last.as_ref() == Some(&name) {
+                continue;
+            }
+            let plugin = unhex(&row[1])?;
+            let secret = unhex(&row[2])?;
+            let several = match row[3].as_str() {
+                "0" => false,
+                "1" => true,
+                _ => return Err(unreadable()),
+            };
+            let method = Method::ALL
+                .into_iter()
+                .find(|method| !several && method.plugin() == plugin && method.takes(&secret));
+            users.push(match method {
+                Some(method) => {
+                    json!({ "name": name, "method": method.plugin(), "secret": secret })
+                }
+                None => json!({ "name": name }),
+            });
+            last = Some(name);
+        }
+        Ok(json!({ "users": users }))
+    }
+
     fn hosts_of(&self, name: &str) -> Result<Vec<String>, Failure> {
         let output = self.read(&self.journal.hosts_read(name))?;
         let mut hosts = Vec::new();
@@ -704,6 +820,15 @@ fn rows(output: &Output, width: usize) -> Result<Vec<Vec<String>>, Failure> {
         }
     }
     if ended { Ok(rows) } else { Err(unreadable()) }
+}
+
+fn without_rows(failure: &Failure) -> Failure {
+    let told = failure
+        .detail
+        .lines()
+        .filter(|line| !line.contains(ROW))
+        .collect::<Vec<_>>();
+    Failure::new(&failure.key, told.join("\n"))
 }
 
 fn unreadable() -> Failure {
@@ -1183,6 +1308,9 @@ mod tests {
         text.bytes().map(|b| format!("{b:02X}")).collect()
     }
 
+    const NATIVE: &str = "*6BB4837EB74329105EE4568DDA7DC67ED2CA2AD9";
+    const ED25519: &str = "ZIgUREUg5PVgQ6LskhXmO+eZLS0nC8be6HPjYWR4YJY";
+
     fn block_of(call: &str) -> &str {
         let start = call.rfind("BEGIN NOT ATOMIC").unwrap();
         &call[start..call[start..].find("END//").map(|end| start + end).unwrap()]
@@ -1395,6 +1523,11 @@ mod tests {
                     "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'hp_a_app', 'localhost', 'panel');",
                 ),
                 (
+                    json!({ "statement": "user.restore", "user": "hp_a_app", "method": "mysql_native_password", "secret": NATIVE }),
+                    "CREATE USER 'hp_a_app'@'localhost' IDENTIFIED VIA mysql_native_password USING '*6BB4837EB74329105EE4568DDA7DC67ED2CA2AD9';",
+                    "REPLACE INTO `keel_agent`.`owned` (`kind`, `name`, `host`, `product`) VALUES ('user', 'hp_a_app', 'localhost', 'panel');",
+                ),
+                (
                     json!({ "statement": "user.drop", "user": "hp_a_app" }),
                     "DROP USER IF EXISTS 'hp_a_app'@'localhost';",
                     "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'user' AND `name` = 'hp_a_app' AND `host` IN ('localhost');",
@@ -1425,6 +1558,8 @@ mod tests {
             for args in [
                 json!({ "statement": "user.create", "user": "hp_a_app", "password": "pw", "hosts": ["%"] }),
                 json!({ "statement": "user.create", "user": "hp_a_app", "password": "pw", "hosts": ["localhost", "10.0.0.7"] }),
+                json!({ "statement": "user.restore", "user": "hp_a_app", "method": "ed25519", "secret": ED25519, "hosts": ["%"] }),
+                json!({ "statement": "user.restore", "user": "a_app", "method": "ed25519", "secret": ED25519 }),
                 json!({ "statement": "privileges.set", "user": "hp_a_app", "database": "hp_a_wp", "read": true, "write": false, "change": false, "hosts": ["%"] }),
                 json!({ "statement": "database.create", "database": "shop" }),
             ] {
@@ -1690,6 +1825,158 @@ mod tests {
             assert!(exec(call, statement(json!({ "statement": "user.list" }))).is_err());
             client.answer(&[&format!("{}\t1", hex("alice"))]);
             assert!(exec(call, statement(json!({ "statement": "user.list" }))).is_err());
+        });
+    }
+
+    #[test]
+    fn a_login_with_its_former_password_is_made_where_a_new_one_would_be_and_never_over_another() {
+        let client = Client::new();
+        let policy = client.policy(PANEL_BARE);
+        with_call(&policy, "panel", |call| {
+            for args in [
+                json!({ "statement": "user.create", "user": "alice", "password": "pw", "hosts": ["localhost", "%"] }),
+                json!({ "statement": "user.restore", "user": "alice", "method": "ed25519", "secret": ED25519, "hosts": ["localhost", "%"] }),
+            ] {
+                exec(call, statement(args)).unwrap();
+            }
+            let calls = client.calls();
+            let former = format!("IDENTIFIED VIA ed25519 USING '{ED25519}'");
+            assert_eq!(
+                block_of(&calls[0]).replace("IDENTIFIED BY 'pw'", &former),
+                block_of(&calls[1])
+            );
+            for (args, key) in [
+                (
+                    json!({ "statement": "user.restore", "user": "kd_x", "method": "ed25519", "secret": ED25519 }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "user.restore", "user": "keel.definer.shop", "method": "ed25519", "secret": ED25519 }),
+                    ERROR_POLICY,
+                ),
+                (
+                    json!({ "statement": "user.restore", "user": "alice", "method": "ed25519", "secret": ED25519, "hosts": ["'%"] }),
+                    ERROR_ARGS,
+                ),
+                (
+                    json!({ "statement": "user.restore", "user": "alice", "method": "ed25519", "secret": NATIVE }),
+                    ERROR_ARGS,
+                ),
+            ] {
+                let refused = exec(call, statement(args.clone())).unwrap_err();
+                assert_eq!(refused.key, key, "{args}");
+                assert!(!refused.detail.contains(NATIVE), "{}", refused.detail);
+            }
+            assert_eq!(client.calls().len(), calls.len());
+            client.fail(&format!("--------------\nCREATE USER 'alice'@'localhost' IDENTIFIED VIA mysql_native_password USING '{NATIVE}'\n--------------\nERROR 1372 (HY000) at line 9: Password hash {NATIVE} is refused"));
+            let failed = exec(
+                call,
+                statement(json!({ "statement": "user.restore", "user": "alice", "method": "mysql_native_password", "secret": NATIVE })),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (failed.key.as_str(), failed.detail.as_str()),
+                (
+                    ERROR_EXEC_FAILED,
+                    "ERROR 1372 (HY000) at line 9: Password hash *** is refused"
+                )
+            );
+        });
+    }
+
+    #[test]
+    fn only_the_strings_of_the_two_known_methods_are_taken() {
+        for (method, secret) in [
+            (Method::Native, NATIVE.to_lowercase()),
+            (Method::Native, NATIVE[1..].to_owned()),
+            (Method::Native, NATIVE[..40].to_owned()),
+            (Method::Native, format!("{NATIVE}'")),
+            (Method::Native, String::new()),
+            (Method::Ed25519, NATIVE.to_owned()),
+            (Method::Ed25519, format!("{ED25519}=")),
+            (Method::Ed25519, format!("{}'", &ED25519[..42])),
+            (Method::Ed25519, ED25519[..42].to_owned()),
+        ] {
+            let refused = SignIn::Former(method, &secret).clause().unwrap_err();
+            assert_eq!(refused.key, ERROR_ARGS, "{secret}");
+            assert!(
+                secret.is_empty() || !refused.detail.contains(&secret),
+                "{}",
+                refused.detail
+            );
+        }
+        for method in ["unix_socket", "MYSQL_NATIVE_PASSWORD", "ed25519 USING ''"] {
+            let args = json!({ "statement": "user.restore", "user": "alice", "method": method, "secret": NATIVE });
+            assert!(
+                serde_json::from_value::<Statement>(args).is_err(),
+                "{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_secrets_name_the_logins_of_the_journal_and_carry_only_strings_the_agent_takes_back() {
+        let client = Client::new();
+        let row = |name: &str, method: &str, secret: &str, several: u8| {
+            format!("{}\t{}\t{}\t{several}", hex(name), hex(method), hex(secret))
+        };
+        let native = "mysql_native_password";
+        let bare = client.policy(PANEL_BARE);
+        with_call(&bare, "panel", |call| {
+            let rows = [
+                row("alice", "ed25519", ED25519, 0),
+                row("alice", native, NATIVE, 0),
+                row("bob", native, NATIVE, 0),
+                row("both", native, NATIVE, 1),
+                row("empty", native, "", 0),
+                row("kd_theirs", native, NATIVE, 0),
+                row("keel.definer.shop", native, NATIVE, 0),
+                row("root", native, NATIVE, 0),
+                row("socket", "unix_socket", "", 0),
+            ];
+            client.answer(&rows.each_ref().map(String::as_str));
+            let answer = exec(call, statement(json!({ "statement": "user.secrets" }))).unwrap();
+            assert_eq!(
+                answer,
+                json!({ "users": [
+                    { "name": "alice", "method": "ed25519", "secret": ED25519 },
+                    { "name": "bob", "method": native, "secret": NATIVE },
+                    { "name": "both" },
+                    { "name": "empty" },
+                    { "name": "socket" }
+                ] })
+            );
+            let sent = client.calls().concat();
+            assert!(
+                sent.contains(
+                    "WHERE o.`kind` = 'user' AND o.`product` = 'panel' ORDER BY o.`name`, o.`host`;"
+                ),
+                "{sent}"
+            );
+            client.answer(&[&format!("{}\t{}", hex("alice"), hex(native))]);
+            assert!(exec(call, statement(json!({ "statement": "user.secrets" }))).is_err());
+            client.fail(&format!(
+                "ERROR 2013 (HY000) at line 9: Lost connection\n{}\t{}",
+                journal::ROW,
+                row("alice", native, NATIVE, 0)
+            ));
+            let cut = exec(call, statement(json!({ "statement": "user.secrets" }))).unwrap_err();
+            assert_eq!(cut.detail, "ERROR 2013 (HY000) at line 9: Lost connection");
+        });
+        let strict = client.policy(PANEL_STRICT);
+        with_call(&strict, "panel", |call| {
+            client.answer(&[
+                &row("alice", native, NATIVE, 0),
+                &row("hp_a_app", native, NATIVE, 0),
+            ]);
+            let answer = exec(call, statement(json!({ "statement": "user.secrets" }))).unwrap();
+            assert_eq!(
+                answer,
+                json!({ "users": [{ "name": "hp_a_app", "method": native, "secret": NATIVE }] })
+            );
+            let calls = client.calls();
+            let sent = calls.last().unwrap();
+            assert!(sent.contains("AND o.`product` = 'panel' AND o.`host` = 'localhost' ORDER BY o.`name`, o.`host`;"), "{sent}");
         });
     }
 }

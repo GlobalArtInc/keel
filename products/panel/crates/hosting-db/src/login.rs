@@ -43,6 +43,15 @@ pub struct Model {
     #[serde(skip)]
     #[schemars(skip)]
     pub behind: bool,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub uncompared: bool,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub kept_method: Option<String>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub kept_secret_enc: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

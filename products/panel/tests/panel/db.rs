@@ -665,7 +665,21 @@ async fn a_row_left_pending_by_a_restart_becomes_an_interrupted_error_and_others
         ids.push(seed(&harness, table, &alice, name, state).await);
     }
     let [wp, kept, app, old] = ids.try_into().expect("four rows");
+    let unmade = seed(
+        &harness,
+        "hosting_database_user",
+        &alice,
+        "hp_alice_zero",
+        "error",
+    )
+    .await;
+    execute(
+        &harness,
+        &format!("UPDATE hosting_database_user SET on_host = false WHERE id = '{unmade}'"),
+    )
+    .await;
     for (login, base, state) in [
+        (&unmade, &kept, "pending"),
         (&app, &kept, "pending"),
         (&old, &kept, "pending"),
         (&old, &wp, "active"),
@@ -683,6 +697,7 @@ async fn a_row_left_pending_by_a_restart_becomes_an_interrupted_error_and_others
             "hp_alice_kept active - unknown",
             "hp_alice_old suspended - unknown",
             "hp_alice_wp error hosting.database.error.interrupted unknown",
+            "hp_alice_zero error - false",
         ]
     );
     let granted = "SELECT login.name || ' ' || base.name || ' ' || held.state || ' ' || coalesce(held.error, '-') || ' ' || coalesce(held.detail, '-') FROM hosting_database_grant AS held JOIN hosting_database AS base ON base.id = held.database_id JOIN hosting_database_user AS login ON login.id = held.database_user_id ORDER BY 1";
@@ -692,6 +707,7 @@ async fn a_row_left_pending_by_a_restart_becomes_an_interrupted_error_and_others
             "hp_alice_app hp_alice_kept error hosting.database.error.interrupted -",
             "hp_alice_old hp_alice_kept error hosting.database.error.interrupted -",
             "hp_alice_old hp_alice_wp active - said before",
+            "hp_alice_zero hp_alice_kept pending - said before",
         ]
     );
     for (function, params) in [

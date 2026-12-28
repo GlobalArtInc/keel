@@ -1005,30 +1005,33 @@ Bring them back in this order:
    taken by another account, read on under [Run it](#run-it) before you change anything. Then restart the
    panel with `systemctl restart keel.service`: without that a site may wait for its server block up to an
    hour.
-4. In "Databases" press "Retry" at each MariaDB database in error. They get the error within an hour after
-   the start. The databases are empty until their site is restored.
+4. In "Databases" press "Retry" at each MariaDB database in error, then at each user of these databases in
+   error, and leave the password of the user empty: it comes back with its former password and its rights.
+   Databases and users get the error within an hour after the start. The databases are empty until their
+   site is restored. When the panel says that the backup does not carry the password, type a new one, or
+   the one from the settings of the site once the site is restored. A user the panel took over does not
+   come back this way: create it on the server by hand, with its rights.
 5. If customers had PostgreSQL databases on the lost server, install PostgreSQL in Components. The task ends
    with an error that says PostgreSQL was created anew, and the server for clients runs. Now delete the
    former PostgreSQL databases and their users in the panel, install once more, and create both under the
    same names for the same hosting users. Release a database or a user the panel took over instead of
    deleting it.
-6. Open one mailbox and save it: that writes all the mailboxes. Save **every** FTP login.
+6. If customers had mail or FTP, install both in Components. The mailboxes and the FTP logins come back by
+   themselves, with their passwords, once the hosting user is there. One that stays in error says why.
 7. In "Backups" restore the newest backup of each site. A backup of a site holds all databases of its user, so
    with several sites of one user begin with the oldest of these backups and end with the newest: the
    databases stay as the last one has them.
-8. The settings of a restored site hold the name and the password of its database user. Delete each
-   MariaDB user in the panel, create it again with that name and password and give it its rights. The new
-   server does not know the former user, so deleting it may show an error although it is gone from the
-   list. A PostgreSQL user is there since step 5: only give it that password. A MariaDB user the panel took
-   over cannot be deleted there: create it on the server by hand, with its rights.
-9. Once a domain points here, delete its certificate and issue it again. Upload your own certificates again.
-   Until then such a site does not open, not even over plain http.
+8. The settings of a restored site hold the name and the password of its database user. A PostgreSQL user is
+   there since step 5: give it that password.
+9. Until its certificate is there a site opens over plain http. The panel orders the certificates of Let's
+   Encrypt again by itself once the domain points here; "Renew now" orders one at once. Upload your own
+   certificates again: the panel shows them in error.
 10. Look at each site, then turn the rule and the schedules on again.
 
 Not everything comes back:
 
 - files of a user outside the directory of the site, SSH keys among them, and personal crontabs;
-- the password of a database user that stands in no settings: give the user a new one;
+- the password of a PostgreSQL user that stands in no settings: give the user a new one;
 - the keys of certificates you uploaded;
 - letters of a domain without a site, and sites that have no backup;
 - backups of sites made after the copy of the panel: the list does not show them, though they are in the
@@ -1068,7 +1071,7 @@ before it is fetched: update Keel on the new server first.
 | Task | How |
 |---|---|
 | See the health of the host | the screen Health, or `runuser -u keel -- keel doctor` |
-| Take a backup | `runuser -u keel -- keel backup`; add `--with-secret-key` to include the data key, sealed under a passphrase from `KEEL_BACKUP_PASSPHRASE` |
+| Take a backup | `runuser -u keel -- keel backup`; add `--with-secret-key` to include the data key, sealed under a passphrase from `KEEL_BACKUP_PASSPHRASE`; before a move to another server run `runuser -u keel -- keel ctl backup.schedule.run` with a storage in the schedule instead and restore that copy with `--with-secret-key`: only it carries both the current passwords of the MariaDB users and the key that opens them |
 | Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, with `--with-secret-key` when the archive has the key, whose passphrase comes from `--passphrase-file`, `KEEL_BACKUP_PASSPHRASE` or the terminal, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
 | Bring the panel back on another server | `runuser -u keel -- keel backup fetch`, see [When the server is gone](#when-the-server-is-gone) |
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |

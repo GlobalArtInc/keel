@@ -182,6 +182,13 @@ impl Attached {
         let host = self.effects.ways.host.as_ref();
         let mut listed = bounded(SIZES_WAIT, survey::agent_list(host, origin)).await?;
         undumped::settle(&db, &listed, self.clock.now()).await?;
+        let errand = Errand::installation(run.db(), &run.request_id());
+        if let Err(unread) = self.effects.check_uncompared(&errand).await {
+            tracing::warn!(
+                error = %unread,
+                "the database users of a restored panel were not looked up; the next hour looks them up"
+            );
+        }
         let measured = std::mem::take(&mut listed.databases)
             .into_iter()
             .filter(|found| found.present != Some(false))

@@ -48,7 +48,7 @@ async fn database(harness: &Harness, name: &str) -> String {
     id
 }
 
-async fn furnished(harness: &Harness) -> String {
+pub(crate) async fn furnished(harness: &Harness) -> String {
     let alice = create(harness, Who::A1, "alice").await;
     state_becomes(harness, &alice, "active").await;
     let base = database(harness, "hp_alice_wp").await;
@@ -58,7 +58,11 @@ async fn furnished(harness: &Harness) -> String {
     login
 }
 
-fn source<'a>(harness: &'a Harness, root: &Path, name: &str) -> (&'a BackupSource, BackupDir) {
+pub(crate) fn source<'a>(
+    harness: &'a Harness,
+    root: &Path,
+    name: &str,
+) -> (&'a BackupSource, BackupDir) {
     let source = harness
         .registry()
         .contributions()

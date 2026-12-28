@@ -345,7 +345,9 @@ pub(crate) fn create() -> FunctionDef {
                             effects.never_made(&ctx, &login).await?;
                             return made;
                         }
-                        effects.create_login(&ctx, &login, &password, false).await
+                        effects
+                            .create_login(&ctx, &login, Some(&password), false)
+                            .await
                     }
                     Follow::Existing(login) => {
                         if made.is_err() {

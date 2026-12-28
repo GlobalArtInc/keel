@@ -358,6 +358,16 @@ impl<'a> Journal<'a> {
             literal(self.product)
         )
     }
+
+    pub(super) fn secrets_read(&self, host: Option<&str>) -> String {
+        let at = host
+            .map(|host| format!(" AND o.`host` = {}", literal(host)))
+            .unwrap_or_default();
+        format!(
+            "SELECT '{ROW}' AS `k`, HEX(o.`name`) AS `n`, HEX(IFNULL(JSON_VALUE(g.`Priv`, '$.plugin'), '')) AS `m`, HEX(IFNULL(JSON_VALUE(g.`Priv`, '$.authentication_string'), '')) AS `s`, JSON_EXISTS(g.`Priv`, '$.auth_or') AS `o` FROM {OWNED} o JOIN `mysql`.`global_priv` g ON g.`User` = o.`name` AND g.`Host` = o.`host` WHERE o.`kind` = '{USER}' AND o.`product` = {}{at} ORDER BY o.`name`, o.`host`;",
+            literal(self.product)
+        )
+    }
 }
 
 pub(super) fn account(name: &str, host: &str) -> String {
