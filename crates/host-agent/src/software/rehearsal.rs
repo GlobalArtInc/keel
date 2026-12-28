@@ -42,6 +42,7 @@ while [ $# -gt 0 ]; do
 done
 echo "apt-get $verb $mode" >> ROOT/calls
 if [ $verb = update ]; then
+  if [ -f ROOT/fresh.json ]; then cp ROOT/fresh.json ROOT/check.json; fi
   [ -f ROOT/offline ] && echo "W: Failed to fetch http://deb.example.org/InRelease  Temporary failure resolving 'deb.example.org'" >&2
   exit 0
 fi
@@ -228,6 +229,7 @@ fn the_check_goes_first_then_the_packages_then_the_command_and_a_repeat_installs
             CHECK,
             "dpkg",
             "apt-get update real",
+            CHECK,
             "apt-get install plan",
             "apt-get install size",
             CLOSE,
@@ -322,6 +324,23 @@ fn what_the_check_refuses_or_names_from_outside_the_recipe_ends_the_job_untouche
         assert_eq!(server.run()["error"]["key"], expected, "{check}");
         assert_eq!(server.calls(), ["systemd-run", CHECK]);
     }
+}
+
+#[test]
+fn what_the_check_refuses_only_after_the_lists_are_fresh_ends_the_job_before_any_package() {
+    let server = Server::new();
+    let refusal = json!({ "key": "php_version", "detail": "stands for php8.5-fpm" });
+    server.set("fresh.json", &told(&[], &PACKAGES, &["install"], refusal));
+    let error = &server.run()["error"];
+    assert_eq!(
+        *error,
+        json!({ "key": "host.error.foreign", "detail": "stands for php8.5-fpm" })
+    );
+    assert_eq!(
+        server.calls(),
+        ["systemd-run", CHECK, "dpkg", "apt-get update real", CHECK]
+    );
+    assert_eq!(server.installed(), 0);
 }
 
 #[test]
@@ -524,7 +543,7 @@ fn bind_vsftpd_mail_and_web_are_set_up_by_the_commands_of_their_products_and_not
             .collect();
         let first = format!("keel {command} --before-packages");
         let setup = format!("keel {command} --turn-on");
-        let mut expected = vec![check.as_str()];
+        let mut expected = vec![check.as_str(), check.as_str()];
         expected.extend(before.then_some(first.as_str()));
         expected.extend(["apt-get install real", setup.as_str(), check.as_str()]);
         assert_eq!(of_keel, expected, "{program}");

@@ -463,7 +463,10 @@ so the command never asks and answers itself with `shared_ids: refuse`. The step
    Only names of the catalogue are taken, `podman`, `catatonit`, `crun`, `netavark`, `aardvark-dns`,
    `uidmap` and `nftables`; any other ends the job with `host.error.conflict`, so no text of an answer
    reaches apt-get. A binary built without the product `containers` has no such command and ends the job
-   with `host.error.unsupported`. The rest of the step is that of every program.
+   with `host.error.unsupported`. The rest of the step is that of every program, but when packages are
+   to be installed the same check runs again after `apt-get update`, since what it reads from the
+   package lists may differ once they are fresh: a refusal then ends the job in the same way, before
+   apt-get installs anything, and the packages it names are the ones the job installs.
 2. `packages` installs the missing ones, and nothing when none is missing. When `podman` is among them,
    `keel containers setup --close-storage` runs before apt-get and makes or closes the storage of Podman
    for root alone, so that it is closed before the first start of Podman. When it refuses, nothing is
@@ -497,7 +500,9 @@ steps, the bounds and the keys of a refusal are those of `containers`. `mail` is
 `--before-packages` answers the questions the package of Postfix asks and changes nothing when the
 packages are there. That Dovecot came with this job and not from somebody else is read from the
 history of apt ([09-operations.md](09-operations.md)). A command that finds a configuration Keel did
-not write refuses in the check, before `dpkg` or `apt-get` runs. `installed` means that every
+not write refuses in the check, before `dpkg` or `apt-get` runs. A `php-fpm` that stands for a version
+Keel does not run sites on may show only in the refreshed lists, and then the second check refuses,
+before any package is installed. `installed` means that every
 package is whole: whether the configuration is in place is known to the check alone, and Keel does
 not run it for every read of a list. `bind` also needs the index `keel-dns-zones.conf` in
 `/etc/bind/keel` or in the root `named` of the policy, and is `partial` without it, so a BIND that
