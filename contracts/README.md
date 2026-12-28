@@ -21,10 +21,11 @@ The wire contract of the platform, in a form both sides can check against.
 - `dump/` — the projected contract of the real binary per level, written by
   `keel-dev descriptors dump` through `hack/descriptors.sh`: for `guest`, `user`, `reseller` and
   `admin` the `/boot` payload, the descriptors of `GET /api/v1/functions` as `functions/<func>.json`,
-  the `en` and `ru` catalogues under `i18n/` and, where the level may list them, the rows of
+  the `en` and `ru` catalogues under `i18n/`, which git does not hold, and, where the level may list them, the rows of
   `keel.product.list` as `products.json`. The ids of the principal and its account, the metadata
   version and the enabling instant name the run and are replaced by fixed placeholders. CI runs
-  `keel-dev descriptors check` against it and `keel-dev views share` over it; after reviewing a
+  `keel-dev descriptors check` against it, which holds every `en` and `ru` text the binary answers
+  to the dictionaries instead of the catalogues here, and `keel-dev views share` over it; after reviewing a
   change, `KEEL_UPDATE_DUMP=1 hack/descriptors.sh target/debug/keel` rewrites it.
 - `i18n.json` — the translation projects and where a key lands: the address of the translation
   service, and per project its name, the key of its public release distribution and the
@@ -32,14 +33,17 @@ The wire contract of the platform, in a form both sides can check against.
   longest prefix.
   `keel-dev i18n extract --dump contracts/dump --out <dir>` writes the flat `en` catalogue of the
   admin dump split per project as `<dir>/<project>.en.json`, the files the projects are seeded
-  from, `--lang ru` the `ru` one and `--project <name>` one project alone;
-  `keel-dev i18n pull --out .` fetches the published release of every project from
-  `<address>/public/v1/ota/<distribution>/bundles`, which needs no token (`KEEL_OWNLATE_URL`
-  replaces the address recorded here), refuses a release without `translations` or without
-  one of the languages, so a new key reaches the pull only once a release holding it is published,
-  and rewrites each `<directory>/<lang>.json` nested by key, sorted and pretty-printed, so a pull on a
-  repository in sync changes nothing; `keel-dev i18n missing --dump contracts/dump` compares the
-  keys the dump requires with its `en` and `ru` catalogues and fails CI on any gap.
+  from, `--lang ru` the `ru` one and `--project <name>` one project alone; the `en` catalogue
+  comes from a dump freshly written, the other languages from the dictionaries.
+  The dictionaries `<directory>/<lang>.json` are not in git: `python3 hack/words.py` fetches the
+  published release of every project from `<address>/public/v1/ota/<distribution>/bundles`, which
+  needs no token (`KEEL_OWNLATE_URL` replaces the address recorded here), refuses a release without
+  `translations` or without one of the languages, skips the keys no directory claims and writes the
+  catalogues of `dump/` from the dictionaries, so a new key reaches a build only once a release
+  holding it is published, and writes each file nested by key, in the order of the flat keys and
+  pretty-printed; [the development notes](../docs/development/README.md#the-words) say how to work
+  with them. `keel-dev i18n missing --dump contracts/dump` compares the keys the dump requires and
+  every key of the `en` dictionaries with the `en` and `ru` dictionaries and fails CI on any gap.
 - `icons.json` — the sorted names of the icon set the shell renders, written from
   `PHX_ICON_NAMES` of `@globalart/phoenix-ui` by `node tools/icons.mjs`, the second half of
   `pnpm generate` in `frontend/`. The kernel embeds the file and refuses at start a descriptor

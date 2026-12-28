@@ -3057,8 +3057,9 @@ logs in through `auth.login` for each named level, writes `<dir>/<level>/boot.js
 every descriptor of `GET /api/v1/functions` as that principal, and `guest` without a login;
 `keel-dev descriptors diff <a> <b>` prints a per-file unified diff of two dump directories, files
 present on one side included, and exits non-zero on any difference; `keel-dev descriptors check`
-dumps to a temporary directory and runs `diff` against `<dir>`, so a failure names every file that
-differs with its diff. `hack/descriptors.sh <binary>` prepares a site as `hack/conformance.sh` does,
+dumps to a temporary directory, runs `diff` against `<dir>` over all but the catalogues and compares
+every text of the catalogues with the dictionaries, so a failure names every file that differs with
+its diff. `hack/descriptors.sh <binary>` prepares a site as `hack/conformance.sh` does,
 with an admin in the root account, a reseller in an account under it and a user in an account under
 the reseller, starts the binary and runs the check against the committed `contracts/dump/`, which
 `KEEL_UPDATE_DUMP=1` rewrites; the dump is the projected contract of the real binary per level and
@@ -8082,6 +8083,7 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
 - One task is one PR-sized change; a task is not split across branches.
 - Verify with the commands CI runs, which [development/README.md](development/README.md) lists. CI runs them as
   parallel jobs and the job `ci` is green only when every other job passed or was skipped by design.
+  The job `scope`: `hack/words.py --self-test`.
   The job `lint`: `cargo fmt --all --check`; in `frontend/`, `pnpm install --frozen-lockfile` and
   `pnpm build`, since `cargo build -p keel-bin` embeds `frontend/dist/shell`; then `cargo clippy
   --workspace --all-targets -- -D warnings`, `cargo run -p keel-dev -- types --out contracts/schema
@@ -8127,16 +8129,15 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   shell with `pnpm install --frozen-lockfile` and `pnpm build` in `frontend/`, then runs
   `hack/rehearsal.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"` and
   `hack/check-test-databases.sh` against Postgres. The Build workflow builds the
-  musl release with its size check on a push to `dev` or `main`, and `release.yml` compares the
-  dictionaries with the translation projects and publishes an annotated `keel-v*` tag to the release
-  channel.
+  musl release with its size check on a push to `dev` or `main`, and `release.yml` downloads the
+  words of the latest releases and publishes an annotated `keel-v*` tag to the release channel.
 - A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*`, `ci/*` or `test/*`, runs the
   workflow `Task check` over what the branch changed; CI does not run on a pull request into the
   accumulating branches `containers` and `kube`, whose whole set runs once, on the pull request of
   such a branch into `dev`. While a branch has an open pull request into `dev`, the Rust,
   frontend, storage and containers agent jobs of `Task check` are left to CI.
 - A gap in `ru` is a red build: `keel-dev i18n missing` runs in the job `binary` after
-  `hack/descriptors.sh`, and the dictionaries are the per-language source between pulls.
+  `hack/descriptors.sh`, and OwnLate is the one source of the dictionaries, which every run downloads.
 - English everywhere in the repository: code, documentation, tests, CI, commit messages.
 - No comments in code. Explanations go into the commit message or into `docs/`; the only
   exception is a link to an RFC next to the code that implements it.

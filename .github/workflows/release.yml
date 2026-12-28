@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-channel
@@ -49,6 +50,42 @@ jobs:
           save-if: false
           cache-on-failure: true
 
+      - name: Take the releases the last green run of dev checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow ci.yml --branch dev --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          held=0
+          if [ -n "$run" ]; then
+            held=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.name == "words" and (.expired | not))] | length')
+          fi
+          if [ "$held" = 0 ]; then
+            echo "::warning::no words artifact of a green CI run of dev, so the release is not compared with the words CI checked"
+          else
+            gh run download "$run" --name words --dir "$RUNNER_TEMP/words-of-dev"
+          fi
+
+      - name: Download the words of the published releases
+        run: |
+          kept=()
+          if [ -d "$RUNNER_TEMP/words-of-dev" ]; then
+            kept=(--keeps "$RUNNER_TEMP/words-of-dev")
+          fi
+          said=$(python3 hack/words.py "${kept[@]}")
+          echo "$said"
+          printf '### Words\n\n```\n%s\n```\n' "$said" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the releases of the words
+        uses: actions/upload-artifact@v4
+        with:
+          name: words-releases
+          path: target/words
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Every key the registry emits is translated in en and ru
+        run: cargo run -p keel-dev -- i18n missing --dump contracts/dump
+
       - name: Install node
         uses: actions/setup-node@v4
         with:
@@ -82,18 +119,6 @@ jobs:
       - name: Build the shell the binary embeds
         working-directory: frontend
         run: pnpm build
-
-      - name: The committed dictionaries match the translation projects
-        run: |
-          cargo run -p keel-dev -- i18n pull --out .
-          git diff --exit-code -- crates/kernel/i18n crates/host/i18n crates/dbclient/i18n crates/system/i18n products/demo/i18n \
-            products/dns/i18n products/dns/crates/dns-zones/i18n products/dns/crates/dns-records/i18n products/dns/crates/dns-templates/i18n \
-            products/kube/i18n products/kube/crates/kube-clusters/i18n products/kube/crates/kube-releases/i18n products/kube/crates/kube-chart-store/i18n \
-            products/panel/i18n products/panel/crates/hosting-users/i18n products/panel/crates/hosting-web/i18n products/panel/crates/hosting-db/i18n \
-            products/panel/crates/hosting-mail/i18n products/panel/crates/hosting-ftp/i18n products/panel/crates/hosting-backup/i18n \
-            products/panel/crates/hosting-services/i18n products/panel/crates/hosting-ssl/i18n products/panel/crates/dns-peer/i18n \
-            products/containers/i18n products/containers/crates/containers-servers/i18n products/containers/crates/containers-core/i18n \
-            products/containers/crates/containers-stacks/i18n products/containers/crates/containers-publish/i18n
 
       - name: Build
         run: cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,kube,panel,containers

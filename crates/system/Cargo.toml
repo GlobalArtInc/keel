@@ -112,6 +112,7 @@ jsonschema = { workspace = true, optional = true }
 keel-age = { workspace = true, optional = true }
 keel-sdk = { workspace = true }
 keel-storage = { workspace = true, optional = true }
+keel-words = { workspace = true }
 lettre = { workspace = true, optional = true }
 minijinja = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }

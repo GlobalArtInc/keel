@@ -86,6 +86,9 @@ resolve() {
 workspace() {
   local dir=$1 source=$2 commit=$3 entry
   mkdir -p "$dir/$binary" "$dir/products/$product" "$dir/frontend/dist"
+  if ! python3 "$root/hack/words.py" --missing-only >/dev/null; then
+    fail "could not bring the dictionaries into the checkout"
+  fi
   if ! python3 - "$root" "$dir" "$source" "$commit" "products/$product" "$binary" "${reachable[@]}" <<'EOF'
 import json, os, re, sys
 
@@ -205,6 +208,15 @@ EOF
   echo "ok: nothing else comes from the revision: outside the bundle the module crates name only ${reachable[*]}, which the checkout provides"
 }
 
+words() {
+  local checkout
+  while read -r checkout; do
+    if [ -f "$checkout/hack/words.py" ] && ! python3 "$checkout/hack/words.py" --missing-only >/dev/null; then
+      fail "could not bring the dictionaries into $checkout"
+    fi
+  done < <(sed -e 's/^[^ ]* //' -e "s|/products/$product/crates/[^/]*\$||" "$1/crates" | sort -u)
+}
+
 sources() {
   local dir=$1
   if ! python3 - "$dir/build.json" "$dir/crates" <<'EOF'
@@ -281,6 +293,7 @@ rehearse() {
   local -a selected=()
   workspace "$dir" "$source" "$commit"
   graph "$dir" "$source" "$commit"
+  words "$dir"
   while read -r name _; do
     selected+=(-p "$name")
   done <"$dir/crates"

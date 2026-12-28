@@ -2538,6 +2538,7 @@ dependencies = [
  "base64 0.22.1",
  "hmac 0.13.0",
  "keel-sdk",
+ "keel-words",
  "proptest",
  "rand 0.10.2",
  "rustix",
@@ -2658,6 +2659,7 @@ version = "0.8.0-rc.67"
 dependencies = [
  "keel-sdk",
  "keel-testkit",
+ "keel-words",
  "nix",
  "schemars 1.2.2",
  "serde",
@@ -2851,6 +2853,7 @@ dependencies = [
  "keel-sdk",
  "keel-testkit",
  "keel-types",
+ "keel-words",
  "nix",
  "rand 0.10.2",
  "rcgen",
@@ -3140,6 +3143,7 @@ dependencies = [
  "keel-sdk",
  "keel-storage",
  "keel-testkit",
+ "keel-words",
  "lettre",
  "minijinja",
  "proptest",
@@ -3201,6 +3205,10 @@ dependencies = [
  "thiserror",
  "ulid",
 ]
+
+[[package]]
+name = "keel-words"
+version = "0.8.0-rc.67"
 
 [[package]]
 name = "lazy_static"

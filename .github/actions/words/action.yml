@@ -1,0 +1,79 @@
+name: Bring the words
+description: Download the published releases once in a run and write the dictionaries in every job from them
+
+inputs:
+  mode:
+    description: fetch downloads the releases and hands them out as the artifact words, use writes the words from that artifact
+    required: true
+  hand-out:
+    description: false keeps fetch from replacing the artifact of the run
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: The mode is known
+      if: inputs.mode != 'fetch' && inputs.mode != 'use'
+      shell: bash -e {0}
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        echo "::error::the mode of the words action is fetch or use, not $MODE"
+        exit 1
+
+    - name: Restore the releases of an earlier run
+      id: cache
+      if: inputs.mode == 'fetch'
+      uses: actions/cache/restore@v4
+      with:
+        path: target/words
+        key: words-${{ github.run_id }}
+        restore-keys: words-
+
+    - name: Download the words
+      id: download
+      if: inputs.mode == 'fetch'
+      shell: bash -e {0}
+      env:
+        CACHED: ${{ steps.cache.outputs.cache-matched-key }}
+      run: |
+        code=0
+        python3 hack/words.py || code=$?
+        if [ "$code" = 0 ]; then
+          echo "fresh=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ "$code" != 3 ] || [ -z "$CACHED" ]; then
+          exit "$code"
+        fi
+        echo "::warning::OwnLate is unavailable, so this run takes the releases of the cache $CACHED"
+        python3 hack/words.py --from target/words
+
+    - name: Keep the releases for a later run
+      if: inputs.mode == 'fetch' && steps.download.outputs.fresh == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: target/words
+        key: words-${{ github.run_id }}
+
+    - name: Hand the releases to the other jobs
+      if: inputs.mode == 'fetch' && inputs.hand-out == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: words
+        path: target/words
+        retention-days: 14
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Take the releases of this run
+      if: inputs.mode == 'use'
+      uses: actions/download-artifact@v4
+      with:
+        name: words
+        path: target/words
+
+    - name: Write the words of this run
+      if: inputs.mode == 'use'
+      shell: bash -e {0}
+      run: python3 hack/words.py --from target/words

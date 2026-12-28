@@ -902,8 +902,8 @@ and `Id` in [04-storage.md](04-storage.md).
 ## keel-system
 
 System modules live in one crate, `keel-system`, with a cargo feature per module. The crate
-depends only on `keel-sdk` and, for the module `backup`, on the libraries `keel-storage` and
-`keel-age`, which `hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
+depends only on `keel-sdk`, on `keel-words`, which brings its dictionaries, and, for the module
+`backup`, on the libraries `keel-storage` and `keel-age`, which `hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
 `keel-host`, which CI verifies on the cargo dependency graph. Layer L3 explicitly excludes
 operations on the OS: `update` talks to the root unit, not to `keel-host`.
 
@@ -1058,14 +1058,15 @@ agent and fixture bundles joined by a bridge arrive with the milestones that nee
 `pnpm generate` derives the TypeScript of `@globalart/keel/meta`; `descriptors dump --url --out
 [--as LEVEL=LOGIN:PASSWORD]...` writes the projected contract of a running binary per level to
 `contracts/dump/`, `descriptors diff <a> <b>` prints one unified diff per differing file and
-`descriptors check --url --dir` diffs the committed directory against the binary; `views share
+`descriptors check --url --dir` diffs the committed directory against the binary and compares every
+text the binary answers with the dictionaries; `views share
 --dump --frontend` prints the custom-views share per product and for the composition and exits
 non-zero above 20 % ([08-frontend.md](08-frontend.md)); `openapi --dump --out [--check]` writes
 `contracts/openapi.json` from the admin dump ([10-contracts.md](10-contracts.md)); `i18n extract
 --dump --out [--projects] [--project] [--lang]` writes the flat catalogue of the admin dump split
 per translation project of `contracts/i18n.json`, `i18n missing --dump [--langs]` derives every
 key the descriptors emit by the key table of [08-frontend.md](08-frontend.md) and prints the ones
-the committed dictionaries do not translate, and `i18n pull --out` rewrites the dictionaries from
+the dictionaries do not translate, and `hack/words.py` writes the dictionaries from
 the translation service ([08-frontend.md](08-frontend.md)). What follows: `new-module` and
 `new-product` (a bundle lib crate), `migrate create`, `check` and `docs`. `check` lints prefixes,
 foreign keys, imports, `.owned()` /

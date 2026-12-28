@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 
 python3 - "$@" <<'EOF'
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -11,6 +12,7 @@ import sys
 
 DIGESTS = "hack/vocabulary.sha256"
 COMPACT = "hack/vocabulary-compact.sha256"
+PROJECTS = "contracts/i18n.json"
 FLAGS = {"--self-test", "--diffs"}
 SKIPPED = {"hack/vocabulary.sha256", "frontend/pnpm-lock.yaml", "Cargo.lock"}
 MAX_BYTES = 3 * 1024 * 1024
@@ -65,6 +67,17 @@ def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
+def dictionaries():
+    with open(PROJECTS, encoding="utf-8") as handle:
+        projects = json.load(handle)["projects"]
+    return [
+        f"{directory}/{lang}.json"
+        for project in projects
+        for directory in project["directories"]
+        for lang in ("en", "ru")
+    ]
+
+
 def diff_place(sha, path, main, compact, position):
     if not path:
         return f"commit {sha}"
@@ -111,6 +124,11 @@ def main(arguments):
     problems = []
 
     paths = [os.fsdecode(raw) for raw in git("ls-files", "-z").split(b"\0") if raw]
+    words = sorted(set(dictionaries()) - set(paths))
+    if not all(os.path.isfile(name) for name in words):
+        print("the words are not here yet: run python3 hack/words.py", file=sys.stderr)
+        sys.exit(1)
+    paths += words
     position = {name: number for number, name in enumerate(paths, 1)}
 
     hit_paths = set()

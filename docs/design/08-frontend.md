@@ -1800,22 +1800,23 @@ names.
 Translations are managed in OwnLate: one project for the core (the kernel, the system modules,
 the frontend runtime, the `phx.*` keys) and one project per product, recorded in
 `contracts/i18n.json` with the dictionary directories and the key prefixes each project holds.
-`keel-dev i18n pull` fetches every first-party project and rewrites the committed dictionaries,
-`<directory>/<lang>.json` nested by key and sorted, so the pull of a synced tree changes nothing,
-and asks up to three times when the connection breaks or the answer is 429 or 5xx;
-the Build workflow runs it before the build when the service token is present and fails on a
-difference, and the bundles are compiled into the binary, because the server Keel is installed
-on may have no outbound access and cannot fetch translations at runtime. `keel-dev i18n missing`
+The dictionaries `<directory>/<lang>.json` are not in git. Before a build `hack/words.py` fetches
+the published release of every first-party project and writes them nested by key, in the order of
+the flat keys, asking up to three times when the connection breaks or the answer is 429 or 5xx, and
+writing nothing unless every release is good; a key no directory claims is skipped and named. It
+also writes the catalogues of `contracts/dump/`, which the frontend tests and stories read. CI runs it once in a run and hands the files to its
+jobs. The words are compiled into the binary, because the server Keel is installed on may have no
+outbound access and cannot fetch translations at runtime. `keel-dev i18n missing`
 derives every key the descriptors of the dump emit by the table above, adds the menu labels, the
-product names and every leaf of `en`, and fails CI on any key the committed dictionaries do not
+product names and every leaf of `en`, and fails CI on any key the dictionaries do not
 translate in a served language, a derived key satisfied by its own entry or by a shared key the
 rule of shared labels above finds for it;
 `keel-dev i18n extract` writes the catalogue of the dump split per project, the file that seeds
-a project. The dictionaries in the repository are the per-language source, edited there between
-pulls; the freeze's `en` check catches a key without any entry.
+a project. OwnLate is the one source of the texts; the freeze's `en` check catches a key without any
+entry.
 A prefix or a key listed in `retired` left the build or moved to another project; it may lie inside
-a prefix a directory still holds, but may not equal one. The pull always skips its keys, so older
-versions can still be rebuilt.
+a prefix a directory still holds, but may not equal one. The download always skips its keys, so
+older versions can still be rebuilt.
 
 `phx.*` is the namespace reserved for `PHX_LABELS`: the labels phoenix-ui components render
 themselves (table chrome, pagination, dialogs) come through the same bundles and are bridged into

@@ -76,9 +76,11 @@ PATH_RULES = (
     (r"hack/(?:[^/]+-stand/.*|size-cap|check-size\.sh|check-size-test\.sh)", (), ()),
 )
 
+WORDS_RULE = r"contracts/i18n\.json|hack/words\.py"
+
 CRATE_FILE_RULES = (
     (
-        r".*/i18n/.*|.*/tests/snapshots/.*|crates/kernel/src/export/message-cases\.json|products/demo/brand/.*",
+        r".*/tests/snapshots/.*|crates/kernel/src/export/message-cases\.json|products/demo/brand/.*",
         ("frontend",),
     ),
     (r"products/import/(?:reader|tests/fixtures)/.*", ("import_reader",)),
@@ -107,6 +109,8 @@ def changed_by_path(path, crates, flags):
             if re.fullmatch(pattern, path):
                 flags.update(extra)
         return {max(owners, key=lambda name: len(crates[name]["dir"]))}
+    if re.fullmatch(WORDS_RULE, path):
+        return None
     for pattern, names, extra in PATH_RULES:
         if re.fullmatch(pattern, path):
             flags.update(extra)
@@ -356,7 +360,9 @@ def self_test():
         "a deployed file": (on("deploy/agent.yaml"), over_kernel),
         "a fixture": (on("contracts/fixtures/boot.json"), over_kernel | {"storage", "frontend"}),
         "the dump": (on("contracts/dump/a.json"), {"rust", "lint", "rest", "frontend", "build", "binary", "browser"}),
-        "words the frontend reads": (on("crates/kernel/i18n/en.json"), over_kernel | {"frontend"}),
+        "a removed dictionary": (on("crates/kernel/i18n/en.json"), over_kernel),
+        "the translation projects": (on("contracts/i18n.json"), everything),
+        "the download of the words": (on("hack/words.py"), everything),
         "the import reader": (
             on("products/import/reader/read-mgr5.py"),
             every_crate | {"import", "import_reader"},

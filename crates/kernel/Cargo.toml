@@ -25,6 +25,7 @@ ipnet = { workspace = true }
 jsonschema = { workspace = true }
 keel-sdk = { workspace = true }
 keel-types = { workspace = true }
+keel-words = { workspace = true }
 nix = { workspace = true }
 rand = { workspace = true }
 rcgen = { workspace = true }

@@ -1,0 +1,8 @@
+[package]
+name = "keel-words"
+description = "The words of the product: the build script that fetches the dictionaries git does not track before any crate compiles them"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true

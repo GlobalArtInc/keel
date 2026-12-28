@@ -59,7 +59,7 @@ pub fn missing(
     root: &Path,
     langs: &[String],
 ) -> Result<Missing, Error> {
-    let mut wanted: Vec<Required> = Catalogue::of_dump(dump, REQUIRED_LANGUAGE)?
+    let mut wanted: Vec<Required> = Catalogue::of_dictionaries(projects, root, REQUIRED_LANGUAGE)?
         .leaves()
         .into_keys()
         .map(|key| Required {
@@ -238,11 +238,9 @@ pub(super) mod tests {
 
     fn shop_projects() -> Projects {
         Projects {
-            url: "https://api.ownlate.test".to_owned(),
             projects: vec![
                 Project {
                     name: "keel-core".to_owned(),
-                    distribution: "core-key".to_owned(),
                     directories: BTreeMap::from([(
                         "crates/kernel/i18n".to_owned(),
                         vec!["keel".to_owned()],
@@ -251,7 +249,6 @@ pub(super) mod tests {
                 },
                 Project {
                     name: "keel-shop".to_owned(),
-                    distribution: "shop-key".to_owned(),
                     directories: BTreeMap::from([(
                         "products/shop/i18n".to_owned(),
                         vec![

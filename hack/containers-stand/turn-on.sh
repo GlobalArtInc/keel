@@ -101,17 +101,17 @@ turn_on() {
   [ -n "$TASK" ]
 }
 task_is_over() {
-  case $(ctl task.get "id=$TASK" | jq -r '.data.state') in
+  TOLD=$(ctl task.get "id=$TASK") || return 1
+  case $(jq -r '.data.state' <<<"$TOLD") in
     done|failed|cancelled) ;;
     *) return 1 ;;
   esac
 }
 task_ends() {
-  local told
+  TOLD=""
   eventually 600 task_is_over || true
-  told=$(ctl task.get "id=$TASK") || true
-  log "task.get: $told"
-  [ "$(jq -r '.data.state' <<<"$told")" = "$1" ]
+  log "task.get: $TOLD"
+  [ "$(jq -r '.data.state' <<<"$TOLD")" = "$1" ]
 }
 turns_on() { turn_on && task_ends "done"; }
 fails_to_turn_on() { turn_on && task_ends failed; }

@@ -45,6 +45,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
       - name: Find an open pull request of the branch into dev
         id: pull
         env:
@@ -94,7 +99,7 @@ jobs:
           docs=false
           if grep -q '^docs/' <<<"$changed"; then docs=true; fi
           contracts=false
-          if grep -qE '^(products|contracts|crates/(dbclient|host|kernel|system|types))/|(^|/)i18n/[^/]+\.json$' <<<"$changed"; then
+          if grep -qE '^(products|contracts|crates/(dbclient|host|kernel|system|types))/|(^|/)i18n/[^/]+\.json$|^hack/words\.py$' <<<"$changed"; then
             contracts=true
           fi
           kernel_snapshots=false
@@ -191,6 +196,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
@@ -270,6 +280,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
@@ -340,6 +355,7 @@ jobs:
             done
           if [ -n "$(git status --porcelain -- contracts/dump)" ]; then
             cp -r --parents contracts/dump "$out"
+            rm -rf "$out"/contracts/dump/*/i18n
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
           head -n 100 <<<"$changes"
@@ -373,6 +389,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up the frontend toolchain
         uses: ./.github/actions/frontend-setup

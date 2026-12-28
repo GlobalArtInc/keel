@@ -8,7 +8,7 @@ the work are in [CLAUDE.md](../../CLAUDE.md), the order of the work in [plan.md]
 ```
 crates/      keel-types, keel-sdk, keel-kernel, keel-system, keel-testkit, keel-conformance,
              keel (the facade), keel-dev (crates/dev: types, descriptors, views share, openapi,
-             and crates/dev/src/i18n with extract, missing and pull), keel-host, keel-host-agent,
+             and crates/dev/src/i18n with extract and missing), keel-host, keel-host-agent,
              keel-release (the release manifest, its signature and the keys), keel-client (the
              Rust client of the wire contract)
 products/    demo, dns (KeelDNS), panel (KeelPanel) — one bundle (lib crate) each
@@ -33,11 +33,70 @@ integrations/
              cert-manager: the DNS-01 webhook of cert-manager, a Go module of its own
 ```
 
+## The words
+
+The dictionaries `<directory>/en.json` and `ru.json` of the directories `contracts/i18n.json` names
+are not in git, and neither are the `i18n/` catalogues of `contracts/dump/`. Their one source is the
+published releases of the translation projects in OwnLate. `cargo build` brings them: the build
+script of `keel-words` runs `hack/words.py --missing-only`, which asks nobody when every dictionary
+is here and otherwise writes the missing ones and leaves the others as they are. When some are here,
+the missing ones come from the releases the checkout started from, whose answers are under
+`target/words/`; when none is here, or nothing says where the checkout started, from the latest ones.
+To take a newer release, or to have the words before a step cargo takes no part in, such as the
+frontend tests, run
+
+```
+python3 hack/words.py
+```
+
+It needs Python 3.9 and no token, downloads the latest release of every project, writes the
+dictionaries and the catalogues of the dump and keeps the answers as
+`target/words/<project>.json`; when anything is wrong with any release, a directory without a single
+`en` or `ru` text included, it writes nothing. The
+catalogues it writes hold every dictionary; `hack/descriptors.sh` replaces them with what the binary
+serves. `--from <directory>`, or `KEEL_WORDS_FROM` with an absolute path, takes the releases from
+such a directory instead of the network. `KEEL_OWNLATE_URL` replaces the address of the service.
+
+- A new or changed text is created in OwnLate and published before the CI run that needs it: CI
+  takes the latest release of that moment.
+- A run that failed for a missing text is started again, once the text is published, with
+  `Re-run all jobs`; `Re-run failed jobs` takes the artifact `words` of the first attempt.
+- To draft a text, edit the dictionaries and build. `python3 hack/words.py --changed` writes nothing
+  and prints per project what the dictionaries changed against the releases in `target/words/`: the
+  texts, a language the text is missing in with an empty one, and under `gone` the keys no dictionary
+  holds any more. That is what to import into OwnLate. A key that changed both here and in the latest
+  release is listed under `conflicts` instead, with the three texts, to be settled by hand. Without
+  the answers in `target/words/`, after `cargo clean` for one, it refuses. The next plain run
+  overwrites the local edits.
+- A change of a text a test quotes goes with the change of the test. Publish it right before the run
+  of that pull request: every other branch takes the new text too and fails until it has the change
+  of the test.
+- A release is shared by every branch. A key whose prefix no directory of `contracts/i18n.json`
+  claims is skipped and named in one line, since another branch may have published it; a key this
+  branch needs and lost that way is reported by `keel-dev i18n missing`. A new directory lands in
+  `contracts/i18n.json` with its two paths in `.gitignore`. A key is removed from OwnLate only when
+  no branch reads it.
+- `python3 hack/words.py --versions <directory>` builds with earlier words: it fetches exactly the
+  releases the answers in the directory name. A release of Keel keeps its answers as the artifact
+  `words-releases` and prints the versions in the summary of the run.
+- `python3 hack/words.py --keeps <directory>` refuses releases that lost a key the answers in the
+  directory hold, retired keys aside.
+
+CI downloads the words once in a run through the action `.github/actions/words`: its mode `fetch`
+runs `hack/words.py`, keeps `target/words` in the cache and hands it out as the artifact `words`,
+its mode `use` takes that artifact and writes the words from it. When OwnLate cannot be reached or
+answers 429 or 5xx, `fetch` takes the releases of an earlier run from the cache and warns; a release
+that cannot be read as words fails the run. `release.yml` downloads them without the cache and fails
+when it cannot, or when they lost a key the artifact `words` of the last green CI run of `dev` holds;
+the artifact is kept for 14 days, and without one the release warns and goes on.
+
 ## Building and running
 
 The checks below are the ones CI runs; run them before pushing. CI runs them as parallel jobs. The
-first, `scope`, always runs `hack/ci-scope.py --self-test`, `hack/check-vocabulary.sh --self-test`,
-`hack/check-vocabulary.sh` and `hack/check-docs.sh`, and decides which of the other jobs run: a push
+first, `scope`, downloads the words, always runs `hack/ci-scope.py --self-test`, `hack/words.py
+--self-test`,
+`hack/check-vocabulary.sh --self-test`, `hack/check-vocabulary.sh` and `hack/check-docs.sh`, and
+decides which of the other jobs run: a push
 to `dev` runs all of them, a pull request only those its files can break. `hack/ci-scope.py <base>`
 prints that decision. A file inside a crate counts for the crate and for every crate that depends on
 it, a change of `Cargo.lock` is followed from the changed packages up to the crates of the
@@ -82,6 +141,7 @@ cargo fmt --all --check
 pnpm install --frozen-lockfile
 pnpm build
 cargo clippy --workspace --all-targets -- -D warnings
+hack/words.py --self-test
 cargo run -p keel-dev -- types --out contracts/schema --check
 hack/check-deps.sh
 ```
@@ -171,7 +231,9 @@ pnpm test-storybook
 ```
 
 The job `rehearsal` builds the shell and then `bin/keel` in a throwaway workspace whose `dns`
-module crates come from the pushed revision by git:
+module crates come from the pushed revision by git. Its `[patch]` gives them the `keel-words` of
+the checkout, so the script brings the dictionaries into the revision's checkout itself; a consumer
+without such a patch gets `keel-words` from the same checkout as the crates and needs no step:
 
 ```
 pnpm install --frozen-lockfile
@@ -183,11 +245,12 @@ hack/check-test-databases.sh
 `pnpm generate` writes what the repository commits and `git diff --exit-code` holds current: the
 TypeScript wire types from `contracts/schema/`, `contracts/icons.json` from the phoenix icon set and
 the `KEEL_BOOT` fixtures of `@globalart/keel/testing`. `hack/descriptors.sh` starts the built binary
-on a fresh database, checks `contracts/dump/` against its answers per level, checks
+on a fresh database, checks `contracts/dump/` against its answers per level, holds every `en` and
+`ru` text it answers to the dictionaries in the place of the catalogues git does not hold, checks
 `contracts/openapi.json` against the dump and prints the custom-views share per product and for the
 composition, failing above 20 %; `KEEL_UPDATE_DUMP=1` rewrites the dump and the document after a
 reviewed change. `cargo run -p keel-dev -- i18n missing --dump contracts/dump` derives every key the
-descriptors of the dump emit and fails on one the committed dictionaries do not translate in `en` or
+descriptors of the dump emit and fails on one the dictionaries do not translate in `en` or
 `ru`. `hack/e2e.sh` prepares a site the same way, with an admin, a reseller and a user, an email
 channel to a mail catcher (`KEEL_TEST_SMTP_URL` and `KEEL_TEST_SMTP_API`, or a container the script
 starts through podman or docker) and an overdue todo whose problem the poll job raises, and runs the
@@ -218,7 +281,9 @@ builder. `hack/check-docs.sh` holds the documents to the code: the names M1 to M
 found under `docs/design/` and under `crates/`, `products/` or `frontend/libs/keel`, every Rust
 test, Jest and Playwright spec and command the M1 to M6 exit checklists of `docs/plan.md` cite
 exists, and the lists above, the "How we work" section of the plan and `ci.yml` name the same
-commands. The job `lint` ends with `cargo-semver-checks` against the facade crate `keel`, and the job
+commands. The job `lint` ends with `cargo-semver-checks` against the facade crate `keel`, whose baseline, a
+checkout of an earlier commit, gets its dictionaries from the releases of the run through
+`KEEL_WORDS_FROM`, and the job
 `system` runs the `keel-system` matrix, `cargo clippy` and `cargo test -p keel-system
 --no-default-features --features <set>` over twenty-two sets: each of the thirteen modules alone
 (`auth`, `settings`, `audit`, `tasks`, `cron`, `notify`, `webhooks`, `update`, `backup`, `stats`,
@@ -234,8 +299,7 @@ job `rehearsal` proves that the `dns` module crates build and pass their tests w
 them from a git revision instead of the workspace, and that a module crate reaching another
 workspace path is refused. On a push to `dev` or `main` the Build workflow
 builds the musl release of the binary with the frontend, measures it with `hack/check-size.sh` against the cap in
-`hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
-refreshed the dictionaries when the translation token is present. On a push to `main` it also compiles the
+`hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact. On a push to `main` it also compiles the
 workspace into the build cache `task`, the one the jobs of `Task check` restore and never write,
 since a branch reads only its own caches and those of `main`. The key of a build cache does not take
 the profiles of `Cargo.toml` into account. After a change of a profile raise `prefix-key` in
