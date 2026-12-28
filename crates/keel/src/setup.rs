@@ -493,6 +493,9 @@ impl<'a> Setup<'a> {
         if is_started && !is_running {
             self.turn("start", unit)?;
         } else if is_stale && !is_down {
+            if service.refresh == Refresh::Restart && !self.asked.check {
+                self.mark(unit, START)?;
+            }
             self.turn(service.refresh.verb(), unit)?;
         } else if is_down {
             self.say(&format!(

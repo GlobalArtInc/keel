@@ -601,6 +601,7 @@ grep -qx "$3" "$here/installed" 2>/dev/null && echo installed || exit 1
   is-active) [ -e "$here/$2.active" ] && echo active || echo inactive ;;
   *)
     echo "$1 $2" >>"$here/log"
+    [ ! -e "$here/$1-fails" ] || { rm "$here/$2.active"; exit 1; }
     case $1 in
       enable) : >"$here/$2.enabled" ;;
       start) : >"$here/$2.active" ;;
@@ -889,6 +890,21 @@ reload postfix.service
             turned()[1..],
             ["enable postfix.service", "start postfix.service"]
         );
+    }
+
+    #[test]
+    fn a_dovecot_that_did_not_come_back_is_started_by_the_repeat() {
+        let room = Room::with_mail();
+        room.put("restart-fails", "");
+        let failed = room.run(APPLY);
+        assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
+        assert!(!room.path("dovecot.service.active").exists());
+        room.run(APPLY).unwrap();
+        assert!(room.path("dovecot.service.active").exists());
+        let log = room.read("log");
+        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\n";
+        assert!(log.ends_with(end), "{log}");
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
 
     #[test]

@@ -475,10 +475,11 @@ the check itself broke, and 2 that the command line is not known.
   worker of the agent does, passes `--turn-on` when a person asked to turn the product on, to the
   check as well.
 - **A running service** is reloaded or restarted when a file of it was written, and only then.
-- **A run that was cut short is made good.** Before a file is replaced or a package installed, a
-  mark for the service is made in `/run/keel-setup`, and it is removed when the service has taken the
-  change or the file is put back; so a repeat reloads or starts what the earlier run did not get to.
-  A service that was disabled in between is not started.
+- **A run that was cut short is made good.** Before a file is replaced, a package installed or a
+  running service restarted, a mark for the service is made in `/run/keel-setup`, and it is removed when
+  the service has taken the change or the file is put back; so a repeat reloads or starts what the
+  earlier run did not get to, and starts what did not come back from the restart. A service that is not
+  enabled is not started then.
 - **Files of others.** A file is replaced by a rename, with its owner and mode kept, and only while it
   holds what the setup has read; a new one never takes the place of a file that appeared meanwhile.
   A directory that is there is left as it is.
