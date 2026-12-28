@@ -22,6 +22,8 @@ const CREATE: &str = "INSERT INTO cluster_authority \
     ON CONFLICT (state) WHERE state = 'current' DO NOTHING";
 const LOSE: &str = "UPDATE cluster_authority SET state = 'lost', retired_at = $2 \
     WHERE id = $1 AND state = 'current'";
+const RETIRE: &str = "UPDATE cluster_authority SET state = 'retired', retired_at = $2 \
+    WHERE id = $1";
 const LOST: &str = "SELECT id FROM cluster_authority WHERE state = 'lost' \
     AND NOT EXISTS (SELECT 1 FROM cluster_authority WHERE state = 'current') \
     ORDER BY retired_at DESC, id DESC LIMIT 1";
@@ -42,12 +44,11 @@ impl Authorities {
     }
 
     pub async fn current(&self, db: &Db, now: DateTime<Utc>) -> Result<Option<Current>> {
-        let Some(row) = authority::Entity::find()
-            .filter(authority::Column::State.eq(authority::CURRENT))
-            .lock(LockType::NoKeyUpdate)
-            .one(db)
-            .await?
-        else {
+        let found = match held(db).await? {
+            None => held(db).await?,
+            found => found,
+        };
+        let Some(row) = found else {
             return Ok(None);
         };
         match self.opened(&row) {
@@ -97,12 +98,35 @@ impl Authorities {
             .ok_or_else(|| KeelError::internal(ERROR_AUTHORITY))
     }
 
+    pub async fn replace(&self, tx: &Db, now: DateTime<Utc>) -> Result<Current> {
+        transaction(tx)?;
+        let retired = self
+            .current(tx, now)
+            .await?
+            .ok_or_else(|| KeelError::conflict(ERROR_AUTHORITY))?;
+        tx.execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            RETIRE,
+            [retired.id.into(), now.into()],
+        ))
+        .await?;
+        self.ensure(tx, now).await
+    }
+
     fn opened(&self, row: &authority::Model) -> Result<Authority> {
         let key = String::from_utf8(self.cipher.open(&row.key_enc.0)?)
             .map(Secret::new)
             .map_err(|_| KeelError::internal(ERROR_AUTHORITY))?;
         Authority::open(&self.instance.to_string(), &row.certificate, key.expose()).map_err(broken)
     }
+}
+
+async fn held(db: &Db) -> Result<Option<authority::Model>> {
+    Ok(authority::Entity::find()
+        .filter(authority::Column::State.eq(authority::CURRENT))
+        .lock(LockType::NoKeyUpdate)
+        .one(db)
+        .await?)
 }
 
 pub(super) fn broken(error: keel_link::pki::PkiError) -> KeelError {

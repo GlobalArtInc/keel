@@ -39,7 +39,14 @@ backup = [
   "dep:tracing",
   "dep:zeroize",
 ]
-cluster = ["auth", "notify", "dep:keel-link", "dep:tokio", "dep:tracing"]
+cluster = [
+  "auth",
+  "notify",
+  "dep:keel-link",
+  "dep:rand",
+  "dep:tokio",
+  "dep:tracing",
+]
 cron = ["dep:croner", "dep:tokio", "dep:tracing"]
 peers = [
   "auth",

@@ -2,6 +2,7 @@ CREATE TABLE cluster_state (
     id          SMALLINT PRIMARY KEY CHECK (id = 1),
     term        BIGINT NOT NULL,
     restored_at TIMESTAMPTZ,
+    replaced_by BIGINT,
     settled     BOOLEAN NOT NULL DEFAULT false
 );
 
@@ -51,6 +52,7 @@ CREATE TABLE cluster_admission (
     fingerprint TEXT,
     facts_json  JSONB,
     addr        TEXT,
+    products    TEXT[] NOT NULL,
     keep        BOOLEAN NOT NULL,
     expires_at  TIMESTAMPTZ NOT NULL,
     created_at  TIMESTAMPTZ NOT NULL,

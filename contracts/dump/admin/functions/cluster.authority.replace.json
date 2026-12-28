@@ -1,0 +1,36 @@
+{
+  "keel": 1,
+  "name": "cluster.authority.replace",
+  "module": "cluster",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Typed",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 260
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "title": "Replaced",
+    "type": "object",
+    "properties": {
+      "fingerprint": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "fingerprint"
+    ]
+  }
+}
