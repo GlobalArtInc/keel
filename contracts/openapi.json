@@ -8590,6 +8590,15 @@
                         "waits": {
                           "type": "boolean"
                         },
+                        "products": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "mode": {
                           "type": "string"
                         },
@@ -8725,6 +8734,15 @@
                         "waits": {
                           "type": "boolean"
                         },
+                        "products": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "mode": {
                           "type": "string"
                         },
@@ -8842,7 +8860,7 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Card",
+                      "title": "Detail",
                       "type": "object",
                       "properties": {
                         "id": {
@@ -8859,6 +8877,15 @@
                         },
                         "waits": {
                           "type": "boolean"
+                        },
+                        "products": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
                         },
                         "mode": {
                           "type": "string"
@@ -8903,6 +8930,12 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "held": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ClusterNodeHeld"
+                          }
                         }
                       },
                       "required": [
@@ -8911,7 +8944,8 @@
                         "kind",
                         "state",
                         "mode",
-                        "createdAt"
+                        "createdAt",
+                        "held"
                       ]
                     },
                     "meta": {
@@ -9235,6 +9269,15 @@
                         "waits": {
                           "type": "boolean"
                         },
+                        "products": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "mode": {
                           "type": "string"
                         },
@@ -9287,6 +9330,86 @@
                         "state",
                         "mode",
                         "createdAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/cluster.node.remove": {
+      "post": {
+        "operationId": "cluster.node.remove",
+        "tags": [
+          "cluster"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Named",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Removed",
+                      "type": "object",
+                      "properties": {
+                        "removed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "removed"
                       ]
                     },
                     "meta": {
@@ -9375,6 +9498,15 @@
                         },
                         "waits": {
                           "type": "boolean"
+                        },
+                        "products": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
                         },
                         "mode": {
                           "type": "string"
@@ -9516,6 +9648,15 @@
                         },
                         "waits": {
                           "type": "boolean"
+                        },
+                        "products": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
                         },
                         "mode": {
                           "type": "string"
@@ -73161,6 +73302,15 @@
           "waits": {
             "type": "boolean"
           },
+          "products": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
           "mode": {
             "type": "string"
           },
@@ -73203,6 +73353,33 @@
           "state",
           "mode",
           "createdAt"
+        ]
+      },
+      "ClusterNodeHeld": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "blocks": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "blocks"
         ]
       },
       "ClusterNodeRequest": {

@@ -29,7 +29,7 @@
     }
   },
   "result": {
-    "title": "Card",
+    "title": "Detail",
     "type": "object",
     "properties": {
       "id": {
@@ -46,6 +46,15 @@
       },
       "waits": {
         "type": "boolean"
+      },
+      "products": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        }
       },
       "mode": {
         "type": "string"
@@ -90,6 +99,12 @@
             "type": "null"
           }
         ]
+      },
+      "held": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterNodeHeld"
+        }
       }
     },
     "required": [
@@ -98,7 +113,8 @@
       "kind",
       "state",
       "mode",
-      "createdAt"
+      "createdAt",
+      "held"
     ],
     "$defs": {
       "Id": {
@@ -181,6 +197,33 @@
           "version",
           "arch",
           "boot"
+        ]
+      },
+      "ClusterNodeHeld": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "blocks": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "blocks"
         ]
       }
     }
