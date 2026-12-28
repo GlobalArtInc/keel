@@ -127,15 +127,23 @@ export interface SummaryLine {
       border-radius: 15px;
       outline: none;
     }
-    .range:hover {
-      background-color: var(--phx-tonal-hover, var(--phx-tonal));
+    @media (hover: hover) {
+      .range:hover {
+        background-color: var(--phx-tonal-hover, var(--phx-tonal));
+      }
     }
     .range:focus-visible {
       outline: var(--phx-focus-ring);
       outline-offset: 2px;
     }
-    .range_on,
-    .range_on:hover {
+    @media (hover: hover) {
+      .range_on:hover {
+        font-weight: 500;
+        color: var(--phx-ink-inverse);
+        background-color: var(--phx-accent);
+      }
+    }
+    .range_on {
       font-weight: 500;
       color: var(--phx-ink-inverse);
       background-color: var(--phx-accent);

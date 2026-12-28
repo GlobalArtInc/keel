@@ -298,7 +298,11 @@ let lists = 0;
     .option.selected {
       background-color: var(--phx-accent-soft);
     }
-    .option:hover,
+    @media (hover: hover) {
+      .option:hover {
+        background-color: var(--phx-surface-hover);
+      }
+    }
     .box:focus-within .option.active {
       background-color: var(--phx-surface-hover);
     }

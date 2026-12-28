@@ -818,7 +818,11 @@ function totalOf(sent: Sent): number {
       background-color: transparent;
       border-radius: var(--phx-radius-small);
     }
-    phx-form-section ::ng-deep .header:hover,
+    @media (hover: hover) {
+      phx-form-section ::ng-deep .header:hover {
+        background-color: transparent;
+      }
+    }
     phx-form-section ::ng-deep .header:focus-visible {
       background-color: transparent;
     }

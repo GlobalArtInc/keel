@@ -181,7 +181,11 @@ export function offerOf(offered: OfferedMethods, page: PageAddress): SignInOffer
       outline: none;
       transition: background-color var(--phx-transition-fast);
     }
-    .way:hover,
+    @media (hover: hover) {
+      .way:hover {
+        background-color: var(--phx-tonal-hover);
+      }
+    }
     .way:focus-visible {
       background-color: var(--phx-tonal-hover);
     }

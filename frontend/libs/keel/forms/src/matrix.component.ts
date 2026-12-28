@@ -149,8 +149,10 @@ interface MatrixLine {
       min-height: 46px;
       border-top: 1px solid var(--phx-line);
     }
-    .row:hover {
-      background-color: var(--phx-surface);
+    @media (hover: hover) {
+      .row:hover {
+        background-color: var(--phx-surface);
+      }
     }
     .row__name {
       min-width: 0;

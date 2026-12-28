@@ -86,7 +86,11 @@ import { injectAside } from './aside';
       background-color: transparent;
       border-radius: var(--phx-radius-small);
     }
-    phx-content-toggle ::ng-deep .header:hover,
+    @media (hover: hover) {
+      phx-content-toggle ::ng-deep .header:hover {
+        background-color: transparent;
+      }
+    }
     phx-content-toggle ::ng-deep .header:focus-visible {
       background-color: transparent;
     }

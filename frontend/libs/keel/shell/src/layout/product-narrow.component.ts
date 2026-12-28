@@ -266,9 +266,11 @@ interface KnownList {
     .found {
       color: var(--phx-accent-text);
     }
-    .found:hover,
-    .option:hover {
-      background-color: var(--phx-surface-hover);
+    @media (hover: hover) {
+      .found:hover,
+      .option:hover {
+        background-color: var(--phx-surface-hover);
+      }
     }
     .option[aria-selected='true'] {
       background-color: var(--phx-selected);

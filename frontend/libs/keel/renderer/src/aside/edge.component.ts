@@ -37,7 +37,11 @@ interface Grip {
         width: 16px;
       }
     }
-    :host(:hover),
+    @media (hover: hover) {
+      :host(:hover) {
+        background: var(--phx-border);
+      }
+    }
     :host(.held) {
       background: var(--phx-border);
     }

@@ -51,8 +51,10 @@ export interface TileView {
       border-radius: 12px;
       outline: none;
     }
-    .tile:hover {
-      background-color: var(--phx-selected);
+    @media (hover: hover) {
+      .tile:hover {
+        background-color: var(--phx-selected);
+      }
     }
     .tile:focus-visible {
       outline: var(--phx-focus-ring);

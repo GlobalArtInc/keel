@@ -889,6 +889,7 @@ describe('the page of an object', () => {
       const held = find(selector);
       expect(held?.getAttribute('tabindex')).toBe('0');
 
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
       held?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
       await new Promise((done) => setTimeout(done, 200));
       await settle(fixture);
