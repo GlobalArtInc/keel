@@ -74,10 +74,8 @@ macro_rules! frozen {
 }
 
 const BEAT: &str = concat!(
-    while_it_holds_its_certificate!(
-        "seen_at = $4, lost_at = NULL, reason = NULL, agent_up = $5, clock_ms = $6"
-    ),
-    " RETURNING ",
+    while_it_holds_its_certificate!("seen_at = $4, agent_up = $5, clock_ms = $6"),
+    " AND link.lost_at IS NULL RETURNING ",
     frozen!()
 );
 const PROVEN: &str = concat!(

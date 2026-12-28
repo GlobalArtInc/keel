@@ -644,6 +644,23 @@ async fn what_comes_late_from_a_session_whose_number_was_overtaken_changes_nothi
 }
 
 #[tokio::test]
+async fn a_signal_that_reaches_the_database_after_the_end_of_its_session_does_not_undo_it() {
+    let panel = Panel::open().await;
+    let disk = Disk::new(&panel.harness, "alpha").await;
+    let (_node, session) = panel.stands_still(&disk).await;
+    let ended = "UPDATE cluster_link SET lost_at = now(), reason = 'stopped', agent_up = false";
+    execute(&panel.harness, ended).await;
+    let late = panel
+        .keeper
+        .beat(&disk.id.to_string(), &session, &beat())
+        .await;
+    assert_eq!(late, Beaten::Close("replaced".to_owned()));
+    let link = "SELECT concat_ws(' ', agent_up, lost_at IS NOT NULL, reason) FROM cluster_link";
+    assert_eq!(rows(&panel.harness, link).await, ["f t stopped"]);
+    panel.finish().await;
+}
+
+#[tokio::test]
 async fn facts_the_database_did_not_take_are_kept_and_only_a_difference_wakes_the_readers() {
     let panel = Panel::open().await;
     let disk = Disk::new(&panel.harness, "alpha").await;
