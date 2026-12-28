@@ -22,9 +22,7 @@ const context = await browser.newContext({
 });
 
 function rowOf(page) {
-  return page
-    .locator(`${LIST} phx-list-table .body [role="row"]`)
-    .filter({ has: page.locator('[data-column="name"]', { hasText: NAME }) });
+  return page.locator(`${LIST} [role="row"]`).filter({ hasText: NAME });
 }
 
 async function components(size) {
@@ -52,7 +50,7 @@ async function login() {
 
 async function shootConfirmation(size) {
   const page = await components(size);
-  await rowOf(page).locator('.cell_check label').click();
+  await rowOf(page).locator('.cell_check label, .card__check label').click();
   await page.locator(`${LIST} phx-toolbar button[data-action="on_install"]`).click();
   await page.getByRole('alertdialog').locator('.item').first().waitFor();
   await page.setViewportSize(size);
