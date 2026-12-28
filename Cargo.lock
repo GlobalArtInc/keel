@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "keel-words"
-version = "0.8.0-rc.66"
+version = "0.8.0-rc.67"
 
 [[package]]
 name = "lazy_static"
