@@ -8,10 +8,12 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
 clap = { workspace = true }
 keel-client = { workspace = true }
 keel-host-agent = { workspace = true }
 keel-kernel = { workspace = true }
+keel-link = { workspace = true }
 keel-release = { workspace = true }
 keel-sdk = { workspace = true }
 keel-types = { workspace = true }
@@ -31,6 +33,7 @@ zstd = { workspace = true }
 [dev-dependencies]
 axum = { workspace = true }
 keel-host = { workspace = true }
+keel-link = { workspace = true, features = ["testing"] }
 keel-system = { workspace = true, features = ["auth", "settings", "tasks", "cron", "notify", "webhooks", "audit", "update", "backup", "peers", "svc", "stats"] }
 keel-testkit = { workspace = true }
 rustls = { workspace = true }

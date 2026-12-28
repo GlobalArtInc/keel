@@ -3,6 +3,7 @@ Description=keel privileged code path
 Documentation=https://github.com/GlobalArtInc/keel
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

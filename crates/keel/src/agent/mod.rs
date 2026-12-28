@@ -1,4 +1,6 @@
 mod console;
+mod identity;
+pub(crate) mod link;
 mod status;
 mod tool;
 

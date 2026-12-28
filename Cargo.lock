@@ -2276,12 +2276,14 @@ dependencies = [
 name = "keel"
 version = "0.8.0-rc.68"
 dependencies = [
+ "async-trait",
  "axum",
  "clap",
  "keel-client",
  "keel-host",
  "keel-host-agent",
  "keel-kernel",
+ "keel-link",
  "keel-release",
  "keel-sdk",
  "keel-system",

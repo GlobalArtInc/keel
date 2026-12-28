@@ -1265,7 +1265,63 @@ belongs to its session: one that comes late from a former session changes nothin
 
 ## The node service
 
-Written with its step.
+`keel-link.service` runs `keel link` as the user `keel` and holds the link from the side of the node. It
+has no rights of root: what a panel asks for goes through `agent.sock`, and the agent decides. Started by
+root, the command refuses. The service needs three things and reads each of them once, at its start:
+
+| What | From |
+|------|------|
+| `node.yaml` | the copy systemd hands over with `LoadCredential=`, in `$CREDENTIALS_DIRECTORY`; the file itself stays root's |
+| `identity.json` | `/var/lib/keel-link`, mode 0700, where nobody but `keel` looks |
+| the socket of the agent | `/run/keel/agent.sock`; the service starts without it and asks again |
+
+**The identity.** `identity.json` is written by the enrolment and then by the service alone:
+
+```json
+{ "version": 1, "instance": "01J…", "node": "01J…", "term": 3, "session": 17, "proof": "3.…",
+  "root": "-----BEGIN CERTIFICATE…", "current": { "key": "…", "certificate": "…" }, "next": null }
+```
+
+`next` is `{ key, certificate }` during a renewal, with `certificate` empty until the panel has issued it.
+The numbers `instance` and `node` are in capitals. The file has the mode 0600 and the owner of its
+directory; one that others may read, a symbolic link and one of another version are refused, and a field
+this version does not know is skipped. The message of a refusal names the line and the column and never the
+text. It is replaced whole: a new file is written and synced, renamed over the old one, and the directory is
+synced. When the new identity has a root with another key, or another node, the number of the session and its
+proof start from nothing, because they belong to the authority and to the node that got them.
+
+The service does not start when the fingerprint of `root` is not the `ca` of `node.yaml`, when the numbers of
+the two files differ, or when a certificate does not fit its key, its node or the root. So a changed `ca`
+stops the link rather than being passed over, and whoever took over the account `keel` cannot lead the node
+to another authority without root.
+
+**The state.** `state.json` beside it says what became of the link, for `keel agent status`:
+
+```json
+{ "version": 1, "connected": false, "since": 1800000000000, "reason": "the panel revoked this node" }
+```
+
+`since` is in milliseconds and stays while `connected` does, across a restart of the service too. The reason
+is one of a start that failed, a break or a refusal; the stop of the service does not take the place of a
+refusal. The file is written only when something in it changes.
+
+**The agent.** The service asks `host.node.facts` and passes on `host.panel.seen` with the number of the node.
+Any answer counts as an agent that is there, `host.error.io` among them. A revocation is told until the agent
+has answered, for up to 5 seconds, and again after the next refusal. What the agent did wrong is in the
+journal once and not every ten seconds; keys and proofs are in neither the journal nor the output.
+
+**A new certificate that has to wait.** When the panel answers `waiting` to the new certificate, the service
+shows the former one at once. If that is recorded, the new one is forgotten. If the former one is to wait as
+well, the service stays with it: each certificate shown would otherwise replace the request of the other, and
+the administrator would approve one that is gone. After any other refusal the service pauses as after every
+refusal and returns to the new one.
+
+**The unit.** systemd hears that the service is ready once the files are read, not when the panel answers: a
+panel that is switched off is no reason to start the node again. It is restarted after 2 seconds however often
+it ends, `keel-privileged.service` too (`StartLimitIntervalSec=0`), since a unit systemd has given up on cuts
+the node off. `StateDirectory=` and `RuntimeDirectory=` are `keel-link` with the modes 0700 and 0711, and the
+rest of the limits are those of `keel.service`, without its capability. The unit is enabled by the enrolment,
+and on the server of a panel it stays off.
 
 ## Renewal
 

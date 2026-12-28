@@ -115,7 +115,8 @@ modules `auth`, `settings` and `audit` and the `demo` bundle, and since M2 the s
 `embed_frontend!`.
 
 On a host the binary is one installation with the subcommands `serve`, `ctl`, `product`,
-`privileged`, `agent`, `migrate`, `update`, `backup`, `restore`, `doctor` and `support-bundle`.
+`privileged`, `agent`, `migrate`, `update`, `backup`, `restore`, `doctor`, `support-bundle` and,
+on a node of a cluster, `link`.
 Which bundles are enabled is recorded in the installation's database: `install.sh --product panel`
 enables one on a clean host, `keel product enable panel` on an existing installation, and
 `keel product disable` stops loading the product's modules and leaves their tables in place as

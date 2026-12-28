@@ -248,7 +248,7 @@ check "keel.service runs as keel" test "$(unit_value keel.service User)" = "keel
 check "keel.service is Type=notify" test "$(unit_value keel.service Type)" = "notify"
 check "keel.service is watched every 60 s" test "$(unit_value keel.service WatchdogSec)" = "60"
 check "keel.service takes notifications from the main process" test "$(unit_value keel.service NotifyAccess)" = "main"
-check "keel-containers.service alone of the other units is Type=notify" test "$(grep -l '^Type=notify$' deploy/systemd/keel-*.service | tr '\n' ' ')" = "deploy/systemd/keel-containers.service "
+check "keel-containers.service and keel-link.service alone of the other units are Type=notify" test "$(grep -l '^Type=notify$' deploy/systemd/keel-*.service | tr '\n' ' ')" = "deploy/systemd/keel-containers.service deploy/systemd/keel-link.service "
 check "keel-containers.service sets the port rules before an engine and the agent start" test "$(unit_value keel-containers.service Before)" = "docker.service keel-podman.service keel-privileged.service podman-restart.service"
 check "uninstall.sh removes the units of the containers" grep -qxF 'CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)' deploy/uninstall.sh
 check "uninstall.sh stops the containers before it removes their port rules" test "$(grep -n 'stop_containers_of "\$engine"' deploy/uninstall.sh | cut -d: -f1)" -lt "$(grep -n 'nft delete table inet "\$CONTAINER_TABLE"' deploy/uninstall.sh | cut -d: -f1)"
@@ -269,8 +269,12 @@ check "host-vm.sh --help prints the usage and exits 0" prints_usage hack/host-vm
 check "host-vm.sh proves the refusal outside file_roots in the journal" grep -qF 'check "the refusal is in the journal with its request id"' hack/host-vm.sh
 check "host-vm.sh proves the rollback of a broken template without downtime" grep -qF 'check "$NAMED_UNIT was not restarted"' hack/host-vm.sh
 check "host-vm.sh proves the user inside the uid range" grep -qF 'check "the uid $uid is inside the uid range of the policy"' hack/host-vm.sh
-check "keel.service alone drops privileges with NoNewPrivileges" test "$(grep -l '^NoNewPrivileges=yes$' deploy/systemd/* | tr '\n' ' ')" = "deploy/systemd/keel.service "
-check "the kernel unit is the only one that is not root" test "$(grep -L '^User=root$' deploy/systemd/*.service | tr '\n' ' ')" = "deploy/systemd/keel.service "
+check "keel.service and keel-link.service alone drop privileges with NoNewPrivileges" test "$(grep -l '^NoNewPrivileges=yes$' deploy/systemd/* | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel.service "
+check "the kernel unit and the link of a node are the only ones that are not root" test "$(grep -L '^User=root$' deploy/systemd/*.service | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel.service "
+check "keel-link.service runs as keel" test "$(unit_value keel-link.service User)" = "keel"
+check "keel-link.service gets a copy of node.yaml from systemd" test "$(unit_value keel-link.service LoadCredential)" = "node.yaml:/etc/keel/node.yaml"
+check "keel-link.service keeps its keys in a directory of its own" test "$(unit_value keel-link.service StateDirectory) $(unit_value keel-link.service StateDirectoryMode)" = "keel-link 0700"
+check "systemd never gives up on the agent and on the link of a node" test "$(unit_value keel-privileged.service StartLimitIntervalSec) $(unit_value keel-link.service StartLimitIntervalSec)" = "0 0"
 check "update-vm.sh --help prints the usage and exits 0" prints_usage hack/update-vm.sh
 check "backup-vm.sh --help prints the usage and exits 0" prints_usage hack/backup-vm.sh
 check "install-vm.sh --help prints the usage and exits 0" prints_usage hack/install-vm.sh

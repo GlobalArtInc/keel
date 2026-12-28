@@ -164,8 +164,8 @@ fi
 echo "keel-dev graph checked"
 
 facade=$(cargo tree -p keel -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
-if [ "$facade" != "keel-client keel-host-agent keel-kernel keel-release keel-sdk keel-types " ]; then
-  echo "the facade keel depends on workspace crates other than keel-client, keel-host-agent, keel-kernel, keel-release, keel-sdk and keel-types: $facade" >&2
+if [ "$facade" != "keel-client keel-host-agent keel-kernel keel-link keel-release keel-sdk keel-types " ]; then
+  echo "the facade keel depends on workspace crates other than keel-client, keel-host-agent, keel-kernel, keel-link, keel-release, keel-sdk and keel-types: $facade" >&2
   fail=1
 fi
 echo "keel graph checked"
