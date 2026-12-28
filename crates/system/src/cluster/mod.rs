@@ -112,9 +112,10 @@ fn init(r: &mut Registrar) -> Result<()> {
             let now = clock.now();
             restore::settle(&ctx.db(), now).await?;
             restore::begin(&ctx.db(), now).await?;
-            registry.attach(clock, products);
+            registry.attach(clock.clone(), products);
             links.attach(Routing {
                 db: ctx.db(),
+                clock,
                 keel: ctx.require::<InstanceInfo>()?.keel.clone(),
                 operations: ctx.contributions::<AgentOp>().cloned().collect(),
             });

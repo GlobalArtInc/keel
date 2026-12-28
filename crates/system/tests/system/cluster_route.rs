@@ -7,6 +7,7 @@ use keel_host::api::{HostExecutor, Origin};
 use keel_link::message::{AgentState, Beat};
 use keel_link::node::Address;
 use keel_link::panel::{Beaten, Gate};
+use keel_link::pki::NodeKey;
 use keel_link::testing::Net;
 use keel_sdk::chrono::TimeDelta;
 use keel_sdk::prelude::*;
@@ -25,7 +26,8 @@ use tracing::{Dispatch, Level as Loudness};
 use tracing_subscriber::fmt::MakeWriter;
 
 use crate::cluster::{
-    PATIENCE, answered, begin, commit, composed, execute, nodes, polled, pool, rows, service,
+    PATIENCE, answered, approved, begin, commit, composed, execute, nodes, polled, pool, rows,
+    service,
 };
 use crate::cluster_links::{
     Disk, Machine, Panel, VERSION as AGENT, Writes, beat, free_port, listening, until,
@@ -106,7 +108,9 @@ impl Agent {
             loop {
                 let mut wire = BufReader::new(listener.accept().await.unwrap().0);
                 let mut line = String::new();
-                wire.read_line(&mut line).await.unwrap();
+                if wire.read_line(&mut line).await.unwrap() == 0 {
+                    continue;
+                }
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let answer = match request["args"]["image"].as_str() {
                     Some("broken") => None,
@@ -176,6 +180,7 @@ fn linked(panel: &Panel) -> Links {
     let links = Links::new(panel.registry.clone());
     links.attach(Routing {
         db: pool(&panel.harness),
+        clock: service::<dyn Clock>(&panel.harness),
         keel: "0.9.0".to_owned(),
         operations: operations().into(),
     });
@@ -332,6 +337,77 @@ async fn while_the_database_fails_the_last_known_state_counts_until_somebody_dec
     assert_eq!(answers(&links, &disk.id, LOOK).await, Ok(()));
     execute(&panel.harness, works).await;
     assert!(!node.heard("Off"));
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn a_node_the_database_closed_gets_nothing_after_the_database_fails_either() {
+    let panel = Panel::open().await;
+    let (links, agent) = (linked(&panel), Agent::start());
+    let disk = Disk::new(&panel.harness, "alpha").await;
+    let disk = disk.beside(&agent.socket).beating_once();
+    let node = panel.start(&disk, "run 1");
+    node.hears("On").await;
+    assert_eq!(answers(&links, &disk.id, LOOK).await, Ok(()));
+    for sql in [
+        "UPDATE cluster_node SET state = 'revoked'",
+        "ALTER TABLE cluster_node RENAME TO away",
+    ] {
+        execute(&panel.harness, sql).await;
+        let answer = answers(&links, &disk.id, LOOK).await;
+        assert_eq!(answer, refused(UNREACHABLE), "{sql}");
+    }
+    execute(&panel.harness, "ALTER TABLE away RENAME TO cluster_node").await;
+    assert!(!node.heard("Off"));
+    assert_eq!(agent.asked(), [LOOK]);
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn a_session_without_its_certificate_or_its_number_takes_nothing_before_its_next_beat() {
+    let panel = Panel::open().await;
+    let (links, agent) = (linked(&panel), Agent::start());
+    for (name, reason) in [("alpha", "revoked"), ("beta", "replaced")] {
+        let disk = Disk::new(&panel.harness, name).await;
+        let disk = disk.beside(&agent.socket).beating_once();
+        let node = panel.start(&disk, "run 1");
+        node.hears("On").await;
+        assert_eq!(answers(&links, &disk.id, LOOK).await, Ok(()), "{name}");
+        if reason == "revoked" {
+            let key = NodeKey::generate().unwrap();
+            approved(&panel.harness, &disk.id, &key).await.unwrap();
+        } else {
+            let later = "UPDATE cluster_link SET session_issued = session_issued + 1";
+            execute(&panel.harness, later).await;
+        }
+        let answer = answers(&links, &disk.id, LOOK).await;
+        assert_eq!(answer, refused(UNREACHABLE), "{name}");
+        node.hears(&format!("closed the session: {reason}")).await;
+    }
+    assert_eq!(agent.asked(), [LOOK, LOOK]);
+    panel.finish().await;
+}
+
+#[tokio::test]
+async fn a_tunnel_of_a_session_that_another_one_followed_meanwhile_is_given_to_nobody() {
+    let panel = Panel::open().await;
+    let (links, agent) = (linked(&panel), Agent::start());
+    let disk = Disk::new(&panel.harness, "alpha").await;
+    let disk = disk.beside(&agent.socket).beating_once();
+    let (former, session) = panel.stands_still(&disk).await;
+    let follows = async {
+        let name = disk.id.to_string();
+        panel.keeper.closed(&name, &session, "lost");
+        let later = panel.start(&former.disk(), "run 2");
+        later.hears("On").await;
+        panel.registry.changed();
+        panel.net.cables()[0].thaw();
+        later
+    };
+    let (answer, _later) = tokio::join!(answers(&links, &disk.id, LOOK), follows);
+    assert_eq!(answer, refused(UNREACHABLE));
+    assert!(agent.asked().is_empty());
+    assert_eq!(answers(&links, &disk.id, LOOK).await, Ok(()));
     panel.finish().await;
 }
 

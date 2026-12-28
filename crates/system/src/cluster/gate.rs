@@ -23,11 +23,10 @@ use super::entity::state;
 use super::nodes::{Registry, doubt};
 use super::number::{Counted, Decision, decide};
 use super::records::{self, Carried, Standing};
-use super::sessions::{Known, Live, REPLACED, Sessions};
+use super::sessions::{Known, Live, REPLACED, REVOKED, Sessions};
 use super::{begin, commit, restore, rollback};
 
 const SILENT: &str = "silent";
-const REVOKED: &str = "revoked";
 const FAREWELL: Duration = Duration::from_secs(5);
 const FORGOTTEN: Duration = Duration::from_secs(60);
 const ASKED_AGAIN: Duration = Duration::from_secs(5);
@@ -46,7 +45,9 @@ const EXPECTED: &str = "WITH valid AS ( \
         UNION ALL \
         SELECT LEAST(not_after, issued_at + INTERVAL '1 day') FROM valid \
         WHERE used_at IS NULL AND ended_as IS NULL AND ended_at IS NULL \
-    ) SELECT EXISTS (SELECT 1 FROM valid) OR EXISTS (SELECT 1 FROM waiting) AS called, \
+    ) SELECT EXISTS (SELECT 1 FROM valid) OR EXISTS (SELECT 1 FROM waiting) \
+        OR EXISTS (SELECT 1 FROM cluster_node WHERE kind = 'remote' AND removed_at IS NULL) \
+        AS called, \
         (SELECT max(until) FROM enrolling) AS until";
 const ADDRESSES: &str = "SELECT DISTINCT link.addr FROM cluster_link link \
     JOIN cluster_node node ON node.id = link.node_id \
@@ -413,6 +414,7 @@ impl Keeper {
             let known = Known {
                 decisions,
                 is_frozen,
+                is_closed: false,
             };
             self.sessions.learn(&live.session, known);
         };
@@ -619,7 +621,7 @@ impl Gate for Keeper {
     }
 }
 
-fn carried(live: &Live) -> Carried<'_> {
+pub(super) fn carried(live: &Live) -> Carried<'_> {
     Carried {
         node: live.session.node(),
         number: live.session.number(),

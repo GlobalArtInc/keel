@@ -8,7 +8,7 @@ use keel_sdk::{Db, KeelError, Result};
 
 use super::api::{ERROR_STORED, NodeKind, NodeState};
 use super::nodes::{affected, execute};
-use super::sessions::{Loss, STOPPED};
+use super::sessions::{Loss, REPLACED, REVOKED, STOPPED};
 use super::transaction;
 
 const VERSION: &str = "version";
@@ -41,11 +41,17 @@ const LEFT: &str = "UPDATE cluster_link SET lost_at = COALESCE(seen_at, $1), rea
 macro_rules! its_certificate {
     () => {
         "cluster_node node, cluster_certificate held, cluster_authority authority \
-         WHERE link.node_id = $1 AND link.session_issued = $2 \
+         WHERE link.node_id = $1 \
          AND node.id = link.node_id AND node.state = 'active' AND node.removed_at IS NULL \
          AND held.fingerprint = $3 AND held.node_id = link.node_id \
          AND held.ended_as IS NULL AND held.ended_at IS NULL AND held.not_after > $4 \
          AND authority.id = held.authority_id AND authority.state = 'current'"
+    };
+}
+
+macro_rules! its_certificate_and_number {
+    () => {
+        concat!(its_certificate!(), " AND link.session_issued = $2")
     };
 }
 
@@ -55,7 +61,7 @@ macro_rules! while_it_holds_its_certificate {
             "UPDATE cluster_link link SET ",
             $set,
             " FROM ",
-            its_certificate!()
+            its_certificate_and_number!()
         )
     };
 }
@@ -85,13 +91,15 @@ const PROVEN: &str = concat!(
 const ROUTE: &str = concat!(
     "SELECT node.kind, node.state, node.removed_at IS NOT NULL AS removed, ",
     frozen!(),
-    " FROM cluster_node node WHERE node.id = $1"
+    ", (SELECT link.session_issued = $2 FROM cluster_link link, ",
+    its_certificate!(),
+    ") AS latest FROM cluster_node node WHERE node.id = $1"
 );
 const FACTS: &str = concat!(
     "WITH present AS (SELECT link.node_id, link.agent IS DISTINCT FROM $5 \
      OR (link.facts_json - 'uptimeMs') IS DISTINCT FROM ($6 - 'uptimeMs') AS differs \
      FROM cluster_link link, ",
-    its_certificate!(),
+    its_certificate_and_number!(),
     " FOR UPDATE OF link), told AS (UPDATE cluster_link link SET agent = $5, facts_json = $6 \
      FROM present WHERE link.node_id = present.node_id) SELECT differs FROM present"
 );
@@ -107,6 +115,7 @@ pub(super) enum Standing {
 pub(super) enum Way {
     Local,
     Link { is_frozen: bool },
+    Over { reason: &'static str },
     Closed,
 }
 
@@ -263,8 +272,21 @@ async fn beats(
     Ok(recorded.map(|row| row.try_get("", "frozen")).transpose()?)
 }
 
-pub(super) async fn way(db: &Db, node: &str) -> Result<Option<Way>> {
-    let asked = Statement::from_sql_and_values(DbBackend::Postgres, ROUTE, [node.into()]);
+pub(super) async fn way(
+    db: &Db,
+    node: &str,
+    session: Option<&Carried<'_>>,
+    now: DateTime<Utc>,
+) -> Result<Option<Way>> {
+    let values = [
+        node.into(),
+        session.map(|carried| carried.number).into(),
+        session
+            .map(|carried| carried.fingerprint.to_string())
+            .into(),
+        now.into(),
+    ];
+    let asked = Statement::from_sql_and_values(DbBackend::Postgres, ROUTE, values);
     let Some(row) = db.query_one(asked).await? else {
         return Ok(None);
     };
@@ -274,8 +296,12 @@ pub(super) async fn way(db: &Db, node: &str) -> Result<Option<Way>> {
     }
     Ok(Some(match row.try_get::<String>("", "kind")?.parse()? {
         NodeKind::Local => Way::Local,
-        NodeKind::Remote => Way::Link {
-            is_frozen: row.try_get("", "frozen")?,
+        NodeKind::Remote => match row.try_get::<Option<bool>>("", "latest")? {
+            Some(true) => Way::Link {
+                is_frozen: row.try_get("", "frozen")?,
+            },
+            Some(false) => Way::Over { reason: REPLACED },
+            None => Way::Over { reason: REVOKED },
         },
     }))
 }

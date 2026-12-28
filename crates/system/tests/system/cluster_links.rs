@@ -33,13 +33,16 @@ use tokio::time::{Instant, sleep, timeout};
 
 use crate::cluster::{
     PANEL, PATIENCE, answered, approved, authorities, authority, backend, begin, commit, composed,
-    execute, invited, polled, pool, reachable, rows, service, until_somebody_waits_for, usable,
+    execute, invited, nodes, polled, pool, reachable, rows, service, until_somebody_waits_for,
+    usable,
 };
 
 const PANEL_AT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 1501);
 const NODE_AT: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1));
 const ASKED: Duration = Duration::from_millis(150);
 const NO_AGENT: &str = "/nonexistent/agent.sock";
+const OFTEN: Duration = Duration::from_millis(20);
+const ONCE: Duration = Duration::from_secs(60 * 60);
 pub(crate) const VERSION: &str = "0.9.1";
 pub(crate) const OPERATIONS: [&str; 4] = ["host.node.facts", "yard.look", "yard.pull", "yard.tail"];
 const NUMBERS: &str = "SELECT concat_ws(' ', session_issued, session_proven) FROM cluster_link";
@@ -58,6 +61,7 @@ pub(crate) struct Disk {
     session: i64,
     proof: Option<Hidden>,
     agent: PathBuf,
+    beat: Duration,
 }
 
 impl Disk {
@@ -80,6 +84,7 @@ impl Disk {
             session: 0,
             proof: None,
             agent: PathBuf::from(NO_AGENT),
+            beat: OFTEN,
         }
     }
 
@@ -98,6 +103,7 @@ impl Disk {
             session: 0,
             proof: None,
             agent: PathBuf::from(NO_AGENT),
+            beat: OFTEN,
         }
     }
 
@@ -112,12 +118,20 @@ impl Disk {
             session: 0,
             proof: None,
             agent: PathBuf::from(NO_AGENT),
+            beat: OFTEN,
         }
     }
 
     pub(crate) fn beside(&self, agent: &Path) -> Self {
         Self {
             agent: agent.to_owned(),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn beating_once(&self) -> Self {
+        Self {
+            beat: ONCE,
             ..self.clone()
         }
     }
@@ -264,7 +278,7 @@ impl Machine {
             proof: disk.proof.clone(),
             now: Arc::new(std::time::SystemTime::now),
             timing: Timing {
-                beat: Duration::from_millis(20),
+                beat: disk.beat,
                 ..Timing::default()
             },
         };
@@ -314,7 +328,7 @@ pub(crate) struct Panel {
     pub(crate) harness: Harness,
     pub(crate) keeper: Arc<Keeper>,
     pub(crate) registry: Arc<Registry>,
-    net: Net,
+    pub(crate) net: Net,
     listening: JoinHandle<()>,
 }
 
@@ -1082,36 +1096,66 @@ pub(crate) async fn listening(address: SocketAddr, builder: keel_testkit::Builde
 }
 
 #[tokio::test]
-async fn the_port_is_open_only_for_somebody_who_may_call_and_a_taken_one_stops_nothing() {
+async fn the_port_is_open_for_every_node_that_was_not_removed_and_a_taken_one_stops_nothing() {
     let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = taken.local_addr().unwrap();
     let harness = listening(address, Harness::new()).await;
+    let tx = begin(&harness).await;
+    let own = nodes(&harness).local(&tx, "panel").await.unwrap();
+    commit(tx).await;
+    let looks = |name: &str| answered(&harness, RENAME, json!({ "id": own, "name": name }));
+    let removed = "UPDATE cluster_node SET removed_at = now() WHERE kind = 'remote'";
+    looks("one").await;
+    sleep(Duration::from_millis(100)).await;
     assert!(polled(&harness, PROBLEM_LISTEN).await.is_empty());
-    let alpha = answered(&harness, INVITE, json!({ "name": "alpha" })).await;
+    answered(&harness, INVITE, json!({ "name": "alpha" })).await;
     until_raised(&harness, true).await;
-    let named = |name: &str| json!({ "id": alpha["id"], "name": name });
     harness.clock().advance(TTL + TimeDelta::seconds(1));
-    answered(&harness, RENAME, named("beta")).await;
+    execute(&harness, removed).await;
+    looks("two").await;
     until_raised(&harness, false).await;
 
-    answered(&harness, INVITE, json!({ "name": "eta" })).await;
+    answered(&harness, INVITE, json!({ "name": "beta" })).await;
     until_raised(&harness, true).await;
     drop(taken);
-    answered(&harness, RENAME, named("theta")).await;
+    looks("three").await;
     until(&harness, address, true).await;
 
     harness.clock().advance(TTL + TimeDelta::seconds(1));
-    answered(&harness, RENAME, named("gamma")).await;
-    until(&harness, address, false).await;
-
-    let delta = Disk::new(&harness, "delta").await;
-    answered(&harness, RENAME, named("epsilon")).await;
-    until(&harness, address, true).await;
-    let gone = json!({ "id": delta.id, "name": "delta" });
-    answered(&harness, REVOKE, gone).await;
-    answered(&harness, RENAME, named("zeta")).await;
+    looks("four").await;
     sleep(Duration::from_millis(100)).await;
     until(&harness, address, true).await;
+    execute(&harness, removed).await;
+    looks("five").await;
+    until(&harness, address, false).await;
+
+    let gamma = Disk::new(&harness, "gamma").await;
+    let gone = json!({ "id": gamma.id, "name": "gamma" });
+    answered(&harness, REVOKE, gone).await;
+    execute(&harness, removed).await;
+    looks("six").await;
+    until(&harness, address, true).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_node_whose_certificate_an_older_database_lacks_reaches_the_administrator() {
+    let address = free_port().await;
+    let harness = listening(address, Harness::new()).await;
+    let disk = Disk::new(&harness, "alpha").await;
+    execute(&harness, "DELETE FROM cluster_certificate").await;
+    let requests = "SELECT concat_ws(' ', keep, fingerprint) FROM cluster_admission \
+        WHERE decided_at IS NULL";
+    assert!(rows(&harness, requests).await.is_empty());
+    let named = json!({ "id": disk.id, "name": "beta" });
+    answered(&harness, RENAME, named).await;
+    until(&harness, address, true).await;
+    let address = Address::new(address.to_string());
+    let node = Machine::start(&disk, "run 1", address, &Net::default(), Writes::Always);
+    node.hears("refused Waiting").await;
+    let asked = format!("t {}", disk.key().fingerprint());
+    assert_eq!(rows(&harness, requests).await, [asked]);
+    assert!(!node.heard("On"));
     harness.finish().await;
 }
 

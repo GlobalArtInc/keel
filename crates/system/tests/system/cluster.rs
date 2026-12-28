@@ -82,6 +82,7 @@ const fn product(id: &'static str) -> ProductManifest {
         account_kinds: &["user"],
         i18n: &[],
         assets: &[],
+        setup: None,
     }
 }
 
