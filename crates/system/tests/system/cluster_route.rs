@@ -427,7 +427,8 @@ impl Site {
             .module(&YARD);
         let harness = listening(address, builder).await;
         let agent = Agent::start();
-        let disk = Disk::new(&harness, "alpha").await.beside(&agent.socket);
+        let disk = Disk::new(&harness, "alpha").await;
+        let disk = disk.beside(&agent.socket).beating_once();
         answered(&harness, RENAME, json!({ "id": disk.id, "name": "beta" })).await;
         until(&harness, address, true).await;
         let address = Address::new(address.to_string());
