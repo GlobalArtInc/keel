@@ -10,10 +10,11 @@ use keel_sdk::system::SecretCipher;
 use keel_sdk::types::InstanceInfo;
 
 use super::admission::{self, Invitation, Server};
-use super::api::{Doubt, ERROR_STORED, ERROR_UNKNOWN, NodeKind, NodeMode, NodeState};
+use super::api::{ClusterNode, Doubt, ERROR_STORED, ERROR_UNKNOWN, NodeKind, NodeMode, NodeState};
 use super::authority::Authorities;
 use super::config::ClusterConfig;
 use super::entity::{admission as request, node};
+use super::holds::{self, Held};
 use super::nodes::{self, Registry, held, parsed};
 use super::restore::{self, RolledBack, rolled_back};
 
@@ -23,6 +24,7 @@ pub const INVITE: &str = "cluster.node.invite";
 pub const APPROVE: &str = "cluster.node.approve";
 pub const REJECT: &str = "cluster.node.reject";
 pub const REVOKE: &str = "cluster.node.revoke";
+pub const REMOVE: &str = "cluster.node.remove";
 pub const CONFIRM: &str = "cluster.node.confirm";
 pub const RENAME: &str = "cluster.node.rename";
 pub const REPLACE: &str = "cluster.authority.replace";
@@ -31,6 +33,7 @@ pub const EVENT_INVITED: &str = "cluster.node.invited";
 pub const EVENT_APPROVED: &str = "cluster.node.approved";
 pub const EVENT_REJECTED: &str = "cluster.node.rejected";
 pub const EVENT_REVOKED: &str = "cluster.node.revoked";
+pub const EVENT_REMOVED: &str = "cluster.node.removed";
 pub const EVENT_CONFIRMED: &str = "cluster.node.confirmed";
 pub const EVENT_RENAMED: &str = "cluster.node.renamed";
 pub const EVENT_REPLACED: &str = "cluster.authority.replaced";
@@ -139,6 +142,8 @@ struct Node {
     state: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     waits: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    products: Option<Vec<String>>,
     mode: String,
     doubt: Option<String>,
     doubt_at: Option<DateTime<Utc>>,
@@ -158,6 +163,22 @@ struct Card {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel_sdk::schemars", rename_all = "camelCase")]
+struct Detail {
+    #[serde(flatten)]
+    card: Card,
+    held: Vec<Held>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars")]
+struct Removed {
+    removed: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
 #[schemars(
     crate = "keel_sdk::schemars",
     rename = "ClusterNodeRequest",
@@ -173,7 +194,7 @@ struct Request {
     expires_at: DateTime<Utc>,
 }
 
-fn row(node: node::Model, waits: bool) -> Result<Node> {
+fn row(node: node::Model, waits: bool, products: Option<Vec<String>>) -> Result<Node> {
     let has_lapsed = !waits && node.approved_at.is_none();
     let state = if node.state == NodeState::Pending.as_str() && has_lapsed {
         NodeState::Invited.as_str().to_owned()
@@ -186,6 +207,7 @@ fn row(node: node::Model, waits: bool) -> Result<Node> {
         kind: node.kind,
         state,
         waits,
+        products,
         mode: node.mode,
         doubt: node.doubt,
         doubt_at: node.doubt_at,
@@ -227,8 +249,11 @@ async fn card(db: &Db, id: &Id, now: DateTime<Utc>) -> Result<Card> {
     let waits = request
         .as_ref()
         .is_some_and(|request| request.public_key.is_some());
+    let products = admission::installed(db, vec![id.to_string()])
+        .await?
+        .remove(&found.id);
     Ok(Card {
-        node: row(found, waits)?,
+        node: row(found, waits, products)?,
         request: request.map(asked).transpose()?,
     })
 }
@@ -239,6 +264,15 @@ fn legible(name: &str) -> Result<&str> {
         return Err(KeelError::validation(ERROR_NAME_FORM).field("name"));
     }
     Ok(name)
+}
+
+fn confirmed(node: &ClusterNode, name: &str) -> Result<()> {
+    if node.name == name.trim() {
+        return Ok(());
+    }
+    Err(KeelError::validation(ERROR_TYPED)
+        .field("name")
+        .param("name", node.name.as_str()))
 }
 
 fn typed(call: &Call<Typed>) -> Result<()> {
@@ -319,13 +353,16 @@ impl ListSource for Nodes {
         let living = node::Entity::find().filter(node::Column::RemovedAt.is_null());
         let page = fetch_page(living, call, spec).await?;
         let waiting = admission::waiting(call.db(), now(call)?).await?;
+        let shown = page.data.iter().map(|node| node.id.clone()).collect();
+        let mut installed = admission::installed(call.db(), shown).await?;
         Ok(Page {
             data: page
                 .data
                 .into_iter()
                 .map(|node| {
                     let waits = waiting.contains(&node.id);
-                    row(node, waits)
+                    let products = installed.remove(&node.id);
+                    row(node, waits, products)
                 })
                 .collect::<Result<_>>()?,
             total: page.total,
@@ -412,22 +449,45 @@ pub(super) fn list() -> FunctionDef {
                         ..ConfirmDetails::default()
                     }),
             )
-            .row_actions(["confirm", "reject", "revoke"])
+            .action(
+                Action::new("remove", ActionRole::Button)
+                    .function(REMOVE)
+                    .icon("trash-2")
+                    .params([("id", "$id"), ("name", "$name")])
+                    .hidden_if("kind == 'local'")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        input: Some(ConfirmInput::Name),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .row_actions(["confirm", "reject", "revoke", "remove"])
             .empty("cluster.node.empty", Some("create"))
             .invalidate_on(["cluster.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Nodes)
 }
 
-pub(super) fn get() -> FunctionDef {
-    function::<Pick, Card>(GET)
+pub(super) fn get(registry: &Arc<Registry>) -> FunctionDef {
+    let registry = registry.clone();
+    function::<Pick, Detail>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
         .key("id")
         .unowned()
-        .handler(
-            |call: Call<Pick>| async move { card(call.db(), &call.params().id, now(&call)?).await },
-        )
+        .handler(move |call: Call<Pick>| {
+            let registry = registry.clone();
+            async move {
+                let (db, id) = (call.db(), &call.params().id);
+                let card = card(db, id, now(&call)?).await?;
+                let held = if card.node.kind == NodeKind::Local.as_str() {
+                    Vec::new()
+                } else {
+                    holds::asked(registry.holds()?, db, id).await
+                };
+                Ok(Detail { card, held })
+            }
+        })
 }
 
 pub(super) fn invite(registry: &Arc<Registry>) -> FunctionDef {
@@ -535,15 +595,37 @@ pub(super) fn revoke(registry: &Arc<Registry>) -> FunctionDef {
                 let (tx, now) = (call.tx()?, now(&call)?);
                 let Named { id, name } = call.params();
                 call.on_node(*id);
-                let node = held(tx, id).await?;
-                if node.name != name.trim() {
-                    return Err(KeelError::validation(ERROR_TYPED)
-                        .field("name")
-                        .param("name", node.name));
-                }
+                confirmed(&held(tx, id).await?, name)?;
                 nodes::revoke(tx, id, &call.principal().id, now).await?;
                 told(&call, &registry, EVENT_REVOKED, json!({ "id": id }))?;
                 card(tx, id, now).await
+            }
+        })
+}
+
+pub(super) fn remove(registry: &Arc<Registry>) -> FunctionDef {
+    let registry = registry.clone();
+    function::<Named, Removed>(REMOVE)
+        .kind(Kind::Action)
+        .level(Level::Admin)
+        .key("id")
+        .unowned()
+        .handler(move |call: Call<Named>| {
+            let registry = registry.clone();
+            async move {
+                let (tx, now) = (call.tx()?, now(&call)?);
+                let Named { id, name } = call.params();
+                call.on_node(*id);
+                confirmed(&held(tx, id).await?, name)?;
+                holds::freed(registry.holds()?, tx, id).await?;
+                nodes::remove(tx, id, &call.principal().id, now).await?;
+                told(&call, &registry, EVENT_REMOVED, json!({ "id": id }))?;
+                let removed = *id;
+                call.after_commit(move |_| async move {
+                    registry.dismiss(&removed);
+                    Ok(())
+                });
+                Ok(Removed { removed: true })
             }
         })
 }

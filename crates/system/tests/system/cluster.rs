@@ -3,32 +3,33 @@ use std::time::Duration;
 
 use keel_link::message::{Apply, EnrolRefusal, Hidden, Kept};
 use keel_link::pki::{Fingerprint, NodeKey};
-use keel_sdk::NodeProduct;
 use keel_sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use keel_sdk::serde_json;
 use keel_sdk::system::{Endpoint, SecretCipher};
 use keel_sdk::types::ErrorCode;
+use keel_sdk::{NodeHeld, NodeHold, NodeProduct};
 use keel_system::cluster::api::{
     ClusterNodes, Doubt, ERROR_DOUBT, ERROR_NAME, ERROR_PENDING, ERROR_REPLACED, ERROR_REVOKED,
     ERROR_UNKNOWN, NodeKind, NodeMode, NodeState,
 };
 use keel_system::cluster::{
     APPROVE, Applied, Authorities, BACKUP, BACKUP_FILE, CONFIRM, ClusterConfig, Current,
-    ERROR_ADDRESS, ERROR_AUTHORITY, ERROR_COPIED, ERROR_DUPLICATE, ERROR_FINGERPRINT,
+    ERROR_ADDRESS, ERROR_AUTHORITY, ERROR_COPIED, ERROR_DUPLICATE, ERROR_FINGERPRINT, ERROR_HELD,
     ERROR_INSTALLATION, ERROR_KEY, ERROR_LOCAL, ERROR_NAME_FORM, ERROR_NOT_REPLACED, ERROR_ONE,
     ERROR_PRODUCT, ERROR_REQUEST, ERROR_TRANSACTION, ERROR_TYPED, EVENT_APPROVED, EVENT_REJECTED,
-    EVENT_REPLACED, EVENT_REVOKED, EVENT_TAKEN_OVER, GET, INVITE, LIST, MODULE, PORT, PROBLEM_LOST,
-    PROBLEM_REPLACED, REJECT, RENAME, REPLACE, REVOKE, Registry, RolledBack, SKEW, TAKE_OVER, TOLD,
-    TTL, Verdict, apply, approve, confirm, create, held, revoke, rolled_back, standing,
+    EVENT_REMOVED, EVENT_REPLACED, EVENT_REVOKED, EVENT_TAKEN_OVER, GET, HELD_UNKNOWN, INVITE,
+    LIST, MODULE, PORT, PROBLEM_LOST, PROBLEM_REPLACED, REJECT, REMOVE, RENAME, REPLACE, REVOKE,
+    Registry, RolledBack, SKEW, TAKE_OVER, TOLD, TTL, Verdict, apply, approve, confirm, create,
+    held, revoke, rolled_back, standing,
 };
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 use keel_testkit::{Builder, Harness, Key, Reply, Who, tokio};
 
 pub(crate) const PANEL: &str = "panel.example.com";
-const FUNCTIONS: [&str; 11] = [
-    LIST, GET, INVITE, APPROVE, REJECT, REVOKE, CONFIRM, RENAME, REPLACE, TAKE_OVER, TOLD,
+const FUNCTIONS: [&str; 12] = [
+    LIST, GET, INVITE, APPROVE, REJECT, REVOKE, REMOVE, CONFIRM, RENAME, REPLACE, TAKE_OVER, TOLD,
 ];
 const HELD: Duration = Duration::from_millis(100);
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
@@ -42,6 +43,26 @@ static YARD: ModuleDef = placing("yard", |r| {
     for product in ["dns", "mail", "vm"] {
         r.contribute(NodeProduct::new(product));
     }
+    Ok(())
+});
+static STORE: ModuleDef = placing("store", |r| {
+    r.contribute(NodeHold::new("store.boxes", |db, node| async move {
+        let sql = format!("SELECT name FROM cluster_node WHERE id = '{node}'");
+        let row = db
+            .query_one(Statement::from_string(DbBackend::Postgres, sql))
+            .await?
+            .expect("the node that is asked about");
+        let held = |key: &str, blocks| NodeHeld {
+            key: key.to_owned(),
+            count: 2,
+            blocks,
+        };
+        match row.try_get::<String>("", "name")?.as_str() {
+            "full" => Ok(vec![held("store.boxes", true), held("store.labels", false)]),
+            "silent" => Err(KeelError::unavailable("store.error.silent")),
+            _ => Ok(vec![held("store.labels", false)]),
+        }
+    }));
     Ok(())
 });
 static DOCK: ModuleDef = placing("dock", |r| {
@@ -1142,6 +1163,21 @@ async fn a_node_is_installed_with_the_products_it_was_invited_with_and_later_wit
     let none = json!({ "name": "gamma", "products": [] });
     assert_eq!(refused(&harness, INVITE, none).await.0, 422);
     assert_eq!(listed(&harness, "name").await, ["alpha", "beta"]);
+    let installed = async || {
+        let shown = answered(&harness, LIST, json!({})).await["data"].clone();
+        let card = answered(&harness, GET, json!({ "id": beta })).await;
+        assert_eq!(card.get("products"), shown[1].get("products"));
+        [shown[0].clone(), shown[1].clone()].map(|node| node.get("products").cloned())
+    };
+    assert_eq!(installed().await, [None, None]);
+    let asked = json!({ "id": beta, "products": ["vm"] });
+    let guest = Guest::of(&harness, asked).await;
+    assert!(waits(&guest.applies(&harness).await));
+    assert_eq!(installed().await, [None, None]);
+    answered(&harness, APPROVE, guest.seen()).await;
+    let more = json!({ "id": beta, "products": ["dns", "vm"] });
+    assert_eq!(invited(more).await.1, "dns,vm");
+    assert_eq!(installed().await, [None, Some(json!(["vm"]))]);
     execute(&harness, "UPDATE cluster_admission SET products = '{mail}'").await;
     assert_eq!(
         refused(&harness, INVITE, json!({ "id": beta })).await,
@@ -1723,6 +1759,74 @@ async fn a_refused_or_revoked_node_leaves_no_request_that_could_bring_it_back() 
         reason(&removed.applies(&harness).await),
         EnrolRefusal::Rejected
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_node_leaves_the_list_once_no_product_holds_it_and_its_number_never_comes_back() {
+    let harness = addressed(Harness::new()).module(&STORE).boot().await;
+    let held = |key: &str, count: Option<u64>, blocks: bool| json!({ "id": "store.boxes", "key": key, "count": count, "blocks": blocks });
+    let (boxes, labels) = (
+        held("store.boxes", Some(2), true),
+        held("store.labels", Some(2), false),
+    );
+    let unknown = held(HELD_UNKNOWN, None, true);
+    for (name, shown, blocks) in [
+        ("full", json!([boxes, labels]), json!([boxes])),
+        ("silent", json!([unknown]), json!([unknown])),
+    ] {
+        let id = active(&harness, name).await;
+        let card = answered(&harness, GET, json!({ "id": id })).await;
+        assert_eq!(card["held"], shown);
+        let named = json!({ "id": id, "name": name });
+        let reply = harness.call(Who::Admin, REMOVE, named.clone()).await;
+        assert_eq!(refusal(&reply), (409, ERROR_HELD.to_owned()));
+        assert_eq!(reply.error().unwrap().params["held"], blocks);
+        assert_eq!(usable(&harness, &id).await, Ok(()));
+        answered(&harness, REVOKE, named).await;
+    }
+
+    let tx = begin(&harness).await;
+    let own = nodes(&harness).local(&tx, "panel").await.unwrap();
+    commit(tx).await;
+    let card = answered(&harness, GET, json!({ "id": own })).await;
+    assert_eq!(card["held"], json!([]));
+    let local = json!({ "id": own, "name": "panel" });
+    assert_eq!(
+        refused(&harness, REMOVE, local).await,
+        (409, ERROR_LOCAL.to_owned())
+    );
+
+    let guest = Guest::enrolled(&harness, "alpha").await;
+    let again = Guest::of(&harness, json!({ "id": guest.id })).await;
+    assert!(waits(&again.applies(&harness).await));
+    let pick = json!({ "id": guest.id });
+    let card = answered(&harness, GET, pick.clone()).await;
+    assert_eq!(card["held"], json!([labels]));
+    let mistyped = json!({ "id": guest.id, "name": "beta" });
+    assert_eq!(
+        refused(&harness, REMOVE, mistyped).await,
+        (422, ERROR_TYPED.to_owned())
+    );
+    let named = json!({ "id": guest.id, "name": "alpha" });
+    let (_, told) = heard(&harness, REMOVE, named.clone(), EVENT_REMOVED).await;
+    assert_eq!(told, [pick.clone()]);
+    for late in [&guest, &again] {
+        assert_eq!(
+            reason(&late.applies(&harness).await),
+            EnrolRefusal::Rejected
+        );
+    }
+    let gone = (404, ERROR_UNKNOWN.to_owned());
+    for (func, params) in [(GET, pick.clone()), (INVITE, pick), (REMOVE, named)] {
+        assert_eq!(refused(&harness, func, params).await, gone, "{func}");
+    }
+    let kept = "SELECT concat_ws(' ', node.state, removed_as, held.ended_as) \
+        FROM cluster_node node JOIN cluster_certificate held ON held.node_id = node.id \
+        WHERE node.name = 'alpha'";
+    assert_eq!(rows(&harness, kept).await, ["revoked revoked revoked"]);
+    let next = Guest::new(&harness, "alpha").await;
+    assert_ne!(next.id, guest.id);
     harness.finish().await;
 }
 

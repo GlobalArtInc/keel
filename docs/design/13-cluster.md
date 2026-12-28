@@ -1031,11 +1031,12 @@ request is told from an approved one: an approved one ends later than it was dec
 
 | Function | What it does |
 |----------|--------------|
-| `cluster.node.list`, `cluster.node.get` | the nodes that were not removed; one of them with its open request |
+| `cluster.node.list`, `cluster.node.get` | the nodes that were not removed; one of them with its open request and with what the products keep there |
 | `cluster.node.invite { name, products? }` or `{ id, products? }` | a key and a command, for a new node or for the return of a known one |
 | `cluster.node.approve { id, fingerprint }` | issues the certificate, ends the older ones and lifts the doubt |
 | `cluster.node.reject { id }` | closes the request; a node that was never approved is `invited` again |
 | `cluster.node.revoke { id, name }` | ends every certificate; the name of the node has to be typed |
+| `cluster.node.remove { id, name }` | takes the node out of the list for good, see below; the name has to be typed |
 | `cluster.node.confirm { id }` | lifts the doubt of a restore, never that of a copy |
 | `cluster.node.rename { id, name }` | the panel's own server can be renamed too |
 | `cluster.authority.replace { name }` | makes a new authority; every certificate and every request of the former one ends, and every node has to be invited again |
@@ -1045,6 +1046,25 @@ All of them are for administrators. The last two concern the whole installation,
 is the host in `cluster.address`: it is the name under which the nodes know this panel. Each function that
 changes something counts it and sends an event after the commit, `cluster.node.approved` for example. The
 audit names the node of a call that concerns one node; the last two name none.
+
+**Removing a node.** `cluster.node.remove` revokes the node and marks its row as removed, in one
+transaction. The panel closes its session after the commit, without waiting for the next beat, and when the
+node calls again it hears `revoked`. The server is told nothing else and keeps what runs there. The panel's
+own server cannot be removed. The row stays, so the number is never given out again and a certificate of
+that node leads nowhere; the name is free at once.
+
+Before that, every contribution `NodeHold` says what its product keeps on the node. One thing that `blocks`
+stops the removal with `cluster.node.error.held`, whose parameter `held` lists what blocks. The question is
+asked under the lock of the node, so work that has just been placed there is seen. A product that answers
+with an error counts as one that blocks, under the key `cluster.node.held.unknown` and without a count:
+nobody knows then that the node is empty. `cluster.node.get` answers the same list as `held`, the things that
+do not block included, so an administrator sees the warnings before typing the name. Revoking asks no
+product and is never refused for what a node holds: taking the access away must always work.
+
+`products` of a node, in the list and in the card, are the products its last approved request was to install.
+A node that was never approved over a request and the panel's own server have none, and an invitation changes
+the answer only when its server is approved. A node takes new work of a product when it is `active`, without
+a doubt, in the mode `active`, and has the product among them.
 
 **A node** is `invited`, `pending`, `active` or `revoked`. Before a product puts work on it, it asks
 `usable(tx, id)` inside the transaction that records the work. The answer is the node, or the first
