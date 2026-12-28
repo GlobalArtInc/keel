@@ -1,0 +1,65 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.database.restore",
+  "module": "hosting_backup",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.backup.manage"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "TaskRef",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      }
+    },
+    "required": [
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.backup.database.restore.title"
+  }
+}

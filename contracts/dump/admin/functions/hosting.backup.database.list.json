@@ -424,6 +424,24 @@
         }
       },
       {
+        "id": "restore",
+        "role": "button",
+        "function": "hosting.backup.database.restore",
+        "icon": "history",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "items": "database",
+          "from": "hosting.backup.database.restore.preview"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "available"
+          }
+        }
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "hosting.backup.database.delete",
@@ -441,6 +459,7 @@
     ],
     "row_actions": [
       "download",
+      "restore",
       "delete"
     ],
     "empty": {

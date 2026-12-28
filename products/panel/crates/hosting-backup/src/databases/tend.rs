@@ -12,7 +12,7 @@ use super::row::{ActiveModel, Column, Entity, Model, RUNNING};
 use super::send::{send, stay};
 use super::shelf::OfADatabase;
 use super::vault::Vault;
-use super::{PROBLEM, SOURCE};
+use super::{PROBLEM, SOURCE, withdrawn};
 use crate::away::Sent;
 use crate::count::{Moment, count};
 use crate::plan::Plan;
@@ -31,6 +31,13 @@ pub(crate) async fn interrupted(
         tracing::warn!(
             rows = left,
             "copies of databases whose tasks are over were still being made; they are errors now"
+        );
+    }
+    let left = withdrawn::interrupt(db, now, taking).await?;
+    if left > 0 {
+        tracing::warn!(
+            rows = left,
+            "copies of databases were still being put back by tasks that are over; the hourly job removes what they left on the servers"
         );
     }
     let removed = sweep(taking, vault).await?;
@@ -150,6 +157,7 @@ pub(crate) async fn tended<P>(call: &Call<P>, done: &mut Tended) -> Result<()> {
     let now = call.require::<dyn Clock>()?.now();
     let mut outcome = interrupted(db, now, &taking, &vault).await;
     outcome = outcome.and(let_go_of_the_gone(call).await);
+    outcome = outcome.and(withdrawn::tended(call).await);
     for row in unsent(call).await? {
         match offered(call, &row).await {
             Ok(Sent::Queued) => done.queued += 1,

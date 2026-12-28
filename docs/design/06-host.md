@@ -1751,6 +1751,7 @@ a server, also of those that take no connections. Every function is for administ
 | `hosting.backup.database.run` | takes `server` and `databases`, or one `database`, starts one task for each database that is not being copied already and answers their number in `started` |
 | `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
 | `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
+| `hosting.backup.database.restore`, `.restore.preview` | puts a copy into a new database beside the present one and answers the task; the preview says what will be made and asks the server first |
 | `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where. Neither asks the server which databases it has |
 | `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get`, save for the copies on the server and the storage of an unsaved rule, `notes` for the section of the databases, `keepingNotes` for the section of where and how many, and `storageHint`, the text under the storage or `null` |
 | `hosting.backup.database.rule.recompute` | takes the `values` of the form while it is filled and answers `keepingNotes` and `storageHint` in `values`. It changes nothing |
@@ -1774,6 +1775,66 @@ sites, apart for every database of a server. A database is the row the panel has
 one that was deleted and made again under the same name counts anew, and its copies do not push out the
 earlier ones. Copies of a database the panel does not know are counted by its name. While a server has no
 rule, or its rule is off, a copy stays on this server and at least 7 are kept.
+
+The internal task `hosting.backup.database.restore.apply` returns a copy, one at a time for a server and in
+a queue of its own, so that a return does not wait for a night of copies. It never writes into the database
+the copy was made of. It makes a new one, `<name>_restored_<date of the copy>`, and `_2` to `_99` after it
+when the name of the database or of its owner role is taken on the server or belongs to another unfinished
+return. The work on the server is that of `DbReturns`; the module chooses the copy, the name and what is
+told. The question before asks the server for 4 seconds at most and is not shown when it does not answer,
+when the server is older than the one the copy was made on, or when the login of the panel may not make
+databases and logins. The free space of the other server cannot be asked, so the question gives the size of
+the database and says that nobody checked the space. That size and the locale come from the `shape` of the
+row, which the copy saves. For a copy made without one, or with one that cannot be read, `DbReturns` takes
+the locale of the present database, and the locale of the server when that one is gone.
+
+The file is a second name of the dump, `<id of the return>.part`, or the copy fetched from the storage under
+the same name. A copy that is deleted meanwhile therefore does not vanish under `pg_restore`, and a file
+that stays after a crash is removed by the pass over the `.part` files. The row of the return in
+`hosting_backup_return` is written before anything changes on the server:
+
+| `state` | Meaning |
+|---|---|
+| `running` | the task works on it |
+| `waiting` | the database stands with its schemas and waits for extensions only the administrator of the server can create; `commands` holds them. The same button on the same copy goes on with it. The row stays `waiting` until the file is ready, so a storage that fails, a cancelled download or a restart meanwhile does not cost the extensions. It becomes `waiting` again when the file is not the one that was made or the server does not let the temporary login in, since the copy has written nothing by then |
+| `done` | the copy is back. `commands` holds what gives the former owner its rights and what ends the sessions of the new database, `left_out` what did not come back, `login_left` a temporary login that stayed. Without `commands` the answer of the server was lost, and the rights are checked by hand |
+| `error` | the copy did not come back. `cleared` says that nothing of it is left on the server, `remains` what is |
+
+The list of copies shows one return of its `scope.server`, and of `scope.database` when it is named, as its
+`notice`: a waiting one before any other, then the newest. One that runs or waits is shown always, one that
+ended for 7 days. Without `scope.server` only a waiting return is shown, since the error of its task sends the
+administrator to the commands above the list. When the database is whole and only the temporary login could not
+be removed, the notice says that and not that the copy did not come back; the column `whole` keeps the answer
+of `DbReturns` for it.
+
+A server that is busy with another change is asked again after 1, 5 and 15 minutes with the same id, since
+the database may be whole already and only lack its last step. After any other error, and when the task is
+stopped, the task clears at once. What an interruption leaves is cleared as follows. The panel drops only an
+unfinished database, only through `DbReturns::withdraw`, which looks for the mark of this very return, and
+never one the panel has given to a client:
+
+| Cut off | What stays | Who clears it |
+|---|---|---|
+| before the row | nothing | nobody has to |
+| after the row, before the database | the row | the start makes it an `error`, the hourly pass finds nothing on the server and sets `cleared` |
+| a role without a database, a database half full, a `pg_restore` still at work | all of it carries the mark | the task at once; after a crash the start makes the row an `error` and the hourly pass withdraws it. The temporary login expires by itself |
+| `pg_restore` has ended, the last step has not | a whole database with its mark, closed to all | withdrawn as an unfinished one |
+| the database is ready, the outcome was not written | a plain database without a mark | nobody drops it: the row becomes `done` without `commands` |
+| waiting for extensions | an empty database without a login | the button goes on with it; after 7 days the hourly pass makes it an `error` and withdraws it |
+
+When the name was taken by somebody else in the last moment, a whole database of that name is not taken for
+the outcome of the return. The start never asks a server. The hourly pass takes at most 10 uncleared rows,
+and a server that fails does not keep it from the others. It forgets what is `done` or cleared after 30
+days, and what could not be cleared in that time with a warning in the journal that names the database. The
+rows go with their server, in the transaction that deletes or forgets it, and the journal names the databases
+of the returns that were not over; a task that is still at work then clears by itself.
+
+While a database is being put back, waits or is not cleared, no path starts a copy of it. Once it is whole,
+a rule that takes all databases takes it too: an application is about to move to it, and leaving it out
+silently would be worse. The notice says so. The new database gets no row in `hosting_database`, also when
+the former one belongs to a client: it takes nothing from the limits of the client and stands among the
+databases without an owner, from where the administrator gives it away in the usual way, which counts the
+limits.
 
 The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a server.
 Its fields are those of the rule of all sites and two more: `which` is `all`, every database and the later

@@ -76,7 +76,8 @@
         "action": {
           "copy": "Back up",
           "delete": "Delete",
-          "download": "Download"
+          "download": "Download",
+          "restore": "Restore"
         },
         "column": {
           "bytes": "Size",
@@ -89,19 +90,37 @@
           "serverName": "Server",
           "stage": "State"
         },
+        "confirm": {
+          "absent": "The server {server} has no database {database} now.",
+          "goes_on": "The return into {restored} on {server} goes on from where it waits for extensions.",
+          "makes": "The panel makes a new database {restored} on {server} and puts the data of the copy into it.",
+          "room": "The database took {size}, and the new one needs about as much. The panel cannot see the free space of that server: check it yourself. When it runs out, every database there stops.",
+          "room_unknown": "The packed copy takes {size}, and the database is usually several times larger. The panel cannot see the free space of that server: check it yourself. When it runs out, every database there stops.",
+          "title": "Restore the database {database}?",
+          "untouched": "The present database {database} does not change.",
+          "without": "The rights of logins and the settings of the database are not in a copy. Check the data and lead the application to the new database yourself."
+        },
         "done": {
-          "copy": "Copies started: {started}"
+          "copy": "Copies started: {started}",
+          "restore": "The copy is back in the database {restored}"
         },
         "empty": "No copies of databases yet",
         "error": {
           "connect": "The login {login} of the panel may not connect to the database {database}. Give it CONNECT on the server, then copy again",
+          "cut_short": "The panel stopped before the copy was put back. Choose “Restore” again",
           "detached": "The panel is still starting, so databases cannot be copied yet. Try again",
           "directory": "The directory {directory} for the copies of databases cannot be used: {detail}",
+          "expired": "The extensions were not created in 7 days",
+          "extensions": "The return waits for extensions only the administrator of the server can create: {extensions}. The commands stand above the list of copies",
           "guarded": "Row-level security hides rows of the database {database} from the login {login} of the panel, so a copy would not be whole: {guarded}",
           "id": "There is no copy {id} of a database",
+          "name": "The server has no free name for the new database like {name}. Remove returned databases you do not need",
           "none": "Name the database to copy",
           "not_there": "The server {server} has no database {database} that the panel can copy",
+          "older": "The copy was made on PostgreSQL {copy}, and the server runs {server} now. A copy goes only to the same or a newer version",
           "only_there": "The copy of {database} is only in the storage. Tick “Delete from the storage too”, or leave it out",
+          "returning": "This copy is already being put back",
+          "rights": "The login {login} of the panel may not make databases and logins on this server. Its administrator allows it with: {command}",
           "row": "The copy {id} cannot be sent: its record has no sound {field}",
           "server": "The panel connects to no PostgreSQL server {server} over the network",
           "unchecked": "The check ran out of time before it reached this database. Check again",
@@ -116,6 +135,26 @@
         "problem": {
           "unreached": "The databases of the server {server} are not being copied: the panel could not read their list. It tries again every hour. The rule of this server names the reason",
           "unsent": "Copies of the database {database} do not reach their storage. The oldest one that waited was deleted from this server, so that the disk does not fill up. Look at the state of the storage"
+        },
+        "restore": {
+          "apply": {
+            "title": "Restore a copy of a database"
+          },
+          "title": "Restore a copy of a database"
+        },
+        "returned": {
+          "done": "The copy is back in {restored} on {server}. The database {database} did not change. A rule that copies all databases now copies the new one too. Check the data, then lead the application to it.",
+          "error": "A copy did not come back: {reason}",
+          "handover": "If the application signs in as {owner}, run these commands on the server first.",
+          "left_out": "Did not come back, since only a superuser creates them: {names}.",
+          "login_left": "The temporary login {login} stays on the server. It cannot sign in.",
+          "remains": "What the server still holds: {left}.",
+          "running": "A copy is being put back into {restored}",
+          "sessions": "Right before that, end the sessions of the new database: the last command does it.",
+          "unanswered": "The copy is already on {server} in the database {restored}, but the answer of the server was lost on the way. The database {database} did not change. Check the data and the rights of the logins in the new database by hand, then lead the application to it.",
+          "uncleared": "The unfinished database {restored} may still be on the server. The panel tries to remove it every hour.",
+          "waiting": "The return into {restored} waits for extensions. Only the administrator of the server {server} can create them. Run these commands there, then choose “Restore” on the same copy again. After 7 days the panel removes the empty database.",
+          "whole": "The copy is already whole on {server} in the database {restored}, but the temporary login of the return is still there. The panel tries to remove the login every hour and leaves the database alone. While the login is there, a rule that copies all databases does not copy this one. Check the data and the rights of the logins by hand, then lead the application to it."
         },
         "rule": {
           "at": "Time",

@@ -292,7 +292,7 @@ fn previewed(
     }
 }
 
-fn from_storage(bytes: u64) -> (&'static str, Value) {
+pub(crate) fn from_storage(bytes: u64) -> (&'static str, Value) {
     if bytes < GIB {
         return (FROM_STORAGE_MIB, json!({ "size": bytes.div_ceil(MIB) }));
     }

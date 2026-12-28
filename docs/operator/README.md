@@ -856,8 +856,79 @@ runuser -u keel -- keel ctl hosting.backup.database.rule.run server=<id>
 
 When the server does not answer, the rule shows an `error`, the panel raises a problem and tries again
 every hour. `keel ctl hosting.backup.database.list` shows the copies and why one failed. They lie in
-`/var/lib/keel/backups/databases`, in the custom format of `pg_dump`, and `pg_restore` puts one back. When
-you remove the server from the panel, its rule goes and the copies stay.
+`/var/lib/keel/backups/databases`, in the custom format of `pg_dump`. When you remove the server from the
+panel, its rule goes and the copies stay.
+
+#### Bring a database back
+
+Open "Backups", "Copies", choose the database and press "Restore" at the copy, or run:
+
+```
+runuser -u keel -- keel ctl hosting.backup.database.restore id=<id of the copy>
+```
+
+The present database does not change. The panel makes a new one beside it, `shop_restored_20261226` for a copy
+of `shop` made on 26 December 2026, and puts the data into it. When the task ends, the list of copies of that
+database shows the new name and the commands you need next. The new database belongs to no client and takes
+nothing from anybody's limits. You find it among the databases without an owner of that server. A rule that
+copies all databases copies it too.
+
+Before you start:
+
+- This server needs `pg_restore` that is not older than the server the copy was made on. It is in the same
+  package as `pg_dump`. The other server may not be older than that one either.
+- The login of the panel must be allowed to make databases and logins there. When it is not, the panel shows
+  the command: `ALTER ROLE "<login of the panel>" CREATEDB CREATEROLE;`.
+- The panel makes a temporary login `keel_restore_...` for each return. When `pg_hba.conf` of the other
+  server names each login it lets in, the return stops and the error holds the line to add. Reload the
+  settings there and press "Restore" again.
+- Check the free space on the other server. The panel cannot see it. The new database needs about as much as
+  the former one, and when the disk is full, every database of that server stops.
+
+When the copy needs extensions only a superuser can create, the return waits. The commands stand above the
+list of copies. Run them on the other server as its administrator and press "Restore" at the same copy again.
+When the copy does not arrive from the storage or `pg_hba.conf` does not let the temporary login in, the return
+goes on waiting and the extensions stay. After any later failure, or when you cancel the task once the copy has
+arrived, the panel removes the database, and the extensions have to be created again. After 7 days the panel
+removes the empty database and you start anew.
+
+Check the data in the new database, then move the application to it:
+
+1. Stop the application.
+2. Run the commands the panel shows. They let the login of the application work in the new database as before.
+   The last one ends the sessions still open in it, so run it right before the application starts.
+3. Change the name of the database in the settings of the application and start it.
+
+Or keep the name in the application and let the administrator of the other server rename the databases while
+the application is stopped. Run the commands of the panel first: they name the new database as it is called
+before the renaming, and what they give moves with it.
+
+```
+ALTER DATABASE shop RENAME TO shop_before;
+ALTER DATABASE shop_restored_20261226 RENAME TO shop;
+```
+
+The owner of the renamed database stays
+`shop_restored_20261226_owner`; do not remove that role. The panel still knows a database it had given to a
+client by its former name, so do not rename such a database: give the new one to the client in the panel.
+
+What a copy does not hold: the logins and their passwords, the rights given to them, and the settings of the
+database itself. Objects only a superuser may create do not come back either, and the panel names them. Such a
+copy can be put back by hand. Fetch its file with "Download", let the administrator of the other server create
+a database, and run as a superuser:
+
+```
+pg_restore --no-owner --no-privileges --dbname=<new database> <file of the copy>
+```
+
+A copy runs code of its database while it is put back, so do that by hand only with a copy you trust.
+
+Copies made before this version do not say the locale of their database. The panel takes it from the present
+database, and when that is gone, from the server.
+
+When a return fails or is cancelled, the panel removes the unfinished database. If the server does not answer
+then, the panel tries again every hour and says so above the list. It never removes a database that came back
+whole.
 
 ### Sites after a move to another server
 

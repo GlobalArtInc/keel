@@ -127,6 +127,7 @@ impl Back for Fake {
         Ok(Withdrawn {
             left: Vec::new(),
             is_finished: false,
+            is_whole: false,
         })
     }
 }

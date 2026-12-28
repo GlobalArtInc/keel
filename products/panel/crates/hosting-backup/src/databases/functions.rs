@@ -4,7 +4,9 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel_system::backup::api::Copies;
 
+use super::fit::{PREVIEW as RESTORE_PREVIEW, Pick};
 use super::listed::{Listed, Listing, attempt_of};
+use super::returning::RESTORE;
 use super::row::{Column as Field, Entity, Model};
 use super::shelf::label_of;
 use super::start::{Begun, enqueued, wake_after_commit};
@@ -29,13 +31,6 @@ const DOWNLOAD: &str = "hosting.backup.database.download";
 const NONE_STARTED: &str = "hosting.backup.database.none_started";
 const NONE_NAMED: &str = "hosting.backup.database.error.none";
 const CONTENT_TYPE: &str = "application/octet-stream";
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars")]
-struct Pick {
-    id: Id,
-}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -124,6 +119,19 @@ pub(crate) fn list() -> FunctionDef {
                 .hidden_if("!available"),
         )
         .action(
+            Action::new("restore", ActionRole::Button)
+                .function(RESTORE)
+                .params([("id", "$id")])
+                .icon("history")
+                .hidden_if("!available")
+                .confirm_with(ConfirmDetails {
+                    destructive: false,
+                    items: Some("database".to_owned()),
+                    input: None,
+                    from: Some(RESTORE_PREVIEW.to_owned()),
+                }),
+        )
+        .action(
             Action::new("delete", ActionRole::Delete)
                 .function(DELETE)
                 .confirm_with(ConfirmDetails {
@@ -134,7 +142,7 @@ pub(crate) fn list() -> FunctionDef {
                 }),
         )
         .action(Action::new("refresh", ActionRole::Refresh))
-        .row_actions(["download", "delete"])
+        .row_actions(["download", "restore", "delete"])
         .empty("hosting.backup.database.empty", None)
         .invalidate_on([OWN_CHANGES, COPY_SETTLED]);
     function::<ListQuery, Page<Listed>>(LIST)
@@ -269,7 +277,7 @@ pub(crate) fn download() -> FunctionDef {
         })
 }
 
-async fn finished(db: &Db, id: &Id) -> Result<Model> {
+pub(super) async fn finished(db: &Db, id: &Id) -> Result<Model> {
     let row = Entity::find_by_id(id.to_string())
         .one(db)
         .await?

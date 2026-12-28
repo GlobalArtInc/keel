@@ -33,7 +33,7 @@ mod tree;
 
 use keel::prelude::*;
 use keel::sdk::system::{Caller, Texts};
-use keel_dbclient::api::{DbClient, DbDumps};
+use keel_dbclient::api::{DbClient, DbDumps, DbReturns};
 use keel_host::api::HostExecutor;
 use keel_hosting_db::api::{Databases, RemotePostgres};
 use keel_hosting_mail::api::Mailboxes;
@@ -96,6 +96,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn RemotePostgres>()
         .require::<dyn DbClient>()
         .require::<dyn DbDumps>()
+        .require::<dyn DbReturns>()
         .require::<dyn Mailboxes>()
         .require::<dyn HostingTransfer>()
         .require::<dyn Texts>()
@@ -136,6 +137,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(databases::delete())
         .function(databases::preview())
         .function(databases::download())
+        .function(databases::restore())
+        .function(databases::restore_apply())
+        .function(databases::restore_preview())
         .function(databases::get())
         .function(databases::edit())
         .function(databases::rule_form())

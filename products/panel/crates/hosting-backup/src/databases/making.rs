@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
-use keel::sdk::{TaskHandle, tokio};
+use keel::sdk::{TaskHandle, serde_json, tokio};
 use keel_dbclient::api::{Closed, DbClient, DbDumps, Dumped, Readable, Server, Watch};
 use keel_hosting_db::api::{RemoteDatabase, RemotePostgres, RemoteServer};
 
@@ -27,6 +27,7 @@ const STAYS: &str = "the copy stays on this server and did not go to the storage
 struct Made {
     dumped: Dumped,
     major: u32,
+    shape: Option<Value>,
 }
 
 pub(crate) async fn known<P>(call: &Call<P>, server: &str) -> Result<RemoteServer> {
@@ -76,6 +77,7 @@ pub(crate) async fn take<P>(
         unsent: Set(None),
         created_at: Set(clock.now()),
         finished_at: Set(None),
+        shape: Set(None),
     }
     .insert(db)
     .await?;
@@ -132,6 +134,8 @@ async fn make<P>(call: &Call<P>, vault: &Vault, row: &Model) -> Result<Made> {
         .await?;
     whole(&readable)?;
     warn(call, &readable).await?;
+    let shape = readable.shape.as_ref();
+    let shape = shape.map(serde_json::to_value).transpose()?;
     vault.ready().await?;
     let dumped = dump(call, vault, row, &target).await;
     let stop = call.task().and_then(TaskHandle::stop);
@@ -139,6 +143,7 @@ async fn make<P>(call: &Call<P>, vault: &Vault, row: &Model) -> Result<Made> {
         (Ok(dumped), _) => Ok(Made {
             dumped,
             major: readable.major,
+            shape,
         }),
         (Err(error), Some((task, stop))) => {
             tracing::info!(
@@ -314,6 +319,7 @@ async fn settle(
             bytes: Set(Some(i64::try_from(made.dumped.bytes).unwrap_or(i64::MAX))),
             digest: Set(Some(made.dumped.sha256.clone())),
             major: Set(Some(i32::try_from(made.major).unwrap_or(i32::MAX))),
+            shape: Set(made.shape.clone()),
             finished_at: Set(Some(now)),
             ..Default::default()
         },

@@ -17,7 +17,7 @@ use crate::components::REMOTE;
 use crate::db_network::{made, state_of};
 use crate::db_remote::ready;
 use crate::publish::account_deleted;
-use crate::remote::{Remote, clean, execute, execute_inside};
+use crate::remote::{Remote, clean, databases, execute, execute_inside, inside};
 use crate::support::{Site, composed, data, eventually, rows, run_job};
 
 const LIST: &str = "hosting.backup.database.list";
@@ -25,6 +25,9 @@ const RUN: &str = "hosting.backup.database.run";
 const DELETE: &str = "hosting.backup.database.delete";
 const PREVIEW: &str = "hosting.backup.database.delete.preview";
 const DOWNLOAD: &str = "hosting.backup.database.download";
+const RESTORE: &str = "hosting.backup.database.restore";
+const RESTORE_PREVIEW: &str = "hosting.backup.database.restore.preview";
+const RESTORE_APPLY: &str = "hosting.backup.database.restore.apply";
 const RULE_GET: &str = "hosting.backup.database.rule.get";
 const RULE_EDIT: &str = "hosting.backup.database.rule.edit";
 const RULE_RUN: &str = "hosting.backup.database.rule.run";
@@ -49,7 +52,10 @@ const TAKEN: &str =
 const PLANNED: &str = "SELECT to_char(next_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24') || ' ' || (error IS NOT NULL)::text FROM hosting_backup_rule";
 const RULED: &str = "SELECT server_id FROM hosting_backup_rule";
 const UNREACHED: &str = "SELECT subject FROM notify_problem WHERE key = 'hosting.backup.database.problem.unreached' AND cleared_at IS NULL";
-const SAID: &str = "SELECT t::text FROM hosting_backup_rule t UNION ALL SELECT t::text FROM notify_problem t UNION ALL SELECT t::text FROM hosting_backup_database t UNION ALL SELECT t::text FROM task_job t UNION ALL SELECT t::text FROM task_step t UNION ALL SELECT t::text FROM backup_copy t UNION ALL SELECT t::text FROM keel_outbox t";
+const SAID: &str = "SELECT t::text FROM hosting_backup_rule t UNION ALL SELECT t::text FROM notify_problem t UNION ALL SELECT t::text FROM hosting_backup_database t UNION ALL SELECT t::text FROM hosting_backup_return t UNION ALL SELECT t::text FROM task_job t UNION ALL SELECT t::text FROM task_step t UNION ALL SELECT t::text FROM backup_copy t UNION ALL SELECT t::text FROM keel_outbox t";
+
+const RETURNS: &str = "SELECT restored || ' ' || state || ' ' || coalesce(split_part(error, ' ', 1), '-') || ' ' || cleared::text FROM hosting_backup_return ORDER BY restored";
+const RETURNING: &str = "SELECT count(*)::text FROM task_job WHERE function = 'hosting.backup.database.restore.apply' AND state IN ('queued', 'running')";
 
 fn dumps(harness: &Harness) -> PathBuf {
     harness.data_dir().join("backups/databases")
@@ -84,6 +90,43 @@ async fn kept(harness: &Harness, server: &str, database: &str, hour: u32, state:
     };
     execute(harness, &format!("INSERT INTO hosting_backup_database (id, server_id, server_name, database, file, state, bytes, digest, major, storage_id, keep_remote, created_at) VALUES ('{id}', '{server}', 'Remote', '{database}', '{id}.dump', '{state}', {made}, (SELECT id FROM backup_storage), 5, '2026-09-26T0{hour}:00:00Z')")).await;
     id
+}
+
+async fn returned(
+    harness: &Harness,
+    server: &str,
+    restored: &str,
+    state: &str,
+    at: &str,
+    more: &[&str],
+) -> String {
+    let id = Id::generate().to_string();
+    let finished = if state == "running" {
+        "NULL".to_owned()
+    } else {
+        format!("'{at}T00:00:00Z'")
+    };
+    execute(harness, &format!("INSERT INTO hosting_backup_return (id, backup_id, server_id, server_name, database, restored, state, created_at, finished_at) VALUES ('{id}', 'copy', '{server}', 'Remote', 'shop', '{restored}', '{state}', '{at}T00:00:00Z', {finished})")).await;
+    for set in more {
+        let set = format!("UPDATE hosting_backup_return SET {set} WHERE id = '{id}'");
+        execute(harness, &set).await;
+    }
+    id
+}
+
+async fn put_back(harness: &Harness, copy: &str) {
+    let reply = harness
+        .call(Who::Admin, RESTORE, json!({ "id": copy }))
+        .await;
+    data(&reply);
+    nothing_returns(harness).await;
+}
+
+async fn nothing_returns(harness: &Harness) {
+    eventually("the returns of the databases end", async || {
+        rows(harness, RETURNING).await == ["0"]
+    })
+    .await;
 }
 
 async fn copied(harness: &Harness, remote: &Remote, names: &[&String]) -> Vec<String> {
@@ -151,6 +194,9 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
     };
     draft(&harness, &cut);
     draft(&harness, &Id::generate().to_string());
+    let half = returned(&harness, SERVER, "shop_half", "running", "2026-09-26", &[]).await;
+    draft(&harness, &half);
+    returned(&harness, SERVER, "shop_wait", "waiting", "2026-09-26", &[]).await;
     let database = harness.stop().await;
 
     let base = composed(&site).data_dir(&place).database(database);
@@ -158,6 +204,11 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
     let mut left = files_of(&[&whole, &cut]);
     left.extend(["notes.txt".to_owned(), unknown]);
     assert_eq!(files(&harness), left);
+    let returns = [
+        "shop_half error hosting.backup.database.error.cut_short false",
+        "shop_wait waiting - false",
+    ];
+    assert_eq!(rows(&harness, RETURNS).await, returns);
     let interrupted = "hosting.backup.error.interrupted";
     let mut states = vec![
         format!("{whole} active -"),
@@ -299,6 +350,9 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
             (PREVIEW, chosen.clone()),
             (DELETE, chosen.clone()),
             (DOWNLOAD, json!({ "id": one })),
+            (RESTORE, json!({ "id": one })),
+            (RESTORE_PREVIEW, json!({ "id": one })),
+            (RESTORE_APPLY, json!({ "id": one, "stem": "shop" })),
             (RULE_GET, of.clone()),
             (RULE_EDIT, rule.clone()),
             (RULE_RUN, of.clone()),
@@ -312,11 +366,16 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
         }
     }
 
+    let inner = json!({ "id": one, "stem": "shop" });
+    let refusal = refused(&harness, Who::Admin, RESTORE_APPLY, inner).await;
+    let internal = "keel.error.internal_only".to_owned();
+    assert_eq!(refusal, (ErrorCode::Forbidden, internal));
+
     let listed = harness.call(Who::Admin, LIST, json!({})).await;
     let newest = &data(&listed)["data"][0];
     assert_eq!(newest["id"], json!(two));
     assert_eq!(newest["available"], true);
-    for hidden in ["file", "digest", "error", "unsent"] {
+    for hidden in ["file", "digest", "error", "unsent", "shape"] {
         assert!(newest.get(hidden).is_none(), "{newest}");
     }
     let preview = harness.call(Who::Admin, PREVIEW, chosen.clone()).await;
@@ -891,6 +950,347 @@ async fn databases_stand_in_the_rules_and_in_the_copies_of_the_administrator_alo
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn a_database_that_is_being_put_back_is_not_copied_until_it_is_whole_or_gone() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let silent = unreachable(&harness).await;
+    for (restored, state, more) in [
+        ("half", "running", "cleared = false"),
+        ("idle", "waiting", "cleared = false"),
+        ("stuck", "error", "cleared = false"),
+        ("back", "done", "cleared = false"),
+        ("gone", "error", "cleared = true"),
+    ] {
+        returned(&harness, &silent, restored, state, "2026-09-25", &[more]).await;
+    }
+    let wanted =
+        json!({ "server": silent, "databases": ["half", "idle", "stuck", "back", "gone", "shop"] });
+    let reply = harness.call(Who::Admin, RUN, wanted).await;
+    assert_eq!(data(&reply)["started"], 3);
+    ended(&harness).await;
+    let taken: BTreeSet<String> = rows(&harness, TAKEN).await.into_iter().collect();
+    let expected = ["back", "gone", "shop"].map(str::to_owned);
+    assert_eq!(taken, BTreeSet::from(expected));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn every_hour_clears_what_returns_left_and_forgets_the_old_ones() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let server = remote.server.as_str();
+    let silent = unreachable(&harness).await;
+    let name = |tail: &str| remote.name(tail);
+    let (absent, held, taken, whole) = (name("absent"), name("held"), name("taken"), name("whole"));
+    let client = json!({ "name": held, "server": server });
+    let client = made(&harness, Who::A1, "hosting.database.create", client).await;
+    state_of(&harness, "hosting_database", &client, "active").await;
+    for database in [&taken, &whole] {
+        execute(&harness, &format!("CREATE ROLE \"{database}_owner\"")).await;
+        let create = format!("CREATE DATABASE \"{database}\" OWNER \"{database}_owner\"");
+        execute(&harness, &create).await;
+    }
+    let cut = "error = 'hosting.backup.database.error.cut_short'";
+    let exists = "error = 'dbclient.error.exists {\"detail\": \"it\"}'";
+    for (restored, error) in [
+        (&absent, cut),
+        (&held, cut),
+        (&taken, exists),
+        (&whole, cut),
+    ] {
+        returned(&harness, server, restored, "error", "2026-09-25", &[error]).await;
+    }
+    for (restored, state, at) in [
+        ("a_patient", "waiting", "2026-09-20"),
+        ("b_late", "waiting", "2026-09-18"),
+        ("c_old", "done", "2026-08-01"),
+        ("d_old", "error", "2026-08-01"),
+    ] {
+        returned(&harness, &silent, restored, state, at, &[]).await;
+    }
+    returned(&harness, "gone", "e_gone", "waiting", "2026-09-25", &[]).await;
+
+    run_job(&harness, SCHEDULED_JOB).await;
+    let short = "hosting.backup.database.error.cut_short";
+    let expected = [
+        "a_patient waiting - false".to_owned(),
+        "b_late error hosting.backup.database.error.expired false".to_owned(),
+        format!("{absent} error {short} true"),
+        format!("{held} error {short} true"),
+        format!("{taken} error dbclient.error.exists true"),
+        format!("{whole} done - false"),
+    ];
+    assert_eq!(rows(&harness, RETURNS).await, expected);
+    let standing = databases(&harness, &remote).await;
+    assert_eq!(standing, [held, taken, whole]);
+
+    let of = json!({ "id": silent });
+    let forgotten = harness
+        .call(Who::Admin, "hosting.database.server.forget", of)
+        .await;
+    assert_eq!(data(&forgotten)["deleted"], 1);
+    assert_eq!(rows(&harness, RETURNS).await, expected[2..]);
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_question_before_a_return_says_what_will_be_made_and_one_copy_returns_once_at_a_time() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let server = remote.server.as_str();
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, server, 5, 5).await;
+    let (shop, absent) = (remote.name("shop"), remote.name("absent"));
+    execute(&harness, &format!("CREATE DATABASE \"{shop}\"")).await;
+    let here = kept(&harness, server, &shop, 0, "active").await;
+    let away = kept(&harness, server, &absent, 1, "active").await;
+    let newer = kept(&harness, server, &shop, 2, "active").await;
+    let majors = format!(
+        "UPDATE hosting_backup_database SET major = CASE id WHEN '{newer}' THEN 99 ELSE 14 END"
+    );
+    execute(&harness, &majors).await;
+    let shapes = format!(
+        "UPDATE hosting_backup_database SET shape = CASE id WHEN '{here}' THEN '{{\"encoding\": \"UTF8\", \"provider\": \"libc\", \"collate\": \"C\", \"ctype\": \"C\", \"locale\": null, \"rules\": null, \"sizeBytes\": 3221225472}}'::jsonb ELSE '{{\"encoding\": 1}}'::jsonb END"
+    );
+    execute(&harness, &shapes).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    arrived(&harness, &away).await;
+    let gone = format!("UPDATE hosting_backup_database SET local = false WHERE id = '{away}'");
+    execute(&harness, &gone).await;
+    let asked = async |id: &str| {
+        let reply = harness
+            .call(Who::Admin, RESTORE_PREVIEW, json!({ "id": id }))
+            .await;
+        data(&reply).clone()
+    };
+
+    let question = asked(&here).await;
+    assert_eq!(question["title"], format!("Restore the database {shop}?"));
+    assert_eq!(question["banner_status"], "info");
+    let banner = format!("The present database {shop} does not change.");
+    assert_eq!(question["banner"], banner);
+    let text = question["text"].as_str().expect("a text");
+    for said in [format!("{shop}_restored_202609").as_str(), "took 3.0 GiB"] {
+        assert!(text.contains(said), "{text}");
+    }
+    assert!(!text.contains("fetched from the storage"), "{text}");
+    let item = question["items"][0].as_str().expect("the copy");
+    assert!(item.starts_with(&shop), "{item}");
+
+    let question = asked(&away).await;
+    let banner = question["banner"].as_str().expect("a banner");
+    assert!(banner.contains("has no database"), "{banner}");
+    let text = question["text"].as_str().expect("a text");
+    for said in ["fetched from the storage first", "The packed copy takes"] {
+        assert!(text.contains(said), "{text}");
+    }
+
+    let of = format!("backup_id = '{here}'");
+    returned(
+        &harness,
+        server,
+        "shop_idle",
+        "waiting",
+        "2026-09-25",
+        &[&of],
+    )
+    .await;
+    let question = asked(&here).await;
+    let text = question["text"].as_str().expect("a text");
+    assert!(text.contains("The return into shop_idle"), "{text}");
+    execute(&harness, "DELETE FROM hosting_backup_return").await;
+
+    let refusal = refused(
+        &harness,
+        Who::Admin,
+        RESTORE_PREVIEW,
+        json!({ "id": newer }),
+    )
+    .await;
+    let older = "hosting.backup.database.error.older".to_owned();
+    assert_eq!(refusal, (ErrorCode::Conflict, older));
+    let lesser = format!("ALTER ROLE \"{}\" NOCREATEDB", remote.login());
+    execute(&harness, &lesser).await;
+    let refusal = refused(&harness, Who::Admin, RESTORE_PREVIEW, json!({ "id": here })).await;
+    let rights = "hosting.backup.database.error.rights".to_owned();
+    assert_eq!(refusal, (ErrorCode::Conflict, rights));
+
+    let mute = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = mute.local_addr().expect("an address");
+    reach_at(&harness, server, &address.port().to_string()).await;
+    let begun = harness
+        .call(Who::Admin, RESTORE, json!({ "id": here }))
+        .await;
+    data(&begun);
+    let refusal = refused(&harness, Who::Admin, RESTORE, json!({ "id": here })).await;
+    let returning = "hosting.backup.database.error.returning".to_owned();
+    assert_eq!(refusal, (ErrorCode::Conflict, returning));
+    nothing_returns(&harness).await;
+    let failed = "SELECT error_json::text FROM task_job WHERE function = 'hosting.backup.database.restore.apply'";
+    let failed = rows(&harness, failed).await.concat();
+    assert!(failed.contains("rule.error.slow"), "{failed}");
+    assert!(rows(&harness, RETURNS).await.is_empty());
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_return_goes_on_waiting_when_its_copy_does_not_arrive_from_the_storage() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let server = remote.server.as_str();
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, server, 5, 5).await;
+    let copy = kept(&harness, server, &remote.name("shop"), 0, "active").await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    arrived(&harness, &copy).await;
+    execute(
+        &harness,
+        "UPDATE hosting_backup_database SET local = false, major = 14",
+    )
+    .await;
+    fs::remove_file(dumps(&harness).join(format!("{copy}.dump"))).expect("the dump leaves");
+    let restored = remote.name("idle");
+    execute(&harness, &format!("CREATE ROLE \"{restored}_owner\"")).await;
+    let create = format!("CREATE DATABASE \"{restored}\" OWNER \"{restored}_owner\"");
+    execute(&harness, &create).await;
+    let of = format!("backup_id = '{copy}', commands = 'CREATE EXTENSION x;'");
+    returned(&harness, server, &restored, "waiting", "2026-09-25", &[&of]).await;
+
+    put_back(&harness, &copy).await;
+    let failed = "SELECT state || ' ' || (error_json->>'key') FROM task_job WHERE function = 'hosting.backup.database.restore.apply'";
+    let unfetched = "failed backup.storage.error.sealed";
+    assert_eq!(rows(&harness, failed).await, [unfetched]);
+    let standing = "SELECT restored || ' ' || state || ' ' || commands || ' ' || (finished_at = '2026-09-25T00:00:00Z')::text FROM hosting_backup_return";
+    let expected = format!("{restored} waiting CREATE EXTENSION x; true");
+    assert_eq!(rows(&harness, standing).await, [expected]);
+    assert_eq!(databases(&harness, &remote).await, [restored]);
+    assert!(files(&harness).is_empty());
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_waiting_return_and_then_the_newest_one_stand_above_the_copies() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let silent = unreachable(&harness).await;
+    let above = async |scope: Value| {
+        let page = harness
+            .call(Who::Admin, LIST, json!({ "scope": scope }))
+            .await;
+        data(&page)["notice"].clone()
+    };
+    let of = json!({ "server": silent, "database": "shop" });
+    let ending = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'shop_4'";
+    let whole = "commands = E'GRANT x;\\nSELECT 1;', owner = 'app', left_out = 'EXTENSION - plv8', login_left = 'keel_restore_x'";
+    let stuck =
+        "error = 'hosting.backup.database.error.expired', remains = 'the role shop_5_owner'";
+    let cleared = "error = 'hosting.backup.database.error.expired', cleared = true";
+    let whole_with_a_login = "error = 'dbclient.error.lost', remains = 'keel_restore_y could not be dropped: x; the database shop_8 is whole and belongs to shop_8_owner', whole = true";
+    let cases = [
+        (
+            "shop_1",
+            "running",
+            "2026-09-09",
+            "cleared = false",
+            "is being put back into shop_1",
+            Value::Null,
+        ),
+        (
+            "shop_3",
+            "done",
+            "2026-09-21",
+            whole,
+            "is back in shop_3|signs in as app|the last command|EXTENSION - plv8|keel_restore_x",
+            json!("GRANT x;\nSELECT 1;"),
+        ),
+        (
+            "shop_4",
+            "done",
+            "2026-09-22",
+            "owner = 'app'",
+            "already on Remote in the database shop_4",
+            json!(format!("{ending} AND pid <> pg_backend_pid();")),
+        ),
+        (
+            "shop_5",
+            "error",
+            "2026-09-23",
+            stuck,
+            "not created in 7 days. The unfinished|still holds: the role shop_5_owner.",
+            Value::Null,
+        ),
+        (
+            "shop_6",
+            "error",
+            "2026-09-24",
+            cleared,
+            "did not come back",
+            Value::Null,
+        ),
+        (
+            "shop_7",
+            "running",
+            "2026-09-25",
+            "cleared = false",
+            "shop_7",
+            Value::Null,
+        ),
+        (
+            "shop_8",
+            "error",
+            "2026-09-26",
+            whole_with_a_login,
+            "already whole on Remote in the database shop_8|keel_restore_y could not be dropped",
+            Value::Null,
+        ),
+        (
+            "shop_2",
+            "waiting",
+            "2026-09-10",
+            "commands = 'CREATE EXTENSION x;'",
+            "waits for extensions",
+            json!("CREATE EXTENSION x;"),
+        ),
+    ];
+    for (restored, state, at, more, said, command) in cases {
+        returned(&harness, &silent, restored, state, at, &[more]).await;
+        let notice = above(of.clone()).await;
+        let is_grave = matches!(state, "waiting" | "error");
+        let tone = if is_grave { "warning" } else { "info" };
+        assert_eq!(
+            json!([notice["tone"], notice["command"]]),
+            json!([tone, command]),
+            "{notice}"
+        );
+        let text = notice["text"].as_str().expect("a text");
+        for said in said.split('|') {
+            assert!(text.contains(said), "{text}");
+        }
+        assert_eq!(text.contains("unfinished"), restored == "shop_5", "{text}");
+    }
+    for scope in [json!({ "server": silent }), json!({})] {
+        assert_eq!(above(scope).await["command"], "CREATE EXTENSION x;");
+    }
+    let other = json!({ "server": silent, "database": "blog" });
+    assert_eq!(above(other).await, Value::Null);
+    execute(
+        &harness,
+        "DELETE FROM hosting_backup_return WHERE restored <> 'shop_3'",
+    )
+    .await;
+    assert_eq!(above(json!({})).await, Value::Null);
+    harness.clock().set(instant("2026-09-28T01:00:00Z"));
+    assert_eq!(above(of).await, Value::Null);
+    harness.finish().await;
+}
+
 async fn unreachable(harness: &Harness) -> String {
     let id = Id::generate().to_string();
     let server = REMOTE.replace("'remote'", &format!("'{id}'"));
@@ -1034,6 +1434,115 @@ async fn a_copy_reaches_the_storage_and_comes_back_whatever_its_neighbour_lacks(
     assert_eq!(checked(&harness, &remote, &open).await, readable);
     execute(&harness, &grant).await;
     assert_eq!(checked(&harness, &remote, &closed).await, readable);
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "runs pg_dump and pg_restore against a live server"]
+async fn a_copy_from_the_storage_comes_back_beside_its_database_and_a_stopped_return_leaves_nothing()
+ {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    reached(&harness).await;
+    ruled(&harness, &remote.server, 0, 5).await;
+    let (app, shop, slow) = (remote.name("app"), remote.name("shop"), remote.name("slow"));
+    execute(&harness, &format!("CREATE ROLE \"{app}\" LOGIN")).await;
+    for database in [&shop, &slow] {
+        let create = format!("CREATE DATABASE \"{database}\" OWNER \"{app}\"");
+        execute(&harness, &create).await;
+        execute_inside(
+            database,
+            "CREATE TABLE ledger AS SELECT generate_series(1, 3) AS id",
+        )
+        .await;
+    }
+    execute_inside(
+        &slow,
+        "CREATE FUNCTION nap() RETURNS int LANGUAGE plpgsql AS $body$ BEGIN \
+        IF session_user LIKE 'keel\\_restore\\_%' THEN PERFORM pg_sleep(120); END IF; \
+        RETURN 1; END $body$; \
+        CREATE MATERIALIZED VIEW counted AS SELECT public.nap() AS n",
+    )
+    .await;
+    let grant = format!(
+        "GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{}\"",
+        remote.login()
+    );
+    for database in [&shop, &slow] {
+        execute_inside(database, &grant).await;
+    }
+    let outcomes = copied(&harness, &remote, &[&shop, &slow]).await;
+    assert_eq!(outcomes, ["active -", "active -"]);
+    eventually("both copies arrive", async || {
+        rows(&harness, "SELECT state FROM backup_copy").await == ["stored", "stored"]
+    })
+    .await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert!(files(&harness).is_empty());
+    let ids = "SELECT id FROM hosting_backup_database ORDER BY database";
+    let ids = rows(&harness, ids).await;
+    let restored = async || {
+        let sql = "SELECT restored FROM hosting_backup_return ORDER BY restored";
+        rows(&harness, sql).await
+    };
+
+    put_back(&harness, &ids[0]).await;
+    put_back(&harness, &ids[0]).await;
+    let names = restored().await;
+    let [first, second] = names.as_slice() else {
+        panic!("{names:?}");
+    };
+    assert!(first.starts_with(&format!("{shop}_restored_")), "{first}");
+    assert_eq!(second, &format!("{first}_2"));
+    let done = [first, second].map(|name| format!("{name} done - false"));
+    assert_eq!(rows(&harness, RETURNS).await, done);
+    let told = "SELECT result_json->>'restored' FROM task_job WHERE function = 'hosting.backup.database.restore.apply' ORDER BY 1";
+    assert_eq!(rows(&harness, told).await, names);
+    for database in [&shop, first, second] {
+        let ledger = inside(
+            database,
+            "SELECT string_agg(id::text, ' ' ORDER BY id) FROM ledger",
+        );
+        assert_eq!(ledger.await, "1 2 3", "{database}");
+    }
+    let commands = "SELECT commands FROM hosting_backup_return ORDER BY restored";
+    let commands = rows(&harness, commands).await.swap_remove(0);
+    assert!(commands.contains(&app), "{commands}");
+    let ending = format!("datname = '{first}' AND pid <> pg_backend_pid();");
+    assert!(commands.ends_with(&ending), "{commands}");
+
+    let standing = databases(&harness, &remote).await;
+    let begun = harness
+        .call(Who::Admin, RESTORE, json!({ "id": ids[1] }))
+        .await;
+    data(&begun);
+    let napping = "SELECT count(*)::text FROM pg_stat_activity WHERE usename LIKE 'keel\\_restore\\_%' AND wait_event = 'PgSleep'";
+    eventually("the return of the slow database is under way", async || {
+        rows(&harness, napping).await == ["1"]
+    })
+    .await;
+    let task = "SELECT id FROM task_job WHERE function = 'hosting.backup.database.restore.apply' AND state = 'running'";
+    let task = rows(&harness, task).await.concat();
+    let stop = harness
+        .call(Who::Admin, "task.cancel", json!({ "id": task }))
+        .await;
+    data(&stop);
+    nothing_returns(&harness).await;
+    let outcome = rows(&harness, RETURNS).await.swap_remove(2);
+    assert!(outcome.starts_with(&slow), "{outcome}");
+    assert!(
+        outcome.ends_with(" error task.error.cancelled true"),
+        "{outcome}"
+    );
+    assert_eq!(databases(&harness, &remote).await, standing);
+    let roles = format!(
+        "SELECT rolname FROM pg_roles WHERE rolname LIKE 'keel\\_restore\\_%' OR rolname LIKE '{slow}\\_restored%'"
+    );
+    assert!(rows(&harness, &roles).await.is_empty());
+    assert!(files(&harness).is_empty());
+    nothing_says(&harness, remote.password()).await;
     clean(&harness, &remote).await;
     harness.finish().await;
 }

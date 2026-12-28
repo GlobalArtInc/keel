@@ -15,7 +15,7 @@ use keel_system::cron::api::{Pace, Timing};
 use super::functions::with_a_nul;
 use super::making::{SERVER_GONE, known};
 use super::screen::{self, OPTIONS};
-use super::{NAME_MAX, NAMES_MAX, NOT_THERE};
+use super::{NAME_MAX, NAMES_MAX, NOT_THERE, returned};
 use crate::backup::Names;
 use crate::rules::{Away, RuleView, STORAGE_MAX, STORAGES, hold, sound, stored};
 use crate::schedules::present;
@@ -343,7 +343,9 @@ pub(crate) async fn forget_servers(call: Call<Value>) -> Result<()> {
         Some(ids) => serde_json::from_value(ids.clone())?,
         None => vec![serde_json::from_value(params["id"].clone())?],
     };
-    forget(call.tx()?, &gone).await.map(drop)
+    let tx = call.tx()?;
+    returned::forget(tx, &gone).await?;
+    forget(tx, &gone).await.map(drop)
 }
 
 pub(super) async fn forget(tx: &Db, servers: &[String]) -> Result<usize> {

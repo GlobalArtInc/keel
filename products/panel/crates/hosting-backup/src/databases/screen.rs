@@ -451,7 +451,7 @@ fn hint(voice: &Voice, found: &Found) -> String {
     parts.join(SEPARATOR)
 }
 
-fn sized(voice: &Voice, bytes: u64) -> String {
+pub(super) fn sized(voice: &Voice, bytes: u64) -> String {
     if bytes < GIB {
         return voice.say(HINT_MIB, json!({ "size": bytes.div_ceil(MIB) }));
     }

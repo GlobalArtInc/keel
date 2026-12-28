@@ -6,7 +6,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::QuerySelect;
 use keel::sdk::serde_json;
 use keel::sdk::tokio::time::timeout;
-use keel_hosting_db::api::RemotePostgres;
+use keel_hosting_db::api::{RemotePostgres, RemoteServer};
 
 use super::due::{chosen, names_of};
 use super::making::known;
@@ -18,7 +18,7 @@ use crate::{MANAGE, rule};
 pub(crate) const RUN: &str = "hosting.backup.database.rule.run";
 const SLOW: &str = "hosting.backup.database.rule.error.slow";
 const UNASKED: &str = "hosting.backup.database.rule.error.unasked";
-const WAIT: Duration = Duration::from_secs(4);
+pub(super) const WAIT: Duration = Duration::from_secs(4);
 const KEPT: Duration = Duration::from_secs(300);
 
 type Key = (String, Id, String);
@@ -54,17 +54,19 @@ fn key<P>(call: &Call<P>, server: &str) -> Key {
     )
 }
 
+pub(super) fn slow(server: &RemoteServer) -> KeelError {
+    KeelError::unavailable(SLOW)
+        .param("server", server.name.as_str())
+        .param("seconds", WAIT.as_secs())
+}
+
 pub(crate) async fn ask(call: Call<Value>) -> Result<Before> {
     let given: OfServer = serde_json::from_value(call.params().clone())?;
     let server = known(&call, &given.server.to_string()).await?;
     let remote = call.require::<dyn RemotePostgres>()?;
     let found = timeout(WAIT, remote.databases(call.db(), &server.id))
         .await
-        .map_err(|_| {
-            KeelError::unavailable(SLOW)
-                .param("server", server.name.as_str())
-                .param("seconds", WAIT.as_secs())
-        })??;
+        .map_err(|_| slow(&server))??;
     call.require::<Asked>()?
         .note(&call, &server.id, names_of(found));
     Ok(Before::Proceed)
