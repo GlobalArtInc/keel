@@ -1,0 +1,47 @@
+{
+  "keel": 1,
+  "name": "host.address.main",
+  "module": "host",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "HostAddressPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "HostAddress",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "address": {
+        "type": "string"
+      },
+      "outside": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "address"
+    ]
+  }
+}

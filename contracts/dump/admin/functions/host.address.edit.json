@@ -1,0 +1,116 @@
+{
+  "keel": 1,
+  "name": "host.address.edit",
+  "module": "host",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "HostAddressEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "address": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64,
+        "default": null
+      },
+      "outside": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64,
+        "default": null,
+        "x-ui": {
+          "help": "host.address.outside_help"
+        }
+      },
+      "records": {
+        "type": "boolean",
+        "default": false,
+        "x-keel": {
+          "component": "dns"
+        },
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "host.address.caption.records",
+          "helpFrom": "recordsHint"
+        }
+      },
+      "recordsOffered": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "HostAddress",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "address": {
+        "type": "string"
+      },
+      "outside": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "address"
+    ]
+  },
+  "ui": {
+    "title": "host.address.edit.title",
+    "read": "host.address.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "address",
+          "outside",
+          "records"
+        ],
+        "note": {
+          "text": "host.address.edit.note"
+        }
+      }
+    ],
+    "fields": {
+      "address": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
+      "records": {
+        "show_if": {
+          "truthy": "recordsOffered"
+        }
+      }
+    }
+  }
+}

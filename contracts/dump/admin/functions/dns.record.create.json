@@ -48,6 +48,13 @@
               "SRV": "domain",
               "CAA": "caa"
             }
+          },
+          "optionsBy": {
+            "field": "type",
+            "cases": {
+              "A": "host.address.options",
+              "AAAA": "host.address.options6"
+            }
           }
         }
       },

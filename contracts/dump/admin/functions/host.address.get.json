@@ -1,0 +1,57 @@
+{
+  "keel": 1,
+  "name": "host.address.get",
+  "module": "host",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "HostAddressPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "HostAddressOpened",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "address": {
+        "type": "string"
+      },
+      "outside": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "recordsOffered": {
+        "type": "boolean"
+      },
+      "recordsHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "address",
+      "recordsOffered"
+    ]
+  }
+}
