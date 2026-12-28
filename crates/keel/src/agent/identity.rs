@@ -4,12 +4,12 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, fchown};
 use std::path::{Path, PathBuf};
 
 use keel_host_agent::Node;
-use keel_link::message::Hidden;
+use keel_link::message::{Approved, Hidden};
 use keel_link::node::{Change, Credentials, Next};
 use keel_link::pki::{Fingerprint, NodeKey, PkiError};
 use keel_link::tls::{self, NodeTls, TlsError};
 use keel_types::Id;
-use nix::fcntl::OFlag;
+use nix::fcntl::{Flock, FlockArg, OFlag};
 use nix::unistd::geteuid;
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,8 @@ pub(super) enum IdentityError {
     },
     #[error("node.yaml names another {0} than the identity of this node")]
     Number(&'static str),
+    #[error("the panel approved this server under a number of the {0} that is not one")]
+    Approved(&'static str),
     #[error("the certificate this node shows cannot be used: {0}")]
     Certificate(#[from] TlsError),
 }
@@ -87,6 +89,28 @@ struct Versioned {
 }
 
 impl Identity {
+    pub(super) fn enrolled(approved: &Approved, key: &NodeKey) -> Result<Self, IdentityError> {
+        let number = |text: &str, what| text.parse().map_err(|_| IdentityError::Approved(what));
+        Ok(Self {
+            version: VERSION,
+            instance: number(&approved.instance, "installation")?,
+            node: number(&approved.node, "node")?,
+            term: 0,
+            session: 0,
+            proof: None,
+            root: approved.authority.expose().to_owned(),
+            current: Current {
+                key: Hidden::new(key.pem()),
+                certificate: approved.certificate.clone(),
+            },
+            next: None,
+        })
+    }
+
+    pub(super) fn has_key_of(&self, other: &Self) -> bool {
+        self.current.key.expose() == other.current.key.expose()
+    }
+
     fn parse(path: &Path, content: &[u8]) -> Result<Self, IdentityError> {
         let invalid = |error: serde_json::Error| IdentityError::Parse {
             path: path.to_owned(),
@@ -165,18 +189,21 @@ impl Identity {
 pub(super) struct Keeper {
     dir: PathBuf,
     kept: Option<Identity>,
+    content: Option<Vec<u8>>,
 }
 
 impl Keeper {
     pub(super) fn open(dir: &Path) -> Result<Self, IdentityError> {
         let path = dir.join(FILE);
-        let kept = match read(dir, &path)? {
-            Some(content) => Some(Identity::parse(&path, &content)?),
+        let content = read(dir, &path)?;
+        let kept = match &content {
+            Some(content) => Some(Identity::parse(&path, content)?),
             None => None,
         };
         Ok(Self {
             dir: dir.to_owned(),
             kept,
+            content,
         })
     }
 
@@ -184,7 +211,12 @@ impl Keeper {
         self.kept.as_ref()
     }
 
-    pub(super) fn replace(&mut self, mut identity: Identity) -> io::Result<()> {
+    pub(super) fn replace(&mut self, identity: Identity) -> io::Result<()> {
+        let _turn = turn(&self.dir)?;
+        self.put(identity)
+    }
+
+    fn put(&mut self, mut identity: Identity) -> io::Result<()> {
         if let Some(former) = &self.kept
             && !identity.counts_on_from(former)
         {
@@ -192,8 +224,14 @@ impl Keeper {
             identity.proof = None;
         }
         let content = serde_json::to_vec(&identity)?;
-        place(&self.dir, FILE, &content, Lasting::Synced)?;
+        if let Err(error) = place(&self.dir, FILE, &content, Lasting::Synced) {
+            if let Ok(present) = read(&self.dir, &self.dir.join(FILE)) {
+                self.content = present;
+            }
+            return Err(error);
+        }
         self.kept = Some(identity);
+        self.content = Some(content);
         Ok(())
     }
 
@@ -201,6 +239,13 @@ impl Keeper {
         let Some(mut identity) = self.kept.clone() else {
             return Err(io::Error::other("there is no identity to change"));
         };
+        let _turn = turn(&self.dir)?;
+        let present = read(&self.dir, &self.dir.join(FILE)).map_err(io::Error::other)?;
+        if present != self.content {
+            return Err(io::Error::other(
+                "the identity of this node was replaced after this service had read it; the service has to start again",
+            ));
+        }
         match change {
             Change::Session { number, proof } => {
                 identity.session = number;
@@ -231,11 +276,15 @@ impl Keeper {
                 }
             }
         }
-        self.replace(identity)
+        self.put(identity)
     }
 }
 
-fn read(dir: &Path, path: &Path) -> Result<Option<Vec<u8>>, IdentityError> {
+fn turn(dir: &Path) -> io::Result<Flock<File>> {
+    Flock::lock(File::open(dir)?, FlockArg::LockExclusive).map_err(|(_, error)| error.into())
+}
+
+pub(super) fn read(dir: &Path, path: &Path) -> Result<Option<Vec<u8>>, IdentityError> {
     let failed = |source| IdentityError::Read {
         path: path.to_owned(),
         source,
@@ -392,9 +441,14 @@ pub(super) mod tests {
         assert!(again.identity().unwrap().has_successor());
         let credentials = again.identity().unwrap().credentials().unwrap();
         assert!(matches!(credentials.next, Some(Next::Ready(_))));
+        let renewed = fs::read(dir.path().join(FILE)).unwrap();
         again.change(Change::Reverted).unwrap();
         again.change(Change::Reverted).unwrap();
         assert_eq!(on_disk(dir.path())["current"], first["current"]);
+        let refused = keeper.change(Change::Term(9)).unwrap_err().to_string();
+        assert!(refused.contains("was replaced"), "{refused}");
+        assert_eq!(on_disk(dir.path())["term"], 4);
+        fs::write(dir.path().join(FILE), renewed).unwrap();
 
         for _ in 0..2 {
             keeper.change(Change::Switched).unwrap();

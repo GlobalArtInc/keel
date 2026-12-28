@@ -95,6 +95,10 @@ impl<'a> Site<'a> {
             executor: Builder::new_current_thread().enable_all().build()?,
         })
     }
+
+    pub(super) fn wait<T>(&self, work: impl Future<Output = T>) -> T {
+        self.executor.block_on(work)
+    }
 }
 
 #[derive(Deserialize)]

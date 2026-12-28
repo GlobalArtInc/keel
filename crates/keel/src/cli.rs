@@ -159,8 +159,50 @@ pub(crate) enum AgentAction {
         about = "Check this server for what a node needs at a stage of its life, one line per check; exit 1 when a check fails. It works before Keel is installed and changes nothing"
     )]
     Check(CheckArgs),
+    #[command(
+        about = "Make this server a node of a panel: ask with a one-time key, wait until an administrator approves it, then start the link; the same command goes on where it was cut off"
+    )]
+    Enroll(EnrollArgs),
     #[command(external_subcommand)]
     Product(Vec<String>),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct EnrollArgs {
+    #[arg(
+        long,
+        value_name = "HOST:PORT",
+        help = "The address of the panel, from the command it shows"
+    )]
+    pub(crate) panel: String,
+    #[arg(
+        long,
+        value_name = "sha256:HEX",
+        help = "The fingerprint of the authority of the panel, from the same command; the key is sent to nobody else"
+    )]
+    pub(crate) ca: String,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "The file with the one-time key; without it the terminal asks"
+    )]
+    pub(crate) key_file: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "The name the administrator sees beside the fingerprint; the name of the host by default"
+    )]
+    pub(crate) name: Option<String>,
+    #[arg(
+        long,
+        help = "Enrol this server again as the node it was, and leave what the products keep here"
+    )]
+    pub(crate) keep: bool,
+    #[arg(
+        long,
+        requires = "keep",
+        help = "With --keep: come back as a new node, because the former one was removed from the panel"
+    )]
+    pub(crate) as_new: bool,
 }
 
 #[derive(Debug, Args)]

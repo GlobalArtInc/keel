@@ -161,6 +161,52 @@ network may connect, so:
 | a wrong key | answered after a second |
 | messages of an unknown kind | one a second and 60 to spare |
 
+### keel agent enroll
+
+```
+keel agent enroll --panel panel.example.net:1501 --ca sha256:<64 hex digits> [--key-file <path>] [--name <name>] [--keep [--as-new]]
+```
+
+Root runs it on the server that is to become a node. The key is asked on `/dev/tty` or read from
+`--key-file`, never taken as an argument, where every account of the host could read it, and it reaches
+neither the disk, the output nor an error. The command prints the fingerprint of the key it made, which the
+administrator compares with the one in the panel, and waits. By then the services of Keel are installed and
+`keel-privileged.service` runs; what a product has to prepare on the server is done before this command,
+because it is this command that opens the node for work.
+
+It refuses a server with `/etc/keel/config.yaml`, which runs a panel, and a second `keel agent enroll`
+beside the first. A server that has an identity already needs `--keep`, and so does one where a product
+still keeps something: every `AgentHold` is asked, all of them for 10 seconds together, and one that does not
+answer counts as one that holds.
+
+| Step | What is on the disk after it |
+|------|------------------------------|
+| 1. `node.yaml` with the panel and the authority, without numbers | the agent knows after a restart that it is not on the server of a panel |
+| 2. the key pair, into `/var/lib/keel-link/identity.pending.json` | every further attempt uses the same pair |
+| 3. the request, until the administrator decides | nothing new |
+| 4. the approval, checked, into the same file | from here on the command needs neither the key nor the panel |
+| 5. `identity.json`, then `node.yaml` with the numbers | the node knows itself |
+| 6. `keel-privileged.service` is started again, `keel-link.service` enabled and started again | the node calls the panel |
+| 7. `identity.pending.json` is removed | the enrolment is over |
+
+Cut off at any point, the same command goes on from there. After step 4 it repeats steps 5 to 7, and an
+`identity.json` that has the approved key already is left alone, since the link may have counted sessions
+in it meanwhile. A break before the first `waiting` ends the command, because the address, the fingerprint
+or the invitation is wrong; after it the command asks again every 5 seconds and gives up when the panel has
+not been heard for 5 minutes. `expired` and `rejected` remove the pair, and the next request is made with a
+new one; every other refusal keeps it. A pair made for another authority is not used.
+
+`identity.pending.json` is `{ "version": 1, "ca", "key", "approved" }`, where `approved` is empty or what
+becomes `identity.json`. It has the mode and the owner of `identity.json` and is read under the same rules.
+
+**A server that comes back.** With `--keep` the request names the node and the installation of the present
+identity, and the panel has to have made the key for that node. The products are not asked, and what they
+keep stays. Nothing of the former node changes before the approval: step 1 is left out, so a node that still
+works goes on working, and one that is not approved is what it was. With `--keep --as-new` the request names
+nobody and the server becomes a new node: for a node that was removed from the panel, and for a server
+whose identity is lost. The new identity has the term 0, the session 0 and no proof, so it accepts any
+term, one below the former included.
+
 ## The session
 
 The node calls, the panel never does: a node may stand behind NAT and needs no open port. Over TLS
@@ -1295,7 +1341,7 @@ root, the command refuses. The service needs three things and reads each of them
 | `identity.json` | `/var/lib/keel-link`, mode 0700, where nobody but `keel` looks |
 | the socket of the agent | `/run/keel/agent.sock`; the service starts without it and asks again |
 
-**The identity.** `identity.json` is written by the enrolment and then by the service alone:
+**The identity.** `identity.json` is written by the enrolment and then by the service:
 
 ```json
 { "version": 1, "instance": "01J…", "node": "01J…", "term": 3, "session": 17, "proof": "3.…",
@@ -1309,6 +1355,13 @@ this version does not know is skipped. The message of a refusal names the line a
 text. It is replaced whole: a new file is written and synced, renamed over the old one, and the directory is
 synced. When the new identity has a root with another key, or another node, the number of the session and its
 proof start from nothing, because they belong to the authority and to the node that got them.
+
+A node that is enrolled again has two writers, so each of them holds a lock on the directory while it
+writes. The service also compares the file with what it last read or wrote. When they differ, an enrolment
+has replaced the identity, and the service saves nothing: the number of a session of the former identity
+must not land in the new one. The session ends without a beat, and the enrolment starts the service again,
+which reads the new file. The service is not stopped for the enrolment, so an enrolment that is cut off
+does not leave the node without its link.
 
 The service does not start when the fingerprint of `root` is not the `ca` of `node.yaml`, when the numbers of
 the two files differ, or when a certificate does not fit its key, its node or the root. So a changed `ca`
@@ -1331,7 +1384,8 @@ has answered, for up to 5 seconds, and again after the next refusal. What the ag
 journal once and not every ten seconds; keys and proofs are in neither the journal nor the output.
 
 **A new certificate that has to wait.** When the panel answers `waiting` to the new certificate, the service
-shows the former one at once. If that is recorded, the new one is forgotten. If the former one is to wait as
+shows the former one at once. If that is recorded, the new one is forgotten, off the thread that keeps the
+beats, as every write of the identity. If the former one is to wait as
 well, the service stays with it: each certificate shown would otherwise replace the request of the other, and
 the administrator would approve one that is gone. After any other refusal the service pauses as after every
 refusal and returns to the new one.

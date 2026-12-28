@@ -1,5 +1,6 @@
 mod check;
 mod console;
+mod enroll;
 mod identity;
 pub(crate) mod link;
 mod status;
@@ -16,6 +17,7 @@ use self::console::{Console, Site, Tty, plain};
 pub(crate) use self::tool::{ToolError, Tools};
 use crate::cli::{AgentAction, AgentArgs};
 use crate::error::{Error, describe};
+use crate::privileged::Catalogue;
 use crate::runtime::Runtime;
 
 pub use keel_host_agent::{Policy, PolicyError, journal};
@@ -137,8 +139,14 @@ fn refusal(user: Uid) -> Option<String> {
     })
 }
 
-fn perform(site: &Site<'_>, commands: &Commands, action: &AgentAction) -> ExitCode {
+fn perform(
+    site: &Site<'_>,
+    commands: &Commands,
+    action: &AgentAction,
+    catalogue: Catalogue,
+) -> ExitCode {
     match action {
+        AgentAction::Enroll(args) => enroll::run(site, args, catalogue),
         AgentAction::Status => status::run(site, commands),
         AgentAction::Check(_) => unreachable!("keel agent check opens no console"),
         AgentAction::Product(words) => commands.run(site, words),
@@ -166,7 +174,8 @@ impl Runtime {
             eprintln!("error: {refusal}");
             return Ok(ExitCode::FAILURE);
         }
-        let commands = match Commands::of(self.host_catalogue()?.commands) {
+        let mut catalogue = self.host_catalogue()?;
+        let commands = match Commands::of(std::mem::take(&mut catalogue.commands)) {
             Ok(commands) => commands,
             Err(error) => {
                 eprintln!("error: {}", describe(&error));
@@ -175,7 +184,7 @@ impl Runtime {
         };
         let site =
             Site::new(args.socket, args.opt, user.as_raw(), &Tty).map_err(Error::Executor)?;
-        Ok(perform(&site, &commands, &args.action))
+        Ok(perform(&site, &commands, &args.action, catalogue))
     }
 }
 
@@ -274,7 +283,10 @@ mod tests {
         let commands = Commands::of(runtime.host_catalogue().unwrap().commands).unwrap();
         let terminal = Transcript::default();
         let site = Site::new(PathBuf::new(), PathBuf::new(), 0, &terminal).unwrap();
-        let run = |line: &str| perform(&site, &commands, &parsed(line).action);
+        let run = |line: &str| {
+            let action = parsed(line).action;
+            perform(&site, &commands, &action, Catalogue::default())
+        };
         assert_eq!(
             run("keel agent start-local web --force --socket x --help"),
             ExitCode::SUCCESS
@@ -333,6 +345,10 @@ mod tests {
         );
         assert!(matches!(
             of(&[("vm", "help")]),
+            Err(CommandError::Own { .. })
+        ));
+        assert!(matches!(
+            of(&[("vm", "enroll")]),
             Err(CommandError::Own { .. })
         ));
         for name in ["", "-x", "2fa", "Start", "start local", "../x"] {
