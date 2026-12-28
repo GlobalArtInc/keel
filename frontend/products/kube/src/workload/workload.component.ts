@@ -150,9 +150,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   },
   template: `
     @if (page()) {
-      @if (aside !== null) {
-        <ng-container *ngTemplateOutlet="header" />
-      }
+      <ng-container *ngTemplateOutlet="header" />
       <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
         @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
@@ -276,10 +274,6 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     <ng-template #content>
       @if (page(); as page) {
         <div class="page">
-          @if (aside === null) {
-            <ng-container *ngTemplateOutlet="header" />
-          }
-
           @if (page.actionsReason; as reason) {
             <phx-banner class="no-actions" status="info">{{ t(reason) }}</phx-banner>
           }
@@ -398,7 +392,12 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
-  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/aside.css'],
+  styleUrls: [
+    '../shared/page.css',
+    '../shared/header.css',
+    '../shared/aside.css',
+    '../shared/tabs.css',
+  ],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;

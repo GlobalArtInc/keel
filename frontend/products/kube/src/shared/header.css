@@ -13,16 +13,7 @@
   .place {
     flex-basis: 100%;
   }
-  phx-tab-group ::ng-deep [role='tablist'] {
+  :host(.beside) phx-tab-group ::ng-deep [role='tablist'] {
     overflow-x: auto;
-  }
-  phx-tab-group ::ng-deep [role='tablist']::after {
-    content: none;
-  }
-  phx-tab-group ::ng-deep [role='tab'] {
-    flex: 1 0 auto;
-  }
-  phx-tab-group ::ng-deep [role='tab'][aria-selected='true'] {
-    box-shadow: inset 0 -2px var(--phx-accent);
   }
 }

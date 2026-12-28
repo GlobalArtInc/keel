@@ -101,6 +101,7 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
   },
   template: `
     @if (page(); as page) {
+      <ng-container *ngTemplateOutlet="header" />
       <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
         @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
@@ -135,7 +136,7 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
       }
     }
 
-    <ng-template #head>
+    <ng-template #header>
       @if (page(); as page) {
         <phx-page-header [title]="page.name" leading="close" (leadingClick)="leave()">
           <span phxTitleSuffix class="place">
@@ -169,7 +170,11 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
             </div>
           }
         </phx-page-header>
+      }
+    </ng-template>
 
+    <ng-template #head>
+      @if (page(); as page) {
         @if (page.note) {
           <phx-banner class="note" [status]="noteStatus()">{{ page.note }}</phx-banner>
         }
@@ -214,6 +219,7 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
       }
     </ng-template>
   `,
+  styleUrls: ['../shared/tabs.css'],
   styles: `
     :host {
       display: flex;
