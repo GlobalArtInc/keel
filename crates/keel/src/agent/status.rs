@@ -9,12 +9,12 @@ use keel_sdk::serde_json::{Map, Value, json};
 
 use super::Commands;
 use super::console::{Console, Site, plain};
+use super::link;
 use crate::privileged::DEFAULT_NODE;
 
 const PRODUCT: &str = "host";
 const PROBE: &str = "host.node.facts";
 const LIMIT: Duration = Duration::from_secs(10);
-const LINK_STATE: &str = "/var/lib/keel-link/state.json";
 
 struct Files {
     node: PathBuf,
@@ -27,7 +27,7 @@ impl Default for Files {
         Self {
             node: PathBuf::from(DEFAULT_NODE),
             state: PathBuf::from(DEFAULT_STATE),
-            link: PathBuf::from(LINK_STATE),
+            link: Path::new(link::DEFAULT_STATE).join(link::STATE),
         }
     }
 }

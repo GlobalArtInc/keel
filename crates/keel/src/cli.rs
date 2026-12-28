@@ -38,7 +38,7 @@ const HELP: &str = "help";
 const EXIT_CANNOT_EXECUTE: u8 = 126;
 
 #[derive(Debug, Parser)]
-#[command(name = "keel", version = VERSION, about = "The keel installation: serve, migrate, product, ctl, update, backup, restore, doctor, support-bundle, privileged and agent")]
+#[command(name = "keel", version = VERSION, about = "The keel installation: serve, migrate, product, ctl, update, backup, restore, doctor, support-bundle, privileged, agent and link")]
 pub(crate) struct Cli {
     #[arg(long, global = true, env = "KEEL_CONFIG", value_name = "PATH")]
     pub(crate) config: Option<PathBuf>,
@@ -71,6 +71,10 @@ pub(crate) enum Command {
         about = "The console of root on this host: ask the agent and run the commands the products bring, without the panel"
     )]
     Agent(AgentArgs),
+    #[command(
+        about = "Hold the link of this node to its panel; the service keel-link.service of a node of a cluster runs it as the user keel"
+    )]
+    Link(LinkArgs),
     #[command(
         about = "Write a backup archive of the installation, inspect the manifest of one, or fetch a copy from a storage"
     )]
@@ -113,6 +117,26 @@ pub(crate) struct AgentSoftwareArgs {
     pub(crate) policy: PathBuf,
     #[arg(long, value_name = "ID")]
     pub(crate) job: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct LinkArgs {
+    #[arg(
+        long,
+        env = "CREDENTIALS_DIRECTORY",
+        value_name = "DIR",
+        help = "The directory with the copy of node.yaml that systemd hands to the service"
+    )]
+    pub(crate) credentials: PathBuf,
+    #[arg(
+        long,
+        default_value = agent::link::DEFAULT_STATE,
+        value_name = "DIR",
+        help = "The directory of identity.json, the keys of this node, and of state.json, what became of the link"
+    )]
+    pub(crate) state: PathBuf,
+    #[arg(long, default_value = privileged::DEFAULT_SOCKET, value_name = "PATH")]
+    pub(crate) socket: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -575,6 +599,7 @@ impl Runtime {
             Command::AgentHome(args) => return Ok(ExitCode::from(home::serve(&args.args))),
             Command::AgentSoftware(args) => return Ok(agent_software(args)),
             Command::AgentTool(args) => return self.agent_tool(&args),
+            Command::Link(args) => return agent::link::run(&args),
             command => command,
         };
         let loaded = stepped_down(&command, cli.config.as_deref())?;
@@ -660,6 +685,7 @@ impl Runtime {
                 Command::AgentHome(args) => Ok(ExitCode::from(home::serve(&args.args))),
                 Command::AgentSoftware(args) => Ok(agent_software(args)),
                 Command::AgentTool(args) => self.agent_tool(&args),
+                Command::Link(args) => agent::link::run(&args),
                 Command::Ctl(args) => {
                     let socket = match args.socket {
                         Some(socket) => socket,
