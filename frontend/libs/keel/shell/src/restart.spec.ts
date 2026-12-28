@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { NgZone } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router } from '@angular/router';
+import { throwError } from 'rxjs';
 import {
   KEEL_EVENT_SOURCE,
   KEEL_READY_PROBE,
@@ -133,7 +134,8 @@ describe('the restart cover of the shell', () => {
   });
 
   it('covers the page without destroying it, so a typed value stays, and shows the long wait with a retry after a minute', async () => {
-    const { fixture, element, server, restart } = await open('/login');
+    const { fixture, element, server, client, restart } = await open('/login');
+    jest.spyOn(client, 'boot').mockReturnValue(throwError(() => new Error('unreachable')));
     const input = element.querySelector<HTMLInputElement>('phx-input input');
     expect(input).not.toBeNull();
     if (input === null) {
