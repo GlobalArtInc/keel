@@ -118,6 +118,7 @@ pub(crate) struct State {
     tasks: Vec<(Id, TaskSpec, TaskState)>,
     asked: Vec<String>,
     pub(crate) installed: bool,
+    pub(crate) unprepared: bool,
     sizeless: bool,
     old: bool,
     pub(crate) missing: Option<ProgramPolicy>,
@@ -175,11 +176,18 @@ impl ProgramSetup for Crane {
     async fn preview(&self, _: &Call<()>, program: &str) -> Result<ProgramOffer> {
         self.step("preview")?;
         let state = self.inner();
-        let size = |bytes: u64| (!state.sizeless).then_some(bytes);
+        let size =
+            |bytes: u64| (!state.sizeless).then_some(if state.unprepared { 0 } else { bytes });
+        let package = ProgramPackage {
+            name: "podman".to_owned(),
+            version: None,
+        };
         Ok(ProgramOffer {
             program: program.to_owned(),
             state: if state.installed {
                 ProgramPresence::Installed
+            } else if state.unprepared {
+                ProgramPresence::Partial
             } else {
                 ProgramPresence::Absent
             },
@@ -189,10 +197,7 @@ impl ProgramSetup for Crane {
                 fits: !state.old,
                 ..ProgramSystem::default()
             },
-            packages: vec![ProgramPackage {
-                name: "podman".to_owned(),
-                version: None,
-            }],
+            packages: (!state.unprepared).then_some(package).into_iter().collect(),
             download: size(31_400_000),
             disk: size(118_000_000),
             facts: None,

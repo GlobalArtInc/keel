@@ -499,7 +499,8 @@ the check itself broke, and 2 that the command line is not known.
 `/etc/bind/keel`, an empty index `keel-dns-zones.conf` when there is none, and the include line in
 `named.conf.local` when no file that `named.conf` includes has it. Then `named-checkconf -z` has to
 pass, else `named.conf.local` is put back as it was. The service is `named.service`, and a change
-reloads it.
+reloads it. BIND counts as prepared in the lists of the panel when the index is there
+([06-host.md](06-host.md)); whether it is included is known to `--check` alone.
 
 | Refusal | When |
 |---------|------|

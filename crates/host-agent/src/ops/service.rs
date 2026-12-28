@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::process::Output;
 
 use super::Call;
 use crate::policy::{is_pattern, service_matches, tool};
@@ -23,6 +24,7 @@ const UNIT_FILE_STATE: &str = "UnitFileState";
 const NOT_FOUND: &str = "not-found";
 const ACTIVE: &str = "active";
 const UNKNOWN: &str = "unknown";
+const NO_UNIT_MATCHES: i32 = 1;
 const RELOAD: &str = "reload";
 const START: &str = "start";
 const STOP: &str = "stop";
@@ -316,6 +318,9 @@ fn installed(call: &Call<'_>, entry: &str) -> Result<Vec<String>, Failure> {
         ],
         call.policy.timeout(tool::SYSTEMCTL),
     )?;
+    if matches_nothing(&output) {
+        return Ok(Vec::new());
+    }
     if !output.status.success() {
         return Err(Failure::new(
             ERROR_EXEC_FAILED,
@@ -329,6 +334,12 @@ fn installed(call: &Call<'_>, entry: &str) -> Result<Vec<String>, Failure> {
         .filter(|unit| service_matches(entry, unit))
         .map(str::to_owned)
         .collect())
+}
+
+fn matches_nothing(output: &Output) -> bool {
+    output.status.code() == Some(NO_UNIT_MATCHES)
+        && output.stdout.is_empty()
+        && output.stderr.is_empty()
 }
 
 pub(super) fn check_passes(call: &Call<'_>, name: &str, argv: &[String]) -> Result<(), Failure> {

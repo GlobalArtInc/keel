@@ -196,12 +196,21 @@ impl<'p> Run<'p> {
         self.touched = true;
         self.finish_interrupted()?;
         let found = inventory(self.policy)?;
+        if self.job.action == Action::Install
+            && unfinished(&order, &request(self.job.action, &order, &found), &found)
+        {
+            self.update()?;
+            if let Kind::Setup(recipe) = order.program.kind {
+                for package in self.check_setup(order.program, recipe)? {
+                    if !order.packages.contains(&package) {
+                        order.packages.push(package);
+                    }
+                }
+            }
+        }
         let request = request(self.job.action, &order, &found);
         let kept = order.program.kind == Kind::Cluster && self.job.action == Action::Remove;
         let needed = !kept && unfinished(&order, &request, &found);
-        if needed && self.job.action == Action::Install {
-            self.update()?;
-        }
         if needed {
             self.plan(&order, &request)
                 .map_err(|failure| self.blamed_on_the_lists(failure))?;

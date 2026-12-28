@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::preview::previewed;
-use super::{Desk, OP_INSTALL, OP_PREVIEW, OP_PROGRESS, OP_REMOVE, execute, serve};
+use super::{Desk, OP_INSTALL, OP_LIST, OP_PREVIEW, OP_PROGRESS, OP_REMOVE, execute, serve};
 use crate::policy::Policy;
 use crate::protocol::{Actor, Failure, Request};
 use crate::stub::write_tool;
@@ -42,6 +42,7 @@ while [ $# -gt 0 ]; do
 done
 echo "apt-get $verb $mode" >> ROOT/calls
 if [ $verb = update ]; then
+  if [ -f ROOT/fresh.json ]; then cp ROOT/fresh.json ROOT/check.json; fi
   [ -f ROOT/offline ] && echo "W: Failed to fetch http://deb.example.org/InRelease  Temporary failure resolving 'deb.example.org'" >&2
   exit 0
 fi
@@ -228,6 +229,7 @@ fn the_check_goes_first_then_the_packages_then_the_command_and_a_repeat_installs
             CHECK,
             "dpkg",
             "apt-get update real",
+            CHECK,
             "apt-get install plan",
             "apt-get install size",
             CLOSE,
@@ -322,6 +324,36 @@ fn what_the_check_refuses_or_names_from_outside_the_recipe_ends_the_job_untouche
         assert_eq!(server.run()["error"]["key"], expected, "{check}");
         assert_eq!(server.calls(), ["systemd-run", CHECK]);
     }
+}
+
+#[test]
+fn what_the_check_refuses_only_after_the_lists_are_fresh_ends_the_job_before_any_package() {
+    let server = Server::new();
+    let refusal = json!({ "key": "php_version", "detail": "stands for php8.5-fpm" });
+    server.set("fresh.json", &told(&[], &PACKAGES, &["install"], refusal));
+    let error = &server.run()["error"];
+    assert_eq!(
+        *error,
+        json!({ "key": "host.error.foreign", "detail": "stands for php8.5-fpm" })
+    );
+    assert_eq!(
+        server.calls(),
+        ["systemd-run", CHECK, "dpkg", "apt-get update real", CHECK]
+    );
+    assert_eq!(server.installed(), 0);
+}
+
+#[test]
+fn a_check_that_names_fewer_packages_once_the_lists_are_fresh_takes_none_from_the_job() {
+    let server = Server::new();
+    let (first, second) = PACKAGES.split_at(PACKAGES.len() - 1);
+    server.set("check.json", &told(&[], first, &["install"], Value::Null));
+    server.set(
+        "fresh.json",
+        &told(&["podman"], second, &["install"], Value::Null),
+    );
+    assert_eq!(server.run()["state"], "done");
+    assert_eq!(server.installed(), PACKAGES.len());
 }
 
 #[test]
@@ -452,6 +484,41 @@ fn a_preview_passes_the_refusal_on_and_a_check_that_takes_too_long_is_not_one() 
 }
 
 #[test]
+fn a_whole_bind_is_partial_until_the_index_of_the_zones_is_there_and_its_configuration_is_kept() {
+    let server = Server::new();
+    let conf = "etc/bind/named.conf";
+    let own = "zone \"own.example\" { type primary; file \"own\"; };\n";
+    server.set(conf, own);
+    let state = |tail: &str| {
+        let list = server.ask(tail, OP_LIST, json!({})).unwrap();
+        let programs = list["programs"].as_array().unwrap();
+        let bind = programs.iter().find(|program| program["id"] == "bind");
+        bind.unwrap()["state"].clone()
+    };
+    let index = "etc/bind/keel/keel-dns-zones.conf";
+    server.set(index, "");
+    assert_eq!(state(SHIPPED), "absent");
+
+    let whole = ["bind9", "bind9-utils", "bind9-dnsutils", ""].join("\tii \t1:9.20.11\n");
+    server.set("packages", &whole);
+    assert_eq!(state(SHIPPED), "installed");
+    fs::remove_file(server.path(index)).unwrap();
+    assert_eq!(state(SHIPPED), "partial");
+    let denied = server.ask("", OP_PREVIEW, json!({ "program": "bind" }));
+    assert_eq!(denied.unwrap()["state"], "partial");
+
+    server.set("elsewhere/keel-dns-zones.conf", "");
+    let elsewhere = server.path("elsewhere");
+    let moved = format!("  file_roots: {{ named: {} }}\n", elsewhere.display());
+    assert_eq!(state(&moved), "installed");
+    fs::remove_dir(server.path("etc/bind/keel")).unwrap();
+    server.set("etc/bind/keel", "");
+    assert_eq!(state(SHIPPED), "installed");
+    assert_eq!(fs::read_to_string(server.path(conf)).unwrap(), own);
+    assert_eq!(server.calls(), Vec::<String>::new());
+}
+
+#[test]
 fn bind_vsftpd_mail_and_web_are_set_up_by_the_commands_of_their_products_and_nothing_else() {
     for (program, command, packages, before) in [
         ("bind", "dns setup", &["bind9", "bind9-utils"][..], false),
@@ -489,7 +556,7 @@ fn bind_vsftpd_mail_and_web_are_set_up_by_the_commands_of_their_products_and_not
             .collect();
         let first = format!("keel {command} --before-packages");
         let setup = format!("keel {command} --turn-on");
-        let mut expected = vec![check.as_str()];
+        let mut expected = vec![check.as_str(), check.as_str()];
         expected.extend(before.then_some(first.as_str()));
         expected.extend(["apt-get install real", setup.as_str(), check.as_str()]);
         assert_eq!(of_keel, expected, "{program}");

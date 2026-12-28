@@ -64,6 +64,20 @@ fn busy(name: String, task: Id) -> KeelError {
         .param("task", task.to_string())
 }
 
+fn brings_nothing(offer: &ProgramOffer) -> bool {
+    offer.state == ProgramPresence::Installed
+        || (offer.packages.is_empty() && offer.download == Some(0))
+}
+
+fn has_its_packages(def: &ComponentDef, offers: &[ProgramOffer]) -> bool {
+    let programs = def.to_install();
+    let is_whole = |program: &&'static str| {
+        let mut offers = offers.iter();
+        offers.any(|offer| offer.program == **program && brings_nothing(offer))
+    };
+    !programs.is_empty() && programs.iter().all(is_whole)
+}
+
 pub(crate) fn on_preview() -> FunctionDef {
     function::<Pick, ConfirmPreview>(ON_PREVIEW)
         .kind(Kind::Get)
@@ -104,12 +118,16 @@ pub(crate) fn on_preview() -> FunctionDef {
                     ..ConfirmPreview::default()
                 });
             }
-            let lacks = surveys.into_iter().flatten().filter(|program| {
-                matches!(program.state, ProgramState::Absent | ProgramState::Partial)
-            });
+            let lacks = defs
+                .iter()
+                .zip(surveys)
+                .filter(|(def, _)| !has_its_packages(def, &offers))
+                .flat_map(|(_, programs)| programs)
+                .filter(|program| {
+                    matches!(program.state, ProgramState::Absent | ProgramState::Partial)
+                });
             let what = words.listing(lacks.map(|program| program.title).collect());
-            let whole = |offer: &ProgramOffer| offer.state == ProgramPresence::Installed;
-            let is_left = offers.is_empty() || !offers.iter().all(whole);
+            let is_left = offers.is_empty() || !offers.iter().all(brings_nothing);
             let what = what.or_else(|| is_left.then(|| name.clone()));
             let first =
                 what.map(|what| installs(|key, params| words.say(key, params), &what, &offers));

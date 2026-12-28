@@ -37,16 +37,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  turn-on:
-    name: turn on from Installation, Components
+  words:
+    name: words
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
-    env:
-      STAND_CACHE: ${{ github.workspace }}/.image-cache
-      STAND_OUT: ${{ github.workspace }}/stand-out
-      STAND_KEEL: ${{ github.workspace }}/stand-keel
-      STAND_FRONTEND: ${{ github.workspace }}/frontend
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
@@ -56,6 +50,40 @@ jobs:
         uses: ./.github/actions/words
         with:
           mode: fetch
+
+  turn-on:
+    name: ${{ matrix.name }}
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.minutes }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: turn on from Installation, Components
+            stand: turn-on
+            flags: ''
+            minutes: 45
+          - name: turn on through failures
+            stand: failures
+            flags: --failures
+            minutes: 75
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+      STAND_FRONTEND: ${{ matrix.stand == 'turn-on' && format('{0}/frontend', github.workspace) || '' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
@@ -84,6 +112,7 @@ jobs:
           strip --strip-debug "$STAND_KEEL/keel"
 
       - name: Install chromium for the screenshots
+        if: matrix.stand == 'turn-on'
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
 
@@ -105,10 +134,10 @@ jobs:
           test -e /dev/kvm
 
       - name: Turn the components on from the panel
-        run: hack/components-stand/run.sh
+        run: hack/components-stand/run.sh ${{ matrix.flags }}
 
       - name: Upload the screenshots
-        if: always()
+        if: always() && matrix.stand == 'turn-on'
         uses: actions/upload-artifact@v4
         with:
           name: components-turn-on-screens
@@ -119,7 +148,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-components-turn-on
+          name: logs-components-${{ matrix.stand }}
           path: |
             ${{ env.STAND_OUT }}/logs
             ${{ env.STAND_OUT }}/results.md

@@ -318,5 +318,6 @@ keep_journal() {
     -u nginx.service -u vsftpd.service -u postfix.service -u dovecot.service -u named.service \
     >"out/logs/turn-on-$phase-journal.log" 2>&1 || true
 }
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 trap keep_journal EXIT
 "phase_$phase" | tee -a out/results.txt

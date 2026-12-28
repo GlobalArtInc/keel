@@ -1493,7 +1493,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
   one that is on with its services running, Turn off for a row that is off with its services stopped
   and for a hidden one that has nothing to stop or pause; the row says so in `startable` and `stoppable`. Turn
-  off is confirmed from `keel.component.preview`. A row whose programs are not installed
+  off is confirmed from `keel.component.preview`. A row whose programs are not ready
   (`installs`) has a second Turn on, `on_install`, in the place of the first: the same function
   behind a window from `keel.component.on_preview`. Its state reads "Installing" with the step, "Not
   turned on" or "On, not finished" and leads to the task. A selection that mixes such rows with
