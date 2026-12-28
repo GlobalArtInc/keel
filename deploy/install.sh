@@ -1242,7 +1242,10 @@ prepare_database() {
   local id
   for id in "${product_ids[@]}"; do
     begin "enabling the product $id"
-    run_keel product enable "$id"
+    case $id in
+      panel|dns) run_keel product enable "$id" >/dev/null ;;
+      *) run_keel product enable "$id" ;;
+    esac
   done
   begin "running the migrations of the enabled products as keel"
   run_keel migrate

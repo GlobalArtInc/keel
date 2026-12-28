@@ -10,10 +10,12 @@ built with the products demo, dns and panel, and the deploy directory of the rel
 run.sh puts them there.
 
 before: install.sh installs a panel with demo alone, so no program of hosting is on the
-server, and the products dns and panel are turned on. The web server, FTP and DNS are then
-turned on through keel ctl as the account keel: the task ends well, the service answers on
-its port, the component list shows it on and a second call installs nothing. Turn on of mail
-beside a foreign /etc/postfix/main.cf is refused and changes nothing.
+server, and the product dns is enabled without installing anything. The product panel is then
+turned on through keel ctl as the account keel: its task installs the web server, turns the
+product on and restarts the panel. FTP and DNS are turned on as components: the task ends
+well, the service answers on its port, the component list shows it on and a second call
+installs nothing. Turn on of mail beside a foreign /etc/postfix/main.cf is refused and
+changes nothing.
 
 admin: creates the first administrator with \$STAND_PASSWORD for the screenshots and turns
 FTP off, so that the list has a row with programs to install and a row without.
@@ -64,18 +66,35 @@ panel_is_new() {
   pid=$(panel_pid)
   [ "$pid" != 0 ] && [ "$pid" != "$PANEL_BEFORE" ]
 }
-panel_is_back() { panel_is_new && answers keel.component.list; }
 
-product_is_on() {
-  panel_is_new && ctl keel.product.list \
-    | jq -e --arg id "$1" '.data.data[] | select(.id == $id) | .state == "enabled"'
+product_is() {
+  ctl keel.product.list \
+    | jq -e --arg id "$1" --arg state "$2" '.data.data[] | select(.id == $id) | .state == $state'
 }
-enable_product() {
+product_is_after_restart() { panel_is_new && product_is "$@"; }
+enable_without_programs() {
   local answer
   PANEL_BEFORE=$(panel_pid)
+  answer=$(ctl keel.product.enable "id=$1" install=false) || true
+  log "keel.product.enable $1: $answer"
+  jq -e '.data.changed' <<<"$answer" && eventually 180 product_is_after_restart "$1" unfinished
+}
+window_of_panel() {
+  local answer
+  answer=$(ctl keel.product.enable_preview id=panel) || true
+  log "keel.product.enable_preview panel: $answer"
+  jq -e '(.data.items[0] | test("^Will be installed: nginx, PHP"))
+    and (.data.text | test("Mail, FTP and MariaDB"))' <<<"$answer"
+}
+product_turns_on() {
+  local answer
   answer=$(ctl keel.product.enable "id=$1") || true
   log "keel.product.enable $1: $answer"
-  jq -e '.data.changed' <<<"$answer" && eventually 180 product_is_on "$1"
+  TASK=$(jq -r '.data.task.id // empty' <<<"$answer")
+  [ -n "$TASK" ] && task_ends "done"
+}
+may_write_transfers() {
+  systemctl show --value --property ReadWritePaths keel.service | grep -q keel-panel-transfer
 }
 
 row_is() {
@@ -185,9 +204,14 @@ tools() {
 }
 
 web_server() {
-  offered_and_turned_on W1 hosting.site
-  verdict W1 "the panel after the task of the web server" "it restarted and answers" \
-    "it did not" eventually 180 panel_is_back
+  verdict W1 "the window of the product panel" "it names nginx, PHP and what stays off" \
+    "it does not" window_of_panel
+  PANEL_BEFORE=$(panel_pid)
+  must W1 "Turn on of the product panel" "the task ends well" "there is no task, or it fails" \
+    product_turns_on panel
+  must W1 "the product panel" "on after a restart of the panel" "it is not" \
+    eventually 180 product_is_after_restart panel enabled
+  verdict W1 "the folder of uploads" "keel.service may write it" "it may not" may_write_transfers
   verdict W1 "port 80" "HTTP answers" "nothing answers" eventually 60 answers_http
   stays_on W1 hosting.site
 }
@@ -202,6 +226,7 @@ name_server() {
   offered_and_turned_on D1 dns
   verdict D1 "port 53" "BIND answers a query" "it does not" eventually 60 answers_dns
   stays_on D1 dns
+  verdict D1 "the product dns" "nothing is left to finish" "it is not enabled" product_is dns enabled
 }
 
 window_refuses() {
@@ -243,8 +268,8 @@ mail_refused() {
 phase_before() {
   tools
   install_panel
-  must P0 "the product dns" "on after a restart of the panel" "it is not" enable_product dns
-  must P0 "the product panel" "on after a restart of the panel" "it is not" enable_product panel
+  must P0 "the product dns enabled without its programs" "on, not finished" "it is not" \
+    enable_without_programs dns
   verdict P0 "the server with the panel" "no program of hosting is installed" "one is" has_no_programs
   web_server
   ftp_server

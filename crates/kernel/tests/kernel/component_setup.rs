@@ -3,6 +3,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::TaskSpec;
 use keel_sdk::{
     ComponentServices, ProgramPolicy, Registrar, ServiceNow, ServiceOutcome, ServiceTarget,
+    SetupWords,
 };
 use keel_types::ui::Action;
 use keel_types::{Context, Scope};
@@ -83,29 +84,45 @@ static YARD: ModuleDef = ModuleDef {
     },
 };
 
-static BUNDLE: ProductManifest = ProductManifest {
-    id: "yard",
-    name: "yard.brand",
-    version: "0.1.0",
-    api: keel_types::DESCRIPTOR_VERSION,
-    brand: Brand {
-        logo: "yard.logo",
-        hue: 30,
-        chroma: 0.12,
-    },
-    modules: &[&YARD],
-    companion: false,
-    bridges: &[],
-    menu: &[],
-    levels: LevelLabels {
-        labels: &[],
-        disabled: &[],
-    },
-    account_kinds: &[],
-    i18n: &[],
-    assets: &[],
-    setup: None,
-};
+static BUNDLE: ProductManifest = bundle(&[&YARD], None);
+
+static KIT: ProductManifest = bundle(
+    &[&YARD],
+    Some(ProductSetup {
+        programs: &["podman"],
+        through: &CRANE,
+        tell: |_| SetupWords::default(),
+    }),
+);
+
+const fn bundle(
+    modules: &'static [&'static ModuleDef],
+    setup: Option<ProductSetup>,
+) -> ProductManifest {
+    ProductManifest {
+        id: "yard",
+        name: "yard.brand",
+        version: "0.1.0",
+        api: keel_types::DESCRIPTOR_VERSION,
+        brand: Brand {
+            logo: "yard.logo",
+            hue: 30,
+            chroma: 0.12,
+        },
+        modules,
+        companion: false,
+        bridges: &[],
+        menu: &[],
+        levels: LevelLabels {
+            labels: &[],
+            disabled: &[],
+        },
+        account_kinds: &[],
+        i18n: &[],
+        assets: &[],
+        setup,
+    }
+}
 
 fn pick(ids: &[&str]) -> Value {
     json!({ "ids": ids })
@@ -206,6 +223,61 @@ async fn a_component_whose_programs_need_it_restarts_the_panel_once_it_is_on_and
     assert_eq!(spec.params["reason"], json!("component on yard.port"));
     let scope = Scope::Functions(vec![RESTART.to_owned()]);
     assert_eq!(spec.principal.scope, scope);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_loaded_product_restarts_the_panel_when_a_component_of_its_programs_waits_for_it() {
+    let composition = Composition::new()
+        .module(&TASKS)
+        .product(&KIT)
+        .enabled(["yard"]);
+    let bench = bench_of(composition).await;
+    let id = json!({ "id": "yard" });
+    let window = bench.data("keel.product.enable_preview", id.clone()).await;
+    let restart = "At the end the panel restarts. This takes a few seconds, and you stay signed in";
+    assert_eq!(window["items"], json!([restart]));
+    bench.data("keel.product.enable", id).await;
+    let task = bench.crane.queued("keel.product.setup").pop();
+    let task = task.expect("the task is queued");
+    let done = bench.run(&task, None).await.0.expect("the product is on");
+    assert_eq!(done["restart"], json!(true));
+    assert_eq!(bench.crane.queued(RESTART).len(), 1);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn turning_a_product_on_leaves_the_program_of_components_that_are_off_alone() {
+    let composition = Composition::new()
+        .module(&TASKS)
+        .product(&KIT)
+        .enabled(Vec::<String>::new());
+    let bench = bench_of(composition).await;
+    let id = json!({ "id": "yard" });
+    let cases: [(&[&str], &[&str]); 2] = [
+        (&["yard.lift"], &["preview"]),
+        (&["yard.lift", "yard.gate"], &[]),
+    ];
+    for (off, asked) in cases {
+        let entry = json!({ "at": "2026-12-25T10:00:00Z", "by": "olga", "mode": "stopped" });
+        let record: Value = off
+            .iter()
+            .map(|id| ((*id).to_owned(), entry.clone()))
+            .collect();
+        let stored = format!(
+            "INSERT INTO keel_kv (key, value) VALUES ('components', '{record}') \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value RETURNING key"
+        );
+        bench.database.rows(&stored).await;
+        bench.data("keel.product.enable_preview", id.clone()).await;
+        assert_eq!(bench.crane.asked(), asked, "{off:?}");
+    }
+    bench.data("keel.product.enable", id).await;
+    let task = bench.crane.queued("keel.product.setup").pop();
+    let task = task.expect("the task is queued");
+    let done = bench.run(&task, None).await.0.expect("the product is on");
+    assert_eq!(done["changed"], json!(true));
+    assert!(bench.crane.asked().is_empty());
     bench.finish().await;
 }
 

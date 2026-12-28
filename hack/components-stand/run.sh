@@ -16,8 +16,8 @@ usage() {
 usage: hack/components-stand/run.sh [--fetch]
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does, installs a panel
-with demo alone, turns the products dns and panel on and then turns the web server, FTP,
-DNS and mail on from Installation, Components through keel ctl: see turn-on.sh.
+with demo alone, turns the product panel on, which installs the web server, and then turns
+FTP, DNS and mail on from Installation, Components through keel ctl: see turn-on.sh.
 
 It needs \$STAND_KEEL, a directory with the binary keel, built with the products demo, dns
 and panel, and the directory deploy. With \$STAND_FRONTEND, the frontend directory with its

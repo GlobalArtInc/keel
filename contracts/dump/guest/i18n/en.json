@@ -9783,13 +9783,32 @@
         "brand": "Keel Demo"
       },
       "dns": {
-        "brand": "KeelDNS"
+        "brand": "KeelDNS",
+        "setup": {
+          "installs": "{packages}",
+          "off": "The section DNS leaves the menu. BIND keeps running and answers for its zones as before.",
+          "off_blocked": "Nobody can change zones and records from the panel until the product is on again",
+          "off_kept": "Kept: BIND, zones and their records",
+          "on": "KeelDNS works with the DNS server BIND. The panel installs what this server does not have yet and prepares BIND for your zones.",
+          "on_ready": "KeelDNS works with the DNS server BIND. It is ready on this server, so nothing is installed.",
+          "unfinished": "On, BIND is missing"
+        }
       },
       "kube": {
         "brand": "KeelKube"
       },
       "panel": {
-        "brand": "KeelPanel"
+        "brand": "KeelPanel",
+        "setup": {
+          "installs": "{packages}",
+          "off": "The section Hosting leaves the menu. Sites, mail, FTP and databases keep running.",
+          "off_blocked": "Until the product is on again, the panel does not manage them, renew their certificates or make scheduled backups of them",
+          "off_kept": "Kept: the installed programs, sites, mailboxes, FTP accounts, databases and certificates",
+          "on": "KeelPanel needs the web server nginx and PHP for sites. The panel installs what this server does not have yet and prepares it for sites.",
+          "on_ready": "KeelPanel needs the web server nginx and PHP for sites. They are ready on this server, so nothing is installed.",
+          "others": "Mail, FTP and MariaDB are not turned on together with the product: each has its own button in Installation → Components.",
+          "unfinished": "On, the web server is missing"
+        }
       },
       "containers": {
         "brand": "KeelContainers",

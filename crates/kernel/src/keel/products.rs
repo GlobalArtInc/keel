@@ -11,7 +11,7 @@ use serde_json::Map;
 
 use super::components::button;
 use super::product_setup::{
-    DISABLE_PREVIEW, ENABLE_PREVIEW, Fate, Words, begin, fate, installing, lacking,
+    DISABLE_PREVIEW, ENABLE_PREVIEW, Fate, Words, begin, fate, installing, lacking, needed,
 };
 use super::restart::{CLASS as RESTART_CLASS, RESTART};
 use crate::product_setup::{self, Attempts, Steps};
@@ -281,7 +281,8 @@ async fn standing(
         Fate::Cancelled(_) | Fate::Over => None,
     };
     if on {
-        let lacks = lacking(&call_with(call, ()), setup.programs).await;
+        let programs = needed(call, words.manifest, setup).await?;
+        let lacks = lacking(&call_with(call, ()), &programs).await;
         let lacks = lacks.is_some_and(|programs| !programs.is_empty());
         if !lacks && trouble.is_none() {
             return Ok((row, None));
@@ -345,7 +346,8 @@ pub fn enable() -> FunctionDef {
             let Some(setup) = &manifest.setup else {
                 return change(&call, id, ProductState::Enabled, false).await;
             };
-            let lacks = lacking(&call_with(&call, ()), setup.programs).await;
+            let programs = needed(&call, manifest, setup).await?;
+            let lacks = lacking(&call_with(&call, ()), &programs).await;
             let tx = call.tx()?;
             let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
             let on = products::enabled(tx)
@@ -365,7 +367,7 @@ pub fn enable() -> FunctionDef {
                     checked: lacks.is_some(),
                     programs: lacks
                         .as_deref()
-                        .unwrap_or(setup.programs)
+                        .unwrap_or(&programs)
                         .iter()
                         .map(|program| (*program).to_owned())
                         .collect(),

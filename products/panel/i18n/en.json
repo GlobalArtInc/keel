@@ -4,7 +4,17 @@
   },
   "product": {
     "panel": {
-      "brand": "KeelPanel"
+      "brand": "KeelPanel",
+      "setup": {
+        "installs": "{packages}",
+        "off": "The section Hosting leaves the menu. Sites, mail, FTP and databases keep running.",
+        "off_blocked": "Until the product is on again, the panel does not manage them, renew their certificates or make scheduled backups of them",
+        "off_kept": "Kept: the installed programs, sites, mailboxes, FTP accounts, databases and certificates",
+        "on": "KeelPanel needs the web server nginx and PHP for sites. The panel installs what this server does not have yet and prepares it for sites.",
+        "on_ready": "KeelPanel needs the web server nginx and PHP for sites. They are ready on this server, so nothing is installed.",
+        "others": "Mail, FTP and MariaDB are not turned on together with the product: each has its own button in Installation → Components.",
+        "unfinished": "On, the web server is missing"
+      }
     }
   }
 }
