@@ -1353,6 +1353,9 @@
               "type": "null"
             }
           ]
+        },
+        "refused": {
+          "type": "boolean"
         }
       },
       "required": [

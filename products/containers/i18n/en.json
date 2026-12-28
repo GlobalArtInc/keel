@@ -4,7 +4,44 @@
   },
   "product": {
     "containers": {
-      "brand": "KeelContainers"
+      "brand": "KeelContainers",
+      "setup": {
+        "added_docker": "Added: one service of Keel and rules for published ports",
+        "added_podman": "Added: two services of Keel, rules for published ports, a limit of {memory} GB of memory for all containers together",
+        "added_section": "New for administrators: the section Containers in the menu",
+        "denied": "Containers are forbidden on this server: root put containers into software.deny in /etc/keel/agent.yaml.",
+        "docker_limited": "With this Docker the panel shows containers and their logs, starts and stops them. It does not create new ones: containers of this Docker share user numbers with the server, so if the panel could create them, a break-in into the panel would open the whole server.",
+        "docker_root": "Only root can allow that, on the server itself: {command}",
+        "docker_unanswered": "Docker does not say whether it separates user numbers, so the panel shows, starts and stops its containers and does not create new ones.",
+        "docker_unseen": "Docker is installed too. The panel takes Podman and does not show the containers of Docker; root changes that with engine: docker in the section of containers.",
+        "found": "{engine} {version} is already on this server with {count} containers. The panel uses it and installs no second engine. Running containers keep running.",
+        "found_empty": "{engine} {version} is already on this server. The panel uses it and installs no second engine.",
+        "found_one": "{engine} {version} is already on this server with {count} container. The panel uses it and installs no second engine. A running container keeps running.",
+        "found_unknown": "{engine} is already on this server. The panel uses it and installs no second engine.",
+        "installs_packages": "{packages}",
+        "installs_podman": "Podman {version} and {count} packages it needs",
+        "installs_podman_one": "Podman {version} and {count} package it needs",
+        "lacking": "The policy of this server does not let the panel install this. Root has to add {add} to {key} in /etc/keel/agent.yaml.",
+        "no_docker": "The policy of this server names Docker, and there is no Docker. Install it, or let root write engine: podman into the section of containers in /etc/keel/agent.yaml.",
+        "not_allowed": "The policy of this server does not let the panel install containers.",
+        "not_debian": "This server runs {system}. The panel can install a container engine only on Debian 13.",
+        "not_debian_unnamed": "The panel can install a container engine only on Debian 13.",
+        "off": "The section Containers leaves the menu. Running containers keep running and still start with the server.",
+        "off_blocked": "Nobody can stop or change a container from the panel until the product is on again",
+        "off_counted": "The section Containers leaves the menu. The {count} containers stay as they are: the running ones keep running and still start with the server.",
+        "off_counted_one": "The section Containers leaves the menu. The {count} container stays as it is: if it runs, it keeps running and still starts with the server.",
+        "off_kept": "Kept: {engine}, containers, images, volumes, stacks and the rules of published ports",
+        "off_kept_unnamed": "Kept: the container engine, containers, images, volumes, stacks and the rules of published ports",
+        "on_podman": "There is no container engine on this server yet. The panel installs Podman from Debian and prepares the server for it. Sites, mail, databases and DNS keep running.",
+        "on_unknown": "The panel installs a container engine if this server has none and prepares the server for it. Sites, mail, databases and DNS keep running.",
+        "open_storage": "The storage of Podman is not closed to everyone but root, and the panel leaves it as it is. As root on the server run: {command}",
+        "refused": "The server is not ready for containers: {detail}",
+        "refused_unnamed": "The server is not ready for containers ({key}).",
+        "two_engines": "Docker and Podman are both installed, and the policy does not say which one to use. Root writes engine: docker or engine: podman into the section of containers in /etc/keel/agent.yaml.",
+        "unchanged": "Nothing was changed.",
+        "unchanged_debian": "Nothing was changed. If Docker is installed on the server by hand, the panel will find it and use it.",
+        "unfinished": "On, the engine is missing"
+      }
     }
   }
 }

@@ -1581,6 +1581,7 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
                 .then(|| words.say("keel.component.preview.changes", Value::Null)),
             items,
             option,
+            ..ConfirmPreview::default()
         });
     }
     let mut content = concealed(kept);
@@ -1613,6 +1614,7 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         text: content.text,
         items: content.items,
         option,
+        ..ConfirmPreview::default()
     })
 }
 

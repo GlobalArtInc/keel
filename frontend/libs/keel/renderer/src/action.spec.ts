@@ -439,6 +439,38 @@ describe('the action runner', () => {
     expect(client.calls[1].params).toEqual(client.calls[0].params);
   });
 
+  it('a preview that refuses opens a window with nothing but Close, and the action does not run', async () => {
+    const answer = {
+      title: 'Suspend a.org',
+      banner: 'This server cannot.',
+      banner_status: 'warning',
+      text: 'Nothing was changed.',
+      items: [],
+      refused: true,
+    };
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.preview': ok(answer) },
+    });
+    const outcome = await (
+      await runner(client)
+    ).run({ descriptor: LIST, action: filled, rows: [ZONES[0]] });
+    tick();
+    expect(outcome).toBeNull();
+    expect(dialogs()).toHaveLength(0);
+    const open = document.querySelector<HTMLElement>('.cdk-overlay-container phx-modal');
+    expect(open?.querySelector('.title')?.textContent?.trim()).toBe('Suspend a.org');
+    expect(open?.querySelector('phx-banner')?.textContent?.trim()).toBe('This server cannot.');
+    expect(open?.querySelector('keel-refusal p')?.textContent).toBe('Nothing was changed.');
+    const buttons = [...(open?.querySelectorAll('phx-modal-footer button') ?? [])];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Close']);
+    (buttons[0] as HTMLButtonElement).click();
+    tick();
+    expect(document.querySelector('.cdk-overlay-container phx-modal')).toBeNull();
+    expect(client.calls.map((call) => call.func)).toEqual(['dns.zone.preview']);
+  });
+
   const optional = {
     ...preview,
     banner: 'Records stop answering.',

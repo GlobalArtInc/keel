@@ -130,7 +130,9 @@ a restart when the modules are loaded.
 turned on. Turning off removes no program and stops none. The data of the two windows comes from
 `keel.product.enable_preview` and `keel.product.disable_preview`, both `{ id }` to
 `ConfirmPreview`; for a product without a `setup` they answer the text of the plain window. A
-product that cannot be turned on here gets no window: the preview answers the refusal as an error.
+product that cannot be turned on here gets a window that offers nothing to do: the reason is its
+banner, the text of `SetupWords.on` explains it when the product named the reason itself, and
+`refused` is set, so the window only closes.
 The list carries the new states, the button Finish and the windows only in a binary where at least
 one bundle has a `setup`.
 

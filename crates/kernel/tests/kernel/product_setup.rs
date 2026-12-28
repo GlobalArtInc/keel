@@ -604,9 +604,17 @@ async fn the_windows_say_what_is_installed_and_go_without_sizes_nobody_knows() {
         json!({ "title": "Turn off KeelBoxes", "items": ["Kept: 6 boxes"] })
     );
     bench.crane.inner().old = true;
-    let (key, params) = bench.refusal("keel.product.enable_preview", pick).await;
-    assert_eq!(key, "keel.product.error.refused");
-    assert_eq!(params["reason"], json!("this server is too old"));
+    assert_eq!(
+        bench.data("keel.product.enable_preview", pick).await,
+        json!({
+            "title": "Turn on KeelBoxes",
+            "banner": "this server is too old",
+            "banner_status": "warning",
+            "text": "There is no engine on this server yet.",
+            "items": [],
+            "refused": true
+        })
+    );
     let task = bench.press().await;
     bench.crane.asked();
     let (outcome, _) = bench.run(&task, None).await;
@@ -652,6 +660,16 @@ async fn a_command_enables_without_installing_and_the_row_offers_to_finish() {
     assert_eq!(
         ui["actions"][0]["confirm"],
         json!({ "from": "keel.product.enable_preview" })
+    );
+    let hidden =
+        |states: [&str; 3]| json!({ "or": states.map(|state| json!({ "eq": ["state", state] })) });
+    assert_eq!(
+        ui["actions"][0]["hidden_if"],
+        hidden(["enabled", "installing", "unfinished"])
+    );
+    assert_eq!(
+        ui["actions"][1]["hidden_if"],
+        hidden(["disabled", "failed", "installing"])
     );
     bench.finish().await;
 }

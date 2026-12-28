@@ -561,13 +561,13 @@
     },
     "product": {
       "action": {
-        "disable": "Disable",
-        "enable": "Enable",
+        "disable": "Turn off",
+        "enable": "Turn on",
         "finish": "Finish"
       },
       "column": {
-        "enabledAt": "Enabled at",
-        "enabledBy": "Enabled by",
+        "enabledAt": "Turned on",
+        "enabledBy": "By",
         "id": "Product",
         "modules": "Modules",
         "name": "Name",
@@ -575,8 +575,8 @@
         "version": "Version"
       },
       "confirm": {
-        "disable": "Disable the product {id}? The service restarts without its modules; their tables stay in place and the product can be enabled again. To hide single sections, use Components.",
-        "enable": "Enable the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
+        "disable": "Turn off the product {id}? The service restarts without its modules; their tables stay in place and the product can be turned on again. To hide single sections, use Components.",
+        "enable": "Turn on the product {id}? The service restarts to load its modules; the restart takes a few seconds and every open session stays valid."
       },
       "empty": "No products are compiled into this installation",
       "error": {
@@ -610,8 +610,8 @@
         "unfinished_text": "Press Finish to try again: finished steps are not repeated."
       },
       "state": {
-        "disabled": "Disabled",
-        "enabled": "Enabled",
+        "disabled": "Off",
+        "enabled": "On",
         "failed": "Not turned on",
         "installing": "Installing",
         "unfinished": "On, not finished"

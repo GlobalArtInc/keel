@@ -742,6 +742,7 @@ fn previewed(actor: &Actor, asked: &[Asked], found: &[Result<Found, Kept>]) -> C
                 items: together,
             },
         }),
+        ..ConfirmPreview::default()
     }
 }
 

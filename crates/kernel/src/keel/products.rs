@@ -176,13 +176,18 @@ pub(crate) fn link_setups(ui: &mut ScreenUi, tasks: bool) {
             Some(ENABLE) => {
                 action.confirm = asks(ENABLE_PREVIEW);
                 action.hidden_if = Some(Expr::Or(vec![
+                    is(ProductStanding::Enabled),
                     is(ProductStanding::Installing),
                     is(ProductStanding::Unfinished),
                 ]));
             }
             Some(DISABLE) => {
                 action.confirm = asks(DISABLE_PREVIEW);
-                action.hidden_if = Some(is(ProductStanding::Installing));
+                action.hidden_if = Some(Expr::Or(vec![
+                    is(ProductStanding::Disabled),
+                    is(ProductStanding::Failed),
+                    is(ProductStanding::Installing),
+                ]));
             }
             _ => {}
         }

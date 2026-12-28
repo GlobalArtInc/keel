@@ -120,9 +120,6 @@ pub(super) fn enable_preview() -> FunctionDef {
             };
             let offers = offered(&call_with(&call, ()), setup).await;
             let told = (setup.tell)(&offers);
-            if let Some(refusal) = refused(&words, &told, &offers) {
-                return Err(refusal);
-            }
             let enabled = products::enabled(call.db())
                 .await
                 .map_err(stored)?
@@ -132,6 +129,9 @@ pub(super) fn enable_preview() -> FunctionDef {
             } else {
                 "keel.product.setup.on_title"
             };
+            if let Some(refusal) = refused(&words, &told, &offers) {
+                return Ok(closed(&words, title, &told, &refusal));
+            }
             let first = told
                 .installs
                 .as_ref()
@@ -184,12 +184,11 @@ fn window(
     told: &WindowWords,
     restarts: bool,
 ) -> ConfirmPreview {
-    let text: Vec<String> = told.text.iter().map(|part| words.phrase(part)).collect();
     let last = restarts.then(|| words.say("keel.product.setup.restarts", Value::Null));
     ConfirmPreview {
         title: Some(words.named(title)),
         banner: told.banner.as_ref().map(|banner| words.phrase(banner)),
-        text: (!text.is_empty()).then(|| text.join(" ")),
+        text: paragraph(words, &told.text),
         items: first
             .into_iter()
             .chain(told.items.iter().map(|item| words.phrase(item)))
@@ -197,6 +196,31 @@ fn window(
             .collect(),
         ..ConfirmPreview::default()
     }
+}
+
+fn closed(
+    words: &Words<'_>,
+    title: &str,
+    told: &SetupWords,
+    refusal: &KeelError,
+) -> ConfirmPreview {
+    let (banner, text) = match &told.refusal {
+        Some(phrase) => (words.phrase(phrase), paragraph(words, &told.on.text)),
+        None => (words.reason(&refusal.to_call_error()), None),
+    };
+    ConfirmPreview {
+        title: Some(words.named(title)),
+        banner: Some(banner),
+        banner_status: Some(NoteTone::Warning),
+        text,
+        refused: true,
+        ..ConfirmPreview::default()
+    }
+}
+
+fn paragraph(words: &Words<'_>, parts: &[Phrase]) -> Option<String> {
+    let said: Vec<String> = parts.iter().map(|part| words.phrase(part)).collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 fn installs(words: &Words<'_>, what: &str, offers: &[ProgramOffer]) -> String {
