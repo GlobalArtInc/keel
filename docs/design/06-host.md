@@ -493,12 +493,12 @@ steps, the bounds and the keys of a refusal are those of `containers`. `mail` is
 | `vsftpd` | `vsftpd`, `libpam-pwdfile` | `keel panel setup ftp --turn-on --check --json` | | `keel panel setup ftp --turn-on` |
 | `mail` | `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd` | `keel panel setup mail --turn-on --check --json` | `keel panel setup mail --before-packages` | `keel panel setup mail --turn-on` |
 
-`--before-packages` answers the questions the package of Postfix asks and remembers that Dovecot
-came from Keel, so that the command does not take its fresh configuration for somebody else's; it
-changes nothing when the packages are there. A command that finds a configuration Keel did not write
-refuses in the check, before `dpkg` or `apt-get` runs. `installed` means that every package is
-whole: whether the configuration is in place is known to the check alone, and Keel does not run it
-for every read of a list. None of the three is removed from here.
+`--before-packages` answers the questions the package of Postfix asks and changes nothing when the
+packages are there. That Dovecot came with this job and not from somebody else is read from the
+history of apt ([09-operations.md](09-operations.md)). A command that finds a configuration Keel did
+not write refuses in the check, before `dpkg` or `apt-get` runs. `installed` means that every
+package is whole: whether the configuration is in place is known to the check alone, and Keel does
+not run it for every read of a list. None of the three is removed from here.
 
 The policy knows `mail` by its own name and by its two parts: `software.allow` takes `mail` or both
 `postfix` and `dovecot`, so a file written before `mail` existed needs no change, and

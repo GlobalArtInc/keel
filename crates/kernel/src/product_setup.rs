@@ -17,6 +17,8 @@ pub(crate) struct Attempt {
     pub(crate) task: Id,
     pub(crate) at: DateTime<Utc>,
     pub(crate) by: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pressed: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<CallError>,
 }

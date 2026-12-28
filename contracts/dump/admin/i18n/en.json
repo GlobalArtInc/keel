@@ -6675,7 +6675,7 @@
           "off": "{name} is turned off"
         },
         "confirm": {
-          "turnOn": "These components will be turned on:"
+          "turnOn": "These components will be turned on, and the programs they lack will be installed:"
         },
         "down": "The service {name} is {state}",
         "empty": "The policy of the host agent lists no services",

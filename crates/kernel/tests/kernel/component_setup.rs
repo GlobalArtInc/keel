@@ -9,7 +9,7 @@ use keel_types::Scope;
 use crate::product_setup::{Bench, CRANE, TASKS, bench_of};
 
 const EN: &str = r#"{ "yard": { "brand": "Yard", "component": {
-    "lift": "Lift", "port": "Port", "keeps": "Loads are kept."
+    "lift": "Lift", "gate": "Gate", "port": "Port", "keeps": "Loads are kept."
 } } }"#;
 const LIST: &str = "keel.component.list";
 const ON: &str = "keel.component.on";
@@ -21,16 +21,20 @@ const SETTLE: &str = "keel.component.settle";
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Nothing {}
 
-struct Unit;
+struct Unit(String);
 
 #[async_trait]
 impl ComponentServices for Unit {
     fn names(&self) -> Vec<String> {
-        vec!["podman".to_owned()]
+        vec![self.0.clone()]
     }
 
     async fn look(&self, _: Call<()>) -> Result<Vec<ServiceNow>> {
-        Ok(Vec::new())
+        Ok(vec![ServiceNow {
+            name: self.0.clone(),
+            running: true,
+            enabled: Some(true),
+        }])
     }
 
     async fn bring(
@@ -50,7 +54,7 @@ static YARD: ModuleDef = ModuleDef {
     requires: &[],
     migrations: None,
     init: |r: &mut Registrar| {
-        for name in ["yard.lift.list", "yard.port.list"] {
+        for name in ["yard.lift.list", "yard.gate.list", "yard.port.list"] {
             r.function(
                 function::<Nothing, Nothing>(name)
                     .kind(Kind::Get)
@@ -61,11 +65,16 @@ static YARD: ModuleDef = ModuleDef {
         }
         let part = |name: &str| {
             ComponentDef::new(&format!("yard.{name}"), &format!("yard.component.{name}"))
-                .switch("yard.component.keeps", Unit)
-                .installs(&["podman"])
+                .switch("yard.component.keeps", Unit(name.to_owned()))
         };
-        r.contribute(part("lift").order(10))
-            .contribute(part("port").order(20).needs(["yard.lift"]))
+        r.contribute(part("lift").order(10).installs(&["podman"]))
+            .contribute(part("gate").order(20))
+            .contribute(
+                part("port")
+                    .order(30)
+                    .needs(["yard.gate"])
+                    .installs(&["podman"]),
+            )
             .i18n("en", EN);
         Ok(())
     },
@@ -119,9 +128,13 @@ async fn press(bench: &Bench) -> (Id, TaskSpec) {
 }
 
 async fn row(bench: &Bench) -> [Value; 3] {
+    row_of(bench, "yard.lift").await
+}
+
+async fn row_of(bench: &Bench, id: &str) -> [Value; 3] {
     let page = bench.data(LIST, json!({})).await;
-    let row = &page["data"][0];
-    assert_eq!(row["id"], json!("yard.lift"));
+    let rows = page["data"].as_array().expect("the rows");
+    let row = rows.iter().find(|row| row["id"] == id).expect("the row");
     ["state", "installs", "taskId"].map(|key| row[key].clone())
 }
 
@@ -174,13 +187,18 @@ async fn one_press_installs_what_is_missing_then_turns_the_component_on_and_star
 #[tokio::test]
 async fn a_failed_installation_leaves_the_component_off_with_the_reason_until_the_next_press() {
     let bench = yard().await;
+    let settle = bench.crane.queued(SETTLE).pop().expect("the services stop");
+    bench.run(&settle, None).await.0.expect("nothing answers");
     for step in ["start", "follow"] {
         bench.crane.inner().fails = Some(step);
         let task = press(&bench).await;
         bench.run(&task, None).await.0.expect_err(step);
         let failed = [json!("failed"), json!(true), json!(task.0)];
         assert_eq!(row(&bench).await, failed, "{step}");
-        let notice = bench.data(LIST, json!({})).await["notice"].take();
+        let page = bench.data(LIST, json!({})).await;
+        let running = json!("Off, lift is still running");
+        assert_eq!(page["data"][0]["stateText"], running, "{step}");
+        let notice = &page["notice"];
         assert_eq!(notice["title"], json!("Lift was not turned on"));
         assert_eq!(notice["open"]["params"]["id"], json!(task.0));
         let text = notice["text"].as_str().expect("the reason");
@@ -195,12 +213,53 @@ async fn a_failed_installation_leaves_the_component_off_with_the_reason_until_th
 }
 
 #[tokio::test]
+async fn a_component_with_nothing_to_install_is_held_while_its_neighbour_installs_and_bears_no_mark_of_it()
+ {
+    let bench = yard().await;
+    bench.data(OFF, pick(&["yard.gate"])).await;
+    let pair = pick(&["yard.gate", "yard.port"]);
+    bench.crane.inner().fails = Some("follow");
+    let answer = bench.data(ON, pair.clone()).await;
+    let task = bench.crane.queued(SETUP).pop().expect("the task is queued");
+    assert_eq!(answer["task"]["id"], json!(task.0));
+    assert_eq!(bench.data(ON, pair).await, answer);
+    bench.run(&task, None).await.0.expect_err("the port fails");
+    let off = [json!("off"), Value::Null, Value::Null];
+    assert_eq!(row_of(&bench, "yard.gate").await, off);
+
+    let answer = bench.data(ON, pick(&["yard.gate"])).await;
+    assert_eq!(
+        (&answer["changed"], &answer["task"]),
+        (&json!(true), &Value::Null)
+    );
+    let on = [json!("on"), Value::Null, Value::Null];
+    assert_eq!(row_of(&bench, "yard.gate").await, on);
+    let left = [json!("unfinished"), json!(true), json!(task.0)];
+    assert_eq!(row_of(&bench, "yard.port").await, left);
+
+    bench.data(ON, pick(&["yard.port"])).await;
+    let task = bench
+        .crane
+        .queued(SETUP)
+        .pop()
+        .expect("the port is repeated");
+    let (key, params) = bench.refusal(OFF, pick(&["yard.gate"])).await;
+    assert_eq!(key, "keel.product.error.installing");
+    assert_eq!(
+        (&params["name"], &params["task"]),
+        (&json!("Port"), &json!(task.0))
+    );
+    bench.finish().await;
+}
+
+#[tokio::test]
 async fn what_the_server_forbids_or_another_component_lacks_is_said_before_anything_changes() {
     let bench = yard().await;
+    bench.data(OFF, pick(&["yard.gate"])).await;
     for func in [ON, ON_PREVIEW] {
         let (key, params) = bench.refusal(func, pick(&["yard.port"])).await;
         assert_eq!(key, "keel.component.error.needs", "{func}");
-        assert_eq!(params["component"], json!("yard.lift"), "{func}");
+        assert_eq!(params["component"], json!("yard.gate"), "{func}");
     }
     assert!(bench.crane.queued(SETUP).is_empty());
 

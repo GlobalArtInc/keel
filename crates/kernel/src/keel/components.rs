@@ -1125,9 +1125,7 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
                 notice = notice.or(found.notice);
                 ComponentRow {
                     state: found.state.or(row.state),
-                    state_text: found
-                        .text
-                        .or(row.state_text.filter(|_| found.state.is_none())),
+                    state_text: found.text.or(row.state_text.filter(|_| !installing)),
                     ..row
                 }
             }

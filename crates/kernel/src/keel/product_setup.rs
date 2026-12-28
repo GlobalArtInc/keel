@@ -404,6 +404,7 @@ pub(super) async fn begin<P>(
         title: TaskTitle::new(title)?
             .with("name", products::brand(manifest, &call.principal().lang))?,
         keys: vec![manifest.id.to_owned()],
+        pressed: Vec::new(),
     };
     order.queue(call, attempts).await
 }
@@ -413,6 +414,7 @@ pub(super) struct Order {
     pub(super) params: Value,
     pub(super) title: TaskTitle,
     pub(super) keys: Vec<String>,
+    pub(super) pressed: Vec<String>,
 }
 
 impl Order {
@@ -442,6 +444,7 @@ impl Order {
             task,
             at: call.require::<dyn Clock>()?.now(),
             by: call.principal().login.clone(),
+            pressed: self.pressed,
             error: None,
         };
         attempts.extend(self.keys.into_iter().map(|key| (key, attempt.clone())));

@@ -32,6 +32,14 @@ fn wanted<'a>(defs: impl IntoIterator<Item = &'a ComponentDef>) -> Vec<&'static 
     programs
 }
 
+fn keys(switches: &Switches, ids: &[String]) -> Vec<String> {
+    let installs = |id: &&String| {
+        let def = switches.definition(id);
+        def.is_some_and(|def| !def.to_install().is_empty())
+    };
+    ids.iter().filter(installs).map(|id| key(id)).collect()
+}
+
 fn wanted_by(switches: &Switches, ids: &[String]) -> Vec<&'static str> {
     wanted(ids.iter().filter_map(|id| switches.definition(id)))
 }
@@ -121,6 +129,7 @@ pub(super) async fn begun(call: &Call<Pick>) -> Result<Option<Id>> {
     if programs.is_empty() {
         return Ok(None);
     }
+    let keys = keys(&switches, ids);
     let lacks = lacking(&call_with(call, ()), &programs).await;
     let texts = call.require::<dyn Texts>()?;
     let words = Words {
@@ -129,18 +138,19 @@ pub(super) async fn begun(call: &Call<Pick>) -> Result<Option<Id>> {
     };
     let tx = call.tx()?;
     let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
-    let mut live = Vec::with_capacity(ids.len());
+    let mut live = None;
     let mut broken = false;
-    for id in ids {
-        let fate = fate(call, &attempts, &key(id)).await?;
-        broken |= matches!(fate, Fate::Failed(..) | Fate::Cancelled(_));
-        live.push(match fate {
-            Fate::Live(task) => Some(task),
-            _ => None,
-        });
+    for key in &keys {
+        match fate(call, &attempts, key).await? {
+            Fate::Live(task) => live = live.or(Some((key, task))),
+            Fate::Failed(..) | Fate::Cancelled(_) => broken = true,
+            Fate::Over => {}
+        }
     }
-    if let Some(task) = live.iter().copied().flatten().next() {
-        return if live.iter().all(|other| *other == Some(task)) {
+    if let Some((key, task)) = live {
+        let pressed = attempts.get(key).map(|attempt| &attempt.pressed);
+        let is_same = pressed.is_some_and(|pressed| ids.iter().all(|id| pressed.contains(id)));
+        return if is_same {
             Ok(Some(task))
         } else {
             Err(busy(names(&words, &switches, ids), task))
@@ -157,7 +167,8 @@ pub(super) async fn begun(call: &Call<Pick>) -> Result<Option<Id>> {
         function: SETUP,
         params: json!({ "ids": ids }),
         title: TaskTitle::new(TITLE)?.with("name", names(&words, &switches, ids))?,
-        keys: ids.iter().map(|id| key(id)).collect(),
+        keys,
+        pressed: ids.clone(),
     };
     order.queue(call, &mut attempts).await.map(Some)
 }
@@ -169,16 +180,26 @@ pub(super) async fn left(call: &Call<TurnOff>) -> Result<()> {
     }
     let tx = call.tx()?;
     let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
-    let mut forgotten = false;
-    for id in &call.params().ids {
-        if let Fate::Live(task) = fate(call, &attempts, &key(id)).await? {
+    let ids = &call.params().ids;
+    let leaning: Vec<&str> = switches.leaning(ids).map(ComponentDef::id).collect();
+    for def in switches.definitions() {
+        let own = key(def.id());
+        let Some(attempt) = attempts.get(&own) else {
+            continue;
+        };
+        let is_concerned =
+            leaning.contains(&def.id()) || ids.iter().any(|id| attempt.pressed.contains(id));
+        if is_concerned && let Fate::Live(task) = fate(call, &attempts, &own).await? {
             let texts = call.require::<dyn Texts>()?;
             let words = Words {
                 texts: texts.as_ref(),
                 lang: &call.principal().lang,
             };
-            return Err(busy(words.name(&switches, id), task));
+            return Err(busy(words.name(&switches, def.id()), task));
         }
+    }
+    let mut forgotten = false;
+    for id in ids {
         forgotten |= attempts.remove(&key(id)).is_some();
     }
     if forgotten {
@@ -201,13 +222,14 @@ pub(crate) fn setup() -> FunctionDef {
                 .task()
                 .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
             let ids = &call.params().ids;
+            let switches = call.require::<Switches>()?;
             let news = News {
                 dispatcher: lifecycle::dispatcher(&call, SETUP)?,
                 principal: call.principal().clone(),
                 request_id: call.request_id().to_owned(),
                 event: CHANGED,
                 about: json!({ "ids": ids }),
-                keys: ids.iter().map(|id| key(id)).collect(),
+                keys: keys(&switches, ids),
             };
             let steps = call.require::<Steps>()?;
             let outcome = run(&call, task, &news, &steps).await;
@@ -233,7 +255,7 @@ async fn run(
         .states(call.db())
         .await
         .map_err(|error| refused(&switches, &words, error))?;
-    if let Claim::Recorded = claim(&attempts, &states, ids, task.id())? {
+    if let Claim::Recorded = claim(&switches, &attempts, &states, ids, task.id())? {
         return Ok(Switched::unchanged(ids));
     }
     let name = names(&words, &switches, ids);
@@ -261,16 +283,18 @@ async fn run(
 }
 
 fn claim(
+    switches: &Switches,
     attempts: &Attempts,
     states: &BTreeMap<String, ComponentState>,
     ids: &[String],
     task: Id,
 ) -> Result<Claim> {
-    let ours = |id: &String| {
-        let attempt = attempts.get(&key(id));
+    let ours = |key: &String| {
+        let attempt = attempts.get(key);
         attempt.is_some_and(|attempt| attempt.task == task)
     };
-    if ids.iter().all(ours) {
+    let keys = keys(switches, ids);
+    if !keys.is_empty() && keys.iter().all(ours) {
         return Ok(Claim::Ours);
     }
     let is_on = |id: &&String| states.get(*id) == Some(&ComponentState::On);
@@ -297,7 +321,7 @@ async fn record(news: &News, ids: &[String], task: Id) -> Result<Switched> {
                 .states(tx)
                 .await
                 .map_err(|error| refused(&switches, &words, error))?;
-            if let Claim::Recorded = claim(&attempts, &states, ids, task)? {
+            if let Claim::Recorded = claim(&switches, &attempts, &states, ids, task)? {
                 return Ok(());
             }
             attempts.retain(|_, attempt| attempt.task != task);
@@ -338,6 +362,9 @@ impl Surveyed {
         let attempts = product_setup::attempts(call.db()).await.map_err(stored)?;
         let mut fates = BTreeMap::new();
         for def in switches.definitions() {
+            if def.to_install().is_empty() {
+                continue;
+            }
             let fate = fate(call, &attempts, &key(def.id())).await?;
             fates.insert(def.id().to_owned(), fate);
         }

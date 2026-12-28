@@ -692,27 +692,30 @@ r.contribute(
   all are `installed` and no earlier attempt is broken, or when nobody answers within 3 s and none
   is broken, the press is the one described above. When one is `absent` or `partial`, or the last
   attempt did not end well, it changes no component: it queues `keel.component.setup`, a resumable
-  internal task, records it for each chosen component in `keel_kv` under `product_setup` as
-  `component:<id>`, and answers `{ ids, changed: false, task: { id } }`. A component whose need is
-  off is refused before that. A second press on the same components answers the same task; a press
-  on some of them together with others, and Turn off of any of them, are
-  `keel.product.error.installing` until it ends.
+  internal task, records it in `keel_kv` under `product_setup` as `component:<id>` for each chosen
+  component that has `installs`, with the ids of the press in `pressed`, and answers `{ ids,
+  changed: false, task: { id } }`. A component whose need is off is refused before that. A second
+  press on the same components answers the same task; a press on an installing one together with
+  others, and Turn off of any component of that press or of one an installing component needs, are
+  `keel.product.error.installing` until it ends. A chosen component without `installs` bears no
+  trace of a failure.
 - `keel.component.setup` has the class `product`, so it waits for the installation of a product and
   never holds back `keel.component.settle`. It goes the way of `keel.product.setup` ([Programs a
   product needs](#programs-a-product-needs)): every program is previewed and every refusal is given
   before anything is changed, the missing ones are installed and followed one after another, and one
-  transaction then clears the attempts and turns the components on,
-  after which `keel.component.settle` starts the services. The recipe of the agent leaves the
-  configuration of somebody else alone and says why ([06-host.md](06-host.md)). A failure leaves the
-  components off with the reason in the record; the next press goes through the same steps. A Turn
-  off of a component whose attempt failed forgets the attempt.
+  transaction then clears the attempts and turns the components on, after which
+  `keel.component.settle` starts the services. The recipe of the agent leaves the configuration of
+  somebody else alone and says why ([06-host.md](06-host.md)). A failure leaves the components off
+  with the reason in the record; the next press goes through the same steps. A Turn off of a
+  component whose attempt failed forgets the attempt.
 - The row of such a component has `installs: true` while its programs are missing or its attempt is
   broken. Its state is `installing` with the step in `stateText`, `failed` when the last attempt
   failed and the component is off, or `unfinished` when it is on and its programs are missing or the
-  attempt failed. `taskId` leads to the task, and the reason stands above the list. Turn on of such
-  a row opens a window from `keel.component.on_preview`, which names what is installed with its
-  size, or says why the server refuses. Without the window, from the API or from the Services
-  screen, the same call installs too.
+  attempt failed. What its services do, such as "Off, vsftpd is still running", is said in place of
+  the last two. `taskId` leads to the task, and the reason stands above the list. Turn on of such a
+  row opens a window from `keel.component.on_preview`, which names what is installed with its size,
+  or says why the server refuses. Without the window, from the API or from the Services screen, the
+  same call installs too.
 - A service that does not follow fails the task with `keel.component.error.not_stopped` or
   `not_started`, the reason of each service being in its log. The record keeps the choice, the list
   says "Off, vsftpd is still running" or "On, vsftpd is stopped" from what the services answer at

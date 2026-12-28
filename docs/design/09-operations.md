@@ -549,10 +549,14 @@ would hold, the setup looks whether dovecot has somebody to serve:
   packages. `ucfq` tells, since ucf and not dpkg puts them there; a file it does not know counts as
   changed. The files decide and not the state of the package, so a configuration left by a dovecot that
   was removed counts as well.
-- When dovecot was there before keel, no user of `/etc/passwd` with a number from 1000 on, `nobody`
-  aside, may have mail in `/var/mail/<name>` or a directory `~/mail`. Before the setup installs a
-  dovecot that is absent it leaves the note `/var/lib/keel-setup/panel-dovecot`, which stays for good,
-  and with the note this look is skipped; so a repeat after a failed run is not refused.
+- When keel did not bring dovecot, no user of `/etc/passwd` with a number from 1000 on, `nobody`
+  aside, may have mail in `/var/mail/<name>` or a directory `~/mail`. `/var/log/apt/history.log`
+  tells who brought it: apt writes the command there before it unpacks anything, and every
+  installation by keel, of this command and of a job of the agent, carries
+  `APT::Cmd::Pattern-Only=true`. The last entry that installs or removes `dovecot-core` decides. So
+  a repeat after a run that failed or was killed is not refused, and a dovecot root installed after
+  such a run is looked at like any other. Without an entry, after the log was rotated for instance,
+  dovecot counts as somebody else's.
 
 `keel panel setup ftp` installs `vsftpd` and `libpam-pwdfile` and makes `/etc/vsftpd`, in it `keel` and
 `keel-users` with mode `0700`, and an empty `keel/keel-panel-passwd` with mode `0600` when there is none.

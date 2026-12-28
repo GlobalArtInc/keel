@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use keel::setup::{Fault, Found, Package, Refresh, Rights, Service, Setup};
+use keel::setup::{BY_NAME_ALONE, Fault, Found, Package, Refresh, Rights, Service, Setup};
 
 const POSTFIX: &str = "postfix";
 const DOVECOT: &str = "dovecot-core";
@@ -47,7 +47,7 @@ const DOVECOT_CONF: &str = "/etc/dovecot/dovecot.conf";
 const DOVECOT_FOLDER: &str = "/etc/dovecot";
 const DROP_INS: &str = "/etc/dovecot/conf.d";
 const DROP_IN: &str = "/etc/dovecot/conf.d/90-keel-panel.conf";
-const DOVECOT_IS_OURS: &str = "panel-dovecot";
+const HISTORY: &str = "/var/log/apt/history.log";
 const SYSTEM_MAIL: &str = "/var/mail";
 const FIRST_PERSON: u32 = 1000;
 const NOBODY: &str = "nobody";
@@ -257,9 +257,6 @@ pub(super) fn before_packages(setup: &mut Setup<'_>) -> Result<(), Fault> {
 fn prepare(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault> {
     if missing.contains(&DOVECOT) {
         dovecot_fits(setup, false)?;
-        if is_absent(setup, DOVECOT)? {
-            setup.note(DOVECOT_IS_OURS)?;
-        }
     }
     if !missing.contains(&POSTFIX) || !is_absent(setup, POSTFIX)? {
         return Ok(());
@@ -337,7 +334,7 @@ fn serves_nobody(setup: &Setup<'_>) -> Result<(), Fault> {
             ),
         ));
     }
-    if is_absent(setup, DOVECOT)? || setup.is_noted(DOVECOT_IS_OURS)? {
+    if is_absent(setup, DOVECOT)? || is_brought_by_keel(setup)? {
         return Ok(());
     }
     let mail = system_mail(setup)?;
@@ -351,6 +348,27 @@ fn serves_nobody(setup: &Setup<'_>) -> Result<(), Fault> {
             ),
         )),
     }
+}
+
+fn is_brought_by_keel(setup: &Setup<'_>) -> Result<bool, Fault> {
+    let history = setup.text(HISTORY)?.unwrap_or_default();
+    let is_named = |packages: &str| {
+        let mut words = packages.split_whitespace();
+        words.any(|word| word.split(':').next() == Some(DOVECOT))
+    };
+    let (mut is_keel, mut is_ours) = (false, false);
+    for line in history.lines() {
+        match line.split_once(": ") {
+            Some(("Start-Date", _)) => is_keel = false,
+            Some(("Commandline", command)) => {
+                is_keel = command.split_whitespace().any(|word| word == BY_NAME_ALONE);
+            }
+            Some(("Install", packages)) if is_named(packages) => is_ours = is_keel,
+            Some(("Remove" | "Purge", packages)) if is_named(packages) => is_ours = false,
+            _ => {}
+        }
+    }
+    Ok(is_ours)
 }
 
 fn own_files(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
@@ -720,7 +738,11 @@ mod tests {
             r#"echo "apt-get $1" >>"$here/log"
 [ "$1" = update ] && [ -e "$here/newer" ] && cat "$here/newer" >"$here/policy"
 [ "$1" = install ] || exit 0
+mkdir -p "$here/var/log/apt"
+printf '\nStart-Date: 2026-12-28  10:00:00\nCommandline: /usr/bin/apt-get %s\nInstall: postfix:amd64 (3.10.5-1), dovecot-core:amd64 (1:2.4.1)\n' "$*" >>"$here/var/log/apt/history.log"
+[ ! -e "$here/killed-early" ] || exit 1
 printf 'postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\n' >"$here/installed"
+[ ! -e "$here/killed-late" ] || exit 1
 mkdir -p "$here/etc/postfix" "$here/etc/dovecot/conf.d"
 [ -e "$here/etc/postfix/main.cf" ] || echo 'myhostname = a' >"$here/etc/postfix/main.cf"
 echo '!include conf.d/*.conf' >"$here/etc/dovecot/dovecot.conf"
@@ -987,7 +1009,7 @@ reload postfix.service
     }
 
     #[test]
-    fn packages_another_program_installs_after_the_answers_are_taken_for_those_of_keel() {
+    fn packages_the_agent_installs_after_the_answers_are_taken_for_those_of_keel() {
         let room = Room::empty();
         room.add_anna();
         room.put(INBOX, "a letter");
@@ -1000,7 +1022,8 @@ reload postfix.service
         assert!(room.read("answers").contains("mail.example.test"));
 
         let mut apt = Command::new(room.path("usr/bin/apt-get"));
-        assert!(apt.arg("install").status().unwrap().success());
+        apt.args(["install", "-o", BY_NAME_ALONE]);
+        assert!(apt.status().unwrap().success());
         room.put("log", "");
         answer_first().unwrap();
         assert_eq!(room.read("log"), "");
@@ -1207,6 +1230,30 @@ reload postfix.service
         room.remove("late-postfix");
         room.run(APPLY).unwrap();
         assert!(room.path(DROP_IN).exists());
+    }
+
+    #[test]
+    fn a_dovecot_root_installs_after_a_run_of_keel_was_cut_short_is_not_taken_for_ours() {
+        for (cut, is_by_hand, refusal) in [
+            ("killed-late", false, Value::Null),
+            ("killed-early", true, json!("system_mail")),
+        ] {
+            let room = Room::empty();
+            room.add_anna();
+            room.put(INBOX, "a letter");
+            room.put(cut, "");
+            let failed = room.run(APPLY);
+            assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
+            assert_eq!(room.path("installed").exists(), !is_by_hand);
+            room.remove(cut);
+            if is_by_hand {
+                let mut apt = Command::new(room.path("usr/bin/apt-get"));
+                assert!(apt.args(["install", DOVECOT]).status().unwrap().success());
+            }
+            room.put(DOVECOT_CONF, "!include conf.d/*.conf\n");
+            room.put(MAIN_CF, "myhostname = a\n");
+            assert_eq!(room.json()["refusal"]["key"], refusal, "{cut}");
+        }
     }
 
     #[test]
