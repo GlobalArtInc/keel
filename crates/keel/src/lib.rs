@@ -9,6 +9,7 @@ mod notify;
 mod privileged;
 mod products;
 mod runtime;
+pub mod setup;
 
 pub use std::process::ExitCode;
 
