@@ -240,6 +240,10 @@ for unit in "${enabled_units[@]}"; do
   check "install.sh enables $unit" grep -qE "^ENABLED_UNITS=\(.*\b$unit\b" deploy/install.sh
   check "$unit carries an install section" grep -qxF "WantedBy=multi-user.target" "deploy/systemd/$unit"
 done
+check "install.sh installs the link of a node from the release" grep -qF 'install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$LINK_UNIT" "$UNIT_DIR/$LINK_UNIT"' deploy/install.sh
+check "install.sh names the unit of the link" grep -qxF 'LINK_UNIT=keel-link.service' deploy/install.sh
+check "install.sh neither enables nor starts the link of a node" test -z "$(grep -E 'systemctl .*(LINK_UNIT|keel-link)|^ENABLED_UNITS=.*keel-link' deploy/install.sh)"
+check "uninstall.sh removes the link of a node" grep -qE '^UNITS=\(.*\bkeel-link\.service\b' deploy/uninstall.sh
 check "install.sh enables the listed units" grep -qF 'systemctl enable "${ENABLED_UNITS[@]}"' deploy/install.sh
 check "install.sh installs every listed unit into the unit directory" grep -qF 'install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$unit" "$UNIT_DIR/$unit"' deploy/install.sh
 check "install.sh starts the privileged unit and the update trigger" grep -qF 'systemctl start keel-privileged.service keel-update.path' deploy/install.sh
