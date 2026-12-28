@@ -562,7 +562,8 @@
     "product": {
       "action": {
         "disable": "Disable",
-        "enable": "Enable"
+        "enable": "Enable",
+        "finish": "Finish"
       },
       "column": {
         "enabledAt": "Enabled at",
@@ -580,15 +581,40 @@
       "empty": "No products are compiled into this installation",
       "error": {
         "bridged": "{by} reaches {id} on this installation through a local bridge; disabling {id} moves {by} to its remote side, which answers unavailable until a neighbour is paired. Pass switchRemote to accept that",
+        "inline": "A product is turned on in a task, never inline",
+        "installing": "{name} is being turned on now. Wait until its task {task} ends",
+        "not_allowed": "the panel is not allowed to install its programs on this server",
+        "refused": "{name} cannot be turned on: {reason}",
+        "silent": "The server did not answer in time",
         "stored": "The stored product set cannot be read: {reason}",
-        "unknown": "The product {id} is not carried by this installation"
+        "unknown": "The product {id} is not carried by this installation",
+        "withdrawn": "{id} was turned off while its programs were being installed, so it stays off"
       },
       "list": {
         "title": "Products"
       },
+      "setup": {
+        "failed": "{name} was not turned on",
+        "failed_text": "The product is still off. Press Turn on again: finished steps are not repeated.",
+        "finish_title": "Finish turning on {name}",
+        "installs": "Installed: {what}",
+        "installs_size": "Installed: {what}. {download} MB to download, {disk} MB on the disk",
+        "off_title": "Turn off {name}",
+        "on_title": "Turn on {name}",
+        "open_task": "Open the task",
+        "progress": "Turning the product on",
+        "reason": "Reason: {why}.",
+        "restarts": "At the end the panel restarts. This takes a few seconds, and you stay signed in",
+        "step": "Installing, step {step} of {steps}",
+        "unfinished": "{name} is on, but its programs are not installed",
+        "unfinished_text": "Press Finish to try again: finished steps are not repeated."
+      },
       "state": {
         "disabled": "Disabled",
-        "enabled": "Enabled"
+        "enabled": "Enabled",
+        "failed": "Not turned on",
+        "installing": "Installing",
+        "unfinished": "On, not finished"
       }
     },
     "report": {

@@ -53,7 +53,8 @@ product's lib crate as `pub static MANIFEST`:
 | `menu`          | Menu groups (`id`, `label`, `icon`, `order`) under which the modules' `MenuNode`s are placed; group ids are unique across enabled bundles and differ from the platform groups `access`, `monitor` and `system`. |
 | `levels`        | `LevelLabels { labels, disabled }`: level labels and disabled levels ([03-access.md](03-access.md)). |
 | `account_kinds` | The account kinds the product creates ([03-access.md](03-access.md)): identifiers, never `system`. |
-| `i18n`          | The bundle's own dictionaries, `(lang, json)` pairs: brand name, menu group labels, level labels. |
+| `i18n`          | The bundle's own dictionaries, `(lang, json)` pairs: brand name, menu group labels, level labels, and every phrase `setup.tell` names. |
+| `setup`         | `Option<ProductSetup { programs, through, tell }>`: the programs of the server the product cannot work without, the module that installs them, and the words of the two windows. `None` for a product that needs nothing but its modules. See [Programs a product needs](#programs-a-product-needs). |
 
 Which bundles are enabled is recorded in `keel_kv` under `products`
 ([04-storage.md](04-storage.md)). `keel product enable <id>` and `keel product disable <id>`
@@ -67,9 +68,75 @@ and a change queues the restart: the kernel drains, takes the pre-change dump an
 status the unit restarts on ([09-operations.md](09-operations.md)); the screen's two actions
 carry confirmations of their own that name the restart. Every bundle the binary carries may be
 enabled. `keel.product.list` answers a page of
-`{ id, name, version, state, enabledAt, enabledBy }` over every bundle the binary carries,
-disabled ones included, with row actions `enable` and `disable`; the compiled-in bundles are a
-kernel-private service, not part of the SDK.
+`{ id, name, version, state, enabledAt, enabledBy, modules }` over every bundle the binary
+carries, disabled ones included, with row actions `enable` and `disable`; the compiled-in bundles
+are a kernel-private service, not part of the SDK. A product with a `setup` is turned on by a task
+instead, as the next section says.
+
+### Programs a product needs
+
+Turning such a product on installs what it needs, and the person presses one button. `programs`
+names programs of the catalogue of the host agent, in the order they are installed. `through` is
+the `&ModuleDef` of the module that can install them, `host` in the first-party line: the loader
+loads it for every compiled-in bundle with a `setup`, enabled or not, so an installation with
+nothing but `kube` enabled can still turn `containers` on. That module provides the service
+`keel_sdk::ProgramSetup`; the kernel knows neither the module nor the agent.
+
+| Method                       | Contract |
+|------------------------------|----------|
+| `preview(call, program)`     | A `ProgramOffer`: what the agent answers for the program, `{ program, state, allowed, missing, system, packages, download, disk, facts, refusal }`. Reads only. An unknown size is `None`. |
+| `start(call, program)`       | Starts the recipe and answers the number of the job. While a job of the same program runs, it answers the number of that job and starts nothing. |
+| `follow(call, task, job)`    | Reports the steps and the log of the job through `task`, the handle it is given and not `call.task()`, and returns when the job is done or failed. It may be called again for a job it followed before. A job that is not known any more is `not_found`. |
+| `presence(call, program)`    | `installed`, `partial`, `foreign` or `absent`. The list asks it on every read and waits three seconds, so it must be cheap; the default asks `preview`. `installed` means that the whole recipe is done, not only that the package is there. |
+
+The calls run inside the kernel's own functions: nothing in them may open a function whose scope
+the principal lacks, for the principal of the task carries the scope of `keel.product.setup` alone.
+
+`tell(&[ProgramOffer]) -> SetupWords` turns the offers into phrases, `Phrase::new(key).with(name,
+value)`; a phrase with the parameter `count` equal to 1 takes the key with `_one` at its end when
+the dictionary has it. The keys live in the bundle's own `i18n`, because the modules of a disabled
+product have no dictionary. The slice is empty when the server did not answer in time, and the
+words must hold without it.
+
+| Member       | Where it is shown |
+|--------------|-------------------|
+| `refusal`    | The reason the product cannot be turned on here. It stops the window and the task. |
+| `installs`   | What the line `Installed:` names. The kernel adds the sizes, or leaves them out when one is unknown. |
+| `on`, `off`  | `WindowWords { banner, text, items }` of the windows of turning on and off. The kernel adds the title and the line about the restart. |
+| `unfinished` | The word of the row when the product is on and a program is missing, such as `On, the engine is missing`. |
+
+`keel.product.enable { id, install? }` of a product with a `setup` changes no set. It queues
+`keel.product.setup`, a resumable internal task of the class `product`, and answers
+`{ id, state, changed: false, restart: false, task: { id } }`; a second press answers the same
+task. The task goes in this order: every program is previewed and every refusal is given before
+anything is changed; each program that is not `installed` is started and followed; then one
+transaction puts the product into the enabled set and queues the restart. A failure at any step
+leaves the product off, keeps its reason in `keel_kv` under `product_setup` and shows it above the
+list; the next press goes through the same steps, and what is there already is not installed again.
+The number of the running job is in the mark of the task, so after a restart of the panel the task
+follows the same job. A task that ends after the product was turned off by a command records
+nothing. An enabled product goes through the same task from its button Finish, which ends without
+a restart when the modules are loaded.
+
+| State of a row | When |
+|----------------|------|
+| `disabled`     | Never turned on, turned off, or the task was cancelled. |
+| `installing`   | The task runs. `stateText` carries the step, and the state leads to the task `taskId`. |
+| `failed`       | The last attempt failed and the product is off. |
+| `enabled`      | The programs are there, or the server did not say within three seconds. |
+| `unfinished`   | The product is on and a program is `absent` or `partial`: it was enabled by a command, or root removed the program. |
+
+`keel.product.disable` answers `conflict` with the number of the task while the product is being
+turned on. Turning off removes no program and stops none. The data of the two windows comes from
+`keel.product.enable_preview` and `keel.product.disable_preview`, both `{ id }` to
+`ConfirmPreview`; for a product without a `setup` they answer the text of the plain window. A
+product that cannot be turned on here gets no window: the preview answers the refusal as an error.
+The list carries the new states, the button Finish and the windows only in a binary where at least
+one bundle has a `setup`.
+
+`keel product enable <id>` installs nothing. It sends `install: false`, puts the product into the
+enabled set and names the programs that are missing; with the service stopped it cannot ask, so it
+names every program the product needs.
 
 The runtime tells the loader two things: every bundle the binary carries, through
 `Composition::product`, and the enabled set read from `keel_kv`, through
@@ -77,7 +144,7 @@ The runtime tells the loader two things: every bundle the binary carries, throug
 composition build it, enables every bundle it carries, and an enabled id no bundle carries is a
 composition error naming it. The loader computes the loaded set from it: the platform modules,
 which no bundle names, plus the modules of every enabled bundle, plus one side of every bridge of
-an enabled bundle. A module named by two enabled bundles is loaded once and attributed to the
+an enabled bundle, plus the module every compiled-in bundle with a `setup` is installed through. A module named by two enabled bundles is loaded once and attributed to the
 bundle that comes first in the composition. Modules outside the loaded set are neither migrated
 nor initialised; their tables, if any, are orphaned ([04-storage.md](04-storage.md)). `disable`
 refuses a product whose module another enabled bundle's module requires, and refuses a product

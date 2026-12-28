@@ -36,6 +36,7 @@ static DEMO_BUNDLE: ProductManifest = ProductManifest {
         content_type: "image/svg+xml",
         bytes: DEMO_LOGO.as_bytes(),
     }],
+    setup: None,
 };
 
 fn snapshots_dir() -> PathBuf {

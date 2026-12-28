@@ -1,0 +1,755 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use futures::future::join_all;
+use keel_sdk::prelude::*;
+use keel_sdk::runtime::TASKS_UNAVAILABLE_KEY;
+use keel_sdk::system::{Installation, TaskRunner, TaskSink, TaskSpec, Texts, call_with};
+use keel_sdk::types::{CallError, ErrorCode, TaskState, TaskTitle};
+use keel_sdk::{
+    Phrase, ProgramOffer, ProgramPresence, ProgramSetup, SetupWords, TaskHandle, TaskStop,
+    WindowWords,
+};
+use keel_types::Scope;
+use tokio::time::{sleep, timeout};
+
+use super::lifecycle;
+use super::products::{ProductChange, ProductPick, ProductState, carried, restart_spec, stored};
+use crate::dispatcher::{Dispatcher, Unit};
+use crate::product_setup::{self, Attempt, Attempts, Step, Steps};
+use crate::products;
+
+pub(super) const SETUP: &str = "keel.product.setup";
+pub(super) const ENABLE_PREVIEW: &str = "keel.product.enable_preview";
+pub(super) const DISABLE_PREVIEW: &str = "keel.product.disable_preview";
+const CHANGED: &str = "keel.product.changed";
+const CLASS: &str = "product";
+const PROGRESS_ENABLE: &str = "keel.product.setup.progress";
+const ERROR_INLINE: &str = "keel.product.error.inline";
+const ERROR_INSTALLING: &str = "keel.product.error.installing";
+const ERROR_NOT_ALLOWED: &str = "keel.product.error.not_allowed";
+const ERROR_REFUSED: &str = "keel.product.error.refused";
+const ERROR_SILENT: &str = "keel.product.error.silent";
+const ERROR_WITHDRAWN: &str = "keel.product.error.withdrawn";
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(18);
+const PRESENCE_TIMEOUT: Duration = Duration::from_secs(3);
+const PATIENCE: Duration = Duration::from_secs(60);
+const PAUSE: Duration = Duration::from_secs(2);
+const MEGABYTE: f64 = 1_000_000.0;
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Mark {
+    done: Vec<String>,
+    job: Option<Job>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Job {
+    program: String,
+    id: String,
+    #[serde(default)]
+    state: Option<Value>,
+}
+
+pub(super) enum Fate {
+    Live(Id),
+    Failed(Id, Option<CallError>),
+    Over,
+}
+
+enum Claim {
+    Ours,
+    Recorded,
+}
+
+pub(super) struct Words<'a> {
+    pub(super) texts: &'a dyn Texts,
+    pub(super) lang: &'a str,
+    pub(super) manifest: &'static ProductManifest,
+}
+
+impl Words<'_> {
+    fn find(&self, key: &str, params: &Value) -> Option<String> {
+        self.texts
+            .text(self.lang, key, params)
+            .or_else(|| products::phrase(self.manifest, self.lang, key, params))
+    }
+
+    pub(super) fn say(&self, key: &str, params: Value) -> String {
+        self.find(key, &params).unwrap_or_else(|| key.to_owned())
+    }
+
+    pub(super) fn phrase(&self, phrase: &Phrase) -> String {
+        let params = Value::Object(phrase.params().clone());
+        let single = params["count"] == json!(1);
+        single
+            .then(|| self.find(&format!("{}_one", phrase.key()), &params))
+            .flatten()
+            .unwrap_or_else(|| self.say(phrase.key(), params))
+    }
+
+    pub(super) fn name(&self) -> String {
+        products::brand(self.manifest, self.lang)
+    }
+
+    pub(super) fn named(&self, key: &str) -> String {
+        self.say(key, json!({ "name": self.name() }))
+    }
+
+    pub(super) fn reason(&self, error: &CallError) -> String {
+        self.say(&error.key, Value::Object(error.params.clone()))
+    }
+}
+
+pub(super) fn enable_preview() -> FunctionDef {
+    function::<ProductPick, ConfirmPreview>(ENABLE_PREVIEW)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .unowned()
+        .handler(|call: Call<ProductPick>| async move {
+            let manifest = carried(&call, &call.params().id)?;
+            let texts = call.require::<dyn Texts>()?;
+            let words = Words {
+                texts: texts.as_ref(),
+                lang: &call.principal().lang,
+                manifest,
+            };
+            let Some(setup) = &manifest.setup else {
+                return Ok(plain(&words, "keel.product.confirm.enable"));
+            };
+            let offers = offered(&call_with(&call, ()), setup).await;
+            let told = (setup.tell)(&offers);
+            if let Some(refusal) = refused(&words, &told, &offers) {
+                return Err(refusal);
+            }
+            let enabled = products::enabled(call.db())
+                .await
+                .map_err(stored)?
+                .contains_key(manifest.id);
+            let title = if enabled {
+                "keel.product.setup.finish_title"
+            } else {
+                "keel.product.setup.on_title"
+            };
+            let first = told
+                .installs
+                .as_ref()
+                .map(|what| installs(&words, &words.phrase(what), &offers));
+            let restarts = !loaded(&call, manifest.id)?;
+            Ok(window(&words, title, first, &told.on, restarts))
+        })
+}
+
+pub(super) fn disable_preview() -> FunctionDef {
+    function::<ProductPick, ConfirmPreview>(DISABLE_PREVIEW)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .unowned()
+        .handler(|call: Call<ProductPick>| async move {
+            let manifest = carried(&call, &call.params().id)?;
+            let texts = call.require::<dyn Texts>()?;
+            let words = Words {
+                texts: texts.as_ref(),
+                lang: &call.principal().lang,
+                manifest,
+            };
+            let Some(setup) = &manifest.setup else {
+                return Ok(plain(&words, "keel.product.confirm.disable"));
+            };
+            let offers = offered(&call_with(&call, ()), setup).await;
+            let told = (setup.tell)(&offers);
+            let restarts = loaded(&call, manifest.id)?;
+            Ok(window(
+                &words,
+                "keel.product.setup.off_title",
+                None,
+                &told.off,
+                restarts,
+            ))
+        })
+}
+
+fn plain(words: &Words<'_>, key: &str) -> ConfirmPreview {
+    ConfirmPreview {
+        text: Some(words.say(key, json!({ "id": words.manifest.id }))),
+        ..ConfirmPreview::default()
+    }
+}
+
+fn window(
+    words: &Words<'_>,
+    title: &str,
+    first: Option<String>,
+    told: &WindowWords,
+    restarts: bool,
+) -> ConfirmPreview {
+    let text: Vec<String> = told.text.iter().map(|part| words.phrase(part)).collect();
+    let last = restarts.then(|| words.say("keel.product.setup.restarts", Value::Null));
+    ConfirmPreview {
+        title: Some(words.named(title)),
+        banner: told.banner.as_ref().map(|banner| words.phrase(banner)),
+        text: (!text.is_empty()).then(|| text.join(" ")),
+        items: first
+            .into_iter()
+            .chain(told.items.iter().map(|item| words.phrase(item)))
+            .chain(last)
+            .collect(),
+        ..ConfirmPreview::default()
+    }
+}
+
+fn installs(words: &Words<'_>, what: &str, offers: &[ProgramOffer]) -> String {
+    let sum = |part: fn(&ProgramOffer) -> Option<u64>| offers.iter().map(part).sum::<Option<u64>>();
+    match (sum(|offer| offer.download), sum(|offer| offer.disk)) {
+        (Some(download), Some(disk)) if disk > 0 => words.say(
+            "keel.product.setup.installs_size",
+            json!({ "what": what, "download": megabytes(download), "disk": megabytes(disk) }),
+        ),
+        _ => words.say("keel.product.setup.installs", json!({ "what": what })),
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    let value = bytes as f64 / MEGABYTE;
+    if value >= 10.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+fn refused(words: &Words<'_>, told: &SetupWords, offers: &[ProgramOffer]) -> Option<KeelError> {
+    let refuse = |reason: String| {
+        KeelError::conflict(ERROR_REFUSED)
+            .param("name", words.name())
+            .param("reason", reason)
+    };
+    if let Some(phrase) = &told.refusal {
+        return Some(refuse(words.phrase(phrase)));
+    }
+    let mut lacking = offers
+        .iter()
+        .filter(|offer| offer.state != ProgramPresence::Installed);
+    lacking.find_map(|offer| match (&offer.refusal, &offer.missing) {
+        (Some(refusal), _) => Some(
+            refuse(refusal.key.clone()).param("detail", refusal.detail.clone().unwrap_or_default()),
+        ),
+        (None, _) if offer.allowed => None,
+        (None, Some(policy)) => {
+            Some(refuse(policy.key.clone()).param("add", policy.add.join(", ")))
+        }
+        (None, None) => Some(refuse(ERROR_NOT_ALLOWED.to_owned())),
+    })
+}
+
+async fn offered(call: &Call<()>, setup: &ProductSetup) -> Vec<ProgramOffer> {
+    let asked = async {
+        let programs = call.require::<dyn ProgramSetup>()?;
+        let asked = setup
+            .programs
+            .iter()
+            .map(|program| programs.preview(call, program));
+        join_all(asked)
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>>>()
+    };
+    let answered = timeout(PREVIEW_TIMEOUT, asked)
+        .await
+        .unwrap_or_else(|_| Err(KeelError::unavailable(ERROR_SILENT)));
+    answered.unwrap_or_else(|error| {
+        tracing::warn!(
+            programs = ?setup.programs,
+            error = %error,
+            "the window of a product goes without what its programs say"
+        );
+        Vec::new()
+    })
+}
+
+pub(super) async fn lacking(call: &Call<()>, setup: &ProductSetup) -> Option<Vec<String>> {
+    let asked = async {
+        let programs = call.require::<dyn ProgramSetup>()?;
+        let asked = setup
+            .programs
+            .iter()
+            .map(|program| programs.presence(call, program));
+        join_all(asked)
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>>>()
+    };
+    let answered = timeout(PRESENCE_TIMEOUT, asked)
+        .await
+        .unwrap_or_else(|_| Err(KeelError::unavailable(ERROR_SILENT)));
+    match answered {
+        Ok(states) => Some(
+            setup
+                .programs
+                .iter()
+                .zip(states)
+                .filter(|(_, state)| {
+                    matches!(state, ProgramPresence::Absent | ProgramPresence::Partial)
+                })
+                .map(|(program, _)| (*program).to_owned())
+                .collect(),
+        ),
+        Err(error) => {
+            tracing::warn!(
+                programs = ?setup.programs,
+                error = %error,
+                "it is not known whether the programs of a product are installed"
+            );
+            None
+        }
+    }
+}
+
+pub(super) async fn fate<P>(call: &Call<P>, attempts: &Attempts, id: &str) -> Result<Fate> {
+    let Some(attempt) = attempts.get(id) else {
+        return Ok(Fate::Over);
+    };
+    if let Some(error) = &attempt.error {
+        return Ok(Fate::Failed(attempt.task, Some(error.clone())));
+    }
+    let Ok(runner) = call.require::<dyn TaskRunner>() else {
+        return Ok(Fate::Over);
+    };
+    match runner.state(attempt.task).await {
+        Ok(TaskState::Queued | TaskState::Running | TaskState::Interrupted) => {
+            Ok(Fate::Live(attempt.task))
+        }
+        Ok(TaskState::Failed) => Ok(Fate::Failed(attempt.task, None)),
+        Ok(TaskState::Done | TaskState::Cancelled) => Ok(Fate::Over),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(Fate::Over),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn installing(manifest: &ProductManifest, lang: &str, task: Id) -> KeelError {
+    KeelError::conflict(ERROR_INSTALLING)
+        .param("name", products::brand(manifest, lang))
+        .param("task", task.to_string())
+}
+
+pub(super) async fn begin<P>(
+    call: &Call<P>,
+    attempts: &mut Attempts,
+    manifest: &ProductManifest,
+    enabled: bool,
+) -> Result<Id> {
+    let runner = call
+        .require::<dyn TaskRunner>()
+        .map_err(|_| KeelError::unavailable(TASKS_UNAVAILABLE_KEY))?;
+    let tx = call.tx()?;
+    let mut principal = call.principal().clone();
+    principal.scope = Scope::Functions(vec![SETUP.to_owned()]);
+    let title = if enabled {
+        "keel.product.setup.finish_title"
+    } else {
+        "keel.product.setup.on_title"
+    };
+    let title =
+        TaskTitle::new(title)?.with("name", products::brand(manifest, &call.principal().lang))?;
+    let task = runner
+        .enqueue(
+            tx,
+            TaskSpec {
+                function: SETUP.to_owned(),
+                params: json!({ "id": manifest.id }),
+                principal,
+                class: CLASS.to_owned(),
+                sequence: Vec::new(),
+                resumable: true,
+                request_id: Some(call.request_id().to_owned()),
+            },
+        )
+        .await?;
+    runner.title(tx, task, title).await?;
+    let attempt = Attempt {
+        task,
+        at: call.require::<dyn Clock>()?.now(),
+        by: call.principal().login.clone(),
+        error: None,
+    };
+    attempts.insert(manifest.id.to_owned(), attempt);
+    product_setup::write(tx, attempts).await.map_err(stored)?;
+    call.after_commit(move |_| async move { runner.wake(task).await });
+    Ok(task)
+}
+
+pub(super) fn setup() -> FunctionDef {
+    function::<ProductPick, ProductChange>(SETUP)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
+        .class(CLASS)
+        .resumable()
+        .handler(|call: Call<ProductPick>| async move {
+            let task = call
+                .task()
+                .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
+            let news = News {
+                dispatcher: lifecycle::dispatcher(&call, SETUP)?,
+                principal: call.principal().clone(),
+                request_id: call.request_id().to_owned(),
+                product: call.params().id.clone(),
+            };
+            let steps = call.require::<Steps>()?;
+            let outcome = run(&call, task, &news, &steps).await;
+            steps.finish(task.id());
+            if let Err(error) = &outcome
+                && task.stop().is_none()
+            {
+                news.failed(task.id(), error).await;
+            }
+            outcome
+        })
+}
+
+async fn run(
+    call: &Call<ProductPick>,
+    task: &TaskHandle,
+    news: &News,
+    steps: &Arc<Steps>,
+) -> Result<ProductChange> {
+    let id = &call.params().id;
+    let manifest = carried(call, id)?;
+    let done = |changed: bool, restart: bool| ProductChange {
+        changed,
+        restart,
+        ..ProductChange::of(id, ProductState::Enabled)
+    };
+    let restart = !loaded(call, id)?;
+    let attempts = product_setup::attempts(call.db()).await.map_err(stored)?;
+    let enabled = products::enabled(call.db()).await.map_err(stored)?;
+    if let Claim::Recorded = claim(&attempts, enabled.contains_key(id), id, task.id())? {
+        return Ok(done(false, restart));
+    }
+    if let Some(setup) = &manifest.setup {
+        install(call, task, news, steps, manifest, setup).await?;
+    }
+    if let Some(stop) = task.stop() {
+        return Err(task.stopped(stop));
+    }
+    let last = match steps.of(task.id()) {
+        Some(Step { total, .. }) => total,
+        None => 1,
+    };
+    task.progress(last - 1, Some(last), Some(PROGRESS_ENABLE))
+        .await?;
+    let changed = news.record(task.id(), restart).await?;
+    if let Err(error) = task.progress(last, Some(last), Some(PROGRESS_ENABLE)).await {
+        tracing::warn!(product = id, error = %error, "the last step of a product is not reported");
+    }
+    Ok(done(changed, restart))
+}
+
+fn claim(attempts: &Attempts, enabled: bool, id: &str, task: Id) -> Result<Claim> {
+    match attempts.get(id) {
+        Some(attempt) if attempt.task == task => Ok(Claim::Ours),
+        _ if enabled => Ok(Claim::Recorded),
+        _ => Err(KeelError::conflict(ERROR_WITHDRAWN).param("id", id)),
+    }
+}
+
+async fn install(
+    call: &Call<ProductPick>,
+    task: &TaskHandle,
+    news: &News,
+    steps: &Arc<Steps>,
+    manifest: &'static ProductManifest,
+    setup: &ProductSetup,
+) -> Result<()> {
+    let recipe = Recipe {
+        asking: call_with(call, ()),
+        programs: call.require::<dyn ProgramSetup>()?,
+        setup,
+        task,
+        news,
+        steps,
+    };
+    let mut mark: Mark = task.resume_from()?.unwrap_or_default();
+    if let Some(job) = mark.job.take() {
+        match recipe.follow(&job, &mark.done).await {
+            Ok(()) => {
+                mark.done.push(job.program);
+                task.checkpoint(&mark).await?;
+            }
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                task.log(&format!(
+                    "the job {} of {} is not known any more, so its steps are checked again",
+                    job.id, job.program
+                ))
+                .await?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let mut offers = Vec::new();
+    for program in setup.programs {
+        if !mark.done.iter().any(|done| done == program) {
+            offers.push(recipe.preview(program).await?);
+        }
+    }
+    if offers.is_empty() {
+        return Ok(());
+    }
+    let texts = call.require::<dyn Texts>()?;
+    let words = Words {
+        texts: texts.as_ref(),
+        lang: &call.principal().lang,
+        manifest,
+    };
+    if let Some(refusal) = refused(&words, &(setup.tell)(&offers), &offers) {
+        return Err(refusal);
+    }
+    for offer in offers {
+        if offer.state == ProgramPresence::Installed {
+            task.log(&format!("{} is installed already", offer.program))
+                .await?;
+            continue;
+        }
+        if let Some(stop) = task.stop() {
+            return Err(task.stopped(stop));
+        }
+        let id = recipe
+            .programs
+            .start(&recipe.asking, &offer.program)
+            .await?;
+        let job = Job {
+            program: offer.program,
+            id,
+            state: None,
+        };
+        mark.job = Some(job.clone());
+        task.checkpoint(&mark).await?;
+        recipe.follow(&job, &mark.done).await?;
+        mark.job = None;
+        mark.done.push(job.program);
+        task.checkpoint(&mark).await?;
+    }
+    Ok(())
+}
+
+struct Recipe<'a> {
+    asking: Call<()>,
+    programs: Arc<dyn ProgramSetup>,
+    setup: &'a ProductSetup,
+    task: &'a TaskHandle,
+    news: &'a News,
+    steps: &'a Arc<Steps>,
+}
+
+impl Recipe<'_> {
+    async fn preview(&self, program: &str) -> Result<ProgramOffer> {
+        let mut waited = Duration::ZERO;
+        loop {
+            if let Some(stop) = self.task.stop() {
+                return Err(self.task.stopped(stop));
+            }
+            match self.programs.preview(&self.asking, program).await {
+                Err(error) if error.code() == ErrorCode::Unavailable && waited < PATIENCE => {
+                    tracing::warn!(program, error = %error, "the host does not answer yet; it is asked again");
+                    sleep(PAUSE).await;
+                    waited += PAUSE;
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
+    async fn follow(&self, job: &Job, done: &[String]) -> Result<()> {
+        let programs = self.setup.programs;
+        let nth = programs
+            .iter()
+            .take_while(|program| **program != job.program)
+            .count();
+        let stage = Stage {
+            task: self.task.sink(),
+            news: self.news.clone(),
+            steps: self.steps.clone(),
+            nth: nth as u64,
+            count: programs.len() as u64,
+            done: done.to_vec(),
+            job: job.clone(),
+        };
+        self.programs
+            .follow(&self.asking, &TaskHandle::new(Arc::new(stage)), &job.id)
+            .await
+    }
+}
+
+pub(super) fn loaded<P>(call: &Call<P>, id: &str) -> Result<bool> {
+    let installation = call.require::<Installation>()?;
+    Ok(installation.products.iter().any(|known| known.id == id))
+}
+
+#[derive(Clone)]
+struct News {
+    dispatcher: Dispatcher,
+    principal: Principal,
+    request_id: String,
+    product: String,
+}
+
+impl News {
+    fn unit(&self) -> Unit<'_> {
+        Unit {
+            module: "keel",
+            principal: &self.principal,
+            request_id: &self.request_id,
+            task: None,
+        }
+    }
+
+    async fn moved(&self) {
+        let told = self
+            .dispatcher
+            .unit(self.unit(), (), |call: Call<()>| async move {
+                call.emit(CHANGED, &json!({ "id": self.product }))
+            })
+            .await;
+        if let Err(error) = told {
+            tracing::warn!(product = self.product, error = %error, "a step of a product is not announced");
+        }
+    }
+
+    async fn failed(&self, task: Id, reason: &KeelError) {
+        let kept = self
+            .dispatcher
+            .unit(self.unit(), (), |call: Call<()>| async move {
+                let tx = call.tx()?;
+                let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
+                if let Some(attempt) = attempts.get_mut(&self.product)
+                    && attempt.task == task
+                {
+                    attempt.error = Some(reason.to_call_error());
+                    product_setup::write(tx, &attempts).await.map_err(stored)?;
+                }
+                call.emit(CHANGED, &json!({ "id": self.product }))
+            })
+            .await;
+        if let Err(error) = kept {
+            tracing::error!(
+                product = self.product,
+                reason = %reason,
+                error = %error,
+                "the reason a product was not turned on is not kept"
+            );
+        }
+    }
+
+    async fn record(&self, task: Id, restart: bool) -> Result<bool> {
+        let mut changed = false;
+        let outcome = &mut changed;
+        self.dispatcher
+            .unit(self.unit(), (), |call: Call<()>| async move {
+                let id = self.product.as_str();
+                let tx = call.tx()?;
+                let mut attempts = product_setup::locked(tx).await.map_err(stored)?;
+                let enabled = products::enabled(tx).await.map_err(stored)?;
+                if let Claim::Recorded = claim(&attempts, enabled.contains_key(id), id, task)? {
+                    return Ok(());
+                }
+                let now = call.require::<dyn Clock>()?.now();
+                attempts.remove(id);
+                product_setup::write(tx, &attempts).await.map_err(stored)?;
+                *outcome = products::enable(tx, id, &self.principal.login, now)
+                    .await
+                    .map_err(stored)?;
+                if restart {
+                    restart_after(&call, id).await?;
+                }
+                call.emit(CHANGED, &json!({ "id": id }))
+            })
+            .await?;
+        tracing::info!(
+            product = self.product,
+            by = self.principal.login,
+            changed,
+            "the programs of the product are installed and the product is on"
+        );
+        Ok(changed)
+    }
+}
+
+async fn restart_after(call: &Call<()>, id: &str) -> Result<()> {
+    let runner = call.require::<dyn TaskRunner>()?;
+    let mut principal = call.principal().clone();
+    principal.scope = Scope::Functions(vec![super::RESTART.to_owned()]);
+    let reason = format!("product enable {id}");
+    let now = call.require::<dyn Clock>()?.now();
+    let spec = restart_spec(principal, call.request_id(), &reason, now);
+    let task = runner.enqueue(call.tx()?, spec).await?;
+    call.after_commit(move |_| async move { runner.wake(task).await });
+    Ok(())
+}
+
+struct Stage {
+    task: Arc<dyn TaskSink>,
+    news: News,
+    steps: Arc<Steps>,
+    nth: u64,
+    count: u64,
+    done: Vec<String>,
+    job: Job,
+}
+
+#[async_trait]
+impl TaskSink for Stage {
+    fn id(&self) -> Id {
+        self.task.id()
+    }
+
+    async fn progress(&self, done: u64, total: Option<u64>, message: Option<&str>) -> Result<()> {
+        let Some(own) = total else {
+            return self.task.progress(done, None, message).await;
+        };
+        let step = Step {
+            done: self.nth * own + done.min(own),
+            total: self.count * own + 1,
+        };
+        self.task
+            .progress(step.done, Some(step.total), message)
+            .await?;
+        if self.steps.reach(self.id(), step) {
+            self.news.moved().await;
+        }
+        Ok(())
+    }
+
+    async fn log(&self, line: &str) -> Result<()> {
+        self.task.log(line).await
+    }
+
+    async fn checkpoint(&self, state: Value) -> Result<()> {
+        let mark = Mark {
+            done: self.done.clone(),
+            job: Some(Job {
+                state: Some(state),
+                ..self.job.clone()
+            }),
+        };
+        self.task.checkpoint(serde_json::to_value(mark)?).await
+    }
+
+    fn resume_from(&self) -> Option<Value> {
+        self.job.state.clone()
+    }
+
+    fn stop(&self) -> Option<TaskStop> {
+        self.task.stop()
+    }
+
+    fn output_path(&self) -> PathBuf {
+        self.task.output_path()
+    }
+
+    fn stored(&self, file: DownloadFile) {
+        self.task.stored(file);
+    }
+}

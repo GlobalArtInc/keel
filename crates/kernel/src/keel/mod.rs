@@ -7,6 +7,7 @@ mod idempotency;
 mod lifecycle;
 mod limits;
 mod principals;
+mod product_setup;
 mod products;
 mod restart;
 mod setup;
@@ -26,6 +27,7 @@ pub use health::LOGS_TAIL;
 pub use idempotency::PRUNE as IDEMPOTENCY_PRUNE;
 pub(crate) use limits::StoredLimits;
 pub use principals::{DEFAULT_LANG, DEFAULT_ROLE};
+pub(crate) use products::{LIST as PRODUCT_LIST, TASK as PRODUCT_TASK, link_setups};
 pub use restart::RESTART;
 use setup::SETUP_ADMIN;
 pub use setup::{Handle as SetupHandle, KEY_PREFIX as SETUP_KEY_PREFIX, PATH as SETUP_PATH};
@@ -40,7 +42,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-pub const FUNCTIONS: [&str; 35] = [
+pub const FUNCTIONS: [&str; 38] = [
     "keel.export",
     DOCTOR_RUN,
     LOGS_TAIL,
@@ -69,6 +71,9 @@ pub const FUNCTIONS: [&str; 35] = [
     "keel.product.list",
     "keel.product.enable",
     "keel.product.disable",
+    product_setup::ENABLE_PREVIEW,
+    product_setup::DISABLE_PREVIEW,
+    product_setup::SETUP,
     components::LIST,
     components::ON,
     components::OFF,
@@ -110,6 +115,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(products::list())
         .function(products::enable())
         .function(products::disable())
+        .function(product_setup::enable_preview())
+        .function(product_setup::disable_preview())
+        .function(product_setup::setup())
         .function(components::list())
         .function(components::on())
         .function(components::off())
@@ -199,7 +207,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_module_registers_its_thirty_four_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
+    fn the_kernel_module_registers_its_thirty_seven_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -284,6 +292,7 @@ mod tests {
             internal,
             [
                 accounts::HOLD,
+                product_setup::SETUP,
                 components::SETTLE,
                 RESTART,
                 IDEMPOTENCY_PRUNE

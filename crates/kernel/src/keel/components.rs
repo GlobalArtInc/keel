@@ -259,7 +259,7 @@ fn numbered(nth: usize, action: WireAction) -> WireAction {
     }
 }
 
-fn button(id: &str) -> WireAction {
+pub(super) fn button(id: &str) -> WireAction {
     WireAction {
         id: id.to_owned(),
         role: ActionRole::Button,
@@ -1712,6 +1712,7 @@ mod tests {
         account_kinds: &[],
         i18n: &[],
         assets: &[],
+        setup: None,
     };
 
     fn dock() -> Frozen {

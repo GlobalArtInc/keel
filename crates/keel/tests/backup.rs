@@ -130,6 +130,7 @@ static PROBE: ProductManifest = ProductManifest {
         r#"{ "product": { "probe": { "brand": "Probe" } }, "menu": { "probe": "Probe" } }"#,
     )],
     assets: &[],
+    setup: None,
 };
 
 struct Site {

@@ -84,11 +84,16 @@ pub use list::{
 };
 pub use mail::{MailTemplate, MailText};
 pub use module::ModuleDef;
-pub use product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
+pub use product::{
+    Asset, Brand, Bridge, LevelLabels, MenuGroup, Phrase, ProductManifest, ProductSetup,
+    ProgramOffer, ProgramPackage, ProgramPolicy, ProgramPresence, ProgramRefusal, ProgramSystem,
+    SetupWords, WindowWords,
+};
 pub use registrar::{
     Before, DescriptorPatch, MenuGrowth, MenuNarrow, MenuNode, MenuSection, MenuSwitcher, Registrar,
 };
 pub use secret::Secret;
+pub use services::ProgramSetup;
 pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
 pub use stream::{ByteStream, Lines, Piped};

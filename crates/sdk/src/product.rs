@@ -1,6 +1,8 @@
 use std::fmt;
 
 use keel_types::Level;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::module::ModuleDef;
 
@@ -18,6 +20,126 @@ pub struct ProductManifest {
     pub account_kinds: &'static [&'static str],
     pub i18n: &'static [(&'static str, &'static str)],
     pub assets: &'static [Asset],
+    pub setup: Option<ProductSetup>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ProductSetup {
+    pub programs: &'static [&'static str],
+    pub through: &'static ModuleDef,
+    pub tell: fn(&[ProgramOffer]) -> SetupWords,
+}
+
+impl fmt::Debug for ProductSetup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProductSetup")
+            .field("programs", &self.programs)
+            .field("through", &self.through.id)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgramPresence {
+    Installed,
+    Partial,
+    Foreign,
+    Absent,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProgramOffer {
+    pub program: String,
+    pub state: ProgramPresence,
+    pub allowed: bool,
+    #[serde(default)]
+    pub missing: Option<ProgramPolicy>,
+    pub system: ProgramSystem,
+    #[serde(default)]
+    pub packages: Vec<ProgramPackage>,
+    #[serde(default)]
+    pub download: Option<u64>,
+    #[serde(default)]
+    pub disk: Option<u64>,
+    #[serde(default)]
+    pub facts: Option<Value>,
+    #[serde(default)]
+    pub refusal: Option<ProgramRefusal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramPolicy {
+    pub key: String,
+    #[serde(default)]
+    pub add: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramSystem {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    pub fits: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramPackage {
+    pub name: String,
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramRefusal {
+    pub key: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phrase {
+    key: String,
+    params: Map<String, Value>,
+}
+
+impl Phrase {
+    pub fn new(key: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            params: Map::new(),
+        }
+    }
+
+    pub fn with(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.params.insert(name.into(), value.into());
+        self
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn params(&self) -> &Map<String, Value> {
+        &self.params
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WindowWords {
+    pub banner: Option<Phrase>,
+    pub text: Vec<Phrase>,
+    pub items: Vec<Phrase>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SetupWords {
+    pub refusal: Option<Phrase>,
+    pub installs: Option<Phrase>,
+    pub on: WindowWords,
+    pub off: WindowWords,
+    pub unfinished: Option<Phrase>,
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +245,7 @@ impl fmt::Debug for ProductManifest {
                 "assets",
                 &self.assets.iter().map(|asset| asset.id).collect::<Vec<_>>(),
             )
+            .field("setup", &self.setup)
             .finish()
     }
 }
@@ -205,7 +328,46 @@ mod tests {
                 bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
             },
         ],
+        setup: Some(ProductSetup {
+            programs: &["podman"],
+            through: &LOCAL,
+            tell,
+        }),
     };
+
+    fn tell(offers: &[ProgramOffer]) -> SetupWords {
+        SetupWords {
+            unfinished: Some(Phrase::new("demo.setup.missing").with("count", offers.len())),
+            ..SetupWords::default()
+        }
+    }
+
+    #[test]
+    fn an_offer_is_read_from_the_answer_of_the_agent_with_every_unknown_part_left_out() {
+        let offer: ProgramOffer = serde_json::from_value(serde_json::json!({
+            "program": "podman", "state": "partial", "allowed": true, "missing": null,
+            "system": { "id": "debian", "version": null, "fits": false },
+            "packages": [{ "name": "podman", "version": null }],
+            "download": null, "disk": null, "facts": { "containers": 6 },
+            "refusal": { "key": "host.error.download", "detail": null }
+        }))
+        .unwrap();
+        assert_eq!(offer.state, ProgramPresence::Partial);
+        assert_eq!(offer.packages[0].version, None);
+        assert_eq!((offer.download, offer.disk), (None, None));
+        assert_eq!(offer.refusal.as_ref().unwrap().key, "host.error.download");
+        let setup = DEMO.setup.expect("the demo installs a program");
+        let words = (setup.tell)(&[offer]);
+        let phrase = words.unfinished.expect("a phrase");
+        assert_eq!(phrase.key(), "demo.setup.missing");
+        assert_eq!(phrase.params()["count"], serde_json::json!(1));
+        assert!(
+            format!("{DEMO:?}").contains(
+                "setup: Some(ProductSetup { programs: [\"podman\"], through: \"dns_local\", .. })"
+            ),
+            "{DEMO:?}"
+        );
+    }
 
     #[test]
     fn a_bundle_lives_in_a_static_and_names_its_modules_by_definition() {

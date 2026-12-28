@@ -88,6 +88,7 @@ static ATLAS_BUNDLE: ProductManifest = ProductManifest {
     account_kinds: &["user"],
     i18n: &[("en", BUNDLE_EN)],
     assets: &[],
+    setup: None,
 };
 
 fn atlas_items(boot: &Boot) -> Vec<(&str, &str, Option<Kind>, Option<&str>)> {

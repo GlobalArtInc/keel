@@ -9,7 +9,8 @@ use serde_json::Value;
 use crate::kv;
 use crate::loader::REQUIRED_LANGUAGE;
 use crate::loader::i18n::find;
-use crate::storage::lock;
+use crate::storage::lock::INSTANCE;
+use crate::{product_setup, texts};
 
 pub(crate) const KEY: &str = "products";
 pub const INSTALL: &str = "install";
@@ -49,16 +50,31 @@ impl Composed {
 pub(crate) fn brand(manifest: &ProductManifest, lang: &str) -> String {
     [lang, REQUIRED_LANGUAGE]
         .into_iter()
-        .find_map(|candidate| translated(manifest, candidate))
+        .find_map(|candidate| translated(manifest, candidate, manifest.name))
         .unwrap_or_else(|| manifest.name.to_owned())
 }
 
-fn translated(manifest: &ProductManifest, lang: &str) -> Option<String> {
+pub(crate) fn phrase(
+    manifest: &ProductManifest,
+    lang: &str,
+    key: &str,
+    params: &Value,
+) -> Option<String> {
+    let message = [lang, REQUIRED_LANGUAGE]
+        .into_iter()
+        .find_map(|candidate| translated(manifest, candidate, key))?;
+    Some(match params.as_object() {
+        Some(params) => texts::format(&message, params),
+        None => message,
+    })
+}
+
+fn translated(manifest: &ProductManifest, lang: &str, key: &str) -> Option<String> {
     let (_, json) = manifest.i18n.iter().find(|(known, _)| *known == lang)?;
     let Value::Object(messages) = serde_json::from_str::<Value>(json).ok()? else {
         return None;
     };
-    find(&messages, manifest.name)?.as_str().map(str::to_owned)
+    find(&messages, key)?.as_str().map(str::to_owned)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -109,6 +125,7 @@ pub async fn disable<C: ConnectionTrait>(
 ) -> Result<bool, ProductsError> {
     let mut set = locked(tx).await?;
     if !set.contains_key(id) {
+        product_setup::forget(tx, id).await?;
         return Ok(false);
     }
     if !switch_remote && let Some(by) = bridged_by(carried, &set, id) {
@@ -119,6 +136,7 @@ pub async fn disable<C: ConnectionTrait>(
     }
     set.remove(id);
     write(tx, &set).await?;
+    product_setup::forget(tx, id).await?;
     Ok(true)
 }
 
@@ -140,9 +158,14 @@ fn bridged_by(
         .map(|manifest| manifest.id)
 }
 
-async fn locked<C: ConnectionTrait>(tx: &C) -> Result<EnabledSet, ProductsError> {
-    tx.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({})", lock::INSTANCE))
+pub(crate) async fn lock<C: ConnectionTrait>(tx: &C) -> Result<(), ProductsError> {
+    tx.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({INSTANCE})"))
         .await?;
+    Ok(())
+}
+
+async fn locked<C: ConnectionTrait>(tx: &C) -> Result<EnabledSet, ProductsError> {
+    lock(tx).await?;
     enabled(tx).await
 }
 
@@ -225,6 +248,7 @@ mod tests {
             account_kinds: &[],
             i18n: &[],
             assets: &[],
+            setup: None,
         }
     }
 

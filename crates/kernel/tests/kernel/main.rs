@@ -26,6 +26,7 @@ mod modules;
 mod outbox;
 mod pipes;
 mod preferences;
+mod product_setup;
 mod settings;
 mod setup;
 mod socket;

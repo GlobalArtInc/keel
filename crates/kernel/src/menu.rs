@@ -1041,6 +1041,7 @@ mod tests {
         account_kinds: &[],
         i18n: &[],
         assets: &[],
+        setup: None,
     };
 
     #[test]

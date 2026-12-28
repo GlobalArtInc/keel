@@ -28,6 +28,7 @@ mod home;
 mod kv;
 mod menu;
 mod meta;
+mod product_setup;
 mod texts;
 
 pub use clock::{Clock, SystemClock};

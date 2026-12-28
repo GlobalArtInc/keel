@@ -237,6 +237,7 @@ macro_rules! contributing {
             account_kinds: &["user"],
             i18n: &[("en", $i18n)],
             assets: &[],
+            setup: None,
         };
     };
 }
