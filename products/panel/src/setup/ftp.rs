@@ -67,13 +67,14 @@ allow_writeable_chroot=YES
 secure_chroot_dir=/var/run/vsftpd/empty
 hide_ids=YES
 ";
+const LISTS_TO_BE_OFF: [&str; 2] = ["chroot_list_enable", "passwd_chroot_enable"];
 
 pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let missing = setup.install(&PACKAGES)?;
     let is_to_come = setup.is_check() && missing.contains(&VSFTPD);
     let conf = setup.file(CONF)?;
     let pam = setup.file(PAM)?;
-    let is_ours = conf.content() == Some(VIRTUAL_USERS.as_bytes());
+    let is_ours = conf.content().is_some_and(serves_virtual_users);
     if !is_ours && !is_of_the_package(setup, &conf)? {
         return Err(Fault::refused(
             "own_vsftpd_conf",
@@ -111,6 +112,37 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     setup.service(&DAEMON)
 }
 
+fn serves_virtual_users(content: &[u8]) -> bool {
+    let found: Vec<_> = settings(content).collect();
+    let is_only = |key: &[u8], value: &[u8]| {
+        found
+            .iter()
+            .all(|setting| setting.0 != key || setting.1 == value)
+    };
+    settings(VIRTUAL_USERS.as_bytes())
+        .all(|setting| found.contains(&setting) && is_only(setting.0, setting.1))
+        && LISTS_TO_BE_OFF
+            .iter()
+            .all(|key| is_only(key.as_bytes(), b"NO"))
+}
+
+fn settings(content: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    content
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.starts_with(b"#"))
+        .filter_map(|line| {
+            let start = line
+                .iter()
+                .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))?;
+            let line = &line[start..];
+            let end = line
+                .iter()
+                .position(|byte| *byte == b'=')
+                .unwrap_or(line.len());
+            Some((&line[..end], line.get(end + 1..).unwrap_or_default()))
+        })
+}
+
 fn is_of_the_package(setup: &Setup<'_>, conf: &Found) -> Result<bool, Fault> {
     let Some(content) = conf.content() else {
         return Ok(true);
@@ -132,7 +164,9 @@ fn accepted(setup: &Setup<'_>, conf: &Found, is_ours: bool) -> Result<(), Fault>
     if conf.content().is_some() && !parsed(setup, CONF)?.status.success() {
         return Err(Fault::refused(
             "vsftpd_check",
-            format!("vsftpd refuses {CONF}; run as root, vsftpd {CONF} -v says why"),
+            format!(
+                "vsftpd refuses {CONF} and gives no reason; compare its lines with man vsftpd.conf"
+            ),
         ));
     }
     if is_ours {
@@ -286,6 +320,10 @@ esac
             fs::write(path, text).unwrap();
         }
 
+        fn add_to_ours(&self, lines: &str) {
+            self.put(CONF, &(VIRTUAL_USERS.to_owned() + lines));
+        }
+
         fn read(&self, path: &str) -> String {
             fs::read_to_string(self.path(path)).unwrap()
         }
@@ -417,17 +455,40 @@ esac
     }
 
     #[test]
+    fn a_file_of_keel_with_passive_ports_is_left_as_it_is() {
+        let room = Room::with_vsftpd();
+        room.add_to_ours(
+            "\n \t\n# listen=NO\npasv_min_port=50000\n pasv_max_port=50100\n\x0blisten=YES\nchroot_list_enable=NO\n",
+        );
+        let before = room.read(CONF);
+        room.run(APPLY).unwrap();
+        assert_eq!(room.read(CONF), before);
+        assert!(room.path(ACCOUNTS).exists());
+        assert!(!room.path(KEPT).exists());
+        assert!(!room.path("log").exists());
+    }
+
+    #[test]
     fn what_somebody_else_wrote_and_what_vsftpd_refuses_stops_the_setup_before_any_change() {
         type Case = (&'static str, &'static str, fn(&Room));
-        let cases: [Case; 5] = [
+        let cases: [Case; 8] = [
             ("own_vsftpd_conf", CONF, |room| {
                 room.put(CONF, "listen=NO\nssl_enable=YES\n");
             }),
             ("own_vsftpd_conf", CONF, |room| room.remove("installed")),
+            ("own_vsftpd_conf", CONF, |room| {
+                room.add_to_ours(" \x0bguest_enable=NO\n");
+            }),
+            ("own_vsftpd_conf", CONF, |room| {
+                room.add_to_ours("chroot_list_enable=YES\n");
+            }),
+            ("own_vsftpd_conf", CONF, |room| {
+                room.add_to_ours("listen_ipv6=YES\n");
+            }),
             ("own_pam_service", PAM, |room| {
                 room.put(PAM, "auth required pam_unix.so\n");
             }),
-            ("vsftpd_check", "vsftpd /etc/vsftpd.conf -v", |room| {
+            ("vsftpd_check", "man vsftpd.conf", |room| {
                 room.put("broken", "");
             }),
             ("vsftpd_check", "3.0 or newer", |room| room.put("old", "")),

@@ -455,8 +455,8 @@ that sees both products ([../plan.md](../plan.md)).
 The programs a product drives are prepared on the server by a command of the product that root runs:
 `keel dns setup`, and `keel panel setup <part>` with two parts so far, `mail` and `ftp`.
 `keel containers setup` ([15-containers.md](15-containers.md)) is older and has code of its own. What
-such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade that every product bundle depends on. A
-product gives it one function of steps; the module runs them.
+such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade that every product
+bundle depends on. A product gives it one function of steps; the module runs them.
 
 | Key | Meaning |
 |-----|---------|
@@ -479,7 +479,7 @@ the check itself broke, and 2 that the command line is not known.
 - **A running service** is reloaded or restarted when a file of it was written, and only then.
 - **A start is looked at.** A service that was started or restarted and does not run half a second
   later is an error, since systemd reports the start of a simple service before the program has read
-  its configuration or opened its port. A repeat starts it again.
+  its configuration or opened its port. A repeat starts a service that is `enabled` again.
 - **A run that was cut short is made good.** Before a file is replaced, a package installed or a
   running service restarted, a mark for the service is made in `/run/keel-setup`, and it is removed when
   the service has taken the change or the file is put back; so a repeat reloads or starts what the
@@ -561,13 +561,16 @@ installer, so a server the installer prepared has nothing to change. `vsftpd -v`
 configuration from `/run` before the first file is written. The service is `vsftpd.service`; a change
 restarts it, which ends open FTP sessions.
 
-The file of the package is told by its digest among the `Conffiles` of `dpkg-query`. Any other content is
-refused, also a file of keel to which root has added a line, such as a range of passive ports.
+The file of the package is told by its digest among the `Conffiles` of `dpkg-query`. A file of keel to
+which root has added other keys, such as a range of passive ports, still counts as the one of keel and is
+not written: it is read as vsftpd reads it, every setting of keel has to be there, none of them may have
+another value anywhere in the file, and `chroot_list_enable` and `passwd_chroot_enable`, which turn the
+chroot around, have to be absent or `NO`. Any other content is refused.
 
 | Refusal | When |
 |---------|------|
 | `not_debian`, `not_a_folder`, `not_plain`, `masked` | as above, for `vsftpd.service` and the files of this setup |
-| `own_vsftpd_conf` | `/etc/vsftpd.conf` is neither the file of the package nor the one of keel |
+| `own_vsftpd_conf` | `/etc/vsftpd.conf` is neither the file of the package nor the one of keel, with or without added keys |
 | `own_pam_service` | `/etc/pam.d/keel-panel-ftp` is there with another content |
 | `vsftpd_check` | vsftpd refuses the file that is there or the one keel would write |
 
