@@ -17,6 +17,8 @@ const MANAGE: &str = "dns.zone.manage";
 const SUBJECT: &str = "dns.record";
 const PARENT: &str = "zone_id";
 const ZONES: &str = "dns.zone.options";
+const ADDRESSES: &str = "host.address.options";
+const ADDRESSES6: &str = "host.address.options6";
 const ZONE_PARAM: &str = "zone";
 const ZONE_CONTEXT: &str = "$screen.params.zone";
 const ZONE_FROM_LIST: &str = "$screen.params.zone_id";
@@ -32,12 +34,18 @@ fn ttl() -> u32 {
     DEFAULT_TTL
 }
 
-fn value_check() -> Value {
+fn value_attrs() -> Value {
     let cases: keel::sdk::serde_json::Map<String, Value> = RecordType::ALL
         .iter()
         .map(|kind| (kind.as_str().to_owned(), json!(kind.check().as_str())))
         .collect();
-    json!({ "checkBy": { "field": "type", "cases": cases } })
+    json!({
+        "checkBy": { "field": "type", "cases": cases },
+        "optionsBy": { "field": "type", "cases": {
+            (RecordType::A.as_str()): ADDRESSES,
+            (RecordType::Aaaa.as_str()): ADDRESSES6
+        } }
+    })
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -59,7 +67,7 @@ struct RecordCreate {
     name: String,
     #[schemars(
         length(min = 1, max = VALUE_MAX),
-        extend("x-keel" = value_check())
+        extend("x-keel" = value_attrs())
     )]
     value: String,
     #[serde(default = "ttl")]
@@ -84,7 +92,7 @@ struct RecordEdit {
     name: String,
     #[schemars(
         length(min = 1, max = VALUE_MAX),
-        extend("x-keel" = value_check())
+        extend("x-keel" = value_attrs())
     )]
     value: String,
     #[schemars(range(min = 60, max = 604_800))]

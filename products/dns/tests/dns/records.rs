@@ -161,7 +161,15 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
         .descriptor()
         .clone();
     assert_eq!(descriptor.module, "dns_record");
-    let cases = &descriptor.params.as_value()["properties"]["value"]["x-keel"]["checkBy"];
+    let attrs = &descriptor.params.as_value()["properties"]["value"]["x-keel"];
+    assert_eq!(
+        attrs["optionsBy"],
+        json!({
+            "field": "type",
+            "cases": { "A": "host.address.options", "AAAA": "host.address.options6" }
+        })
+    );
+    let cases = &attrs["checkBy"];
     assert_eq!(cases["field"], json!("type"));
     assert_eq!(
         cases["cases"],
