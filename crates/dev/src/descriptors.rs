@@ -863,6 +863,25 @@ mod tests {
         text.parse().unwrap()
     }
 
+    fn dictionaries(root: &Path) -> Projects {
+        fs::create_dir(root.join("words")).unwrap();
+        for (lang, brand) in [("en", "EN"), ("ru", "RU")] {
+            let dictionary = json!({ "keel": { "brand": brand }, "extra": "x" });
+            fs::write(
+                root.join(format!("words/{lang}.json")),
+                dictionary.to_string(),
+            )
+            .unwrap();
+        }
+        Projects {
+            projects: vec![Project {
+                name: "keel-core".to_owned(),
+                directories: BTreeMap::from([("words".to_owned(), vec!["keel".to_owned()])]),
+                retired: Vec::new(),
+            }],
+        }
+    }
+
     const CACERT: &str = "-----BEGIN CERTIFICATE-----\nMIIBPDCB46ADAgECAgkAjV0nv83bZuYwCgYIKoZIzj0EAwIwFDESMBAGA1UEAwwJ\na2VlbC50ZXN0MB4XDTI2MDkxNjExNTUwMloXDTM2MDkxMzExNTUwMlowFDESMBAG\nA1UEAwwJa2VlbC50ZXN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENDKfeUdk\nMU5iCUU9EvdblbRMXMsnLw1hE2ABqZxWzewdk1OGnLdRt1Nwvi7bOExiI888Z3lv\nYxyUy10txTnmq6MeMBwwGgYDVR0RBBMwEYIJa2VlbC50ZXN0hwR/AAABMAoGCCqG\nSM49BAMCA0gAMEUCIC91i0gyNvK0EwDe9smH6XUvWz1hogNOGblyUHUmnGZeAiEA\nsZspc60D8jeme2bdIqYAKl1mePsxIEvC92uMuTkeHdU=\n-----END CERTIFICATE-----\n";
 
     #[tokio::test]
@@ -876,9 +895,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(dumped.levels, [Level::Guest, Level::Admin]);
-        let clean = check(&url, Some(&cacert), &out, &[login("admin=root:pw-root")])
-            .await
-            .unwrap();
+        let root = temporary.path();
+        let projects = dictionaries(root);
+        let clean = check(
+            &url,
+            Some(&cacert),
+            &out,
+            &[login("admin=root:pw-root")],
+            &projects,
+            root,
+        )
+        .await
+        .unwrap();
         assert!(clean.is_empty(), "{clean}");
 
         let missing = temporary.path().join("nowhere.pem");
@@ -1131,22 +1159,7 @@ mod tests {
         fs::remove_dir_all(out.join("admin/i18n")).unwrap();
         fs::write(out.join("user/i18n/en.json"), "{}\n").unwrap();
         let root = temporary.path();
-        fs::create_dir(root.join("words")).unwrap();
-        for (lang, brand) in [("en", "EN"), ("ru", "RU")] {
-            let dictionary = json!({ "keel": { "brand": brand }, "extra": "x" });
-            fs::write(
-                root.join(format!("words/{lang}.json")),
-                dictionary.to_string(),
-            )
-            .unwrap();
-        }
-        let projects = Projects {
-            projects: vec![Project {
-                name: "keel-core".to_owned(),
-                directories: BTreeMap::from([("words".to_owned(), vec!["keel".to_owned()])]),
-                retired: Vec::new(),
-            }],
-        };
+        let projects = dictionaries(root);
         let clean = check(&url, None, &out, &logins, &projects, root)
             .await
             .unwrap();
