@@ -48,7 +48,8 @@ const FIRST_PROGRAMS: [&str; 8] = [
     "postfix",
     "dovecot",
 ];
-const SHIPPED_PROGRAMS: [&[&[&str]]; 2] = [&[&FIRST_PROGRAMS], &[&FIRST_PROGRAMS, &[CONTAINERS]]];
+const PROGRAMS_BEFORE_DENY: &[&[&str]] = &[&FIRST_PROGRAMS];
+const PROGRAMS_WITH_DENY: &[&[&str]] = &[&FIRST_PROGRAMS, &[CONTAINERS]];
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Missing {
@@ -94,14 +95,19 @@ enum Allowed<'p> {
 impl<'p> Grant<'p> {
     pub(crate) fn of(policy: &'p Policy) -> Self {
         let packages = policy.allowed_packages();
+        let denied = policy.denied_software();
+        let released = match denied {
+            None => PROGRAMS_BEFORE_DENY,
+            Some(_) => PROGRAMS_WITH_DENY,
+        };
         let allowed = match policy.allowed_software() {
-            Some(programs) if shipped(&SHIPPED_PROGRAMS, programs) => Allowed::Whole,
+            Some(programs) if shipped(&[released], programs) => Allowed::Whole,
             Some(programs) => Allowed::Named(programs),
             None if shipped(&SHIPPED, packages) => Allowed::Whole,
             None => Allowed::Packages(packages),
         };
         Self {
-            denied: policy.denied_software(),
+            denied: denied.unwrap_or_default(),
             allowed,
         }
     }
@@ -238,13 +244,19 @@ mod tests {
         };
         let programs = |names: &[&str]| format!("allow: [{}]", names.join(", "));
         let software = |inside: &str| format!("  software: {{ {inside} }}\n");
-        for parts in SHIPPED_PROGRAMS {
+        for (parts, deny) in [
+            (PROGRAMS_BEFORE_DENY, ""),
+            (PROGRAMS_WITH_DENY, ", deny: []"),
+        ] {
             let mut reordered = parts.concat();
             reordered.reverse();
-            assert_eq!(said(&software(&programs(&reordered))), None);
+            let text = software(&(programs(&reordered) + deny));
+            assert_eq!(Grant::of(&policy(&text)).allowed, Allowed::Whole, "{text}");
         }
         for changed in [
             programs(&FIRST_PROGRAMS[1..]),
+            programs(&FIRST_PROGRAMS) + ", deny: []",
+            programs(&FIRST_PROGRAMS) + ", deny: [php]",
             programs(&[]),
             programs(&["nginx"]),
         ] {
@@ -384,5 +396,14 @@ mod tests {
         assert!(shipped(&SHIPPED, policy.allowed_packages()));
         let named = policy.allowed_software().unwrap();
         assert_eq!(named.len(), PROGRAMS.len());
+        assert!(policy.denied_software().is_some_and(<[String]>::is_empty));
+        let shortened = text.replacen(", containers]", "]", 1);
+        assert_ne!(shortened, text);
+        let policy = Policy::parse(&shortened).unwrap();
+        let missing = Grant::of(&policy).program(program(CONTAINERS).unwrap());
+        assert_eq!(
+            missing.unwrap().to_string(),
+            "software.allow lacks containers"
+        );
     }
 }

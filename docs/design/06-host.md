@@ -821,7 +821,7 @@ policy:
     panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
   timeouts: { default_seconds: 120, tools: { apt_get: 1800, certbot: 600, keel: 600, mariadb: 3600, mariadb-dump: 3600, mail.archive: 3600 } }
   packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils] }
-  software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot, containers] }
+  software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot, containers], deny: [] }
 ```
 
 This is `deploy/agent.yaml` as the release ships it; the installer writes the range it allotted
@@ -839,7 +839,7 @@ over `uid_range`.
 | `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `journalctl`, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
-| `software` | `{ allow, deny }`, one of them at least: ids of the catalogue, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so a list a release shipped says what the catalogue was then and not what root decided: `allow` that equals, as a set, one of the lists a release shipped, with or without `containers`, allows the whole catalogue, and a list an operator changed allows what it names and nothing else. Without `allow` the whole catalogue is allowed when `packages.allow` equals one of the lists a release shipped, and otherwise only the programs and modules whose packages it names. `deny` is stronger than all of that: `deny: [containers]` refuses the program whatever `allow` and `packages` say. Taking `containers` out of the shipped `allow` does not forbid it, because the list is then the one of an earlier release; `deny` does. An earlier release does not load a policy with `deny`, nor one whose `allow` names `containers`, so before going back to one take `deny` and that name out |
+| `software` | `{ allow, deny }`, one of them at least: ids of the catalogue, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so a list a release shipped says what the catalogue was then and not what root decided. In a file without the key `deny`, `allow` that equals, as a set, the list of the eight programs before `containers` is the untouched list of an earlier release and allows the whole catalogue. In a file with `deny`, even an empty one, as releases ship it since, `allow` is read literally: the shipped one names every program, and taking a name out forbids that program. Any other list allows what it names and nothing else. Without `allow` the whole catalogue is allowed when `packages.allow` equals one of the lists a release shipped, and otherwise only the programs and modules whose packages it names. `deny` is stronger than all of that: `deny: [containers]` refuses the program whatever `allow` and `packages` say, and it is the way to forbid a program in a file of an earlier release. An earlier release does not load a policy with `deny`, nor one whose `allow` names `containers`, so before going back to one take `deny` and that name out |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |
 
 The placement rules hold for every file the agent writes. The root of `file_roots` is
@@ -2551,19 +2551,20 @@ is bounded: one job at a time, 20 kept, a log of at most 4 MiB each. The package
 trusted as far as apt trusts the sources of the host, and their scripts run as root.
 
 The program `containers` gives away more than the others. An administrator of the panel, and so a
-compromised panel, can install Podman on any server whose policy does not forbid it, without root. It can
-then pull any image and run the code in it, take memory up to the limit of the slice of the containers,
-fill the disk with images and open the ports of its containers. This changes most a server that only
-answers for DNS, where nothing of the panel ran foreign code before. What it does not get is root. Podman
-gives containers user numbers of their own always. The recipe writes `shared_ids: refuse` and nothing
-wider, and neither the request nor the answer of the check puts a word into its command line. No second
-way to the engine appears: the panel still reaches it only through the operations and rules of
-[15-containers.md](15-containers.md). A hole in the kernel or in the engine stays a risk, as it was for
-containers root had allowed by hand. Root alone keeps `shared_ids: accept`, `allow`, `folders`,
-`trusted_networks`, `labels`, `registries` and the change of the engine. Root who wants none of it writes
-`software: { deny: [containers] }` and restarts `keel-privileged.service`: the installation is then refused
-before anything is changed. `deny` does not take away containers that are already set up; that is the
-section `containers` of the policy.
+compromised panel, can install Podman on any server whose policy does not forbid it, without root. It
+can then pull any image and run the code in it, take memory up to the limit of the slice of the
+containers, fill the disk with images and open the ports of its containers. This changes most a server
+that only answers for DNS, where nothing of the panel ran foreign code before. What it does not get is
+root. Podman gives the containers of the panel user numbers of their own always. The recipe writes
+`shared_ids: refuse` and nothing wider, and neither the request nor the answer of the check puts a word
+into its command line. No second way to the engine appears: the panel still reaches it only through the
+operations and rules of [15-containers.md](15-containers.md). A hole in the kernel or in the engine
+stays a risk, as it was for containers root had allowed by hand. Root alone keeps `shared_ids: accept`,
+`allow`, `folders`, `trusted_networks`, `labels`, `registries` and the change of the engine. Root who
+wants none of it writes `deny: [containers]` into `software`, or takes `containers` out of `allow` in a
+file that has `deny`, and restarts `keel-privileged.service`: the installation is then refused before
+anything is changed. `deny` does not take away containers that are already set up; that is the section
+`containers` of the policy.
 
 More is given away on a server where an engine is there already: any Docker, or a Podman with containers
 and a closed storage. There the check refuses nothing, and one job writes the section, which opens the

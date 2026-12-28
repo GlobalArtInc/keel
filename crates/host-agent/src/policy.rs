@@ -920,7 +920,7 @@ impl Policy {
         if let Some(name) = policy.allowed_software().and_then(unknown) {
             return Err(PolicyError::SoftwareName(name));
         }
-        if let Some(name) = unknown(policy.denied_software()) {
+        if let Some(name) = policy.denied_software().and_then(unknown) {
             return Err(PolicyError::SoftwareDenied(name));
         }
         for (tool, path) in [
@@ -1099,11 +1099,8 @@ impl Policy {
         self.software.as_ref()?.allow.as_deref()
     }
 
-    pub(crate) fn denied_software(&self) -> &[String] {
-        self.software
-            .as_ref()
-            .and_then(|software| software.deny.as_deref())
-            .unwrap_or_default()
+    pub(crate) fn denied_software(&self) -> Option<&[String]> {
+        self.software.as_ref()?.deny.as_deref()
     }
 }
 
