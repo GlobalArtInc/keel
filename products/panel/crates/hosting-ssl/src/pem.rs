@@ -30,18 +30,10 @@ pub(crate) struct Material {
 
 impl Material {
     pub(crate) fn issued(chain: String, key: String) -> Result<Self> {
-        let leaf = certificates(&chain, "certificate")?
-            .into_iter()
-            .next()
-            .ok_or_else(|| KeelError::internal(UNREADABLE).param("detail", "no certificate"))
-            .and_then(|der| {
-                parse(&der)
-                    .map_err(|detail| KeelError::internal(UNREADABLE).param("detail", detail))
-            })?;
         Ok(Self {
+            not_after: expiry(&chain)?,
             chain,
             key: Secret::new(key),
-            not_after: leaf.not_after,
         })
     }
 
@@ -95,6 +87,16 @@ impl Material {
             not_after: leaf.not_after,
         })
     }
+}
+
+pub(crate) fn expiry(chain: &str) -> Result<DateTime<Utc>> {
+    certificates(chain, "certificate")?
+        .first()
+        .ok_or_else(|| KeelError::internal(UNREADABLE).param("detail", "no certificate"))
+        .and_then(|der| {
+            parse(der).map_err(|detail| KeelError::internal(UNREADABLE).param("detail", detail))
+        })
+        .map(|leaf| leaf.not_after)
 }
 
 struct Leaf {

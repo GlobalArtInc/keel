@@ -29,6 +29,12 @@ pub struct Model {
     pub error: Option<String>,
     #[serde(skip)]
     pub installed: Option<String>,
+    #[serde(skip)]
+    pub confirmed: bool,
+    #[serde(skip)]
+    pub reissue_at: Option<DateTimeUtc>,
+    #[serde(skip)]
+    pub reissue_tries: i32,
     pub not_after: Option<DateTimeUtc>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,

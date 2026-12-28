@@ -4,25 +4,26 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
-use keel::sdk::tokio::sync::Mutex;
+use keel::sdk::tokio::sync::{Mutex, MutexGuard};
 use keel_host::api::{Attributes, Dest, HostExecutor, Origin};
 use keel_hosting_web::api::{Invoke, SiteCertificates, SiteTls, Sites, TlsPair};
 use keel_system::cron::api::Scheduler;
 
 use crate::PRODUCT;
-use crate::certificate::{self, KIND_ACME, STATE_ACTIVE, STATE_ERROR};
+use crate::certificate::{self, KIND_ACME, STATE_ACTIVE, STATE_ERROR, STATE_PENDING};
 use crate::config::CertificateConfig;
+use crate::confirm::AWAITED;
 use crate::functions::REQUEST;
 use crate::hooks::RENEW_JOB;
 use crate::pem::Material;
 
-const CERTS: &str = "certs";
+pub(crate) const CERTS: &str = "certs";
 pub(crate) const PREFIX: &str = "keel-panel-";
 
 const CHAIN_MODE: &str = "0644";
 const KEY_MODE: &str = "0600";
-const CHAIN_SUFFIX: &str = ".crt";
-const KEY_SUFFIX: &str = ".key";
+pub(crate) const CHAIN_SUFFIX: &str = ".crt";
+pub(crate) const KEY_SUFFIX: &str = ".key";
 const DETACHED: &str = "hosting.certificate.error.detached";
 const ID: &str = "hosting.certificate.error.id";
 
@@ -55,6 +56,10 @@ impl Store {
             .get()
             .map(AsRef::as_ref)
             .ok_or_else(|| KeelError::internal(DETACHED))
+    }
+
+    pub(crate) async fn turn(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().await
     }
 
     pub(crate) fn now(&self) -> Result<DateTime<Utc>> {
@@ -120,8 +125,20 @@ impl Installer {
         })
     }
 
+    pub(crate) fn started(ctx: &Context, store: &Arc<Store>) -> Result<Self> {
+        Ok(Self {
+            host: ctx.require::<dyn HostExecutor>()?,
+            sites: ctx.require::<dyn Sites>()?,
+            store: Arc::clone(store),
+        })
+    }
+
     pub(crate) fn host(&self) -> &Arc<dyn HostExecutor> {
         &self.host
+    }
+
+    pub(crate) fn sites(&self) -> &Arc<dyn Sites> {
+        &self.sites
     }
 
     pub(crate) fn store(&self) -> &Store {
@@ -140,7 +157,7 @@ impl Installer {
         kind: &str,
         material: Material,
     ) -> Result<()> {
-        let _turn = self.store.turn.lock().await;
+        let _turn = self.store.turn().await;
         let Some(row) = certificate::Entity::find_by_id(id).one(db).await? else {
             return Ok(());
         };
@@ -180,6 +197,12 @@ impl Installer {
                 certificate::Column::Installed,
                 Expr::value(Some(stem.clone())),
             )
+            .col_expr(certificate::Column::Confirmed, Expr::value(true))
+            .col_expr(
+                certificate::Column::ReissueAt,
+                Expr::value(Option::<DateTime<Utc>>::None),
+            )
+            .col_expr(certificate::Column::ReissueTries, Expr::value(0))
             .col_expr(certificate::Column::Kind, Expr::value(kind))
             .col_expr(
                 certificate::Column::NotAfter,
@@ -204,6 +227,12 @@ impl Installer {
             Err(error) => {
                 certificate::Entity::update_many()
                     .col_expr(certificate::Column::Installed, Expr::value(row.installed))
+                    .col_expr(certificate::Column::Confirmed, Expr::value(row.confirmed))
+                    .col_expr(certificate::Column::ReissueAt, Expr::value(row.reissue_at))
+                    .col_expr(
+                        certificate::Column::ReissueTries,
+                        Expr::value(row.reissue_tries),
+                    )
                     .col_expr(certificate::Column::Kind, Expr::value(row.kind))
                     .col_expr(certificate::Column::NotAfter, Expr::value(row.not_after))
                     .filter(certificate::Column::Id.eq(id))
@@ -225,6 +254,21 @@ impl Installer {
                 Expr::value(self.store.now()?),
             )
             .filter(certificate::Column::Id.eq(id))
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn await_again(&self, db: &Db, id: &str) -> Result<()> {
+        certificate::Entity::update_many()
+            .col_expr(certificate::Column::State, Expr::value(STATE_PENDING))
+            .col_expr(certificate::Column::Error, Expr::value(AWAITED))
+            .col_expr(
+                certificate::Column::UpdatedAt,
+                Expr::value(self.store.now()?),
+            )
+            .filter(certificate::Column::Id.eq(id))
+            .filter(certificate::Column::Installed.is_null())
             .exec(db)
             .await?;
         Ok(())

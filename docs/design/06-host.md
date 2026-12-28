@@ -1261,6 +1261,44 @@ typed:
 | `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql`, `postgresql/<name>.dump` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack`, `hosting.backup.unpack` and `hosting.backup.vouch` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps` and, for an archive that comes back, `transfer`, the root of that name when the key is missing) |
 | `hosting-services` | none | `host.service.*` over the policy's one `services` list, shared by every product |
 
+The pairs under `certs` are not in the backup of the panel, so `hosting-ssl` compares the
+certificates a restore brought back with the host. Its source `hosting_certificate.confirmed` makes
+every restore, of an older archive too, forget the column `confirmed` of `hosting_certificate`; an
+installation and a renewal set it, and the migration that adds it marks every row, so an update of
+the panel compares nothing. After the start the panel reads the names of `certs` once with
+`host.fs.list` and looks at the rows that are installed and not marked:
+
+| On the host | The row |
+|-------------|---------|
+| both files of the row | gets the mark and nothing else |
+| not both, but the server block of the site names another whole pair of this root | takes that pair and its expiry and is `active` again: the certificate was renewed after the copy was made, and the site keeps TLS |
+| anything else | `installed` and the expiry are cleared, so nothing reports the certificate as expiring, and the site is rendered without TLS and opens over http |
+| no answer, or an error in place of the list | stays as it is with its server block and is compared again after 2 seconds, then with growing pauses, at least every 5 minutes |
+| a list, but a server block that cannot be read | stays as it is and is compared again after 2 seconds, then with growing pauses, at least once an hour |
+
+The source of a certificate, the directory or an upload, is the one of the copy even when the pair in
+force is newer: if it was changed after the copy was made, issue or upload the certificate again. A
+certificate first issued after the copy was made has no row in the restored panel and is issued or
+uploaded again too.
+
+An uploaded certificate whose files are gone goes into `error` with `hosting.certificate.error.lost`:
+the panel never had its key anywhere else. One from an ACME directory stays `pending` with
+`hosting.certificate.error.awaited`, and the cron job `hosting.certificate.reissue`, which looks every
+ten minutes and orders ten certificates at most each time, orders it again once the server block of
+the site is on the host. The next order of the same certificate waits an hour, then 2, 4, 8, 16 and 24, and
+`reissue_at` and `reissue_tries` keep that over a restart; the pause is written before the order
+starts, so an interrupted one counts. The panel does not ask where the domain points: the directory
+finds out, and its answer is in the log of the task. Only its refusal of the domain leaves the row
+`pending`; any other failure, an account that does not open, a directory or an agent that does not
+answer, puts the row into `error` with its reason, and the orders go on with the same pauses.
+"Renew now" orders at once, and the next order of the panel comes no sooner than an hour after it.
+While the web server is turned off nothing is ordered; the nightly renewal and the turning on take
+the same place in the queue, so one certificate is not ordered twice.
+
+A site whose own lines of configuration send http to https, a `return 301 https://…` for one, does
+not open while it has no certificate: https is closed, and the check of the directory over http is
+sent there as well, so nothing is issued. Take that line out until the first certificate is there.
+
 The rules the review of M5 settled for these files: the archive walk goes by descriptor, `openat`
 with `O_NOFOLLOW` one directory at a time, so a link swapped in during a backup is archived as a
 link and never followed, and it takes a regular file only when the owner of the walked tree owns
