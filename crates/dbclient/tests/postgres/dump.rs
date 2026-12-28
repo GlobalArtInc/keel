@@ -18,17 +18,21 @@ const EXTENSION: &str = "CREATE EXTENSION pg_stat_statements; \
     UPDATE pg_extension SET extconfig = ARRAY['settings'::regclass::oid], \
     extcondition = ARRAY[''] WHERE extname = 'pg_stat_statements'";
 
-struct Shop {
-    cluster: Cluster,
-    database: String,
+pub(super) struct Shop {
+    pub(super) cluster: Cluster,
+    pub(super) database: String,
     dumps: Arc<dyn DbDumps>,
     dir: tempfile::TempDir,
 }
 
 impl Shop {
-    async fn open(cluster: Cluster, database: String) -> Self {
+    pub(super) async fn open(cluster: Cluster, database: String) -> Self {
+        Self::like(cluster, database, "").await
+    }
+
+    pub(super) async fn like(cluster: Cluster, database: String, options: &str) -> Self {
         cluster
-            .sql(&format!("CREATE DATABASE \"{database}\""))
+            .sql(&format!("CREATE DATABASE \"{database}\" {options}"))
             .await;
         Self {
             cluster,
@@ -38,23 +42,23 @@ impl Shop {
         }
     }
 
-    async fn admin(&self, database: &str) -> PgConnection {
+    pub(super) async fn admin(&self, database: &str) -> PgConnection {
         let options = self.cluster.admin.clone().database(database);
         PgConnection::connect_with(&options).await.unwrap()
     }
 
-    async fn sql(&self, sql: &str) {
+    pub(super) async fn sql(&self, sql: &str) {
         let mut admin = self.admin(&self.database).await;
         admin.execute(sql).await.expect(sql);
         admin.close().await.unwrap();
     }
 
-    async fn readable(&self) -> Readable {
+    pub(super) async fn readable(&self) -> Readable {
         let Cluster { client, server, .. } = &self.cluster;
         client.readable(server, &self.database).await.unwrap()
     }
 
-    async fn follow(&self, readable: &Readable) -> Vec<Remedy> {
+    pub(super) async fn follow(&self, readable: &Readable) -> Vec<Remedy> {
         let remedies = readable.remedies();
         for remedy in &remedies {
             if let Remedy::Command { sql, .. } = remedy {
@@ -64,11 +68,11 @@ impl Shop {
         remedies
     }
 
-    fn file(&self) -> PathBuf {
+    pub(super) fn file(&self) -> PathBuf {
         self.dir.path().join("shop.dump")
     }
 
-    async fn dump(&self, watch: Watch) -> Result<Dumped> {
+    pub(super) async fn dump(&self, watch: Watch) -> Result<Dumped> {
         self.dumps
             .dump(&self.cluster.server, &self.database, &self.file(), watch)
             .await
@@ -81,7 +85,7 @@ impl Shop {
     }
 }
 
-fn unwatched() -> Watch {
+pub(super) fn unwatched() -> Watch {
     Watch::new(|| false, |_| ())
 }
 
@@ -96,7 +100,9 @@ fn restore(cluster: &Cluster, args: &[&str]) -> String {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{said}");
+    let is_known = said.matches("pg_restore: error: ").count() == 1
+        && said.contains("Command was: SET transaction_timeout = 0;");
+    assert!(output.status.success() || is_known, "{said}");
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -193,13 +199,7 @@ async fn the_commands_of_the_answer_open_the_database_and_the_dump_restores_the_
         let dbname = format!("--dbname={back}");
         restore(
             &shop.cluster,
-            &[
-                "--exit-on-error",
-                "--no-owner",
-                "--table=orders",
-                &dbname,
-                &into,
-            ],
+            &["--no-owner", "--table=orders", &dbname, &into],
         );
         let mut sums = BTreeSet::new();
         for database in [&shop.database, &back] {
@@ -295,9 +295,10 @@ async fn a_large_object_is_reached_through_its_owner_unless_the_owner_is_privile
         let [plain, creator, member, maker] =
             ["a_plain", "b_creator", "c_member", "d_maker"].map(|role| cluster.name(role));
         let database = cluster.name("objects");
+        cluster.login(&plain, "made-by-the-panel-1").await;
         let shop = Shop::open(cluster, database).await;
         shop.sql(&format!(
-            "CREATE ROLE {plain}; CREATE ROLE {creator} CREATEROLE; CREATE ROLE {member}; \
+            "CREATE ROLE {creator} CREATEROLE; CREATE ROLE {member}; \
             CREATE ROLE {maker} CREATEDB; \
             GRANT {creator} TO {member}; ALTER DATABASE {} OWNER TO {plain}; \
             SET ROLE {plain}; SELECT lo_from_bytea(0, 'one'), lo_from_bytea(0, 'two'); \

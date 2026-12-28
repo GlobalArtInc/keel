@@ -20,8 +20,10 @@ use crate::name::{
 use crate::rows::capped;
 use crate::{network, scram};
 
+mod back;
 mod rights;
 
+pub(crate) use back::{Claim, admit, confirm, finish, lacking, open, withdraw};
 pub(crate) use rights::{gauge, readable};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -587,34 +589,29 @@ pub(crate) async fn create_database(server: &Server, name: &str) -> Result<()> {
     Ok(())
 }
 
-async fn seal(session: &mut Session<'_>, database: &str, owner: &str) -> Result<()> {
+fn entrance(database: &str, owner: &str) -> [String; 4] {
+    let database = ident(database);
+    [
+        format!("SET LOCAL ROLE {}", ident(owner)),
+        format!("REVOKE ALL ON DATABASE {database} FROM PUBLIC"),
+        format!("GRANT CONNECT ON DATABASE {database} TO SESSION_USER"),
+        format!("ALTER DATABASE {database} ALLOW_CONNECTIONS true"),
+    ]
+}
+
+async fn together(session: &mut Session<'_>, statements: &[String]) -> Result<()> {
     session.run("BEGIN").await?;
-    session
-        .run(&format!("SET LOCAL ROLE {}", ident(owner)))
-        .await?;
-    session
-        .run(&format!(
-            "REVOKE ALL ON DATABASE {} FROM PUBLIC",
-            ident(database)
-        ))
-        .await?;
-    session
-        .run(&format!(
-            "GRANT CONNECT ON DATABASE {} TO SESSION_USER",
-            ident(database)
-        ))
-        .await?;
-    session
-        .run(&format!(
-            "ALTER DATABASE {} ALLOW_CONNECTIONS true",
-            ident(database)
-        ))
-        .await?;
-    session.run("SET LOCAL ROLE NONE").await?;
-    session
-        .run(&format!("COMMENT ON ROLE {} IS NULL", ident(owner)))
-        .await?;
+    for statement in statements {
+        session.run(statement).await?;
+    }
     session.run("COMMIT").await
+}
+
+async fn seal(session: &mut Session<'_>, database: &str, owner: &str) -> Result<()> {
+    let mut statements = Vec::from(entrance(database, owner));
+    statements.push("SET LOCAL ROLE NONE".to_owned());
+    statements.push(format!("COMMENT ON ROLE {} IS NULL", ident(owner)));
+    together(session, &statements).await
 }
 
 pub(crate) async fn drop_database(

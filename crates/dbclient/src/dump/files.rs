@@ -16,7 +16,7 @@ use crate::error::{self, DUMP_SPACE, INTERNAL};
 const CHUNK: usize = 1024 * 1024;
 
 pub(super) struct Desk {
-    _held: TempDir,
+    held: TempDir,
     home: PathBuf,
     roots: Option<PathBuf>,
 }
@@ -58,11 +58,7 @@ impl Desk {
                 Some(path)
             }
         };
-        Ok(Self {
-            _held: held,
-            home,
-            roots,
-        })
+        Ok(Self { held, home, roots })
     }
 
     pub(super) fn home(&self) -> &Path {
@@ -71,6 +67,18 @@ impl Desk {
 
     pub(super) fn roots(&self) -> Option<&Path> {
         self.roots.as_deref()
+    }
+
+    pub(super) fn file(&self, name: &str) -> PathBuf {
+        self.held.path().join(name)
+    }
+
+    pub(super) fn write(&self, name: &str, text: &str) -> Result<PathBuf> {
+        let path = self.file(name);
+        own(&path)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(|source| local(&path, &source))?;
+        Ok(path)
     }
 }
 
@@ -98,9 +106,7 @@ impl Draft {
             .file
             .try_clone()
             .map_err(|source| local(&path, &source))?;
-        let cut = Cut::default();
-        let is_cut = Arc::clone(&cut.0);
-        blocking(move || weighed(file, &is_cut).map_err(|source| local(&path, &source))).await
+        measured(path, file).await
     }
 }
 
@@ -137,6 +143,26 @@ fn own(path: &Path) -> io::Result<File> {
         .mode(0o600)
         .custom_flags(OFlags::NOFOLLOW.bits().cast_signed())
         .open(path)
+}
+
+pub(super) async fn weigh(path: &Path) -> Result<Dumped> {
+    let path = path.to_owned();
+    let (path, file) = blocking(move || {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(OFlags::NOFOLLOW.bits().cast_signed())
+            .open(&path)
+            .map_err(|source| local(&path, &source))?;
+        Ok((path, file))
+    })
+    .await?;
+    measured(path, file).await
+}
+
+async fn measured(path: PathBuf, file: File) -> Result<Dumped> {
+    let cut = Cut::default();
+    let is_cut = Arc::clone(&cut.0);
+    blocking(move || weighed(file, &is_cut).map_err(|source| local(&path, &source))).await
 }
 
 fn weighed(mut file: File, is_cut: &AtomicBool) -> io::Result<Dumped> {
@@ -185,5 +211,5 @@ pub(super) async fn blocking<T: Send + 'static>(
 ) -> Result<T> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|_| error::failure(INTERNAL, "a file operation of the dump was cut short"))?
+        .map_err(|_| error::failure(INTERNAL, "a file operation was cut short"))?
 }

@@ -3,15 +3,32 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use keel_sdk::Result;
+use keel_sdk::{KeelError, Result};
 
-use crate::error::{self, DUMP_PROGRAM};
+use crate::error;
 
 const DIRECTORY: &str = "/usr/lib/postgresql";
-const PROGRAM: &str = "pg_dump";
 const PACKAGE: &str = "postgresql-client";
 const ROOT: u32 = 0;
 const WRITABLE_BY_OTHERS: u32 = 0o022;
+
+pub(super) type Signs = (&'static str, &'static [&'static str]);
+
+pub(super) struct Tool {
+    pub(super) name: &'static str,
+    pub(super) missing: &'static str,
+    pub(super) stopped: &'static str,
+    pub(super) timeout: &'static str,
+    pub(super) space: &'static str,
+    pub(super) failed: &'static str,
+    pub(super) at_work: &'static [Signs],
+}
+
+impl Tool {
+    fn lacking(&self, detail: String) -> KeelError {
+        error::failure(self.missing, detail)
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Programs {
@@ -35,27 +52,29 @@ impl Default for Programs {
 }
 
 impl Programs {
-    pub(super) fn newest(&self) -> Result<Program> {
+    pub(super) fn newest(&self, tool: &Tool) -> Result<Program> {
         let mut majors = self
             .majors()
-            .map_err(|source| missing(format!("{}: {source}", self.directory.display())))?;
+            .map_err(|source| tool.lacking(format!("{}: {source}", self.directory.display())))?;
         majors.sort_unstable_by(|one, other| other.cmp(one));
         let mut refused = None;
         for major in majors {
             let version = self.directory.join(major.to_string());
             let programs = version.join("bin");
-            let path = programs.join(PROGRAM);
+            let path = programs.join(tool.name);
             match self.is_guarded(&[&self.directory, &version, &programs, &path]) {
                 Ok(true) => return Ok(Program { major, path }),
                 Ok(false) => {
-                    tracing::warn!(program = %path.display(), "a pg_dump that others may replace is not run");
+                    tracing::warn!(program = %path.display(), "a program that others may replace is not run");
                     refused = refused.or(Some(path));
                 }
                 Err(source) if source.kind() == io::ErrorKind::NotFound => (),
-                Err(source) => return Err(missing(format!("{}: {source}", path.display()))),
+                Err(source) => {
+                    return Err(tool.lacking(format!("{}: {source}", path.display())));
+                }
             }
         }
-        Err(missing(match refused {
+        Err(tool.lacking(match refused {
             Some(path) => format!(
                 "{} or a directory above it does not belong to root or may be written by others",
                 path.display()
@@ -90,8 +109,4 @@ impl Programs {
         }
         Ok(true)
     }
-}
-
-fn missing(detail: String) -> keel_sdk::KeelError {
-    error::failure(DUMP_PROGRAM, detail)
 }

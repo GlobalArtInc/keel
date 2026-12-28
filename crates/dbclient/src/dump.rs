@@ -14,19 +14,23 @@ use tokio::process::Command;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::Instant;
 
+use self::fault::DUMP;
 use self::files::{Desk, Draft, blocking, local};
-use self::process::{Ended, Running};
-use self::program::{Program, Programs};
+use self::process::{Ended, Running, kept};
+use self::program::{Program, Programs, Tool};
 use crate::api::{DbDumps, Dumped, Server, ServerKind, Tls, Watch};
-use crate::error::{
-    self, DUMP_SPACE, DUMP_STOPPED, DUMP_TIMEOUT, DUMP_VERSION, INTERNAL, UNSUPPORTED,
-};
+use crate::error::{self, DUMP_SPACE, DUMP_STOPPED, DUMP_VERSION, INTERNAL, UNSUPPORTED};
 use crate::{name, network};
 
 mod fault;
 mod files;
 mod process;
 mod program;
+mod restore;
+mod toc;
+
+pub(crate) use restore::{Back, Finished, Lacking, Opened, Returns};
+pub(crate) use toc::Extension;
 
 const SYSTEM_ROOTS: &str = "/etc/ssl/certs/ca-certificates.crt";
 const TOGETHER: usize = 2;
@@ -96,16 +100,22 @@ struct Ready {
     _slots: [OwnedSemaphorePermit; 2],
 }
 
+impl Default for Slots {
+    fn default() -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(TOGETHER)),
+            servers: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
 impl Dumps {
     pub(crate) fn new(gauge: Arc<dyn Gauge>) -> Self {
         Self {
             gauge,
             programs: Programs::default(),
             roots: PathBuf::from(SYSTEM_ROOTS),
-            slots: Arc::new(Slots {
-                all: Arc::new(Semaphore::new(TOGETHER)),
-                servers: Mutex::new(HashMap::new()),
-            }),
+            slots: Arc::default(),
             base: BASE,
             free: files::free,
         }
@@ -121,18 +131,7 @@ impl DbDumps for Dumps {
         into: &Path,
         watch: Watch,
     ) -> Result<Dumped> {
-        if server.kind != ServerKind::Postgresql {
-            return Err(error::failure(
-                UNSUPPORTED,
-                "only a PostgreSQL database is dumped",
-            ));
-        }
-        if server.socket.is_some() {
-            return Err(error::failure(
-                UNSUPPORTED,
-                "a server behind a socket is one of this host, and the agent dumps its databases",
-            ));
-        }
+        remote(server)?;
         if !into.is_absolute() {
             return Err(error::failure(
                 INTERNAL,
@@ -165,6 +164,22 @@ impl DbDumps for Dumps {
     }
 }
 
+fn remote(server: &Server) -> Result<()> {
+    if server.kind != ServerKind::Postgresql {
+        return Err(error::failure(
+            UNSUPPORTED,
+            "only a PostgreSQL database is dumped and put back",
+        ));
+    }
+    if server.socket.is_some() {
+        return Err(error::failure(
+            UNSUPPORTED,
+            "a server behind a socket is one of this host, and the agent dumps its databases",
+        ));
+    }
+    Ok(())
+}
+
 async fn halted<T>(answer: &mut oneshot::Sender<T>, watch: &Watch) {
     let stopped = async {
         while !(watch.stopped)() {
@@ -181,16 +196,21 @@ fn stopped() -> KeelError {
     error::failure(DUMP_STOPPED, "nothing of it is kept")
 }
 
+async fn turn(slot: Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
+    slot.acquire_owned()
+        .await
+        .map_err(|_| error::failure(INTERNAL, "the queue of the copies was closed"))
+}
+
 impl Slots {
     async fn take(&self, server: &Server) -> Result<[OwnedSemaphorePermit; 2]> {
-        let own = self.own(network::server_key(server)?);
-        let closed = |_| error::failure(INTERNAL, "the queue of the dumps was closed");
-        let own = own.acquire_owned().await.map_err(closed)?;
-        let shared = Arc::clone(&self.all)
-            .acquire_owned()
-            .await
-            .map_err(closed)?;
+        let own = self.turn(network::server_key(server)?).await?;
+        let shared = turn(Arc::clone(&self.all)).await?;
         Ok([own, shared])
+    }
+
+    async fn turn(&self, key: String) -> Result<OwnedSemaphorePermit> {
+        turn(self.own(key)).await
     }
 
     fn own(&self, key: String) -> Arc<Semaphore> {
@@ -226,7 +246,7 @@ impl Errand {
 
     async fn ready(&self) -> Result<Ready> {
         let programs = self.dumps.programs.clone();
-        let program = blocking(move || programs.newest()).await?;
+        let program = blocking(move || programs.newest(&DUMP)).await?;
         let slots = self.dumps.slots.take(&self.server).await?;
         let facts = self.dumps.gauge.gauge(&self.server, &self.database).await?;
         if facts.major > program.major {
@@ -267,12 +287,12 @@ impl Errand {
         let deadline = Instant::now() + time;
         let mut packing = (ready.program.major >= NAMED_COMPRESSION).then_some(ZSTD);
         loop {
-            let mut running = Running::start(&mut self.command(ready, packing))?;
+            let mut running = Running::start(&DUMP, &mut self.command(ready, packing), kept)?;
             let ending = tokio::select! {
                 biased;
                 () = halted.as_mut() => Err(stopped()),
                 failure = self.watched(watch) => Err(failure),
-                () = tokio::time::sleep_until(deadline) => Err(late(time, ready.facts.size)),
+                () = tokio::time::sleep_until(deadline) => Err(late(&DUMP, time, ready.facts.size)),
                 ended = running.ended() => ended,
             };
             let ended = match ending {
@@ -292,12 +312,12 @@ impl Errand {
 
     fn judged(&self, ended: &Ended) -> Result<()> {
         if !ended.is_success() {
-            return Err(fault::of(ended, &self.server.password));
+            return Err(fault::of(&DUMP, ended, &self.server.password));
         }
         if !ended.said.is_empty() {
             tracing::warn!(
                 database = %self.database,
-                said = %fault::told(&ended.said, &self.server.password),
+                said = %fault::told(&DUMP, &ended.said, &self.server.password),
                 "pg_dump copied a database and had remarks"
             );
         }
@@ -331,49 +351,65 @@ impl Errand {
             .args(packing)
             .arg(file)
             .env_clear()
-            .envs(self.environment(ready))
+            .envs(environment(
+                &self.server,
+                &ready.host,
+                &ready.addresses,
+                &ready.desk,
+                &self.database,
+                "keel-dump",
+                SESSION,
+            ))
             .env(PASSWORD, self.server.password.expose())
             .current_dir(ready.desk.home());
         command
     }
+}
 
-    fn environment(&self, ready: &Ready) -> Vec<(&'static str, OsString)> {
-        let home = ready.desk.home();
-        let names = vec![ready.host.as_str(); ready.addresses.len()].join(",");
-        let addresses: Vec<String> = ready.addresses.iter().map(IpAddr::to_string).collect();
-        let mode = match self.server.tls {
-            Tls::Verify { .. } => "verify-full",
-            Tls::Off => "disable",
-        };
-        let mut environment: Vec<(&'static str, OsString)> = vec![
-            ("PGHOST", names.into()),
-            ("PGHOSTADDR", addresses.join(",").into()),
-            ("PGPORT", self.server.port.to_string().into()),
-            ("PGUSER", self.server.login.as_str().into()),
-            ("PGDATABASE", self.database.as_str().into()),
-            ("PGSSLMODE", mode.into()),
-            ("PGGSSENCMODE", "disable".into()),
-            ("PGREQUIREAUTH", METHODS.into()),
-            ("PGCONNECT_TIMEOUT", "5".into()),
-            ("PGAPPNAME", "keel-dump".into()),
-            ("PGOPTIONS", SESSION.into()),
-            ("LC_ALL", "C".into()),
-            ("HOME", home.into()),
-            ("PGSYSCONFDIR", home.into()),
-        ];
-        for (variable, file) in [
-            ("PGSERVICEFILE", "pg_service.conf"),
-            ("PGPASSFILE", "pgpass"),
-            ("PGSSLCERT", "client.crt"),
-            ("PGSSLCRL", "root.crl"),
-        ] {
-            environment.push((variable, home.join(file).into()));
-        }
-        if let Some(roots) = ready.desk.roots() {
-            environment.push(("PGSSLROOTCERT", roots.into()));
-        }
-        environment
+fn environment(
+    server: &Server,
+    host: &str,
+    addresses: &[IpAddr],
+    desk: &Desk,
+    database: &str,
+    application: &str,
+    session: &str,
+) -> Vec<(&'static str, OsString)> {
+    let home = desk.home();
+    let names = vec![host; addresses.len()].join(",");
+    let addresses: Vec<String> = addresses.iter().map(IpAddr::to_string).collect();
+    let mode = match server.tls {
+        Tls::Verify { .. } => "verify-full",
+        Tls::Off => "disable",
+    };
+    let mut environment: Vec<(&'static str, OsString)> = vec![
+        ("PGHOST", names.into()),
+        ("PGHOSTADDR", addresses.join(",").into()),
+        ("PGPORT", server.port.to_string().into()),
+        ("PGUSER", server.login.as_str().into()),
+        ("PGDATABASE", database.into()),
+        ("PGSSLMODE", mode.into()),
+        ("PGGSSENCMODE", "disable".into()),
+        ("PGREQUIREAUTH", METHODS.into()),
+        ("PGCONNECT_TIMEOUT", "5".into()),
+        ("PGAPPNAME", application.into()),
+        ("PGOPTIONS", session.into()),
+        ("LC_ALL", "C".into()),
+        ("HOME", home.into()),
+        ("PGSYSCONFDIR", home.into()),
+    ];
+    for (variable, file) in [
+        ("PGSERVICEFILE", "pg_service.conf"),
+        ("PGPASSFILE", "pgpass"),
+        ("PGSSLCERT", "client.crt"),
+        ("PGSSLCRL", "root.crl"),
+    ] {
+        environment.push((variable, home.join(file).into()));
     }
+    if let Some(roots) = desk.roots() {
+        environment.push(("PGSSLROOTCERT", roots.into()));
+    }
+    environment
 }
 
 fn roomy(free: Free, file: &Path) -> Result<()> {
@@ -395,9 +431,9 @@ fn time_for(base: Duration, size: u64) -> Duration {
         .min(LONGEST)
 }
 
-fn late(time: Duration, size: u64) -> KeelError {
+fn late(tool: &Tool, time: Duration, size: u64) -> KeelError {
     error::failure(
-        DUMP_TIMEOUT,
+        tool.timeout,
         format!(
             "{} min for a database of {} MiB",
             time.as_secs().div_ceil(60),

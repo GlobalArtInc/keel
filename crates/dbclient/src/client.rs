@@ -8,20 +8,22 @@ use std::time::{Duration, Instant};
 use keel_sdk::Result;
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::futures::FutureExt;
-use tokio::sync::{Mutex as Exclusive, Semaphore, oneshot};
+use tokio::sync::{Mutex as Exclusive, MutexGuard, Semaphore, oneshot};
 
 use crate::api::{
     Access, ClientHost, Database, DbClient, Dropped, Login, NewLogin, Owned, Password, Probe,
-    Readable, Server, ServerKind, Size,
+    Readable, Server, ServerKind, Shape, Size, Withdrawn,
 };
-use crate::dump::{Facts, Gauge};
+use crate::dump::{Back, Extension, Facts, Finished, Gauge, Lacking, Opened};
 use crate::error::{self, BUSY, CONNECT, INTERNAL, LOST, TIMEOUT, UNSUPPORTED};
+use crate::postgres::Claim;
 use crate::{mariadb, network, postgres};
 
 const PER_SERVER: usize = 4;
 const SHORT: Duration = Duration::from_secs(60);
 const LONG: Duration = Duration::from_secs(660);
 const WAIT: Duration = Duration::from_secs(30);
+const PATIENT: Duration = Duration::from_secs(600);
 const SETTLE: Duration = Duration::from_secs(30);
 
 tokio::task_local! {
@@ -129,12 +131,48 @@ enum Kind {
     Change,
 }
 
+struct Patience {
+    wait: Duration,
+    halt: Option<oneshot::Receiver<()>>,
+}
+
+impl Patience {
+    async fn turn(self, changes: &Exclusive<()>) -> Result<MutexGuard<'_, ()>> {
+        let Self { wait, halt } = self;
+        let halted = async move {
+            match halt {
+                Some(halt) => {
+                    let _ = halt.await;
+                }
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            () = halted => Err(error::failure(
+                BUSY,
+                "the wait for another change on this server was stopped",
+            )),
+            taken = tokio::time::timeout(wait, changes.lock()) => taken.map_err(|_| {
+                error::failure(
+                    BUSY,
+                    format!(
+                        "another change on this server did not finish within {} seconds",
+                        wait.as_secs()
+                    ),
+                )
+            }),
+        }
+    }
+}
+
 pub(crate) struct Client {
     gates: Gates,
     per_server: usize,
     short: Duration,
     long: Duration,
     wait: Duration,
+    patient: Duration,
 }
 
 impl Default for Client {
@@ -156,6 +194,7 @@ impl Client {
             short,
             long,
             wait,
+            patient: PATIENT,
         }
     }
 
@@ -189,7 +228,8 @@ impl Client {
         F: Future<Output = Result<T>> + Send + 'static,
         W: FnOnce(Server) -> F + Send + 'static,
     {
-        self.within(server, self.short, Kind::Read, work).await
+        self.within(server, self.short, Kind::Read, self.wait(), work)
+            .await
     }
 
     pub(crate) async fn change<T, F, W>(&self, server: &Server, work: W) -> Result<T>
@@ -198,7 +238,8 @@ impl Client {
         F: Future<Output = Result<T>> + Send + 'static,
         W: FnOnce(Server) -> F + Send + 'static,
     {
-        self.within(server, self.short, Kind::Change, work).await
+        self.within(server, self.short, Kind::Change, self.wait(), work)
+            .await
     }
 
     pub(crate) async fn change_long<T, F, W>(&self, server: &Server, work: W) -> Result<T>
@@ -207,7 +248,34 @@ impl Client {
         F: Future<Output = Result<T>> + Send + 'static,
         W: FnOnce(Server) -> F + Send + 'static,
     {
-        self.within(server, self.long, Kind::Change, work).await
+        self.within(server, self.long, Kind::Change, self.wait(), work)
+            .await
+    }
+
+    pub(crate) async fn change_patiently<T, F, W>(
+        &self,
+        server: &Server,
+        halt: oneshot::Receiver<()>,
+        work: W,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T>> + Send + 'static,
+        W: FnOnce(Server) -> F + Send + 'static,
+    {
+        let patience = Patience {
+            wait: self.patient,
+            halt: Some(halt),
+        };
+        self.within(server, self.long, Kind::Change, patience, work)
+            .await
+    }
+
+    fn wait(&self) -> Patience {
+        Patience {
+            wait: self.wait,
+            halt: None,
+        }
     }
 
     async fn within<T, F, W>(
@@ -215,6 +283,7 @@ impl Client {
         server: &Server,
         overall: Duration,
         kind: Kind,
+        patience: Patience,
         work: W,
     ) -> Result<T>
     where
@@ -224,7 +293,6 @@ impl Client {
     {
         let held = self.hold(server)?;
         let server = server.clone();
-        let wait = self.wait;
         let (answer, answered) = oneshot::channel();
         tokio::spawn(async move {
             let gate = match held.gate() {
@@ -236,16 +304,10 @@ impl Client {
             };
             let change = match kind {
                 Kind::Read => None,
-                Kind::Change => match tokio::time::timeout(wait, gate.changes.lock()).await {
+                Kind::Change => match patience.turn(&gate.changes).await {
                     Ok(guard) => Some(guard),
-                    Err(_) => {
-                        let _ = answer.send(Err(error::failure(
-                            BUSY,
-                            format!(
-                                "another change on this server did not finish within {} seconds",
-                                wait.as_secs()
-                            ),
-                        )));
+                    Err(failure) => {
+                        let _ = answer.send(Err(failure));
                         return;
                     }
                 },
@@ -340,6 +402,80 @@ impl Gauge for Client {
         let database = database.to_owned();
         self.read(server, move |server| async move {
             postgres::gauge(&server, &database).await
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl Back for Client {
+    async fn open(
+        &self,
+        server: &Server,
+        claim: &Claim,
+        shape: Option<Shape>,
+        source: &str,
+    ) -> Result<Opened> {
+        let (claim, source) = (claim.clone(), source.to_owned());
+        self.change_long(server, move |server| async move {
+            postgres::open(&server, &claim, shape, &source).await
+        })
+        .await
+    }
+
+    async fn lacking(
+        &self,
+        server: &Server,
+        claim: &Claim,
+        extensions: &[Extension],
+    ) -> Result<Lacking> {
+        let (claim, extensions) = (claim.clone(), extensions.to_vec());
+        self.change_long(server, move |server| async move {
+            postgres::lacking(&server, &claim, &extensions).await
+        })
+        .await
+    }
+
+    async fn admit(
+        &self,
+        server: &Server,
+        claim: &Claim,
+        password: &Password,
+        lifetime: Duration,
+    ) -> Result<()> {
+        let (claim, password) = (claim.clone(), password.clone());
+        self.change_long(server, move |server| async move {
+            postgres::admit(&server, &claim, &password, lifetime).await
+        })
+        .await
+    }
+
+    async fn confirm(&self, server: &Server, claim: &Claim) -> Result<()> {
+        let claim = claim.clone();
+        self.read(server, move |server| async move {
+            postgres::confirm(&server, &claim).await
+        })
+        .await
+    }
+
+    async fn finish(
+        &self,
+        server: &Server,
+        claim: &Claim,
+        owner: Option<&str>,
+        halt: oneshot::Receiver<()>,
+    ) -> Result<Finished> {
+        let (claim, owner) = (claim.clone(), owner.map(str::to_owned));
+        self.change_patiently(server, halt, move |server| async move {
+            postgres::finish(&server, &claim, owner.as_deref()).await
+        })
+        .await
+    }
+
+    async fn withdraw(&self, server: &Server, claim: &Claim) -> Result<Withdrawn> {
+        let claim = claim.clone();
+        self.change_long(server, move |server| async move {
+            postgres::withdraw(&server, &claim).await
         })
         .await
     }
@@ -723,6 +859,53 @@ mod tests {
             .unwrap_err();
         assert_eq!(busy.key(), BUSY);
         long.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_patient_change_outwaits_the_others_and_is_halted_only_while_it_waits() {
+        let client = Arc::new(Client {
+            patient: Duration::from_secs(20),
+            ..limited(4, Duration::from_millis(20))
+        });
+        let target = server("db");
+        let hold = async |time: Duration| {
+            let (client, target) = (Arc::clone(&client), target.clone());
+            let (begin, begun) = oneshot::channel();
+            let held = tokio::spawn(async move {
+                client
+                    .change(&target, move |_| async move {
+                        let _ = begin.send(());
+                        tokio::time::sleep(time).await;
+                        Ok(())
+                    })
+                    .await
+            });
+            begun.await.expect("the other change began");
+            [held]
+        };
+        let [held] = hold(Duration::from_millis(100)).await;
+        let (halt, asked) = oneshot::channel();
+        let (begin, begun) = oneshot::channel();
+        let patient = client.change_patiently(&target, asked, move |_| async move {
+            let _ = begin.send(());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Ok(())
+        });
+        let late = async {
+            begun.await.expect("the patient change began");
+            drop(halt);
+        };
+        let (done, ()) = tokio::join!(patient, late);
+        done.expect("a change that began is not halted");
+        held.await.unwrap().unwrap();
+
+        let [held] = hold(Duration::from_secs(2)).await;
+        let (halt, asked) = oneshot::channel();
+        let waiting = client.change_patiently(&target, asked, |_| async { Ok(()) });
+        let (halted, ()) = tokio::join!(waiting, async { drop(halt) });
+        assert_eq!(halted.unwrap_err().key(), BUSY);
+        assert!(!held.is_finished());
+        held.await.unwrap().unwrap();
     }
 
     #[tokio::test]
