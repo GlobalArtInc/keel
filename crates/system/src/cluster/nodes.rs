@@ -10,7 +10,7 @@ use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, SqlErr, Statement, Value,
 };
-use keel_sdk::{Clock, Db, Id, KeelError, Result};
+use keel_sdk::{Clock, Db, Id, KeelError, NodeHold, Result};
 use tokio::sync::watch;
 
 use super::api::{
@@ -19,7 +19,7 @@ use super::api::{
 };
 use super::authority::{Authorities, Current, ERROR_AUTHORITY, broken};
 use super::entity::{certificate, link, node};
-use super::sessions::{Presence, Sessions};
+use super::sessions::{Presence, REVOKED, Sessions};
 use super::{ERROR_NOT_STARTED, admission, restore, transaction};
 
 pub const ERROR_LOCAL: &str = "cluster.node.error.local";
@@ -33,6 +33,8 @@ const APPROVE: &str = "UPDATE cluster_node SET state = 'active', approved_at = $
     WHERE id = $1";
 const REVOKE: &str = "UPDATE cluster_node SET state = 'revoked', revoked_at = $2, \
     revoked_by = $3 WHERE id = $1 AND state <> 'revoked'";
+const REMOVE: &str = "UPDATE cluster_node SET removed_at = $2, removed_as = 'revoked' \
+    WHERE id = $1 AND removed_at IS NULL";
 const DOUBT: &str = "UPDATE cluster_node SET doubt = $2, doubt_at = $3 \
     WHERE id = $1 AND kind = 'remote' AND removed_at IS NULL \
     AND doubt IS DISTINCT FROM 'copied' AND doubt IS DISTINCT FROM $2";
@@ -49,6 +51,7 @@ struct Started {
     clock: Arc<dyn Clock>,
     at: DateTime<Utc>,
     products: BTreeSet<String>,
+    holds: Vec<NodeHold>,
 }
 
 #[derive(Default)]
@@ -60,11 +63,17 @@ pub struct Registry {
 }
 
 impl Registry {
-    pub(super) fn attach(&self, clock: Arc<dyn Clock>, products: BTreeSet<String>) {
+    pub(super) fn attach(
+        &self,
+        clock: Arc<dyn Clock>,
+        products: BTreeSet<String>,
+        holds: Vec<NodeHold>,
+    ) {
         let started = Started {
             at: clock.now(),
             clock,
             products,
+            holds,
         };
         if self.started.set(started).is_err() {
             tracing::warn!("the cluster module was started twice; the first start stands");
@@ -73,6 +82,16 @@ impl Registry {
 
     pub(super) fn products(&self) -> Result<&BTreeSet<String>> {
         Ok(&self.started()?.products)
+    }
+
+    pub(super) fn holds(&self) -> Result<&[NodeHold]> {
+        Ok(&self.started()?.holds)
+    }
+
+    pub(super) fn dismiss(&self, node: &Id) {
+        if let Some(live) = self.sessions.of(&node.to_string()) {
+            live.session.close(REVOKED);
+        }
     }
 
     fn started(&self) -> Result<&Started> {
@@ -302,6 +321,11 @@ pub async fn revoke(tx: &Db, id: &Id, by: &Id, now: DateTime<Utc>) -> Result<()>
     )
     .await?;
     end(tx, id, None, now).await
+}
+
+pub async fn remove(tx: &Db, id: &Id, by: &Id, now: DateTime<Utc>) -> Result<()> {
+    revoke(tx, id, by, now).await?;
+    execute(tx, REMOVE, [id.to_string().into(), now.into()]).await
 }
 
 pub async fn replace(

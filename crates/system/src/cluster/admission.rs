@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use keel_link::message::{Apply, Approved, EnrolRefusal, Hello, Hidden, Kept, Refusal};
@@ -77,6 +77,9 @@ const ISSUED: &str = "SELECT held.certificate, authority.certificate AS root \
     JOIN cluster_node node ON node.id = held.node_id AND node.removed_at IS NULL \
     WHERE held.fingerprint = $1 AND held.node_id = $2 AND held.ended_as IS NULL \
     AND held.not_after > $3 AND authority.state = 'current'";
+const INSTALLED: &str = "SELECT DISTINCT ON (node_id) node_id, products FROM cluster_admission \
+    WHERE node_id = ANY($1) AND decided_by IS NOT NULL AND expires_at > decided_at \
+    ORDER BY node_id, decided_at DESC, id DESC";
 
 pub struct Invitation {
     pub key: Secret,
@@ -446,6 +449,15 @@ pub(super) async fn waiting(db: &Db, now: DateTime<Utc>) -> Result<HashSet<Strin
         .await?
         .into_iter()
         .collect())
+}
+
+pub(super) async fn installed(db: &Db, nodes: Vec<String>) -> Result<HashMap<String, Vec<String>>> {
+    let asked = Statement::from_sql_and_values(DbBackend::Postgres, INSTALLED, [nodes.into()]);
+    db.query_all(asked)
+        .await?
+        .iter()
+        .map(|row| Ok((row.try_get("", "node_id")?, row.try_get("", "products")?)))
+        .collect()
 }
 
 fn living(id: &Id, now: DateTime<Utc>) -> Select<admission::Entity> {

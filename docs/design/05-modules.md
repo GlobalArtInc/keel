@@ -446,7 +446,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `PrincipalLifecycle` | One `on_delete` handler, called once with the ids of all the logins of a call, ascending and without repeats, inside the transaction that deletes them: it removes the module's rows of the logins or refuses the whole call with an error | `keel.principal.delete` ([03-access.md](03-access.md)) |
 | `StatCollector` | A metric: key, unit (`count`, `bytes`, `seconds` or `percent`), an interval of whole minutes and the collector; `new` samples one installation-wide value, `per_account` a value per account id and `per_subject` a value per named subject of an installation-wide key, such as a service | `stats` |
 | `NodeProduct` | The id of a product that has work to do on another server, `NodeProduct::new("<id>")`, said by the product itself; only such a product is installed on a node, and an id contributed twice fails the start | `cluster` ([13-cluster.md](13-cluster.md)) |
-| `NodeHold` | What a product keeps on a node that is to leave, `NodeHold::new(id, \|db, node\| ...)` answering `NodeHeld { key, count, blocks }` for each kind of thing; nothing asks it yet | `cluster` |
+| `NodeHold` | What a product keeps on a node that is to leave, `NodeHold::new(id, \|db, node\| ...)` answering `NodeHeld { key, count, blocks }` for each kind of thing; an error counts as a thing that blocks | `cluster` |
 | `NodeCheck` | Why a node is not fit after its agent was updated, `NodeCheck::new(id, \|node\| ...)` answering the key of the reason or none; nothing asks it yet | `cluster` |
 | `InstanceInfoSource` | Extra `features` and `serviceKinds` of `GET /api/v1/instance`, which the kernel unions, sorts and serves without knowing what they mean: `peers` contributes the feature `peers`, `svc` the feature `svc` and the name of every kind | the instance endpoint ([07-ecosystem.md](07-ecosystem.md)) |
 
@@ -1989,8 +1989,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   not name `cluster` in `requires`. `NodeProduct` says that the product works on other servers, and an
   invitation installs no other; KeelContainers contributes it. The start reads them, and an id
   contributed twice ends it with `cluster.error.duplicate`. `NodeHold` answers what the product keeps
-  on a node that is to leave, which KeelContainers does, and `NodeCheck` why a node is not fit after
-  its agent was updated; nothing asks these two yet.
+  on a node that is to leave, which KeelContainers does: the card of the node shows it, and what
+  blocks stops its removal. `NodeCheck` says why a node is not fit after its agent was updated;
+  nothing asks it yet.
 
 ## The database client
 

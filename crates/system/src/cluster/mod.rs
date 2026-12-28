@@ -5,6 +5,7 @@ mod config;
 mod entity;
 mod functions;
 mod gate;
+mod holds;
 mod links;
 mod listener;
 mod nodes;
@@ -19,12 +20,12 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use keel_sdk::NodeProduct;
 use keel_sdk::chrono::TimeDelta;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{DatabaseTransaction, TransactionTrait};
 use keel_sdk::system::{Caller, ContextExt, Installation, SecretCipher};
 use keel_sdk::types::InstanceInfo;
+use keel_sdk::{NodeHold, NodeProduct};
 
 use api::ClusterNodes;
 use listener::Listener;
@@ -39,14 +40,16 @@ pub use config::{ClusterConfig, ERROR_ADDRESS, PORT, SECTION};
 pub use functions::{
     APPROVE, CONFIRM, ERROR_INSTALLATION, ERROR_NAME_FORM, ERROR_NOT_REPLACED, ERROR_ONE,
     ERROR_PRODUCT, ERROR_TYPED, EVENT_APPROVED, EVENT_CONFIRMED, EVENT_INVITED, EVENT_REJECTED,
-    EVENT_RENAMED, EVENT_REPLACED, EVENT_REVOKED, EVENT_TAKEN_OVER, GET, INVITE, LIST, REJECT,
-    RENAME, REPLACE, REVOKE, TAKE_OVER,
+    EVENT_REMOVED, EVENT_RENAMED, EVENT_REPLACED, EVENT_REVOKED, EVENT_TAKEN_OVER, GET, INVITE,
+    LIST, REJECT, REMOVE, RENAME, REPLACE, REVOKE, TAKE_OVER,
 };
 pub use gate::{Keeper, Keeping};
+pub use holds::{ERROR_HELD, HELD_UNKNOWN};
 pub use links::{LINKS, Links, Routing};
 pub use listener::PROBLEM_LISTEN;
 pub use nodes::{
-    ERROR_COPIED, ERROR_KEY, ERROR_LOCAL, Registry, approve, confirm, create, held, issue, revoke,
+    ERROR_COPIED, ERROR_KEY, ERROR_LOCAL, Registry, approve, confirm, create, held, issue, remove,
+    revoke,
 };
 pub use problems::{
     PROBLEM_CLOCK, PROBLEM_COPIED, PROBLEM_NODES, PROBLEM_POLICY, PROBLEM_RESTORED,
@@ -94,11 +97,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(listener.problem())
         .contribute(problems::nodes(&registry))
         .function(functions::list())
-        .function(functions::get())
+        .function(functions::get(&registry))
         .function(functions::invite(&registry))
         .function(functions::approve(&registry))
         .function(functions::reject(&registry))
         .function(functions::revoke(&registry))
+        .function(functions::remove(&registry))
         .function(functions::confirm(&registry))
         .function(functions::rename(&registry))
         .function(functions::replace(&registry))
@@ -112,7 +116,8 @@ fn init(r: &mut Registrar) -> Result<()> {
             let now = clock.now();
             restore::settle(&ctx.db(), now).await?;
             restore::begin(&ctx.db(), now).await?;
-            registry.attach(clock.clone(), products);
+            let holds = ctx.contributions::<NodeHold>().cloned().collect();
+            registry.attach(clock.clone(), products, holds);
             links.attach(Routing {
                 db: ctx.db(),
                 clock,

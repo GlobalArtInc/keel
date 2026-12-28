@@ -15,7 +15,7 @@ use keel_sdk::serde_json;
 use keel_sdk::system::{NodeCall, NodeLinks, NodeRoute};
 use keel_system::cluster::api::NodeLink;
 use keel_system::cluster::{
-    LINKS, Links, PROBLEM_COPIED, PROBLEM_NODES, PROBLEM_UNREACHABLE, RENAME, Routing,
+    LINKS, Links, PROBLEM_COPIED, PROBLEM_NODES, PROBLEM_UNREACHABLE, REMOVE, RENAME, Routing,
 };
 use keel_testkit::{FakeNodes, Harness, tokio};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -553,6 +553,21 @@ async fn a_node_that_comes_and_goes_is_told_once_each_time_and_its_silence_is_a_
     assert!(!link.connected && !link.agent_up, "{link:?}");
     site.harness.clock().advance(TimeDelta::minutes(2));
     assert_eq!(site.raised().await, [PROBLEM_UNREACHABLE, PROBLEM_COPIED]);
+    let Site { harness, .. } = site;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_node_that_is_removed_is_cut_off_at_once_and_hears_that_it_is_revoked() {
+    let site = Site::open().await;
+    site.until_told(&["cluster.node.online"]).await;
+    let named = json!({ "id": site.id, "name": "beta" });
+    answered(&site.harness, REMOVE, named).await;
+    let node = site.node.as_ref().unwrap();
+    node.hears("closed the session: revoked").await;
+    node.hears("refused Revoked").await;
+    let links = service::<dyn NodeLinks>(&site.harness);
+    assert!(answers(&*links, &site.id, LOOK).await.is_err());
     let Site { harness, .. } = site;
     harness.finish().await;
 }
