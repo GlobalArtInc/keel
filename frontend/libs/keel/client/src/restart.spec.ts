@@ -74,6 +74,10 @@ async function advance(ms: number): Promise<void> {
   TestBed.flushEffects();
 }
 
+function silence(client: KeelMockClient): jest.SpyInstance {
+  return jest.spyOn(client, 'boot').mockReturnValue(throwError(() => new Error('unreachable')));
+}
+
 function dropStream(): void {
   QuietEventSource.last()?.drop();
   TestBed.flushEffects();
@@ -166,7 +170,8 @@ describe('KeelRestart', () => {
   });
 
   it('after a minute without an answer the cover turns to the long wait, and a retry probes at once', async () => {
-    const { server, restart, recovered } = await start();
+    const { client, server, restart, recovered } = await start();
+    const silent = silence(client);
     server.up = false;
     restart.expect();
     dropStream();
@@ -176,6 +181,7 @@ describe('KeelRestart', () => {
     expect(restart.stalled()).toBe(true);
     expect(restart.visible()).toBe(true);
 
+    silent.mockRestore();
     server.up = true;
     restart.retry();
     await advance(0);
@@ -197,15 +203,18 @@ describe('KeelRestart', () => {
   });
 
   it('once the wait is stalled a boot that answers ends it although the probe still fails', async () => {
-    const { server, restart, refetched, recovered } = await start();
+    const { client, server, restart, refetched, recovered } = await start();
     server.up = false;
     restart.expect();
     dropStream();
-    await advance(STALL_MS);
-    expect(restart.stalled()).toBe(true);
+    await advance(STALL_MS - 1000);
     expect(refetched).not.toHaveBeenCalled();
+    const silent = silence(client);
     await advance(1000);
-    expect(refetched).toHaveBeenCalledTimes(1);
+    expect(restart.stalled()).toBe(true);
+    expect(recovered).toEqual([]);
+    silent.mockRestore();
+    await advance(1000);
     expect(recovered).toEqual([0]);
     expect(restart.visible()).toBe(false);
   });
