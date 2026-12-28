@@ -1706,7 +1706,7 @@
           "add_secret": "Add a secret",
           "add_variable": "Add a variable",
           "add_volume": "Add a volume",
-          "appears": "Will be created on this server:",
+          "appears": "Will be created:",
           "cancel": "Cancel",
           "cpu": "CPU cores",
           "error": {
