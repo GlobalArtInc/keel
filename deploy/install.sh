@@ -1587,9 +1587,7 @@ check_node_host() {
   if ! flock -n 9; then
     fail "another install.sh --node is running on this server"
   fi
-  if [ -e "$ETC/config.yaml" ] || [ -e "$LIB" ]; then
-    fail "$ETC/config.yaml or $LIB is there, so this server runs a panel or keeps the data of one; a panel uses its own server without enrolling it"
-  fi
+  refuse_other_installation
   check_node_user
   find_node_attempt
   if ! command -v curl >/dev/null 2>&1; then
@@ -1600,13 +1598,27 @@ check_node_host() {
   fi
 }
 
+refuse_other_installation() {
+  if [ -e "$ETC/config.yaml" ] || [ -e "$LIB" ]; then
+    fail "$ETC/config.yaml or $LIB is there, so this server runs a panel or keeps the data of one; a panel uses its own server without enrolling it"
+  fi
+  if [ -e "$OPT" ] && [ ! -f "$NODE_MARK" ] && [ -n "$(ls -A -- "$OPT")" ]; then
+    fail "$OPT already exists and was not made by install.sh --node; this host carries an installation"
+  fi
+}
+
 check_node_user() {
-  local entry uid
+  local entry uid shell
   entry=$(getent passwd keel) || return 0
   uid=$(awk -F: '{ print $3 }' <<<"$entry")
   if ! [[ $uid =~ ^[0-9]+$ ]] || [ "$uid" -eq 0 ] || [ "$uid" -ge 1000 ]; then
     fail "this server has an account keel with the uid $uid, which is not an account of a service; keel would give it the way to the host agent. Rename the account first"
   fi
+  shell=$(awk -F: '{ print $7 }' <<<"$entry")
+  case $shell in
+    "$NOLOGIN"|/sbin/nologin) ;;
+    *) fail "the account keel of this server has the shell \"$shell\", and the account of a node has $NOLOGIN; keel would give whoever logs in the way to the host agent. Rename the account, or close it with usermod --shell $NOLOGIN keel" ;;
+  esac
 }
 
 find_node_attempt() {
@@ -1618,9 +1630,6 @@ find_node_attempt() {
       fail "there is no terminal to ask for the one-time key; give a file with it to --key-file"
     fi
     return
-  fi
-  if [ ! -f "$NODE_MARK" ]; then
-    fail "$OPT already exists and was not made by install.sh --node; this host carries an installation"
   fi
   if is_enrolled; then
     fail "this server is a node already. keel agent status tells what became of its link; to use a new key, run keel agent enroll with --keep"
@@ -1684,6 +1693,7 @@ get_node_release() {
     fi
   else
     ensure_tools
+    refuse_other_installation
     opt_installed=1
     install -d -m 0755 -o root -g root "$OPT"
     : >"$NODE_MARK"
@@ -1833,15 +1843,24 @@ report_node() {
   say "  journalctl -u keel-link -f"
 }
 
+has_node_parts() {
+  local unit
+  [ ! -e "$AGENT_POLICY" ] || return 0
+  for unit in "${NODE_UNITS[@]}"; do
+    [ ! -e "$UNIT_DIR/$unit" ] || return 0
+  done
+  return 1
+}
+
 on_node_exit() {
   local code=$1
   if [ "$node_done" -eq 0 ]; then
     [ "$code" -ne 0 ] || code=1
-    if [ "$node_kept" -eq 1 ]; then
+    if [ "$node_kept" -eq 1 ] || { [ "$opt_installed" -eq 1 ] && has_node_parts; }; then
       tell_node_leftovers >&2
     elif [ "$opt_installed" -eq 1 ]; then
       rm -rf "$OPT"
-      say "install.sh: the installation did not complete; $OPT was removed and nothing of keel is left on the host. The packages named above, if any, stay installed" >&2
+      say "install.sh: the installation did not complete; $OPT was removed, and this attempt left nothing of keel on the host. The packages named above, if any, stay installed" >&2
     fi
   fi
   if [ -n "$tmp" ] && [ -d "$tmp" ]; then
@@ -1870,6 +1889,7 @@ tell_node_leftovers() {
 install_node() {
   check_node_host
   confirm_node
+  refuse_other_installation
   get_node_release
   check_node_bare
   install_node_files
