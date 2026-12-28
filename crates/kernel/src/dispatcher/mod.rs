@@ -1405,7 +1405,22 @@ impl Inner {
         }
         if target.function.def().kind() == Kind::List {
             let projection = Projection::new(&self.registry, principal);
-            list::notice(data, |screen| projection.callable(screen));
+            let descriptor = target.function.descriptor();
+            list::notice(
+                data,
+                |screen| projection.callable(screen),
+                |name| {
+                    let Some(action) = list::without_rows(descriptor.ui.as_ref(), name) else {
+                        tracing::warn!(
+                            function = %descriptor.name,
+                            action = name,
+                            "a notice names an action the screen does not have or one that needs rows"
+                        );
+                        return false;
+                    };
+                    projection.offers(action)
+                },
+            );
         }
     }
 

@@ -238,6 +238,7 @@ export interface Action {
   disabled?: string | null;
   count_from?: string | null;
   row_only?: boolean;
+  notice_only?: boolean;
   label?: string | null;
 }
 export interface ConfirmDetails {
@@ -664,6 +665,7 @@ export interface NoticeLink {
   label: string;
   screen: string;
   params?: Record<string, unknown>;
+  action?: string | null;
 }
 export interface PageColumns {
   before?: string | null;

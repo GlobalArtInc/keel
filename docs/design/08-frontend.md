@@ -496,7 +496,8 @@ A page with a `notice` draws it where the table stands: the title, search and ac
 stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
 note of a form with a command is drawn in (`KeelNoteBodyComponent`): icon and colour by `tone`,
 title, text, the command with its copy button and the button of `open`, which opens the screen as an
-action with a `screen` does. A notice wins over `empty`; the notes of such a page stay above it.
+action with a `screen` does, or, when `open` names an `action`, runs that action of the list as its
+button in the header would, window included; an action marked `notice_only` has no other button. A notice wins over `empty`; the notes of such a page stay above it.
 When the answer has rows as well, they are drawn and the notice stands above them. The compact list
 of the home screen draws the notice in the place of its rows. The panel is a status for a screen
 reader. A failed load drops the notice, so the

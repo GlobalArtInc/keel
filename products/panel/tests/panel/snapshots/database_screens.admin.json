@@ -795,6 +795,12 @@
             "params": {
               "type": "object",
               "additionalProperties": true
+            },
+            "action": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2077,6 +2083,12 @@
             "params": {
               "type": "object",
               "additionalProperties": true
+            },
+            "action": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2555,6 +2567,12 @@
             "params": {
               "type": "object",
               "additionalProperties": true
+            },
+            "action": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -3735,6 +3753,12 @@
             "params": {
               "type": "object",
               "additionalProperties": true
+            },
+            "action": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

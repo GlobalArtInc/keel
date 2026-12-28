@@ -8,7 +8,7 @@ use axum::{Extension, Json};
 use keel_sdk::KeelError;
 use keel_sdk::runtime::property_names;
 use keel_types::descriptor::MemberAccess;
-use keel_types::{Access, Column, Confirm, Descriptor, Level, Principal, ScreenUi};
+use keel_types::{Access, Action, Column, Confirm, Descriptor, Level, Principal, ScreenUi};
 use serde_json::{Map, Value};
 
 use super::Shared;
@@ -113,16 +113,7 @@ impl<'a> Projection<'a> {
             {
                 ui.after = None;
             }
-            ui.actions.retain(|action| {
-                action
-                    .function
-                    .as_deref()
-                    .is_none_or(|function| self.callable(function))
-                    && action
-                        .screen
-                        .as_deref()
-                        .is_none_or(|screen| self.callable(screen))
-            });
+            ui.actions.retain(|action| self.offers(action));
             for action in &mut ui.actions {
                 if action
                     .count_from
@@ -157,6 +148,17 @@ impl<'a> Projection<'a> {
             }
         }
         descriptor
+    }
+
+    pub(crate) fn offers(&self, action: &Action) -> bool {
+        action
+            .function
+            .as_deref()
+            .is_none_or(|function| self.callable(function))
+            && action
+                .screen
+                .as_deref()
+                .is_none_or(|screen| self.callable(screen))
     }
 
     fn columns(&self, columns: &mut Vec<Column>) {
