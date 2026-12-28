@@ -68,7 +68,10 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(answers: Record<string, Envelope | Envelope[]> = {}) {
+async function render(
+  answers: Record<string, Envelope | Envelope[]> = {},
+  holding: string | null = null,
+) {
   const client = new HeldClient({
     answers: {
       [VOLUME_LIST]: ok(VOLUME_PAGE),
@@ -78,6 +81,7 @@ async function render(answers: Record<string, Envelope | Envelope[]> = {}) {
       ...answers,
     },
   });
+  client.holding = holding;
   const leave = jest.fn();
   const follow = jest.fn(() => Promise.resolve(ok({})));
   TestBed.configureTestingModule({
@@ -656,6 +660,78 @@ describe('the screen of a new container', () => {
       'backend',
       'shop',
     ]);
+  });
+
+  it('counts another server as unsaved and returns to the one of the panel', async () => {
+    const { client, fixture, element, screen, click } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+    });
+    const listed = () => client.callsOf(NETWORK_OPTIONS).at(-1)?.params;
+    screen.server.setValue('S2');
+    await settle(fixture);
+    expect(screen.unsaved()).toBe(true);
+    screen.server.setValue('S1');
+    await settle(fixture);
+    expect(screen.unsaved()).toBe(false);
+    expect(element.textContent).toContain('containers.container.new.port_local');
+
+    screen.server.setValue('S2');
+    await click('.cancel');
+    expect(screen.server.value).toBe('S1');
+    expect(screen.unsaved()).toBe(false);
+    expect(listed()).toMatchObject({ scope: { server: 'S1' } });
+    expect(client.callsOf(VOLUME_LIST).at(-1)?.params).toMatchObject({
+      filters: [{ key: 'serverId', value: 'S1' }],
+    });
+  });
+
+  it('keeps the volumes of the chosen server when those of the former one come late', async () => {
+    const { client, fixture, screen } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+    });
+    client.holding = VOLUME_LIST;
+    screen.server.setValue('S2');
+    screen.server.setValue('S1');
+    client.held[1].next(ok(VOLUME_PAGE));
+    client.held[0].next(ok({ data: [{ id: 'v9', name: 'edge-cache' }], total: 1 }));
+    await settle(fixture);
+    expect(screen.knownVolumes()).toEqual(['magazine-content', 'shop-uploads']);
+  });
+
+  it('keeps a chosen network when the question of the servers is answered late', async () => {
+    const { client, fixture, screen } = await render(
+      { [SERVER_OPTIONS]: ok(SERVER_CHOICES) },
+      SERVER_DEFAULTS,
+    );
+    screen.network.setValue(NETWORK_CHOICES.data[0].value);
+    client.held[0].next(ok(SEVERAL_SERVERS));
+    await settle(fixture);
+    expect(screen.server.value).toBe('S1');
+    expect(screen.network.value).toBe(NETWORK_CHOICES.data[0].value);
+  });
+
+  it('drops what the former server refused once another one is chosen', async () => {
+    const { fixture, screen, click, named } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+      [CONTAINER_CREATE]: failed({
+        code: 'conflict',
+        key: 'containers.publication.error.port_taken',
+        fields: [{ path: 'serverPort' }, { path: 'name' }],
+      }),
+    });
+    await named();
+    screen.port.setValue(2368);
+    await click('.create');
+    expect(screen.errorOf(screen.serverPort)).not.toBeNull();
+    expect(screen.errorOf(screen.name)).not.toBeNull();
+
+    screen.server.setValue('S2');
+    await settle(fixture);
+    expect(screen.errorOf(screen.serverPort)).toBeNull();
+    expect(screen.errorOf(screen.name)).toBeNull();
   });
 
   it('puts the refusal of the server at its field', async () => {
