@@ -10,12 +10,12 @@ const NAME: &str = "keel panel";
 
 pub static COMMAND: Command = Command {
     name: "panel",
-    about: "Prepare this server to host",
+    about: "Prepare this server for hosting",
     run,
 };
 
 #[derive(Debug, Parser)]
-#[command(name = NAME, bin_name = NAME, about = "Prepare this server to host")]
+#[command(name = NAME, bin_name = NAME, about = "Prepare this server for hosting")]
 struct Cli {
     #[command(subcommand)]
     action: Action,

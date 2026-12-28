@@ -44,7 +44,14 @@ const MAILDIRS: &str = "/var/lib/keel-panel-mail";
 const PASSWORD_FILE: &str = "/etc/dovecot/keel/keel-panel-passwd";
 const MAIN_CF: &str = "/etc/postfix/main.cf";
 const DOVECOT_CONF: &str = "/etc/dovecot/dovecot.conf";
+const DOVECOT_FOLDER: &str = "/etc/dovecot";
+const DROP_INS: &str = "/etc/dovecot/conf.d";
 const DROP_IN: &str = "/etc/dovecot/conf.d/90-keel-panel.conf";
+const DOVECOT_IS_OURS: &str = "panel-dovecot";
+const SYSTEM_MAIL: &str = "/var/mail";
+const FIRST_PERSON: u32 = 1000;
+const NOBODY: &str = "nobody";
+const NAMED: usize = 20;
 const FOLDERS: [(&str, Rights); 3] = [
     (
         MAPS,
@@ -84,6 +91,8 @@ const SECRET: Rights = Rights {
 
 const APT_CACHE: &str = "apt-cache";
 const DPKG_QUERY: &str = "dpkg-query";
+const UNKNOWN_PACKAGE: i32 = 1;
+const UCFQ: &str = "ucfq";
 const DEBCONF: &str = "debconf-set-selections";
 const USERADD: &str = "useradd";
 const POSTMAP: &str = "postmap";
@@ -120,6 +129,8 @@ struct Setting {
     ours: &'static str,
 }
 
+const ALIAS_MAPS: &str = "virtual_alias_maps";
+const OLD_ALIAS_MAPS: &str = "virtual_maps";
 const SETTINGS: [Setting; 4] = [
     Setting {
         name: "virtual_mailbox_domains",
@@ -132,7 +143,7 @@ const SETTINGS: [Setting; 4] = [
         ours: MAILBOXES.table,
     },
     Setting {
-        name: "virtual_alias_maps",
+        name: ALIAS_MAPS,
         standard: "$virtual_maps",
         ours: ALIASES.table,
     },
@@ -198,7 +209,7 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     }
     user(setup)?;
     for (folder, rights) in FOLDERS {
-        setup.folder(folder, rights)?;
+        setup.own_folder(folder, rights)?;
     }
     for map in [DOMAINS, MAILBOXES, ALIASES] {
         build(setup, &map)?;
@@ -233,16 +244,11 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
 fn prepare(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault> {
     if missing.contains(&DOVECOT) {
         dovecot_fits(setup, false)?;
+        if is_absent(setup, DOVECOT)? {
+            setup.note(DOVECOT_IS_OURS)?;
+        }
     }
-    if !missing.contains(&POSTFIX) {
-        return Ok(());
-    }
-    let state = setup.ask(
-        DPKG_QUERY,
-        &["-W", "-f=${db:Status-Status}", POSTFIX],
-        FOR_A_QUESTION,
-    )?;
-    if !matches!(state.out.trim(), "" | "not-installed" | "config-files") {
+    if !missing.contains(&POSTFIX) || !is_absent(setup, POSTFIX)? {
         return Ok(());
     }
     let answers = match setup.file(MAIN_CF)?.content() {
@@ -255,6 +261,19 @@ fn prepare(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault>
     let answers = setup.trial(&answers)?;
     let path = answers.path().to_string_lossy();
     setup.done(DEBCONF, &[&path], FOR_A_CHANGE)
+}
+
+fn is_absent(setup: &Setup<'_>, package: &str) -> Result<bool, Fault> {
+    let args = ["-W", "-f=${db:Status-Status}", package];
+    let answer = setup.ask(DPKG_QUERY, &args, FOR_A_QUESTION)?;
+    if answer.status.code() == Some(UNKNOWN_PACKAGE) {
+        return Ok(true);
+    }
+    let state = answer.whole()?.out;
+    Ok(matches!(
+        state.trim(),
+        "" | "not-installed" | "config-files"
+    ))
 }
 
 fn mailname(setup: &Setup<'_>) -> Result<String, Fault> {
@@ -287,7 +306,109 @@ fn fits(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault> {
             ),
         ));
     }
-    dovecot_fits(setup, !missing.contains(&DOVECOT))
+    dovecot_fits(setup, !missing.contains(&DOVECOT))?;
+    match setup.file(DROP_IN)?.content() {
+        Some(_) => Ok(()),
+        None => serves_nobody(setup),
+    }
+}
+
+fn serves_nobody(setup: &Setup<'_>) -> Result<(), Fault> {
+    let own = own_files(setup)?;
+    if !own.is_empty() {
+        return Err(Fault::refused(
+            "own_dovecot_conf",
+            format!(
+                "these files are not the unchanged ones of the packages of dovecot: {}. The mail they serve would no longer be found once dovecot reads the mailboxes of keel. If nothing needs this dovecot, keep a copy of the files, run apt-get purge {DOVECOT}, delete those of them that are left and run the setup again",
+                listed(&own)
+            ),
+        ));
+    }
+    if is_absent(setup, DOVECOT)? || setup.is_noted(DOVECOT_IS_OURS)? {
+        return Ok(());
+    }
+    let mail = system_mail(setup)?;
+    match mail.is_empty() {
+        true => Ok(()),
+        false => Err(Fault::refused(
+            "system_mail",
+            format!(
+                "dovecot was on this server before keel and serves the mail of its users: {}. They would no longer find it over IMAP once dovecot reads the mailboxes of keel. If nobody reads it that way, move it to another place and run the setup again; else put the mail of keel on another server",
+                listed(&mail)
+            ),
+        )),
+    }
+}
+
+fn own_files(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
+    let is_main = |name: &str| matches!(name, "dovecot.conf" | "local.conf");
+    let is_part = |name: &str| {
+        !name.starts_with('.') && (name.ends_with(".conf") || name.ends_with(".conf.ext"))
+    };
+    let mut files = Vec::new();
+    for name in setup.names(DOVECOT_FOLDER)? {
+        if is_main(&name) {
+            files.push(format!("{DOVECOT_FOLDER}/{name}"));
+        }
+    }
+    for name in setup.names(DROP_INS)? {
+        if is_part(&name) {
+            files.push(format!("{DROP_INS}/{name}"));
+        }
+    }
+    if files.is_empty() {
+        return Ok(files);
+    }
+    if !setup.has(UCFQ) {
+        return Err(Fault::refused(
+            "own_dovecot_conf",
+            format!(
+                "there is a configuration of dovecot in {DOVECOT_FOLDER}, and without the program {UCFQ} the setup cannot tell whether it is the unchanged one of the packages; run apt-get install ucf and the setup again"
+            ),
+        ));
+    }
+    let mut args = vec!["-w"];
+    args.extend(files.iter().map(String::as_str));
+    let known = setup.ask(UCFQ, &args, FOR_A_QUESTION)?.whole()?.out;
+    files.retain(|file| !known.lines().any(|line| is_unchanged(line, file)));
+    Ok(files)
+}
+
+fn is_unchanged(line: &str, file: &str) -> bool {
+    let rest = line.strip_prefix(file);
+    let rest = rest.and_then(|rest| rest.strip_prefix(':'));
+    rest.and_then(|rest| rest.split(':').nth(2)) == Some("No")
+}
+
+fn system_mail(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
+    let users = setup.text(USERS)?.unwrap_or_default();
+    let mut mail = Vec::new();
+    for line in users.lines() {
+        let fields: Vec<&str> = line.split(':').collect();
+        let [name, _, number, _, _, home, ..] = fields[..] else {
+            continue;
+        };
+        if name == NOBODY || !matches!(number.parse::<u32>(), Ok(FIRST_PERSON..)) {
+            continue;
+        }
+        let inbox = format!("{SYSTEM_MAIL}/{name}");
+        if setup.look(&inbox)?.is_some_and(|found| found.len() > 0) {
+            mail.push(inbox);
+        }
+        let folders = format!("{}/mail", home.trim_end_matches('/'));
+        if setup.look(&folders)?.is_some_and(|found| found.is_dir()) {
+            mail.push(folders);
+        }
+    }
+    Ok(mail)
+}
+
+fn listed(paths: &[String]) -> String {
+    let named = &paths[..paths.len().min(NAMED)];
+    match paths.len() - named.len() {
+        0 => named.join(", "),
+        more => format!("{} and {more} more", named.join(", ")),
+    }
 }
 
 fn other_mailer(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
@@ -506,6 +627,11 @@ fn pointed(before: &[u8]) -> Result<Vec<u8>, Fault> {
             taken.push(setting.name);
         }
     }
+    if left.iter().any(|setting| setting.name == ALIAS_MAPS)
+        && !value_of(&lines, OLD_ALIAS_MAPS).is_empty()
+    {
+        taken.push(OLD_ALIAS_MAPS);
+    }
     if !taken.is_empty() {
         return Err(Fault::refused(
             "postfix_taken",
@@ -575,7 +701,7 @@ mod tests {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
-    const PROGRAMS: [(&str, &str); 11] = [
+    const PROGRAMS: [(&str, &str); 12] = [
         (
             "apt-get",
             r#"echo "apt-get $1" >>"$here/log"
@@ -608,6 +734,18 @@ grep -qx "$3" "$here/installed" 2>/dev/null && echo installed || exit 1
     esac
     ;;
 esac
+"#,
+        ),
+        (
+            UCFQ,
+            r#"[ "$1" = -w ] || exit 2
+shift
+for file; do
+  case $file in
+    */local.conf) echo "$file::Yes:" ;;
+    *) grep -q mine "$here$file" && echo "$file:dovecot-core:Yes:Yes" || echo "$file:dovecot-core:Yes:No" ;;
+  esac
+done
 "#,
         ),
         (APT_CACHE, "cat \"$here/policy\"\n"),
@@ -650,6 +788,10 @@ done
         "dovecot-core:\n  Installed: 1:2.4.1+dfsg1-6\n  Candidate: 1:2.4.1+dfsg1-6\n";
     const ALL: &str = "postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\n";
     const INSTALLER: &str = include_str!("../../../../deploy/install.sh");
+    const TENTH: &str = "/etc/dovecot/conf.d/10-mail.conf";
+    const INBOX: &str = "/var/mail/anna";
+    const ANNA: &str =
+        "nobody:x:65534:65534::/nonexistent:/bin/false\nanna:x:1000:1000::/home/anna:/bin/sh\n";
     const CHECK: Asked = Asked {
         check: true,
         json: false,
@@ -712,6 +854,10 @@ done
             let path = self.path(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
+        }
+
+        fn add_anna(&self) {
+            self.put(USERS, &(self.read(USERS) + ANNA));
         }
 
         fn read(&self, path: &str) -> String {
@@ -910,7 +1056,7 @@ reload postfix.service
     #[test]
     fn what_cannot_be_prepared_is_refused_before_anything_changes() {
         type Case = (&'static str, &'static str, fn(&Room));
-        let cases: [Case; 14] = [
+        let cases: [Case; 21] = [
             ("not_debian", "apt-get", |room| {
                 room.remove("usr/bin/apt-get")
             }),
@@ -936,7 +1082,30 @@ reload postfix.service
                 room.remove("installed");
                 room.put(MAIN_CF, "virtual_mailbox_maps = hash:/etc/a\n");
             }),
-            ("own_dovecot_conf", DOVECOT_CONF, |room| {
+            ("postfix_taken", "sets virtual_maps", |room| {
+                room.put(MAIN_CF, "virtual_maps = hash:/etc/a\n");
+            }),
+            ("own_dovecot_conf", TENTH, |room| room.put(TENTH, "mine")),
+            ("own_dovecot_conf", TENTH, |room| {
+                room.remove("installed");
+                room.put(TENTH, "mine");
+            }),
+            ("own_dovecot_conf", "/etc/dovecot/local.conf", |room| {
+                room.put("/etc/dovecot/local.conf", "");
+            }),
+            ("own_dovecot_conf", "apt-get install ucf", |room| {
+                room.remove("usr/bin/ucfq");
+            }),
+            ("system_mail", INBOX, |room| {
+                room.add_anna();
+                room.put(INBOX, "From a");
+            }),
+            ("system_mail", "/home/anna/mail", |room| {
+                room.add_anna();
+                fs::create_dir_all(room.path("/home/anna/mail")).unwrap();
+            }),
+            ("own_dovecot_conf", "!include conf.d/*.conf", |room| {
+                room.put(DROP_IN, "");
                 room.put(DOVECOT_CONF, "# !include conf.d/*.conf\n");
             }),
             ("dovecot_check", "dovecot.conf: bad", |room| {
@@ -969,6 +1138,51 @@ reload postfix.service
             assert_eq!(answer["refusal"]["key"], key);
             assert_eq!(answer["packages"], json!([]));
         }
+    }
+
+    #[test]
+    fn a_dovecot_that_serves_nobody_or_was_pointed_at_keel_before_is_taken() {
+        let quiet = Room::with_mail();
+        quiet.add_anna();
+        quiet.put(INBOX, "");
+        quiet.put("/var/mail/nobody", "From a");
+        quiet.put("/var/mail/root", "From a");
+        quiet.run(APPLY).unwrap();
+
+        let older = Room::with_mail();
+        older.add_anna();
+        older.put(INBOX, "From a");
+        older.put(TENTH, "mine");
+        older.put(DROP_IN, "older");
+        older.run(APPLY).unwrap();
+        assert_eq!(older.read(DROP_IN), DROP_IN_TEXT);
+    }
+
+    #[test]
+    fn mail_of_users_does_not_stop_the_repeat_after_a_failure_of_our_own() {
+        let room = Room::empty();
+        room.add_anna();
+        room.put(INBOX, "From a");
+        room.put("late-postfix", "");
+        let refused = room.run(APPLY);
+        assert!(matches!(refused, Err(Fault::Refused { .. })), "{refused:?}");
+        assert!(!room.path(DROP_IN).exists());
+        room.remove("late-postfix");
+        room.run(APPLY).unwrap();
+        assert!(room.path(DROP_IN).exists());
+    }
+
+    #[test]
+    fn a_folder_of_keel_gets_its_owner_and_mode_back() {
+        let room = Room::with_mail();
+        let folder = room.path(MAILDIRS);
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, Permissions::from_mode(0o777)).unwrap();
+        let said = room.run(APPLY).unwrap();
+        let line = format!("==> set the owner and the mode of {MAILDIRS}");
+        assert!(said.contains(&line), "{said:?}");
+        assert_eq!(fs::metadata(&folder).unwrap().mode() & 0o7777, 0o700);
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
 
     #[test]

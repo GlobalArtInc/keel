@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
+use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::os::unix::process::CommandExt;
@@ -19,6 +19,7 @@ use tempfile::NamedTempFile;
 const RUN: &str = "/run";
 const MARKS: &str = "/run/keel-setup";
 const LOCK: &str = "/run/keel-setup/lock";
+const NOTES: &str = "/var/lib/keel-setup";
 const USERS: &str = "/etc/passwd";
 const GROUPS: &str = "/etc/group";
 const START: &str = "start";
@@ -163,7 +164,7 @@ pub struct Found {
     owned: Option<Owned>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Owned {
     user: u32,
     group: u32,
@@ -384,6 +385,74 @@ impl<'a> Setup<'a> {
         settled(&path)
     }
 
+    pub fn own_folder(&mut self, folder: &str, rights: Rights) -> Result<(), Fault> {
+        self.folder(folder, rights)?;
+        let Some(found) = self.look(folder)? else {
+            return Ok(());
+        };
+        let owned = match self.owned(rights) {
+            Ok(owned) => Some(owned),
+            Err(Fault::Unknown { .. }) if self.asked.check => None,
+            Err(fault) => return Err(fault),
+        };
+        if owned == Some(Owned::of(&found))
+            || !self.plan(&format!("set the owner and the mode of {folder}"))
+        {
+            return Ok(());
+        }
+        let path = self.path(folder);
+        let owned = self.owned(rights)?;
+        File::open(&path)
+            .and_then(|found| owned.give(&found))
+            .map_err(at(&path))
+    }
+
+    pub fn look(&self, path: &str) -> Result<Option<Metadata>, Fault> {
+        let path = self.path(path);
+        match fs::metadata(&path) {
+            Ok(found) => Ok(Some(found)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(source) => Err(at(&path)(source)),
+        }
+    }
+
+    pub fn names(&self, folder: &str) -> Result<Vec<String>, Fault> {
+        let path = self.path(folder);
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(at(&path)(source)),
+        };
+        let mut names = entries
+            .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(at(&path))?;
+        names.sort_unstable();
+        Ok(names)
+    }
+
+    pub fn note(&self, what: &str) -> Result<(), Fault> {
+        let notes = self.path(NOTES);
+        private(&notes)?;
+        settled(&notes)?;
+        let note = notes.join(what);
+        File::create(&note)
+            .and_then(|note| note.sync_all())
+            .map_err(at(&note))?;
+        settled(&note)
+    }
+
+    pub fn is_noted(&self, what: &str) -> Result<bool, Fault> {
+        is_taken(&self.path(NOTES).join(what))
+    }
+
     pub fn file(&self, file: &'static str) -> Result<Found, Fault> {
         let path = self.path(file);
         if !is_taken(&path)? {
@@ -400,11 +469,7 @@ impl<'a> Setup<'a> {
         Ok(Found {
             file,
             content: Some(fs::read(&path).map_err(at(&path))?),
-            owned: Some(Owned {
-                user: found.uid(),
-                group: found.gid(),
-                mode: found.mode() & 0o7777,
-            }),
+            owned: Some(Owned::of(&found)),
         })
     }
 
@@ -577,7 +642,7 @@ impl<'a> Setup<'a> {
     }
 
     fn locked(&self) -> Result<File, Fault> {
-        self.marks()?;
+        private(&self.path(MARKS))?;
         let path = self.path(LOCK);
         let mut options = OpenOptions::new();
         options.create(true).write(true).truncate(false).mode(0o600);
@@ -589,19 +654,12 @@ impl<'a> Setup<'a> {
         }
     }
 
-    fn marks(&self) -> Result<(), Fault> {
-        let marks = self.path(MARKS);
-        let mut maker = DirBuilder::new();
-        maker.recursive(true).mode(0o700);
-        maker.create(&marks).map_err(at(&marks))
-    }
-
     fn mark_of(&self, unit: &str, what: &str) -> PathBuf {
         self.path(MARKS).join(format!("{unit}.{what}"))
     }
 
     fn mark(&self, unit: &str, what: &str) -> Result<(), Fault> {
-        self.marks()?;
+        private(&self.path(MARKS))?;
         let mark = self.mark_of(unit, what);
         File::create(&mark).map(drop).map_err(at(&mark))
     }
@@ -707,6 +765,14 @@ impl Refresh {
 }
 
 impl Owned {
+    fn of(found: &Metadata) -> Self {
+        Self {
+            user: found.uid(),
+            group: found.gid(),
+            mode: found.mode() & 0o7777,
+        }
+    }
+
     fn give(self, file: &File) -> io::Result<()> {
         fchown(file, Some(self.user), Some(self.group))?;
         file.set_permissions(Permissions::from_mode(self.mode))?;
@@ -749,6 +815,12 @@ impl Drop for Staged {
             eprintln!("{} is left behind: {error}", self.path.display());
         }
     }
+}
+
+fn private(folder: &Path) -> Result<(), Fault> {
+    let mut maker = DirBuilder::new();
+    maker.recursive(true).mode(0o700);
+    maker.create(folder).map_err(at(folder))
 }
 
 fn beside(target: &Path) -> PathBuf {

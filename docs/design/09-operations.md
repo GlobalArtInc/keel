@@ -482,7 +482,8 @@ the check itself broke, and 2 that the command line is not known.
   enabled is not started then.
 - **Files of others.** A file is replaced by a rename, with its owner and mode kept, and only while it
   holds what the setup has read; a new one never takes the place of a file that appeared meanwhile.
-  A directory that is there is left as it is.
+  A directory that is there is left as it is, and one that belongs to keel alone gets its owner and
+  mode back.
 - Two setups never run at once: the second one ends with an error. Another program that is installing
   packages is waited for, up to five minutes.
 
@@ -508,7 +509,8 @@ answers the questions of postfix: `Internet Site` with the name of `/etc/mailnam
 where a `main.cf` was left by a postfix that was removed, `No configuration`, which leaves that file
 as it is. Then it adds the system user `vmail`, makes `/etc/postfix/keel`, `/etc/dovecot/keel` and
 `/var/lib/keel-panel-mail`, the three empty maps with their `.db` files and the empty passwd-file, each
-only when it is missing, and writes two files:
+only when it is missing, and writes two files. The three directories belong to keel, so one that is
+there with another owner or mode gets the right ones; what is in it is not touched. The files:
 
 - `/etc/dovecot/conf.d/90-keel-panel.conf`, which belongs to keel: other contents are replaced;
 - `/etc/postfix/main.cf`, where the settings `virtual_mailbox_domains`, `virtual_mailbox_maps`,
@@ -527,10 +529,24 @@ since that one also writes to the spool of postfix.
 | `old_dovecot` | dovecot, the installed one or the one on offer, is older than 2.4 |
 | `no_dovecot` | after the update of the package lists there is no `dovecot-core` in them; nothing is installed then. `--check` does not update the lists, so it passes when they do not name the package |
 | `no_main_cf` | postfix is installed and `/etc/postfix/main.cf` is missing |
-| `postfix_taken` | `main.cf` sets one of the four settings for somebody else's mailboxes; the refusal names them |
-| `own_dovecot_conf` | `dovecot.conf` does not include `conf.d/*.conf` |
+| `postfix_taken` | `main.cf` sets one of the four settings for somebody else's mailboxes, or `virtual_maps`, which the default of `virtual_alias_maps` reads; the refusal names them |
+| `own_dovecot_conf` | the configuration of dovecot is not the one of its packages, or `dovecot.conf` does not include `conf.d/*.conf` |
+| `system_mail` | dovecot was installed before keel and serves mail of the users of the server; the refusal names it |
 | `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
 | `vmail_taken` | there is a user `vmail` with the number 0 or without a group of that name |
+
+The dovecot of Debian serves the mail of the users of the server out of the box, and
+`90-keel-panel.conf` moves every mailbox to `~/Maildir`. So while that file is not there, whatever it
+would hold, the setup looks whether dovecot has somebody to serve:
+
+- `dovecot.conf`, `local.conf`, `conf.d/*.conf` and `conf.d/*.conf.ext` have to be unchanged files of the
+  packages. `ucfq` tells, since ucf and not dpkg puts them there; a file it does not know counts as
+  changed. The files decide and not the state of the package, so a configuration left by a dovecot that
+  was removed counts as well.
+- When dovecot was there before keel, no user of `/etc/passwd` with a number from 1000 on, `nobody`
+  aside, may have mail in `/var/mail/<name>` or a directory `~/mail`. Before the setup installs a
+  dovecot that is absent it leaves the note `/var/lib/keel-setup/panel-dovecot`, which stays for good,
+  and with the note this look is skipped; so a repeat after a failed run is not refused.
 
 ## TLS
 
