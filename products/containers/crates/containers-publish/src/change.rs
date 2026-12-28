@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set,
 };
+use keel::sdk::system::Caller;
 use keel_containers_core::api::{Subject, subject, subject_named};
 use keel_containers_servers::api::{Server, Servers, Unfit};
 
@@ -525,7 +526,7 @@ async fn opening<P>(
             .param("port", asked)
     };
     let port = port::inside(asked).ok_or_else(|| on_port(PORT_TCP))?;
-    let target = port::tcp(&found.ports, &server)
+    let best = port::tcp(&found.ports, &server)
         .remove(&port)
         .ok_or_else(|| on_port(PORT_MISSING))?
         .map_err(|unfit| match unfit {
@@ -534,7 +535,14 @@ async fn opening<P>(
             }
             Unfit::Unconfirmed | Unfit::Changed | Unfit::PanelUnknown => refused(key_of(unfit)),
         })?;
-    Ok(Opening { port, target })
+    let websites = call.require::<dyn Websites>()?;
+    let caller = call.require::<dyn Caller>()?;
+    let targets = port::targets(&found.ports, port, &server);
+    let target = port::first_admitted(websites.as_ref(), caller.as_ref(), targets).await?;
+    Ok(Opening {
+        port,
+        target: target.unwrap_or(best),
+    })
 }
 
 pub(crate) fn key_of(unfit: Unfit) -> &'static str {

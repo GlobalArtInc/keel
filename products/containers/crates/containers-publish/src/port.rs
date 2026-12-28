@@ -27,9 +27,7 @@ pub(crate) fn number(stored: i32) -> u16 {
 }
 
 pub(crate) fn tcp(ports: &[HostPort], server: &Server) -> BTreeMap<u16, Result<String, Unfit>> {
-    let inner = ports.iter().filter_map(|port| inside(&port.container_port));
-    let inner: BTreeSet<u16> = inner.collect();
-    let places = inner
+    let places = insides(ports)
         .into_iter()
         .filter_map(|inside| Some((inside, place(ports, inside, server)?)));
     places
@@ -43,10 +41,19 @@ pub(crate) fn tcp(ports: &[HostPort], server: &Server) -> BTreeMap<u16, Result<S
         .collect()
 }
 
+fn insides(ports: &[HostPort]) -> BTreeSet<u16> {
+    let insides = ports.iter().map(|port| inside(&port.container_port));
+    insides.flatten().collect()
+}
+
 pub(crate) fn leads(ports: &[HostPort], port: u16, target: &str) -> bool {
+    led(ports, port, target).is_some()
+}
+
+pub(crate) fn led<'a>(ports: &'a [HostPort], port: u16, target: &str) -> Option<&'a HostPort> {
     ports
         .iter()
-        .any(|one| inside(&one.container_port) == Some(port) && holds_at(one, target))
+        .find(|one| inside(&one.container_port) == Some(port) && holds_at(one, target))
 }
 
 pub(crate) fn holds(ports: &[HostPort], target: &str) -> bool {
@@ -59,13 +66,27 @@ fn holds_at(port: &HostPort, held: &str) -> bool {
 }
 
 pub(crate) fn place<'a>(ports: &'a [HostPort], port: u16, server: &Server) -> Option<&'a HostPort> {
-    ports
-        .iter()
-        .filter(|one| inside(&one.container_port) == Some(port))
-        .min_by_key(|one| match one.website_on(server) {
-            Ok(address) => (false, !address.is_loopback(), one.server_port),
-            Err(unfit) => (true, matches!(unfit, Unfit::Elsewhere(_)), 0),
-        })
+    ranked(ports, port, server).into_iter().next()
+}
+
+pub(crate) fn targets(ports: &[HostPort], port: u16, server: &Server) -> Vec<String> {
+    let places = ranked(ports, port, server).into_iter();
+    let targets = places.map(|one| {
+        let address = one.website_on(server).ok()?;
+        Some(target(address, one.server_port))
+    });
+    targets.flatten().collect()
+}
+
+fn ranked<'a>(ports: &'a [HostPort], port: u16, server: &Server) -> Vec<&'a HostPort> {
+    let places = ports.iter();
+    let places = places.filter(|one| inside(&one.container_port) == Some(port));
+    let mut places: Vec<&HostPort> = places.collect();
+    places.sort_by_key(|one| match one.website_on(server) {
+        Ok(address) => (false, !address.is_loopback(), one.server_port),
+        Err(unfit) => (true, matches!(unfit, Unfit::Elsewhere(_)), 0),
+    });
+    places
 }
 
 pub(crate) fn address(place: &HostPort) -> String {
@@ -107,7 +128,8 @@ pub(crate) async fn open(
     subject: &Subject,
 ) -> Result<BTreeSet<u16>> {
     if websites.may(asking, Deed::Publish) {
-        fit(websites, caller, server, subject).await
+        let fit = fit(websites, caller, server, subject).await?;
+        Ok(fit.into_keys().collect())
     } else {
         Ok(BTreeSet::new())
     }
@@ -118,25 +140,46 @@ pub(crate) async fn fit(
     caller: &dyn Caller,
     server: &Server,
     subject: &Subject,
-) -> Result<BTreeSet<u16>> {
+) -> Result<BTreeMap<u16, String>> {
     if !subject.is_own {
-        return Ok(BTreeSet::new());
+        return Ok(BTreeMap::new());
     }
-    let targets: Vec<(u16, String)> = tcp(&subject.ports, server)
-        .into_iter()
-        .filter_map(|(port, target)| Some((port, target.ok()?)))
+    let ports = insides(&subject.ports).into_iter();
+    let ports: Vec<(u16, Vec<String>)> = ports
+        .map(|port| (port, targets(&subject.ports, port, server)))
         .collect();
-    let mut fit = BTreeSet::new();
+    let asked = ports.iter().flat_map(|(_, targets)| targets);
+    let asked: Vec<String> = asked.cloned().collect();
+    let admitted = admitted(websites, caller, &asked).await?;
+    Ok(ports
+        .into_iter()
+        .filter_map(|(port, targets)| Some((port, first(targets, &admitted)?)))
+        .collect())
+}
+
+pub(crate) async fn first_admitted(
+    websites: &dyn Websites,
+    caller: &dyn Caller,
+    targets: Vec<String>,
+) -> Result<Option<String>> {
+    let admitted = admitted(websites, caller, &targets).await?;
+    Ok(first(targets, &admitted))
+}
+
+fn first(targets: Vec<String>, admitted: &BTreeSet<String>) -> Option<String> {
+    targets.into_iter().find(|target| admitted.contains(target))
+}
+
+async fn admitted(
+    websites: &dyn Websites,
+    caller: &dyn Caller,
+    targets: &[String],
+) -> Result<BTreeSet<String>> {
+    let mut admitted = BTreeSet::new();
     for some in targets.chunks(TARGETS_AT_ONCE) {
-        let asked = some.iter().map(|(_, target)| target.clone()).collect();
-        let admitted = websites.admitted(caller, asked).await?;
-        fit.extend(
-            some.iter()
-                .filter(|(_, target)| admitted.contains(target))
-                .map(|(port, _)| *port),
-        );
+        admitted.extend(websites.admitted(caller, some.to_vec()).await?);
     }
-    Ok(fit)
+    Ok(admitted)
 }
 
 #[cfg(test)]

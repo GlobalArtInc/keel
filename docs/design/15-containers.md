@@ -1308,7 +1308,9 @@ is built from the address of that port.
   on the panel server it is the panel server itself.
 
 If a container opens one port inside at both addresses of the panel server, a website is led to the one
-at `127.0.0.1`. An ordinary installation tells no other address, so there nothing else ever fits.
+at `127.0.0.1`, and of several at one address to the lowest. A port KeelPanel does not admit, such as
+3306, is passed over for the next one that fits; when it admits none, the refusal is about the first. An
+ordinary installation tells no other address, so there nothing else ever fits.
 
 A port that does not fit is refused with the reason. For another server these come first, whatever the
 port: nobody confirmed the address (`address_unconfirmed`, a loopback and a public one included), the
@@ -1328,7 +1330,10 @@ What happens when the address changes depends on the server.
   `address_changed` is never answered there.
 
 On either server the port stays taken while a website leads to it, at a former address too: the question
-who holds a port asks for the server and the number and not for the address.
+who holds a port asks for the server and the number and not for the address. It is asked for every TCP
+port that is opened, at whatever address: the panel does not keep the former addresses of a server, and a
+stopped container does not hold its port. So a number a website of another container leads to is refused
+at a public address as well. A UDP port is not asked about, as no website leads to one.
 
 A port described without an address stands on `site_told`, or on `127.0.0.1` while nothing is told,
 because the agent puts it there, and the panel compares, shows and names it at that address. Such a port
@@ -1393,9 +1398,7 @@ with its field renamed to the one of the form (`target` is `port`).
   that port, a `leaving` one has not rested its 60 seconds, or the port is held for another container.
   With KeelPanel off a website that is not known to be gone keeps the port, and the answer says to turn
   KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
-  port of every service it is to make that stands where a website may lead, under the same lock. That is
-  `127.0.0.1`, `site_told` and `site_address`: while the last two differ, websites still lead to the
-  former one.
+  port of every service it is to make, at whatever address, under the same lock.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.
@@ -1413,7 +1416,7 @@ with its field renamed to the one of the form (`target` is `port`).
   lock.
 - `containers.container.revert` brings the previous version back with the ports it had, so once the
   ports it opens are confirmed (section 9) it asks the same as an apply: `may_change` with all those
-  ports, then `may_take` for every TCP port where a website may lead, under the lock of the server. The
+  ports, then `may_take` for every TCP port, at whatever address, under the lock of the server. The
   ports come from the agent (`containers.get`), which is asked before the transaction; what a caller
   sends in their place is overwritten. When the agent does not answer, its refusal is passed on and no operation is
   put. When it knows no previous version, or the container is not the one it told of, the answer is
@@ -1421,7 +1424,7 @@ with its field renamed to the one of the form (`target` is `port`).
   server is told to change it. The containers are read before the operation is closed and again after
   it: between its end and the reading nobody can publish a port that is gone.
 - The functions `containers.container.port.*` ask the same way: `may_change` with the whole new list and
-  `may_take` for a port that is new where a website may lead. A published port is therefore neither
+  `may_take` for a TCP port that is new, at whatever address. A published port is therefore neither
   removed, nor opened to the internet, nor given another port inside (`port_published`); unpublish it
   first. It may
   get another port of the server, and the website follows it after the operation. When the new container
@@ -1698,7 +1701,7 @@ publications whose port is gone:
 | Member | Meaning |
 |--------|---------|
 | `id`, `container`, `port` | `<container>:<port>`, the container, the port inside such as `8080/tcp` |
-| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: the one a website may lead to if there are several, at `127.0.0.1` before the others, null when the port is gone |
+| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: for a published port the one its website leads to, while the container has it; otherwise the one a website would be led to if there are several, at `127.0.0.1` before the others, null when the port is gone |
 | `forWebsites` | that a website may lead to this `address`: the port is not open to the world, and on another server the address is a confirmed one. Every port of `containers.container.get` has the same member |
 | `publication`, `domain`, `url` | null while the port is not published; `url` is null too when the website cannot be opened |
 | `state` | `active`, `waiting` or `error` |

@@ -488,7 +488,7 @@ async fn altered<P>(
             return Err(on_field(KeelError::validation(PORT_CLOSED)));
         }
         let is_new = former.iter().all(|one| place_of(one, site) != place);
-        if is_new && HostPort::at(site, port).may_have_websites(&server) {
+        if is_new && is_tcp(port) {
             let name = field.unwrap_or(SERVER_PORT);
             publications
                 .may_take(tx, &row.server_id, &row.name, number, name)

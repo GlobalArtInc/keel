@@ -226,8 +226,8 @@ impl Attached {
         if port::leads(ports, inside, &row.target) {
             return Ok(None);
         }
-        let target = match port::tcp(ports, server).remove(&inside) {
-            Some(Ok(target)) => target,
+        let best = match port::tcp(ports, server).remove(&inside) {
+            Some(Ok(best)) => best,
             None | Some(Err(Unfit::Elsewhere(_))) => {
                 return Err(on_port(PORT_PUBLISHED, container, row));
             }
@@ -236,12 +236,12 @@ impl Attached {
         if !self.websites.is_here() || !self.websites.is_on(self.components.as_ref()) {
             return Err(on_port(FOLLOW_OFF, container, row));
         }
-        let to = port::on_server(&target)?;
-        let asked = vec![target.clone()];
-        let admitted = self.websites.admitted(self.caller.as_ref(), asked).await?;
-        if !admitted.contains(&target) {
+        let targets = port::targets(ports, inside, server);
+        let (websites, caller) = (self.websites.as_ref(), self.caller.as_ref());
+        let Some(target) = port::first_admitted(websites, caller, targets).await? else {
+            let to = port::on_server(&best)?;
             return Err(on_port(FOLLOW_CLOSED, container, row).param("to", to.to_string()));
-        }
+        };
         let from = port::socket(&row.target)?;
         let now = port::socket(&target)?;
         let is_readdressed = from.ip() != now.ip();
@@ -249,7 +249,7 @@ impl Attached {
             container: container.to_owned(),
             domain: row.domain.clone(),
             from: from.port(),
-            to,
+            to: now.port(),
             from_address: is_readdressed.then(|| from.to_string()),
             to_address: is_readdressed.then(|| now.to_string()),
         }))

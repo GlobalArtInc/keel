@@ -236,11 +236,11 @@ async fn moved(
     if port::leads(&found.ports, port, &row.target) {
         return Ok(None);
     }
-    let Some(Ok(target)) = port::tcp(&found.ports, server).remove(&port) else {
+    if port::targets(&found.ports, port, server).is_empty() {
         return Ok(None);
-    };
-    let fit = port::fit(websites, caller, server, found).await?;
-    Ok(fit.contains(&port).then_some(Opening { port, target }))
+    }
+    let mut fit = port::fit(websites, caller, server, found).await?;
+    Ok(fit.remove(&port).map(|target| Opening { port, target }))
 }
 
 pub(crate) async fn after_poll(call: Call<Value>) -> Result<()> {

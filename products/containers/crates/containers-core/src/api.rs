@@ -102,15 +102,15 @@ impl HostPort {
         server.website_at(self.tcp_address())
     }
 
-    pub fn may_have_websites(&self, server: &Server) -> bool {
-        self.tcp_address()
-            .is_some_and(|address| server.may_have_websites_at(address))
+    pub fn is_tcp(&self) -> bool {
+        self.container_port
+            .split_once('/')
+            .is_some_and(|(_, protocol)| protocol == Protocol::Tcp.as_str())
     }
 
     pub fn tcp_address(&self) -> Option<IpAddr> {
-        let (_, protocol) = self.container_port.split_once('/')?;
         let address = self.address.parse::<IpAddr>().ok()?;
-        (protocol == Protocol::Tcp.as_str()).then_some(address)
+        self.is_tcp().then_some(address)
     }
 }
 

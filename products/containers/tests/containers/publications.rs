@@ -970,7 +970,7 @@ async fn a_website_leads_to_the_server_of_the_panel_itself_and_to_the_address_it
         port("10.20.0.5", 8083, "82/tcp"),
         port("127.0.0.1", 8084, "82/tcp"),
     ]);
-    let all = listing(vec![api], Vec::new());
+    let all = listing(vec![api.clone()], Vec::new());
     agent.answers("containers.list", Answer::Gives(all));
     site_told(&agent, false);
     let harness = booted(&agent, with_panel(transfer.path())).await;
@@ -1024,6 +1024,21 @@ async fn a_website_leads_to_the_server_of_the_panel_itself_and_to_the_address_it
             "two.example http://127.0.0.1:8084",
         ]
     );
+
+    api["ports"] = json!([
+        port("10.20.0.5", 8081, "80/tcp"),
+        port("127.0.0.1", 8081, "80/tcp"),
+    ]);
+    let all = listing(vec![api], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    for panel_known in [true, false] {
+        site_told(&agent, panel_known);
+        polled(&harness).await;
+        assert_eq!(
+            fit().await[0],
+            json!(["10.20.0.5:8081", panel_known, false])
+        );
+    }
     harness.finish().await;
 }
 
@@ -1511,6 +1526,25 @@ async fn a_website_stays_on_its_port_while_the_container_still_has_it_beside_ano
     stays_on(&harness, 8081).await;
     let row = ports(&harness, "api").await.remove(0);
     assert_ne!(row["state"], json!("waiting"), "{row}");
+    assert_eq!(row["address"], json!("127.0.0.1:8081"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_passes_over_a_port_that_is_not_admitted_for_the_next_one_that_is() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    api_is(&agent, true, &[3306, 8081]);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let row = ports(&harness, "api").await.remove(0);
+    assert_eq!(row["address"], json!("127.0.0.1:8081"));
+    assert_eq!(row["canPublish"], json!(true));
+    published(&harness).await;
+    leads_to(&harness, 8081).await;
+
+    api_is(&agent, true, &[3306, 8090]);
+    polled(&harness).await;
+    leads_to(&harness, 8090).await;
     harness.finish().await;
 }
 
@@ -1884,11 +1918,17 @@ async fn a_previous_version_does_not_return_to_a_port_of_another_domain() {
     let user = hosted(&harness, "alice", 30001).await;
     let taken = asked(&harness, "jobs", &user, "80/tcp", DOMAIN).await;
     data(&harness, CREATE, taken).await;
-    let api = picked(&harness, "api").await;
-    let refused = not_returned(&harness, &agent, api).await;
-    assert_eq!(refused.key, SERVER_PORT_TAKEN);
-    assert_eq!(refused.code, ErrorCode::Conflict);
-    assert_eq!(refused.params["domain"], json!(DOMAIN));
+    let mut api = picked(&harness, "api").await;
+    api["open"] = json!(true);
+    for address in ["127.0.0.1", "10.20.0.5"] {
+        let mut before = opened(8083, 80);
+        before["address"] = json!(address);
+        remembers(&agent, own("api", 'a', true, 1), json!([before]));
+        let refused = not_returned(&harness, &agent, api.clone()).await;
+        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{address}");
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert_eq!(refused.params["domain"], json!(DOMAIN));
+    }
     harness.finish().await;
 }
 

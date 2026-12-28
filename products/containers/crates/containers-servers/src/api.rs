@@ -73,10 +73,6 @@ impl Server {
             Err(Unfit::PanelUnknown)
         }
     }
-
-    pub fn may_have_websites_at(&self, address: IpAddr) -> bool {
-        address == THIS_SERVER || [self.site_told, self.site_address].contains(&Some(address))
-    }
 }
 
 fn is_private(address: IpAddr) -> bool {
