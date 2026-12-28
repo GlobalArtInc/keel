@@ -15,7 +15,7 @@ use super::entity::{ActiveModel, Column, Entity, Model};
 use super::fetch::{Fetched, fetched};
 use super::open::Opened;
 use super::pass::due_now;
-use super::read::Held;
+use super::read::{Held, locked};
 use super::room::Plan;
 use super::{CLEAN, DELETING, ERROR, QUEUED, SEND, SENDING, STORED};
 use crate::backup::storage::reason::parted;
@@ -27,7 +27,7 @@ use crate::tasks::api::waiting;
 
 const DIGEST: usize = 64;
 const ERROR_PARCEL: &str = "backup.copy.error.parcel";
-const ERROR_ROW: &str = "backup.copy.error.row";
+pub(super) const ERROR_ROW: &str = "backup.copy.error.row";
 const ERROR_EXISTS: &str = "backup.copy.error.exists";
 const AGAIN: &str = "again";
 const SWEEP: &str = "sweep";
@@ -131,6 +131,8 @@ pub trait Copies: Send + Sync {
     async fn queue(&self, tx: &Db, storage: &str, parcel: Parcel) -> Result<Id>;
 
     async fn of(&self, db: &Db, source: &str, ids: &[String]) -> Result<Vec<CopyView>>;
+
+    async fn locked(&self, db: &Db, ids: &[Id]) -> Result<BTreeSet<Id>>;
 
     async fn hurry(&self, tx: &Db, source: &str, ids: &[String]) -> Result<usize>;
 
@@ -345,6 +347,10 @@ impl Copies for Ledger {
 
     async fn of(&self, db: &Db, source: &str, ids: &[String]) -> Result<Vec<CopyView>> {
         copies_of(db, source, ids).await
+    }
+
+    async fn locked(&self, db: &Db, ids: &[Id]) -> Result<BTreeSet<Id>> {
+        locked(db, self.parts()?.cipher.as_ref(), ids).await
     }
 
     async fn hurry(&self, tx: &Db, source: &str, ids: &[String]) -> Result<usize> {

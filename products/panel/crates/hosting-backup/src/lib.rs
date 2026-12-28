@@ -123,6 +123,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::sites())
         .function(functions::scheduled_run())
         .function(functions::due())
+        .function(rebuild::planned())
         .function(overview::overview())
         .function(send::send())
         .function(parting::preview())

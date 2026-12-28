@@ -87,7 +87,7 @@ pub(crate) async fn forget_sites(call: Call<Value>) -> Result<()> {
     let tx = call.tx()?;
     let copies = call.require::<dyn Copies>()?;
     let now = call.require::<dyn Clock>()?.now();
-    rebuild::forget(tx, rebuild::Column::SiteId.is_in(ids.clone())).await?;
+    rebuild::forget_sites(tx, &ids).await?;
     let theirs = backup::Column::SiteId.is_in(ids.clone());
     let parted = part::with_the_site(tx, copies.as_ref(), now, theirs).await?;
     schedule::Entity::delete_many()

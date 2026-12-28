@@ -8299,6 +8299,19 @@
           "unsent": "The copy did not reach the storage and is only on this server",
           "waiting": "The copy waits to be sent and is only on this server for now"
         },
+        "rebuild": {
+          "reason": {
+            "held": "Without the databases {names}: a newer backup has them and does not open now",
+            "home": "The directory {path} is taken",
+            "none": "No backup at all",
+            "php": "Will not open: no PHP {version} here",
+            "postgres": "Without the PostgreSQL database {names}",
+            "sealed": "The backup does not open: no key",
+            "storage": "The storage \"{name}\" does not answer",
+            "suspended": "The account is suspended",
+            "taken": "The name {name} is taken on the server"
+          }
+        },
         "restore": {
           "title": "Restore a site"
         },

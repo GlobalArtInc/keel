@@ -11,6 +11,7 @@ use keel_hosting_web::api::{Sites, site_choices};
 use keel_system::backup::api::Copies;
 
 use crate::back::{self, Found};
+use crate::rebuild::Share;
 use crate::run::{self, APPLY, Restored};
 use crate::{
     CLASS, COPY_SETTLED, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rebuild,
@@ -33,7 +34,7 @@ const SEND: &str = "hosting.backup.send";
 const WITHOUT_ARCHIVE: &str = "!available";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
-const INCOMPLETE: &str = "hosting.backup.confirm.incomplete";
+pub(crate) const INCOMPLETE: &str = "hosting.backup.confirm.incomplete";
 const FROM_HERE: &str = "hosting.backup.confirm.from_here";
 const FROM_STORAGE_MIB: &str = "hosting.backup.confirm.from_storage_mib";
 const FROM_STORAGE_GIB: &str = "hosting.backup.confirm.from_storage_gib";
@@ -47,6 +48,15 @@ const CHOICES: u32 = 20;
 #[schemars(crate = "keel::sdk::schemars")]
 struct Pick {
     id: Id,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Applied {
+    id: Id,
+    #[serde(default)]
+    share: Option<Share>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -237,16 +247,16 @@ pub(crate) fn restore() -> FunctionDef {
 }
 
 pub(crate) fn apply() -> FunctionDef {
-    function::<Pick, Restored>(APPLY)
+    function::<Applied, Restored>(APPLY)
         .kind(Kind::Action)
         .mode(Mode::Read)
         .access(Level::User, MANAGE)
         .owned::<backup::Entity>()
         .internal()
         .class(CLASS)
-        .handler(|call: Call<Pick>| async move {
-            let id = call.params().id;
-            run::restore(&call, &id).await
+        .handler(|call: Call<Applied>| async move {
+            let Applied { id, share } = call.params();
+            run::restore(&call, id, share.as_ref()).await
         })
 }
 

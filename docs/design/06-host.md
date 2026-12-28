@@ -1597,11 +1597,14 @@ has all its users there are no rows.
 |---|---|
 | `waiting`, `queued`, `running`, `failed` | the site is not back: the rule, a schedule of its own and "Run now" pass it over, a backup by hand is refused with `hosting.backup.error.waits`, and the hourly job neither sends, removes nor counts its copies |
 | `done` | a copy of the site was restored whole, or the user without sites is on the server again |
-| `partial` | a copy was restored that is incomplete or has databases or mailboxes the server did not take |
+| `partial` | a copy was restored that is incomplete or has databases or mailboxes the server did not take, or this server has no PHP of the version of the site |
 
 The hourly job also leaves alone the copies of the sites whose user is absent or not compared yet, row
 or no row. A restore started by hand settles the row and keeps in it the copy and the databases that
-came back. A row goes with its site, its user or its account. `keel restore` runs the source
+came back; another restore of a site in `partial` adds its databases to them. A row goes with its site,
+its user or its account. Only a row in `done` or `partial` that names databases outlives its site: it
+stays while another row of the same user is not settled, so that the plan below does not give those
+databases to another site, and goes with the first look after that. `keel restore` runs the source
 `hosting_backup.rebuild`: rows in `done` and `partial` go, and every other row is `waiting` again without
 its step and task. So nothing begun before the copy was made goes on, and a site that was still waiting
 when the panel was backed up stays protected, also when its user was already made again by then.
@@ -1612,6 +1615,29 @@ A site counts as having a copy when one of its backups in `active` is not `local
 a row in `backup_copy` in any state, or has its archive on this server. The storage itself is not asked,
 so a copy that may be there counts as being there. Only an archive that was not found is missing; one that
 cannot be looked at counts as there.
+
+**The plan of a restore.** `hosting.backup.rebuild.plan`, internal and for administrators, says of every
+site that waits whether it comes back: `ready`, `short` or `barred`, with the reasons as translation keys.
+It changes nothing and is computed anew each time.
+
+- The copy is the newest one this server can open: an archive that is here, or a copy in the state
+  `stored`. A copy whose key or whose storage secret the panel cannot unseal (`Copies::locked`) is passed
+  over. When the storage of the newest copy that opens is `down`, the site is `barred` rather than taken
+  back to an older copy.
+- A site is `barred` when `hurdles` of `hosting-users` finds that its user cannot be made: the name or the
+  home is taken on the host, or the account is suspended. It is `barred` too when no copy is left or none
+  opens, also when it has no row because it never had a copy.
+- It is `short` when `Sites::php_lacking` finds no FPM service of its PHP version, when its copy is
+  incomplete, or when a PostgreSQL database of the copy has no working database or no cluster here.
+
+A copy holds every database of the hosting user and not only those of the site, so the plan gives each
+database to one site: the one with the newest chosen copy that has it. A site that is `barred` because its
+storage is `down` or its copy does not open takes part with that copy: its databases wait for it, and a
+site with an older copy that has them is `short` without them. A database that already came back
+with a site in `done` or `partial` is given to none. `hosting.backup.apply` takes the share of its site as
+`share` and leaves the other databases of the copy alone; without `share` it restores all of them. A
+restore with a share is whole when its share came back. A site that waits is `partial` when this server
+has no PHP of its version.
 
 **Back from the storage.** A restore and a download look for the archive on this server first. When it is
 not there, they take the copy of this backup in the state `stored`, also when the row still says `local`,

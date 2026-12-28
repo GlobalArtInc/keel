@@ -1,6 +1,7 @@
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
 
+use super::{DONE, PARTIAL};
 use crate::backup::Names;
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -31,5 +32,12 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {}
+
+impl Model {
+    pub(super) fn has_databases_back(&self) -> bool {
+        [DONE, PARTIAL].contains(&self.state.as_str())
+            && !(self.databases.0.is_empty() && self.postgres.0.is_empty())
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

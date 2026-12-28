@@ -1058,6 +1058,40 @@ impl Sites for Renderer {
             .collect())
     }
 
+    async fn php_lacking(
+        &self,
+        db: &Db,
+        origin: Origin,
+        sites: &[String],
+    ) -> Result<BTreeMap<String, String>> {
+        let wanted: Vec<(String, String)> = site::Entity::find()
+            .select_only()
+            .column(site::Column::Id)
+            .column(site::Column::Php)
+            .filter(site::Column::Id.is_in(sites))
+            .filter(site::Column::Php.is_not_null())
+            .filter(site::Column::Target.is_null())
+            .into_tuple()
+            .all(db)
+            .await?;
+        if wanted.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let host = self.attached()?.host.on(origin);
+        let installed: BTreeSet<String> = host
+            .services()
+            .status()
+            .await?
+            .into_iter()
+            .filter(|service| service.installed)
+            .map(|service| service.name)
+            .collect();
+        Ok(wanted
+            .into_iter()
+            .filter(|(_, version)| !installed.contains(&pool_service(version)))
+            .collect())
+    }
+
     async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()> {
         let effects = self.attached()?;
         let db = self
