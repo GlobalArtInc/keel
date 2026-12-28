@@ -70,8 +70,7 @@ pub(crate) async fn follow(host: Arc<dyn HostExecutor>, clock: Arc<dyn Clock>, d
 
 async fn confirm(host: &dyn HostExecutor, clock: &dyn Clock, db: &Db) -> Result<Vec<String>> {
     let waiting = user::Entity::find()
-        .filter(user::Column::Confirmed.eq(false))
-        .filter(user::Column::State.is_in([user::STATE_ACTIVE, user::STATE_SUSPENDED]))
+        .filter(user::not_compared())
         .order_by_asc(user::Column::Name)
         .all(db)
         .await?;

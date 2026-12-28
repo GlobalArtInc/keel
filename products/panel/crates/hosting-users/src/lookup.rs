@@ -1,7 +1,10 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel::sdk::sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 
 use crate::api::{HostingUser, HostingUsers};
+use crate::confirm::{MISSING, TAKEN};
 use crate::user;
 
 pub(crate) struct Lookup;
@@ -38,6 +41,28 @@ impl HostingUsers for Lookup {
             Ok(None)
         }
     }
+
+    async fn unconfirmed(&self, db: &Db) -> Result<Vec<HostingUser>> {
+        all(db, user::not_compared()).await
+    }
+
+    async fn absent(&self, db: &Db) -> Result<Vec<HostingUser>> {
+        let absent = Condition::all()
+            .add(user::Column::State.eq(user::STATE_ERROR))
+            .add(user::Column::Error.is_in([MISSING, TAKEN]));
+        all(db, absent).await
+    }
+}
+
+async fn all(db: &Db, filter: Condition) -> Result<Vec<HostingUser>> {
+    user::Entity::find()
+        .filter(filter)
+        .order_by_asc(user::Column::Id)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(hosting_user)
+        .collect()
 }
 
 fn hosting_user(row: user::Model) -> Result<HostingUser> {

@@ -6,7 +6,7 @@ use keel_host::api::{HostExecutor, Origin};
 use keel_system::backup::api::Copies;
 
 use crate::databases::Vault;
-use crate::{PRODUCT, backup, databases, part, run, schedule};
+use crate::{PRODUCT, backup, databases, part, rebuild, run, schedule};
 
 pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
     let now = ctx.require::<dyn Clock>()?.now();
@@ -61,6 +61,7 @@ pub(crate) fn contribution() -> AccountLifecycle {
         let tx = call.tx()?;
         let copies = call.require::<dyn Copies>()?;
         let now = call.require::<dyn Clock>()?.now();
+        rebuild::forget(tx, rebuild::Column::AccountId.eq(account.as_str())).await?;
         let theirs = backup::Column::AccountId.eq(account.as_str());
         part::locked(tx, theirs.clone()).await?;
         let left = databases::forget_account(tx, &account).await?;
@@ -86,6 +87,7 @@ pub(crate) async fn forget_sites(call: Call<Value>) -> Result<()> {
     let tx = call.tx()?;
     let copies = call.require::<dyn Copies>()?;
     let now = call.require::<dyn Clock>()?.now();
+    rebuild::forget(tx, rebuild::Column::SiteId.is_in(ids.clone())).await?;
     let theirs = backup::Column::SiteId.is_in(ids.clone());
     let parted = part::with_the_site(tx, copies.as_ref(), now, theirs).await?;
     schedule::Entity::delete_many()

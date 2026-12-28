@@ -66,6 +66,12 @@ pub(crate) fn uncompared(row: &Model) -> bool {
     !row.confirmed && (row.state == STATE_ACTIVE || row.state == STATE_SUSPENDED)
 }
 
+pub(crate) fn not_compared() -> Condition {
+    Condition::all()
+        .add(Column::Confirmed.eq(false))
+        .add(Column::State.is_in([STATE_ACTIVE, STATE_SUSPENDED]))
+}
+
 pub(crate) fn waits_for_retry(row: &Model, now: DateTimeUtc) -> bool {
     row.state == STATE_ERROR || (row.state == STATE_PENDING && row.updated_at <= now - STALE)
 }

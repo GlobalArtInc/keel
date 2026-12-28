@@ -13,8 +13,8 @@ use keel_system::backup::api::Copies;
 use crate::back::{self, Found};
 use crate::run::{self, APPLY, Restored};
 use crate::{
-    CLASS, COPY_SETTLED, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rule,
-    schedule,
+    CLASS, COPY_SETTLED, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rebuild,
+    rule, schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
@@ -403,6 +403,7 @@ pub(crate) fn due() -> FunctionDef {
         .handler(|call: Call<Nothing>| async move {
             let now = call.require::<dyn Clock>()?.now();
             let tx = call.tx()?;
+            rebuild::note(&call, tx).await?;
             let taking = call.require::<run::Taking>()?;
             let left = run::interrupt(tx, now, &taking).await?;
             if left > 0 {
@@ -481,7 +482,19 @@ pub(crate) async fn under_the_rule<P>(call: &Call<P>, tx: &Db) -> Result<Vec<Str
     Ok(sites)
 }
 
-pub(crate) async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
+pub(crate) async fn ready<P>(call: &Call<P>, mut sites: Vec<String>) -> Result<Vec<String>> {
+    if sites.is_empty() {
+        return Ok(sites);
+    }
+    let awaited = rebuild::awaited(call.db()).await?;
+    let named = sites.len();
+    sites.retain(|site| !awaited.contains(site));
+    if sites.len() < named {
+        tracing::info!(
+            sites = named - sites.len(),
+            "sites that wait for their restore are left out of the scheduled backups"
+        );
+    }
     if sites.is_empty() || !run::databases_paused(call)? {
         return Ok(sites);
     }

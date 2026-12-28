@@ -36,6 +36,7 @@ mod php;
 mod provision;
 mod publish;
 mod reach;
+mod rebuild;
 mod remote;
 mod restored;
 mod restored_services;

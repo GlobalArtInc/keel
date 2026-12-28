@@ -14,6 +14,7 @@ mod overview;
 mod part;
 mod parting;
 mod plan;
+mod rebuild;
 mod room;
 mod rule;
 mod rule_list;
@@ -37,7 +38,7 @@ use keel_dbclient::api::{DbClient, DbDumps, DbReturns};
 use keel_host::api::HostExecutor;
 use keel_hosting_db::api::{Databases, RemotePostgres};
 use keel_hosting_mail::api::Mailboxes;
-use keel_hosting_users::api::HostingTransfer;
+use keel_hosting_users::api::{HostingTransfer, HostingUsers};
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 use keel_system::cron::api::CronJob;
@@ -56,6 +57,8 @@ const KEEP_MAX: u32 = 30;
 const KEEP_REMOTE_MAX: u32 = 365;
 const KEEP_REMOTE_DEFAULT: i32 = 14;
 const SITE_DELETE: &str = "hosting.site.delete";
+const USER_DELETE: &str = "hosting.user.delete";
+const USER_REPAIR: &str = "hosting.user.repair";
 const SERVER_DELETE: &str = "hosting.database.server.delete";
 const SERVER_FORGET: &str = "hosting.database.server.forget";
 const DATABASE_ADOPT: &str = "hosting.database.adopt";
@@ -101,6 +104,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn DbReturns>()
         .require::<dyn Mailboxes>()
         .require::<dyn HostingTransfer>()
+        .require::<dyn HostingUsers>()
         .require::<dyn Texts>()
         .require::<dyn Caller>()
         .require::<dyn Copies>()
@@ -187,17 +191,21 @@ fn init(r: &mut Registrar) -> Result<()> {
         .before(functions::CREATE, run::refuse_early)
         .before(databases::RUN_RULE, databases::ask)
         .within(SITE_DELETE, lifecycle::forget_sites)
+        .within(USER_DELETE, rebuild::forget_users)
+        .within(USER_REPAIR, rebuild::expect)
         .within(SERVER_DELETE, databases::forget_servers)
         .within(SERVER_FORGET, databases::forget_servers)
         .within(DATABASE_ADOPT, databases::refuse_adopted)
         .within(DATABASE_CREATE, databases::refuse_created)
         .within(STORAGE_DELETE, rules::let_go)
         .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
+        .ready(rebuild::watch)
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(rules::uses())
         .contribute(databases::uses())
         .contribute(shelf::contribution())
+        .contribute(rebuild::source())
         .contribute(databases::held())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())

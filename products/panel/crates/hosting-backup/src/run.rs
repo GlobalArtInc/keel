@@ -27,7 +27,7 @@ use crate::ops::{
 };
 use crate::plan::Plan;
 use crate::sites::OfASite;
-use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names};
+use crate::{CLASS, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names, rebuild};
 
 const MISSING: &str = "hosting.backup.error.id";
 pub(crate) const NOT_READY: &str = "hosting.backup.error.not_ready";
@@ -138,6 +138,7 @@ struct Target {
 
 pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Result<backup::Model> {
     let view = site_of(call, site).await?;
+    rebuild::refuse(call.db(), &view).await?;
     let target = target(call, &view).await?;
     let db = call.db();
     let lookup = call.require::<dyn Databases>()?;
@@ -452,17 +453,22 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
     let Source { row, site, coming } = source(call, id).await?;
     let aim = aimed(call, &row, &site).await?;
     note(call, &format!("restoring {} from {}", row.domain, row.file)).await?;
-    let Some(coming) = coming else {
-        return put_back(call, &row, &site, aim, None).await;
-    };
-    let landed = coming.fetched(call, &row).await?;
-    match aimed_again(call, id, &site, &landed).await {
-        Ok(aim) => put_back(call, &row, &site, aim, Some(landed)).await,
-        Err(refused) => {
-            landed.clear().await;
-            Err(refused)
+    let restored = match coming {
+        None => put_back(call, &row, &site, aim, None).await?,
+        Some(coming) => {
+            let landed = coming.fetched(call, &row).await?;
+            match aimed_again(call, id, &site, &landed).await {
+                Ok(aim) => put_back(call, &row, &site, aim, Some(landed)).await?,
+                Err(refused) => {
+                    landed.clear().await;
+                    return Err(refused);
+                }
+            }
         }
-    }
+    };
+    let now = call.require::<dyn Clock>()?.now();
+    rebuild::returned(call.db(), now, &row, &restored).await?;
+    Ok(restored)
 }
 
 async fn aimed_again<P>(call: &Call<P>, id: &Id, site: &Id, landed: &Landed) -> Result<Aim> {
@@ -865,6 +871,13 @@ fn refuse_paused<P>(call: &Call<P>, databases: &[String]) -> Result<()> {
 pub(crate) async fn refuse_early(call: Call<Value>) -> Result<Before> {
     if !call.principal().scope.admits_write() {
         return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", CREATE));
+    }
+    if let Some(site) = call.params()["site"].as_str()
+        && rebuild::awaits(call.db(), site).await?
+    {
+        let site: Id = serde_json::from_value(call.params()["site"].clone())?;
+        let view = site_of(&call, &site).await?;
+        rebuild::refuse(call.db(), &view).await?;
     }
     if databases_paused(&call)? {
         let site: Id = serde_json::from_value(call.params()["site"].clone())?;

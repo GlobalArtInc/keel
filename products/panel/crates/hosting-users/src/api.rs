@@ -20,6 +20,8 @@ pub trait HostingUsers: Send + Sync {
     async fn get(&self, db: &Db, id: &Id) -> Result<Option<HostingUser>>;
     async fn named(&self, db: &Db, name: &str) -> Result<Option<HostingUser>>;
     async fn sole(&self, db: &Db, scope: &AccountScope) -> Result<Option<HostingUser>>;
+    async fn unconfirmed(&self, db: &Db) -> Result<Vec<HostingUser>>;
+    async fn absent(&self, db: &Db) -> Result<Vec<HostingUser>>;
 }
 
 const ACCOUNT_OPTIONS: &str = "keel.account.options";
