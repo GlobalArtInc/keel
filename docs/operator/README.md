@@ -1235,6 +1235,9 @@ or into a template of your own. A `panel/nginx-site.conf.j2` of your own under `
 in force, so compare it with the one of the new version and bring it up to date. Only a site on https
 whose certificate the panel does not hold keeps its file, until you upload that certificate to the panel.
 
+A site with a certificate sends http to https by itself. To keep a site open over http as well, for one
+when a firewall closes port 443, add `set $keel_to_https off;` to the configuration of the site.
+
 nginx opens a site through a link only when the owner of the link owns its target: a site whose directory
 is reached through a link made by root answers 403 or 404 until the link is made again as the hosting
 user, with `runuser -u <user> -- ln -sfn <target> <link>`. The panel names such sites, except those in a

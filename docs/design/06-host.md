@@ -1477,9 +1477,20 @@ answer, puts the row into `error` with its reason, and the orders go on with the
 While the web server is turned off nothing is ordered; the nightly renewal and the turning on take
 the same place in the queue, so one certificate is not ordered twice.
 
+A site with a certificate answers a plain http request with `301` to the same address on https,
+under every name it has. Three kinds of requests stay on http: the check of the directory under
+`/.well-known/acme-challenge/`; one whose `X-Forwarded-Proto` says https, since a proxy in front has
+already ended TLS and the answer would loop; and all of a site whose own lines hold
+`set $keel_to_https off;`. The server block sets that variable before the own lines of the site and
+reads it after them, so a `return` of the site itself goes first, and a request that a `break` or a
+`rewrite … last` of those lines ends stays on http too. The names of the site are not compared with
+those of the certificate: one added after the issue opens with a warning of the browser until
+"Renew now".
+
 A site whose own lines of configuration send http to https, a `return 301 https://…` for one, does
 not open while it has no certificate: https is closed, and the check of the directory over http is
-sent there as well, so nothing is issued. Take that line out until the first certificate is there.
+sent there as well, so nothing is issued. Take that line out: the panel sends http to https itself
+once the certificate is there.
 
 The rules the review of M5 settled for these files: the archive walk goes by descriptor, `openat`
 with `O_NOFOLLOW` one directory at a time, so a link swapped in during a backup is archived as a

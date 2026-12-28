@@ -299,6 +299,7 @@ mod tests {
         let text = "client_max_body_size 64m;\n# a note\nadd_header Content-Security-Policy \"default-src 'self'; img-src *\" always;\nlocation ~ ^/api/(.*)\\.json$ {\n    if ($request_method = POST) {\n        return 405;\n    }\n    rewrite ^/api/(.*)$ /index.php?q=$1 last;\n}\nexpires 30d;\n";
         assert_eq!(server(text).expect("the override passes").len(), 10);
         assert!(server(r"rewrite ^/\w+/(\d+)\.html$ /$1 last;").is_ok());
+        assert!(server("set $keel_to_https off;").is_ok());
         assert!(server("").expect("an empty override").is_empty());
     }
 
