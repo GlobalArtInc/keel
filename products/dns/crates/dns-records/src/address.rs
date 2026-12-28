@@ -9,7 +9,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::{AddressRecords, RecordCount};
 use keel::types::Check;
 
-use crate::functions::{UPDATED, announce, change, publish_after_commit};
+use crate::functions::{DELETED, UPDATED, announce, change, publish_after_commit};
 use crate::record;
 use crate::value::RecordType;
 
@@ -62,6 +62,14 @@ impl AddressRecords for Pointing {
         let mut replaced = 0;
         for id in touched {
             let zone = change(call, &id, now).await?;
+            let mut placed: BTreeSet<String> = record::Entity::find()
+                .filter(record::Column::ZoneId.eq(id.as_str()))
+                .filter(pointing(to))
+                .all(tx)
+                .await?
+                .into_iter()
+                .map(|row| row.name)
+                .collect();
             let rows = record::Entity::find()
                 .filter(record::Column::ZoneId.eq(id))
                 .filter(pointing(from))
@@ -69,6 +77,14 @@ impl AddressRecords for Pointing {
                 .all(tx)
                 .await?;
             for row in rows {
+                replaced += 1;
+                if !placed.insert(row.name.clone()) {
+                    record::Entity::delete_by_id(row.id.as_str())
+                        .exec(tx)
+                        .await?;
+                    announce(call, DELETED, &row, &zone)?;
+                    continue;
+                }
                 let row = record::ActiveModel {
                     id: Set(row.id),
                     value: Set(to.to_string()),
@@ -78,7 +94,6 @@ impl AddressRecords for Pointing {
                 .update(tx)
                 .await?;
                 announce(call, UPDATED, &row, &zone)?;
-                replaced += 1;
             }
             publish_after_commit(call, zone.id)?;
         }

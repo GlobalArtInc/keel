@@ -235,7 +235,8 @@ and the interfaces of bridges and of the ends of containers and virtual machines
 
 **The main one** is the address saved in the setting `host.address.main` while the server still has it.
 Otherwise it is the source address the kernel picks for a route outside, read from a UDP socket that is
-connected and sends nothing; then the first public address, then the first of the list.
+connected and sends nothing; then the first public address, then the first of the list. An IPv4 address
+always comes before an IPv6 one, and only an IPv4 one can be saved as the main one.
 
 **The outside address.** Behind NAT the interfaces do not show the address visitors use, so an
 administrator enters it: the setting `host.address.outside` maps an address of the server to the one
@@ -247,7 +248,9 @@ records when there are any. The `dns_record` module provides `keel_sdk::AddressR
 address)` and `replace(call, from, to)`; without DNS in the composition the form has no such box. `from`
 is the address visitors saw before the change and `to` the one they see after it. Only A records, or AAAA
 for IPv6, whose value is exactly `from` change, in the zones of every account, in the transaction that
-saves the address. The serial of a zone grows once, each record emits `dns.record.updated`, and each zone
+saves the address. Where the name already has a record with `to`, the old record is deleted instead, so
+no two are the same. The serial of a zone grows once, each record emits `dns.record.updated` or
+`dns.record.deleted`, and each zone
 is published after the commit as after an edit of a record. Zones transferred from another server and the
 records of the name servers are not rows of `dns_record` and stay as they are.
 

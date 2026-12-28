@@ -825,6 +825,8 @@ async fn a_new_outside_address_replaces_the_old_one_in_the_records_only_when_ask
             "one.example",
             vec![
                 ("A", "@", inner.clone()),
+                ("A", "@", "203.0.113.10".to_owned()),
+                ("A", "www", inner.clone()),
                 ("A", "www", inner.clone()),
                 ("A", "far", "192.0.2.77".to_owned()),
                 ("TXT", "@", format!("\"{inner}\"")),
@@ -862,6 +864,12 @@ async fn a_new_outside_address_replaces_the_old_one_in_the_records_only_when_ask
         let params = json!({ "id": inner, "outside": outside, "records": records });
         data(&harness.call(Who::Admin, "host.address.edit", params).await);
     };
+    let held = [
+        "one.example A @",
+        "one.example A www",
+        "one.example A www",
+        "two.example A @",
+    ];
     let moved = ["one.example A @", "one.example A www", "two.example A @"];
     let before = serials().await;
     let read = harness
@@ -870,13 +878,15 @@ async fn a_new_outside_address_replaces_the_old_one_in_the_records_only_when_ask
     assert_eq!(data(&read)["recordsOffered"], json!(true));
 
     edit(json!("203.0.113.10"), false).await;
-    assert_eq!(pointing(&inner).await, moved);
+    assert_eq!(pointing(&inner).await, held);
     assert_eq!(serials().await, before);
     edit(Value::Null, false).await;
 
     edit(json!("203.0.113.10"), true).await;
     assert!(pointing(&inner).await.is_empty());
     assert_eq!(pointing("203.0.113.10").await, moved);
+    let deleted = "SELECT count(*)::text FROM keel_outbox WHERE type = 'dns.record.deleted'";
+    assert_eq!(rows(&harness, deleted).await, ["2"]);
     assert_eq!(
         pointing("192.0.2.77").await,
         ["one.example A far", "three.example A @"]

@@ -126,8 +126,10 @@ fn main_first(found: Vec<Found>, saved: Option<IpAddr>, route: Option<IpAddr>) -
             kept.push(one);
         }
     }
+    let saved = saved.filter(IpAddr::is_ipv4);
     kept.sort_by_key(|one| {
         (
+            one.address.is_ipv6(),
             Some(one.address) != saved,
             Some(one.address) != route,
             one.is_point_to_point,
@@ -332,7 +334,7 @@ struct AddressRow {
     state: String,
     outside: Option<String>,
     interface: String,
-    is_main: bool,
+    can_be_main: bool,
 }
 
 impl From<ServerAddress> for AddressRow {
@@ -343,7 +345,7 @@ impl From<ServerAddress> for AddressRow {
             state: state_of(&one).to_owned(),
             outside: one.outside.map(|outside| outside.to_string()),
             interface: one.interface,
-            is_main: one.is_main,
+            can_be_main: one.address.is_ipv4() && !one.is_main,
         }
     }
 }
@@ -442,7 +444,7 @@ fn list(addresses: Arc<Addresses>) -> FunctionDef {
                     .function(MAIN)
                     .params([("id", "$id")])
                     .icon("check")
-                    .hidden_if("isMain == true"),
+                    .hidden_if("canBeMain == false"),
             )
             .action(Action::new("refresh", ActionRole::Refresh))
             .row_actions(["edit", "main"])
@@ -559,6 +561,9 @@ fn main(addresses: Arc<Addresses>) -> FunctionDef {
             let addresses = Arc::clone(&addresses);
             async move {
                 let one = addresses.standing(&call.params().id, call.tx()?).await?;
+                if one.address.is_ipv6() {
+                    return Err(KeelError::not_found(NOT_FOUND));
+                }
                 let value = one.address.to_string();
                 call.invoke(SET, json!({ "key": MAIN_KEY, "value": value }))
                     .await?;
@@ -781,6 +786,16 @@ mod tests {
     }
 
     #[test]
+    fn an_ipv4_address_is_the_main_one_before_any_ipv6() {
+        let all = || vec![found("eth0", "2001:db8::15"), found("eth0", "10.0.0.15")];
+        for saved in [None, Some("2001:db8::15")] {
+            assert_eq!(picked(all(), saved, None), ["10.0.0.15", "2001:db8::15"]);
+        }
+        let v6 = || vec![found("eth0", "2001:db8::15"), found("eth0", "2001:db8::16")];
+        assert_eq!(picked(v6(), Some("2001:db8::16"), None)[0], "2001:db8::15");
+    }
+
+    #[test]
     fn a_point_to_point_address_is_kept_only_as_the_main_one() {
         let all = || vec![line("ppp0", "203.0.113.7"), found("eth0", "10.0.0.15")];
         assert_eq!(
@@ -936,10 +951,20 @@ mod tests {
             states(&page),
             [
                 "10.0.0.15 inside -",
-                "2001:db8::15 spare -",
-                "10.0.0.16 spare -"
+                "10.0.0.16 spare -",
+                "2001:db8::15 spare -"
             ]
         );
+        let offered: Vec<&Value> = page["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["canBeMain"])
+            .collect();
+        assert_eq!(offered, [&json!(false), &json!(true), &json!(false)]);
+        let v6 = json!({ "id": "2001:db8::15" });
+        let refused = harness.call(Who::Admin, MAIN, v6).await;
+        assert_eq!(refused.error().expect("not an IPv4 address").key, NOT_FOUND);
         assert_eq!(page["notice"]["tone"], json!("warning"));
         assert_eq!(page["notice"]["open"]["screen"], json!(EDIT));
         assert_eq!(

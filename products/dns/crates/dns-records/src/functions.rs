@@ -16,6 +16,7 @@ const READ: &str = "dns.zone.read";
 const MANAGE: &str = "dns.zone.manage";
 const SUBJECT: &str = "dns.record";
 pub(crate) const UPDATED: &str = "dns.record.updated";
+pub(crate) const DELETED: &str = "dns.record.deleted";
 const PARENT: &str = "zone_id";
 const ZONES: &str = "dns.zone.options";
 const ADDRESSES: &str = "host.address.options";
@@ -470,7 +471,7 @@ pub(crate) fn delete() -> FunctionDef {
                 .rows_affected;
             for row in &rows {
                 if let Some(zone) = zones.iter().find(|zone| zone.id.to_string() == row.zone_id) {
-                    announce(&call, "dns.record.deleted", row, zone)?;
+                    announce(&call, DELETED, row, zone)?;
                 }
             }
             for zone in zones {
