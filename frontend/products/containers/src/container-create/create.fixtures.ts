@@ -13,6 +13,23 @@ export const NETWORK_CHOICES = {
   more: false,
 };
 
+export const ONE_SERVER = { server: null, severalServers: false };
+
+export const SEVERAL_SERVERS = { server: 'S1', severalServers: true };
+
+export const SERVER_CHOICES = {
+  data: [
+    { value: 'S1', label: 'This server' },
+    { value: 'S2', label: 'app-1' },
+  ],
+  more: false,
+};
+
+export const FAR_NETWORK_CHOICES = {
+  data: [{ value: '01J0000000000000000000000C', label: 'edge' }],
+  more: false,
+};
+
 export const FORBIDDEN = { code: 'forbidden', key: 'keel.error.forbidden' } as const;
 
 export const ACCEPTED = {

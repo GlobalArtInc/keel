@@ -2,9 +2,22 @@ import { okEnvelope, errorEnvelope, withKeel } from '@globalart/keel/testing';
 import type { Envelope } from '@globalart/keel/meta';
 import type { Meta, StoryObj } from '@storybook/angular';
 import en from '../../../../../products/containers/crates/containers-core/i18n/en.json';
-import { CONTAINER_CREATE, NETWORK_OPTIONS, VOLUME_LIST } from './create';
+import {
+  CONTAINER_CREATE,
+  NETWORK_OPTIONS,
+  SERVER_DEFAULTS,
+  SERVER_OPTIONS,
+  VOLUME_LIST,
+} from './create';
 import { ContainersCreateComponent } from './create.component';
-import { FORBIDDEN, NETWORK_CHOICES, VOLUME_PAGE } from './create.fixtures';
+import {
+  FORBIDDEN,
+  NETWORK_CHOICES,
+  ONE_SERVER,
+  SERVER_CHOICES,
+  SEVERAL_SERVERS,
+  VOLUME_PAGE,
+} from './create.fixtures';
 
 const meta: Meta<ContainersCreateComponent> = {
   title: 'Containers/New container',
@@ -21,6 +34,7 @@ function answered(calls: Record<string, Envelope> = {}) {
       calls: {
         [VOLUME_LIST]: okEnvelope(VOLUME_PAGE),
         [NETWORK_OPTIONS]: okEnvelope(NETWORK_CHOICES),
+        [SERVER_DEFAULTS]: okEnvelope(ONE_SERVER),
         ...calls,
       },
     }),
@@ -95,6 +109,14 @@ export const Empty: Story = { decorators: answered() };
 
 export const Filled: Story = {
   decorators: answered(),
+  play: ({ canvasElement }) => fill(canvasElement),
+};
+
+export const SeveralServers: Story = {
+  decorators: answered({
+    [SERVER_DEFAULTS]: okEnvelope(SEVERAL_SERVERS),
+    [SERVER_OPTIONS]: okEnvelope(SERVER_CHOICES),
+  }),
   play: ({ canvasElement }) => fill(canvasElement),
 };
 

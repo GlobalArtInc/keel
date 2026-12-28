@@ -213,6 +213,7 @@
         "networks_unlisted": "The list of networks could not be read: {reason}. The container can still get a network of its own",
         "own_network": "A network of its own",
         "port_local": "Only this server can open the published port, it is not reachable from outside",
+        "port_panel": "The port opens on the address of that server for websites, and only the panel is let in",
         "several_lines": "Several lines",
         "volumes_unlisted": "The list of volumes could not be read: {reason}. Type the name of a volume"
       },
@@ -285,6 +286,7 @@
       "restart.no": "Never",
       "restart.on-failure": "After a failure",
       "secrets": "Secrets",
+      "server": "Server",
       "serverPort": "Port on the server",
       "status": {
         "created": "Created",

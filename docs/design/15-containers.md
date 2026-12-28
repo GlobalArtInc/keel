@@ -1559,8 +1559,15 @@ neither an operation nor a task is made. `containers.network.options` takes the 
 `scope.server` by the same rule and offers nothing for an unknown one. The forms of an image, a volume
 and a network are read with `containers.server.defaults`, which needs no permission beside the level, so
 it closes a form to nobody. It answers `severalServers`, whether there are several and the caller may
-read them, and then `server`, the one of the panel; the field is shown only while it has a value. The
-screen of a new container is a view of its own and does not show the field yet.
+read them, and then `server`, the one of the panel; the field is shown only while it has a value.
+
+The screen of a new container is a view of its own and asks `containers.server.defaults` by itself,
+without waiting for the answer to show the form. With several servers its first field is the server,
+with the one of the panel chosen; without them, and after any refusal or failure of that call, there is
+no field and `server` is not sent. Another choice reads the networks again with it in `scope.server`
+and drops the chosen network, and suggests only the volumes of that server, narrowed by `serverId`.
+For another server the hint of the port says that it opens on the address of that server for websites
+and lets only the panel in.
 
 `containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
 (section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual
