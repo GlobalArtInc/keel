@@ -10,11 +10,14 @@ use keel_containers_servers::api::{Server, Unfit};
 
 pub use keel_registry::{Fault, Host, Login, Refused};
 
+pub use crate::beside::ports_beside;
 pub use crate::known::{known, stacks_underway};
+pub use crate::offers::takes_actions;
 pub use crate::operation::Accepted;
 pub use crate::operation::stack::start_stack;
-pub use crate::ports::server_addresses;
+pub use crate::ports::{may_listen, server_addresses};
 pub use crate::subject::{subject, subject_named, subjects_in, subjects_named};
+pub use crate::text::notes;
 pub use crate::words::Reason;
 
 #[derive(Clone, Debug)]
@@ -52,9 +55,9 @@ pub trait Publications: Send + Sync {
     async fn may_take(
         &self,
         tx: &Db,
-        server: &str,
+        server: &Server,
         container: &str,
-        port: u16,
+        port: &HostPort,
         field: &str,
     ) -> Result<()>;
 
@@ -100,15 +103,15 @@ impl HostPort {
         server.website_at(self.tcp_address())
     }
 
-    pub fn may_have_websites(&self, server: &Server) -> bool {
-        self.tcp_address()
-            .is_some_and(|address| server.may_have_websites_at(address))
+    pub fn is_tcp(&self) -> bool {
+        self.container_port
+            .split_once('/')
+            .is_some_and(|(_, protocol)| protocol == Protocol::Tcp.as_str())
     }
 
     pub fn tcp_address(&self) -> Option<IpAddr> {
-        let (_, protocol) = self.container_port.split_once('/')?;
         let address = self.address.parse::<IpAddr>().ok()?;
-        (protocol == Protocol::Tcp.as_str()).then_some(address)
+        self.is_tcp().then_some(address)
     }
 }
 

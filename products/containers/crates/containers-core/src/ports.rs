@@ -23,10 +23,10 @@ use crate::create::{
     port_without_address,
 };
 use crate::entity::container;
-use crate::offers::{self, OWN, Offers};
+use crate::offers::{self, OWN, Offers, takes_actions};
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
-use crate::page::{address_of, recorded_ports, server_of};
+use crate::page::{address_of, holds_its_ports, ports_there, recorded_ports, server_of};
 use crate::reach::{self, NO_ANSWER, Reach};
 use crate::read;
 use crate::text::{on_row, removing};
@@ -53,6 +53,7 @@ const NOTE_OPEN: &str = "containers.container.port.note.open";
 pub(crate) const SCOPE_CONTAINER: &str = "container";
 const FIELD_ID: &str = "id";
 const FIELD_PORT: &str = "port";
+const FIELD_PORTS: &str = "ports";
 const FIELD_ADDRESS: &str = "address";
 const PAGE: &str = "main";
 pub(crate) const ID_MAX: usize = 128;
@@ -452,6 +453,34 @@ impl Held {
     }
 }
 
+pub async fn may_listen<P>(
+    call: &Call<P>,
+    server: &Server,
+    container: &str,
+    ports: &[HostPort],
+) -> Result<()> {
+    let tx = call.tx()?;
+    let publications = call.require::<dyn Publications>()?;
+    for port in ports {
+        publications
+            .may_take(tx, server, container, port, FIELD_PORTS)
+            .await
+            .map_err(without_field)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn may_wake<P>(
+    call: &Call<P>,
+    server: &Server,
+    row: &container::Model,
+) -> Result<()> {
+    if holds_its_ports(row) {
+        return Ok(());
+    }
+    may_listen(call, server, &row.name, &ports_there(row)?).await
+}
+
 async fn altered<P>(
     call: &Call<P>,
     function: &'static str,
@@ -488,10 +517,11 @@ async fn altered<P>(
             return Err(on_field(KeelError::validation(PORT_CLOSED)));
         }
         let is_new = former.iter().all(|one| place_of(one, site) != place);
-        if is_new && HostPort::at(site, port).may_have_websites(&server) {
+        if is_new || !holds_its_ports(&row) {
             let name = field.unwrap_or(SERVER_PORT);
+            let port = HostPort::at(site, port);
             publications
-                .may_take(tx, &row.server_id, &row.name, number, name)
+                .may_take(tx, &server, &row.name, &port, name)
                 .await
                 .map_err(|error| match field {
                     Some(_) => error,
@@ -504,6 +534,9 @@ async fn altered<P>(
     publications
         .may_change(tx, &row.server_id, &row.name, &wanted)
         .await?;
+    if !holds_its_ports(&row) {
+        may_listen(call, &server, &row.name, &wanted).await?;
+    }
     let mut args = operation::asked_for(&row);
     args["ports"] = serde_json::to_value(&ports)?;
     args["files"] = Value::Null;
@@ -559,9 +592,11 @@ async fn listed<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<Listed>
         return Ok(seen.map(|port| bare(row, port)).collect());
     }
     let ports = read(call, row).await?.ports;
-    let site = server_of(call, row).await?.site();
-    let may =
-        is_changeable(row, &offers::container(row)) && !Busy::now(call).await?.holds_container(row);
+    let server = server_of(call, row).await?;
+    let site = server.site();
+    let may = takes_actions(&server.state)
+        && is_changeable(row, &offers::container(row))
+        && !Busy::now(call).await?.holds_container(row);
     let publications = call.require::<dyn Publications>()?;
     let mut listed = Vec::with_capacity(ports.len());
     for (place, port) in ports.iter().enumerate() {

@@ -3,15 +3,16 @@ use keel::types::ErrorCode;
 use keel_testkit::{Harness, tokio};
 
 use crate::create::{ended, new_digest, reason, stopped_halfway};
-use crate::data;
 use crate::publications::{
     CREATE, DOMAIN, IN_PROGRESS, OP_REVERT, OPERATIONS, PORT_PUBLISHED, PORTS_CHANGED, REVERT,
     SERVER_PORT_TAKEN, asked, at, booted, error, hosted, leads_to, on_field, port, tried,
     with_panel,
 };
 use crate::support::{
-    Agent, Answer, container, done, eventually, hex, id_of, listing, own, refused, rows, running,
+    Agent, Answer, container, done, eventually, hex, id_of, listing, own, polled, refused, rows,
+    running,
 };
+use crate::{data, run};
 
 const LIST: &str = "containers.container.port.list";
 const GET: &str = "containers.container.port.get";
@@ -47,6 +48,10 @@ fn docker() -> Agent {
 }
 
 fn runs(agent: &Agent, digit: char, ports: &[Place]) {
+    runs_beside(agent, digit, ports, (HERE, 8083, 80));
+}
+
+fn runs_beside(agent: &Agent, digit: char, ports: &[Place], of_jobs: Place) {
     let mut api = own("api", digit, true, 1);
     api["record"]["has_previous"] = json!(true);
     let seen = ports.iter();
@@ -54,7 +59,8 @@ fn runs(agent: &Agent, digit: char, ports: &[Place]) {
         seen.map(|(address, number, inside)| port(address, *number, &format!("{inside}/tcp")));
     api["ports"] = seen.collect();
     let mut jobs = own("jobs", 'b', true, 2);
-    jobs["ports"] = json!([port(HERE, 8083, "80/tcp")]);
+    let (address, number, inside) = of_jobs;
+    jobs["ports"] = json!([port(address, number, &format!("{inside}/tcp"))]);
     let mut service = own("site-web", 'e', true, 3);
     service["record"]["stack"] = json!("site");
     service["record"]["service"] = json!("web");
@@ -142,6 +148,23 @@ async fn a_port_is_added_beside_the_former_ones_and_never_to_a_service_of_a_stac
         let page = data(&harness, PAGE, json!({ "id": id })).await;
         assert_eq!(page["canChangePorts"], json!(expected));
     }
+    let before = listed(&harness, "api").await;
+    assert!(before.iter().any(|(_, flags)| flags.contains(&true)));
+    run(
+        harness.db(),
+        "UPDATE containers_server SET state = 'silent'",
+    )
+    .await;
+    let closed = listed(&harness, "api").await;
+    assert!(closed.iter().all(|(_, flags)| *flags == [false; 4]));
+    let page = data(&harness, PAGE, json!({ "id": id })).await;
+    assert_eq!(page["canChangePorts"], json!(false));
+    run(
+        harness.db(),
+        "UPDATE containers_server SET state = 'connected'",
+    )
+    .await;
+    assert_eq!(listed(&harness, "api").await, before);
     assert_eq!(
         refused(&harness, ADD, json!({ "id": service, "port": 82 })).await,
         "containers.container.port.error.in_stack"
@@ -178,6 +201,71 @@ async fn a_port_another_domain_leads_to_is_refused_before_the_agent_is_asked() {
     assert_eq!(field.path, "serverPort");
     assert_eq!(field.key.as_deref(), Some(SERVER_PORT_TAKEN));
     assert_eq!(field.params["domain"], json!(DOMAIN));
+    nothing_is_ordered(&harness, &agent).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_change_does_not_bring_a_stopped_container_up_on_a_port_of_another_domain() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness, "jobs").await;
+    knows(&agent, 'a', &[(HERE, 8083, 80), (HERE, 8082, 81)], None);
+    let there = json!([port(HERE, 8083, "80/tcp"), port(HERE, 8082, "81/tcp")]);
+    let down = format!(
+        "UPDATE containers_container SET running = false, status = 'stopped', ports = '{there}' WHERE name = 'api'"
+    );
+    run(harness.db(), &down).await;
+    let id = api(&harness).await;
+    let of = |number: u16| format!("{id}/{HERE}:{number}/tcp");
+    let file = json!({ "id": id, "name": "app.conf", "target": "/etc/app.conf", "content": "a" });
+    for (function, wanted) in [
+        (ADD, json!({ "id": id, "port": 443, "serverPort": 8443 })),
+        (
+            EDIT,
+            json!({ "id": of(8082), "port": 81, "serverPort": 8090 }),
+        ),
+        (REMOVE, json!({ "id": of(8082) })),
+        ("containers.container.file.add", file),
+    ] {
+        let refused = error(&harness, function, wanted).await;
+        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{function}");
+        assert!(refused.fields.is_empty(), "{refused:?}");
+        assert_eq!(refused.params["domain"], json!(DOMAIN));
+    }
+    let same_place = json!({ "id": of(8083), "port": 82, "serverPort": 8083 });
+    assert_eq!(
+        on_field(&harness, EDIT, same_place).await,
+        at("serverPort", SERVER_PORT_TAKEN)
+    );
+    nothing_is_ordered(&harness, &agent).await;
+
+    makes(&agent, 'c', &[(HERE, 8082, 81)]);
+    data(&harness, REMOVE, json!({ "id": of(8083) })).await;
+    ended(&harness, REMOVE, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_is_not_opened_at_a_former_address_while_a_website_leads_to_it_there() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    runs_beside(&agent, 'a', &PORTS, (PRIVATE, 8082, 80));
+    let tells = |site: &str| {
+        let told = json!({ "addresses": [PUBLIC, PRIVATE], "site": site, "panel_known": true });
+        agent.answers("containers.addresses", Answer::Gives(told));
+    };
+    tells(PRIVATE);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness, "jobs").await;
+    tells("10.0.0.6");
+    polled(&harness).await;
+    let line = format!("{}/127.0.0.1:8082/tcp", api(&harness).await);
+    assert_eq!(
+        on_field(&harness, OPEN, json!({ "id": line, "address": PRIVATE })).await,
+        at("address", SERVER_PORT_TAKEN)
+    );
     nothing_is_ordered(&harness, &agent).await;
     harness.finish().await;
 }

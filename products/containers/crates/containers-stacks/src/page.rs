@@ -128,6 +128,7 @@ pub(crate) fn get() -> FunctionDef {
             let lang = call.principal().lang.as_str();
             let members = sight.members(&row.name);
             let is_free = !sight.is_busy(&row.name);
+            let may_act = is_free && sight.is_connected;
             let is_running = members
                 .iter()
                 .any(|one| one.is_running && one.status != UNKNOWN);
@@ -149,10 +150,10 @@ pub(crate) fn get() -> FunctionDef {
                 variables: stored.variables.into_iter().map(variable_row).collect(),
                 files: files.collect::<Result<_>>()?,
                 operation: sight.underway.map(operation),
-                can_start: is_free && is_down,
-                can_stop: is_free && is_running,
-                can_restart: is_free && is_running,
-                can_remove: is_free && !is_draft,
+                can_start: may_act && is_down,
+                can_stop: may_act && is_running,
+                can_restart: may_act && is_running,
+                can_remove: may_act && !is_draft,
                 can_delete: is_free && is_draft,
                 id: row.id,
                 server: row.server_id,

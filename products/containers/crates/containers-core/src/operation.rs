@@ -15,7 +15,7 @@ use keel::sdk::{TaskHandle, TaskStop};
 use keel::types::{ErrorCode, Scope, TaskLink, TaskState, TaskTitle};
 use keel_containers_rules::names::{Digest, ImageRef, Name};
 use keel_containers_rules::spec::Spec;
-use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
+use keel_containers_servers::api::{Server, Servers, is_agent_answering};
 use keel_host::api::Host;
 use keel_system::cron::api::{JobRun, JobRunExt};
 use keel_system::tasks::api::Drain;
@@ -28,6 +28,7 @@ use crate::create::{self, Creation, Values};
 use crate::entity::{Names, container, operation};
 use crate::files;
 use crate::jobs::{BUSY, OTHER};
+use crate::offers::takes_actions;
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, Poller, Voice};
 use crate::ports;
@@ -347,7 +348,7 @@ fn is_open_to(order: &Order) -> Result<()> {
     let is_open = if order.op == ops::ENGINE_RESTART {
         is_agent_answering(state)
     } else {
-        state == STATE_CONNECTED
+        takes_actions(state)
     };
     if is_open {
         Ok(())

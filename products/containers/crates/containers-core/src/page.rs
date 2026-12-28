@@ -15,11 +15,12 @@ use crate::busy::Busy;
 use crate::clean;
 use crate::container::{self as listed, READ};
 use crate::entity::{container, volume};
-use crate::offers::{self, Offers};
+use crate::offers::{self, Offers, takes_actions};
 use crate::ops;
 use crate::ports::is_changeable;
 use crate::reach::{NO_ANSWER, Reach, is_reachable};
 use crate::read;
+use crate::store::RESTARTING;
 use crate::terminal::{self, OFF_SERVER, Offer};
 use crate::text::say;
 use crate::wire::{ContainerDetail, Mount, Port};
@@ -189,7 +190,8 @@ pub(crate) fn get() -> FunctionDef {
             let server = server_of(&call, &row).await?;
             let texts = call.require::<dyn Texts>()?;
             let lang = call.principal().lang.as_str();
-            let may = if Busy::now(&call).await?.holds_container(&row) {
+            let is_held = Busy::now(&call).await?.holds_container(&row);
+            let may = if is_held || !takes_actions(&server.state) {
                 Offers::default()
             } else {
                 offers::container(&row)
@@ -392,6 +394,20 @@ pub(crate) fn recorded_ports(row: &container::Model) -> Vec<Port> {
         tracing::warn!(container = row.name, %error, "the recorded ports are not read");
         Vec::new()
     })
+}
+
+pub(crate) fn holds_its_ports(row: &container::Model) -> bool {
+    row.running && row.status != RESTARTING
+}
+
+pub(crate) fn ports_there(row: &container::Model) -> Result<Vec<HostPort>> {
+    let ports: Vec<Port> = serde_json::from_value(row.ports.clone())?;
+    let ports = ports.into_iter().map(|port| HostPort {
+        address: port.address,
+        server_port: port.server_port,
+        container_port: port.container_port,
+    });
+    Ok(ports.collect())
 }
 
 fn stays_down(row: &container::Model, detail: &ContainerDetail) -> bool {

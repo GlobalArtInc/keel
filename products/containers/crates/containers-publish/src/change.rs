@@ -2,7 +2,8 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set,
 };
-use keel_containers_core::api::{Subject, subject, subject_named};
+use keel::sdk::system::Caller;
+use keel_containers_core::api::{Subject, ports_beside, subject, subject_named};
 use keel_containers_servers::api::{Server, Servers, Unfit};
 
 use crate::api::{
@@ -34,6 +35,7 @@ pub(crate) const PORT_LEAVING: &str = "containers.publication.error.port_leaving
 const PORT_TCP: &str = "containers.publication.error.port_tcp";
 const PORT_MISSING: &str = "containers.publication.error.port_missing";
 const PORT_ADDRESS: &str = "containers.publication.error.port_address";
+const PORT_TAKEN: &str = "containers.refusal.port_taken";
 const NO_ADDRESS: &str = "containers.publication.error.address";
 const NO_USER: &str = "containers.publication.hint.no_user";
 
@@ -525,7 +527,7 @@ async fn opening<P>(
             .param("port", asked)
     };
     let port = port::inside(asked).ok_or_else(|| on_port(PORT_TCP))?;
-    let target = port::tcp(&found.ports, &server)
+    let best = port::tcp(&found.ports, &server)
         .remove(&port)
         .ok_or_else(|| on_port(PORT_MISSING))?
         .map_err(|unfit| match unfit {
@@ -534,6 +536,24 @@ async fn opening<P>(
             }
             Unfit::Unconfirmed | Unfit::Changed | Unfit::PanelUnknown => refused(key_of(unfit)),
         })?;
+    let websites = call.require::<dyn Websites>()?;
+    let caller = call.require::<dyn Caller>()?;
+    let targets = port::targets(&found.ports, port, &server);
+    let mut fit = port::all_admitted(websites.as_ref(), caller.as_ref(), targets).await?;
+    if fit.is_empty() {
+        fit.push(best);
+    }
+    let best = fit[0].clone();
+    if found.is_running {
+        return Ok(Opening { port, target: best });
+    }
+    let beside = ports_beside(call, &server, &found.name).await?;
+    let Some(target) = port::first_free(fit, &beside)? else {
+        let number = port::on_server(&best)?;
+        return Err(KeelError::conflict(PORT_TAKEN)
+            .field(FIELD_PORT)
+            .param("port", number.to_string()));
+    };
     Ok(Opening { port, target })
 }
 

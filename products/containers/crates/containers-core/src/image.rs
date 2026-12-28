@@ -5,7 +5,7 @@ use keel::sdk::system::Texts;
 use crate::actions::{IMAGE_PULL, IMAGE_REMOVE};
 use crate::busy::{self, Busy};
 use crate::entity::image;
-use crate::offers;
+use crate::offers::{self, OpenServers};
 use crate::text::{notes, on_row, removing, say, some_names};
 
 const LIST: &str = "containers.image.list";
@@ -41,11 +41,13 @@ impl ListSource for Images {
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let busy = Busy::now(call).await?;
+        let open = OpenServers::now(call).await?;
         let data = page
             .data
             .into_iter()
             .map(|row| Listed {
                 can_remove: offers::image(&row)
+                    && open.has(&row.server_id)
                     && !busy.holds_any(&row.server_id, &busy::names_of(&row)),
                 repository: match (row.repository.as_str(), row.tag) {
                     ("", _) => say(texts.as_ref(), lang, "containers.image.unnamed", json!({})),
@@ -115,7 +117,7 @@ pub(crate) fn list() -> FunctionDef {
             )
             .row_actions(["remove"])
             .empty("containers.image.empty", Some("pull"))
-            .invalidate_on(["containers.image.*"]))
+            .invalidate_on(["containers.image.*", "containers.server.*"]))
         .default_sort("repository", SortDir::Asc)
         .source(Images)
 }

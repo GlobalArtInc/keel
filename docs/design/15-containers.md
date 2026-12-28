@@ -1076,6 +1076,10 @@ compares it with the one on the screen before confirming the server.
   text of a program.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
+- **Buttons follow the refusal.** Containers, images, volumes, networks and Compose stacks of a
+  server that is not `connected` offer no action that the same rule would refuse with
+  `containers.server.error.not_connected`; restarting the engine asks only that the agent answers,
+  and deleting a draft asks nothing of the server.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is
   back the panel asks by the operation number. An update whose step has not changed for 16 minutes is
   also shown as unknown: the longest step, the health check, takes up to 15.
@@ -1187,7 +1191,8 @@ found it. So another image does not ask again about a port that is open, while a
 does. The container is looked at and not the applied text, because after an apply that failed half way
 the text still names a port the container no longer opens, and going back to that text would open it
 without a question. A stopped container opens nothing, so its ports are asked about again when it is
-made again. Starting it as it is asks nothing: its ports were agreed to when it was made.
+made again. Starting it as it is needs no new consent: its ports were agreed to when it was made. Whether a
+website of another container leads to one of them is asked all the same (section 18).
 
 Applying with a list that is not empty needs `open: true`; without it the apply is refused with
 `containers.stack.error.opens`, which names the addresses, and nothing begins. The list is part of the
@@ -1304,7 +1309,9 @@ is built from the address of that port.
   on the panel server it is the panel server itself.
 
 If a container opens one port inside at both addresses of the panel server, a website is led to the one
-at `127.0.0.1`. An ordinary installation tells no other address, so there nothing else ever fits.
+at `127.0.0.1`, and of several at one address to the lowest. A port KeelPanel does not admit, such as
+3306, is passed over for the next one that fits; when it admits none, the refusal is about the first. An
+ordinary installation tells no other address, so there nothing else ever fits.
 
 A port that does not fit is refused with the reason. For another server these come first, whatever the
 port: nobody confirmed the address (`address_unconfirmed`, a loopback and a public one included), the
@@ -1324,7 +1331,13 @@ What happens when the address changes depends on the server.
   `address_changed` is never answered there.
 
 On either server the port stays taken while a website leads to it, at a former address too: the question
-who holds a port asks for the server and the number and not for the address.
+who holds a port asks for the server and the number and not for the address when the port is to stand
+where a website may lead, at `127.0.0.1`, `site_told` or `site_address`. A TCP port at any other address,
+a former one or a public one, is taken only while a website of another container leads to that very
+address and number: a stopped container does not hold its port. Two containers therefore share a number at
+two addresses. A number held after a website moved (below) counts only where a website may lead, since it
+is kept without its address. `Publications::may_take` tells the two cases apart for everyone who asks. A
+UDP port is never taken, as no website leads to one.
 
 A port described without an address stands on `site_told`, or on `127.0.0.1` while nothing is told,
 because the agent puts it there, and the panel compares, shows and names it at that address. Such a port
@@ -1344,6 +1357,14 @@ with its field renamed to the one of the form (`target` is `port`).
   a website may lead to (above). A port elsewhere is refused with the address it should be at
   (`port_address`), `127.0.0.1` on the server of the panel. Ports the server needs itself are refused
   by KeelPanel, which `hosting.site.admitted` answers beforehand.
+- A container that does not run is not published on a port another container of the server has at that
+  address or at every one (`containers.refusal.port_taken`): the domain would lead to that one. The other
+  one is of any kind and runs by the last reading, or an operation under way, or newer than that reading,
+  is to bring it up: then its ports of the last reading count and those written in the order. If the port
+  inside comes out at several addresses, the website is led to the first that is admitted and free. Known
+  limits: the order of `containers.container.revert` does not name the ports of the previous version, and a
+  port without an address that a repeated `.update` or `.file.*` moves to a new address of the server is
+  counted at the former one.
 - While an operation on the container is under way, one on its stack included, `create` and `edit` are
   refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
   publication would pass that check by. An operation of either kind that did not succeed
@@ -1389,9 +1410,19 @@ with its field renamed to the one of the form (`target` is `port`).
   that port, a `leaving` one has not rested its 60 seconds, or the port is held for another container.
   With KeelPanel off a website that is not known to be gone keeps the port, and the answer says to turn
   KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
-  port of every service it is to make that stands where a website may lead, under the same lock. That is
-  `127.0.0.1`, `site_told` and `site_address`: while the last two differ, websites still lead to the
-  former one.
+  port of every service it is to make, under the same lock, and at an address where no website may lead only a
+  website that leads to that very address counts (above).
+- A container that does not run holds no port, so whatever starts it asks `may_take` for every TCP port it
+  is to have, under the lock of the server: `containers.container.start`, `.update`,
+  `containers.container.port.*`, `containers.container.file.*`, `containers.stack.start`, and an apply for a
+  service it starts as it is. The refusal names the domain and the port. A container that runs, by the last
+  reading of the server, has its ports already and is not asked about: `containers.container.restart` and
+  `containers.stack.restart` begin only for one that runs. One in the state `restarting` does not hold its
+  port, though it is about to: its neighbours are refused that port, and it counts as one that does not run
+  when it is started again, changed, published or followed. The functions of a stack still take it for one
+  that runs and do not ask, a known limit. Nobody is asked when a container comes up without the panel: the agent starts a
+  fallen one again and those with `want: running` after a boot or a restart of the engine, and a person may
+  start one past Keel. That is a known limit.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.
@@ -1409,7 +1440,7 @@ with its field renamed to the one of the form (`target` is `port`).
   lock.
 - `containers.container.revert` brings the previous version back with the ports it had, so once the
   ports it opens are confirmed (section 9) it asks the same as an apply: `may_change` with all those
-  ports, then `may_take` for every TCP port where a website may lead, under the lock of the server. The
+  ports, then `may_take` for every TCP port, under the lock of the server. The
   ports come from the agent (`containers.get`), which is asked before the transaction; what a caller
   sends in their place is overwritten. When the agent does not answer, its refusal is passed on and no operation is
   put. When it knows no previous version, or the container is not the one it told of, the answer is
@@ -1417,15 +1448,16 @@ with its field renamed to the one of the form (`target` is `port`).
   server is told to change it. The containers are read before the operation is closed and again after
   it: between its end and the reading nobody can publish a port that is gone.
 - The functions `containers.container.port.*` ask the same way: `may_change` with the whole new list and
-  `may_take` for a port that is new where a website may lead. A published port is therefore neither
-  removed, nor opened to the internet, nor given another port inside (`port_published`); unpublish it
-  first. It may
+  `may_take` for a TCP port that is new, or for every one when the container does not run. A published
+  port is therefore neither removed, nor opened to the internet, nor given another port inside
+  (`port_published`); unpublish it first. It may
   get another port of the server, and the website follows it after the operation. When the new container
   does not come up, the website stays where it was.
-- The functions `containers.container.file.*` ask nothing: the ports stay as they are, and the website
-  is not moved. It does not answer while the container is made again.
-- A repeat with the same container, port, domain and user answers the publication there is. Another
-  domain on the same port is refused on `port`.
+- The functions `containers.container.file.*` ask nothing of a container that runs: the ports stay as they
+  are, and the website is not moved. It does not answer while the container is made again.
+- A repeat with the same container, port, domain and user answers the publication there is, unless it would
+  be refused now, as while the container is down and another one has its port. Another domain on the same
+  port is refused on `port`.
 - Deleting a container, whoever made or changed it, while its name on that server is published is
   refused with the domains (`containers.publication.error.unpublish_first`) unless the call has
   `unpublish: true`. With it every website of the container is withdrawn in the transaction of that
@@ -1694,7 +1726,7 @@ publications whose port is gone:
 | Member | Meaning |
 |--------|---------|
 | `id`, `container`, `port` | `<container>:<port>`, the container, the port inside such as `8080/tcp` |
-| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: the one a website may lead to if there are several, at `127.0.0.1` before the others, null when the port is gone |
+| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: for a published port the one its website leads to, while the container has it; otherwise the one a website would be led to if there are several, at `127.0.0.1` before the others, null when the port is gone |
 | `forWebsites` | that a website may lead to this `address`: the port is not open to the world, and on another server the address is a confirmed one. Every port of `containers.container.get` has the same member |
 | `publication`, `domain`, `url` | null while the port is not published; `url` is null too when the website cannot be opened |
 | `state` | `active`, `waiting` or `error` |
