@@ -11,6 +11,7 @@ const OWN: &str = "containers";
 const CLASSES: &str = "classes";
 pub(crate) const SITE_ADDRESS: &str = "site_address";
 pub(crate) const PANEL_ADDRESSES: &str = "panel_addresses";
+pub(crate) const SHARED_IDS: &str = "shared_ids";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Fault {
@@ -27,7 +28,7 @@ pub(crate) enum Fault {
     #[error(
         "the policy is not laid out the way this command can change; write this into the class containers by hand and run it again:\n\n{0}"
     )]
-    Users(String),
+    Field(String),
     #[error(
         "the policy is not laid out the way this command can change; write this into the class containers by hand and then run systemctl try-restart keel-containers.service keel-privileged.service:\n\n{0}"
     )]
@@ -46,6 +47,14 @@ impl Field {
             name: SITE_USERS,
             line: site_users(users),
             after_value: after_range,
+        }
+    }
+
+    fn shared_ids(are_accepted: bool) -> Self {
+        Self {
+            name: SHARED_IDS,
+            line: format!("{SHARED_IDS}: {}", shared_ids(are_accepted)),
+            after_value: after_word,
         }
     }
 
@@ -122,7 +131,7 @@ pub(crate) fn text(kind: Kind, accepts_shared_ids: bool, users: Ids, indent: usi
         (2, format!("{CLASSES}:")),
         (4, format!("{OWN}:")),
         (6, format!("engine: {engine}")),
-        (6, format!("shared_ids: {shared_ids}")),
+        (6, format!("{SHARED_IDS}: {shared_ids}")),
         (6, site_users(users)),
     ];
     lines
@@ -132,10 +141,17 @@ pub(crate) fn text(kind: Kind, accepts_shared_ids: bool, users: Ids, indent: usi
 }
 
 pub(crate) fn with_site_users(policy: &str, users: Ids) -> Result<String, Fault> {
-    let field = Field::site_users(users);
+    with_one(policy, Field::site_users(users))
+}
+
+pub(crate) fn with_shared_ids(policy: &str, are_accepted: bool) -> Result<String, Fault> {
+    with_one(policy, Field::shared_ids(are_accepted))
+}
+
+fn with_one(policy: &str, field: Field) -> Result<String, Fault> {
     let root = root(policy)?;
     let changed = class_of(root.as_ref()).and_then(|class| with_field(policy, class, &field));
-    changed.ok_or(Fault::Users(field.line))
+    changed.ok_or(Fault::Field(field.line))
 }
 
 pub(crate) fn with_addresses(policy: &str, fields: &[Field]) -> Result<String, Fault> {
@@ -180,10 +196,20 @@ fn after_range(value: &str) -> Option<&str> {
     inside[end..].strip_prefix('}')
 }
 
+fn after_word(value: &str) -> Option<&str> {
+    let left = after_scalar(value, |one| one.is_ascii_alphabetic())?;
+    let ends = |one: char| one.is_whitespace() || matches!(one, ',' | '}');
+    left.chars().next().is_none_or(ends).then_some(left)
+}
+
 fn after_address(value: &str) -> Option<&str> {
+    after_scalar(value, is_of_address)
+}
+
+fn after_scalar(value: &str, is_inside: fn(char) -> bool) -> Option<&str> {
     let quote = value.chars().next().filter(|first| "\"'".contains(*first));
     let inside = quote.map_or(Some(value), |quote| value.strip_prefix(quote))?;
-    let left = inside.trim_start_matches(is_of_address);
+    let left = inside.trim_start_matches(is_inside);
     if left.len() == inside.len() {
         return None;
     }
@@ -327,13 +353,49 @@ mod tests {
         text(Kind::Podman, false, users(), indent)
     }
 
+    fn class(inside: &str) -> String {
+        format!(
+            "# тест\npolicy:\n  products:\n    containers:\n      classes:\n        containers: {inside}\n"
+        )
+    }
+
+    #[test]
+    fn the_answer_about_shared_user_numbers_is_changed_in_its_place_or_added() {
+        for (before, after) in [
+            (
+                "\n          engine: docker\n          shared_ids:  refuse  # т",
+                "\n          engine: docker\n          shared_ids: accept  # т",
+            ),
+            (
+                "{ shared_ids: refuse, engine: docker }",
+                "{ shared_ids: accept, engine: docker }",
+            ),
+            ("{shared_ids: refuse}", "{shared_ids: accept}"),
+            (
+                "\n          shared_ids: \"refuse\"  # т",
+                "\n          shared_ids: accept  # т",
+            ),
+            ("{shared_ids: 'refuse'}", "{shared_ids: accept}"),
+            (
+                "\n          engine: docker",
+                "\n          shared_ids: accept\n          engine: docker",
+            ),
+        ] {
+            let changed = with_shared_ids(&class(before), true).unwrap();
+            assert_eq!(changed, class(after));
+        }
+        for inside in [
+            "{ engine: docker }",
+            "\n          shared_ids: &a refuse",
+            "\n          shared_ids:\n            refuse",
+        ] {
+            let refused = with_shared_ids(&class(inside), true);
+            assert!(matches!(refused, Err(Fault::Field(_))), "{inside:?}");
+        }
+    }
+
     #[test]
     fn the_user_numbers_of_the_sites_are_changed_or_added_and_nothing_else_is() {
-        let class = |inside: &str| {
-            format!(
-                "# тест\npolicy:\n  products:\n    containers:\n      classes:\n        containers: {inside}\n"
-            )
-        };
         let old = "site_users: { from: 1, to: 2 }";
         let new = "site_users: { from: 100000, to: 165535 }";
         for (before, after) in [
@@ -358,7 +420,7 @@ mod tests {
             "\n          \"site_users\": { from: 1, to: 2 }",
         ] {
             let refused = with_site_users(&class(inside), users());
-            assert!(matches!(refused, Err(Fault::Users(_))), "{inside:?}");
+            assert!(matches!(refused, Err(Fault::Field(_))), "{inside:?}");
         }
     }
 

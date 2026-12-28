@@ -97,6 +97,10 @@ pub(crate) fn closed_by_engine(
     }
 }
 
+pub(crate) fn can_hold_closed(steps: &[Rights], owner: u32) -> Result<(), Error> {
+    reach_closed(steps, owner, |step| step.is_closed_by_engine(owner, None)).map(|_| ())
+}
+
 fn reach_closed(
     steps: &[Rights],
     owner: u32,
@@ -194,6 +198,19 @@ mod tests {
                 Some(format!("chmod {change} /data")),
                 "{mode:o}"
             );
+        }
+    }
+
+    #[test]
+    fn a_closed_directory_is_made_only_where_nobody_can_swap_it() {
+        for (uid, mode, is_fit) in [
+            (0, 0o755, true),
+            (0, 0o1777, true),
+            (0, 0o777, false),
+            (1000, 0o755, false),
+        ] {
+            let steps = [step("/", 0, 0, 0o755), step("/data", uid, 0, mode)];
+            assert_eq!(can_hold_closed(&steps, 0).is_ok(), is_fit, "{uid} {mode:o}");
         }
     }
 

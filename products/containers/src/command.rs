@@ -74,6 +74,12 @@ fn run(args: &[OsString]) -> ExitCode {
 
 fn set_up(asked: Asked) -> Result<(), crate::setup::Fault> {
     as_root()?;
+    if asked.json {
+        let mut note = |line: &str| eprintln!("{line}");
+        let answer = Setup::new("/".into(), asked, &mut ask, &mut note).answer()?;
+        println!("{answer}");
+        return Ok(());
+    }
     Setup::new("/".into(), asked, &mut ask, &mut |line: &str| {
         println!("{line}")
     })
@@ -128,6 +134,7 @@ mod tests {
         assert_eq!(code(&["address", "--help"]), ExitCode::SUCCESS);
         assert_eq!(code(&["address"]), ExitCode::from(2));
         assert_eq!(code(&["address", "--site=localhost"]), ExitCode::from(2));
+        assert_eq!(code(&["setup", "--json"]), ExitCode::from(2));
         assert_eq!(code(&[]), ExitCode::from(2));
     }
 }
