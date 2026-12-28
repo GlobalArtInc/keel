@@ -23,14 +23,14 @@ use crate::functions::INCOMPLETE;
 use crate::run::{SITE_ROW, origin};
 
 const PLAN: &str = "hosting.backup.rebuild.plan";
-const TAKEN: &str = "hosting.backup.rebuild.reason.taken";
+pub(super) const TAKEN: &str = "hosting.backup.rebuild.reason.taken";
 const HOME: &str = "hosting.backup.rebuild.reason.home";
 const SUSPENDED: &str = "hosting.backup.rebuild.reason.suspended";
 const HELD: &str = "hosting.backup.rebuild.reason.held";
 pub(super) const NONE: &str = "hosting.backup.rebuild.reason.none";
-const SEALED: &str = "hosting.backup.rebuild.reason.sealed";
+pub(super) const SEALED: &str = "hosting.backup.rebuild.reason.sealed";
 const STORAGE: &str = "hosting.backup.rebuild.reason.storage";
-const POSTGRES: &str = "hosting.backup.rebuild.reason.postgres";
+pub(super) const POSTGRES: &str = "hosting.backup.rebuild.reason.postgres";
 pub(super) const PHP: &str = "hosting.backup.rebuild.reason.php";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -91,6 +91,8 @@ pub(super) struct Planned {
     pub(super) outlook: Outlook,
     pub(super) reasons: Vec<Reason>,
     pub(super) copy: Option<Chosen>,
+    #[serde(skip)]
+    pub(super) storage: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -105,6 +107,7 @@ struct Found {
     bytes: Option<u64>,
     is_away: bool,
     barred: Option<Reason>,
+    storage: Option<String>,
 }
 
 struct Shelves {
@@ -134,6 +137,12 @@ impl Reason {
             Hurdle::Home(path) => Self::new(HOME, json!({ "path": path })),
             Hurdle::Suspended => Self::new(SUSPENDED, json!({})),
         }
+    }
+}
+
+impl Reason {
+    pub(super) fn params(&self) -> &Value {
+        &self.params
     }
 }
 
@@ -199,6 +208,7 @@ impl Shelves {
                     bytes,
                     is_away: false,
                     barred: None,
+                    storage: None,
                 });
             }
             let Some(copy) = self.copies.get(&row.id) else {
@@ -211,9 +221,8 @@ impl Shelves {
             if row.digest.is_none() {
                 continue;
             }
-            let barred = self
-                .storages
-                .get(&copy.storage_id)
+            let storage = self.storages.get(&copy.storage_id);
+            let barred = storage
                 .filter(|storage| storage.state == StorageState::Down)
                 .map(|storage| Reason::new(STORAGE, json!({ "name": storage.name })));
             return Ok(Found {
@@ -221,10 +230,16 @@ impl Shelves {
                 bytes: Some(copy.bytes),
                 is_away: true,
                 barred,
+                storage: storage.map(|storage| storage.name.clone()),
             });
         }
         match sealed {
             Some(row) => Ok(Found {
+                storage: self
+                    .copies
+                    .get(&row.id)
+                    .and_then(|copy| self.storages.get(&copy.storage_id))
+                    .map(|storage| storage.name.clone()),
                 row,
                 bytes: None,
                 is_away: true,
@@ -405,6 +420,7 @@ pub(super) async fn plan<P>(
             outlook: Outlook::Ready,
             reasons: Vec::new(),
             copy: None,
+            storage: None,
         };
         if is_gone {
             one.bar(Reason::new(NONE, json!({})));
@@ -423,6 +439,7 @@ pub(super) async fn plan<P>(
                 outlook: Outlook::Ready,
                 reasons: Vec::new(),
                 copy: None,
+                storage: None,
             });
         }
     }
@@ -467,8 +484,10 @@ pub(super) async fn plan<P>(
             bytes,
             is_away,
             barred,
+            storage,
         } = found;
         let one = &mut planned[index];
+        one.storage = storage;
         let claimed = claimed.entry(one.user.clone()).or_default();
         if let Some(reason) = barred {
             claimed.hold(&row);

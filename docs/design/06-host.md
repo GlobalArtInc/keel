@@ -1776,6 +1776,29 @@ job.
 The task has the rights of who started it, limited to these three repairs and to itself. It shares the
 queue `hosting.backup`, so no backup and no restore by hand runs beside it.
 
+**The screens of a restore.** `hosting.backup.rebuild.list`, for administrators, has a row for every site and
+every user without sites that waits for its restore or came back with the last one: the rows of the table and
+those the plan finds without a row. `state` is `ready`, `short` or `barred` of the plan for a row in
+`waiting`, else the state of the row. `reason` holds the reasons of the plan, the step of a `running` row, the
+error of a `failed` one, or what is missing of a `partial` one. `copyAt` and `bytes` are those of the backup
+of the row, of the copy of the plan, or else of the newest backup of the site. One notice stands above the
+list, the first of these that applies: a task goes on (its link opens the task), a site failed, a site can come
+back, the copies do not open (with `keel backup fetch`), sites are back. The buttons of the second and third
+run the action `rebuild` of the list, which is `hosting.backup.rebuild` with the confirmation of
+`hosting.backup.rebuild.preview`. A row that is back in part also has `again`, the same function and
+confirmation with the `site` of the row, and `accept`, `hosting.backup.rebuild.accept`.
+
+`hosting.backup.rebuild.preview`, for administrators, says what a press creates and brings back, the dates of
+the copies, which sites come back in part and which do not and why, naming two sites and counting the rest,
+in at most six lines. While a site is back in part it offers the parameter `partial` as a mark, with what a
+press with it does. It is refused with `hosting.backup.rebuild.error.none` when there is nothing to take.
+
+Both functions take an optional `site`. With it a press takes the row of this site alone, also one that is back
+in part and without `partial`; the sites that are not taken keep their databases held, as in any other press.
+The confirmation names the site, the date of its copy and the databases that are replaced, or is a refusal with
+the reason when the plan bars the site. A site without a row is `hosting.backup.rebuild.error.gone`, one that is
+already back `hosting.backup.rebuild.error.none`.
+
 **Back from the storage.** A restore and a download look for the archive on this server first. When it is
 not there, they take the copy of this backup in the state `stored`, also when the row still says `local`,
 because the file can be gone before the row changes. Only a file that was not found is missing; one that
@@ -1840,6 +1863,8 @@ number of queries does not depend on the number of sites. `state` is the first o
 
 | `state` | When |
 |---|---|
+| `lost` | the site waits for its restore and there is nothing to restore it from |
+| `absent` | the site waits for its restore |
 | `failed` | the last attempt ended with an error |
 | `unsent` | the plan names a storage, which was to get the newest ready backup, but the copy is in `error` or could not be handed over |
 | `waiting` | the plan names a storage, and the copy of the newest ready backup is queued after an error, or its storage does not work |
@@ -1853,8 +1878,12 @@ number of queries does not depend on the number of sites. `state` is the first o
 `lastAt`, `places` and `size` are those of the newest ready backup, one that is whole on the server or
 in the storage, and `copies` counts the ready ones, so a backup that lies nowhere is not counted. The
 rows come in the order of the table, only with `off` at the end, and then by domain. The filter of
-`state` takes `attention`, which is `failed`, `unsent`, `waiting` and `incomplete`, `off`, any other
-state and `all`.
+`state` takes `attention`, which is `lost`, `absent`, `failed`, `unsent`, `waiting` and `incomplete`, `off`,
+any other state and `all`. While sites wait, an administrator gets a warning that opens
+`hosting.backup.rebuild.list` as long as a restore is under way or could bring a site back, and reads in
+`reason` why a site does not come back; the footer counts the sites that wait and those with nothing to
+restore from. When that warning does not apply and sites are back in part, an administrator gets one that says
+how many and opens the same list.
 The footer counts all sites the caller sees, whatever the filter: in order are `ok`, `running` and
 `sending`, and the sites in `first` are named apart when there are any. While the rule is off or
 missing and a site without an exception is `off`, an administrator gets a warning that opens

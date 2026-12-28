@@ -9,9 +9,9 @@ use super::{DONE, finished, still_missing};
 use crate::run::origin;
 use crate::seat::Voice;
 
-const ACCEPT: &str = "hosting.backup.rebuild.accept";
-const PREVIEW: &str = "hosting.backup.rebuild.accept.preview";
-const GONE: &str = "hosting.backup.rebuild.error.gone";
+pub(super) const ACCEPT: &str = "hosting.backup.rebuild.accept";
+pub(super) const PREVIEW: &str = "hosting.backup.rebuild.accept.preview";
+pub(super) const GONE: &str = "hosting.backup.rebuild.error.gone";
 const NOT_PARTIAL: &str = "hosting.backup.rebuild.error.not_partial";
 const TITLE: &str = "hosting.backup.rebuild.accept.title";
 const BANNER: &str = "hosting.backup.rebuild.accept.banner";

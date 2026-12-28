@@ -1,0 +1,398 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.rebuild.list",
+  "module": "hosting_backup",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_HostingBackupRebuildRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingBackupRebuildRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "HostingBackupRebuildRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domain": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/$defs/HostingBackupRebuildStanding"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "type": "string"
+          },
+          "copyAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "domain",
+          "state",
+          "user",
+          "partial",
+          "icon"
+        ]
+      },
+      "HostingBackupRebuildStanding": {
+        "type": "string",
+        "enum": [
+          "failed",
+          "running",
+          "queued",
+          "partial",
+          "done",
+          "barred",
+          "short",
+          "ready"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.backup.rebuild.list.title",
+    "search": [
+      "domain"
+    ],
+    "columns": [
+      {
+        "key": "domain",
+        "type": "text",
+        "sortable": true,
+        "primary": true,
+        "icon_from": "icon"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "barred": "danger",
+          "done": "success",
+          "failed": "danger",
+          "partial": "warning",
+          "queued": "neutral",
+          "ready": "info",
+          "running": "info",
+          "short": "warning"
+        }
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "message": true
+      },
+      {
+        "key": "user",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "copyAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "bytes",
+        "type": "bytes",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "refresh",
+        "role": "refresh"
+      },
+      {
+        "id": "rebuild",
+        "role": "button",
+        "function": "hosting.backup.rebuild",
+        "confirm": {
+          "from": "hosting.backup.rebuild.preview"
+        },
+        "notice_only": true
+      },
+      {
+        "id": "copies",
+        "role": "button",
+        "screen": "hosting.backup.site.list",
+        "icon": "archive",
+        "params": {
+          "site": "$site"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "site"
+          }
+        },
+        "row_only": true
+      },
+      {
+        "id": "again",
+        "role": "button",
+        "function": "hosting.backup.rebuild",
+        "icon": "history",
+        "params": {
+          "site": "$site"
+        },
+        "confirm": {
+          "from": "hosting.backup.rebuild.preview"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "partial"
+          }
+        },
+        "row_only": true
+      },
+      {
+        "id": "accept",
+        "role": "button",
+        "function": "hosting.backup.rebuild.accept",
+        "icon": "check",
+        "params": {
+          "site": "$site"
+        },
+        "confirm": {
+          "from": "hosting.backup.rebuild.accept.preview"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "partial"
+          }
+        },
+        "row_only": true
+      }
+    ],
+    "row_actions": [
+      "copies",
+      "again",
+      "accept"
+    ],
+    "invalidate_on": [
+      "hosting.backup.*",
+      "hosting.site.*",
+      "backup.copy.settled"
+    ]
+  }
+}

@@ -128,6 +128,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(rebuild::run())
         .function(rebuild::preview())
         .function(rebuild::accept())
+        .function(rebuild::list())
+        .function(rebuild::window())
         .function(overview::overview())
         .function(send::send())
         .function(parting::preview())

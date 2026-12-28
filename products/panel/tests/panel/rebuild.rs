@@ -31,6 +31,9 @@ const RETURNED: &str = "SELECT name FROM hosting_backup_rebuild WHERE returned_a
 const DATABASES: &str =
     "SELECT name || ' ' || databases::text FROM hosting_backup_rebuild ORDER BY name";
 const UNBEGUN: &str = "SELECT name || ' ' || state FROM hosting_backup_rebuild WHERE step IS NULL AND task_id IS NULL";
+const LIST: &str = "hosting.backup.rebuild.list";
+const WINDOW: &str = "hosting.backup.rebuild.preview";
+const OVERVIEW: &str = "hosting.backup.overview";
 
 async fn inside(harness: &Harness, who: Who, function: &str, params: Value) -> Value {
     let mut module = harness.principal(who).clone();
@@ -661,6 +664,161 @@ async fn a_site_that_fails_stops_no_other_and_the_next_press_takes_it_alone() {
         rows(&harness, STATES).await,
         ["old.example.org done", "shop.example.org done"]
     );
+    harness.finish().await;
+}
+
+async fn shown(harness: &Harness, who: Who, function: &str) -> (Vec<String>, Value) {
+    let page = harness.call(who, function, json!({})).await;
+    let page = data(&page);
+    let told = |row: &Value| {
+        let domain = row["domain"].as_str().expect("a domain");
+        let state = row["state"].as_str().expect("a state");
+        format!("{domain} {state}")
+    };
+    let rows = page["data"].as_array().expect("the rows");
+    (
+        rows.iter().map(told).collect(),
+        page["notice"]["open"].clone(),
+    )
+}
+
+#[tokio::test]
+async fn the_screens_of_a_restore_are_for_administrators_and_follow_what_is_back() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    neighbour(&harness, "blank.example.org").await;
+    taken(&harness, &shop).await;
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    run_job(&harness, SCHEDULED_JOB).await;
+
+    for function in [LIST, WINDOW] {
+        let (code, _) = refused(&harness, Who::A1, function, json!({})).await;
+        assert_eq!(code, ErrorCode::Forbidden);
+    }
+    let away = ["blank.example.org lost", "shop.example.org absent"];
+    let (rows_of_all, open) = shown(&harness, Who::Admin, OVERVIEW).await;
+    assert_eq!(rows_of_all, away);
+    assert_eq!(open["screen"], LIST);
+    let (rows_of_one, open) = shown(&harness, Who::A1, OVERVIEW).await;
+    assert_eq!(rows_of_one, away);
+    assert!(open.is_null());
+
+    let (planned, open) = shown(&harness, Who::Admin, LIST).await;
+    assert_eq!(
+        planned,
+        ["blank.example.org barred", "shop.example.org ready"]
+    );
+    assert_eq!(open["action"], "rebuild");
+    let window = harness.call(Who::Admin, WINDOW, json!({})).await;
+    let window = data(&window);
+    assert_eq!(window["items"].as_array().map(Vec::len), Some(3));
+    assert_eq!(window["items"][0], "Backups of Sep 26, 2026");
+    assert!(window["option"].is_null());
+
+    let first = pressed(&harness).await;
+    finished(&harness, &first).await;
+    let (back, open) = shown(&harness, Who::Admin, LIST).await;
+    assert_eq!(back, ["shop.example.org done", "blank.example.org barred"]);
+    assert_eq!(open["screen"], "hosting.site.list");
+    let none = "hosting.backup.rebuild.error.none".to_owned();
+    assert_eq!(
+        refused(&harness, Who::Admin, WINDOW, json!({})).await,
+        (ErrorCode::Conflict, none)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_press_on_a_partial_site_takes_it_alone_and_leaves_the_databases_of_the_others_held() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, root) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    taken(&harness, &old).await;
+    taken(&harness, &shop).await;
+    execute(&harness, BEGUN).await;
+    let in_part = format!(
+        "UPDATE hosting_backup_rebuild SET state = 'partial', live = true, missing = '{{\"databases\": [\"{DATABASE}\"]}}', returned_at = (SELECT max(created_at) FROM hosting_backup)"
+    );
+    execute(&harness, &in_part).await;
+    let index = root.join("index.php");
+    fs::write(&index, "newer").expect("the live site changes");
+    let (of_old, of_shop) = (json!({ "site": old }), json!({ "site": shop }));
+
+    let window = harness.call(Who::Admin, WINDOW, of_old.clone()).await;
+    let window = data(&window);
+    assert_eq!(window["title"], "Restore old.example.org again?");
+    assert_eq!(window["items"].as_array().map(Vec::len), Some(1));
+    assert!(window["option"].is_null());
+    let first = harness.call(Who::Admin, REBUILD, of_old).await;
+    assert_eq!(
+        finished(&harness, &first).await,
+        json!({ "done": 0, "partial": 1, "failed": 0 })
+    );
+    assert_eq!(
+        rows(&harness, DATABASES).await,
+        ["old.example.org []", "shop.example.org []"]
+    );
+    assert_eq!(fs::read(&index).expect("the live index"), b"newer");
+
+    let second = harness.call(Who::Admin, REBUILD, of_shop.clone()).await;
+    assert_eq!(
+        finished(&harness, &second).await,
+        json!({ "done": 1, "partial": 0, "failed": 0 })
+    );
+    assert_eq!(
+        rows(&harness, STATES).await,
+        ["old.example.org partial", "shop.example.org done"]
+    );
+    assert_ne!(fs::read(&index).expect("the index of the copy"), b"newer");
+    let list = harness.call(Who::Admin, LIST, json!({})).await;
+    assert_eq!(
+        data(&list)["notice"]["title"],
+        "Back in full: 1 of 2, in part: 1"
+    );
+    let unknown = json!({ "site": Id::generate() });
+    for function in [WINDOW, REBUILD] {
+        for (row, code, key) in [
+            (&of_shop, ErrorCode::Conflict, "none"),
+            (&unknown, ErrorCode::NotFound, "gone"),
+        ] {
+            assert_eq!(
+                refused(&harness, Who::Admin, function, row.clone()).await,
+                (code, format!("hosting.backup.rebuild.error.{key}"))
+            );
+        }
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_list_of_backups_leads_to_the_partial_sites_until_they_are_accepted() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    execute(&harness, BEGUN).await;
+    let in_part =
+        "UPDATE hosting_backup_rebuild SET state = 'partial', live = true, returned_at = now()";
+    execute(&harness, in_part).await;
+
+    let page = harness.call(Who::Admin, OVERVIEW, json!({})).await;
+    let notice = &data(&page)["notice"];
+    assert_eq!(notice["title"], "Back in part: sites 1");
+    assert_eq!(notice["open"]["screen"], LIST);
+    let (_, open) = shown(&harness, Who::A1, OVERVIEW).await;
+    assert!(open.is_null());
+
+    let accepted = harness
+        .call(Who::Admin, ACCEPT, json!({ "site": shop }))
+        .await;
+    data(&accepted);
+    let (_, open) = shown(&harness, Who::Admin, OVERVIEW).await;
+    assert_ne!(open["screen"], LIST);
     harness.finish().await;
 }
 
