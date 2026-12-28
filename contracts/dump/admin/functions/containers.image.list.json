@@ -330,7 +330,8 @@
       "action": "pull"
     },
     "invalidate_on": [
-      "containers.image.*"
+      "containers.image.*",
+      "containers.server.*"
     ]
   }
 }

@@ -9,7 +9,8 @@ use crate::publications::{
     with_panel,
 };
 use crate::support::{
-    Agent, Answer, container, done, eventually, hex, id_of, listing, own, refused, rows, running,
+    Agent, Answer, container, done, eventually, hex, id_of, listing, own, polled, refused, rows,
+    running,
 };
 use crate::{data, run};
 
@@ -47,6 +48,10 @@ fn docker() -> Agent {
 }
 
 fn runs(agent: &Agent, digit: char, ports: &[Place]) {
+    runs_beside(agent, digit, ports, (HERE, 8083, 80));
+}
+
+fn runs_beside(agent: &Agent, digit: char, ports: &[Place], of_jobs: Place) {
     let mut api = own("api", digit, true, 1);
     api["record"]["has_previous"] = json!(true);
     let seen = ports.iter();
@@ -54,7 +59,8 @@ fn runs(agent: &Agent, digit: char, ports: &[Place]) {
         seen.map(|(address, number, inside)| port(address, *number, &format!("{inside}/tcp")));
     api["ports"] = seen.collect();
     let mut jobs = own("jobs", 'b', true, 2);
-    jobs["ports"] = json!([port(HERE, 8083, "80/tcp")]);
+    let (address, number, inside) = of_jobs;
+    jobs["ports"] = json!([port(address, number, &format!("{inside}/tcp"))]);
     let mut service = own("site-web", 'e', true, 3);
     service["record"]["stack"] = json!("site");
     service["record"]["service"] = json!("web");
@@ -195,6 +201,29 @@ async fn a_port_another_domain_leads_to_is_refused_before_the_agent_is_asked() {
     assert_eq!(field.path, "serverPort");
     assert_eq!(field.key.as_deref(), Some(SERVER_PORT_TAKEN));
     assert_eq!(field.params["domain"], json!(DOMAIN));
+    nothing_is_ordered(&harness, &agent).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_is_not_opened_at_a_former_address_while_a_website_leads_to_it_there() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    runs_beside(&agent, 'a', &PORTS, (PRIVATE, 8082, 80));
+    let tells = |site: &str| {
+        let told = json!({ "addresses": [PUBLIC, PRIVATE], "site": site, "panel_known": true });
+        agent.answers("containers.addresses", Answer::Gives(told));
+    };
+    tells(PRIVATE);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness, "jobs").await;
+    tells("10.0.0.6");
+    polled(&harness).await;
+    let line = format!("{}/127.0.0.1:8082/tcp", api(&harness).await);
+    assert_eq!(
+        on_field(&harness, OPEN, json!({ "id": line, "address": PRIVATE })).await,
+        at("address", SERVER_PORT_TAKEN)
+    );
     nothing_is_ordered(&harness, &agent).await;
     harness.finish().await;
 }

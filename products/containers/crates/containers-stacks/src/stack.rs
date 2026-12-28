@@ -125,7 +125,11 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .empty("containers.stack.empty", Some("create"))
-            .invalidate_on(["containers.stack.*", "containers.container.*"]))
+            .invalidate_on([
+                "containers.stack.*",
+                "containers.container.*",
+                "containers.server.*",
+            ]))
         .default_sort("name", SortDir::Asc)
         .source(Stacks)
 }

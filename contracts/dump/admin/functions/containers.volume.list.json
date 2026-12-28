@@ -297,7 +297,8 @@
       "action": "create"
     },
     "invalidate_on": [
-      "containers.volume.*"
+      "containers.volume.*",
+      "containers.server.*"
     ]
   }
 }

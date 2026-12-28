@@ -305,7 +305,8 @@
       "action": "create"
     },
     "invalidate_on": [
-      "containers.network.*"
+      "containers.network.*",
+      "containers.server.*"
     ]
   }
 }

@@ -21,7 +21,9 @@ pub(crate) enum Spot {
 impl Spot {
     pub(crate) fn of(port: &HostPort, server: &Server) -> Self {
         let address = port.tcp_address().map(|address| address.to_canonical());
-        match address.filter(|address| !server.may_have_websites_at(*address)) {
+        let is_apart =
+            |address: &IpAddr| !address.is_unspecified() && !server.may_have_websites_at(*address);
+        match address.filter(is_apart) {
             Some(address) => Self::Exact(SocketAddr::new(address, port.server_port)),
             None => Self::Number(port.server_port),
         }
@@ -308,6 +310,8 @@ mod tests {
             ("10.20.0.5", "http://127.0.0.1:8081", true),
             ("10.20.0.5", "http://127.0.0.1:8082", false),
             ("", "http://127.0.0.1:8081", true),
+            ("0.0.0.0", "http://127.0.0.1:8081", true),
+            ("::", "http://127.0.0.1:8081", true),
             ("203.0.113.10", "http://127.0.0.1:8081", false),
             ("10.20.0.9", "http://127.0.0.1:8081", false),
             ("10.20.0.9", "http://10.20.0.9:8081", true),

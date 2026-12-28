@@ -517,6 +517,16 @@ async fn a_port_at_a_former_address_of_the_server_is_not_given_while_a_website_l
         let plan = looked_at(&harness, &mut stack, &free).await;
         assert!(blocked(&plan).is_empty(), "{plan}");
     }
+
+    looked_at(&harness, &mut stack, &taken).await;
+    unpublished(&harness).await;
+    let plan = planned(&harness, &stack).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_RESTS]);
+    finished(&harness).await;
+    let plan = planned(&harness, &stack).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_RESTS]);
+    harness.clock().advance(TimeDelta::seconds(60));
+    assert!(blocked(&planned(&harness, &stack).await).is_empty());
     harness.finish().await;
 }
 
