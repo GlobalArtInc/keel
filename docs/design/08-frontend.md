@@ -1606,6 +1606,12 @@ Additions to phoenix-ui are delivered in batches tied to milestones:
 | 0.5.0     | the workspace chrome: `primary` and `menu` on `phxToolbarButton` with grouped overflow; `appearance="sheet"` and the column menu (`columnsMenu`, `hiddenColumns`) on `phx-list-table` and `phx-data-table`; the `phxTabBarStart` slot, the shortened breadcrumb chain and the context menu of `phx-tab-bar`; `density="compact"` on `phx-sidebar`; `badge` on `phxIconButton`; moving wave background of the full-screen layout; the 13 px secondary text token |
 | 0.5.2     | fixes: the mouse wheel scrolls the page over a `phx-form-sheet`; column headers line up with their cells; the buttons of the login screen do not wrap; descenders in field labels and tabs are not clipped |
 
+In both repositories every `:hover` rule stands in `@media (hover: hover)`. A touch screen keeps the
+state after a tap, so a row without the condition goes on looking chosen. What appears only under
+the cursor is always shown on a device that has none. A tooltip opens under the cursor, for a focus
+from the keyboard and for 2.5 s after a tap; it closes at a press of the mouse, when the window loses
+the focus and when its element is no longer in sight, also on a page that a tab keeps detached.
+
 What does not go into phoenix-ui, because it depends on descriptors, preferences or the call
 protocol, is code of `/renderer` and `/forms`:
 
