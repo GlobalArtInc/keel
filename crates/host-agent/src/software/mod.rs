@@ -8,6 +8,7 @@ mod rehearsal;
 mod store;
 mod worker;
 
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
@@ -58,6 +59,9 @@ const REST_LIMIT: Duration = Duration::from_secs(10 * 60);
 const LEAVE_ROUNDS: u32 = 10;
 const LEAVE_PAUSE: Duration = Duration::from_millis(200);
 const PAGE_LIMIT: u64 = 64 * 1024;
+const NAMED_ROOT: &str = "named";
+const NAMED_DIR: &str = "etc/bind/keel";
+const ZONES_INDEX: &str = "keel-dns-zones.conf";
 
 #[derive(Default)]
 pub(crate) struct Desk {
@@ -156,7 +160,8 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
     let inventory = inventory(policy)?
         .with_cluster(cluster)
         .with_mariadb_unfinished(mariadb_unfinished(policy)?)
-        .with_containers(names_containers(policy));
+        .with_containers(names_containers(policy))
+        .with_dns_unprepared(dns_unprepared(policy));
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
         .iter()
@@ -186,6 +191,26 @@ fn mariadb_unfinished(policy: &Policy) -> Result<bool, Failure> {
 
 fn names_containers(policy: &Policy) -> bool {
     policy.class(CONTAINERS, CONTAINERS).is_some()
+}
+
+fn dns_unprepared(policy: &Policy) -> bool {
+    let shipped = policy.tools().system_root.join(NAMED_DIR);
+    iter::once(shipped.as_path())
+        .chain(policy.root(NAMED_ROOT))
+        .all(|folder| {
+            let index = folder.join(ZONES_INDEX);
+            match index.try_exists() {
+                Ok(is_there) => !is_there,
+                Err(error) => {
+                    tracing::warn!(
+                        path = %index.display(),
+                        %error,
+                        "it is not known whether BIND is prepared for the panel, so it is taken as prepared"
+                    );
+                    false
+                }
+            }
+        })
 }
 
 fn missing(policy: &Policy, grant: &Grant<'_>, program: &Program) -> Option<Missing> {

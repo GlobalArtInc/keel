@@ -137,7 +137,7 @@ components is in `keel_kv` and outlives the product.
 | `installing`   | The task runs. `stateText` carries the step, and the state leads to the task `taskId`. |
 | `failed`       | The last attempt failed and the product is off. |
 | `enabled`      | The last attempt did not break off, and the programs are there or the server did not say within three seconds. |
-| `unfinished`   | The product is on and a program is `absent` or `partial`: it was enabled by a command, or root removed the program. Or the last attempt failed or was cancelled, whatever `presence` says: it sees the packages and the policy, not a service that did not start. Finish then always queues the task, and the task that ends well clears the state. |
+| `unfinished`   | The product is on and a program is `absent` or `partial`: it was enabled by a command, root removed the program, or BIND is there and was never prepared for the panel. Or the last attempt failed or was cancelled, whatever `presence` says: it sees the packages, the policy and the index of BIND, not a service that did not start. Finish then always queues the task, and the task that ends well clears the state. |
 
 `keel.product.disable` answers `conflict` with the number of the task while the product is being
 turned on. Turning off removes no program and stops none. The data of the two windows comes from

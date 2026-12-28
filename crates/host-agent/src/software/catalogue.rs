@@ -322,13 +322,13 @@ impl Program {
                     Presence::Partial
                 }
             }
-            Kind::Packages | Kind::Setup(_) => presence_of(
-                &self
-                    .packages
-                    .iter()
-                    .map(|package| inventory.state(package))
-                    .collect::<Vec<_>>(),
-            ),
+            Kind::Setup(Recipe::Dns) => match self.presence_of_packages(inventory) {
+                Presence::Installed if inventory.dns_unprepared => Presence::Partial,
+                presence => presence,
+            },
+            Kind::Packages | Kind::Setup(Recipe::Ftp | Recipe::Mail) => {
+                self.presence_of_packages(inventory)
+            }
             Kind::Php => {
                 let states: Vec<Option<Held>> = inventory
                     .php_versions()
@@ -342,6 +342,11 @@ impl Program {
                 }
             }
         }
+    }
+
+    fn presence_of_packages(&self, inventory: &Inventory) -> Presence {
+        let states = self.packages.iter().map(|package| inventory.state(package));
+        presence_of(&states.collect::<Vec<_>>())
     }
 
     pub(crate) fn version<'i>(&self, inventory: &'i Inventory) -> Option<&'i str> {
@@ -520,6 +525,7 @@ pub(crate) struct Inventory {
     cluster: Presence,
     mariadb_unfinished: bool,
     containers: bool,
+    dns_unprepared: bool,
 }
 
 impl Inventory {
@@ -564,6 +570,7 @@ impl Inventory {
             cluster: Presence::Absent,
             mariadb_unfinished: false,
             containers: false,
+            dns_unprepared: false,
         }
     }
 
@@ -579,6 +586,11 @@ impl Inventory {
 
     pub(crate) fn with_containers(mut self, section: bool) -> Self {
         self.containers = section;
+        self
+    }
+
+    pub(crate) fn with_dns_unprepared(mut self, unprepared: bool) -> Self {
+        self.dns_unprepared = unprepared;
         self
     }
 

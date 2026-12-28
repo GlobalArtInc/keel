@@ -499,7 +499,12 @@ packages are there. That Dovecot came with this job and not from somebody else i
 history of apt ([09-operations.md](09-operations.md)). A command that finds a configuration Keel did
 not write refuses in the check, before `dpkg` or `apt-get` runs. `installed` means that every
 package is whole: whether the configuration is in place is known to the check alone, and Keel does
-not run it for every read of a list. `web` is `installed` with nginx and any PHP-FPM, whatever modules
+not run it for every read of a list. `bind` also needs the index `keel-dns-zones.conf` in
+`/etc/bind/keel` or in the root `named` of the policy, and is `partial` without it, so a BIND that
+root installed by hand is offered for finishing. The installer, `keel dns setup` and the manual way
+that came before them all make the index, and no package does. The agent only looks whether the file
+is there and reads nothing of the configuration; when it cannot tell, it logs that and takes BIND as
+prepared. `web` is `installed` with nginx and any PHP-FPM, whatever modules
 PHP has, since a module may have been removed on purpose. None of the four is removed from here.
 
 The policy knows `mail` by its own name and by its two parts: `software.allow` takes `mail` or both

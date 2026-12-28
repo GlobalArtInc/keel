@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::preview::previewed;
-use super::{Desk, OP_INSTALL, OP_PREVIEW, OP_PROGRESS, OP_REMOVE, execute, serve};
+use super::{Desk, OP_INSTALL, OP_LIST, OP_PREVIEW, OP_PROGRESS, OP_REMOVE, execute, serve};
 use crate::policy::Policy;
 use crate::protocol::{Actor, Failure, Request};
 use crate::stub::write_tool;
@@ -449,6 +449,38 @@ fn a_preview_passes_the_refusal_on_and_a_check_that_takes_too_long_is_not_one() 
     for unknown in ["facts", "refusal", "download", "disk"] {
         assert_eq!(seen[unknown], Value::Null, "{unknown}");
     }
+}
+
+#[test]
+fn a_whole_bind_is_partial_until_the_index_of_the_zones_is_there_and_its_configuration_is_kept() {
+    let server = Server::new();
+    let conf = "etc/bind/named.conf";
+    let own = "zone \"own.example\" { type primary; file \"own\"; };\n";
+    server.set(conf, own);
+    let state = |tail: &str| {
+        let list = server.ask(tail, OP_LIST, json!({})).unwrap();
+        let programs = list["programs"].as_array().unwrap();
+        let bind = programs.iter().find(|program| program["id"] == "bind");
+        bind.unwrap()["state"].clone()
+    };
+    let index = "etc/bind/keel/keel-dns-zones.conf";
+    server.set(index, "");
+    assert_eq!(state(SHIPPED), "absent");
+
+    let whole = ["bind9", "bind9-utils", "bind9-dnsutils", ""].join("\tii \t1:9.20.11\n");
+    server.set("packages", &whole);
+    assert_eq!(state(SHIPPED), "installed");
+    fs::remove_file(server.path(index)).unwrap();
+    assert_eq!(state(SHIPPED), "partial");
+    let denied = server.ask("", OP_PREVIEW, json!({ "program": "bind" }));
+    assert_eq!(denied.unwrap()["state"], "partial");
+
+    server.set("elsewhere/keel-dns-zones.conf", "");
+    let elsewhere = server.path("elsewhere");
+    let moved = format!("  file_roots: {{ named: {} }}\n", elsewhere.display());
+    assert_eq!(state(&moved), "installed");
+    assert_eq!(fs::read_to_string(server.path(conf)).unwrap(), own);
+    assert_eq!(server.calls(), Vec::<String>::new());
 }
 
 #[test]
