@@ -1,9 +1,10 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use keel::prelude::*;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
+use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel::types::ErrorCode;
 use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen, Site};
 use keel_host::api::{Host, SystemInfo, Ticks};
@@ -18,6 +19,7 @@ const ENGINES: [&str; 2] = ["docker", "podman"];
 const SAMPLES_AT_ONCE: usize = 256;
 const BROKEN_TOLD: usize = 10;
 const MOST_LOAD: f32 = 10_000_000.0;
+const MACHINE: &str = "host.system.info";
 const NO_ANSWER: &str = "containers.server.error.no_answer";
 const BAD_ANSWER: &str = "containers.server.error.answer";
 const NO_SECTION: &str = "containers.server.error.policy";
@@ -49,11 +51,17 @@ pub(crate) struct Former {
     problems: Vec<Told>,
 }
 
-pub(crate) async fn read(
+pub(crate) struct Basis<'a> {
+    engine: EngineInfo,
+    listing: Listing,
+    sieve: Sieve<'a>,
+}
+
+pub(crate) async fn begin<'a>(
     host: &Host<'_>,
     former: &mut Former,
-    texts: &dyn Texts,
-) -> std::result::Result<Reading, Fault> {
+    texts: &'a dyn Texts,
+) -> std::result::Result<Basis<'a>, Fault> {
     let mut sieve = Sieve::new(texts);
     let mut engine: EngineInfo = ask(host, ops::ENGINE_INFO, json!({}))
         .await
@@ -84,47 +92,80 @@ pub(crate) async fn read(
     if untold > 0 {
         tracing::warn!(count = untold, "more records of containers are not read");
     }
-    let mut rest = Rest { host, lost: false };
-    let machine = rest.machine().await;
-    let mut images = rest.ask(ops::IMAGE_LIST, json!({})).await;
-    images.iter_mut().for_each(|found| sieve.images(found));
-    let mut volumes = rest.ask(ops::VOLUME_LIST, json!({})).await;
-    volumes.iter_mut().for_each(|found| sieve.volumes(found));
-    let mut networks = rest.ask(ops::NETWORK_LIST, json!({})).await;
-    networks.iter_mut().for_each(|found| sieve.networks(found));
-    let mut usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
-    usage.iter_mut().for_each(|found| sieve.usage(found));
-    let mut problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
-    problems.iter_mut().for_each(|found| sieve.problems(found));
-    let samples = rest.samples(&listing.containers).await;
-    let load = samples
-        .iter()
-        .map(|(id, sample)| (id.clone(), load_of(former.samples.get(id), sample)))
-        .collect();
-    let addresses: Option<Addresses> = rest.ask(ops::ADDRESSES, json!({})).await;
-    let seen = seen(
-        &engine,
-        &listing,
-        usage.as_ref(),
-        machine.as_ref(),
-        former.ticks.as_ref(),
-        problems.as_deref(),
-        addresses.as_ref(),
-    );
-    former.samples = samples;
-    former.ticks = machine.and_then(|machine| machine.ticks);
-    Ok(Reading {
+    Ok(Basis {
         engine,
         listing,
-        images,
-        volumes,
-        networks,
-        usage,
-        problems,
-        load,
-        seen,
-        losses: sieve.losses(),
+        sieve,
     })
+}
+
+impl Basis<'_> {
+    pub(crate) async fn complete(
+        self,
+        host: &Host<'_>,
+        former: &mut Former,
+        server: &str,
+        until: Instant,
+    ) -> Reading {
+        let Self {
+            engine,
+            listing,
+            mut sieve,
+        } = self;
+        let mut rest = Rest {
+            host,
+            until,
+            is_lost: false,
+            late: BTreeSet::new(),
+        };
+        let machine = rest.machine().await;
+        let addresses: Option<Addresses> = rest.ask(ops::ADDRESSES, json!({})).await;
+        let mut problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
+        let mut networks: Option<Vec<Network>> = rest.ask(ops::NETWORK_LIST, json!({})).await;
+        let mut volumes: Option<Vec<Volume>> = rest.ask(ops::VOLUME_LIST, json!({})).await;
+        let mut images: Option<Vec<Image>> = rest.ask(ops::IMAGE_LIST, json!({})).await;
+        let samples = rest.samples(&listing.containers).await;
+        let mut usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
+        if !rest.late.is_empty() {
+            tracing::warn!(
+                server,
+                late = ?rest.late,
+                "the time for a server ran out before these parts were read; their former rows stay"
+            );
+        }
+        images.iter_mut().for_each(|found| sieve.images(found));
+        volumes.iter_mut().for_each(|found| sieve.volumes(found));
+        networks.iter_mut().for_each(|found| sieve.networks(found));
+        usage.iter_mut().for_each(|found| sieve.usage(found));
+        problems.iter_mut().for_each(|found| sieve.problems(found));
+        let load = samples
+            .iter()
+            .map(|(id, sample)| (id.clone(), load_of(former.samples.get(id), sample)))
+            .collect();
+        let seen = seen(
+            &engine,
+            &listing,
+            usage.as_ref(),
+            machine.as_ref(),
+            former.ticks.as_ref(),
+            problems.as_deref(),
+            addresses.as_ref(),
+        );
+        former.samples = samples;
+        former.ticks = machine.and_then(|machine| machine.ticks);
+        Reading {
+            engine,
+            listing,
+            images,
+            volumes,
+            networks,
+            usage,
+            problems,
+            load,
+            seen,
+            losses: sieve.losses(),
+        }
+    }
 }
 
 pub(crate) async fn ask<R: DeserializeOwned>(host: &Host<'_>, op: &str, args: Value) -> Result<R> {
@@ -133,21 +174,37 @@ pub(crate) async fn ask<R: DeserializeOwned>(host: &Host<'_>, op: &str, args: Va
 
 struct Rest<'a> {
     host: &'a Host<'a>,
-    lost: bool,
+    until: Instant,
+    is_lost: bool,
+    late: BTreeSet<&'static str>,
 }
 
 impl Rest<'_> {
-    async fn ask<R: DeserializeOwned>(&mut self, op: &str, args: Value) -> Option<R> {
-        if self.lost {
-            return None;
-        }
-        let answer = ask(self.host, op, args).await;
-        self.kept(op, answer)
+    async fn ask<R: DeserializeOwned>(&mut self, op: &'static str, args: Value) -> Option<R> {
+        let host = self.host;
+        self.in_time(op, ask(host, op, args)).await
     }
 
     async fn machine(&mut self) -> Option<SystemInfo> {
-        let answer = self.host.system_info().await;
-        self.kept("host.system.info", answer)
+        let host = self.host;
+        self.in_time(MACHINE, host.system_info()).await
+    }
+
+    async fn in_time<R>(
+        &mut self,
+        op: &'static str,
+        answer: impl Future<Output = Result<R>>,
+    ) -> Option<R> {
+        if self.is_lost {
+            return None;
+        }
+        if self.late.is_empty()
+            && let Ok(answer) = timeout_at(self.until, answer).await
+        {
+            return self.kept(op, answer);
+        }
+        self.late.insert(op);
+        None
     }
 
     async fn samples(&mut self, containers: &[Container]) -> BTreeMap<String, Sample> {
@@ -168,7 +225,7 @@ impl Rest<'_> {
     fn kept<R>(&mut self, op: &str, answer: Result<R>) -> Option<R> {
         answer
             .inspect_err(|error| {
-                self.lost |= error.code() == ErrorCode::Unavailable;
+                self.is_lost |= error.code() == ErrorCode::Unavailable;
                 tracing::warn!(
                     op,
                     error = %error,
@@ -326,10 +383,14 @@ fn whole(bytes: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+    use std::time::Duration;
+
     use keel::sdk::serde_json;
     use keel_containers_agent::{ContainerView, Listed, PortView, RecordView, Want};
     use keel_containers_rules::kind::Kind;
     use keel_containers_rules::names::{AdoptedName, Digest, ImageRef};
+    use keel_host::api::{HostExecutor, Origin};
 
     use super::*;
 
@@ -398,6 +459,58 @@ mod tests {
                 operation: None,
             }),
         }
+    }
+
+    struct Mute;
+
+    impl Texts for Mute {
+        fn text(&self, _: &str, _: &str, _: &Value) -> Option<String> {
+            None
+        }
+    }
+
+    struct Slow;
+
+    #[async_trait]
+    impl HostExecutor for Slow {
+        async fn execute(&self, _: &Origin, op: &str, args: Value) -> Result<Value> {
+            Ok(match op {
+                ops::ENGINE_INFO => json!({
+                    "kind": "docker", "version": "29.1.3", "root_dir": "/var/lib/docker",
+                    "shares_ids": true, "accepts_shared_ids": true,
+                }),
+                ops::LIST => json!({ "containers": [ordinary(1)], "missing": [], "broken": [] }),
+                ops::ADDRESSES => json!({ "addresses": [] }),
+                ops::SAMPLES => {
+                    let id = args["ids"][0].as_str().expect("a container");
+                    json!({ id: {
+                        "cpu_total": 1, "cpu_system": 10, "online_cpus": 2, "memory_usage": 9,
+                        "memory_inactive_file": 0, "memory_limit": 0,
+                    } })
+                }
+                ops::USAGE => pending().await,
+                MACHINE => json!({ "cpu": { "cores": 4 } }),
+                _ => json!([]),
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_part_that_is_late_is_left_out_and_everything_else_is_taken() {
+        let executor: &dyn HostExecutor = &Slow;
+        let host = executor.on(Origin::installation("containers", "r"));
+        let mut former = Former::default();
+        let started = Instant::now();
+        let until = started + Duration::from_secs(40);
+        let basis = begin(&host, &mut former, &Mute).await.ok();
+        let basis = basis.expect("the engine and the containers");
+        let reading = basis.complete(&host, &mut former, "s", until).await;
+        assert_eq!(started.elapsed().as_secs(), 40);
+        assert!(reading.usage.is_none() && reading.seen.images_size.is_none());
+        assert!(reading.images.is_some() && reading.volumes.is_some());
+        assert!(reading.networks.is_some() && reading.problems.is_some());
+        assert_eq!((reading.load.len(), reading.seen.cores), (1, Some(4)));
+        assert!(reading.seen.site.is_some());
     }
 
     #[test]

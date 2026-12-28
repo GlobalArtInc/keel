@@ -2,8 +2,8 @@ use keel::prelude::*;
 use keel::sdk::serde_json;
 use keel_testkit::{Harness, tokio};
 
-use crate::composed;
 use crate::support::{Agent, Answer, container, hex, id_of, listed, listing, own, polled, rows};
+use crate::{REMOTE, composed, run};
 
 const CONTAINERS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(address, '-'), coalesce(project, '-'), coalesce(number::text, '-'), coalesce(memory_used::text, '-')) FROM containers_container ORDER BY name";
 const STATUSES: &str =
@@ -15,6 +15,7 @@ const SERVER: &str = "SELECT concat_ws('|', state, engine, engine_version, cores
 const STATE: &str = "SELECT state FROM containers_server";
 const SITE: &str = "SELECT concat_ws('|', state, coalesce(site_told, '-'), coalesce(site_address, '-'), coalesce(panel_known::text, '-')) FROM containers_server";
 const CLAIMS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(health, '-'), coalesce(want, '-'), coalesce(length(service)::text, '-'), coalesce(to_char(started_at, 'YYYY'), '-'), to_char(seen_at, 'YYYY')) FROM containers_container ORDER BY name";
+const BROKEN_ADDRESS: &str = "UPDATE containers_server SET site_told = '10.20.0', site_address = 'nowhere' WHERE id = 'zz-silent'";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'containers.%' ORDER BY type";
 const SERVERS_OF_EVENTS: &str = "SELECT DISTINCT (SELECT name FROM containers_server WHERE id = data_json->>'serverId') FROM keel_outbox WHERE type LIKE 'containers.%'";
 const KERNEL: &str = include_str!("../../../../crates/kernel/i18n/en.json");
@@ -371,6 +372,17 @@ async fn the_address_for_websites_is_the_one_the_server_tells_and_stays_when_it_
         polled(&harness).await;
         assert_eq!(rows(&harness, SITE).await, [expected]);
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_broken_address_of_one_server_does_not_stop_the_poll_of_the_others() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    run(harness.db(), REMOTE).await;
+    run(harness.db(), BROKEN_ADDRESS).await;
+    polled(&harness).await;
+    assert_eq!(agent.asked("containers.list").len(), 2);
     harness.finish().await;
 }
 

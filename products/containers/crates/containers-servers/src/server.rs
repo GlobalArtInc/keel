@@ -6,7 +6,6 @@ use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::sea_orm::sea_query::OnConflict;
 use keel::sdk::sea_orm::{FromJsonQueryResult, IntoActiveModel, QueryOrder, QuerySelect, Set};
 use keel::sdk::serde_json;
-use keel::types::ErrorCode;
 
 use crate::api::{Cause, Failed, Fault, Reader, STATE_CONNECTED, Seen, Server, Servers};
 use crate::words;
@@ -96,30 +95,25 @@ pub(crate) struct Lookup;
 #[async_trait]
 impl Servers for Lookup {
     async fn get(&self, db: &Db, id: &str) -> Result<Option<Server>> {
-        Entity::find_by_id(id.to_owned())
-            .one(db)
-            .await?
-            .map(public)
-            .transpose()
+        Ok(Entity::find_by_id(id.to_owned()).one(db).await?.map(public))
     }
 
     async fn list(&self, db: &Db) -> Result<Vec<Server>> {
-        Entity::find()
+        Ok(Entity::find()
             .order_by_asc(Column::Id)
             .all(db)
             .await?
             .into_iter()
             .map(public)
-            .collect()
+            .collect())
     }
 
     async fn local(&self, db: &Db) -> Result<Option<Server>> {
-        Entity::find()
+        Ok(Entity::find()
             .filter(Column::Node.is_null())
             .one(db)
             .await?
-            .map(public)
-            .transpose()
+            .map(public))
     }
 
     async fn lock(&self, tx: &Db, id: &str) -> Result<bool> {
@@ -231,10 +225,10 @@ fn shown(row: &Model) -> Model {
     }
 }
 
-fn public(row: Model) -> Result<Server> {
-    Ok(Server {
-        site_told: address_in(row.site_told.as_deref())?,
-        site_address: address_in(row.site_address.as_deref())?,
+fn public(row: Model) -> Server {
+    Server {
+        site_told: address_in(&row.id, row.site_told.as_deref()),
+        site_address: address_in(&row.id, row.site_address.as_deref()),
         panel_known: row.panel_known == Some(true),
         id: row.id,
         local: row.node.is_none(),
@@ -242,11 +236,14 @@ fn public(row: Model) -> Result<Server> {
         name: row.name,
         engine: row.engine,
         state: row.state,
-    })
+    }
 }
 
-fn address_in(kept: Option<&str>) -> Result<Option<IpAddr>> {
-    kept.map(str::parse::<IpAddr>)
-        .transpose()
-        .map_err(|error| KeelError::new(ErrorCode::Internal).source(error))
+fn address_in(server: &str, kept: Option<&str>) -> Option<IpAddr> {
+    kept?
+        .parse::<IpAddr>()
+        .inspect_err(|error| {
+            tracing::error!(server, %error, "an address of a server is not recorded as it should be");
+        })
+        .ok()
 }

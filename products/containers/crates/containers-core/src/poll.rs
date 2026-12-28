@@ -10,7 +10,7 @@ use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions, TaskRunner, Texts};
 use keel::sdk::tokio::sync::Mutex as Exclusive;
-use keel::sdk::tokio::time::{sleep, timeout};
+use keel::sdk::tokio::time::{Instant, sleep, timeout};
 use keel_containers_servers::api::{Fault, FaultKind, Server, Servers, is_agent_answering};
 use keel_host::api::HostExecutor;
 use keel_system::cron::api::{
@@ -19,7 +19,7 @@ use keel_system::cron::api::{
 
 use crate::operation;
 use crate::reach::{self, Reach};
-use crate::read::{self, Former, Reading};
+use crate::read::{self, Basis, Former, Reading};
 use crate::store::{self, Changed};
 
 pub(crate) const PRODUCT: &str = "containers";
@@ -29,6 +29,7 @@ const EVERY_MINUTE: &str = "* * * * *";
 const LEADER_PAUSE: Duration = Duration::from_millis(250);
 const AT_ONCE: usize = 8;
 const PER_READING: Duration = Duration::from_secs(40);
+const PER_SILENT: Duration = Duration::from_secs(10);
 pub(crate) const NOT_STARTED: &str = "containers.container.error.not_started";
 
 #[derive(Default)]
@@ -70,9 +71,18 @@ type Outcome<T> = std::result::Result<T, Fault>;
 
 #[async_trait]
 trait Visitor: Send + Sync {
+    type Begun: Send;
     type Found: Send;
 
-    async fn read(&self, server: &Server, former: &mut Former) -> Result<Outcome<Self::Found>>;
+    async fn begin(&self, server: &Server, former: &mut Former) -> Result<Outcome<Self::Begun>>;
+
+    async fn complete(
+        &self,
+        server: &Server,
+        begun: Self::Begun,
+        former: &mut Former,
+        until: Instant,
+    ) -> Self::Found;
 
     async fn write(&self, server: &Server, outcome: Outcome<Self::Found>) -> Result<()>;
 }
@@ -185,7 +195,9 @@ impl Lane {
     fn of(server: &Server) -> Self {
         Self {
             former: Exclusive::default(),
-            is_silent: AtomicBool::new(!is_agent_answering(&server.state)),
+            is_silent: AtomicBool::new(
+                server.engine.is_some() && !is_agent_answering(&server.state),
+            ),
         }
     }
 
@@ -208,9 +220,19 @@ impl Lane {
         server: &Server,
         former: &mut Former,
     ) -> Result<()> {
-        let outcome = match timeout(PER_READING, visitor.read(server, former)).await {
-            Ok(outcome) => outcome?,
+        let until = Instant::now() + PER_READING;
+        let patience = if self.is_silent.load(Ordering::Relaxed) {
+            PER_SILENT
+        } else {
+            PER_READING
+        };
+        let begun = match timeout(patience, visitor.begin(server, former)).await {
+            Ok(begun) => begun?,
             Err(_) => Err(read::no_answer()),
+        };
+        let outcome = match begun {
+            Ok(begun) => Ok(visitor.complete(server, begun, former, until).await),
+            Err(fault) => Err(fault),
         };
         let is_silent = match &outcome {
             Ok(_) => false,
@@ -263,12 +285,26 @@ async fn go_round<V: Visitor>(lanes: &Lanes, servers: &[&Server], visitor: &V) -
 }
 
 #[async_trait]
-impl Visitor for Visits<'_> {
+impl<'a> Visitor for Visits<'a> {
+    type Begun = (Reach, Basis<'a>);
     type Found = Reading;
 
-    async fn read(&self, server: &Server, former: &mut Former) -> Result<Outcome<Reading>> {
-        let reach = Reach::of_installation(&self.attached.host, server, &self.voice.request_id)?;
-        Ok(read::read(&reach.host(), former, self.attached.texts.as_ref()).await)
+    async fn begin(&self, server: &Server, former: &mut Former) -> Result<Outcome<Self::Begun>> {
+        let attached: &'a Attached = self.attached;
+        let reach = Reach::of_installation(&attached.host, server, &self.voice.request_id)?;
+        let basis = read::begin(&reach.host(), former, attached.texts.as_ref()).await;
+        Ok(basis.map(|basis| (reach, basis)))
+    }
+
+    async fn complete(
+        &self,
+        server: &Server,
+        (reach, basis): Self::Begun,
+        former: &mut Former,
+        until: Instant,
+    ) -> Reading {
+        let host = reach.host();
+        basis.complete(&host, former, &server.name, until).await
     }
 
     async fn write(&self, server: &Server, outcome: Outcome<Reading>) -> Result<()> {
@@ -355,15 +391,16 @@ mod tests {
     use std::future::pending;
 
     use keel_containers_servers::api::STATE_CONNECTED;
-    use tokio::time::Instant;
+    use tokio::time::sleep_until;
 
     use super::*;
 
     const PACE: Duration = Duration::from_secs(5);
 
     struct Fake {
-        hangs: &'static str,
+        hangs: Option<&'static str>,
         breaks: &'static [&'static str],
+        lingers: bool,
         started: Instant,
         notes: Mutex<Notes>,
     }
@@ -377,10 +414,11 @@ mod tests {
     }
 
     impl Fake {
-        fn new(hangs: &'static str, breaks: &'static [&'static str]) -> Self {
+        fn new(hangs: Option<&'static str>, breaks: &'static [&'static str]) -> Self {
             Self {
                 hangs,
                 breaks,
+                lingers: false,
                 started: Instant::now(),
                 notes: Mutex::default(),
             }
@@ -393,20 +431,27 @@ mod tests {
 
     #[async_trait]
     impl Visitor for Fake {
+        type Begun = ();
         type Found = ();
 
-        async fn read(&self, server: &Server, _: &mut Former) -> Result<Outcome<()>> {
+        async fn begin(&self, server: &Server, _: &mut Former) -> Result<Outcome<()>> {
             {
                 let mut notes = self.notes();
                 notes.read.push(server.id.clone());
                 notes.going += 1;
                 notes.most = notes.most.max(notes.going);
             }
-            if self.hangs == server.id {
+            if self.hangs.is_some_and(|start| server.id.starts_with(start)) {
                 pending::<()>().await;
             }
             sleep(PACE).await;
             Ok(Ok(()))
+        }
+
+        async fn complete(&self, _: &Server, _: (), _: &mut Former, until: Instant) {
+            if self.lingers {
+                sleep_until(until).await;
+            }
         }
 
         async fn write(&self, server: &Server, outcome: Outcome<()>) -> Result<()> {
@@ -443,7 +488,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_server_that_hangs_holds_back_only_itself_and_only_until_the_deadline() {
         let (a, b) = (server("a"), server("b"));
-        let visitor = Fake::new("a", &[]);
+        let visitor = Fake::new(Some("a"), &[]);
         go_round(&Lanes::default(), &[&a, &b], &visitor)
             .await
             .expect("the round");
@@ -460,7 +505,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_scheduled_poll_passes_a_busy_server_by_and_one_after_an_operation_waits() {
         let (lanes, a) = (Lanes::default(), server("a"));
-        let visitor = Fake::new("", &[]);
+        let visitor = Fake::new(None, &[]);
         let lane = lanes.of(&a);
         let (first, passed, second) = tokio::join!(
             lane.wait_and_poll(&visitor, &a),
@@ -483,8 +528,8 @@ mod tests {
             .collect();
         let servers: Vec<&Server> = servers.iter().collect();
         let lanes = Lanes::default();
-        let hanging = Fake::new("s0", &[]);
-        let answering = Fake::new("", &[]);
+        let hanging = Fake::new(Some("s0"), &[]);
+        let answering = Fake::new(None, &[]);
         for visitor in [&hanging, &answering] {
             go_round(&lanes, &servers, visitor)
                 .await
@@ -496,14 +541,41 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_server_silent_the_last_time_is_waited_for_ten_seconds_and_not_forty() {
+        let servers: Vec<Server> = (0..30)
+            .map(|number| server(&format!("s{number}")))
+            .collect();
+        let servers: Vec<&Server> = servers.iter().collect();
+        let (lanes, visitor) = (Lanes::default(), Fake::new(Some("s"), &[]));
+        for passed in [160, 200] {
+            go_round(&lanes, &servers, &visitor)
+                .await
+                .expect("the round");
+            assert_eq!(visitor.started.elapsed().as_secs(), passed);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_slow_after_its_first_answers_is_written_and_is_not_silent() {
+        let (lanes, a) = (Lanes::default(), server("a"));
+        let visitor = Fake {
+            lingers: true,
+            ..Fake::new(None, &[])
+        };
+        go_round(&lanes, &[&a], &visitor).await.expect("the round");
+        assert_eq!(visitor.notes().written, [written("a", None, 40)]);
+        assert!(!lanes.of(&a).is_silent.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_failure_of_one_server_is_not_a_failure_of_the_round_until_all_fail() {
         let (a, b) = (server("a"), server("b"));
-        let one = Fake::new("", &["a"]);
+        let one = Fake::new(None, &["a"]);
         go_round(&Lanes::default(), &[&a, &b], &one)
             .await
             .expect("the round");
         assert_eq!(one.notes().written, [written("b", None, 5)]);
-        let both = Fake::new("", &["a", "b"]);
+        let both = Fake::new(None, &["a", "b"]);
         let error = go_round(&Lanes::default(), &[&a, &b], &both)
             .await
             .expect_err("nothing was written");
