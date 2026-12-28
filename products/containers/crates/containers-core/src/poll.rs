@@ -528,9 +528,10 @@ mod tests {
         let (lanes, a) = (Lanes::default(), server("a"));
         let visitor = Fake::new(None, &[]);
         let lane = lanes.of(&a);
+        let servers = [&a];
         let (first, passed, second) = tokio::join!(
             lane.wait_and_poll(&visitor, &a),
-            go_round(&lanes, &[&a], &visitor),
+            go_round(&lanes, &servers, &visitor),
             lane.wait_and_poll(&visitor, &a),
         );
         first.and(passed).and(second).expect("the polls");
