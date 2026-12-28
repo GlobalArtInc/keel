@@ -18,7 +18,7 @@ use super::{PANEL_SERVER, data, run};
 
 const OPEN: &str = "containers.container.terminal";
 const GET: &str = "containers.container.get";
-const AGENT_OPEN: &str = "containers.terminal";
+pub(super) const AGENT_OPEN: &str = "containers.terminal";
 const NO_SHELL: &str = "containers.failed.no_shell";
 const NOT_RUNNING: &str = "containers.failed.not_running";
 const SHARED_IDS: &str = "containers.denied.shared_ids";
@@ -57,16 +57,16 @@ fn tell(panel: &mut UnixStream, frame: &[u8]) {
     panel.write_all(frame).expect("the panel reads");
 }
 
-fn framed(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn framed(bytes: &[u8]) -> Vec<u8> {
     let length = u16::try_from(bytes.len()).expect("a short line");
     [&[0][..], &length.to_be_bytes(), bytes].concat()
 }
 
-fn talking() -> Answer {
+pub(super) fn talking() -> Answer {
     Answer::Talks(Arc::new(shell))
 }
 
-fn window(id: &str, shell: &str) -> Value {
+pub(super) fn window(id: &str, shell: &str) -> Value {
     json!({ "id": id, "shell": shell, "columns": 80, "rows": 24 })
 }
 
@@ -75,14 +75,14 @@ async fn send(http: &TestHttp, who: Who, params: &Value) -> Value {
     http.post(who, &path, params).await.json()
 }
 
-async fn entered(http: &TestHttp, params: &Value) -> TestPipe {
+pub(super) async fn entered(http: &TestHttp, params: &Value) -> TestPipe {
     let told = send(http, Who::Admin, params).await;
     assert_eq!(told["error"], Value::Null);
     let pipe = http.pipe(Who::Admin, &told["data"]).await;
     pipe.expect("a terminal")
 }
 
-async fn until(pipe: &mut TestPipe, wanted: &str) {
+pub(super) async fn until(pipe: &mut TestPipe, wanted: &str) {
     let mut heard = String::new();
     while !heard.contains(wanted) {
         match pipe.next().await {
@@ -92,7 +92,7 @@ async fn until(pipe: &mut TestPipe, wanted: &str) {
     }
 }
 
-async fn rest(pipe: &mut TestPipe) -> String {
+pub(super) async fn rest(pipe: &mut TestPipe) -> String {
     let mut heard = Vec::new();
     loop {
         match pipe.next().await {

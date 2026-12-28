@@ -40,7 +40,9 @@ fn init(r: &mut Registrar) -> Result<()> {
     let keeper = Arc::new(Keeper::default());
     let opening = Arc::clone(&keeper);
     let (following, behind) = (Arc::clone(&keeper), Arc::clone(&keeper));
-    let job = follow::job(Arc::clone(&keeper));
+    let passes = Arc::new(follow::Passes::default());
+    let (of_poll, of_operation) = (Arc::clone(&passes), Arc::clone(&passes));
+    let job = follow::job(Arc::clone(&keeper), passes);
     r.require::<dyn api::Websites>()
         .require::<dyn Caller>()
         .require::<dyn PermissionCatalogue>()
@@ -63,8 +65,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission(READ, &[])
         .permission(MANAGE, &[])
         .within(ACCOUNT_DELETE, keeper::forget_account)
-        .within(POLLED, follow::after_poll)
-        .within(OPERATION_CLOSE, follow::after_operation)
+        .within(POLLED, move |call| {
+            follow::after_poll(call, Arc::clone(&of_poll))
+        })
+        .within(OPERATION_CLOSE, move |call| {
+            follow::after_operation(call, Arc::clone(&of_operation))
+        })
         .within(REMOVE, removal::before_removal)
         .contribute(job)
         .i18n("en", include_str!("../i18n/en.json"))

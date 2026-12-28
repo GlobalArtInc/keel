@@ -33,3 +33,5 @@ keel-system = { workspace = true, features = ["audit", "auth", "backup", "cron",
 keel-testkit = { workspace = true }
 nix = { workspace = true }
 tempfile = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

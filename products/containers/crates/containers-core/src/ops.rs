@@ -23,6 +23,7 @@ pub(crate) const ENGINE_INFO: &str = "containers.engine.info";
 pub(crate) const USAGE: &str = "containers.usage";
 pub(crate) const LIST: &str = "containers.list";
 pub(crate) const GET: &str = "containers.get";
+pub(crate) const LOGS: &str = "containers.logs";
 pub(crate) const SAMPLES: &str = "containers.samples";
 pub(crate) const START: &str = "containers.start";
 pub(crate) const STOP: &str = "containers.stop";
@@ -140,9 +141,7 @@ pub(crate) fn all() -> Vec<AgentOp> {
         read(LIST, |server, _: &Nothing| server.list()),
         read(GET, |server, one: &One| server.get(one)),
         read(SAMPLES, |server, asked: &Samples| server.samples(asked)),
-        read("containers.logs", |server, asked: &LogsRequest| {
-            server.logs(asked)
-        }),
+        read(LOGS, |server, asked: &LogsRequest| server.logs(asked)),
         read("containers.env.read", |server, one: &One| {
             server.env_read(one)
         }),
@@ -543,7 +542,6 @@ mod tests {
             .collect();
         let expected = [
             "containers.env.read",
-            "containers.logs",
             "containers.op.state",
             ADDRESSES,
             ENGINE_INFO,
@@ -551,6 +549,7 @@ mod tests {
             GET,
             IMAGE_LIST,
             LIST,
+            LOGS,
             NETWORK_LIST,
             OP_WAIT,
             PROBLEMS,

@@ -14,6 +14,7 @@ use keel_containers_servers::api::Fault;
 use crate::actions::ERROR_OFFER;
 use crate::container::READ;
 use crate::entity::container;
+use crate::ops;
 use crate::page::{found, server_of};
 use crate::reach::{NO_ANSWER, Reach, is_reachable};
 use crate::read;
@@ -21,7 +22,6 @@ use crate::text::say;
 use crate::wire::{LogChunk, LogPage};
 
 const LOGS: &str = "containers.container.logs";
-const AGENT_LOGS: &str = "containers.logs";
 const TAIL: u32 = 500;
 const TAIL_MAX: u32 = 5000;
 const QUEUE: usize = 64;
@@ -139,7 +139,7 @@ fn tell(call: &Call<Asked>, follow: &Follow, started: Instant) -> Result<()> {
 impl Follow {
     async fn ask(&self) -> Result<LogPage> {
         let args = json!({ "id": self.engine_id, "after": self.after, "lines": self.lines });
-        read::ask(&self.reach.host(), AGENT_LOGS, args).await
+        read::ask(&self.reach.host(), ops::LOGS, args).await
     }
 
     async fn pump(mut self, mut page: LogPage, mut asked: Instant, tx: &mpsc::Sender<LogLine>) {
