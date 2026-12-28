@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel::types::ErrorCode;
 use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
@@ -31,6 +31,8 @@ pub(crate) const VOLUME_REMOVE: &str = "containers.volume.remove";
 pub(crate) const NETWORK_CREATE: &str = "containers.network.create";
 pub(crate) const NETWORK_REMOVE: &str = "containers.network.remove";
 pub(crate) const ENGINE_RESTART: &str = "containers.server.engine_restart";
+pub(crate) const SERVERS: &str = "containers.server.options";
+const SERVER_DEFAULTS: &str = "containers.server.defaults";
 
 const OPERATE: &str = "containers.container.operate";
 pub(crate) const MANAGE: &str = "containers.container.manage";
@@ -38,6 +40,7 @@ const IMAGE_MANAGE: &str = "containers.image.manage";
 const VOLUME_MANAGE: &str = "containers.volume.manage";
 const NETWORK_MANAGE: &str = "containers.network.manage";
 const SERVER_MANAGE: &str = "containers.server.manage";
+const SERVER_READ: &str = "containers.server.read";
 
 pub(crate) const ERROR_ID: &str = "containers.container.error.id";
 pub(crate) const ERROR_OFFER: &str = "containers.container.error.not_offered";
@@ -60,10 +63,12 @@ const REVERTING: &str = "containers.container.confirm.revert";
 const REVERTING_OPENS: &str = "containers.container.confirm.revert_opens";
 const UNPUBLISH: &str = "unpublish";
 const OPEN: &str = "open";
-const FIELD_PORTS: &str = "ports";
+pub(crate) const FIELD_SERVER: &str = "server";
+const SERVER_OFFERED: &str = "!empty(server)";
 
 pub(crate) const NAME_MAX: usize = 63;
 pub(crate) const REFERENCE_MAX: usize = 255;
+pub(crate) const SERVER_MAX: usize = 64;
 const HUB: &str = "docker.io";
 const HUB_LIBRARY: &str = "docker.io/library";
 const LATEST: &str = "latest";
@@ -102,6 +107,9 @@ struct Reversion {
 struct Pull {
     #[schemars(length(min = 1, max = REFERENCE_MAX), extend("x-ui" = json!({ "help": "containers.image.hint.reference" })))]
     reference: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
+    server: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -110,6 +118,9 @@ struct Pull {
 struct NewVolume {
     #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "containers.volume.hint.name" })))]
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
+    server: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -121,6 +132,26 @@ struct NewNetwork {
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "containers.network.hint.internal" })))]
     internal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
+    server: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersServerNothing")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersServerDefaults",
+    rename_all = "camelCase"
+)]
+struct Defaults {
+    server: Option<String>,
+    several_servers: bool,
 }
 
 pub(crate) fn all() -> Vec<FunctionDef> {
@@ -140,6 +171,7 @@ pub(crate) fn all() -> Vec<FunctionDef> {
         network_create(),
         network_remove(),
         engine_restart(),
+        server_defaults(),
     ]
 }
 
@@ -156,8 +188,10 @@ fn on_container(
         .unowned()
         .audit_result()
         .handler(move |call: Call<One>| async move {
-            let row = container_of(&call, &call.params().id, is_offered).await?;
-            let server = server_of(&call, &row.server_id).await?;
+            let (row, server) = locked(&call, &call.params().id, is_offered).await?;
+            if op != ops::STOP {
+                ports::may_wake(&call, &server, &row).await?;
+            }
             operation::start(
                 &call,
                 Order {
@@ -181,10 +215,10 @@ fn update() -> FunctionDef {
         .unowned()
         .audit_result()
         .handler(|call: Call<One>| async move {
-            let row = container_of(&call, &call.params().id, |may| may.update).await?;
+            let (row, server) = locked(&call, &call.params().id, |may| may.update).await?;
             let reference = ImageRef::new(whole(&row.image))
                 .map_err(|_| KeelError::conflict(ERROR_NO_NAME).param("name", row.name.as_str()))?;
-            let server = server_of(&call, &row.server_id).await?;
+            ports::may_wake(&call, &server, &row).await?;
             operation::start(
                 &call,
                 Order {
@@ -215,16 +249,10 @@ fn revert() -> FunctionDef {
             let recorded = recorded.clone();
             let recorded = recorded.ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
             let recorded: Recorded = serde_json::from_value(recorded)?;
-            let tx = call.tx()?;
-            let server = stored(tx, id).await?.server_id;
-            if !call.require::<dyn Servers>()?.lock(tx, &server).await? {
-                return Err(KeelError::not_found(ERROR_SERVER));
-            }
-            let row = container_of(&call, id, |may| may.revert).await?;
+            let (row, server) = locked(&call, id, |may| may.revert).await?;
             if row.engine_id.as_ref() != Some(&recorded.engine_id) {
                 return Err(ports::changed(&row));
             }
-            let server = server_of(&call, &row.server_id).await?;
             let site = server.site();
             let opened = ports::opened_again(&recorded, site);
             let previous = recorded.previous.ok_or_else(|| ports::changed(&row))?;
@@ -235,19 +263,10 @@ fn revert() -> FunctionDef {
             }
             let ports = previous.iter().map(|port| HostPort::at(site, port));
             let ports: Vec<HostPort> = ports.collect();
-            let publications = call.require::<dyn Publications>()?;
-            publications
-                .may_change(tx, &row.server_id, &row.name, &ports)
+            call.require::<dyn Publications>()?
+                .may_change(call.tx()?, &row.server_id, &row.name, &ports)
                 .await?;
-            for port in &ports {
-                if port.may_have_websites(&server) {
-                    let port = port.server_port;
-                    publications
-                        .may_take(tx, &row.server_id, &row.name, port, FIELD_PORTS)
-                        .await
-                        .map_err(without_field)?;
-                }
-            }
+            ports::may_listen(&call, &server, &row.name, &ports).await?;
             operation::start(
                 &call,
                 Order {
@@ -381,14 +400,17 @@ fn image_pull() -> FunctionDef {
         .access(Level::Admin, IMAGE_MANAGE)
         .unowned()
         .ui(Form::new("containers.image.pull.title")
-            .page("main", ["reference"])
-            .submit("containers.image.pull.submit"))
+            .read(SERVER_DEFAULTS)
+            .submit("containers.image.pull.submit")
+            .page("main", ["reference", FIELD_SERVER])
+            .field(FIELD_SERVER)
+            .show_if(SERVER_OFFERED))
         .audit_result()
         .handler(|call: Call<Pull>| async move {
             let reference = whole(&call.params().reference);
             let reference = ImageRef::new(reference)
                 .map_err(|_| KeelError::validation(ERROR_REFERENCE).field("reference"))?;
-            let server = local(&call).await?;
+            let server = chosen(&call, call.params().server.as_deref()).await?;
             operation::start(
                 &call,
                 Order {
@@ -446,12 +468,16 @@ fn volume_create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::Admin, VOLUME_MANAGE)
         .unowned()
-        .ui(Form::new("containers.volume.create.title").page("main", ["name"]))
+        .ui(Form::new("containers.volume.create.title")
+            .read(SERVER_DEFAULTS)
+            .page("main", ["name", FIELD_SERVER])
+            .field(FIELD_SERVER)
+            .show_if(SERVER_OFFERED))
         .audit_result()
         .handler(|call: Call<NewVolume>| async move {
             let name = Name::new(call.params().name.trim())
                 .map_err(|_| KeelError::validation(ERROR_VOLUME_NAME).field("name"))?;
-            let server = local(&call).await?;
+            let server = chosen(&call, call.params().server.as_deref()).await?;
             operation::start(
                 &call,
                 Order {
@@ -503,13 +529,17 @@ fn network_create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::Admin, NETWORK_MANAGE)
         .unowned()
-        .ui(Form::new("containers.network.create.title").page("main", ["name", "internal"]))
+        .ui(Form::new("containers.network.create.title")
+            .read(SERVER_DEFAULTS)
+            .page("main", ["name", FIELD_SERVER, "internal"])
+            .field(FIELD_SERVER)
+            .show_if(SERVER_OFFERED))
         .audit_result()
         .handler(|call: Call<NewNetwork>| async move {
             let params = call.params();
             let name = Name::new(params.name.trim())
                 .map_err(|_| KeelError::validation(ERROR_NETWORK_NAME).field("name"))?;
-            let server = local(&call).await?;
+            let server = chosen(&call, call.params().server.as_deref()).await?;
             operation::start(
                 &call,
                 Order {
@@ -580,12 +610,52 @@ fn engine_restart() -> FunctionDef {
         })
 }
 
+fn server_defaults() -> FunctionDef {
+    function::<Nothing, Defaults>(SERVER_DEFAULTS)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let permissions = call.require::<dyn PermissionCatalogue>()?;
+            let servers = if may_choose(call.principal(), permissions.as_ref()) {
+                call.require::<dyn Servers>()?.list(call.db()).await?
+            } else {
+                Vec::new()
+            };
+            let several_servers = servers.len() > 1;
+            let local = servers.into_iter().find(|one| one.local);
+            Ok(Defaults {
+                server: local.filter(|_| several_servers).map(|one| one.id),
+                several_servers,
+            })
+        })
+}
+
+fn may_choose(principal: &Principal, permissions: &dyn PermissionCatalogue) -> bool {
+    principal.scope.admits(SERVERS) && permissions.holds(principal, SERVER_READ)
+}
+
 async fn container_of<P>(
     call: &Call<P>,
     id: &str,
     is_offered: fn(&offers::Offers) -> bool,
 ) -> Result<container::Model> {
     offered(stored(call.tx()?, id).await?, is_offered)
+}
+
+async fn locked<P>(
+    call: &Call<P>,
+    id: &str,
+    is_offered: fn(&offers::Offers) -> bool,
+) -> Result<(container::Model, Server)> {
+    let tx = call.tx()?;
+    let server = stored(tx, id).await?.server_id;
+    if !call.require::<dyn Servers>()?.lock(tx, &server).await? {
+        return Err(KeelError::not_found(ERROR_SERVER));
+    }
+    let row = container_of(call, id, is_offered).await?;
+    let server = server_of(call, &row.server_id).await?;
+    Ok((row, server))
 }
 
 pub(crate) fn offered(
@@ -613,7 +683,17 @@ async fn server_of<P>(call: &Call<P>, id: &str) -> Result<Server> {
         .ok_or_else(|| KeelError::not_found(ERROR_SERVER))
 }
 
-pub(crate) async fn local<P>(call: &Call<P>) -> Result<Server> {
+pub(crate) async fn chosen<P>(call: &Call<P>, asked: Option<&str>) -> Result<Server> {
+    let Some(id) = asked.filter(|id| !id.is_empty()) else {
+        return local(call).await;
+    };
+    call.require::<dyn Servers>()?
+        .get(call.tx()?, id)
+        .await?
+        .ok_or_else(|| KeelError::validation(ERROR_SERVER).field(FIELD_SERVER))
+}
+
+async fn local<P>(call: &Call<P>) -> Result<Server> {
     call.require::<dyn Servers>()?
         .local(call.tx()?)
         .await?
@@ -637,7 +717,51 @@ pub(crate) fn whole(asked: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use keel::types::{Scope, Via};
+
     use super::*;
+
+    struct Held(&'static [&'static str]);
+
+    impl PermissionCatalogue for Held {
+        fn registered(&self, _: &str) -> bool {
+            true
+        }
+
+        fn holds(&self, _: &Principal, key: &str) -> bool {
+            self.0.contains(&key)
+        }
+    }
+
+    #[test]
+    fn a_server_is_chosen_only_with_the_permission_and_a_token_that_reach_the_servers() {
+        let narrow = Scope::Functions(vec![IMAGE_PULL.to_owned()]);
+        let wide = Scope::Functions(vec!["containers.server.*".to_owned()]);
+        for (scope, held, expected) in [
+            (Scope::Full, Held(&[SERVER_READ]), true),
+            (Scope::Full, Held(&[IMAGE_MANAGE]), false),
+            (wide, Held(&[SERVER_READ]), true),
+            (narrow, Held(&[SERVER_READ]), false),
+        ] {
+            let principal = Principal {
+                id: Id::generate(),
+                login: "caller".to_owned(),
+                level: Level::Admin,
+                account_id: Id::generate(),
+                role: "owner".to_owned(),
+                actor: None,
+                scope,
+                via: Via::Http,
+                external_id: None,
+                origin: None,
+                lang: "en".to_owned(),
+                grants: BTreeMap::new(),
+            };
+            assert_eq!(may_choose(&principal, &held), expected, "{principal:?}");
+        }
+    }
 
     #[test]
     fn a_short_name_of_an_image_is_completed_with_its_registry_and_tag() {

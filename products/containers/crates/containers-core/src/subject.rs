@@ -11,9 +11,9 @@ use crate::busy::{self, container_in, is_about, of_container};
 use crate::entity::{container, operation};
 use crate::offers::OWN;
 use crate::operation::State;
-use crate::page::{found, recorded_ports};
+use crate::page::{found, holds_its_ports, recorded_ports};
 
-const ENDED: [State; 4] = [State::Done, State::Failed, State::Lost, State::Cancelled];
+pub(crate) const ENDED: [State; 4] = [State::Done, State::Failed, State::Lost, State::Cancelled];
 
 struct Deeds {
     underway: Vec<operation::Model>,
@@ -104,7 +104,7 @@ impl Deeds {
             is_changed: !is_own && row.number.is_some(),
             is_leaving,
             is_busy,
-            is_running: row.running,
+            is_running: holds_its_ports(&row),
             ports: recorded_ports(&row)
                 .into_iter()
                 .map(|port| HostPort {

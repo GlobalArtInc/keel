@@ -6,19 +6,28 @@ use keel_containers_core::api::{HostPort, Publications};
 use keel_containers_servers::api::Server;
 
 use crate::check::Looked;
+use crate::deeds::Deed;
 use crate::ready::{Ready, Turn};
 use crate::sight::Message;
 
 const FIELD_PORTS: &str = "ports";
 
 #[derive(Debug, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "ContainersStackWebsite")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersStackWebsite",
+    rename_all = "camelCase"
+)]
 pub(crate) struct WebsiteRow {
     service: String,
     domain: String,
     from: u16,
     to: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to_address: Option<String>,
 }
 
 #[derive(Default)]
@@ -83,10 +92,20 @@ async fn told(
             domain: moved.domain,
             from: moved.from,
             to: moved.to,
+            from_address: moved.from_address,
+            to_address: moved.to_address,
         }));
-        for port in ports.iter().filter(|port| port.may_have_websites(server)) {
-            let port = port.server_port;
-            let take = publications.may_take(db, &server.id, turn.name(), port, FIELD_PORTS);
+        for port in &ports {
+            let take = publications.may_take(db, server, turn.name(), port, FIELD_PORTS);
+            told.unless_refused(take.await)?;
+        }
+    }
+    for turn in ready.turns.iter().filter(|turn| turn.deed == Deed::Start) {
+        let Some(one) = &turn.present else {
+            continue;
+        };
+        for port in &one.ports {
+            let take = publications.may_take(db, server, &one.name, port, FIELD_PORTS);
             told.unless_refused(take.await)?;
         }
     }

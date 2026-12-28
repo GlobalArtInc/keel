@@ -22,6 +22,7 @@ const GET: &str = "containers.stack.get";
 const SAVE: &str = "containers.stack.save";
 const PLAN: &str = "containers.stack.plan";
 const APPLY: &str = "containers.stack.apply";
+const START: &str = "containers.stack.start";
 const RESTART: &str = "containers.stack.restart";
 const REMOVE: &str = "containers.stack.remove";
 const PREVIEW: &str = "containers.stack.remove.preview";
@@ -466,16 +467,115 @@ async fn a_port_of_another_domain_is_not_given_to_a_service_until_it_has_rested(
     let mut api = own("api", 'a', true, 1);
     api["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
     serves(&agent, vec![api]);
+    let here = json!({ "addresses": ["203.0.113.10"] });
+    agent.answers("containers.addresses", Answer::Gives(here));
     let harness = booted(&agent, with_panel(transfer.path())).await;
     published_from(&harness, "api").await;
 
     let mut stack = saves(&harness, FILE, None).await;
+    let beside = web("ports: ['203.0.113.10:8081:80']");
+    let plan = looked_at(&harness, &mut stack, &beside).await;
+    assert!(blocked(&plan).is_empty());
     let plan = looked_at(&harness, &mut stack, &web("ports: ['8081:80']")).await;
     assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN]);
     unpublished(&harness).await;
     let plan = planned(&harness, &stack).await;
     assert_eq!(blocked(&plan), [SERVER_PORT_RESTS]);
     finished(&harness).await;
+    harness.clock().advance(TimeDelta::seconds(60));
+    assert!(blocked(&planned(&harness, &stack).await).is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stopped_service_does_not_start_on_a_port_of_another_domain_by_itself_or_by_an_apply() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    let opened = [port("127.0.0.1", 8081, "80/tcp")];
+    let mut api = own("api", 'c', true, 2);
+    api["ports"] = json!(opened);
+    serves(&agent, vec![service("web", 'a', 1, &opened), api.clone()]);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let stack = saves(&harness, &web("ports: ['8081:80']"), None).await;
+    let plan = planned(&harness, &stack).await;
+    remakes_web(&agent, 'd');
+    let mut fallen = service("web", 'd', 1, &opened);
+    fallen["running"] = json!(false);
+    fallen["status"] = json!("exited");
+    fallen["exit_code"] = json!(1);
+    serves(&agent, vec![fallen, api]);
+    data(&harness, APPLY, to_apply(&stack, &plan)).await;
+    ended(&harness, APPLY, "done").await;
+    polled(&harness).await;
+    published_from(&harness, "api").await;
+
+    let before = rows(&harness, OPERATIONS).await;
+    let pick = json!({ "id": stack["id"] });
+    let refused = error(&harness, START, pick.clone()).await;
+    assert_eq!(refused.key, SERVER_PORT_TAKEN);
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
+    let mut plan = planned(&harness, &stack).await;
+    assert_eq!(plan["checked"]["changes"][0]["action"], json!("start"));
+    assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN]);
+    plan["plan"] = json!("none");
+    let refused = error(&harness, APPLY, to_apply(&stack, &plan)).await;
+    assert_eq!(refused.key, NOT_APPLICABLE);
+    assert_eq!(rows(&harness, OPERATIONS).await, before);
+
+    unpublished(&harness).await;
+    finished(&harness).await;
+    assert_eq!(
+        blocked(&planned(&harness, &stack).await),
+        [SERVER_PORT_RESTS]
+    );
+    harness.clock().advance(TimeDelta::seconds(60));
+    assert!(blocked(&planned(&harness, &stack).await).is_empty());
+    agent.answers("containers.start", done(json!({ "container": 1 })));
+    data(&harness, START, pick).await;
+    ended(&harness, START, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_at_a_former_address_of_the_server_is_not_given_while_a_website_leads_to_it() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    let mut api = own("api", 'a', true, 1);
+    api["ports"] = json!([port("10.20.0.5", 8081, "80/tcp")]);
+    serves(&agent, vec![api]);
+    let tells = |site: &str| {
+        let own = ["10.20.0.5", "10.20.0.6", "10.20.0.7"];
+        let told = json!({ "addresses": own, "site": site, "panel_known": true });
+        agent.answers("containers.addresses", Answer::Gives(told));
+    };
+    tells("10.20.0.5");
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published_from(&harness, "api").await;
+    tells("10.20.0.6");
+    polled(&harness).await;
+    assert_eq!(
+        rows(&harness, SITES).await,
+        ["shop.example http://10.20.0.5:8081"]
+    );
+
+    let mut stack = saves(&harness, FILE, None).await;
+    let taken = web("ports: ['10.20.0.5:8081:80']");
+    let plan = looked_at(&harness, &mut stack, &taken).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN]);
+    for free in ["10.20.0.5:8090:80", "10.20.0.7:8081:80"] {
+        let free = web(&format!("ports: ['{free}']"));
+        let plan = looked_at(&harness, &mut stack, &free).await;
+        assert!(blocked(&plan).is_empty(), "{plan}");
+    }
+
+    looked_at(&harness, &mut stack, &taken).await;
+    unpublished(&harness).await;
+    let plan = planned(&harness, &stack).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_RESTS]);
+    finished(&harness).await;
+    let plan = planned(&harness, &stack).await;
+    assert_eq!(blocked(&plan), [SERVER_PORT_RESTS]);
     harness.clock().advance(TimeDelta::seconds(60));
     assert!(blocked(&planned(&harness, &stack).await).is_empty());
     harness.finish().await;
@@ -561,12 +661,14 @@ async fn a_domain_follows_a_service_that_an_apply_moves_to_another_port_of_the_s
     assert_eq!(blocked(&plan), [FOLLOW_CLOSED]);
     assert_eq!(plan["checked"]["blocked"][0]["params"]["to"], json!("3306"));
 
+    let moves = json!([{ "service": "web", "domain": DOMAIN, "from": 8081, "to": 8090 }]);
+    let beside = web("ports: ['3306:80', '8090:80']");
+    let plan = looked_at(&harness, &mut stack, &beside).await;
+    assert!(blocked(&plan).is_empty());
+    assert_eq!(plan["checked"]["websites"], moves);
     let plan = looked_at(&harness, &mut stack, &web("ports: ['8090:80']")).await;
     assert!(blocked(&plan).is_empty());
-    assert_eq!(
-        plan["checked"]["websites"],
-        json!([{ "service": "web", "domain": DOMAIN, "from": 8081, "to": 8090 }])
-    );
+    assert_eq!(plan["checked"]["websites"], moves);
     let mut token = harness.principal(Who::Admin).clone();
     token.scope = Scope::Functions(vec!["containers.stack.*".to_owned()]);
     let pick = json!({ "id": stack["id"] });
@@ -581,6 +683,29 @@ async fn a_domain_follows_a_service_that_an_apply_moves_to_another_port_of_the_s
     data(&harness, APPLY, to_apply(&stack, &plan)).await;
     ended(&harness, APPLY, "done").await;
     leads_to(&harness, 8090).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_plan_names_both_addresses_when_a_website_follows_a_port_to_another_one() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let there = json!({ "addresses": ["10.20.0.5"], "site": "10.20.0.5", "panel_known": true });
+    agent.answers("containers.addresses", Answer::Gives(there));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let mut stack = saves(&harness, FILE, None).await;
+
+    let moved = web("ports: ['10.20.0.5:8081:80']");
+    let plan = looked_at(&harness, &mut stack, &moved).await;
+    assert!(blocked(&plan).is_empty());
+    assert_eq!(
+        plan["checked"]["websites"],
+        json!([{
+            "service": "web", "domain": DOMAIN, "from": 8081, "to": 8081,
+            "fromAddress": "127.0.0.1:8081", "toAddress": "10.20.0.5:8081",
+        }])
+    );
     harness.finish().await;
 }
 

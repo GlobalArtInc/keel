@@ -7,6 +7,8 @@ export const CONTAINER_CREATE = 'containers.container.create';
 export const CONTAINER_LIST = 'containers.container.list';
 export const VOLUME_LIST = 'containers.volume.list';
 export const NETWORK_OPTIONS = 'containers.network.options';
+export const SERVER_DEFAULTS = 'containers.server.defaults';
+export const SERVER_OPTIONS = 'containers.server.options';
 
 export const ROWS_MAX = 256;
 export const FILES_MAX = 64;
@@ -40,6 +42,7 @@ export const KEYS = {
   pageSettings: `${FIELD}.page.settings`,
   pageFiles: `${FIELD}.page.files`,
   pageLimits: `${FIELD}.page.limits`,
+  server: `${FIELD}.server`,
   image: `${FIELD}.image`,
   imageHint: 'containers.image.hint.reference',
   name: `${FIELD}.name`,
@@ -47,6 +50,7 @@ export const KEYS = {
   port: `${FIELD}.port`,
   portHint: `${FIELD}.hint.port`,
   portLocal: `${SCREEN}.port_local`,
+  portPanel: `${SCREEN}.port_panel`,
   serverPort: `${FIELD}.serverPort`,
   serverPortHint: `${FIELD}.hint.server_port`,
   network: `${FIELD}.network`,
@@ -137,7 +141,13 @@ export interface NewFile {
   content: string;
 }
 
+export interface ServerDefaults {
+  server: string | null;
+  severalServers: boolean;
+}
+
 export interface NewContainer {
+  server?: string;
   image: string;
   name: string;
   network?: string;

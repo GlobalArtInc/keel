@@ -1706,7 +1706,7 @@
           "add_secret": "Add a secret",
           "add_variable": "Add a variable",
           "add_volume": "Add a volume",
-          "appears": "Will be created on this server:",
+          "appears": "Will be created:",
           "cancel": "Cancel",
           "cpu": "CPU cores",
           "error": {
@@ -1752,6 +1752,7 @@
           "networks_unlisted": "The list of networks could not be read: {reason}. The container can still get a network of its own",
           "own_network": "A network of its own",
           "port_local": "Only this server can open the published port, it is not reachable from outside",
+          "port_panel": "The port opens at the address of that server for websites, and only the panel is let in. While the server has no such address, only the server itself can open the port",
           "several_lines": "Several lines",
           "volumes_unlisted": "The list of volumes could not be read: {reason}. Type the name of a volume"
         },
@@ -1824,6 +1825,7 @@
         "restart.no": "Never",
         "restart.on-failure": "After a failure",
         "secrets": "Secrets",
+        "server": "Server",
         "serverPort": "Port on the server",
         "status": {
           "created": "Created",
@@ -2081,6 +2083,7 @@
           "title": "Pull an image"
         },
         "reference": "Image",
+        "server": "Server",
         "state": {
           "kept": "Kept for rollback",
           "ready": "Ready for an update",
@@ -2123,7 +2126,8 @@
         "name": "Name",
         "page": {
           "main": "Network"
-        }
+        },
+        "server": "Server"
       },
       "refusal": {
         "capability_both": "The capability {capability} is both given and taken away",
@@ -2365,7 +2369,8 @@
         "name": "Name",
         "page": {
           "main": "Volume"
-        }
+        },
+        "server": "Server"
       },
       "publication": {
         "action": {
@@ -2777,6 +2782,7 @@
             "volumes_stay": "Volumes stay",
             "website": {
               "follows": "{domain} follows {service}",
+              "moved": "The website passes requests to another address: {from} → {to}",
               "text": "The website passes requests to port {to}"
             },
             "why": {
@@ -6786,6 +6792,7 @@
           "close_rows": "The account of {name} holds {count} more user(s); delete them first or delete only this user",
           "exists": "The user {name} already exists",
           "figure": "The figure {figure} of the user list is not known or comes twice",
+          "foreign": "The host has an account or a group {name}, but not with an id the panel gives its users. If the account {name} is there and belongs to this user, give it back its uid (usermod -u) and the id of its group (groupmod -g), put its home back (usermod -d {home} {name}), then retry. If only a group has that name, retry once it is gone",
           "held": "The host holds an account {name}, perhaps from the attempt that failed. Check on the host that nothing in its home belongs to another client, remove it with userdel --remove {name}, then retry",
           "home": "The home directory {path} is already taken on the host",
           "host": "The host already has an account named {name}",
@@ -6796,6 +6803,8 @@
           "linked": "This login already signs in another hosting user",
           "login_fixed": "The login of a user cannot be changed",
           "login_required": "A password needs a login",
+          "missing": "This user is not on this server. Retry creates it with an empty home; then restore the backups of its sites",
+          "moved": "The host has the account {name}, but its home is {found} and the panel recorded {home}. If it is the account of this user, put its home back with usermod -d {home} {name}, then retry",
           "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
           "no_owner": "The account has no login of its own to sign in with",
           "no_sign_in": "This user has no login; give it one with a password first",
@@ -6808,6 +6817,7 @@
           "refused": "The host agent does not accept the name {name}",
           "reserved": "The name {name} is reserved by the system or by Keel",
           "shared": "The transaction that settles a new user is still held in {holders} places",
+          "taken": "The name {name} belongs to another account of this server",
           "text": "The text {key} is missing from the dictionaries",
           "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
           "unchecked": "{name} changed while it was being retried; try again",
@@ -6831,6 +6841,7 @@
           "minLength": "At least {count} characters",
           "name": "Lowercase letters, digits, _ and -; a server with strict names puts hp_ before it",
           "newPassword": "The password rules of the panel apply",
+          "notFound": "The panel has not found this user on the server yet and keeps looking.",
           "owner": "Ticked, the user signs in with the login the account already has, when it has one of its own",
           "ownerLogin": "Signs in with the login {login}, which the account already has",
           "password": "Generated; copy it now, the panel shows it only once",
@@ -6884,7 +6895,9 @@
         "problem": {
           "exists": "Name taken on the server",
           "failed": "Not created on the server",
-          "policy": "Refused by the server"
+          "missing": "Not on this server",
+          "policy": "Refused by the server",
+          "unconfirmed": "Not found on the server yet"
         },
         "provision": {
           "submit": "Create",
@@ -7036,7 +7049,7 @@
           "made": "{name} was created by the panel; delete it instead, only a database taken over is released",
           "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
           "needed": "Fill this in",
-          "no_dump": "The restored backup has no dump of this database, and this server does not have it. Retry creates it empty",
+          "no_dump": "Restoring the panel does not bring back what is in databases, and this server does not have this database. Retry creates it empty; then restore the backup of the site",
           "no_hosts": "Give at least one address the database user may connect from",
           "not_failed": "{name} has not failed, so there is nothing to retry",
           "one_server": "Choose databases of one server",
@@ -7534,6 +7547,7 @@
           "zone_of_account": "{name} lies in the zone {zone} of the account {account}. Choose a hosting user of that account or move the zone in KeelDNS"
         },
         "hint": {
+          "php": "Without a version of PHP the site is static: its .php files do not open.",
           "root": "Inside the user's home directory"
         },
         "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
@@ -7543,7 +7557,7 @@
         "menu": {
           "web": "Sites"
         },
-        "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, nginx does not check the document root itself, and a link in its place can open files of another account",
+        "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, the older block stays in force, without the guards of this version",
         "page": {
           "dns": "DNS",
           "main": "Site",
@@ -7922,7 +7936,7 @@
           "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
           "incomplete": "This backup is incomplete: files of another user of the system or links among the letters are not in it ({count}) and do not come back.",
           "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
-          "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
+          "restore": "The files and mailboxes of the site are put back as they were in this backup, and so are all databases of its user the backup holds, those of their other sites too. Changes made since are overwritten.",
           "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
           "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out.",
           "run_server": "Back up now the databases of this server that its rule takes? A database that already waits or is being copied is left out."
@@ -8035,9 +8049,15 @@
             "note": {
               "beyond": "These commands give more than reading: with them the panel can do more than read the databases. Run them on the database server only if you accept that; without them those databases will have no copies.",
               "by_hand": "Large objects in these databases belong to a privileged role, so the panel gives no command for them: {databases}. If a copy fails on a large object, give the login {login} the right to read those objects by hand on the database server, or copy these databases another way.",
+              "closed": "The panel cannot read these databases and has no command that would change it: {databases}. They will have no copies.",
+              "more": "{databases} and {count} more",
               "readable": "The login of the panel, {login}, cannot read all databases of this server, so those databases will have no copies. Run these commands once on the database server as its administrator: they give reading only, the panel will not be able to change data. Databases the panel created itself do not need them.",
               "refused": "The list of databases cannot be shown, and the saved choice stays as it is. {reason}",
-              "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is."
+              "room": "The databases to copy take {size}, and the disk has {free} free for copies. A copy is usually smaller than the database.",
+              "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is.",
+              "tight": "Copies that need room on the server: {copies}. They may take up to {needed}, and the disk has {free} free for copies. Keep fewer copies here or send them to a storage.",
+              "unchecked": "The rights were not checked on these databases: {databases}. A copy of such a database may fail; the reason will be in the list of copies.",
+              "unsealed": "The storage “{storage}” has no password: the copies lie there unencrypted."
             },
             "page": {
               "keeping": "Where and how many",
@@ -8810,6 +8830,9 @@
           "region": "Leave it empty: the panel finds the region out during the check.",
           "secret_key": "It is kept sealed and is never shown again.",
           "storage_class": "As the storage calls it, for example STANDARD_IA. Empty means the usual one. Archive classes, where a file takes hours to come back, do not fit."
+        },
+        "hint": {
+          "unsealed": "without a password: copies lie there unencrypted"
         },
         "limitGib": "Limit for this server, GiB",
         "list": {

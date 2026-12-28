@@ -975,13 +975,50 @@ agent, because `keel backup` does not load the state of the components. A MariaD
 `failed`, or one that does not answer for another reason, fails the backup even while its component
 is off. When MariaDB is turned off in the middle, the dumps already made stay in the archive and the
 list names the rest. The list is a source of its own because dumps have no
-restore hook, and `keel restore` goes on to say that they are left in the archive. The restore of the
-list marks the rows (`undumped`, a column the restore forgets first) and touches no database. When the
-component is turned on, and in the hourly job, the marked names are compared with the databases of the
-server: one that is there loses the mark, one that is not becomes `error` with
-`hosting.database.error.no_dump`. Nothing is created or dropped; Retry creates an empty database.
+restore hook, and `keel restore` goes on to say that they are left in the archive. A restore loads no
+dump, whatever the archive holds, so every restore marks the databases of this server: the column
+`undumped` is true by default and the restore forgets it, which reaches an older archive without this
+source too, and the restore of the source marks the `active` rows again and logs why. Neither touches a
+database. When the component is turned on, and in the hourly job, the marked names are compared with
+the databases of the server: one that is there loses the mark, one that is not becomes `error` with
+`hosting.database.error.no_dump`. Nothing is created or dropped; Retry creates an empty database, and
+the content comes back with the backup of the site.
 A restored backup without the data of customers has the mailboxes with their passwords and no letters:
 the letters come from the backups of the sites.
+
+A restore also brings back hosting users the host may not have. The source `hosting.confirmed` writes
+nothing into the archive and restores nothing from it; it makes every restore, of an older archive
+too, forget the column `confirmed` of `hosting_user`. After the start the panel compares the `active` and `suspended` rows
+without that mark with one `host.user.list`, and asks `host.user.check` for each name that is not in
+it, one after another. Until then the row is not in `error` and has no "Retry": the list of users
+shows the problem `unconfirmed` and the form of the user says that the panel has not found it on the
+server yet (`hosting.user.hint.notFound`).
+
+| On the host | The row |
+|-------------|---------|
+| an account in the uid range with the home of the row | keeps its state and takes the `uid` of the host |
+| no account | `error` with `hosting.user.error.missing`; "Retry" creates the account with an empty home |
+| an account outside the uid range or with another home, or a group of that name outside the range | `error` with `hosting.user.error.taken`; nothing is applied to that account, and it stays when the row is deleted |
+| no answer, or an error in place of the list | stays as it is and is compared again after 2 seconds and then more rarely, up to every 5 minutes |
+| a list, but no clear answer about this name | stays as it is and is compared again after 2 seconds and then more rarely, up to once an hour |
+
+Until a row is compared nothing is done in the home of its name: the file manager answers
+`hosting.file.error.homeless`, and a new site, an FTP login and a backup or restore of a site answer
+`hosting.site.error.user_pending`. The server block and the pool of its sites stay as they are, so a
+change of a site, its suspension included, reaches the server only after the comparison, at the next
+of the retries that start at 30 seconds; no error is written to the site. An FTP login changed in the
+meantime goes into error and is written again with the next change of any FTP login.
+
+The log names the number of unclear rows and the first of them, once for as long as the same rows are
+unclear. An account whose home was put back is taken again by "Retry", by the first row of
+the table. The comparison creates and removes nothing on the host, and a row that changed meanwhile is read
+again. A row deleted before it is compared, alone or with its account, takes the account on the host
+with it only when the agent names one in the uid range with the home of the row; a suspension, a
+resumption and a new shell reach the host before the comparison under the same condition. A user the
+panel creates gets the mark at once, and the migration that adds the column marks every row, so an
+update of the panel compares nobody. The sites, databases and mailboxes of a user in `error` stay in
+the panel. A server block that could not be written meanwhile is tried again up to an
+hour after the user is back; a restart of the panel does it at once.
 
 A site backup is taken by `hosting.backup.create` and by the cron job
 `hosting.backup.scheduled` as read-mode tasks: a write-mode task commits or rolls back with its

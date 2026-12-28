@@ -10,6 +10,7 @@ use keel::sdk::tokio::task;
 use rustix::process::geteuid;
 
 use crate::count::Files;
+use crate::room;
 
 const DIRECTORY: &str = "backups/databases";
 const SUFFIX: &str = ".dump";
@@ -81,6 +82,10 @@ impl Vault {
         .await
     }
 
+    pub(super) async fn free(&self) -> Result<u64> {
+        self.with(free_under).await
+    }
+
     pub(super) async fn files(&self) -> Result<BTreeSet<String>> {
         let ids = self.ids(SUFFIX).await?;
         Ok(ids.iter().map(|id| file_of(id)).collect())
@@ -120,6 +125,16 @@ impl Vault {
                     .param("detail", error.to_string())
             })
     }
+}
+
+fn free_under(directory: &Path) -> io::Result<u64> {
+    for standing in directory.ancestors() {
+        match File::open(standing) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            opened => return room::free(&opened?),
+        }
+    }
+    Err(ErrorKind::NotFound.into())
 }
 
 fn closed(directory: &Path) -> io::Result<()> {
@@ -227,6 +242,15 @@ mod tests {
         assert_eq!(fs::read(&dump).expect("the dump"), b"one");
         vault.remove(&file).await.expect("both names go");
         assert!(!dump.exists() && !draft.exists());
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn the_free_space_is_told_before_the_first_copy_without_making_the_directory() {
+        let data = tempfile::tempdir().expect("a temporary directory");
+        let vault = Vault::default();
+        vault.attach(data.path()).expect("the first directory");
+        assert!(vault.free().await.expect("the free space") > 0);
+        assert!(!data.path().join(DIRECTORY).exists());
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

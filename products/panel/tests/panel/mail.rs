@@ -321,7 +321,7 @@ async fn a_failing_postfix_check_rolls_back() {
         .call(
             Who::A1,
             MAILBOX_EDIT,
-            json!({ "id": second, "quota": 0, "aliases": [], "forwards": [] }),
+            json!({ "id": second, "quota": 0, "aliases": ["sales"], "forwards": ["me@example.net"] }),
         )
         .await;
     data(&reply);
@@ -343,13 +343,24 @@ async fn a_failing_postfix_check_rolls_back() {
         .call(
             Who::A1,
             MAILBOX_EDIT,
-            json!({ "id": second, "password": "another horse battery", "quota": 0, "aliases": [], "forwards": [] }),
+            json!({ "id": second, "password": "another horse battery", "quota": 0 }),
         )
         .await;
-    data(&reply);
+    assert_eq!(data(&reply)["aliases"], json!(["sales"]));
+    assert_eq!(data(&reply)["forwards"], json!(["me@example.net"]));
     state_is(&harness, "hosting_mailbox", &third, "active").await;
     assert_eq!(map(&site, "mailboxes"), placed);
     assert_eq!(postmaps(&site), failed + 1);
+
+    let reply = harness
+        .call(
+            Who::A1,
+            MAILBOX_EDIT,
+            json!({ "id": second, "quota": 0, "aliases": [], "forwards": [] }),
+        )
+        .await;
+    assert_eq!(data(&reply)["aliases"], json!([]));
+    assert_eq!(data(&reply)["forwards"], json!([]));
 }
 
 fn unproven(reply: &Reply) -> bool {

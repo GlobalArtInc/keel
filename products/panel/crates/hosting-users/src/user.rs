@@ -34,6 +34,9 @@ pub struct Model {
     #[serde(skip)]
     #[schemars(skip)]
     pub on_host: Option<bool>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub confirmed: bool,
     pub principal_id: Option<String>,
     pub full_name: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
@@ -57,6 +60,10 @@ pub(crate) fn usable(row: &Model) -> bool {
     row.uid.is_some()
         && (row.state == STATE_ACTIVE || row.state == STATE_SUSPENDED)
         && row.on_host != Some(false)
+}
+
+pub(crate) fn uncompared(row: &Model) -> bool {
+    !row.confirmed && (row.state == STATE_ACTIVE || row.state == STATE_SUSPENDED)
 }
 
 pub(crate) fn waits_for_retry(row: &Model, now: DateTimeUtc) -> bool {

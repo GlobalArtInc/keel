@@ -12,6 +12,7 @@ pub struct HostingUser {
     pub account: Id,
     pub name: String,
     pub home: Option<String>,
+    pub confirmed: bool,
 }
 
 #[async_trait]

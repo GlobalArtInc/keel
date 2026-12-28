@@ -548,6 +548,27 @@ describe('the screen of a stack', () => {
     expect(items[0].tone).toBe('warning');
   });
 
+  it('marks a port of another address that a website may lead to as open to the panel', async () => {
+    const far = { ...API_ADDRESS, address: '10.20.0.5:8000', forWebsites: true };
+    const { find } = await render({ rows: [far] });
+    const reach = find('.addresses .reach')?.textContent;
+    expect(reach).toContain('10.20.0.5:8000');
+    expect(reach).toContain('containers.container.view.address.panel');
+  });
+
+  it('writes both addresses of a website that moves to another one', () => {
+    const website = { service: 'web', domain: 'shop.example.com', from: 8081, to: 8081 };
+    const moved = { ...website, fromAddress: '10.20.0.5:8081', toAddress: '127.0.0.1:8081' };
+    const [item] = changeItems(
+      { ...CLEAN, changes: [], websites: [moved] },
+      (key, params) => `${key} ${params?.['from'] ?? ''} ${params?.['to'] ?? ''}`,
+      'en',
+    );
+    expect(item.text).toBe(
+      'containers.stack.screen.item.website.moved 10.20.0.5:8081 127.0.0.1:8081',
+    );
+  });
+
   it('opens the form of a publication with the container and the port of the row', async () => {
     const { navigation, press } = await render({ rows: [API_ADDRESS] });
     await press('.addresses tr[data-row="C1:8080/tcp"] [data-action="publish"]');
@@ -569,9 +590,14 @@ describe('the screen of a stack', () => {
   });
 
   it('shows another address as it is and no card without rows', async () => {
-    const outside = { ...API_ADDRESS, address: '203.0.113.10:8000', canPublish: false };
+    const outside = {
+      ...API_ADDRESS,
+      address: '203.0.113.10:8000',
+      forWebsites: false,
+      canPublish: false,
+    };
     const shown = await render({ rows: [outside] });
-    expect(shown.find('.addresses .reach')?.textContent).toContain('203.0.113.10:8000');
+    expect(shown.find('.addresses .reach')?.textContent?.trim()).toBe('203.0.113.10:8000');
     TestBed.resetTestingModule();
     const empty = await render({ rows: [] });
     expect(empty.find('.addresses')).toBeNull();

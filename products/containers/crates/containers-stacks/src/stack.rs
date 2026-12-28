@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::system::Texts;
-use keel_containers_core::api::{Known, Present, Projects, known, stacks_underway};
+use keel_containers_core::api::{Known, Present, Projects, known, notes, stacks_underway};
 
 use crate::draft::SAVE;
 use crate::entity::listing;
@@ -87,7 +87,7 @@ impl ListSource for Stacks {
             total: page.total,
             totals: page.totals,
             heading: page.heading,
-            notes: page.notes,
+            notes: notes(call, page.notes).await?,
             footer: page.footer,
             notice: page.notice,
             columns: page.columns,
@@ -125,7 +125,11 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .empty("containers.stack.empty", Some("create"))
-            .invalidate_on(["containers.stack.*", "containers.container.*"]))
+            .invalidate_on([
+                "containers.stack.*",
+                "containers.container.*",
+                "containers.server.*",
+            ]))
         .default_sort("name", SortDir::Asc)
         .source(Stacks)
 }

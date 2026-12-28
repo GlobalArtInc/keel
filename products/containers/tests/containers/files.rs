@@ -4,11 +4,11 @@ use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, tokio};
 
 use crate::create::{CREATE, MAKE, SEALED, booted, ended, new_digest, nowhere, ready, reason};
-use crate::data;
 use crate::publications::{IN_PROGRESS, OPERATIONS, PORTS_CHANGED, at, on_field};
 use crate::support::{
     Agent, Answer, container, done, hex, id_of, listing, own, refused, rows, running,
 };
+use crate::{data, run};
 
 const LIST: &str = "containers.container.file.list";
 const GET: &str = "containers.container.file.get";
@@ -266,6 +266,12 @@ async fn who_reads_is_told_of_the_files_and_only_who_manages_opens_one() {
         listed(&harness, &id).await,
         json!([row(conf()), row(key())])
     );
+    run(
+        harness.db(),
+        "UPDATE containers_server SET state = 'silent'",
+    )
+    .await;
+    assert_eq!(listed(&harness, &id).await[0]["canChange"], json!(false));
     assert!(agent.asked(OP_READ).is_empty());
     for (function, permission) in [
         (LIST, READ),

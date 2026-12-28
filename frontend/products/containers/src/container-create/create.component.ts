@@ -13,7 +13,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule, type AbstractControl } from '@angular/forms';
 import { KeelClient, KeelI18n, isTaskRef } from '@globalart/keel/client';
-import { KeelFindingsComponent, newIdempotencyKey } from '@globalart/keel/forms';
+import { KeelFindingsComponent, RemoteOptions, newIdempotencyKey } from '@globalart/keel/forms';
 import type { CallError, FieldError } from '@globalart/keel/meta';
 import {
   DONE_KEY,
@@ -60,6 +60,8 @@ import {
   NETWORKS_PAGE,
   NETWORK_OPTIONS,
   ROWS_MAX,
+  SERVER_DEFAULTS,
+  SERVER_OPTIONS,
   TARGET_ERROR,
   TOO_MANY_ERROR,
   TOTAL_BYTES_MAX,
@@ -79,6 +81,7 @@ import {
   type Restart,
   type RowList,
   type Section,
+  type ServerDefaults,
 } from './create';
 
 export interface PairRow {
@@ -243,6 +246,25 @@ function totalOf(sent: Sent): number {
           [open]="isOpen('container')"
           (openChange)="setOpen('container', $event)"
         >
+          @if (home() !== null) {
+            <phx-form-row [label]="t(keys.server)" data-field="server">
+              <div class="cell">
+                <div class="field" [attr.data-invalid]="invalid(server)">
+                  <phx-select
+                    [formControl]="server"
+                    [options]="servers.options()"
+                    [remote]="true"
+                    [loading]="servers.loading()"
+                    [more]="servers.more()"
+                    (searchChange)="servers.search($event)"
+                    (loadMore)="servers.loadMore()"
+                    [error]="errorOf(server) ?? serversFailure()"
+                    width="full"
+                  />
+                </div>
+              </div>
+            </phx-form-row>
+          }
           <phx-form-row [label]="t(keys.image)" required data-field="image">
             <div class="cell">
               <div class="field" [attr.data-invalid]="invalid(image)">
@@ -289,7 +311,9 @@ function totalOf(sent: Sent): number {
                   width="full"
                 />
               </div>
-              <p class="help">{{ t(keys.portHint) }}. {{ t(keys.portLocal) }}</p>
+              <p class="help">
+                {{ t(keys.portHint) }}. {{ t(elsewhere() ? keys.portPanel : keys.portLocal) }}
+              </p>
             </div>
           </phx-form-row>
           @if (hasPort()) {
@@ -907,6 +931,7 @@ export class ContainersCreateComponent {
   readonly cpuMin = CPU_MIN;
   readonly cpuMax = CPU_MAX;
 
+  readonly server = textControl();
   readonly image = textControl();
   readonly name = textControl();
   readonly network = textControl();
@@ -927,10 +952,13 @@ export class ContainersCreateComponent {
   private readonly destroyRef = inject(DestroyRef);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
 
+  readonly servers = new RemoteOptions(this.client, SERVER_OPTIONS, {});
+
   private readonly revision = signal(0);
   private readonly refused = signal<ReadonlyMap<Spot, Refused>>(new Map());
   private readonly heldGeneral = signal<FieldError[]>([]);
   private readonly heldPending = signal(false);
+  private readonly heldHome = signal<string | null>(null);
   private readonly folded = signal<Partial<Record<Section, boolean>>>({});
   private readonly heldVolumeNames = signal<Listing<string>>({ phase: 'loading' });
   private readonly heldNetworks = signal<Listing<Choice>>({ phase: 'loading' });
@@ -940,9 +968,13 @@ export class ContainersCreateComponent {
   private readonly heldFiles = signal<SettingsFileRow[]>([]);
 
   private lastRow = 0;
+  private listedServer = '';
+  private volumesTurn = 0;
+  private networksTurn = 0;
   private idempotencyKey: string | null = null;
   private gone = false;
 
+  readonly home = this.heldHome.asReadonly();
   readonly variables = this.heldVariables.asReadonly();
   readonly secrets = this.heldSecrets.asReadonly();
   readonly volumes = this.heldVolumes.asReadonly();
@@ -952,6 +984,15 @@ export class ContainersCreateComponent {
   readonly general = this.heldGeneral.asReadonly();
   readonly pending = this.heldPending.asReadonly();
 
+  readonly elsewhere = computed(() => {
+    this.revision();
+    const home = this.home();
+    return home !== null && this.server.value !== home;
+  });
+  readonly serversFailure = computed(() => {
+    const failure = this.servers.failure();
+    return failure === null ? null : describeError(this.i18n, failure);
+  });
   readonly pairsFull = computed(() => this.variables().length + this.secrets().length >= ROWS_MAX);
   readonly volumesFull = computed(() => this.volumes().length >= ROWS_MAX);
   readonly filesFull = computed(() => this.files().length >= FILES_MAX);
@@ -1024,6 +1065,7 @@ export class ContainersCreateComponent {
 
   constructor() {
     for (const control of [
+      this.server,
       this.image,
       this.name,
       this.network,
@@ -1035,12 +1077,16 @@ export class ContainersCreateComponent {
     ]) {
       this.watch(control);
     }
+    this.server.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((server) => this.moveTo(server));
     this.destroyRef.onDestroy(() => {
       this.gone = true;
+      this.servers.destroy();
       this.wipe();
     });
-    void this.loadVolumes();
-    void this.loadNetworks();
+    void this.loadDefaults();
+    this.loadLists();
   }
 
   t(key: string, params?: Record<string, unknown>): string {
@@ -1257,6 +1303,7 @@ export class ContainersCreateComponent {
 
   private body(sent: Sent): NewContainer {
     const body: NewContainer = {
+      ...(this.server.value === '' ? {} : { server: this.server.value }),
       image: this.image.value.trim(),
       name: this.name.value.trim(),
       variables: sent.variables.map(pairOf),
@@ -1384,6 +1431,9 @@ export class ContainersCreateComponent {
       cpu: { spot: this.cpu, section: 'limits' },
       restart: { spot: this.restart, section: 'limits' },
     };
+    if (this.home() !== null) {
+      fields['server'] = { spot: this.server, section: 'container' };
+    }
     if (this.port.value !== null) {
       fields['serverPort'] = { spot: this.serverPort, section: 'access' };
     }
@@ -1547,6 +1597,7 @@ export class ContainersCreateComponent {
 
   unsaved(): boolean {
     return (
+      this.server.value !== (this.home() ?? '') ||
       [this.image.value, this.name.value, this.network.value].some((value) => value !== '') ||
       [this.port, this.serverPort, this.memory, this.cpu].some(
         (control) => control.value !== null,
@@ -1585,18 +1636,67 @@ export class ContainersCreateComponent {
       control.setValue(null, { emitEvent: false });
     }
     this.restart.setValue('always', { emitEvent: false });
+    const home = this.home() ?? '';
+    this.server.setValue(home, { emitEvent: false });
     this.idempotencyKey = null;
     this.refused.set(new Map());
     this.heldGeneral.set([]);
     this.revision.update((held) => held + 1);
+    if (this.listedServer !== home) {
+      this.listedServer = home;
+      if (!this.gone) {
+        this.loadLists();
+      }
+    }
+  }
+
+  private async loadDefaults(): Promise<void> {
+    const envelope = await answerOf<ServerDefaults>(this.client, SERVER_DEFAULTS, {});
+    if (this.gone || !envelope.ok) {
+      return;
+    }
+    const { server, severalServers } = envelope.data;
+    if (!severalServers || !server) {
+      return;
+    }
+    this.listedServer = server;
+    this.server.setValue(server, { emitEvent: false });
+    this.heldHome.set(server);
+    this.servers.resolve(server);
+    void this.loadVolumes();
+  }
+
+  private moveTo(server: string): void {
+    if (server === this.listedServer) {
+      return;
+    }
+    this.listedServer = server;
+    for (const spot of [this.name, this.serverPort, ...this.volumes().map((row) => row.name)]) {
+      this.forget(spot);
+    }
+    this.heldGeneral.set([]);
+    this.network.setValue('');
+    this.loadLists();
+  }
+
+  private loadLists(): void {
+    void this.loadVolumes();
+    void this.loadNetworks();
   }
 
   private async loadVolumes(): Promise<void> {
+    const turn = ++this.volumesTurn;
+    const server = this.server.value;
+    this.heldVolumeNames.set({ phase: 'loading' });
     const envelope = await answerOf<{ data: { name: string }[] }>(this.client, VOLUME_LIST, {
       page: 1,
       pageSize: VOLUMES_PAGE,
       sort: { key: 'name', dir: 'asc' },
+      ...(server === '' ? {} : { filters: [{ key: 'serverId', value: server }] }),
     });
+    if (turn !== this.volumesTurn) {
+      return;
+    }
     this.heldVolumeNames.set(
       envelope.ok
         ? { phase: 'ready', rows: [...new Set(envelope.data.data.map((row) => row.name))] }
@@ -1605,9 +1705,16 @@ export class ContainersCreateComponent {
   }
 
   private async loadNetworks(): Promise<void> {
+    const turn = ++this.networksTurn;
+    const server = this.server.value;
+    this.heldNetworks.set({ phase: 'loading' });
     const envelope = await answerOf<{ data: Choice[] }>(this.client, NETWORK_OPTIONS, {
       limit: NETWORKS_PAGE,
+      ...(server === '' ? {} : { scope: { server } }),
     });
+    if (turn !== this.networksTurn) {
+      return;
+    }
     this.heldNetworks.set(
       envelope.ok
         ? {

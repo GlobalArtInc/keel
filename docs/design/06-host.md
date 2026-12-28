@@ -975,8 +975,16 @@ account the agent made outlives the move to `error`, so "Retry" can still finish
 row is deleted, the account made for it is removed once the agent names the same uid, gid and home,
 and any other account is left alone; a removal that fails is repeated with the same pauses and the
 same limit, and the log then names the account and its uid. A restart loses this memory, so the rows
-it finds `pending` go to `error` as said above. A shell changed while the account is being made is applied by
-the create hook once it has made it. The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and
+it finds `pending` go to `error` as said above. When the panel remembers no such answer and the row
+has no mark `confirmed`, which its creation or the comparison after a restore sets
+([09-operations.md](09-operations.md)), its deletion first asks `host.user.get` and removes the
+account only when the agent names one in the uid range with the home of the row. A row without a
+home, whose create was never answered, takes the home the panel gives the name today: under bare
+names the path in the home root that `host.user.check` tells, and on a strict host, where the agent
+does not tell the path of its root, a directory of the name `keel-panel-<name>`. Otherwise nothing is
+removed and the log gives the reason. A lock, an unlock and a shell of a row without the mark ask the
+same before they are sent, while the row is held. A shell changed while the account is being made is
+applied by the create hook once it has made it. The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and
 the name, from its call to the agent until it records `on_host`, and a removal holds the same lock
 while it looks and while it calls: when another row of that name has made its account by then, the
 removal sends nothing and leaves a warning, and a create that finds its row deleted removes the
@@ -1644,7 +1652,7 @@ a server, also of those that take no connections. Every function is for administ
 | `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
 | `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
 | `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where. Neither asks the server which databases it has |
-| `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get` and `notes`, the warnings above its fields |
+| `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get`, save for the copies on the server and the storage of an unsaved rule, and `notes`, shown above its fields |
 | `hosting.backup.database.rule.options` | the databases of the form, with `scope.server`: the name, and as `hint` the size, the owner and whether the login of the panel cannot read it. A listed database the server no longer has says so |
 | `hosting.backup.database.rule.run` | starts the copies of the rule now, also while it is off, and answers their number in `started` |
 | `hosting.backup.database.check` | which databases of a `server` the login of the panel reads whole, what the others lack and the commands that give it |
@@ -1666,14 +1674,16 @@ one that was deleted and made again under the same name counts anew, and its cop
 earlier ones. Copies of a database the panel does not know are counted by its name. While a server has no
 rule, or its rule is off, a copy stays on this server and at least 7 are kept.
 
-The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a
-server. Its fields are those of the rule of all sites and two more: `which` is `all`, every database and
-the later ones too, or `chosen`, and `databases` lists the chosen ones as `{ database, copy }`, of which
-those with `copy` are kept. A call without `databases` keeps the saved list, which is what the form sends
-while it takes all. Until the rule is saved, `.rule.get` shows a rule that is off: every day at 01:00,
-all databases, 3 copies on the server and 30 in a storage. A rule that is on, chooses and has no database
-is refused on `databases`. The names are not compared with the server, which may be away while the rule
-is saved.
+The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a server.
+Its fields are those of the rule of all sites and two more: `which` is `all`, every database and the later
+ones too, or `chosen`, and `databases` lists the chosen ones as `{ database, copy }`, of which those with
+`copy` are kept. A call without `databases` keeps the saved list, which is what the form sends while it
+takes all. Until the rule is saved, `.rule.get` shows a rule that is off: every day at 01:00, all databases,
+3 copies on the server and 30 in a storage. While a storage that works has a password, `.rule.form` opens an
+unsaved rule with 1 copy on the server instead and with the first such storage by name chosen; `keepLocal`
+of `.rule.edit` is required, so a call has no default of its own. A rule that is on, chooses and has no
+database is refused on `databases`. The names are not compared with the server, which may be away while the
+rule is saved.
 
 The form of the rule has the sections of the rule of all sites, after one that says which databases.
 `.rule.form` and `.rule.options` share one look at a server: it is kept for 10 seconds, a second caller
@@ -1683,6 +1693,15 @@ and those that give more than reading in another, which says so. A further warni
 with large objects for which there is no command. When the server does not answer in time, a warning says
 that the list cannot be shown; when it cannot be asked for another reason, the warning gives that reason,
 in the words `.check` has for a database. The options are then the saved names, and saving keeps them.
+One more warning names the closed databases that have neither a command nor the warning about large objects,
+and another the databases whose rights were not checked: each 10 names at most and the number of the rest. A
+further one says that the storage of the saved rule has no password. The last note gives the size of the
+databases the rule takes, of those that told it, and the free space of the disk that holds the copies. It is
+a warning with its own text when that size times the copies kept on the server, counted as at least one
+since a copy is made here before it is sent, and the 1 GiB a copy has to leave free do not fit into the free
+space and what the finished copies of this server already take there. The free space it names is that of the
+disk alone. The note is left out when no database the rule takes told its size or the free space cannot be
+asked.
 
 The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
 that came due in a transaction of its own, before it asks any server, so a panel that stops in between
@@ -1761,6 +1780,14 @@ listed directives that name no file, socket or host name, `location` and `if` bl
 nginx would read as a terminator and no `..`; a pool override takes process-manager settings and
 `php_value`, `php_flag`, `php_admin_value` and `php_admin_flag` without extension loading.
 Refused lines answer `hosting.site.config.error.directive`, `.setting` or `.block` with the line.
+
+An edit changes what it names. In `hosting.site.edit`, `hosting.site.config.set`,
+`hosting.mail.mailbox.edit` and `hosting.ftp.edit` a field that is left out keeps its value, and only
+the aliases a call names are checked against those of others. An empty value is a value: `[]` clears
+the aliases of a site and the aliases and forwards of a mailbox, an empty text clears an override, an
+empty `directory` of an FTP login is the document root of its site, and `php` sent as `null` turns PHP
+off. `hosting.site.config.set` answers the fields the call named and no other; what is saved is read
+with `hosting.site.config.get`.
 
 ### PostgreSQL for clients
 
@@ -1979,6 +2006,14 @@ that is a link of another owner than its target, as `ln -s` run by root makes it
 from the first start with this template on, though it was served before; `chown -h <user> <link>`,
 with the owner of the target, brings the site back.
 
+The server block of a site that serves files answers 404 for a name that ends in `.php`, also with
+digits after it, `.phtml`, `.pht`, `.phps` or `.phar`, in letters of any case. A file with another
+ending, `.inc` and `.php.bak` among them, is served as it is. In a site with a PHP version the handler
+of `.php` stands before this rule. nginx takes the first regular expression that matches, and the
+overrides of the site stand before both, so a `location ~ \.phar$` of an administrator wins; a
+`location` by prefix needs `^~` for that. A site that forwards has no such rule: its application gets
+these requests.
+
 At every start `hosting-web` renders the files of the sites that are there once more in the
 background, so a site made by an older version gets the template of the new one without an edit. A
 file that is already current costs neither a check nor a reload, except that nginx is reloaded once
@@ -1989,13 +2024,14 @@ site in `error` gets its files, its root only when the root was the error, and b
 they are accepted. A suspended site is rendered as suspended and keeps answering 403.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
-intervals, up to an hour. Where the block in force does not check the document root, the log says so at
-the level of an error with the domain, and the problem `hosting.site.outdated`, critical and for the
-admins alone, names the site and the reason. It closes with the next poll after a block of the site was
-accepted, by a retry or by an edit, or after the site was deleted. While the agent does not answer at
-all, nothing is known of the blocks: the log says that, and the open problems stand. A
-`panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text and
-has to be brought up to date by hand.
+intervals, up to an hour. Where the block in force does not check the document root, or serves files
+without the 404 for the sources of PHP, the log says so at the level of an error with the domain, and
+the problem `hosting.site.outdated`, critical and for the admins alone, names the site and the
+reason. It closes with the next poll after a block of the site was accepted, by a retry or by an
+edit, or after the site was deleted. A site whose block is not on the host has no such problem, even
+when its user is missing too. While the agent does not answer at all, nothing is known of the blocks:
+the log says that, and the open problems stand. A `panel/nginx-site.conf.j2` an operator placed under
+`/etc/keel/templates` wins over the new text and has to be brought up to date by hand.
 
 A site that forwards to an application ([05-modules.md](05-modules.md)) gets a `location /` with
 `proxy_pass` to `http://<address>:<port>`. The address is an IP address and never a name:

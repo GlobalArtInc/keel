@@ -92,7 +92,7 @@ pub(super) struct Command {
     pub(super) sql: String,
     what: What,
     pub(super) beyond_reading: bool,
-    databases: Vec<String>,
+    pub(super) databases: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema)]

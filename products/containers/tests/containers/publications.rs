@@ -30,6 +30,8 @@ const REMOVE: &str = "containers.container.remove";
 const PREVIEW: &str = "containers.container.remove.preview";
 pub(super) const OP_STOP: &str = "containers.stop";
 pub(super) const OP_REMOVE: &str = "containers.remove";
+const START: &str = "containers.container.start";
+const UPDATE: &str = "containers.container.update";
 const RESTART: &str = "containers.container.restart";
 pub(super) const REVERT: &str = "containers.container.revert";
 pub(super) const OP_REVERT: &str = "containers.update.revert";
@@ -39,6 +41,8 @@ pub(super) const LEFT: &str =
     "SELECT state || ' ' || (gone_at IS NOT NULL)::text FROM containers_publication";
 const WAITS: &str = "SELECT state FROM task_job WHERE state = 'running' AND message = 'containers.container.progress.unpublish'";
 pub(super) const OPERATIONS: &str = "SELECT id FROM containers_operation";
+const RUNS: &str =
+    "SELECT id::text FROM task_job WHERE function = 'containers.container.operation.run'";
 pub(super) const PUBLICATION: &str = "SELECT id FROM containers_publication";
 pub(super) const SITES: &str =
     "SELECT domain || ' ' || target FROM hosting_site WHERE state <> 'removing' ORDER BY domain";
@@ -71,6 +75,7 @@ const UNCONFIRMED: &str = "containers.publication.error.address_unconfirmed";
 const ADDRESS_CHANGED: &str = "containers.publication.error.address_changed";
 const PANEL_UNKNOWN: &str = "containers.publication.error.panel_unknown";
 const PORT_ADDRESS: &str = "containers.publication.error.port_address";
+const PORT_TAKEN: &str = "containers.refusal.port_taken";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
 pub(super) fn with_panel(transfer: &Path) -> Builder {
@@ -247,7 +252,7 @@ pub(super) async fn hosted(harness: &Harness, name: &str, uid: u32) -> String {
     let account = harness.fixtures().accounts.a1;
     run(
         harness.db(),
-        &format!("INSERT INTO hosting_user (id, account_id, name, uid, home, shell, state, created_at, updated_at) VALUES ('{id}', '{account}', '{name}', {uid}, '/var/www/{name}', false, 'active', now(), now())"),
+        &format!("INSERT INTO hosting_user (id, account_id, name, uid, home, shell, state, confirmed, created_at, updated_at) VALUES ('{id}', '{account}', '{name}', {uid}, '/var/www/{name}', false, 'active', true, now(), now())"),
     )
     .await;
     id
@@ -970,7 +975,7 @@ async fn a_website_leads_to_the_server_of_the_panel_itself_and_to_the_address_it
         port("10.20.0.5", 8083, "82/tcp"),
         port("127.0.0.1", 8084, "82/tcp"),
     ]);
-    let all = listing(vec![api], Vec::new());
+    let all = listing(vec![api.clone()], Vec::new());
     agent.answers("containers.list", Answer::Gives(all));
     site_told(&agent, false);
     let harness = booted(&agent, with_panel(transfer.path())).await;
@@ -1024,6 +1029,21 @@ async fn a_website_leads_to_the_server_of_the_panel_itself_and_to_the_address_it
             "two.example http://127.0.0.1:8084",
         ]
     );
+
+    api["ports"] = json!([
+        port("10.20.0.5", 8081, "80/tcp"),
+        port("127.0.0.1", 8081, "80/tcp"),
+    ]);
+    let all = listing(vec![api], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    for panel_known in [true, false] {
+        site_told(&agent, panel_known);
+        polled(&harness).await;
+        assert_eq!(
+            fit().await[0],
+            json!(["10.20.0.5:8081", panel_known, false])
+        );
+    }
     harness.finish().await;
 }
 
@@ -1461,6 +1481,158 @@ async fn a_website_follows_a_stopped_container_only_after_its_start_and_everyone
 }
 
 #[tokio::test]
+async fn a_stopped_container_does_not_come_up_on_a_port_of_another_domain() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let (publication, _) = published(&harness).await;
+    let see = async |jobs: &str| {
+        let containers = [("api", 'a', "exited", 1), ("jobs", 'b', jobs, 2)];
+        let containers = containers.map(|(name, digit, status, number)| {
+            let mut one = own(name, digit, status != "exited", number);
+            one["status"] = json!(status);
+            one["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
+            one
+        });
+        let all = listing(Vec::from(containers), Vec::new());
+        agent.answers("containers.list", Answer::Gives(all));
+        polled(&harness).await;
+    };
+    agent.answers("containers.start", done(json!({ "container": 1 })));
+    agent.answers(
+        "containers.image.pull",
+        failed("containers.failed.no_container", json!({})),
+    );
+    see("exited").await;
+    let jobs = picked(&harness, "jobs").await;
+    for function in [START, UPDATE] {
+        let refused = error(&harness, function, jobs.clone()).await;
+        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{function}");
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert!(refused.fields.is_empty(), "{refused:?}");
+        assert_eq!(refused.params["domain"], json!(DOMAIN));
+        assert_eq!(refused.params["port"], json!("8081"));
+    }
+    see("restarting").await;
+    for function in [RESTART, UPDATE] {
+        let refused = error(&harness, function, jobs.clone()).await;
+        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{function}");
+    }
+    assert!(rows(&harness, OPERATIONS).await.is_empty());
+    assert!(rows(&harness, RUNS).await.is_empty());
+
+    data(&harness, START, picked(&harness, "api").await).await;
+    ended(&harness, START, "done").await;
+    see("running").await;
+    data(&harness, UPDATE, jobs.clone()).await;
+    ended(&harness, UPDATE, "failed").await;
+
+    see("exited").await;
+    data(&harness, DELETE, json!({ "id": publication })).await;
+    finished(&harness).await;
+    let resting = error(&harness, START, jobs.clone()).await;
+    assert_eq!(resting.key, SERVER_PORT_RESTS);
+    harness.clock().advance(TimeDelta::seconds(60));
+    data(&harness, START, jobs).await;
+    ended(&harness, START, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stopped_container_is_not_published_on_a_port_another_one_listens_on() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let see = async |api_runs: bool, other_runs: bool| {
+        let mut api = own("api", 'a', api_runs, 1);
+        api["ports"] = json!([
+            port("127.0.0.1", 8081, "80/tcp"),
+            port("127.0.0.1", 8082, "81/tcp"),
+        ]);
+        let mut other = container("stranger", 'd', "foreign", other_runs);
+        other["ports"] = json!([port("0.0.0.0", 8081, "80/tcp")]);
+        let all = listing(vec![api, other], Vec::new());
+        agent.answers("containers.list", Answer::Gives(all));
+        polled(&harness).await;
+    };
+    see(false, true).await;
+    let mut wanted = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
+    let refused = error(&harness, CREATE, wanted.clone()).await;
+    assert_eq!(refused.code, ErrorCode::Validation);
+    let field = refused.fields.first().expect("a field");
+    assert_eq!(field.path, "port");
+    assert_eq!(field.key.as_deref(), Some(PORT_TAKEN));
+    assert_eq!(field.params["port"], json!("8081"));
+    assert!(rows(&harness, PUBLICATION).await.is_empty());
+
+    wanted["port"] = json!("81/tcp");
+    let id = data(&harness, CREATE, wanted).await["id"].clone();
+    let to = |port: &str| json!({ "id": id, "port": port });
+    assert_eq!(
+        on_field(&harness, EDIT, to("80/tcp")).await,
+        at("port", PORT_TAKEN)
+    );
+    let site = |number: u16| [format!("{DOMAIN} http://127.0.0.1:{number}")];
+    assert_eq!(rows(&harness, SITES).await, site(8082));
+    for (api_runs, other_runs) in [(false, false), (true, true)] {
+        see(api_runs, other_runs).await;
+        data(&harness, EDIT, to("80/tcp")).await;
+        assert_eq!(rows(&harness, SITES).await, site(8081));
+        data(&harness, EDIT, to("81/tcp")).await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_publication_passes_over_a_taken_address_and_waits_for_a_container_being_made() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    site_told(&agent, true);
+    let mut api = own("api", 'a', false, 1);
+    api["ports"] = json!([
+        port("127.0.0.1", 8081, "80/tcp"),
+        port("10.20.0.5", 8081, "80/tcp"),
+    ]);
+    let mut jobs = own("jobs", 'b', false, 2);
+    jobs["ports"] = json!([port("127.0.0.1", 8083, "80/tcp")]);
+    let mut stranger = container("stranger", 'd', "foreign", true);
+    stranger["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
+    let all = listing(vec![api, jobs, stranger], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let wanted = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
+    data(&harness, CREATE, wanted).await;
+    let beside = "shop.example http://10.20.0.5:8081";
+    assert_eq!(rows(&harness, SITES).await, [beside]);
+
+    agent.answers("containers.image.pull", running());
+    agent.answers("containers.op.wait", running());
+    data(&harness, NEW, new_on("next", 8083)).await;
+    let wanted = asked(&harness, "jobs", &user, "80/tcp", "jobs.example").await;
+    assert_eq!(
+        on_field(&harness, CREATE, wanted.clone()).await,
+        at("port", PORT_TAKEN)
+    );
+    let refusal = failed("containers.failed.no_container", json!({}));
+    agent.answers("containers.op.wait", refusal);
+    ended(&harness, NEW, "failed").await;
+    polled(&harness).await;
+
+    far_api(&harness).await;
+    far_ports(&harness, "127.0.0.1", [8083, 8084]).await;
+    let far_runs = "UPDATE containers_container SET running = true WHERE id = 'far'";
+    run(harness.db(), far_runs).await;
+    data(&harness, CREATE, wanted).await;
+    assert_eq!(
+        rows(&harness, SITES).await,
+        ["jobs.example http://127.0.0.1:8083", beside]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_website_waits_for_a_port_that_another_website_leads_to_or_has_just_left() {
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = docker();
@@ -1511,6 +1683,25 @@ async fn a_website_stays_on_its_port_while_the_container_still_has_it_beside_ano
     stays_on(&harness, 8081).await;
     let row = ports(&harness, "api").await.remove(0);
     assert_ne!(row["state"], json!("waiting"), "{row}");
+    assert_eq!(row["address"], json!("127.0.0.1:8081"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_passes_over_a_port_that_is_not_admitted_for_the_next_one_that_is() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    api_is(&agent, true, &[3306, 8081]);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let row = ports(&harness, "api").await.remove(0);
+    assert_eq!(row["address"], json!("127.0.0.1:8081"));
+    assert_eq!(row["canPublish"], json!(true));
+    published(&harness).await;
+    leads_to(&harness, 8081).await;
+
+    api_is(&agent, true, &[3306, 8090]);
+    polled(&harness).await;
+    leads_to(&harness, 8090).await;
     harness.finish().await;
 }
 
@@ -1888,6 +2079,34 @@ async fn a_previous_version_does_not_return_to_a_port_of_another_domain() {
     let refused = not_returned(&harness, &agent, api).await;
     assert_eq!(refused.key, SERVER_PORT_TAKEN);
     assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_does_not_return_to_a_former_address_a_website_leads_to() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let mut before = opened(8083, 80);
+    before["address"] = json!("10.20.0.5");
+    let agent = updated(json!([before]));
+    let mut api = own("api", 'a', true, 1);
+    api["record"]["has_previous"] = json!(true);
+    let mut jobs = own("jobs", 'b', true, 2);
+    jobs["ports"] = json!([port("10.20.0.5", 8083, "80/tcp")]);
+    let all = listing(vec![api, jobs], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    site_told(&agent, true);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let taken = asked(&harness, "jobs", &user, "80/tcp", DOMAIN).await;
+    data(&harness, CREATE, taken).await;
+    let other = json!({ "addresses": [], "site": "10.20.0.6", "panel_known": true });
+    agent.answers("containers.addresses", Answer::Gives(other));
+    polled(&harness).await;
+    let mut wanted = picked(&harness, "api").await;
+    wanted["open"] = json!(true);
+    let refused = not_returned(&harness, &agent, wanted).await;
+    assert_eq!(refused.key, SERVER_PORT_TAKEN);
     assert_eq!(refused.params["domain"], json!(DOMAIN));
     harness.finish().await;
 }

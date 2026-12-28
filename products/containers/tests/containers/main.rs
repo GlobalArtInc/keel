@@ -6,6 +6,7 @@ mod poll;
 mod ports;
 mod publications;
 mod registries;
+mod silent;
 mod stack_publications;
 mod stack_steps;
 mod stacks;

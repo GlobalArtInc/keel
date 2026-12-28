@@ -63,11 +63,11 @@ struct MailboxEdit {
     #[schemars(range(max = QUOTA_MAX))]
     quota: u32,
     #[serde(default)]
-    #[schemars(length(max = NAMES_MAX), extend("x-ui" = json!({ "control": "tags" })))]
-    aliases: Vec<String>,
+    #[schemars(with = "Vec<String>", length(max = NAMES_MAX), extend("x-ui" = json!({ "control": "tags" })))]
+    aliases: Option<Vec<String>>,
     #[serde(default)]
-    #[schemars(length(max = NAMES_MAX), extend("x-keel" = json!({ "check": "email" }), "x-ui" = json!({ "control": "tags" })))]
-    forwards: Vec<String>,
+    #[schemars(with = "Vec<String>", length(max = NAMES_MAX), extend("x-keel" = json!({ "check": "email" }), "x-ui" = json!({ "control": "tags" })))]
+    forwards: Option<Vec<String>>,
 }
 
 fn quota() -> u32 {
@@ -193,16 +193,26 @@ pub(crate) fn edit(mail: Arc<Mail>) -> FunctionDef {
                 let params = call.params();
                 let tx = call.tx()?;
                 let current = load(tx, &params.id).await?;
-                let aliases = names::aliases(&current.local, &params.aliases)?;
-                let forwards = names::forwards(&current.address, &params.forwards)?;
-                refuse_taken(
-                    tx,
-                    Some(&current.id),
-                    &current.domain_id,
-                    &current.local,
-                    &aliases,
-                )
-                .await?;
+                let aliases = params
+                    .aliases
+                    .as_deref()
+                    .map(|aliases| names::aliases(&current.local, aliases))
+                    .transpose()?;
+                let forwards = params
+                    .forwards
+                    .as_deref()
+                    .map(|forwards| names::forwards(&current.address, forwards))
+                    .transpose()?;
+                if let Some(aliases) = &aliases {
+                    refuse_taken(
+                        tx,
+                        Some(&current.id),
+                        &current.domain_id,
+                        &current.local,
+                        aliases,
+                    )
+                    .await?;
+                }
                 let now = call.require::<dyn Clock>()?.now();
                 let mut row = current.into_active_model();
                 if let Some(password) = &params.password {
@@ -210,8 +220,12 @@ pub(crate) fn edit(mail: Arc<Mail>) -> FunctionDef {
                     row.password_hash = Set(names::hash(password).await?);
                 }
                 row.quota = Set(quota_of(params.quota));
-                row.aliases = Set(Names(aliases));
-                row.forwards = Set(Names(forwards));
+                if let Some(aliases) = aliases {
+                    row.aliases = Set(Names(aliases));
+                }
+                if let Some(forwards) = forwards {
+                    row.forwards = Set(Names(forwards));
+                }
                 row.state = Set(STATE_PENDING.to_owned());
                 row.updated_at = Set(now);
                 let row = row.update(tx).await?;

@@ -145,6 +145,7 @@
         "close_rows": "The account of {name} holds {count} more user(s); delete them first or delete only this user",
         "exists": "The user {name} already exists",
         "figure": "The figure {figure} of the user list is not known or comes twice",
+        "foreign": "The host has an account or a group {name}, but not with an id the panel gives its users. If the account {name} is there and belongs to this user, give it back its uid (usermod -u) and the id of its group (groupmod -g), put its home back (usermod -d {home} {name}), then retry. If only a group has that name, retry once it is gone",
         "held": "The host holds an account {name}, perhaps from the attempt that failed. Check on the host that nothing in its home belongs to another client, remove it with userdel --remove {name}, then retry",
         "home": "The home directory {path} is already taken on the host",
         "host": "The host already has an account named {name}",
@@ -155,6 +156,8 @@
         "linked": "This login already signs in another hosting user",
         "login_fixed": "The login of a user cannot be changed",
         "login_required": "A password needs a login",
+        "missing": "This user is not on this server. Retry creates it with an empty home; then restore the backups of its sites",
+        "moved": "The host has the account {name}, but its home is {found} and the panel recorded {home}. If it is the account of this user, put its home back with usermod -d {home} {name}, then retry",
         "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
         "no_owner": "The account has no login of its own to sign in with",
         "no_sign_in": "This user has no login; give it one with a password first",
@@ -167,6 +170,7 @@
         "refused": "The host agent does not accept the name {name}",
         "reserved": "The name {name} is reserved by the system or by Keel",
         "shared": "The transaction that settles a new user is still held in {holders} places",
+        "taken": "The name {name} belongs to another account of this server",
         "text": "The text {key} is missing from the dictionaries",
         "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
         "unchecked": "{name} changed while it was being retried; try again",
@@ -190,6 +194,7 @@
         "minLength": "At least {count} characters",
         "name": "Lowercase letters, digits, _ and -; a server with strict names puts hp_ before it",
         "newPassword": "The password rules of the panel apply",
+        "notFound": "The panel has not found this user on the server yet and keeps looking.",
         "owner": "Ticked, the user signs in with the login the account already has, when it has one of its own",
         "ownerLogin": "Signs in with the login {login}, which the account already has",
         "password": "Generated; copy it now, the panel shows it only once",
@@ -243,7 +248,9 @@
       "problem": {
         "exists": "Name taken on the server",
         "failed": "Not created on the server",
-        "policy": "Refused by the server"
+        "missing": "Not on this server",
+        "policy": "Refused by the server",
+        "unconfirmed": "Not found on the server yet"
       },
       "provision": {
         "submit": "Create",

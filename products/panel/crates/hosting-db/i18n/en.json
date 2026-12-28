@@ -130,7 +130,7 @@
         "made": "{name} was created by the panel; delete it instead, only a database taken over is released",
         "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
         "needed": "Fill this in",
-        "no_dump": "The restored backup has no dump of this database, and this server does not have it. Retry creates it empty",
+        "no_dump": "Restoring the panel does not bring back what is in databases, and this server does not have this database. Retry creates it empty; then restore the backup of the site",
         "no_hosts": "Give at least one address the database user may connect from",
         "not_failed": "{name} has not failed, so there is nothing to retry",
         "one_server": "Choose databases of one server",

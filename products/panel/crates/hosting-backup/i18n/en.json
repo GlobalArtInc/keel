@@ -64,7 +64,7 @@
         "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
         "incomplete": "This backup is incomplete: files of another user of the system or links among the letters are not in it ({count}) and do not come back.",
         "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
-        "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
+        "restore": "The files and mailboxes of the site are put back as they were in this backup, and so are all databases of its user the backup holds, those of their other sites too. Changes made since are overwritten.",
         "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
         "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out.",
         "run_server": "Back up now the databases of this server that its rule takes? A database that already waits or is being copied is left out."
@@ -177,9 +177,15 @@
           "note": {
             "beyond": "These commands give more than reading: with them the panel can do more than read the databases. Run them on the database server only if you accept that; without them those databases will have no copies.",
             "by_hand": "Large objects in these databases belong to a privileged role, so the panel gives no command for them: {databases}. If a copy fails on a large object, give the login {login} the right to read those objects by hand on the database server, or copy these databases another way.",
+            "closed": "The panel cannot read these databases and has no command that would change it: {databases}. They will have no copies.",
+            "more": "{databases} and {count} more",
             "readable": "The login of the panel, {login}, cannot read all databases of this server, so those databases will have no copies. Run these commands once on the database server as its administrator: they give reading only, the panel will not be able to change data. Databases the panel created itself do not need them.",
             "refused": "The list of databases cannot be shown, and the saved choice stays as it is. {reason}",
-            "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is."
+            "room": "The databases to copy take {size}, and the disk has {free} free for copies. A copy is usually smaller than the database.",
+            "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is.",
+            "tight": "Copies that need room on the server: {copies}. They may take up to {needed}, and the disk has {free} free for copies. Keep fewer copies here or send them to a storage.",
+            "unchecked": "The rights were not checked on these databases: {databases}. A copy of such a database may fail; the reason will be in the list of copies.",
+            "unsealed": "The storage “{storage}” has no password: the copies lie there unencrypted."
           },
           "page": {
             "keeping": "Where and how many",

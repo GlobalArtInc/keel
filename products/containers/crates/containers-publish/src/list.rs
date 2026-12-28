@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::{Caller, PermissionCatalogue};
-use keel_containers_core::api::{Subject, subject, subjects_in};
+use keel_containers_core::api::{HostPort, Subject, subject, subjects_in};
 use keel_containers_servers::api::Server;
 
 use crate::api::{
@@ -56,7 +56,7 @@ struct Listed {
 
 struct Ways {
     server: Server,
-    fit: BTreeSet<u16>,
+    fit: BTreeMap<u16, String>,
     is_here: bool,
     is_on: bool,
 }
@@ -136,8 +136,8 @@ async fn rows_of(
         is_here: websites.is_here(),
         is_on: websites.is_on(asker.components()),
     };
-    let mut open = if !found.is_busy && websites.may(asker, Deed::Publish) {
-        ways.fit.clone()
+    let mut open: BTreeSet<u16> = if !found.is_busy && websites.may(asker, Deed::Publish) {
+        ways.fit.keys().copied().collect()
     } else {
         BTreeSet::new()
     };
@@ -183,25 +183,30 @@ fn listed(
             Some(row) => {
                 let look = looks.remove(&row.site_id);
                 let waits = waits(found, &row, Some(target.is_ok()), ways, say);
-                shown(found, row, look, waits, rights, &ways.server, say)
+                shown(found, row, look, waits, rights, ways, say)
             }
             None => Listed {
                 can_publish: rights.open.contains(port),
-                ..bare(found, *port, &ways.server)
+                ..bare(found, *port, next(found, *port, ways), &ways.server)
             },
         });
     }
     for row in published.into_values() {
         let look = looks.remove(&row.site_id);
         let waits = waits(found, &row, None, ways, say);
-        listed.push(shown(found, row, look, waits, rights, &ways.server, say));
+        listed.push(shown(found, row, look, waits, rights, ways, say));
     }
     listed
 }
 
-fn bare(found: &Subject, port: u16, server: &Server) -> Listed {
+fn next<'a>(found: &'a Subject, port: u16, ways: &Ways) -> Option<&'a HostPort> {
+    let fit = ways.fit.get(&port);
+    fit.and_then(|target| port::led(&found.ports, port, target))
+        .or_else(|| port::place(&found.ports, port, &ways.server))
+}
+
+fn bare(found: &Subject, port: u16, place: Option<&HostPort>, server: &Server) -> Listed {
     let shown = port::shown(port);
-    let place = port::place(&found.ports, port, server);
     Listed {
         id: format!("{}:{shown}", found.id),
         container: found.id.clone(),
@@ -243,7 +248,7 @@ fn waits(
     match is_fit {
         None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),
         Some(_) if port::leads(&found.ports, inside, &row.target) => None,
-        Some(is_fit) if !is_fit || (ways.is_here && !ways.fit.contains(&inside)) => {
+        Some(is_fit) if !is_fit || (ways.is_here && !ways.fit.contains_key(&inside)) => {
             let params = json!({ "port": port, "former": on_server });
             Some(say(NOTE_PORT_APART, params))
         }
@@ -264,9 +269,11 @@ fn shown(
     look: Option<Look>,
     waits: Option<String>,
     rights: &Rights,
-    server: &Server,
+    ways: &Ways,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Listed {
+    let port = port::number(row.port);
+    let place = port::led(&found.ports, port, &row.target).or_else(|| next(found, port, ways));
     let condition = look.as_ref().map(|look| look.condition);
     let (state, note) = match (waits, condition) {
         (Some(note), _) => (WAITING, Some(note)),
@@ -284,7 +291,7 @@ fn shown(
         note,
         can_edit: rights.can_edit,
         can_unpublish: rights.can_unpublish,
-        ..bare(found, port::number(row.port), server)
+        ..bare(found, port, place, &ways.server)
     };
     match look {
         Some(look) => Listed {

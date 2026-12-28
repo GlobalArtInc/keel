@@ -59,6 +59,8 @@ const NAME_BARRED: &str = "the host copies only a name of at most 57 characters,
 const OWNER_BARRED: &str =
     "it does not belong to an owner role of its own, so a restore could not put it back";
 const DATABASE_GONE: &str = "the user of the site has no database of that name now";
+const DATABASE_NOT_WORKING: &str =
+    "the user of the site has no working database of that name on this server now";
 const DUMP_MISSING: &str = "the archive holds no dump of it";
 const FOREIGN: &str = "the copy was made by another server";
 const MARIADB_KIND: &str = "database";
@@ -408,16 +410,16 @@ async fn aimed<P>(call: &Call<P>, row: &backup::Model, site: &Id) -> Result<Aim>
     let view = site_of(call, site).await?;
     let target = target(call, &view).await?;
     let lookup = call.require::<dyn Databases>()?;
-    let databases: Vec<String> = lookup
-        .of_user(db, &target.account, &target.user)
-        .await?
+    let held = lookup.of_user(db, &target.account, &target.user).await?;
+    let mut passed = not_working(&row.databases.0, &held);
+    let databases: Vec<String> = held
         .into_iter()
         .filter(|name| row.databases.0.contains(name))
         .collect();
     let mut postgres = lookup
         .postgres_of_user(db, &target.account, &target.user)
         .await?;
-    let passed = passed_over(&row.postgres.0, &postgres);
+    passed.extend(passed_over(&row.postgres.0, &postgres));
     postgres
         .retain(|database| database.barred.is_none() && row.postgres.0.contains(&database.name));
     refuse_paused(call, &on_this_host(&databases, &postgres))?;
@@ -992,6 +994,14 @@ fn left_out(contents: &Contents) -> Option<String> {
 
 fn skipped(kind: &str, database: &str, why: &str) -> String {
     format!("skipped the {kind} {database}: {why}")
+}
+
+fn not_working(wanted: &[String], held: &[String]) -> Vec<String> {
+    wanted
+        .iter()
+        .filter(|name| !held.contains(name))
+        .map(|name| skipped(MARIADB_KIND, name, DATABASE_NOT_WORKING))
+        .collect()
 }
 
 fn passed_over(wanted: &[String], found: &[PostgresDatabase]) -> Vec<String> {

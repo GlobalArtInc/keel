@@ -27,7 +27,9 @@ server {
 {%- if root %}
     root {{ root }};
 {%- endif %}
+{%- if home %}
     disable_symlinks if_not_owner from={{ home }};
+{%- endif %}
 {%- if target is defined and target %}
 {%- if not target.own_body %}
     client_max_body_size 100m;
@@ -115,5 +117,9 @@ server {
         try_files $uri $uri/ =404;
     }
 {%- endif %}
+
+    location ~* \.(php[0-9]*|phtml|pht|phps|phar)$ {
+        return 404;
+    }
 {%- endif %}
 }

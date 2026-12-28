@@ -39,6 +39,10 @@ pub(crate) fn row(id: &str) -> String {
     format!("row:{id}")
 }
 
+pub(crate) fn absent(id: &str) -> String {
+    format!("absent:{id}")
+}
+
 fn key<P>(call: &Call<P>, subject: &str) -> Key {
     (
         call.request_id().to_owned(),

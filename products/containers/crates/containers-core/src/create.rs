@@ -15,13 +15,13 @@ use keel_containers_rules::ports::{Port, Protocol, is_closed};
 use keel_containers_rules::spec::{
     FileMount, Image, Network, Restart, Spec, Variable, VolumeMount,
 };
-use keel_containers_servers::api::Servers;
+use keel_containers_servers::api::{Server, Servers};
 
 use crate::actions::{
     ERROR_NETWORK_ID, ERROR_NETWORK_NAME, ERROR_REFERENCE, ERROR_SERVER, ERROR_VOLUME_NAME, MANAGE,
-    NAME_MAX, REFERENCE_MAX, local, whole,
+    NAME_MAX, REFERENCE_MAX, SERVER_MAX, SERVERS, chosen, whole,
 };
-use crate::api::Publications;
+use crate::api::{HostPort, Publications};
 use crate::busy::{Busy, IN_PROGRESS, of_network, of_new, of_volume};
 use crate::entity::{container, network, operation as orders, volume};
 use crate::files::{ERROR_NAME as ERROR_FILE_NAME, ERROR_TOTAL, is_small, sealable, too_large};
@@ -174,6 +174,9 @@ struct NewContainer {
     cpu: Option<f64>,
     #[serde(default)]
     restart: RestartWhen,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
+    server: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -223,14 +226,14 @@ pub(crate) fn create() -> FunctionDef {
             .show_if("port"))
         .audit_result()
         .handler(|call: Call<NewContainer>| async move {
-            let mut spec = described(call.params())?;
+            let server = chosen(&call, call.params().server.as_deref()).await?;
+            let mut spec = described(call.params(), &server)?;
             let values = Values {
                 variables: values(call.params())?,
                 files: attached(&call.params().files, &mut spec)?,
             };
             let too_long = KeelError::validation(ERROR_TOTAL).field(FILES);
             let values = sealable(&values, too_long)?;
-            let server = local(&call).await?;
             let tx = call.tx()?;
             if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
                 return Err(KeelError::not_found(ERROR_SERVER));
@@ -244,9 +247,9 @@ pub(crate) fn create() -> FunctionDef {
             }
             let publications = call.require::<dyn Publications>()?;
             for port in &spec.ports {
-                let port = port.server_port.get();
+                let port = HostPort::at(server.site(), port);
                 publications
-                    .may_take(tx, &server.id, spec.name.as_str(), port, SERVER_PORT)
+                    .may_take(tx, &server, spec.name.as_str(), &port, SERVER_PORT)
                     .await?;
             }
             let volumes = missing(tx, &server.id, &busy, &spec.volumes).await?;
@@ -400,7 +403,7 @@ async fn is_service_in(
     Ok(row.is_some())
 }
 
-fn described(asked: &NewContainer) -> Result<Spec> {
+fn described(asked: &NewContainer, server: &Server) -> Result<Spec> {
     let reference = ImageRef::new(whole(&asked.image))
         .map_err(|_| KeelError::validation(ERROR_REFERENCE).field("image"))?;
     let name = Name::new(asked.name.trim())
@@ -419,7 +422,7 @@ fn described(asked: &NewContainer) -> Result<Spec> {
         volumes: mounts(&asked.volumes)?,
         folders: Vec::new(),
         tmpfs: Vec::new(),
-        ports: ports(asked)?,
+        ports: ports(asked, server)?,
         networks: Vec::new(),
         memory: asked.memory.map(|memory| memory.saturating_mul(MIB)),
         cpu_millis: asked.cpu.map(|cpu| (cpu * MILLIS).round() as u32),
@@ -444,21 +447,28 @@ fn described(asked: &NewContainer) -> Result<Spec> {
     })
 }
 
-fn ports(asked: &NewContainer) -> Result<Vec<Port>> {
+fn ports(asked: &NewContainer, server: &Server) -> Result<Vec<Port>> {
     match (asked.port, asked.server_port) {
-        (Some(inside), server) => Ok(vec![port_of_this_server(inside, server)?]),
+        (Some(inside), number) => Ok(vec![Port {
+            address: closed_at(server),
+            ..port_without_address(inside, number)?
+        }]),
         (None, Some(_)) => Err(no_port()),
         (None, None) => Ok(Vec::new()),
     }
 }
 
-pub(crate) fn port_of_this_server(inside: u16, server: Option<u16>) -> Result<Port> {
+pub(crate) fn closed_at(server: &Server) -> Option<IpAddr> {
+    server.local.then_some(IpAddr::V4(Ipv4Addr::LOCALHOST))
+}
+
+pub(crate) fn port_without_address(inside: u16, server: Option<u16>) -> Result<Port> {
     let server = server.unwrap_or_else(|| usual_port(inside));
     if is_closed(server) {
         return Err(KeelError::validation(PORT_CLOSED).field(SERVER_PORT));
     }
     Ok(Port {
-        address: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        address: None,
         server_port: NonZeroU16::new(server).ok_or_else(no_port)?,
         container_port: NonZeroU16::new(inside).ok_or_else(no_port)?,
         protocol: Protocol::Tcp,
@@ -584,12 +594,39 @@ fn values(asked: &NewContainer) -> Result<Vec<Variable>> {
 
 #[cfg(test)]
 mod tests {
+    use keel_containers_servers::api::STATE_CONNECTED;
+
     use super::*;
 
     #[test]
     fn a_closed_port_gets_a_number_eight_thousand_above_it() {
         for (inside, expected) in [(80, 8080), (443, 8443), (1024, 1024), (5432, 13_432)] {
             assert_eq!(usual_port(inside), expected);
+        }
+    }
+
+    #[test]
+    fn a_new_port_is_on_loopback_of_the_panel_and_left_to_the_agent_of_another_server() {
+        let asked = json!({ "image": "nginx", "name": "shop", "port": 80 });
+        let asked: NewContainer = serde_json::from_value(asked).expect("a container");
+        for (node, address) in [
+            (None, Some(IpAddr::V4(Ipv4Addr::LOCALHOST))),
+            (Some("node-1".to_owned()), None),
+        ] {
+            let server = Server {
+                id: "one".to_owned(),
+                name: "one".to_owned(),
+                local: node.is_none(),
+                node,
+                engine: None,
+                state: STATE_CONNECTED.to_owned(),
+                site_told: None,
+                site_address: None,
+                panel_known: false,
+            };
+            let spec = described(&asked, &server).expect("a description");
+            let ports: Vec<_> = spec.ports.iter().map(|port| port.address).collect();
+            assert_eq!(ports, [address]);
         }
     }
 }

@@ -168,8 +168,7 @@ async fn a_login_suspended_while_the_databases_are_off_is_locked_when_they_are_o
 }
 
 #[tokio::test]
-async fn a_database_the_restored_backup_has_no_dump_of_fails_only_when_the_server_does_not_have_it()
-{
+async fn a_database_a_restore_did_not_bring_back_fails_only_when_the_server_does_not_have_it() {
     let site = Site::new();
     let harness = composed_data(&site).boot().await;
     let alice = create(&harness, Who::A1, "alice").await;
@@ -208,6 +207,30 @@ async fn a_database_the_restored_backup_has_no_dump_of_fails_only_when_the_serve
     let restore = undumped.restore_hook().expect("a restore hook");
     restore(dir).await.expect("the databases are marked again");
     assert_eq!(rows(&harness, states).await, marked);
+
+    assert_eq!(rows(&harness, unmark).await.len(), 2);
+    let whole = tempfile::tempdir().expect("the sources of an archive with customer data");
+    let (undumped, dir) = source(&harness, whole.path(), UNDUMPED);
+    (undumped.write_hook())(dir.clone())
+        .await
+        .expect("nothing to list");
+    assert!(!dir.path().join("databases.json").exists());
+    let restore = undumped.restore_hook().expect("a restore hook");
+    restore(dir)
+        .await
+        .expect("a copy with the data of customers");
+    assert_eq!(rows(&harness, states).await, marked);
+
+    assert_eq!(rows(&harness, unmark).await.len(), 2);
+    let forgotten = [("hosting_database".to_owned(), "undumped".to_owned())];
+    assert_eq!(undumped.forgotten(), forgotten);
+    let forget = "UPDATE hosting_database SET undumped = DEFAULT RETURNING id";
+    assert_eq!(rows(&harness, forget).await.len(), 2);
+    assert_eq!(
+        rows(&harness, states).await,
+        marked,
+        "an archive without the list"
+    );
     let (dumps, _) = source(&harness, without.path(), DUMPS);
     assert!(dumps.has_customer_data());
 

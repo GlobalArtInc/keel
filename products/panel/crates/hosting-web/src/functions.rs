@@ -2,9 +2,10 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, NotSet, QueryFilter,
     QuerySelect, Set, Statement,
 };
+use keel::sdk::serde::Deserializer;
 use keel::sdk::serde_json;
 use keel::sdk::system::AccountSource;
 use keel::types::Scope;
@@ -28,7 +29,7 @@ const OPEN_ZONE: &str = "hosting.site.open_zone";
 const PHP: &str = "hosting.site.php";
 const EXISTS: &str = "hosting.site.error.exists";
 pub(crate) const USER: &str = "hosting.site.error.user";
-const USER_PENDING: &str = "hosting.site.error.user_pending";
+pub(crate) const USER_PENDING: &str = "hosting.site.error.user_pending";
 pub(crate) const SITE_ID: &str = "hosting.site.error.site_id";
 const FOREIGN_ZONE: &str = "hosting.site.error.foreign_zone";
 const ZONE_OF_ACCOUNT: &str = "hosting.site.error.zone_of_account";
@@ -63,7 +64,7 @@ struct SiteCreate {
     #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN), extend("x-ui" = json!({ "help": "hosting.site.hint.root" })))]
     root: Option<String>,
     #[serde(default)]
-    #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]
+    #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP }), "x-ui" = json!({ "help": "hosting.site.hint.php" })))]
     php: Option<String>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "component": "dns" })))]
@@ -81,14 +82,21 @@ struct SiteEdit {
     #[schemars(length(max = TARGET_MAX))]
     target: Option<String>,
     #[serde(default)]
-    #[schemars(length(max = ALIASES_MAX), extend("x-keel" = json!({ "check": "domain" }), "x-ui" = json!({ "control": "tags" })))]
-    aliases: Vec<String>,
+    #[schemars(with = "Vec<String>", length(max = ALIASES_MAX), extend("x-keel" = json!({ "check": "domain" }), "x-ui" = json!({ "control": "tags" })))]
+    aliases: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN), extend("x-ui" = json!({ "help": "hosting.site.hint.root" })))]
     root: Option<String>,
-    #[serde(default)]
-    #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]
-    php: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<String>", pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP }), "x-ui" = json!({ "help": "hosting.site.hint.php" })))]
+    php: Option<Option<String>>,
+}
+
+fn present<'de, D>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -403,24 +411,33 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
                 let tx = call.tx()?;
                 let current = claim(tx, &params.id).await?;
                 refuse_target(&current, params)?;
-                let aliases = names::aliases(&current.domain, &params.aliases)?;
+                let aliases = params
+                    .aliases
+                    .as_deref()
+                    .map(|aliases| names::aliases(&current.domain, aliases))
+                    .transpose()?;
                 let root = names::chosen_root(
                     params.root.as_deref().unwrap_or(&current.root),
                     Some(&current.root),
                 )?;
-                let php = names::php(params.php.as_deref())?;
-                refuse_taken(tx, Some(&current.id), &current.domain, &aliases).await?;
-                let account: Id = current
-                    .account_id
-                    .parse()
-                    .map_err(|_| KeelError::internal(SITE_ID).param("site", current.id.as_str()))?;
-                refuse_foreign(&call, account, None, &aliases).await?;
+                let php = params
+                    .php
+                    .as_ref()
+                    .map(|php| names::php(php.as_deref()))
+                    .transpose()?;
+                if let Some(aliases) = &aliases {
+                    refuse_taken(tx, Some(&current.id), &current.domain, aliases).await?;
+                    let account: Id = current.account_id.parse().map_err(|_| {
+                        KeelError::internal(SITE_ID).param("site", current.id.as_str())
+                    })?;
+                    refuse_foreign(&call, account, None, aliases).await?;
+                }
                 let now = call.require::<dyn Clock>()?.now();
                 let row = site::ActiveModel {
                     id: Set(current.id.clone()),
-                    aliases: Set(site::Aliases(aliases)),
+                    aliases: aliases.map_or(NotSet, |aliases| Set(site::Aliases(aliases))),
                     root: Set(root),
-                    php: Set(php),
+                    php: php.map_or(NotSet, Set),
                     state: Set(site::STATE_PENDING.to_owned()),
                     error: Set(None),
                     updated_at: Set(now),
@@ -439,7 +456,7 @@ fn refuse_target(current: &site::Model, params: &SiteEdit) -> Result<()> {
     if params.target.is_some() && params.target != current.target {
         return Err(KeelError::validation(TARGET_FIXED).field(target::FIELD));
     }
-    if current.target.is_some() && params.php.is_some() {
+    if current.target.is_some() && params.php.as_ref().is_some_and(Option::is_some) {
         return Err(KeelError::validation(TARGET_PHP).field("php"));
     }
     Ok(())
@@ -622,7 +639,7 @@ async fn owner_of<P>(call: &Call<P>, user: &Id) -> Result<HostingUser> {
 }
 
 pub(crate) fn ready(owner: HostingUser) -> Result<HostingUser> {
-    if owner.home.is_none() {
+    if owner.home.is_none() || !owner.confirmed {
         return Err(KeelError::conflict(USER_PENDING)
             .field("user")
             .param("user", owner.name.as_str()));

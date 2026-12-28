@@ -286,7 +286,8 @@
     },
     "invalidate_on": [
       "containers.stack.*",
-      "containers.container.*"
+      "containers.container.*",
+      "containers.server.*"
     ]
   }
 }

@@ -16,6 +16,8 @@ import {
   NAME_ERROR,
   NETWORK_OPTIONS,
   ROWS_MAX,
+  SERVER_DEFAULTS,
+  SERVER_OPTIONS,
   TARGET_ERROR,
   TOO_MANY_ERROR,
   VOLUME_LIST,
@@ -23,8 +25,12 @@ import {
 import { ContainersCreateComponent } from './container-create/create.component';
 import {
   ACCEPTED,
+  FAR_NETWORK_CHOICES,
   FORBIDDEN,
   NETWORK_CHOICES,
+  ONE_SERVER,
+  SERVER_CHOICES,
+  SEVERAL_SERVERS,
   VOLUME_PAGE,
 } from './container-create/create.fixtures';
 
@@ -38,14 +44,14 @@ function failed(error: CallError): Envelope {
 
 class HeldClient extends KeelMockClient {
   readonly held: Subject<Envelope>[] = [];
-  holding = false;
+  holding: string | null = null;
 
   override call<T = unknown>(
     func: string,
     params: unknown = {},
     options: CallOptions = {},
   ): Observable<Envelope<T>> {
-    if (func !== CONTAINER_CREATE || !this.holding) {
+    if (func !== this.holding) {
       return super.call<T>(func, params, options);
     }
     this.calls.push({ func, params, options });
@@ -62,15 +68,20 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(answers: Record<string, Envelope | Envelope[]> = {}) {
+async function render(
+  answers: Record<string, Envelope | Envelope[]> = {},
+  holding: string | null = null,
+) {
   const client = new HeldClient({
     answers: {
       [VOLUME_LIST]: ok(VOLUME_PAGE),
       [NETWORK_OPTIONS]: ok(NETWORK_CHOICES),
       [CONTAINER_CREATE]: ok(ACCEPTED),
+      [SERVER_DEFAULTS]: ok(ONE_SERVER),
       ...answers,
     },
   });
+  client.holding = holding;
   const leave = jest.fn();
   const follow = jest.fn(() => Promise.resolve(ok({})));
   TestBed.configureTestingModule({
@@ -409,7 +420,7 @@ describe('the screen of a new container', () => {
 
   it('sends once, repeats a lost request only when asked and under the same key', async () => {
     const { client, fixture, screen, click, named, sent, leave } = await render();
-    client.holding = true;
+    client.holding = CONTAINER_CREATE;
     await named();
     await click('.create');
     await click('.create');
@@ -582,6 +593,162 @@ describe('the screen of a new container', () => {
     expect(screen.files()).toHaveLength(FILES_MAX);
     expect(element.querySelector<HTMLButtonElement>('.add-file')?.disabled).toBe(true);
   }, 30_000);
+
+  it('has no field of a server and sends none with one server or a refused question', async () => {
+    for (const answer of [ok(ONE_SERVER), failed(FORBIDDEN)]) {
+      TestBed.resetTestingModule();
+      const { client, element, screen, click, named, sent } = await render({
+        [SERVER_DEFAULTS]: answer,
+      });
+      expect(element.querySelector('[data-field="server"]')).toBeNull();
+      expect(element.textContent).toContain('containers.container.new.port_local');
+      expect(client.callsOf(VOLUME_LIST).map((call) => call.params)).toEqual([
+        expect.not.objectContaining({ filters: expect.anything() }),
+      ]);
+      expect(screen.unsaved()).toBe(false);
+      await named();
+      await click('.create');
+      expect(sent()[0].params).not.toHaveProperty('server');
+    }
+  });
+
+  it('asks for a server first when there are several and reads its lists anew', async () => {
+    const { client, fixture, element, screen, click, named, sent } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+    });
+    const fields = [...element.querySelectorAll('[data-field]')];
+    expect(fields[0].getAttribute('data-field')).toBe('server');
+    expect(screen.server.value).toBe('S1');
+    expect(screen.unsaved()).toBe(false);
+    expect(client.callsOf(VOLUME_LIST).at(-1)?.params).toMatchObject({
+      filters: [{ key: 'serverId', value: 'S1' }],
+    });
+    expect(element.textContent).toContain('containers.container.new.port_local');
+
+    screen.network.setValue(NETWORK_CHOICES.data[0].value);
+    screen.server.setValue('S2');
+    await settle(fixture);
+    expect(screen.network.value).toBe('');
+    expect(client.callsOf(NETWORK_OPTIONS).at(-1)?.params).toMatchObject({
+      scope: { server: 'S2' },
+    });
+    expect(client.callsOf(VOLUME_LIST).at(-1)?.params).toMatchObject({
+      filters: [{ key: 'serverId', value: 'S2' }],
+    });
+    expect(element.textContent).toContain('containers.container.new.port_panel');
+    expect(element.textContent).not.toContain('containers.container.new.port_local');
+
+    await named();
+    await click('.create');
+    expect(sent()[0].params).toMatchObject({ server: 'S2' });
+  });
+
+  it('keeps the networks of the chosen server when those of the former one come late', async () => {
+    const { client, fixture, screen } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+    });
+    client.holding = NETWORK_OPTIONS;
+    screen.server.setValue('S2');
+    screen.server.setValue('S1');
+    client.held[1].next(ok(NETWORK_CHOICES));
+    client.held[0].next(ok(FAR_NETWORK_CHOICES));
+    await settle(fixture);
+    expect(screen.networkOptions().map((option) => option.label)).toEqual([
+      'containers.container.new.own_network',
+      'backend',
+      'shop',
+    ]);
+  });
+
+  it('counts another server as unsaved and returns to the one of the panel', async () => {
+    const { client, fixture, element, screen, click } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+    });
+    const listed = () => client.callsOf(NETWORK_OPTIONS).at(-1)?.params;
+    screen.server.setValue('S2');
+    await settle(fixture);
+    expect(screen.unsaved()).toBe(true);
+    screen.server.setValue('S1');
+    await settle(fixture);
+    expect(screen.unsaved()).toBe(false);
+    expect(element.textContent).toContain('containers.container.new.port_local');
+
+    screen.server.setValue('S2');
+    await click('.cancel');
+    expect(screen.server.value).toBe('S1');
+    expect(screen.unsaved()).toBe(false);
+    expect(listed()).toMatchObject({ scope: { server: 'S1' } });
+    expect(client.callsOf(VOLUME_LIST).at(-1)?.params).toMatchObject({
+      filters: [{ key: 'serverId', value: 'S1' }],
+    });
+  });
+
+  it('keeps the volumes of the chosen server when those of the former one come late', async () => {
+    const { client, fixture, screen } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+    });
+    client.holding = VOLUME_LIST;
+    screen.server.setValue('S2');
+    screen.server.setValue('S1');
+    client.held[1].next(ok(VOLUME_PAGE));
+    client.held[0].next(ok({ data: [{ id: 'v9', name: 'edge-cache' }], total: 1 }));
+    await settle(fixture);
+    expect(screen.knownVolumes()).toEqual(['magazine-content', 'shop-uploads']);
+  });
+
+  it('keeps a chosen network when the question of the servers is answered late', async () => {
+    const { client, fixture, screen } = await render(
+      { [SERVER_OPTIONS]: ok(SERVER_CHOICES) },
+      SERVER_DEFAULTS,
+    );
+    screen.network.setValue(NETWORK_CHOICES.data[0].value);
+    client.held[0].next(ok(SEVERAL_SERVERS));
+    await settle(fixture);
+    expect(screen.server.value).toBe('S1');
+    expect(screen.network.value).toBe(NETWORK_CHOICES.data[0].value);
+  });
+
+  it('drops what the former server refused once another one is chosen', async () => {
+    const { fixture, screen, click, named } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+      [CONTAINER_CREATE]: failed({
+        code: 'conflict',
+        key: 'containers.publication.error.port_taken',
+        fields: [{ path: 'serverPort' }, { path: 'name' }],
+      }),
+    });
+    await named();
+    screen.port.setValue(2368);
+    await click('.create');
+    expect(screen.errorOf(screen.serverPort)).not.toBeNull();
+    expect(screen.errorOf(screen.name)).not.toBeNull();
+
+    screen.server.setValue('S2');
+    await settle(fixture);
+    expect(screen.errorOf(screen.serverPort)).toBeNull();
+    expect(screen.errorOf(screen.name)).toBeNull();
+  });
+
+  it('puts the refusal of the server at its field', async () => {
+    const { screen, click, named } = await render({
+      [SERVER_DEFAULTS]: ok(SEVERAL_SERVERS),
+      [SERVER_OPTIONS]: ok(SERVER_CHOICES),
+      [CONTAINER_CREATE]: failed({
+        code: 'validation',
+        key: 'containers.container.error.server',
+        fields: [{ path: 'server' }],
+      }),
+    });
+    await named();
+    await click('.create');
+    expect(screen.errorOf(screen.server)).toBe('containers.container.error.server');
+    expect(screen.general()).toEqual([]);
+  });
 
   it('erases the content of the files on leaving', async () => {
     const { screen, click, confirm, leave } = await render();

@@ -332,6 +332,7 @@ async fn a_published_site_forwards_follows_its_application_and_keeps_its_address
     let id = published(&harness).await;
     let acme = "/var/lib/keel-panel-acme";
     assert_eq!(served(&site), block(&site, "", acme, 3000));
+    assert!(!served(&site).contains("return 404;"));
 
     let again = module(&harness, PUBLISH, application(&harness)).await;
     assert_eq!(data(&again)["id"], json!(id));
@@ -781,6 +782,21 @@ async fn a_site_deleted_while_the_agent_is_away_goes_after_the_next_start() {
 
     let database = harness.stop().await;
     let harness = composed(&site).database(database).boot().await;
+    gone(&harness, &site).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_published_site_goes_though_its_hosting_user_is_in_error() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = published(&harness).await;
+    let taken = "UPDATE hosting_user SET state = 'error', error = 'hosting.user.error.taken', on_host = false RETURNING id";
+    assert_eq!(rows(&harness, taken).await.len(), 1);
+    let deleted = harness
+        .call(Who::A1, "hosting.site.delete", json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
     gone(&harness, &site).await;
     harness.finish().await;
 }

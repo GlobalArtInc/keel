@@ -355,6 +355,9 @@
         "secret_key": "It is kept sealed and is never shown again.",
         "storage_class": "As the storage calls it, for example STANDARD_IA. Empty means the usual one. Archive classes, where a file takes hours to come back, do not fit."
       },
+      "hint": {
+        "unsealed": "without a password: copies lie there unencrypted"
+      },
       "limitGib": "Limit for this server, GiB",
       "list": {
         "title": "Storages of copies"

@@ -11,7 +11,7 @@ use crate::api::Projects;
 use crate::busy::Busy;
 use crate::create::CREATE;
 use crate::entity::{Reasons, container};
-use crate::offers::{self, Offers};
+use crate::offers::{self, Offers, OpenServers};
 use crate::page;
 use crate::text::{notes, on_row, removing, say};
 
@@ -59,8 +59,9 @@ impl ListSource for Containers {
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let busy = Busy::now(call).await?;
+        let open = OpenServers::now(call).await?;
         let offered = |row: &container::Model| {
-            if busy.holds_container(row) {
+            if !open.has(&row.server_id) || busy.holds_container(row) {
                 Offers::default()
             } else {
                 offers::container(row)

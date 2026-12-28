@@ -23,6 +23,7 @@ import {
 } from './container';
 import { ContainersContainerComponent } from './container.component';
 import {
+  FAR,
   FILED,
   FOREIGN,
   HEALTHY,
@@ -100,6 +101,12 @@ export const CertificatePending: Story = publications(PENDING_ROW, UNPUBLISHED_R
 export const PublicationWaiting: Story = publications(PUBLISHED_ROW, UNPUBLISHED_ROW, WAITING_ROW);
 
 export const HostingOff: Story = publications(...HOSTING_OFF_ROWS);
+
+export const OnAnotherServer: Story = shown(
+  FAR,
+  [],
+  [{ ...PUBLISHED_ROW, address: '10.20.0.5:8080' }],
+);
 
 const FED = provideAppInitializer(() => {
   inject(KeelClient).stream = () => concat(from(LOG_LINES), NEVER);

@@ -1,3 +1,8 @@
+use std::collections::BTreeSet;
+
+use keel::prelude::*;
+use keel_containers_servers::api::{STATE_CONNECTED, Servers};
+
 use crate::entity::{container, image, network, volume};
 use crate::store::UNKNOWN;
 
@@ -14,6 +19,26 @@ pub(crate) struct Offers {
     pub(crate) remove: bool,
     pub(crate) update: bool,
     pub(crate) revert: bool,
+}
+
+pub fn takes_actions(state: &str) -> bool {
+    state == STATE_CONNECTED
+}
+
+pub(crate) struct OpenServers(BTreeSet<String>);
+
+impl OpenServers {
+    pub(crate) async fn now<P>(call: &Call<P>) -> Result<Self> {
+        let servers = call.require::<dyn Servers>()?.list(call.db()).await?;
+        let open = servers
+            .into_iter()
+            .filter(|server| takes_actions(&server.state));
+        Ok(Self(open.map(|server| server.id).collect()))
+    }
+
+    pub(crate) fn has(&self, server: &str) -> bool {
+        self.0.contains(server)
+    }
 }
 
 pub(crate) fn container(row: &container::Model) -> Offers {

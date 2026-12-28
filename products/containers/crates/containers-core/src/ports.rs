@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU16;
 use std::time::Duration;
 
@@ -19,14 +19,14 @@ use crate::busy::{Busy, IN_PROGRESS, of_container};
 use crate::clean;
 use crate::container::READ;
 use crate::create::{
-    PORT_CLOSED, PORT_MAX, SERVER_PORT, SERVER_PORT_MIN, drawn_inside, drawn_on_server,
-    port_of_this_server,
+    PORT_CLOSED, PORT_MAX, SERVER_PORT, SERVER_PORT_MIN, closed_at, drawn_inside, drawn_on_server,
+    port_without_address,
 };
 use crate::entity::container;
-use crate::offers::{self, OWN, Offers};
+use crate::offers::{self, OWN, Offers, takes_actions};
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
-use crate::page::{address_of, recorded_ports, server_of};
+use crate::page::{address_of, holds_its_ports, ports_there, recorded_ports, server_of};
 use crate::reach::{self, NO_ANSWER, Reach};
 use crate::read;
 use crate::text::{on_row, removing};
@@ -53,12 +53,12 @@ const NOTE_OPEN: &str = "containers.container.port.note.open";
 pub(crate) const SCOPE_CONTAINER: &str = "container";
 const FIELD_ID: &str = "id";
 const FIELD_PORT: &str = "port";
+const FIELD_PORTS: &str = "ports";
 const FIELD_ADDRESS: &str = "address";
 const PAGE: &str = "main";
 pub(crate) const ID_MAX: usize = 128;
 const ADDRESS_MAX: usize = 45;
 const PATIENCE: Duration = Duration::from_secs(4);
-const THIS_SERVER: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
@@ -333,6 +333,14 @@ fn stands_on(port: &Port, site: IpAddr) -> IpAddr {
     port.address.unwrap_or(site)
 }
 
+fn address_on(server: &Server, kept: Option<&Port>) -> Option<IpAddr> {
+    match kept {
+        None => closed_at(server),
+        Some(port) if server.local => Some(stands_on(port, server.site())),
+        Some(port) => port.address,
+    }
+}
+
 fn place_of(port: &Port, site: IpAddr) -> (IpAddr, NonZeroU16, Protocol) {
     (stands_on(port, site), port.server_port, port.protocol)
 }
@@ -445,6 +453,34 @@ impl Held {
     }
 }
 
+pub async fn may_listen<P>(
+    call: &Call<P>,
+    server: &Server,
+    container: &str,
+    ports: &[HostPort],
+) -> Result<()> {
+    let tx = call.tx()?;
+    let publications = call.require::<dyn Publications>()?;
+    for port in ports {
+        publications
+            .may_take(tx, server, container, port, FIELD_PORTS)
+            .await
+            .map_err(without_field)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn may_wake<P>(
+    call: &Call<P>,
+    server: &Server,
+    row: &container::Model,
+) -> Result<()> {
+    if holds_its_ports(row) {
+        return Ok(());
+    }
+    may_listen(call, server, &row.name, &ports_there(row)?).await
+}
+
 async fn altered<P>(
     call: &Call<P>,
     function: &'static str,
@@ -481,10 +517,11 @@ async fn altered<P>(
             return Err(on_field(KeelError::validation(PORT_CLOSED)));
         }
         let is_new = former.iter().all(|one| place_of(one, site) != place);
-        if is_new && HostPort::at(site, port).may_have_websites(&server) {
+        if is_new || !holds_its_ports(&row) {
             let name = field.unwrap_or(SERVER_PORT);
+            let port = HostPort::at(site, port);
             publications
-                .may_take(tx, &row.server_id, &row.name, number, name)
+                .may_take(tx, &server, &row.name, &port, name)
                 .await
                 .map_err(|error| match field {
                     Some(_) => error,
@@ -497,6 +534,9 @@ async fn altered<P>(
     publications
         .may_change(tx, &row.server_id, &row.name, &wanted)
         .await?;
+    if !holds_its_ports(&row) {
+        may_listen(call, &server, &row.name, &wanted).await?;
+    }
     let mut args = operation::asked_for(&row);
     args["ports"] = serde_json::to_value(&ports)?;
     args["files"] = Value::Null;
@@ -552,9 +592,11 @@ async fn listed<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<Listed>
         return Ok(seen.map(|port| bare(row, port)).collect());
     }
     let ports = read(call, row).await?.ports;
-    let site = server_of(call, row).await?.site();
-    let may =
-        is_changeable(row, &offers::container(row)) && !Busy::now(call).await?.holds_container(row);
+    let server = server_of(call, row).await?;
+    let site = server.site();
+    let may = takes_actions(&server.state)
+        && is_changeable(row, &offers::container(row))
+        && !Busy::now(call).await?.holds_container(row);
     let publications = call.require::<dyn Publications>()?;
     let mut listed = Vec::with_capacity(ports.len());
     for (place, port) in ports.iter().enumerate() {
@@ -685,8 +727,12 @@ fn add() -> FunctionDef {
         .audit_result()
         .handler(|call: Call<NewPort>| async move {
             let asked = call.params();
-            let port = port_of_this_server(asked.port, asked.server_port)?;
+            let wanted = port_without_address(asked.port, asked.server_port)?;
             let held = held(&call, &asked.id, asked.recorded.as_ref()).await?;
+            let port = Port {
+                address: address_on(&held.server, None),
+                ..wanted
+            };
             let mut ports = held.ports.clone();
             ports.push(port.clone());
             altered(&call, ADD, held, ports, Some(port), Some(SERVER_PORT)).await
@@ -707,13 +753,13 @@ fn edit() -> FunctionDef {
         .handler(|call: Call<OtherPort>| async move {
             let asked = call.params();
             let (container, line) = parted(&asked.id)?;
-            let wanted = port_of_this_server(asked.port, Some(asked.server_port))?;
+            let wanted = port_without_address(asked.port, Some(asked.server_port))?;
             let held = held(&call, container, asked.recorded.as_ref()).await?;
             let place = held.place(line, |port, _| is_tcp(port))?;
             let site = held.server.site();
             let former = &held.ports[place];
             let port = Port {
-                address: Some(stands_on(former, site)),
+                address: address_on(&held.server, Some(former)),
                 ..wanted
             };
             let is_there = place_of(&port, site) == place_of(former, site);
@@ -768,7 +814,7 @@ fn close() -> FunctionDef {
             let held = held(&call, container, asked.recorded.as_ref()).await?;
             let place = held.place(line, |port, site| is_tcp(port) && is_open(port, site))?;
             let port = Port {
-                address: Some(THIS_SERVER),
+                address: address_on(&held.server, None),
                 ..held.ports[place].clone()
             };
             let ports = held.with(place, port.clone());
@@ -823,6 +869,8 @@ fn addresses() -> FunctionDef {
 
 #[cfg(test)]
 mod tests {
+    use keel_containers_servers::api::STATE_CONNECTED;
+
     use super::*;
 
     #[test]
@@ -860,6 +908,39 @@ mod tests {
             (Some("10.20.0.6"), true),
         ] {
             assert_eq!(is_open(&port(address), site), opens, "{address:?}");
+        }
+    }
+
+    #[test]
+    fn a_port_without_an_address_gets_one_from_the_panel_only_on_its_own_server() {
+        let at = |address: &str| address.parse::<IpAddr>().expect("an address");
+        let port = |address: Option<IpAddr>| Port {
+            address,
+            server_port: NonZeroU16::new(8080).expect("a port"),
+            container_port: NonZeroU16::new(80).expect("a port"),
+            protocol: Protocol::Tcp,
+        };
+        let open = Some(at("192.0.2.1"));
+        let site = Some(at("10.20.0.5"));
+        let loopback = Some(at("127.0.0.1"));
+        for (node, new_or_closed, without, explicit) in [
+            (None, loopback, site, open),
+            (Some("node-1".to_owned()), None, None, open),
+        ] {
+            let server = Server {
+                id: "one".to_owned(),
+                name: "one".to_owned(),
+                local: node.is_none(),
+                node,
+                engine: None,
+                state: STATE_CONNECTED.to_owned(),
+                site_told: site,
+                site_address: None,
+                panel_known: true,
+            };
+            assert_eq!(address_on(&server, None), new_or_closed);
+            assert_eq!(address_on(&server, Some(&port(None))), without);
+            assert_eq!(address_on(&server, Some(&port(open))), explicit);
         }
     }
 

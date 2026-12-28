@@ -237,6 +237,8 @@ export interface StackWebsite {
   domain: string;
   from: number;
   to: number;
+  fromAddress?: string;
+  toAddress?: string;
 }
 
 export interface StackOpen {
@@ -517,11 +519,15 @@ function itemOf(change: Change, t: Translate, locale: string): ChangeItem {
   };
 }
 
-function websiteItemOf({ service, domain, to }: StackWebsite, t: Translate): ChangeItem {
+function websiteItemOf(website: StackWebsite, t: Translate): ChangeItem {
+  const { service, domain, to, fromAddress, toAddress } = website;
   return {
     icon: 'globe',
     title: t(`${ITEM}.website.follows`, { domain, service }),
-    text: t(`${ITEM}.website.text`, { to }),
+    text:
+      fromAddress && toAddress
+        ? t(`${ITEM}.website.moved`, { from: fromAddress, to: toAddress })
+        : t(`${ITEM}.website.text`, { to }),
   };
 }
 

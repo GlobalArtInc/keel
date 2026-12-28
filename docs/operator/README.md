@@ -679,7 +679,8 @@ restored one is complete, so an error leaves that database as it was. An object 
 PostgreSQL can make, such as an extension that is not trusted, stops the restore with its name in the
 log. A session that keeps the database locked for more than a minute stops it too; restore again when
 that session has ended. A PostgreSQL database of the backup that is left alone, because it has been
-deleted since or belongs to another role, is named in the log.
+deleted since or belongs to another role, is named in the log. So is a MariaDB database that the user
+of the site no longer has or that is in error: press "Retry" at it first, then restore the site again.
 
 The rights given in the panel on a PostgreSQL database come back with it. Rights the customer granted
 or revoked with SQL inside the database do not; they only ever apply between logins of the same
@@ -802,10 +803,13 @@ one copy on this server.
 
 The panel can copy the databases of a PostgreSQL server that is connected to it over the network. Each
 server has a rule of its own, and it is off until you turn it on. An administrator sets it in "Backups",
-"Rules", in the row "Databases on" with the name of the server. The form lists the databases, says which
-of them the panel cannot read and shows the commands for the other server. The copies are listed in
-"Backups", "Copies". The same can be done with commands; the `id` of the server is in the answer of
-`keel ctl hosting.database.server.list`.
+"Rules", in the row "Databases on" with the name of the server. The form lists the databases, says which of
+them the panel cannot read and shows the commands for the other server. It also says how much the databases
+take and how much is free on the disk of this server, and warns about databases it has no command for, about
+databases whose rights were not checked and about a saved storage that has no password. While a storage that
+works has a password, the form of a new rule has the first of them by name chosen and keeps 1 copy of each
+database on this server instead of 3. The copies are listed in "Backups", "Copies". The same can be done
+with commands; the `id` of the server is in the answer of `keel ctl hosting.database.server.list`.
 
 This server needs `pg_dump` that is not older than the other server:
 
@@ -863,15 +867,11 @@ old one made, as long as the file is the one the panel recorded, and the journal
 another server made it.
 
 A restore brings back the files, the mail and what is in the databases. It makes neither the user of the
-site nor the databases, so both have to be on the new server first:
+site nor the databases: [The hosting after that](#the-hosting-after-that) says how they get onto the new
+server first. A database that the list of databases shows in error is left out. One that the list shows as
+active but the server does not have ends the restore with an error, when the files are back already.
 
-- the user of the site, with its home;
-- the databases, under the same names. A database that the list of databases shows in error is left out.
-  One that the list shows as active but the server does not have ends the restore with an error, when the
-  files are back already.
-
-The panel does not make them on the new server by itself yet. **Do not delete the user, the site or the
-databases in the panel to make them again**: the backups of a site leave the list together with the site.
+**Do not delete a site in the panel to make it again**: its backups are deleted together with it.
 
 What else can stop the restore of a database is said under [Site backups](#site-backups). Events of
 MariaDB run only while its event scheduler is on, as on the old server. The restore of a backup another
@@ -882,8 +882,10 @@ included, or a link among the letters. What was written by then stays.
 
 The panel encrypts the copies on this server before it sends them, unless you turn "Encrypt the
 copies" off. Without encryption everyone with access to the bucket can read them. The password is set
-now, while you connect the storage. It has at least 12 characters and no space at the beginning or the
-end. Keep it somewhere else than on this server and confirm that you did.
+while you connect the storage, or later: open the storage in "Backups", "Storages", turn "Encrypt the
+copies" on and give the password. The storage and the rules that send to it stay as they are; copies sent
+before that stay unencrypted in the bucket. The password has at least 12 characters and no space at the
+beginning or the end. Keep it somewhere else than on this server and confirm that you did.
 
 - **The panel does not keep the password.** It keeps the key that the password protects, so this server
   opens the copies by itself. After a reinstall, or on another server, the password is needed.
@@ -945,8 +947,8 @@ runuser -u keel -- keel ctl backup.list
   KEEL_BACKUP_PASSPHRASE="$(age -d keel-copies-<id>.age)" runuser -u keel -- keel restore <archive> --with-secret-key
   ```
 
-- **After a restore** of a copy without the data of customers the accounts, sites and mailboxes are in
-  the panel, the mailboxes are empty, and a database this server does not have gets the state `error`.
+- **After a restore** the accounts, sites and mailboxes are in the panel, the mailboxes are empty, and a
+  MariaDB database this server does not have gets the state `error`.
 - **When a storage is disconnected**, the schedule keeps its copies on this server only, at least one.
 - **When a copy fails or does not arrive**, it stands among the problems of the panel until the next one
   is good. While the storage does not answer, no more than two copies stay here beyond `keepLocal`.
@@ -992,11 +994,45 @@ the copies. The databases, letters and files of the customers are in the backups
 
 ### The hosting after that
 
-The panel now knows its users, sites, databases and mailboxes, but the new server has none of them yet,
-and this version does not bring them back by itself. The backups of the sites are still in the storage. A
-site can be restored from there only when its user and its databases are on this server, see
-[Sites after a move to another server](#sites-after-a-move-to-another-server). Otherwise download the
-backup from the list and take the files and dumps out by hand.
+The panel now knows its users, sites, databases and mailboxes, but the new server has none of them yet.
+Bring them back in this order:
+
+1. In "Backups", "Rules", turn off the rule and the schedules of the sites until the last site is back.
+2. Install the versions of PHP the sites use and point the domains to the new server.
+3. In the list of the hosting users press "Retry" at each one with the error "This user is not on this
+   server". The panel creates the account with an empty home. When the home is there already, for example
+   because you copied the files over, move that directory aside and press "Retry" again. When the name is
+   taken by another account, read on under [Run it](#run-it) before you change anything. Then restart the
+   panel with `systemctl restart keel.service`: without that a site may wait for its server block up to an
+   hour.
+4. In "Databases" press "Retry" at each MariaDB database in error. They get the error within an hour after
+   the start. The databases are empty until their site is restored.
+5. If customers had PostgreSQL databases on the lost server, install PostgreSQL in Components. The task ends
+   with an error that says PostgreSQL was created anew, and the server for clients runs. Now delete the
+   former PostgreSQL databases and their users in the panel, install once more, and create both under the
+   same names for the same hosting users. Release a database or a user the panel took over instead of
+   deleting it.
+6. Open one mailbox and save it: that writes all the mailboxes. Save **every** FTP login.
+7. In "Backups" restore the newest backup of each site. A backup of a site holds all databases of its user, so
+   with several sites of one user begin with the oldest of these backups and end with the newest: the
+   databases stay as the last one has them.
+8. The settings of a restored site hold the name and the password of its database user. Delete each
+   MariaDB user in the panel, create it again with that name and password and give it its rights. The new
+   server does not know the former user, so deleting it may show an error although it is gone from the
+   list. A PostgreSQL user is there since step 5: only give it that password. A MariaDB user the panel took
+   over cannot be deleted there: create it on the server by hand, with its rights.
+9. Once a domain points here, delete its certificate and issue it again. Upload your own certificates again.
+   Until then such a site does not open, not even over plain http.
+10. Look at each site, then turn the rule and the schedules on again.
+
+Not everything comes back:
+
+- files of a user outside the directory of the site, SSH keys among them, and personal crontabs;
+- the password of a database user that stands in no settings: give the user a new one;
+- the keys of certificates you uploaded;
+- letters of a domain without a site, and sites that have no backup;
+- backups of sites made after the copy of the panel: the list does not show them, though they are in the
+  bucket. Schedule the copy of the panel after the backups of the sites.
 
 ### Other ways to call `keel backup fetch`
 
@@ -1039,6 +1075,16 @@ before it is fetched: update Keel on the new server first.
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
 | Reset a password | `read -rs NEW`, type it, then `runuser -u keel -- keel ctl auth.password.set principal=<id> password="$NEW"`; written straight into the command it stays in the shell history |
+
+After a restore the panel compares its hosting users with the accounts of the server, and a user the
+server does not have gets the error "This user is not on this server": press "Retry" at each of them,
+then restore the backups of their sites. A user whose account has another home than the panel recorded
+is in error too: "Retry" names both homes to an administrator. If it is the account of this user, do
+not remove it: put its home back with the `usermod` command of that message and press "Retry" again.
+If it belongs to somebody else, leave it alone. Download the backups of the sites of this user first: they
+are deleted together with the sites. Then delete the sites and the databases of the user in the panel, and
+the user, which touches nothing of that account, and create the user under another name. A deleted database
+is gone from the server with its data, so copy what you need first.
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
