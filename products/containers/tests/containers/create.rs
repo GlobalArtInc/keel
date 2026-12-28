@@ -3,7 +3,7 @@ use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
-use keel::types::CallError;
+use keel::types::{CallError, Scope};
 use keel_containers_core::api::{Fault, Host, Login, Refused, RegistryProbe};
 use keel_system::audit::api::Flush;
 use keel_system::tasks::api::Drain;
@@ -28,6 +28,7 @@ const PASSWORD: &str = "hunter2-of-the-registry";
 const OPEN_VALUE: &str = "https-of-the-magazine";
 const SECRET: &str = "correct-horse-battery";
 const FAR: &str = "zz-silent";
+const DEFAULTS: &str = "containers.server.defaults";
 const NO_ANSWER: &str = "containers.server.error.no_answer";
 const LOGIN_HOST: &str = "auth.example.net";
 pub(crate) const SEALED: &str = "SELECT coalesce(values_sealed, '-') FROM containers_operation";
@@ -794,8 +795,8 @@ async fn nothing_is_left_of_what_is_asked_of_a_server_that_is_unknown_or_does_no
             run(harness.db(), REMOTE).await;
         }
         assert_eq!(
-            crate::data(&harness, "containers.server.defaults", json!({})).await,
-            json!({ "server": here[0], "severalServers": several })
+            crate::data(&harness, DEFAULTS, json!({})).await,
+            json!({ "server": several.then_some(&here[0]), "severalServers": several })
         );
     }
     for (function, mut params) in [
@@ -819,6 +820,30 @@ async fn nothing_is_left_of_what_is_asked_of_a_server_that_is_unknown_or_does_no
     }
     assert!(rows(&harness, LAST).await.is_empty());
     assert!(rows(&harness, TASKS).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn whoever_may_not_read_the_servers_is_told_of_none_and_pulls_to_that_of_the_panel() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    run(harness.db(), REMOTE).await;
+    ready(&agent);
+    let mut narrow = harness.principal(Who::Admin).clone();
+    narrow.scope = Scope::Functions(vec![PULL.to_owned(), DEFAULTS.to_owned()]);
+
+    let told = harness
+        .call_as_principal(&narrow, DEFAULTS, json!({}))
+        .await;
+    assert_eq!(
+        told.data(),
+        Some(&json!({ "server": null, "severalServers": false }))
+    );
+    let reference = json!({ "reference": "nginx" });
+    let pulled = harness.call_as_principal(&narrow, PULL, reference).await;
+    assert!(pulled.error().is_none(), "{:?}", pulled.error());
+    ended(&harness, PULL, "done").await;
+    assert_eq!(agent.asked(PULL).len(), 1);
     harness.finish().await;
 }
 

@@ -332,6 +332,14 @@ fn stands_on(port: &Port, site: IpAddr) -> IpAddr {
     port.address.unwrap_or(site)
 }
 
+fn address_on(server: &Server, kept: Option<&Port>) -> Option<IpAddr> {
+    match kept {
+        None => closed_at(server),
+        Some(port) if server.local => Some(stands_on(port, server.site())),
+        Some(port) => port.address,
+    }
+}
+
 fn place_of(port: &Port, site: IpAddr) -> (IpAddr, NonZeroU16, Protocol) {
     (stands_on(port, site), port.server_port, port.protocol)
 }
@@ -687,7 +695,7 @@ fn add() -> FunctionDef {
             let wanted = port_without_address(asked.port, asked.server_port)?;
             let held = held(&call, &asked.id, asked.recorded.as_ref()).await?;
             let port = Port {
-                address: closed_at(&held.server),
+                address: address_on(&held.server, None),
                 ..wanted
             };
             let mut ports = held.ports.clone();
@@ -716,7 +724,7 @@ fn edit() -> FunctionDef {
             let site = held.server.site();
             let former = &held.ports[place];
             let port = Port {
-                address: Some(stands_on(former, site)),
+                address: address_on(&held.server, Some(former)),
                 ..wanted
             };
             let is_there = place_of(&port, site) == place_of(former, site);
@@ -771,7 +779,7 @@ fn close() -> FunctionDef {
             let held = held(&call, container, asked.recorded.as_ref()).await?;
             let place = held.place(line, |port, site| is_tcp(port) && is_open(port, site))?;
             let port = Port {
-                address: closed_at(&held.server),
+                address: address_on(&held.server, None),
                 ..held.ports[place].clone()
             };
             let ports = held.with(place, port.clone());
@@ -826,6 +834,8 @@ fn addresses() -> FunctionDef {
 
 #[cfg(test)]
 mod tests {
+    use keel_containers_servers::api::STATE_CONNECTED;
+
     use super::*;
 
     #[test]
@@ -863,6 +873,39 @@ mod tests {
             (Some("10.20.0.6"), true),
         ] {
             assert_eq!(is_open(&port(address), site), opens, "{address:?}");
+        }
+    }
+
+    #[test]
+    fn a_port_without_an_address_gets_one_from_the_panel_only_on_its_own_server() {
+        let at = |address: &str| address.parse::<IpAddr>().expect("an address");
+        let port = |address: Option<IpAddr>| Port {
+            address,
+            server_port: NonZeroU16::new(8080).expect("a port"),
+            container_port: NonZeroU16::new(80).expect("a port"),
+            protocol: Protocol::Tcp,
+        };
+        let open = Some(at("192.0.2.1"));
+        let site = Some(at("10.20.0.5"));
+        let loopback = Some(at("127.0.0.1"));
+        for (node, new_or_closed, without, explicit) in [
+            (None, loopback, site, open),
+            (Some("node-1".to_owned()), None, None, open),
+        ] {
+            let server = Server {
+                id: "one".to_owned(),
+                name: "one".to_owned(),
+                local: node.is_none(),
+                node,
+                engine: None,
+                state: STATE_CONNECTED.to_owned(),
+                site_told: site,
+                site_address: None,
+                panel_known: true,
+            };
+            assert_eq!(address_on(&server, None), new_or_closed);
+            assert_eq!(address_on(&server, Some(&port(None))), without);
+            assert_eq!(address_on(&server, Some(&port(open))), explicit);
         }
     }
 

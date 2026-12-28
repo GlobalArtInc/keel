@@ -431,7 +431,8 @@ are in the file of the stack, and those of a container somebody else made are no
   the agent puts it on its `site_address`. Opening it to the internet is a step of its own: the port
   moves from there to one address out of those the agent tells of at that moment. The panel refuses
   every other address, and `0.0.0.0`, `::`, a loopback and a multicast one even if the agent named it.
-  Closing brings the port back to where a new one stands.
+  Closing brings the port back to where a new one stands. A change of the numbers keeps the address, and
+  a port of another server that has none is sent without one again.
 - A port is open or closed by where it stands and not by a rule of nftables. The engine writes the
   address into the container, so it holds without Keel, after a restart of the server and with any
   firewall, and the list shows what the engine does. A port behind a rule would be open to everyone for
@@ -1511,9 +1512,10 @@ the class of the task are those of the chosen server, and a network of another s
 `network`. While the server cannot be reached the answer is `containers.server.error.no_answer`, and
 neither an operation nor a task is made. `containers.network.options` takes the server in
 `scope.server` by the same rule and offers nothing for an unknown one. The forms of an image, a volume
-and a network are read with `containers.server.defaults`, which answers `server`, the one of the panel,
-and `severalServers`; the field is shown only when there are several. The screen of a new container is
-a view of its own and does not show the field yet.
+and a network are read with `containers.server.defaults`, which needs no permission beside the level, so
+it closes a form to nobody. It answers `severalServers`, whether there are several and the caller may
+read them, and then `server`, the one of the panel; the field is shown only then. The screen of a new
+container is a view of its own and does not show the field yet.
 
 `containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
 (section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual

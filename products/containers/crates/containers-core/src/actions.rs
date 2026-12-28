@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel::types::ErrorCode;
 use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
@@ -645,15 +645,26 @@ fn engine_restart() -> FunctionDef {
 fn server_defaults() -> FunctionDef {
     function::<Nothing, Defaults>(SERVER_DEFAULTS)
         .kind(Kind::Get)
-        .access(Level::Admin, SERVER_READ)
+        .level(Level::Admin)
         .unowned()
         .handler(|call: Call<Nothing>| async move {
-            let servers = call.require::<dyn Servers>()?.list(call.db()).await?;
+            let permissions = call.require::<dyn PermissionCatalogue>()?;
+            let servers = if may_choose(call.principal(), permissions.as_ref()) {
+                call.require::<dyn Servers>()?.list(call.db()).await?
+            } else {
+                Vec::new()
+            };
+            let several_servers = servers.len() > 1;
+            let local = servers.into_iter().find(|one| one.local);
             Ok(Defaults {
-                several_servers: servers.len() > 1,
-                server: servers.into_iter().find(|one| one.local).map(|one| one.id),
+                server: local.filter(|_| several_servers).map(|one| one.id),
+                several_servers,
             })
         })
+}
+
+fn may_choose(principal: &Principal, permissions: &dyn PermissionCatalogue) -> bool {
+    principal.scope.admits(SERVERS) && permissions.holds(principal, SERVER_READ)
 }
 
 async fn container_of<P>(
