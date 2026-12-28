@@ -20,6 +20,7 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 use crate::mail::{domain_of_a1, mail};
+use crate::remote::execute;
 use crate::support::{Site, composed, create, data, eventually, rows, run_job, state_becomes};
 
 const DIRECTORY_VARIABLE: &str = "KEEL_TEST_ACME_URL";
@@ -32,6 +33,7 @@ const MINICA: &str = "tests/panel/pebble-minica.pem";
 const DOMAIN: &str = "shop.example.net";
 const ALIAS: &str = "www.shop.example.net";
 const RENEW_JOB: &str = "hosting.certificate.renew";
+const REISSUE_JOB: &str = "hosting.certificate.reissue";
 const POLL_JOB: &str = "notify.problems.poll";
 
 struct Pebble {
@@ -274,6 +276,18 @@ async fn issued(harness: &Harness) -> u64 {
     .expect("a count")
 }
 
+async fn issuance_ends(harness: &Harness) {
+    eventually("the issuance tasks end", async || {
+        rows(
+            harness,
+            "SELECT count(*)::text FROM task_job WHERE function = 'hosting.certificate.issue' AND state IN ('queued', 'running')",
+        )
+        .await
+            == ["0"]
+    })
+    .await;
+}
+
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).expect("the file").permissions().mode() & 0o777
 }
@@ -294,10 +308,10 @@ async fn a_site_gets_a_certificate_over_http01_and_serves_tls() {
     assert_eq!(
         rows(
             &harness,
-            "SELECT kind || ' ' || domain FROM hosting_certificate"
+            "SELECT kind || ' ' || domain || ' ' || confirmed FROM hosting_certificate"
         )
         .await,
-        [format!("acme {DOMAIN}")]
+        [format!("acme {DOMAIN} true")]
     );
 
     let chain = site.path("certs").join(format!("{stem}.crt"));
@@ -385,15 +399,7 @@ async fn renewal_runs_thirty_days_before_expiry() {
     harness.clock().set(not_after - Days::new(29));
     run_job(&harness, RENEW_JOB).await;
     installed_becomes_other_than(&harness, &site, &first).await;
-    eventually("the issuance tasks end", async || {
-        rows(
-            &harness,
-            "SELECT count(*)::text FROM task_job WHERE function = 'hosting.certificate.issue' AND state IN ('queued', 'running')",
-        )
-        .await
-            == ["0"]
-    })
-    .await;
+    issuance_ends(&harness).await;
     assert!(issued(&harness).await >= 2);
     let (state, current, _) = certificate(&harness).await;
     assert_eq!(state, "active");
@@ -413,6 +419,38 @@ async fn renewal_runs_thirty_days_before_expiry() {
     let vhost = fs::read_to_string(site.vhost(DOMAIN)).expect("the server block");
     assert!(vhost.contains(&format!("{current}.crt;")), "{vhost}");
     assert!(!vhost.contains(&first), "{vhost}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_certificate_whose_files_are_gone_is_ordered_again_and_leaves_the_queue() {
+    let pebble = pebble().await;
+    let site = Site::new();
+    let harness = panel(&site, Some(&pebble)).await;
+    site_for(&harness, true).await;
+    let first = installed_becomes_other_than(&harness, &site, "-").await;
+    issuance_ends(&harness).await;
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET installed = NULL, not_after = NULL, state = 'pending', error = 'hosting.certificate.error.awaited', reissue_at = now() - interval '1 day', reissue_tries = 3",
+    )
+    .await;
+    for suffix in ["crt", "key"] {
+        fs::remove_file(site.path("certs").join(format!("{first}.{suffix}")))
+            .expect("the pair goes");
+    }
+
+    run_job(&harness, REISSUE_JOB).await;
+    installed_becomes_other_than(&harness, &site, &first).await;
+    issuance_ends(&harness).await;
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT state || ' ' || confirmed || ' ' || reissue_tries || ' ' || coalesce(reissue_at::text, '-') || ' ' || coalesce(error, '-') FROM hosting_certificate"
+        )
+        .await,
+        ["active true 0 - -"]
+    );
     harness.finish().await;
 }
 

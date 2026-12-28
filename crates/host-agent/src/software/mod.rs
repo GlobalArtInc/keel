@@ -9,6 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use keel_types::Id;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -83,17 +84,18 @@ struct Progress {
 pub(crate) fn execute(
     policy: &Policy,
     desk: &Desk,
+    node: Option<Id>,
     request: &Request,
 ) -> Option<Result<Value, Failure>> {
     let args = &request.args;
     match request.op.as_str() {
         OP_LIST => Some(parse::<Empty>(args).and_then(|Empty {}| list(policy, desk))),
-        OP_INSTALL => {
-            Some(parse(args).and_then(|args| change(policy, desk, request, Action::Install, args)))
-        }
-        OP_REMOVE => {
-            Some(parse(args).and_then(|args| change(policy, desk, request, Action::Remove, args)))
-        }
+        OP_INSTALL => Some(
+            parse(args).and_then(|args| change(policy, desk, node, request, Action::Install, args)),
+        ),
+        OP_REMOVE => Some(
+            parse(args).and_then(|args| change(policy, desk, node, request, Action::Remove, args)),
+        ),
         OP_PROGRESS => Some(parse(args).and_then(|args| progress(policy, desk, args))),
         _ => None,
     }
@@ -347,6 +349,7 @@ fn ordered(
 fn change(
     policy: &Policy,
     desk: &Desk,
+    node: Option<Id>,
     request: &Request,
     action: Action,
     args: Change,
@@ -375,6 +378,7 @@ fn change(
         level: request.actor.level.clone(),
         request_id: request.request_id.clone(),
         product: request.product.clone(),
+        node,
     };
     store.save_job(&job)?;
     if let Err(failure) = launch(policy, &keel, &job) {
@@ -518,6 +522,7 @@ fn report(job: &Job, state: &State) {
         level: &job.level,
         request_id: &job.request_id,
         product: &job.product,
+        node: job.node,
         program: &job.program,
         modules: &job.modules.join(","),
         job: &job.id,

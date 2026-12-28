@@ -1,5 +1,5 @@
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, NotSet, QuerySelect, Set};
 use keel_sdk::system::{LiveEvents, SecretCipher};
 use keel_sdk::types::NotificationLevel;
 
@@ -26,14 +26,11 @@ pub struct ChannelSet {
     pub kind: ChannelKind,
     #[schemars(length(min = 1, max = 120))]
     pub name: String,
-    #[serde(default = "enabled_by_default")]
-    pub enabled: bool,
+    #[serde(default)]
+    #[schemars(with = "bool", extend("default" = true))]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub email: Option<EmailInput>,
-}
-
-fn enabled_by_default() -> bool {
-    true
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -143,6 +140,14 @@ async fn load(db: &Db, id: Id) -> Result<channel::Model> {
         .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
 }
 
+async fn held(tx: &Db, id: Id) -> Result<channel::Model> {
+    channel::Entity::find_by_id(id.to_string())
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+}
+
 pub fn channel_get() -> FunctionDef {
     function::<Pick, Channel>(CHANNEL_GET)
         .kind(Kind::Get)
@@ -179,7 +184,7 @@ pub fn channel_set() -> FunctionDef {
             let now = call.require::<dyn Clock>()?.now();
             let tx = call.tx()?;
             let previous = match params.id {
-                Some(id) => Some(load(tx, id).await?),
+                Some(id) => Some(held(tx, id).await?),
                 None => None,
             };
             let stored_email = match &previous {
@@ -193,7 +198,7 @@ pub fn channel_set() -> FunctionDef {
                     let mut active: channel::ActiveModel = row.into();
                     active.kind = Set(params.kind.as_str().to_owned());
                     active.name = Set(params.name.clone());
-                    active.enabled = Set(params.enabled);
+                    active.enabled = params.enabled.map_or(NotSet, Set);
                     active.config_json = Set(config);
                     active.update(tx).await?
                 }
@@ -202,7 +207,7 @@ pub fn channel_set() -> FunctionDef {
                         id: Set(Id::generate().to_string()),
                         kind: Set(params.kind.as_str().to_owned()),
                         name: Set(params.name.clone()),
-                        enabled: Set(params.enabled),
+                        enabled: Set(params.enabled.unwrap_or(true)),
                         config_json: Set(config),
                         last_sent_at: Set(None),
                         last_error: Set(None),

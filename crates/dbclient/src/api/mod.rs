@@ -7,10 +7,12 @@ use zeroize::Zeroizing;
 
 mod dump;
 mod readable;
+mod restore;
 
 pub use crate::name::ClientHost;
 pub use dump::{DbDumps, Dumped, Watch};
 pub use readable::{Closed, Lack, LargeObjects, Readable, Remedy};
+pub use restore::{DbReturns, Provider, Return, Returned, Shape, Withdrawn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ServerKind {

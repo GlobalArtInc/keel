@@ -19,9 +19,20 @@ const JOB: &str = "job.json";
 const CANCELLED: &str = "cancelled";
 const ENDED: &str = "ended";
 const REPORT: &str = "report";
-const FILES: [&str; 6] = [JOB, ".job.json.tmp", REPORT, CANCELLED, "ended.new", ENDED];
+const HOSTS: &str = "hosts";
+const FILES: [&str; 8] = [
+    JOB,
+    ".job.json.tmp",
+    HOSTS,
+    ".hosts.tmp",
+    REPORT,
+    CANCELLED,
+    "ended.new",
+    ENDED,
+];
 pub(super) const DIR_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
+const HOSTS_MODE: u32 = 0o644;
 const WRITABLE_BY_OTHERS: u32 = 0o022;
 const READ_LIMIT: u64 = 16 * 1024;
 
@@ -90,6 +101,12 @@ impl Record {
         let text = serde_json::to_vec(started)
             .map_err(|error| Failure::new(ERROR_IO, format!("{}: {error}", path.display())))?;
         place(&path, &text, FILE_MODE, None)
+    }
+
+    pub(super) fn place_hosts(&self, text: &str) -> Result<PathBuf, Failure> {
+        let path = self.dir.join(HOSTS);
+        place(&path, text.as_bytes(), HOSTS_MODE, None)?;
+        Ok(path)
     }
 
     pub(super) fn started(&self) -> Result<Option<Started>, Failure> {

@@ -1,6 +1,6 @@
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, NotSet, QueryFilter, Set};
 use keel_sdk::system::SecretCipher;
 use rand::TryRng;
 use rand::rngs::SysRng;
@@ -41,15 +41,12 @@ pub struct SubscriptionSet {
     pub secret: Option<Secret>,
     #[schemars(length(min = 1, max = 64), extend("x-ui" = json!({ "control": "tags" })))]
     pub events: Vec<String>,
-    #[serde(default = "enabled_by_default")]
-    pub enabled: bool,
+    #[serde(default)]
+    #[schemars(with = "bool", extend("default" = true))]
+    pub enabled: Option<bool>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
     pub account: Option<Id>,
-}
-
-fn enabled_by_default() -> bool {
-    true
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -248,27 +245,30 @@ pub fn subscription_set() -> FunctionDef {
                 None => None,
             };
             let account = match (params.account, &previous) {
-                (None, Some(row)) => row.account_id.clone(),
-                (requested, _) => call.resolve_account(requested).await?.to_string(),
+                (None, Some(_)) => None,
+                (requested, _) => Some(call.resolve_account(requested).await?.to_string()),
             };
-            let (sealed, answered) = match (chosen, &previous) {
-                (Some(chosen), _) => (cipher.seal(chosen.as_bytes())?, Some(chosen.to_owned())),
-                (None, Some(row)) => (row.secret.clone(), None),
-                (None, None) => {
-                    let generated = generate_secret()?;
-                    (cipher.seal(generated.as_bytes())?, Some(generated))
-                }
+            let answered = match (chosen, &previous) {
+                (Some(chosen), _) => Some(chosen.to_owned()),
+                (None, Some(_)) => None,
+                (None, None) => Some(generate_secret()?),
             };
+            let sealed = answered
+                .as_deref()
+                .map(|secret| cipher.seal(secret.as_bytes()))
+                .transpose()?;
+            let account = account.map_or(NotSet, Set);
+            let sealed = sealed.map_or(NotSet, Set);
             let row = match previous {
                 Some(row) => {
                     let mut active: subscription::ActiveModel = row.into();
-                    active.account_id = Set(account);
+                    active.account_id = account;
                     active.principal_id = Set(call.principal().id.to_string());
                     active.name = Set(params.name.clone());
                     active.url = Set(params.url.clone());
-                    active.secret = Set(sealed);
+                    active.secret = sealed;
                     active.events = Set(params.events.clone());
-                    active.enabled = Set(params.enabled);
+                    active.enabled = params.enabled.map_or(NotSet, Set);
                     active.updated_at = Set(now);
                     active.local_only = Set(call.principal().is_narrowed());
                     active.update(tx).await?
@@ -276,13 +276,13 @@ pub fn subscription_set() -> FunctionDef {
                 None => {
                     subscription::ActiveModel {
                         id: Set(Id::generate().to_string()),
-                        account_id: Set(account),
+                        account_id: account,
                         principal_id: Set(call.principal().id.to_string()),
                         name: Set(params.name.clone()),
                         url: Set(params.url.clone()),
-                        secret: Set(sealed),
+                        secret: sealed,
                         events: Set(params.events.clone()),
-                        enabled: Set(params.enabled),
+                        enabled: Set(params.enabled.unwrap_or(true)),
                         created_at: Set(now),
                         created_by: Set(call.principal().login.clone()),
                         updated_at: Set(now),

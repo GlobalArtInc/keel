@@ -4,6 +4,7 @@ use keel_sdk::sea_orm::{EntityTrait, NotSet, Set};
 
 use super::super::entity::brand;
 use super::{CHROMA_MAX, HUE_MAX, check_svg, normalise_host};
+use crate::present::present;
 
 pub const LIST: &str = "settings.brand.list";
 pub const GET: &str = "settings.brand.get";
@@ -30,12 +31,27 @@ pub struct BrandPick {
 pub struct BrandSet {
     #[schemars(length(min = 1, max = HOST_MAX_LEN), extend("x-keel" = json!({ "check": "domain" })))]
     pub host: String,
-    #[schemars(length(max = NAME_MAX_LEN))]
-    pub name: Option<String>,
-    #[schemars(range(max = HUE_MAX))]
-    pub hue: Option<u16>,
-    #[schemars(range(min = 0.0, max = CHROMA_MAX))]
-    pub chroma: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", length(max = NAME_MAX_LEN))]
+    pub name: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<u16>", range(max = HUE_MAX))]
+    pub hue: Option<Option<u16>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<f64>", range(min = 0.0, max = CHROMA_MAX))]
+    pub chroma: Option<Option<f64>>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -174,24 +190,27 @@ pub fn set() -> FunctionDef {
         .handler(|call: Call<BrandSet>| async move {
             let params = call.params();
             let now = call.require::<dyn Clock>()?.now();
+            let named = [
+                params.name.as_ref().map(|_| brand::Column::Name),
+                params.hue.map(|_| brand::Column::Hue),
+                params.chroma.map(|_| brand::Column::Chroma),
+            ];
+            let written = named
+                .into_iter()
+                .flatten()
+                .chain([brand::Column::UpdatedAt, brand::Column::UpdatedBy]);
             let row = brand::Entity::insert(brand::ActiveModel {
                 host: Set(normalise_host(&params.host)),
-                name: Set(params.name.clone()),
+                name: params.name.clone().map_or(NotSet, Set),
                 logo: NotSet,
-                hue: Set(params.hue.map(i32::from)),
-                chroma: Set(params.chroma),
+                hue: params.hue.map_or(NotSet, |hue| Set(hue.map(i32::from))),
+                chroma: params.chroma.map_or(NotSet, Set),
                 updated_at: Set(now),
                 updated_by: Set(call.principal().id.to_string()),
             })
             .on_conflict(
                 OnConflict::column(brand::Column::Host)
-                    .update_columns([
-                        brand::Column::Name,
-                        brand::Column::Hue,
-                        brand::Column::Chroma,
-                        brand::Column::UpdatedAt,
-                        brand::Column::UpdatedBy,
-                    ])
+                    .update_columns(written)
                     .to_owned(),
             )
             .exec_with_returning(call.tx()?)

@@ -11,9 +11,9 @@ mod scram;
 
 use keel_sdk::prelude::*;
 
-use api::{DbClient, DbDumps};
+use api::{DbClient, DbDumps, DbReturns};
 use client::Client;
-use dump::Dumps;
+use dump::{Dumps, Returns};
 
 pub static MODULE: ModuleDef = ModuleDef {
     id: "dbclient",
@@ -27,7 +27,8 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let client = Arc::new(Client::default());
     r.provide::<dyn DbClient>(client.clone())
-        .provide::<dyn DbDumps>(Arc::new(Dumps::new(client)))
+        .provide::<dyn DbDumps>(Arc::new(Dumps::new(client.clone())))
+        .provide::<dyn DbReturns>(Arc::new(Returns::new(client)))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     Ok(())
@@ -74,7 +75,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_module_provides_the_client_the_dumps_and_its_dictionaries_and_nothing_else() {
+    fn the_module_provides_the_client_the_dumps_the_returns_and_its_dictionaries_and_nothing_else()
+    {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
         let registrations = registrar
@@ -83,9 +85,10 @@ mod tests {
         assert!(registrations.functions.is_empty());
         assert!(registrations.menu.is_empty());
         assert!(registrations.requires.is_empty());
-        assert_eq!(registrations.provides.keys().count(), 2);
+        assert_eq!(registrations.provides.keys().count(), 3);
         assert!(registrations.provides.get::<dyn DbClient>().is_some());
         assert!(registrations.provides.get::<dyn DbDumps>().is_some());
+        assert!(registrations.provides.get::<dyn DbReturns>().is_some());
         let languages: Vec<&str> = registrations
             .i18n
             .iter()

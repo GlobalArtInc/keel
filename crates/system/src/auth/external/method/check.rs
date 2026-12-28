@@ -1,4 +1,5 @@
 use keel_sdk::prelude::*;
+use keel_sdk::schemars::Schema;
 use keel_sdk::sea_orm::EntityTrait;
 use keel_sdk::system::SecretCipher;
 
@@ -48,6 +49,26 @@ pub struct Checked {
     pub groups: GroupsVerdict,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel_sdk::schemars",
+    rename = "MethodDraft",
+    rename_all = "camelCase",
+    transform = unsaid
+)]
+pub struct MethodCheck {
+    #[serde(flatten)]
+    pub draft: MethodDraft,
+}
+
+fn unsaid(schema: &mut Schema) {
+    let property = schema.pointer_mut("/properties/createLogin");
+    if let Some(property) = property.and_then(Value::as_object_mut) {
+        property.remove("default");
+    }
+}
+
 struct Target<'a> {
     wanted: Wanted<'a>,
     settings: Settings,
@@ -55,18 +76,18 @@ struct Target<'a> {
 }
 
 pub fn check(external: Arc<External>) -> FunctionDef {
-    function::<MethodDraft, Checked>(CHECK)
+    function::<MethodCheck, Checked>(CHECK)
         .kind(Kind::Action)
         .mode(Mode::Read)
         .level(Level::Admin)
         .unowned()
-        .handler(move |call: Call<MethodDraft>| {
+        .handler(move |call: Call<MethodCheck>| {
             let external = external.clone();
             async move { examine(&call, &external).await }
         })
 }
 
-async fn examine(call: &Call<MethodDraft>, external: &External) -> Result<Checked> {
+async fn examine(call: &Call<MethodCheck>, external: &External) -> Result<Checked> {
     if !call.principal().scope.admits_write() {
         return Err(KeelError::forbidden("keel.error.token_read_only").param("function", CHECK));
     }
@@ -136,8 +157,8 @@ async fn examine(call: &Call<MethodDraft>, external: &External) -> Result<Checke
     })
 }
 
-async fn target(call: &Call<MethodDraft>) -> Result<Target<'_>> {
-    let draft = call.params();
+async fn target(call: &Call<MethodCheck>) -> Result<Target<'_>> {
+    let draft = &call.params().draft;
     let row = match draft.id.as_deref() {
         Some(id) => method::Entity::find_by_id(id).one(call.db()).await?,
         None => None,
@@ -146,7 +167,7 @@ async fn target(call: &Call<MethodDraft>) -> Result<Target<'_>> {
         Some(row) => outside(row)?,
         None => draft.service()?,
     };
-    let wanted = draft.wanted(kind)?;
+    let wanted = draft.wanted(kind, row.as_ref())?;
     let Some(row) = row else {
         let id = draft.method_id(kind)?.unwrap_or(kind.as_str()).to_owned();
         let secret = wanted.given_secret()?.clone();

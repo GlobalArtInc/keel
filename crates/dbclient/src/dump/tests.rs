@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use super::*;
 use crate::api::Password;
 use crate::error::{
-    AUTH, BUSY, CONNECT, DENIED, DUMP_FAILED, DUMP_PROGRAM, NOT_FOUND, ROW_SECURITY, TLS,
+    AUTH, BUSY, CONNECT, DENIED, DUMP_FAILED, DUMP_PROGRAM, DUMP_TIMEOUT, NOT_FOUND, ROW_SECURITY,
+    TLS,
 };
 use crate::testing::server_from;
 
-const SECRET: &str = "hunter2-very-secret";
+pub(super) const SECRET: &str = "hunter2-very-secret";
 const WRITES: &str = "for last; do :; done\nprintf PGDMP > \"${last#--file=}\"\n";
 const RECORDS: &str = "/usr/bin/env > \"${0%/*}/env\"\nprintf '%s\\n' \"$@\" > \"${0%/*}/args\"\n";
 const HANGS: &str = "/bin/sleep 60 &\necho $! > \"${0%/*}/child\"\n\
@@ -30,19 +31,23 @@ impl Gauge for Known {
     }
 }
 
-struct Bench {
+pub(super) struct Bench {
     root: tempfile::TempDir,
 }
 
 impl Bench {
     fn with(majors: &[u32], body: &str) -> Self {
+        Self::of("pg_dump", majors, body)
+    }
+
+    pub(super) fn of(program: &str, majors: &[u32], body: &str) -> Self {
         let bench = Self {
             root: tempfile::tempdir().unwrap(),
         };
         for major in majors {
             let bin = bench.bin(*major);
             fs::create_dir_all(&bin).unwrap();
-            let path = bin.join("pg_dump");
+            let path = bin.join(program);
             let mut tee = Command::new("tee")
                 .arg(&path)
                 .stdin(Stdio::piped())
@@ -61,26 +66,30 @@ impl Bench {
         bench
     }
 
-    fn bin(&self, major: u32) -> PathBuf {
+    pub(super) fn bin(&self, major: u32) -> PathBuf {
         self.root.path().join(major.to_string()).join("bin")
     }
 
-    fn file(&self) -> PathBuf {
+    pub(super) fn file(&self) -> PathBuf {
         self.root.path().join("shop.dump")
+    }
+
+    pub(super) fn programs(&self) -> Programs {
+        Programs {
+            directory: self.root.path().to_owned(),
+            owner: fs::metadata(self.root.path()).unwrap().uid(),
+        }
     }
 
     fn dumps(&self, server: u32) -> Dumps {
         Dumps {
-            programs: Programs {
-                directory: self.root.path().to_owned(),
-                owner: fs::metadata(self.root.path()).unwrap().uid(),
-            },
+            programs: self.programs(),
             free: |_| Ok(u64::MAX),
             ..Dumps::new(Arc::new(Known(server)))
         }
     }
 
-    async fn is_empty_and_quiet(&self, major: u32) -> bool {
+    pub(super) async fn is_empty_and_quiet(&self, major: u32) -> bool {
         let child = fs::read_to_string(self.bin(major).join("child")).unwrap();
         for _ in 0..50 {
             let state = Command::new("ps")
@@ -97,7 +106,7 @@ impl Bench {
     }
 }
 
-fn server(port: u16) -> Server {
+pub(super) fn server(port: u16) -> Server {
     Server {
         kind: ServerKind::Postgresql,
         host: "127.0.0.1".to_owned(),
@@ -110,12 +119,12 @@ fn server(port: u16) -> Server {
     }
 }
 
-fn variable<'env>(env: &'env str, name: &str) -> Option<&'env str> {
+pub(super) fn variable<'env>(env: &'env str, name: &str) -> Option<&'env str> {
     env.lines()
         .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
 }
 
-fn unwatched() -> Watch {
+pub(super) fn unwatched() -> Watch {
     Watch::new(|| false, |_| ())
 }
 
@@ -129,24 +138,24 @@ async fn dump(dumps: &Dumps, bench: &Bench) -> Result<Dumped> {
 fn the_newest_program_only_its_owner_may_replace_is_taken() {
     let bench = Bench::with(&[9, 14, 17], "");
     let programs = bench.dumps(17).programs;
-    assert_eq!(programs.newest().unwrap().major, 17);
+    assert_eq!(programs.newest(&DUMP).unwrap().major, 17);
     fs::set_permissions(bench.bin(17), Permissions::from_mode(0o775)).unwrap();
     assert_eq!(
-        programs.newest().unwrap().path,
+        programs.newest(&DUMP).unwrap().path,
         bench.bin(14).join("pg_dump")
     );
     let foreign = Programs {
         owner: programs.owner + 1,
         ..programs
     };
-    let refused = foreign.newest().unwrap_err();
+    let refused = foreign.newest(&DUMP).unwrap_err();
     assert_eq!(refused.key(), DUMP_PROGRAM);
     assert!(refused.to_string().contains("belong to root"), "{refused}");
     let nothing = Programs {
         directory: bench.root.path().join("absent"),
         ..foreign
     };
-    let missing = nothing.newest().unwrap_err();
+    let missing = nothing.newest(&DUMP).unwrap_err();
     assert_eq!(missing.key(), DUMP_PROGRAM);
     assert!(
         missing.to_string().contains("postgresql-client"),
@@ -368,7 +377,7 @@ fn the_time_of_a_dump_grows_with_the_database_up_to_a_day() {
     assert_eq!(time_for(BASE, RATE), BASE + Duration::from_secs(1));
     assert_eq!(time_for(BASE, u64::MAX), LONGEST);
     let size = 1200 * RATE;
-    let told = error::detail(&late(time_for(BASE, size), size));
+    let told = error::detail(&late(&DUMP, time_for(BASE, size), size));
     assert_eq!(told, "35 min for a database of 2400 MiB");
 }
 
@@ -377,10 +386,11 @@ fn the_words_of_the_program_choose_the_error_and_never_show_the_password() {
     let password = Password::new(SECRET);
     let ended = |status, said: &str| {
         let ended = Ended {
-            status: ExitStatus::from_raw(status),
+            status: Some(ExitStatus::from_raw(status)),
             said: said.to_owned(),
+            place: None,
         };
-        fault::of(&ended, &password)
+        fault::of(&DUMP, &ended, &password)
     };
     let of = |said: &str| ended(1 << 8, said);
     let door = "connection to server at \"db.example\" (10.0.0.5), port 5432 failed:";

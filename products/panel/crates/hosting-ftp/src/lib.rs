@@ -7,6 +7,7 @@ mod names;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
+use keel::sdk::system::ContextExt;
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::HostNaming;
 use keel_hosting_web::api::Sites;
@@ -20,6 +21,7 @@ const LIMIT: &str = "hosting.ftp.max";
 const LIMIT_DEFAULT: u64 = 10;
 const SITE_EDIT: &str = "hosting.site.edit";
 const SITE_DELETE: &str = "hosting.site.delete";
+const USER_REPAIR: &str = "hosting.user.repair";
 const STATE_PENDING: &str = "pending";
 const STATE_ACTIVE: &str = "active";
 const STATE_ERROR: &str = "error";
@@ -41,6 +43,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let started = Arc::clone(&ftp);
     let following = Arc::clone(&ftp);
     let forgetting = Arc::clone(&ftp);
+    let returning = Arc::clone(&ftp);
+    let catching_up = Arc::clone(&ftp);
     r.require::<dyn HostExecutor>()
         .require::<dyn Sites>()
         .require::<dyn HostNaming>()
@@ -62,6 +66,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         })
         .within(SITE_DELETE, move |call| {
             lifecycle::forget_sites(call, Arc::clone(&forgetting))
+        })
+        .within(USER_REPAIR, move |call| {
+            lifecycle::expect_user(call, Arc::clone(&returning))
         })
         .contribute(
             LimitDef::new(LIMIT, Unit::Count)
@@ -87,6 +94,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .start(move |ctx| async move { started.attach(&ctx) });
+        .start(move |ctx| async move { started.attach(&ctx) })
+        .ready(move |ctx| async move {
+            ctx.spawn(catching_up.follow(ctx.db()));
+            Ok(())
+        });
     Ok(())
 }

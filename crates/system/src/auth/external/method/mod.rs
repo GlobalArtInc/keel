@@ -14,6 +14,7 @@ use super::gate::Pass;
 use super::places::places_or_public;
 use super::provider::{Trouble, misplaced};
 use super::settings::Kind as ServiceKind;
+use crate::present::present;
 
 pub use check::check;
 pub use read::{get, list, new, offered};
@@ -83,12 +84,22 @@ pub struct MethodDraft {
     #[schemars(length(min = 1, max = 200), extend("x-ui" = json!({ "help": "auth.method.help.group" })))]
     pub group: Option<String>,
     #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "auth.method.createLogin.caption", "help": "auth.method.help.createLogin" })))]
-    pub create_login: bool,
-    #[schemars(extend("x-keel" = json!({ "options": "keel.account.options" })))]
-    pub account: Option<Id>,
-    #[schemars(extend("x-ui" = json!({ "help": "auth.method.help.level" })))]
-    pub level: Option<MethodLevel>,
+    #[schemars(with = "bool", extend("default" = false, "x-ui" = json!({ "control": "checkbox", "caption": "auth.method.createLogin.caption", "help": "auth.method.help.createLogin" })))]
+    pub create_login: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<Id>", extend("x-keel" = json!({ "options": "keel.account.options" })))]
+    pub account: Option<Option<Id>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<MethodLevel>", extend("x-ui" = json!({ "help": "auth.method.help.level" })))]
+    pub level: Option<Option<MethodLevel>>,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "select", "help": "auth.method.help.factor" })))]
     pub factor: MethodFactor,
@@ -116,12 +127,24 @@ impl From<MethodLevel> for Level {
     }
 }
 
+impl MethodLevel {
+    fn stored(row: &method::Model) -> Option<Self> {
+        let level: Level = row.new_level.as_deref()?.parse().ok()?;
+        match level {
+            Level::User => Some(MethodLevel::User),
+            Level::Reseller => Some(MethodLevel::Reseller),
+            Level::Admin => Some(MethodLevel::Admin),
+            _ => None,
+        }
+    }
+}
+
 impl MethodDraft {
     fn service(&self) -> Result<ServiceKind> {
         ServiceKind::named(&self.kind).ok_or_else(|| not_allowed("kind"))
     }
 
-    fn wanted(&self, kind: ServiceKind) -> Result<Wanted<'_>> {
+    fn wanted(&self, kind: ServiceKind, before: Option<&method::Model>) -> Result<Wanted<'_>> {
         let only = |of: ServiceKind, field: &str, value| {
             if kind == of {
                 needed(field, value).map(Some)
@@ -143,12 +166,25 @@ impl MethodDraft {
             }
             MethodAudience::Group => return Err(not_allowed("audience")),
         };
-        if self.create_login && group.is_none() {
+        let creating = before.filter(|row| group.is_some() && row.create_login);
+        let kept = creating.filter(|row| row.group_name.as_deref() == group);
+        let creates_login = match self.create_login {
+            Some(named) => named,
+            None if creating.is_some() && kept.is_none() => return Err(required("createLogin")),
+            None => kept.is_some(),
+        };
+        if creates_login && group.is_none() {
             return Err(not_allowed("createLogin"));
         }
-        let creates = if self.create_login {
-            let account = self.account.ok_or_else(|| required("account"))?;
-            Some((account, self.level.ok_or_else(|| required("level"))?))
+        let creates = if creates_login {
+            let account = self
+                .account
+                .unwrap_or_else(|| kept?.new_account_id.as_deref()?.parse().ok());
+            let level = self
+                .level
+                .unwrap_or_else(|| kept.and_then(MethodLevel::stored));
+            let account = account.ok_or_else(|| required("account"))?;
+            Some((account, level.ok_or_else(|| required("level"))?))
         } else {
             None
         };

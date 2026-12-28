@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
-use std::net::IpAddr;
-use std::path::{Component, Path};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use keel_types::{
@@ -14,6 +14,7 @@ use crate::protocol::{ERROR_EXEC_FAILED, Failure};
 pub(super) const PROPERTIES: &str = "--property=LoadState,ActiveState,StatusText";
 pub(super) const NOT_ENFORCED: &str = "the kernel of this host does not enforce a list of addresses for a service, so a job with one is not started";
 
+const TOOL: &str = "agent-tool";
 const UNIT_PREFIX: &str = "keel-job-";
 const ID_LIMIT: usize = 64;
 const NAME_LIMIT: usize = 63;
@@ -21,8 +22,16 @@ const TEXT_LIMIT: usize = 128 * 1024;
 const STRING_LIMIT: usize = 32 * 1024;
 const CREDENTIALS_LIMIT: usize = 16;
 const CREDENTIAL_LIMIT: usize = 64 * 1024;
-const FILES_LIMIT: usize = 16;
+const FILES_LIMIT: usize = 32;
 const ADDRESSES_LIMIT: usize = 64;
+const HOSTS_LIMIT: usize = 64;
+const HOST_NAMES_LIMIT: usize = 16;
+const HOST_NAME_LIMIT: usize = 253;
+const HOST_LABEL_LIMIT: usize = 63;
+const LOCAL_HOST: &str = "localhost";
+const HOSTS: &str = "/etc/hosts";
+const PRIVATE_UMASK: &str = "UMask=0077";
+const GROUP_UMASK: &str = "UMask=0007";
 const WRITABLE_LIMIT: usize = 64;
 const MEMORY_MIN: u64 = 16 * 1024 * 1024;
 const FILE_SIZE_MIN: u64 = 1024 * 1024;
@@ -63,7 +72,7 @@ const ALWAYS: [&str; 22] = [
     "RestrictSUIDSGID=yes",
     "RestrictRealtime=yes",
     "LockPersonality=yes",
-    "UMask=0077",
+    PRIVATE_UMASK,
     "NotifyAccess=main",
     "LimitCORE=0",
     "LogRateLimitIntervalSec=30",
@@ -73,8 +82,11 @@ const ALWAYS: [&str; 22] = [
 
 pub(super) struct Placement<'a> {
     pub(super) label: &'a str,
+    pub(super) program: &'a Path,
     pub(super) credentials: &'a Path,
     pub(super) files: &'a [String],
+    pub(super) folder: Option<(&'a Path, u32)>,
+    pub(super) hosts: Option<&'a Path>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -120,9 +132,17 @@ pub(super) fn is_label(text: &str) -> bool {
 }
 
 pub(super) fn check(job: &AgentJob) -> Result<(), Failure> {
-    path("the program", &job.program)?;
+    match &job.tool {
+        None => path("the program", &job.program).map(drop)?,
+        Some(tool) if !job.program.as_os_str().is_empty() || !valid_name(tool) => {
+            return Err(Failure::args(format!(
+                "a job runs either a program or a tool of its product, and {tool:?} is not a tool, or comes beside a program"
+            )));
+        }
+        Some(_) => {}
+    }
     texts(job)?;
-    limits(&job.limits)?;
+    limits(&job.limits, job.files.len())?;
     if let JobUser::Root { writable } = &job.user {
         if writable.len() > WRITABLE_LIMIT {
             return Err(Failure::args(format!(
@@ -133,9 +153,13 @@ pub(super) fn check(job: &AgentJob) -> Result<(), Failure> {
             check_writable(dir)?;
         }
     }
+    if let Some(folder) = &job.folder {
+        check_folder(folder, &job.user)?;
+    }
     if let JobNetwork::Only(addresses) = &job.network {
         check_addresses(addresses)?;
     }
+    check_hosts(&job.hosts, &job.network)?;
     check_credentials(&job.credentials)?;
     check_files(&job.files)
 }
@@ -195,7 +219,7 @@ fn texts(job: &AgentJob) -> Result<(), Failure> {
     Ok(())
 }
 
-fn limits(limits: &JobLimits) -> Result<(), Failure> {
+fn limits(limits: &JobLimits, files: usize) -> Result<(), Failure> {
     if limits.memory < MEMORY_MIN {
         return Err(Failure::args(format!(
             "the memory of a job is at least {MEMORY_MIN} bytes"
@@ -216,12 +240,13 @@ fn limits(limits: &JobLimits) -> Result<(), Failure> {
             "the cpu_percent of a job is between 1 and {CPU_PERCENT_MAX}"
         )));
     }
+    let tasks_min = TASKS_MIN.saturating_add(u32::try_from(files).unwrap_or(TASKS_MAX));
     if limits
         .tasks
-        .is_some_and(|tasks| !(TASKS_MIN..=TASKS_MAX).contains(&tasks))
+        .is_some_and(|tasks| !(tasks_min..=TASKS_MAX).contains(&tasks))
     {
         return Err(Failure::args(format!(
-            "the tasks of a job are between {TASKS_MIN} and {TASKS_MAX}"
+            "the tasks of a job are between {TASKS_MIN}, with one more for each of its files, and {TASKS_MAX}"
         )));
     }
     if limits.file_size.is_some_and(|size| size < FILE_SIZE_MIN) {
@@ -246,17 +271,38 @@ fn path<'a>(what: &str, path: &'a Path) -> Result<&'a str, Failure> {
         })
 }
 
-fn check_writable(dir: &Path) -> Result<(), Failure> {
-    let text = path("the writable path", dir)?;
+fn plain_path(what: &str, at: &Path) -> Result<(), Failure> {
+    let text = path(what, at)?;
     if text.contains(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '\\')) {
         return Err(Failure::args(format!(
-            "the writable path {text:?} carries whitespace, a quote or a backslash"
+            "{what} {text:?} carries whitespace, a quote or a backslash"
         )));
     }
+    Ok(())
+}
+
+fn check_writable(dir: &Path) -> Result<(), Failure> {
+    plain_path("the writable path", dir)?;
     if dir.components().eq([Component::RootDir]) {
         return Err(Failure::args(
             "the root of the file system is not a writable path of a job",
         ));
+    }
+    Ok(())
+}
+
+fn check_folder(folder: &Path, user: &JobUser) -> Result<(), Failure> {
+    if !matches!(user, JobUser::Temporary) {
+        return Err(Failure::args(
+            "a job of root names the paths it writes to with its user and is given no folder",
+        ));
+    }
+    check_writable(folder)?;
+    let normal: PathBuf = folder.components().collect();
+    if normal.as_os_str() != folder.as_os_str() {
+        return Err(Failure::args(format!(
+            "the folder {folder:?} is not a normal path: it is written as {normal:?}"
+        )));
     }
     Ok(())
 }
@@ -276,6 +322,73 @@ fn check_addresses(addresses: &[IpAddr]) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+fn check_hosts(hosts: &[(String, IpAddr)], network: &JobNetwork) -> Result<(), Failure> {
+    if hosts.is_empty() {
+        return Ok(());
+    }
+    let JobNetwork::Only(addresses) = network else {
+        return Err(Failure::args(
+            "a job is given names of hosts only with the list of the addresses it reaches",
+        ));
+    };
+    let too_many = || {
+        Failure::args(format!(
+            "a job is given at most {HOST_NAMES_LIMIT} names of hosts and {HOSTS_LIMIT} addresses for them"
+        ))
+    };
+    if hosts.len() > HOSTS_LIMIT {
+        return Err(too_many());
+    }
+    let mut names = BTreeSet::new();
+    for (name, address) in hosts {
+        if !is_host_name(name) {
+            return Err(Failure::args(format!(
+                "{:?} is not the name of a host a job can be given: labels of letters, digits and - with a dot in between, the last one not a number, and not {LOCAL_HOST}",
+                first_bytes(name, HOST_NAME_LIMIT)
+            )));
+        }
+        if !addresses.contains(address) {
+            return Err(Failure::args(format!(
+                "{name} leads to {address}, which is not among the addresses the job reaches"
+            )));
+        }
+        names.insert(name.to_ascii_lowercase());
+    }
+    if names.len() > HOST_NAMES_LIMIT {
+        return Err(too_many());
+    }
+    Ok(())
+}
+
+fn is_host_name(name: &str) -> bool {
+    let label = |label: &str| {
+        (1..=HOST_LABEL_LIMIT).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    };
+    let last = name.rsplit('.').next().unwrap_or_default();
+    name.len() <= HOST_NAME_LIMIT
+        && name.split('.').all(label)
+        && !last.bytes().all(|byte| byte.is_ascii_digit())
+        && !name.eq_ignore_ascii_case(LOCAL_HOST)
+}
+
+pub(super) fn hosts(job: &AgentJob) -> Option<String> {
+    if job.hosts.is_empty() {
+        return None;
+    }
+    let own = [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]
+        .map(|address: IpAddr| format!("{address} {LOCAL_HOST}\n"));
+    let given = job
+        .hosts
+        .iter()
+        .map(|(name, address)| format!("{address} {name}\n"));
+    Some(own.into_iter().chain(given).collect())
 }
 
 fn check_credentials(credentials: &[JobCredential]) -> Result<(), Failure> {
@@ -316,6 +429,14 @@ fn check_files(files: &[JobFile]) -> Result<(), Failure> {
                 "the path {text:?} of a file carries a colon or a backslash"
             )));
         }
+        if file.mode == JobFileMode::Socket {
+            plain_path("the socket", &file.path)?;
+            if text.contains('%') {
+                return Err(Failure::args(format!(
+                    "the path {text:?} of a socket carries a percent sign"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -350,14 +471,14 @@ pub(super) fn digest(job: &AgentJob) -> Result<String, Failure> {
     let files = job
         .files
         .iter()
-        .map(|file| Ok(json!([file.name, file.path, option(file.mode)?])))
+        .map(|file| Ok(json!([file.name, file.path, kind(file.mode)?])))
         .collect::<Result<Vec<Value>, Failure>>()?;
     let credentials: Vec<&str> = job
         .credentials
         .iter()
         .map(|credential| credential.name.as_str())
         .collect();
-    let seen = json!({
+    let mut seen = json!({
         "program": job.program,
         "args": job.args,
         "env": job.env,
@@ -371,6 +492,15 @@ pub(super) fn digest(job: &AgentJob) -> Result<String, Failure> {
         "credentials": credentials,
         "files": files,
     });
+    if let Some(tool) = &job.tool {
+        seen["tool"] = json!(tool);
+    }
+    if let Some(folder) = &job.folder {
+        seen["folder"] = json!(folder);
+    }
+    if !job.hosts.is_empty() {
+        seen["hosts"] = json!(job.hosts);
+    }
     Ok(Sha256::digest(seen.to_string())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -381,17 +511,31 @@ fn unknown(what: &str, value: &impl std::fmt::Debug) -> Failure {
     Failure::args(format!("this agent does not know the {what} {value:?}"))
 }
 
-fn option(mode: JobFileMode) -> Result<&'static str, Failure> {
+fn kind(mode: JobFileMode) -> Result<&'static str, Failure> {
     match mode {
         JobFileMode::ReadOnly => Ok(":read-only"),
         JobFileMode::ReadWrite => Ok(""),
+        JobFileMode::Socket => Ok("socket"),
         other => Err(unknown("file mode", &other)),
+    }
+}
+
+fn option(mode: JobFileMode) -> Result<&'static str, Failure> {
+    match mode {
+        JobFileMode::Socket => Ok(""),
+        file => kind(file),
     }
 }
 
 pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String>, Failure> {
     let label = at.label;
-    let mut properties: Vec<String> = ALWAYS.map(str::to_owned).to_vec();
+    let mut properties: Vec<String> = ALWAYS
+        .map(|property| match at.folder {
+            Some(_) if property == PRIVATE_UMASK => GROUP_UMASK,
+            _ => property,
+        })
+        .map(str::to_owned)
+        .to_vec();
     let limits = &job.limits;
     properties.push(format!("MemoryMax={}", limits.memory));
     properties.push(format!("RuntimeMaxSec={}ms", limits.run_time.as_millis()));
@@ -417,6 +561,10 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
         ),
         other => return Err(unknown("user", other)),
     }
+    if let Some((folder, group)) = at.folder {
+        properties.push(format!("ReadWritePaths={}", folder.display()));
+        properties.push(format!("SupplementaryGroups={group}"));
+    }
     match &job.network {
         JobNetwork::None => {
             properties.push("PrivateNetwork=yes".to_owned());
@@ -435,6 +583,9 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
         JobNetwork::Full => properties
             .push("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK".to_owned()),
         other => return Err(unknown("network", other)),
+    }
+    if let Some(hosts) = at.hosts {
+        properties.push(format!("BindReadOnlyPaths={}:{HOSTS}", hosts.display()));
     }
     for credential in &job.credentials {
         let name = &credential.name;
@@ -470,7 +621,10 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
             .map(|(name, value)| format!("--setenv={name}={value}")),
     );
     arguments.push("--".to_owned());
-    arguments.push(job.program.display().to_string());
+    arguments.push(at.program.display().to_string());
+    if let Some(tool) = &job.tool {
+        arguments.extend([TOOL.to_owned(), tool.clone()]);
+    }
     arguments.extend(job.args.iter().map(|argument| literal(argument)));
     Ok(arguments)
 }
@@ -561,6 +715,7 @@ mod tests {
     use crate::protocol::ERROR_ARGS;
 
     const HOUR: Duration = Duration::from_secs(3600);
+    const NEAR: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
     fn job() -> AgentJob {
         AgentJob::new("copy-1", "/usr/bin/cp", JobLimits::new(MEMORY_MIN, HOUR))
@@ -569,9 +724,17 @@ mod tests {
     fn at(files: &[String]) -> Placement<'_> {
         Placement {
             label: "keel-job-vm-copy-1",
+            program: Path::new("/usr/bin/cp"),
             files,
             credentials: Path::new("/run/keel-agent/credentials/keel-job-vm-copy-1"),
+            folder: None,
+            hosts: None,
         }
+    }
+
+    fn names(count: usize) -> Vec<(String, IpAddr)> {
+        let leads = |number| (format!("s{number}.example.org"), NEAR.into());
+        (0..count).map(leads).collect()
     }
 
     fn expected(own: &[&str], command: &[&str]) -> Vec<String> {
@@ -621,8 +784,9 @@ mod tests {
             .env("STEP", "two words")
             .credential("token", "hunter2")
             .file("disk", "/srv/disks/a b.raw", JobFileMode::ReadOnly)
-            .file("copy", "/srv/disks/c.raw", JobFileMode::ReadWrite);
-        let files = ["/proc/7/fd/9", "/proc/7/fd/10"].map(str::to_owned);
+            .file("copy", "/srv/disks/c.raw", JobFileMode::ReadWrite)
+            .socket("peer", "/run/keel-link/peer.sock");
+        let files = [9, 10, 11].map(|number| format!("/proc/7/fd/{number}"));
         assert_eq!(
             arguments(&job, &at(&files)).unwrap(),
             expected(
@@ -635,6 +799,7 @@ mod tests {
                     "--property=LoadCredential=token:/run/keel-agent/credentials/keel-job-vm-copy-1/token",
                     "--property=OpenFile=/proc/7/fd/9:disk:read-only",
                     "--property=OpenFile=/proc/7/fd/10:copy",
+                    "--property=OpenFile=/proc/7/fd/11:peer",
                 ],
                 &[
                     "--setenv=STEP=two words",
@@ -643,6 +808,65 @@ mod tests {
                     "--force",
                     "a"
                 ],
+            )
+        );
+    }
+
+    #[test]
+    fn a_job_with_a_folder_and_hosts_writes_there_with_its_group_and_reads_its_own_names() {
+        let job = job()
+            .folder("/srv/backups")
+            .network(JobNetwork::Only(vec![NEAR.into()]))
+            .hosts(vec![("s3.example.org".to_owned(), NEAR.into())]);
+        check(&job).unwrap();
+        let mut placed = at(&[]);
+        placed.folder = Some((Path::new("/srv/backups"), 34));
+        placed.hosts = Some(Path::new("/var/lib/keel-agent/jobs/vm/copy-1/hosts"));
+        let mut wanted = expected(
+            &[
+                "--property=DynamicUser=yes",
+                "--property=PrivateDevices=yes",
+                "--property=CapabilityBoundingSet=",
+                "--property=ReadWritePaths=/srv/backups",
+                "--property=SupplementaryGroups=34",
+                "--property=IPAddressDeny=any",
+                "--property=IPAddressAllow=192.0.2.1",
+                "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+                "--property=ExecStartPre=/bin/bash -c \"if echo x > /dev/udp/127.0.0.1/9; then exit 77; fi\"",
+                "--property=BindReadOnlyPaths=/var/lib/keel-agent/jobs/vm/copy-1/hosts:/etc/hosts",
+            ],
+            &["--", "/usr/bin/cp"],
+        );
+        for argument in &mut wanted {
+            if argument == "--property=UMask=0077" {
+                "--property=UMask=0007".clone_into(argument);
+            }
+        }
+        assert_eq!(arguments(&job, &placed).unwrap(), wanted);
+        assert_eq!(
+            hosts(&job).unwrap(),
+            "127.0.0.1 localhost\n::1 localhost\n192.0.2.1 s3.example.org\n"
+        );
+    }
+
+    #[test]
+    fn a_tool_is_run_by_the_binary_the_agent_found_with_its_name_before_its_arguments() {
+        let tool = AgentJob::tool("copy-1", "vm.carry", job().limits).args(["send", "$1"]);
+        check(&tool).unwrap();
+        let mut placed = at(&[]);
+        placed.program = Path::new("/opt/keel/versions/0.9.0/keel");
+        let arguments = arguments(&tool, &placed).unwrap();
+        assert!(
+            arguments.ends_with(
+                &[
+                    "--",
+                    "/opt/keel/versions/0.9.0/keel",
+                    "agent-tool",
+                    "vm.carry",
+                    "send",
+                    "$$1"
+                ]
+                .map(str::to_owned)
             )
         );
     }
@@ -735,7 +959,28 @@ mod tests {
                 job.file(format!("f{number}"), "/a", JobFileMode::ReadOnly)
             })
         };
+        let reaching = |names: Vec<(String, IpAddr)>| only(&["192.0.2.1"]).hosts(names);
+        let named = |name: &str| reaching(vec![(name.to_owned(), NEAR.into())]);
+        let tasked = |files: usize, tasks: u32| {
+            let mut job = (0..files).fold(job(), |job, number| {
+                job.file(format!("f{number}"), "/a", JobFileMode::ReadOnly)
+            });
+            job.limits = job.limits.tasks(tasks);
+            job
+        };
+        let tool = |name: &str| AgentJob::tool("a", name, job().limits);
+        let mut both = tool("vm.carry");
+        both.program = "/bin/true".into();
         let refused = [
+            tool(""),
+            tool("../keel"),
+            tool("vm carry"),
+            both,
+            job().socket("peer", "/run/a b.sock"),
+            job().socket("peer", "/run/it's.sock"),
+            job().socket("peer", "/run/a:b.sock"),
+            job().socket("peer", "/run/%n.sock"),
+            job().socket("peer", "run/peer.sock"),
             program("bin/true"),
             program("/bin/../true"),
             program("/bin/tr\u{7}ue"),
@@ -798,6 +1043,34 @@ mod tests {
             file("a", "/a:b"),
             file("a", "/a/\\x2e\\x2e/b"),
             file("a", "/a/../b"),
+            tasked(3, TASKS_MIN + 2),
+            tasked(FILES_LIMIT, TASKS_MIN + 31),
+            job().folder("srv"),
+            job().folder("/"),
+            job().folder("/srv/../etc"),
+            job().folder("/srv/./backups"),
+            job().folder("/srv//backups"),
+            job().folder("/srv/backups/"),
+            job().folder("/srv/a b"),
+            writable("/srv").folder("/srv/backups"),
+            job().hosts(names(1)),
+            job().network(JobNetwork::Full).hosts(names(1)),
+            reaching(names(HOST_NAMES_LIMIT + 1)),
+            reaching(vec![names(1).remove(0); HOSTS_LIMIT + 1]),
+            reaching(vec![("a.example.org".to_owned(), [192, 0, 2, 2].into())]),
+            named(""),
+            named("a b"),
+            named("a\nb"),
+            named("a#b"),
+            named("a_b"),
+            named("-a"),
+            named("a-"),
+            named("a..b"),
+            named("a."),
+            named("192.0.2.7"),
+            named("LocalHost"),
+            named(&text(HOST_LABEL_LIMIT + 1)),
+            named(&["x"; 128].join(".")),
         ];
         for job in refused {
             let failure = check(&job).unwrap_err();
@@ -826,6 +1099,16 @@ mod tests {
             credentials(CREDENTIALS_LIMIT),
             job().credential(text(NAME_LIMIT), vec![0; CREDENTIAL_LIMIT]),
             files(FILES_LIMIT),
+            tasked(3, TASKS_MIN + 3),
+            tasked(FILES_LIMIT, TASKS_MIN + 32),
+            job().folder("/srv/backups"),
+            reaching(names(HOST_NAMES_LIMIT)),
+            reaching(vec![names(1).remove(0); HOSTS_LIMIT]),
+            named("a"),
+            named("S3.eu-1.example.org"),
+            named("7.example"),
+            named(&text(HOST_LABEL_LIMIT)),
+            named(&["x"; 127].join(".")),
         ] {
             check(&job).unwrap();
         }
@@ -852,9 +1135,15 @@ mod tests {
         let base = || job().args(["a"]).credential("token", "one");
         let same = digest(&base()).unwrap();
         assert_eq!(
+            same, "3f0f22d989abacdb013ca5fec24bcd0e1bfe4f2457bc4068e95973d1c09d476f",
+            "a job started by an earlier agent is no longer the same job"
+        );
+        assert_eq!(
             digest(&job().args(["a"]).credential("token", "two")).unwrap(),
             same
         );
+        let mut seen = BTreeSet::from([same]);
+        let tool = |name: &str| AgentJob::tool("copy-1", name, job().limits).args(["a"]);
         let mut slower = base();
         slower.limits = slower.limits.cpu_percent(50);
         let mut larger = base();
@@ -868,10 +1157,18 @@ mod tests {
             }),
             base().network(JobNetwork::Full),
             base().file("f", "/a", JobFileMode::ReadOnly),
+            base().file("f", "/a", JobFileMode::ReadWrite),
+            base().socket("f", "/a"),
+            base().folder("/a"),
+            base().folder("/b"),
+            base().hosts(names(1)),
+            base().hosts(names(2)),
+            tool("vm.carry"),
+            tool("vm.read"),
             slower,
             larger,
         ] {
-            assert_ne!(digest(&other).unwrap(), same, "{other:?}");
+            assert!(seen.insert(digest(&other).unwrap()), "{other:?}");
         }
     }
 

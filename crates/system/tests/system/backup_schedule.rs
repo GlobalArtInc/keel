@@ -404,6 +404,49 @@ fn a_schedule_without_a_place_a_password_or_an_administrator_is_refused() {
 }
 
 #[test]
+fn an_edit_of_the_schedule_keeps_the_storage_and_the_numbers_it_does_not_name() {
+    limited(async || {
+        let stand = standing(sealing()).await;
+        let whole = json!({ "customerData": true, "keepRemote": 5 });
+        data(&stand.harness, EDIT, with(form(&stand.id), whole)).await;
+        let named = |changes: Value| {
+            let least = json!({ "enabled": true, "schedule": "0 4 * * *", "keepLocal": 0 });
+            with(least, changes)
+        };
+        let refusal = refused(&stand.harness, EDIT, named(json!({ "keepRemote": 0 }))).await;
+        let no_number = "backup.schedule.error.no_number";
+        assert_eq!(refusal, ("keepRemote".to_owned(), no_number.to_owned()));
+        let refusal = refused(&stand.harness, EDIT, named(json!({ "storage": null }))).await;
+        let no_place = "backup.schedule.error.no_place";
+        assert_eq!(refusal, ("keepLocal".to_owned(), no_place.to_owned()));
+        for (changes, wanted) in [
+            (json!({}), json!([true, stand.id, 5])),
+            (json!({ "keepRemote": 7 }), json!([true, stand.id, 7])),
+            (
+                json!({ "customerData": false }),
+                json!([false, stand.id, 7]),
+            ),
+            (
+                json!({ "storage": null, "keepLocal": 1 }),
+                json!([false, null, 0]),
+            ),
+        ] {
+            let edited = data(&stand.harness, EDIT, named(changes)).await;
+            let fields = ["customerData", "storage", "keepRemote"];
+            assert_eq!(json!(fields.map(|field| &edited[field])), wanted);
+        }
+        let refusal = refused(
+            &stand.harness,
+            EDIT,
+            named(json!({ "storage": stand.id, "keepLocal": 1 })),
+        )
+        .await;
+        assert_eq!(refusal, ("keepRemote".to_owned(), no_number.to_owned()));
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
 fn the_form_reads_the_pace_and_suggests_numbers_and_a_storage() {
     limited(async || {
         let stand = standing(json!({})).await;

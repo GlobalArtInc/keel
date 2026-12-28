@@ -1,6 +1,8 @@
+use super::Shape;
 use crate::name::postgres_identifier as ident;
 
 const READ_ALL_DATA: u32 = 14;
+const INHERIT_IN_A_GRANT: u32 = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Closed {
@@ -28,6 +30,7 @@ pub struct Readable {
     pub guarded: Closed,
     pub large_objects: Vec<LargeObjects>,
     pub untrusted_extensions: Vec<String>,
+    pub shape: Option<Shape>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,11 +90,16 @@ impl Readable {
                 sql: format!("ALTER ROLE {login} BYPASSRLS;"),
             });
         }
+        let inherits = if self.major >= INHERIT_IN_A_GRANT {
+            " WITH INHERIT TRUE"
+        } else {
+            ""
+        };
         remedies.extend(self.large_objects.iter().map(|held| {
             if held.grantable {
                 Remedy::Command {
                     lack: Lack::LargeObjects,
-                    sql: format!("GRANT {} TO {login};", ident(&held.owner)),
+                    sql: format!("GRANT {} TO {login}{inherits};", ident(&held.owner)),
                 }
             } else {
                 Remedy::ByHand {
@@ -128,6 +136,7 @@ mod tests {
             guarded: Closed::default(),
             large_objects: Vec::new(),
             untrusted_extensions: Vec::new(),
+            shape: None,
         }
     }
 
@@ -171,10 +180,29 @@ mod tests {
                 command(Lack::RowSecurity, "ALTER ROLE \"pa\"\"nel\" BYPASSRLS;"),
                 command(
                     Lack::LargeObjects,
-                    "GRANT \"x\"\" TO postgres; --\" TO \"pa\"\"nel\";"
+                    "GRANT \"x\"\" TO postgres; --\" TO \"pa\"\"nel\" WITH INHERIT TRUE;"
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_membership_that_does_not_inherit_yet_is_made_to_where_a_server_knows_it() {
+        for (major, sql) in [
+            (15, "GRANT \"shop\" TO \"keel_panel\";"),
+            (16, "GRANT \"shop\" TO \"keel_panel\" WITH INHERIT TRUE;"),
+        ] {
+            let lacking = Readable {
+                major,
+                large_objects: vec![LargeObjects {
+                    owner: "shop".to_owned(),
+                    count: 1,
+                    grantable: true,
+                }],
+                ..whole()
+            };
+            assert_eq!(lacking.remedies(), [command(Lack::LargeObjects, sql)]);
+        }
     }
 
     #[test]

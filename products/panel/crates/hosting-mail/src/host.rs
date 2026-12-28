@@ -1,16 +1,21 @@
+use std::collections::BTreeSet;
 use std::io;
+use std::mem;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
+use keel::sdk::system::Components;
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::Mutex;
-use keel_host::api::{Dest, Host, HostExecutor, Origin};
+use keel::types::ErrorCode;
+use keel_host::api::{Attributes, Dest, Host, HostExecutor, Origin};
 
+use crate::component::{COMPONENT, PACKAGES};
 use crate::config::MailConfig;
 use crate::{PRODUCT, STATE_ACTIVE, STATE_ERROR, domain, mailbox};
 
@@ -27,6 +32,8 @@ const MAPS_ROOT: &str = "mail";
 const PASSWD_ROOT: &str = "dovecot";
 const MAILDIRS_ROOT: &str = "maildirs";
 const DUMPS_ROOT: &str = "dumps";
+const MAPS: [&str; 3] = [DOMAINS_FILE, MAILBOXES_FILE, ALIASES_FILE];
+const PENDING_FILE: &str = "keel-panel-maps.pending";
 const DROP_IN_PREFIX: &str = "keel-panel-";
 const DOMAINS_FILE: &str = "keel-panel-domains";
 const MAILBOXES_FILE: &str = "keel-panel-mailboxes";
@@ -39,8 +46,11 @@ const PASSWD_MODE: &str = "0640";
 const PASSWD_OWNER: &str = "dovecot";
 const DELIVERED: &str = "OK";
 const MAILDIR: &str = "Maildir/";
+const HOST_POLICY: &str = "host.error.policy";
 const DETACHED: &str = "hosting.mail.error.detached";
 const BACKUP_FAILED: &str = "hosting.mail.error.backup";
+const AGAIN: Duration = Duration::from_secs(2);
+const AGAIN_MAX: Duration = Duration::from_secs(3600);
 
 #[derive(Default)]
 pub(crate) struct Changed {
@@ -65,9 +75,14 @@ struct Account {
     extra: String,
 }
 
+struct Unsettled {
+    id: String,
+    updated_at: DateTime<Utc>,
+}
+
 struct Rendered {
-    domains: Vec<String>,
-    mailboxes: Vec<String>,
+    domains: Vec<Unsettled>,
+    mailboxes: Vec<Unsettled>,
 }
 
 struct Attached {
@@ -76,11 +91,71 @@ struct Attached {
     config: Arc<MailConfig>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Maps {
+    #[default]
+    Unknown,
+    Stale,
+    Built,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rebuild {
+    UnlessBuilt,
+    IfStale,
+}
+
+impl Rebuild {
+    fn is_due(self, maps: Maps) -> bool {
+        match self {
+            Self::UnlessBuilt => maps != Maps::Built,
+            Self::IfStale => maps == Maps::Stale,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Standing {
+    maps: Maps,
+    marked: bool,
+    texts: Option<[String; 3]>,
+}
+
+impl Standing {
+    async fn mark(&mut self, host: &Host<'_>) -> Result<()> {
+        host.fs()
+            .write(
+                &Dest::new(MAPS_ROOT, PENDING_FILE),
+                "",
+                &Attributes::default().mode(MAP_MODE),
+            )
+            .await?;
+        self.marked = true;
+        self.maps = Maps::Stale;
+        Ok(())
+    }
+
+    async fn unmark(&mut self, host: &Host<'_>) {
+        if !mem::take(&mut self.marked) {
+            return;
+        }
+        if let Err(error) = host
+            .fs()
+            .remove(&Dest::new(MAPS_ROOT, PENDING_FILE), false)
+            .await
+        {
+            tracing::warn!(
+                error = %error,
+                "the mark of unbuilt mail maps could not be removed; the maps are built once more at the next start"
+            );
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Mail {
-    turn: Mutex<()>,
+    turn: Mutex<Standing>,
     attached: OnceLock<Attached>,
-    maps_stale: AtomicBool,
 }
 
 impl Mail {
@@ -90,7 +165,6 @@ impl Mail {
             clock: ctx.require::<dyn Clock>()?,
             config: ctx.config::<MailConfig>()?,
         });
-        self.maps_stale.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -102,12 +176,22 @@ impl Mail {
 
     pub(crate) async fn apply(&self, ctx: &AfterContext, changed: Changed) -> Result<()> {
         let attached = self.attached()?;
-        let _turn = self.turn.lock().await;
+        let mut standing = self.turn.lock().await;
         let db = ctx.db()?;
         let origin = Origin::new(PRODUCT, ctx.principal(), ctx.request_id());
         let host = attached.host.on(origin);
-        let outcome = render(&host, db, &attached.config, &self.maps_stale).await;
-        settle(db, attached.clock.now(), &changed, &outcome).await?;
+        let outcome = render(
+            &host,
+            db,
+            &attached.config,
+            &mut standing,
+            Rebuild::UnlessBuilt,
+        )
+        .await;
+        match &outcome {
+            Ok(rendered) => activate(db, attached.clock.now(), rendered).await?,
+            Err(error) => refuse(db, attached.clock.now(), &changed, &detail(error)).await?,
+        }
         let mut removed = Ok(());
         for id in &changed.gone {
             if let Err(error) = host
@@ -119,6 +203,67 @@ impl Mail {
             }
         }
         outcome.map(drop).and(removed)
+    }
+
+    pub(crate) async fn follow(self: Arc<Self>, components: Arc<dyn Components>, db: Db) {
+        let mut pause = AGAIN;
+        let mut told = None;
+        loop {
+            match self.catch_up(components.as_ref(), &db).await {
+                Ok(true) => return,
+                Ok(false) => told = None,
+                Err(error) => {
+                    let seen = Some(detail(&error));
+                    if told != seen {
+                        tracing::warn!(
+                            error = %error,
+                            "the files of the mail domains and mailboxes could not be brought up to date; they are tried again"
+                        );
+                        told = seen;
+                    }
+                }
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(AGAIN_MAX);
+        }
+    }
+
+    async fn catch_up(&self, components: &dyn Components, db: &Db) -> Result<bool> {
+        let attached = self.attached()?;
+        let mut standing = self.turn.lock().await;
+        if components.paused(COMPONENT) {
+            return Ok(false);
+        }
+        let request = Id::generate().to_string();
+        let host = attached.host.on(Origin::installation(PRODUCT, &request));
+        let placed = files(&host, MAPS_ROOT).await?;
+        if domain::Entity::find().count(db).await? == 0
+            && !MAPS.iter().any(|map| placed.contains(*map))
+            && !files(&host, PASSWD_ROOT).await?.contains(PASSWD_FILE)
+        {
+            return Ok(true);
+        }
+        for package in PACKAGES {
+            if host.pkg().get(package).await?.is_none() {
+                return Ok(false);
+            }
+        }
+        standing.marked = placed.contains(PENDING_FILE);
+        if standing.marked
+            || MAPS
+                .iter()
+                .any(|map| !placed.contains(&format!("{map}.db")))
+        {
+            standing.maps = Maps::Stale;
+        }
+        let rebuild = if unsettled(db).await? {
+            Rebuild::UnlessBuilt
+        } else {
+            Rebuild::IfStale
+        };
+        let rendered = render(&host, db, &attached.config, &mut standing, rebuild).await?;
+        activate(db, attached.clock.now(), &rendered).await?;
+        Ok(true)
     }
 
     pub(crate) async fn archive(&self, dir: &BackupDir) -> Result<()> {
@@ -141,38 +286,66 @@ impl Mail {
     }
 }
 
-async fn settle(
-    db: &Db,
-    now: DateTime<Utc>,
-    changed: &Changed,
-    outcome: &Result<Rendered>,
-) -> Result<()> {
-    let (state, error, domains, mailboxes) = match outcome {
-        Ok(rendered) => (
-            STATE_ACTIVE,
-            None,
-            domain::Column::Id.is_in(rendered.domains.clone()),
-            mailbox::Column::Id.is_in(rendered.mailboxes.clone()),
-        ),
-        Err(error) => (
-            STATE_ERROR,
-            Some(detail(error)),
-            domain::Column::Id.is_in(changed.domains.clone()),
-            mailbox::Column::Id.is_in(changed.mailboxes.clone()),
-        ),
-    };
+async fn files(host: &Host<'_>, root: &str) -> Result<BTreeSet<String>> {
+    match host.fs().list(root).await {
+        Ok(entries) => Ok(entries.into_iter().map(|entry| entry.name).collect()),
+        Err(error) if error.key() == HOST_POLICY => Ok(BTreeSet::new()),
+        Err(error) => Err(error),
+    }
+}
+
+async fn unsettled(db: &Db) -> Result<bool> {
+    let domains = domain::Entity::find()
+        .filter(domain::Column::State.ne(STATE_ACTIVE))
+        .count(db)
+        .await?;
+    if domains > 0 {
+        return Ok(true);
+    }
+    Ok(mailbox::Entity::find()
+        .filter(mailbox::Column::State.ne(STATE_ACTIVE))
+        .count(db)
+        .await?
+        > 0)
+}
+
+async fn activate(db: &Db, now: DateTime<Utc>, rendered: &Rendered) -> Result<()> {
+    for row in &rendered.domains {
+        domain::Entity::update_many()
+            .col_expr(domain::Column::State, Expr::value(STATE_ACTIVE))
+            .col_expr(domain::Column::Error, Expr::value(None::<String>))
+            .col_expr(domain::Column::UpdatedAt, Expr::value(now))
+            .filter(domain::Column::Id.eq(row.id.as_str()))
+            .filter(domain::Column::UpdatedAt.eq(row.updated_at))
+            .exec(db)
+            .await?;
+    }
+    for row in &rendered.mailboxes {
+        mailbox::Entity::update_many()
+            .col_expr(mailbox::Column::State, Expr::value(STATE_ACTIVE))
+            .col_expr(mailbox::Column::Error, Expr::value(None::<String>))
+            .col_expr(mailbox::Column::UpdatedAt, Expr::value(now))
+            .filter(mailbox::Column::Id.eq(row.id.as_str()))
+            .filter(mailbox::Column::UpdatedAt.eq(row.updated_at))
+            .exec(db)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn refuse(db: &Db, now: DateTime<Utc>, changed: &Changed, error: &str) -> Result<()> {
     domain::Entity::update_many()
-        .col_expr(domain::Column::State, Expr::value(state))
-        .col_expr(domain::Column::Error, Expr::value(error.clone()))
+        .col_expr(domain::Column::State, Expr::value(STATE_ERROR))
+        .col_expr(domain::Column::Error, Expr::value(error))
         .col_expr(domain::Column::UpdatedAt, Expr::value(now))
-        .filter(domains)
+        .filter(domain::Column::Id.is_in(changed.domains.clone()))
         .exec(db)
         .await?;
     mailbox::Entity::update_many()
-        .col_expr(mailbox::Column::State, Expr::value(state))
+        .col_expr(mailbox::Column::State, Expr::value(STATE_ERROR))
         .col_expr(mailbox::Column::Error, Expr::value(error))
         .col_expr(mailbox::Column::UpdatedAt, Expr::value(now))
-        .filter(mailboxes)
+        .filter(mailbox::Column::Id.is_in(changed.mailboxes.clone()))
         .exec(db)
         .await?;
     Ok(())
@@ -182,7 +355,8 @@ async fn render(
     host: &Host<'_>,
     db: &Db,
     config: &MailConfig,
-    maps_stale: &AtomicBool,
+    standing: &mut Standing,
+    rebuild: Rebuild,
 ) -> Result<Rendered> {
     let domains = domain::Entity::find()
         .order_by_asc(domain::Column::Name)
@@ -192,11 +366,23 @@ async fn render(
         .order_by_asc(mailbox::Column::Address)
         .all(db)
         .await?;
-    for (file, entries) in [
-        (DOMAINS_FILE, domain_entries(&domains)),
-        (MAILBOXES_FILE, mailbox_entries(&mailboxes)),
-        (ALIASES_FILE, alias_entries(&mailboxes)),
-    ] {
+    let entries = [
+        domain_entries(&domains),
+        mailbox_entries(&mailboxes),
+        alias_entries(&mailboxes),
+    ];
+    let texts = entries.each_ref().map(|entries| text_of(entries));
+    let known = standing.maps;
+    let expected = !standing.marked
+        && match &standing.texts {
+            Some(drawn) => *drawn != texts,
+            None => differ(host, &texts).await?,
+        };
+    if expected {
+        standing.mark(host).await?;
+    }
+    let mut changed = false;
+    for (file, entries) in MAPS.into_iter().zip(&entries) {
         if host
             .template(MAP_TEMPLATE)
             .vars(&json!({ "entries": entries }))
@@ -206,15 +392,27 @@ async fn render(
             .apply()
             .await?
         {
-            maps_stale.store(true, Ordering::SeqCst);
+            changed = true;
+            standing.maps = Maps::Stale;
+            if !standing.marked {
+                standing.mark(host).await?;
+            }
         }
     }
-    if maps_stale.load(Ordering::SeqCst) {
+    standing.texts = Some(texts);
+    if expected && !changed {
+        standing.maps = known;
+        if known != Maps::Stale {
+            standing.unmark(host).await;
+        }
+    }
+    if rebuild.is_due(standing.maps) {
         host.exec(POSTMAP).await?;
+        standing.unmark(host).await;
         host.services()
             .refresh(POSTFIX, Some(POSTFIX_CHECK))
             .await?;
-        maps_stale.store(false, Ordering::SeqCst);
+        standing.maps = Maps::Built;
     }
     host.template(PASSWD_TEMPLATE)
         .vars(&json!({ "mailboxes": accounts(&mailboxes, config) }))
@@ -227,9 +425,42 @@ async fn render(
         .apply()
         .await?;
     Ok(Rendered {
-        domains: domains.into_iter().map(|row| row.id).collect(),
-        mailboxes: mailboxes.into_iter().map(|row| row.id).collect(),
+        domains: domains
+            .into_iter()
+            .filter(|row| row.state != STATE_ACTIVE)
+            .map(|row| Unsettled {
+                id: row.id,
+                updated_at: row.updated_at,
+            })
+            .collect(),
+        mailboxes: mailboxes
+            .into_iter()
+            .filter(|row| row.state != STATE_ACTIVE)
+            .map(|row| Unsettled {
+                id: row.id,
+                updated_at: row.updated_at,
+            })
+            .collect(),
     })
+}
+
+async fn differ(host: &Host<'_>, texts: &[String; 3]) -> Result<bool> {
+    for (file, text) in MAPS.into_iter().zip(texts) {
+        match host.fs().read(&Dest::new(MAPS_ROOT, file)).await {
+            Ok(placed) if placed.content == *text => {}
+            Ok(_) => return Ok(true),
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(true),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+fn text_of(entries: &[Entry]) -> String {
+    entries
+        .iter()
+        .map(|entry| format!("{} {}\n", entry.key, entry.value))
+        .collect()
 }
 
 fn domain_entries(domains: &[domain::Model]) -> Vec<Entry> {

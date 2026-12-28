@@ -472,7 +472,6 @@ const UPDATE: Descriptor = {
       },
       createLogin: {
         type: 'boolean',
-        default: false,
         'x-ui': {
           control: 'checkbox',
           caption: 'auth.method.createLogin.caption',

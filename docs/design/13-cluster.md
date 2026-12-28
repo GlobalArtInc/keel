@@ -118,15 +118,230 @@ Keys, certificates and proofs do not appear in the debug form of any of these ty
 
 ## Enrolling a node
 
-Written with its step.
+A server becomes a node over `keel-enrol/1`: one connection to TCP 1501 of the panel, made by the
+server, with JSON lines straight over TLS. The administrator gives it the address of the panel, the
+fingerprint of the authority and a key; it makes its own key pair and keeps it across every attempt.
+
+```
+server {"type":"apply","key","publicKey","name","os","version","arch","boot","time","keep":{"node","instance"}|null}
+panel  {"type":"waiting","time"}
+panel  {"type":"approved","node","instance","certificate","authority"}
+panel  {"type":"refused","reason"}
+```
+
+`waiting` comes at once and then every 20 seconds until the administrator decides; a decision reaches
+the server within two seconds. Nothing but the first line is expected from the server. A server that
+hears nothing for a minute takes the connection for broken and applies again with the same key pair,
+and the panel answers it as it answered before: what the panel remembers is the application, not the
+connection. The panel adds the time a server has been waiting to the `time` it named, so a long wait
+does not look like a clock that is behind.
+
+An approval is checked before it is believed: the authority in it has the fingerprint the
+administrator gave, the installation is the one the panel proved to be, and the certificate was
+issued by that authority to that node for the key this server made. Anything else is an error, and
+nothing of it reaches the disk.
+
+The panel agrees to `keel-enrol/1` only while somebody is invited; otherwise the handshake itself
+fails, and a stranger learns nothing. While it does, anybody on the network may connect, so:
+
+| What | Limit |
+|------|-------|
+| connections that enrol | 16; the next one takes the place of the oldest that is not waiting for the administrator, one of its own network if there is any, and is turned away when all 16 wait |
+| connections of one network that do not wait yet | 4; the next one takes the place of the oldest of them |
+| connections of one key pair that wait | 1; a newer one replaces it |
+| the application | 30 seconds after the handshake |
+| a wrong key | answered after a second |
+| messages of an unknown kind | one a second and 60 to spare |
 
 ## The session
 
-Written with its step.
+The node calls, the panel never does: a node may stand behind NAT and needs no open port. Over TLS
+with `keel-node/1` runs HTTP/2 with the roles turned around: the node opened the connection, and the
+panel sends the requests over it. The first is `CONNECT session`, and the tunnel it opens stays for as
+long as the connection lives. A second one is refused with 429, a request of an unknown kind with 404.
+
+```
+node  hello    who it is, its term, number and proof, the start of the server and of the service, the facts of the agent
+panel welcome  the term, the number of this session and its proof, or: refused with a reason
+node  beat     every 10 seconds, and at once when asked; says whether the agent answers
+panel ack      the answer to a beat; `recorded` says whether it is in the database
+panel ask      wants a beat now
+node  facts    the agent has restarted, and this is what it says of itself now
+panel renew, node renewed, panel issued    a new certificate for a new key
+both  bye      the reason of the end
+```
+
+`keel-link` holds these connections and decides nothing about nodes. The panel hands it a `Gate`,
+which says whether a node is welcome, records what it says and issues certificates; the service on a
+node hands it a `NodeSide`, which knows the agent and the disk.
+
+**What a hello proves.** The node and the address come from the certificate and the connection. A
+`hello` that names another node or installation ends the connection before the panel is asked
+anything. One certificate has at most four connections that have said no `hello` yet, and the next one
+takes the place of the oldest: a connection that says nothing keeps nobody out. After its `hello` a
+certificate is greeted on one connection, and another is closed until there is a decision.
+
+Both limits belong to the certificate and not to the node, because more than one certificate may carry
+the name of a node: a former one lives on at the disk it was copied or thrown away with, and must not
+be able to stand in the way of the present one. So two greetings of one node may run at the same time
+when they show different certificates, and it is the `Gate` that puts them in order, in its database.
+
+**The number is on the disk before the first beat.** The node checks the welcome in this order and
+does nothing further when a step fails:
+
+1. A term below the recorded one: the panel works on an older database. The session ends, and the
+   number is not kept.
+2. A number that is not above the recorded one: the session ends.
+3. A proof of more than 256 characters: the session ends. Once it was kept, no `hello` that shows it
+   might fit into a message any more.
+4. The number and its proof are written and synced to the disk.
+5. A greater term is recorded too, unless it is more than 5 minutes ahead of the clock of the node.
+   Such a session goes on and the record stays as it was, so a term from the future cannot lock the
+   node out later.
+6. The first `beat`, which tells the panel that the number is known to this disk.
+
+Two servers started from one copied disk are told apart by exactly this: the panel has seen a beat of
+a number, and the copy comes back with a smaller one. A beat of a number that never reached the disk
+would make the honest server look like its own copy. A write in progress when the connection breaks is
+waited for before the next one begins, so an older number never lands on top of a newer one.
+
+**An answer to `ask`** has to come from a node that is there now. A beat may have been waiting in the
+buffers of a connection that died long ago, so the panel also sends a request the node does not know
+and waits for its refusal: only both together are a yes.
+
+**A slow database holds up nothing but the record.** What a node says reaches the `Gate` one at a time
+and in the order it came, and while one of them is being written the session goes on reading, asks and
+can be closed, so a node is never taken for dead because the database is busy. A beat or facts that
+still wait their turn give it to newer ones, and only the beat that was written is acknowledged. A
+write that takes longer than 10 seconds is dropped, and so is the one under way when a session ends.
+
+**The end is noticed at both ends.** Each side pings every 10 seconds and gives the answer 20, so a
+connection that froze without a word is seen within 30 seconds. The panel ends a session without a
+beat for 30 seconds. The node ends one in which the panel has recorded nothing for 3 minutes and looks
+its address up again: the panel may have moved. Whatever ended a session, a panic included, the panel
+is told of it exactly once. A reason the node gave begins with `node: `, so a node cannot pass its own
+word off as a decision of the panel. The service on the node hears of every end too, and of its own
+stop.
+
+**Calling again.** At once, then after 1, 2, 4, 8, 16 and 30 seconds, each up to 30 % longer so that
+the nodes of a restarted panel do not arrive together. A session that lasted a minute starts the
+pauses over. After a refusal the node waits a minute, after `revoked` an hour. The name of the panel
+is resolved for every call, and every address it has is tried. Nothing in a `welcome` can change the
+address or the root of a node: such fields do not exist, and unknown ones are skipped.
+
+**A new certificate.** The panel asks with `renew`; the node makes a key, writes it down and sends the
+public half; the panel answers with a certificate, which the node checks against its root, its name and
+that key before it keeps it. It then ends the session and calls with the new one. The first recorded
+beat makes the new certificate the only one, and a `renew` that comes before it waits for it. A node
+that could not write the key down does not answer; the panel holds a renewal open for 5 minutes and may
+then ask again. When the panel answers `unknown` to the new certificate, and to nothing else, the node
+shows the former one once more, and if that is recorded, the new one is forgotten.
+
+**What a hostile node or stranger can take.** Every connection to the port is a stranger until it has
+shown a certificate, and every node may have been broken into:
+
+| What | Limit |
+|------|-------|
+| handshakes at a time | 64, 8 of one network (an IPv4 address or an IPv6 /64), 10 seconds each; when there is no place, the oldest is closed |
+| handshakes from the addresses of known nodes | 32 places more, which strangers cannot take |
+| from the handshake to `hello` | 10 seconds, and 4 connections of one certificate; the next one takes the place of the oldest |
+| `beat` | one in 5 seconds and one to spare, besides those that were asked for; a silence saves up to three more, because a network that stood still delivers what it held back all at once; `facts` the same |
+| messages of an unknown kind | one a second and 60 to spare |
+| the wait for the database | 10 seconds for a beat, which is then not recorded, and 15 for a greeting |
+| HTTP/2 | windows of 256 KiB for a tunnel and 32 MiB for a connection, 8 KiB of headers, 1024 faults against the protocol in the life of a session |
+| `hello.agent` and `facts` | 512 operations with names of up to 128 characters, texts of up to 256 without control characters; the rest is cut off, and the node stays |
+
+A node or a server that goes over a limit of its own connection loses that connection and no other.
+Only where connections compete for places, in the handshake, before `hello` and before a server that
+enrols waits for the administrator, does a newer one close an older.
 
 ## Tunnels
 
-Written with its step.
+Every operation on a node is a request of its own over the connection of the session, `CONNECT agent`
+or `CONNECT agent-stream`, and the node joins it to the socket of its agent. Operations share nothing
+but the connection: a slow one does not hold up the next.
+
+**A tunnel opens before anything is said.** The node first connects to `agent.sock` and only then
+answers, so whoever was refused knows that nothing of the request has reached the agent:
+
+| Answer | Why | What the caller is told |
+|--------|-----|-------------------------|
+| 200 | the agent took the connection | the tunnel |
+| 429 | the node has as many tunnels as may be | `Busy` |
+| 503 | the agent does not take a connection within 5 seconds, or the session is over | `Unreachable` |
+| 404 | the node does not know this kind | `Unknown` |
+
+The panel counts too and says `Busy` without asking the node. A node that answers nothing for 10
+seconds, and a session that ended, are `Unreachable`. The node lets no tunnel through to its agent
+before it has checked the welcome, but the tunnels do not wait for the number to reach the disk.
+
+**`agent`** carries bytes both ways as they are: one line there and one line back. When the agent
+closes its connection, the tunnel ends. When the panel ends its side or gives the call up, the node
+closes the connection to the agent at once and breaks the tunnel, so a caller must not end its side
+before it has the answer. An agent may refuse before it has read the whole request; the refusal is
+passed on, and the node reads and throws away the rest for up to ten seconds, so a caller that is
+still writing gets to read why.
+
+**`agent-stream`** begins the same way. The agent answers with a line and hands a descriptor over
+together with it; the node passes the line on, closes the connection to the agent and carries the
+bytes of the descriptor from then on. What the panel sent behind its request goes to the descriptor
+and not to the agent. The node takes exactly one line of up to 64 KiB and at most one descriptor, which
+must be a socket of the stream kind and is closed on exec. An answer of `ok: true` without a descriptor,
+two descriptors and a line that cannot be read break the tunnel, and the line is not passed on. An
+answer of `ok: false` is passed on and ends it.
+
+**The end of the panel gives the rest ten seconds.** When the panel ends its side of a stream, the node
+hands on what has arrived and ends the side of the descriptor. Both directions have ten seconds from
+then, whether anybody reads or not, and what is not through by then is cut off: the node breaks the
+tunnel and lets the descriptor go. The same ten seconds are left to an agent or a product that takes
+nothing more. A caller that drops a tunnel without ending its side breaks it, however much of what it
+wrote is still unread, and the node closes its side at once. A caller that ends its side and then drops
+the tunnel leaves it to finish: what was written goes on to the product for those ten seconds, and what
+comes back is thrown away.
+
+**The end of the product stops nothing the panel still sends.** The panel reads the end and may go on:
+the product gets all of it, however slowly it reads. Only when the panel has sent nothing for ten
+seconds does the node break the tunnel, which is an error to the next write of the panel.
+
+**An end is no proof.** On the panel an end is always one the agent or the product made: a tunnel that
+the node broke off, a connection that broke and a wire that froze, which is noticed within 30 seconds,
+are errors to whoever reads or writes. On the node a socket knows no other word than the end, so the
+agent and the product see an end in every one of these cases. And no end, at either side, says that
+what went the other way has arrived. Hence three rules:
+
+- an answer without the newline at its end is a break and never an answer;
+- whoever carries data of a known length compares the length, and on the node always;
+- whoever has to know that everything arrived does not end its side and waits for the word of the
+  other one, and reads a tunnel to its end before dropping it: what a product has not taken within the
+  ten seconds is lost without an error to a caller that is gone, and, when the product had ended its
+  output before, also to one that still holds the tunnel.
+
+| What | Limit |
+|------|-------|
+| operations at a time | 64 of one node |
+| streams at a time | 32 of one node |
+| bytes that wait for the wire | 64 KiB of a tunnel, at either end |
+| unread bytes | 256 KiB of a tunnel; all the tunnels together have less than the 32 MiB of their connection |
+
+The last row keeps the session alive: a reader that hangs stops its own tunnel at 256 KiB and leaves
+room for every other and for the beat. Both ends copy what arrives into one buffer of the tunnel at
+once and open its window only as the reader takes the bytes. So a stream that comes in pieces of a
+byte costs what it weighs once it is copied. Neither end counts small frames: such a count would end
+the session over tunnels that were given up while pieces for them were on their way. The windows bound
+what a hostile node can make the panel keep; the frames not yet copied cost their headers on top.
+
+The panel and the node both count operations and streams, and the node waits a second for a place,
+because the panel may have closed a tunnel that the node has not let go of yet. A tunnel that was
+ended and dropped keeps its place at the panel until the end of the other side has come, for at most
+ten seconds. When that end came first, the place at the panel is free at once, because nothing tells
+the panel any more when the node is through. While the product is slow to take the rest, the node
+still holds its place for up to ten seconds, so the 33rd stream may be `Busy` by the word of the node.
+
+The panel may give up any number of tunnels, also while the wire stands still. It remembers each for a
+minute, longer than anything the node sent before it knew can be on its way, but no more than 65536 at
+a time: while it remembers that many, those given up next are forgotten at once. What still comes for
+a tunnel that nobody remembers is a fault of the node, and after 1024 faults, counted over its whole
+life, the session ends.
 
 ## Who calls the agent
 
@@ -139,6 +354,7 @@ request says. The uid comes from the operating system (`SO_PEERCRED`) and is com
 | the same account on a node, a host where `/etc/keel/node.yaml` exists | `link`, the service that carries the calls of the panel | the same |
 | root | `console` | reads and the operations kept for the console |
 | any other uid | nobody | nothing: the connection is closed and the refusal written to the journal |
+| no peer: a duty of a product, inside the agent | `agent` | the operations of that product but streams and those kept for the console, and the built-in reads ([Duties and tools](#duties-and-tools)) |
 
 The admitted account is compared first, so an agent whose admitted account is root itself, as in a
 test, has a kernel and no console. `keel privileged` looks for the file once, when it starts
@@ -149,9 +365,9 @@ the kernel: the agent sees one uid and cannot tell the service from the panel wh
 A call outside the table is refused with `host.error.policy` before the policy of the product is
 read, before any lock and before the handler. The records of operations, the late ones included, and
 of frames the agent cannot read carry the caller beside `peer_uid`, the uid that connected, as
-`caller=kernel`, `link` or `console`; the records of a refused uid, of the processes ended with an
-account and of the end of a software job have no such field. The `actor` is still what the request
-claims.
+`caller=kernel`, `link`, `console` or `agent`, the last with the uid of the agent itself; the records
+of a refused uid, of the processes ended with an account and of the end of a software job have no
+such field. The `actor` is still what the request claims.
 
 A handler reads who connected from `AgentScope::caller()`. `caller_uid()` does not tell that: it is
 always the uid of the admitted account, at the console too, so a file handed to it can be read by the
@@ -215,15 +431,437 @@ refused with `host.error.policy`, so a block that is not to fail there takes tha
 
 ## What a node knows
 
-Written with its step.
+A host is a node while `/etc/keel/node.yaml` exists. The file is root's, mode 0600, and enrolling the
+node writes it. The service of the link is not root: systemd hands it a copy (`LoadCredential=`), and
+it cannot change the file:
+
+```yaml
+version: 1
+panel: panel.example.net:1501
+ca: sha256:<64 hex digits>
+instance: null
+node: null
+release_key: null
+```
+
+`panel` is the address the node calls and `ca` the fingerprint of the authority it trusts;
+`instance` and `node` are the numbers of the installation and of this node, empty until an
+administrator has approved it; `release_key` is a path to the key of a rehearsal channel. The agent
+uses `node` alone, and never reads the identity of the node: keys, certificates, the number of the
+session and its proof belong to the link.
+
+**The agent reads the file once, when `keel privileged` starts.** Whoever writes, changes or removes
+it restarts that service, or the agent goes on as what it was. A file that is there and is not
+understood keeps the agent from starting: a version other than 1, a field it does not know, a number
+that is not one or is not in capitals, an empty file, a symbolic link. It must not take itself for
+the server of a panel, where no call has to name a node. A node without a number has the file above,
+with `null` in place of the numbers.
+
+### The number in a call
+
+The request has an optional field `node`. The kernel never sends it to its own server, so a frame
+there is what it was before there were nodes.
+
+| Caller | `node` in the request |
+|--------|-----------------------|
+| `kernel`, `console` | absent |
+| `link` | the number of this node; it may be absent in `host.node.facts` and `host.panel.seen` alone |
+
+Anything else is refused with `host.error.policy`, and so is every call that has to name the node
+while the node has no number yet. This is the first thing checked, before what the caller may do, the
+policy, the locks and the handler, so a call that reached the wrong server does nothing there. The
+journal carries `node=` in the records of operations, of unreadable frames, of the processes an
+operation ended, of a software job that ended and of a duty that panicked. That number is the node's
+own, from the file; a foreign one appears only in the `detail` of the refusal.
+
+### Operations of the agent itself
+
+Two built-in operations need no section of a product and no readable policy, because they are how a
+node in trouble is seen at all. An argument they do not know is ignored, unlike in every other
+operation, so a newer panel can tell an older node more. Neither is ever removed and no field changes
+its meaning. They take no lock of the host. `host.panel.seen` comes every ten seconds or so, so an
+answered one is not written to the audit journal unless it revokes the node or is the first to take
+the revocation back; a refused or a failed one always is.
+
+| Operation | Callers | Arguments and answer |
+|-----------|---------|----------------------|
+| `host.node.facts` | `link`, `console`; the console of a server that is not a node too | none; the facts below |
+| `host.panel.seen` | `link`, `kernel` | `{ recordedAt, term }` after the panel has written the node down in its database, or `{ revoked: true }`; answers `{}` |
+
+| Fact | What it says |
+|------|--------------|
+| `run` | a new number for every start of the agent |
+| `bootId`, `uptimeMs` | which boot of the server this is and how long it lasts |
+| `version`, `previous` | the version of the agent that answers, and the one `bin/previous` points at |
+| `arch`, `os`, `host` | the architecture, the name of the system and the name of the host |
+| `ops` | every operation of the agent, built in and contributed, in alphabetical order |
+| `policyError` | why the policy was not read, `null` when it was |
+| `trial`, `held`, `lastUpdate` | what `trial.json`, `held.json` and `last.json` in `/var/lib/keel-agent/update` say: `{ version, from, armedAt }`, `{ version, by, at }`, `{ order, from, to, outcome, reason, at }`; `null` without the file, and empty fields when it is there and cannot be read |
+
+What cannot be found out is `null`. A text is one line of at most 256 characters. Times are
+milliseconds since 1970, here and in the files.
+
+### The last contact
+
+The link calls `host.panel.seen` when the panel says that it has recorded the node, not when a packet
+arrives: a panel whose database is down is no contact. The agent keeps the last one in memory and in
+`/var/lib/keel-agent/contact.json`, mode 0600, and neither reads nor writes it where somebody else could
+have put it: the rule of the directory is in "The key of the agent" of [06-host.md](06-host.md).
+
+```json
+{ "version": 1, "recordedAt": 1800000000000, "bootId": "…", "uptimeMs": 86400000, "term": 3, "revokedAt": null }
+```
+
+`{ revoked: true }` sets `revokedAt` unless it is set already, and the next `recordedAt` clears it.
+The file is replaced whole, once a minute at most and at once when `revokedAt` changes; when it cannot
+be written the call answers `host.error.io`, the memory has the contact all the same, and the next
+call writes again. A file that cannot be read when the agent starts counts as no contact, with an
+error in the journal.
+
+A handler asks `AgentScope::contact()`. Its `age` is counted by the uptime from the call of
+`host.panel.seen` while the server has not been restarted since, so a clock that jumps does not change
+it. After a restart the clock is all there is: the `age` is what it says since `recordedAt`, too
+little when the clock is behind, and nothing when it has gone back behind `recordedAt`. `connected()`
+is true for a contact of this boot not older than a minute and not revoked. `is_of_this_boot()` tells
+the two ages apart: a product that acts on the `age` alone, and stops or frees something for it, asks
+that first, since after a restart the `age` is only what the clock of the node says. On a node there is always
+an answer, an empty one before the first contact. On a server that is not a node the answer is `None`
+until something there calls `host.panel.seen`.
+
+### A policy that cannot be read
+
+On the server of the panel the agent does not start without its policy, as before. A node starts: the
+panel must be able to see what is wrong with it. It answers the two operations above and refuses every
+other one with `host.error.policy` and the reason, which `policyError` carries too. The policy is
+read at the start, so after mending it `keel privileged` is restarted.
+
+### A caller that has left
+
+A call that has to wait for its turn is dropped when its caller closes the connection, or only its
+sending half: while the agent looks up what the call works on, while it waits for that, and each time it
+begins again because that changed meanwhile. A call that finds what it works on free the first time has
+not waited, and it is done and answered whatever its caller has closed. The handler of a dropped call
+never runs, nothing is answered, and the journal has `outcome=abandoned` with what the call `awaited`.
+Without this a command given up by the panel would run minutes later, after whatever the panel decided
+instead. An operation that has begun is not stopped: it goes on to its end and is recorded as ever. A
+request sent behind a waiting one on the same connection is kept for its turn and goes with the connection. The agent keeps no more than one line of the largest size, 1 MiB,
+behind a call that waits: past that the call is refused with `host.error.frame`, its handler never
+runs, and the connection is closed.
+
+### In the status
+
+`keel agent status` prints the facts as the agent tells them and the rest from the files, so most of
+it is there when the agent does not answer: under `link` the number and the panel, what the service
+of the link wrote about its connection (`/var/lib/keel-link/state.json`), the last contact, at most a
+minute behind the memory of the agent, and a revocation; then `trial`, `held`, the last update, and
+whether the `policy` was read. Beside `versions` it names the version of the agent that answers when
+that is not `bin/current`, which means the service was not restarted.
 
 ## Duties and tools
 
-Written with its step.
+An `AgentOp` runs when somebody calls it. Three more contributions of a product live in the agent and
+need no caller, which is how a node goes on looking after itself while the panel is out of reach.
+
+### AgentDuty: work by the clock
+
+```rust
+r.contribute(AgentDuty::every("vm", "vm.machine.tend", Duration::from_secs(30), tend));
+
+fn tend(agent: &dyn AgentSelf) {
+    let connected = agent.scope().contact().is_some_and(|contact| contact.connected());
+    if !connected && !agent.stopping() {
+        let _ = agent.call("vm.machine.look", json!({}));
+    }
+}
+```
+
+The agent has one thread for the duties of all products, but for those that ask for one of their own
+with `.apart()`. A duty is called first when the agent starts, then every period counted from the
+beginning of its last call; it is never called beside itself, nor beside another duty of the common
+thread, and a call that took longer than the period is followed by the next at once, not by the ones
+that were missed. The period is more than nothing and at most a year, and two duties of a product
+under one name stop the agent at its start. So a slow duty delays the rest of the common thread: long
+work belongs in a job, which an operation starts and the duty calls. When a duty is kept apart and
+when it is not is in "Duties" of [06-host.md](06-host.md#duties).
+
+| `AgentSelf` | What a duty gets |
+|-------------|------------------|
+| `scope()` | what a handler gets, `caller()` being `Agent`, except `jobs()`, which answers `host.error.unavailable`: a job belongs to the operation that holds the lock of its object |
+| `call(op, args)` | the operation, exactly as if it came through the socket: what the caller may do, the policy, the lock, the time limit and the audit journal are the same |
+| `uptime()` | how long the server is up; it does not jump with the clock |
+| `stopping()` | true when the agent is about to end |
+
+`call` reaches the operations of the product of the duty, those whose policy class its section in
+`agent.yaml` has, and the built-in reads. An operation kept for the console, a stream, a built-in
+change and `host.panel.seen` are refused with `host.error.policy`. A number of an operation that the product keeps in its own journal
+therefore works here as it does for the panel: the same number is done once, whoever sends it. The
+audit journal has `caller=agent`, the name of the duty as `actor`, `level=service`, and one
+`request_id` for everything one call of the duty did.
+
+`scope().policy()` is the class of `agent.yaml` named like the product, `vm` for `vm`; `.policy(class)`
+names another, as for an operation. A duty whose product has no section or no such class on this
+host is not called, and neither is any while the policy of a node cannot be read; the journal says so
+once, at the start.
+
+A duty that panics leaves `outcome=panicked` with the message in the audit journal and is called again
+after its period.
+
+When the agent stops, `stopping()` turns true, a call that waits for its lock is given up with
+`host.error.unavailable`, and no other begins; one that has begun goes on to its end. The agent waits
+five seconds for the duties in progress, for all of them together, and then ends without those that
+did not return, so a duty looks at `stopping()` between its steps and leaves nothing that a sudden end
+would break. The callers of the socket gain nothing from that wait: their calls that wait for a lock
+are given up as if the caller had left, and a connection ends when no operation is running for it.
+
+### AgentTool: a program of the product
+
+A product that has something to run as a temporary user (see "Jobs" in `06-host.md`) does not carry a
+second binary. It names a program inside `keel`:
+
+```rust
+r.contribute(AgentTool::new("vm.carry", carry));
+
+agent.jobs().start(
+    &AgentJob::tool("copy-17", "vm.carry", limits)
+        .args(["send"])
+        .file("disk", disk, JobFileMode::ReadOnly)
+        .socket("peer", "/run/keel-link/peer.sock"),
+)?;
+```
+
+The job runs `keel agent-tool vm.carry send`, a hidden command that starts nothing of the platform: no
+configuration is read and no database is opened. The program reads its arguments after its name, its
+files and sockets from descriptor 3 on, in the order the job names them, and its secrets from
+`CREDENTIALS_DIRECTORY`. Its exit code is the exit code of the job. A name the binary does not carry
+ends with 64. A name is a lowercase letter, then lowercase letters, digits, `.`, `_` and `-`, at most
+63 together; a name that is not, or one contributed twice, stops the agent at its start.
+
+The agent takes the binary from `bin/current` when the job starts and gives systemd the path of that
+version, so an update does not change a job in progress. `start` with the same id after the update is
+still the same job, because what is compared is the name of the program and not its version. Without
+`bin/current` the start answers `host.error.unavailable`.
+
+`.socket(name, path)` connects the job to a listening socket it could not open itself: systemd connects
+as root, and the listener sees uid 0. For many sockets of a host that is as good as being root: the
+agent would take the job for the console, and a container engine or systemd does what root asks. All of
+them belong to root in a directory of root, so the owner does not tell a harmless socket from one of
+these, and a list of the dangerous ones would miss the next. The policy therefore names the directories
+a socket may lie in, `tools.job_sockets` ([06-host.md](06-host.md#policy-agentyaml)), and by default it is
+`/run/keel-link` alone. The directory of the socket has to be one of them, compared by its whole path; a
+socket anywhere else, one of root's own included, is refused before the agent looks at it.
+
+The agent opens the directory of the socket and then the socket in it, following no link in any part of
+the path, looks at what it has opened and hands over the descriptor, as it does with a file. A name that
+leads elsewhere a moment later changes nothing: the job talks to the socket that was looked at. For the
+same reason the directories further up are not looked at. The directory and the socket belong to one
+account, which is root or the one the agent admits, so the `RuntimeDirectory=` of a service that runs as
+`keel` will do once the policy names it, and that of any other service will not; the directory is writable by
+that account alone, and the socket has no second name. Anything else is `host.error.args`. A listener
+that starts again makes another socket, and a job that is about to start may still hold the old one: its
+start then fails, and it is started again.
+
+### AgentHold: why a node is busy
+
+```rust
+r.contribute(AgentHold::new("vm", |scope| machines_of(scope)));
+```
+
+A hold answers with the reasons its product has for keeping the node as it is, one line each, or with
+nothing. The agent gathers them where a node is about to be enrolled, emptied or let go. A product that
+fails or panics counts as a reason, and so do a policy that cannot be read, a section in `agent.yaml`
+without the class of the hold and a product without a section: nobody knows then that the node is
+empty. The binary carries every product, so a node whose `agent.yaml` leaves out one that keeps
+something on hosts is held by it until somebody adds the section. A hold has no `jobs()` either, and
+`caller()` is `Agent`.
+
+Whoever asks says how long it waits. The products are asked at once, each on a thread of its own, and
+one that has not answered by then counts as a reason too; its thread ends when the product returns. An
+operation that asks waits for less than its own limit of time, so that the caller hears the reason and
+not a timeout. A hold is asked without a lock, and its answer is about the moment it was given.
 
 ## A call on a node
 
-Written with its step.
+A module sends an operation to a node with the same client as to the server of the panel:
+
+```rust
+host.node(machine.node_id)
+    .on(Origin::new("vm", call.principal(), call.request_id()))
+    .op::<StartArgs, Started>("vm.machine.start", &args)
+    .await
+```
+
+`node(id)` puts the node into `Origin`; `Origin::at(id)` does the same by hand, and `Origin::node()`
+reads it. What a function may do with a node is in [06-host.md](06-host.md), "Choosing the node".
+
+The way of an operation and the audit are two lines of a function, `host.node(id)` and
+`call.on_node(id)`. The executor cannot write the second one itself: `Origin` carries the names of the
+caller and no handle of its call, and the audit event is closed before the hooks of `after_commit`,
+where most operations of a change are sent. So a function names its nodes before it returns.
+
+One executor carries every operation and picks its way by the node:
+
+| `Origin` | The way |
+|----------|---------|
+| no node | the socket of the agent on this server, as before there were nodes; the link is not asked |
+| a node, and `NodeLinks` answers `Local` | the same socket and the same frame, without a number: this is the server the panel runs on |
+| a node, and `NodeLinks` answers `Remote` | a tunnel, and the same frame with `node` in it |
+| a node, and no module provides `NodeLinks` | none: `host.error.unreachable` |
+
+`NodeLinks` lives in the hidden `keel_sdk::system`. The module that holds the connections of the nodes
+provides it, and the module `host` looks for it when it is attached. `open(node, op, args, call)`
+answers before anything is sent, so it is the place for every reason not to send: the node is not
+connected, its limit of tunnels is reached, its agent has no such operation, or it is in doubt.
+`call` says whether the operation answers with a line or with a stream, `other` in `Remote` is the
+version of the agent when it is not the version of the panel. A route is good for one operation.
+
+A request to a node is one line of at most 1 MiB, the most an agent reads. A longer one is refused with
+`host.error.args` before `NodeLinks` is asked, whether the node is this server or another.
+
+### What an error means for a repeat
+
+The executor never sends an operation twice. When the call named a node, each of its errors has the
+parameter `node`, the number that was asked for, and `outcome` tells what a caller may do:
+
+| `outcome` | When | A caller may |
+|-----------|------|--------------|
+| `none` | the operation did not begin and will not. Either nothing of the request was sent: it is longer than a request may be, `NodeLinks` gave no tunnel (`host.error.unreachable`, `host.error.busy`, `host.error.outdated`, `host.error.frozen`), the tunnel or the socket took no byte, or the limit passed before that. Or the agent had the request and refused it before the handler: `host.error.busy`, and `host.error.outdated` of an agent of another version | send it again, now or later |
+| `unknown` | at least a byte was sent and no answer that can be read came: `host.error.unreachable`, `host.error.timeout`, `host.error.frame`; the agent itself answered `host.error.timeout`, so the operation goes on without its caller | repeat a read; repeat a change only under the same number of the operation, which the node remembers |
+| absent | the agent answered, with the key of its refusal or of what went wrong | go by the key; this answer is final |
+
+An answer without its line break is a connection that ended, however whole it looks, and never an
+empty answer. A request that was cut is unknown too: the agent may have got all of it but the line
+break. A node that is the server of the panel tells the same `outcome`, so a caller has one rule for
+both. The wrappers of the client that read a failure out of an answer, a service that was not
+reloaded and a job of the software that failed, add `node` to it as well and no `outcome`: that
+answer is final. `follow_software` asks a node for the progress of a job again when it is
+`host.error.busy`, for as long as when it is unreachable, because the job goes on. A call that named
+no node has neither parameter: its errors are what they were before there were nodes. Only the
+executor writes `outcome` and `node`; what a node says about them is not read, and a node that
+answers with a key only the panel uses, such as `host.error.frozen`, gets `unknown`.
+
+`node` and `detail` are for an administrator. A client knows nothing of nodes, so a function open to
+clients puts an error of its own in the place of one of the executor.
+
+`timeout_seconds` of the section `host`, 60 by default, is one limit for all of it: the way to the
+node, the request, the turn of a long answer and the answer. The operations that are waited for longer
+on the server of the panel, the copies of databases and what is asked for with `Host::long_op`
+([06-host.md](06-host.md#keel-host--the-client-side)), are waited for as long on a node; only the way
+to it still has the common limit. Neither limit measures the life of a stream.
+
+A call that is dropped, because its task was cancelled, its caller gave up or the panel drains, drops
+its tunnel. The node closes the socket of its agent, and the agent takes that for a caller that has
+left: an operation that still waits for its lock is never begun, and one that has begun is not
+interrupted and goes on to its end ([A caller that has left](#a-caller-that-has-left)). Before the
+answer the executor never closes its sending half alone, because the agent would take that for the
+same.
+
+### Another version
+
+During an update the panel and the agent of a node are of different versions. When `other` names one
+and the agent answers `host.error.unknown_op`, `host.error.args` or `host.error.frame`, the call fails
+with `host.error.outdated`, code `unavailable`, with `op` and `version` beside `node`. The agent gives
+all three before the handler runs, so nothing was done, and the operation can wait for the update of
+the node instead of failing for good. For the same reason a handler that answers `host.error.args`
+itself does so before it changes anything. Between equal versions the three stay what they are, a
+mistake in the call.
+
+`host.error.frozen`, code `unavailable`, is the answer for a node in doubt ([Doubt](#doubt)): only an
+operation contributed as an `AgentOp` whose `access` is a read, and which is not a stream, is sent to
+it.
+
+### What is taken from a node
+
+A node may be taken over, so its answer is read with limits:
+
+| What | Limit | Past it |
+|------|-------|---------|
+| the answer of an operation | 4 MiB, one line | `host.error.frame`, `unknown` |
+| the answer that opens a stream | 64 KiB, one line | `host.error.frame`, `unknown` |
+| the key of an error | 1 to 128 of `a-z`, `0-9`, `_` and `.` | `host.error.frame`, `unknown` |
+| the `detail` of an error | 4 KiB | cut to 4 KiB, with `…` at its end |
+
+An agent does not shorten a `detail`: it may be all that a tool wrote to its standard error. So a long
+one is no fault of the node, and the refusal keeps its key and stays final. The key and the `detail` of
+a job of the software that failed on a node are held to the same limits.
+
+Reading stops at the limit. An answer longer than 64 KiB waits for its turn after its first 64 KiB:
+of one node one such answer at a time is read and parsed, because a parsed answer takes many times its
+length in memory. Other nodes and short answers do not wait for it.
+
+A stream begins right behind the line break of the answer, and the bytes that came together with the
+line belong to it. The end of a stream does not tell a finished transfer from a broken one: whoever
+sends data of a known length compares the length itself.
+
+### Nodes in a test
+
+`keel_testkit::FakeNodes` provides `NodeLinks` without a network, over real agents:
+
+```rust
+let nodes = FakeNodes::new();
+let [first, second, third] = [FIRST_POLICY, SECOND_POLICY, THIRD_POLICY].map(|policy| {
+    let node = Id::generate();
+    nodes.agent(node, policy);
+    node
+});
+let harness = Harness::new()
+    .module(&keel_host::MODULE)
+    .module(&PROBE)
+    .agent(PANEL_POLICY)
+    .nodes(&nodes)
+    .boot()
+    .await;
+let socket = nodes.unplug(second).expect("the node was there");
+nodes.cut_after(third, 100);
+nodes.plug(second, socket);
+```
+
+A boot starts one real agent for every `agent(node, policy)` whose agent does not run yet, with the
+operations of the composition and a policy and directories of its own, as the agent of that node; the
+agent of `Harness::agent` stays the one of the server of the panel. `FakeNodes` is a handle: its clones
+are the same nodes, and it goes on steering them while the harness runs.
+
+The nodes belong to `FakeNodes` and not to the harness, so they outlive the panel. A second harness
+that is given the same `FakeNodes` finds them as they were: the same agents with the operations of the
+composition that started them, the same directories, and a node that was pulled out is still out.
+A node named between the two boots is started by the second one.
+
+```rust
+let (instance, key) = (harness.instance(), harness.key().clone());
+let database = harness.stop().await;
+let harness = Harness::new()
+    .instance(instance)
+    .key(key)
+    .database(database)
+    .module(&keel_host::MODULE)
+    .module(&PROBE)
+    .agent(PANEL_POLICY)
+    .nodes(&nodes)
+    .boot()
+    .await;
+```
+
+The agents stop and their directories are deleted when the last owner is gone: every clone of
+`FakeNodes`, and every harness and executor that has one. They run on the runtime of the test that
+booted them and end with it.
+
+A tunnel behaves as one of the link does ([Tunnels](#tunnels)). Its reader gets a clean end only when the
+agent or the product ended its side; after `unplug`, `cut_after` or any other break it gets what had
+arrived and then an error. A product that ended its output still gets what the panel sends, and the
+same ten seconds end what nobody goes on with. The tunnels are not counted: `busy` stands for a node
+that has no place left.
+
+| Method | What it does |
+|--------|--------------|
+| `agent(node, policy)` | the next boot starts an agent with this policy on the node; one that runs stays, and another policy for it is a panic |
+| `plug(node, socket)` | the node is reached at this socket: any agent, one a test has written too |
+| `unplug(node)` | pulls the node out, breaks its open tunnels and answers its socket, for `plug` later |
+| `local(node)` | the node is the server of the panel |
+| `cut_after(node, bytes)` | every later tunnel breaks after so many bytes, both directions counted together; `None` ends that |
+| `version(node, version)` | the agent of the node is of another version than the panel; `None` is the same version |
+| `doubt(node, true)` | the node is in doubt until `doubt(node, false)` |
+| `busy(node, true)` | the node gives no tunnel, `host.error.busy` before anything is sent, until `busy(node, false)` |
+
+`crates/host/tests/nodes.rs` is an example with three nodes.
 
 ## The registry
 

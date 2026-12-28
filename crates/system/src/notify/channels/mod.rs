@@ -9,12 +9,14 @@ use keel_sdk::serde_json;
 use keel_sdk::system::SecretCipher;
 
 use super::entity::channel;
+use crate::present::present;
 
 pub const ERROR_KIND_UNAVAILABLE: &str = "notify.error.channel_kind_unavailable";
 pub const ERROR_KIND: &str = "notify.error.channel_kind";
 pub const ERROR_CONFIG: &str = "notify.error.channel_config";
 pub const ERROR_EMAIL_MISSING: &str = "notify.error.channel_email_missing";
 pub const ERROR_ID: &str = "notify.error.id";
+pub const ERROR_PASSWORD_AGAIN: &str = "notify.channel.error.password_again";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
@@ -93,10 +95,11 @@ pub struct EmailInput {
     #[schemars(range(min = 1, max = 65535), extend("x-keel" = json!({ "check": "port" })))]
     pub port: u16,
     #[serde(default)]
-    pub security: Security,
-    #[serde(default)]
-    #[schemars(length(max = 256))]
-    pub username: Option<String>,
+    #[schemars(with = "Security", extend("default" = "none"))]
+    pub security: Option<Security>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<String>", length(max = 256))]
+    pub username: Option<Option<String>>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" })))]
     pub password: Option<Secret>,
@@ -149,17 +152,35 @@ impl StoredEmail {
         previous: Option<&StoredEmail>,
         cipher: &dyn SecretCipher,
     ) -> Result<Self> {
-        let password = match &input.password {
-            Some(password) if !password.expose().is_empty() => {
-                Some(cipher.seal(password.expose().as_bytes())?)
+        let security = input
+            .security
+            .or_else(|| previous.map(|stored| stored.security))
+            .unwrap_or_default();
+        let username = match &input.username {
+            Some(named) => named.clone().filter(|name| !name.is_empty()),
+            None => previous.and_then(|stored| stored.username.clone()),
+        };
+        let given = input
+            .password
+            .as_ref()
+            .filter(|password| !password.expose().is_empty());
+        let kept = previous.and_then(|stored| stored.password.clone());
+        let moved = previous.is_some_and(|stored| {
+            !stored.host.eq_ignore_ascii_case(&input.host) || stored.port != input.port
+        });
+        let password = match given {
+            Some(password) => Some(cipher.seal(password.expose().as_bytes())?),
+            None if moved && kept.is_some() && username.is_some() => {
+                return Err(KeelError::validation(ERROR_PASSWORD_AGAIN).field("email.password"));
             }
-            _ => previous.and_then(|stored| stored.password.clone()),
+            None if moved => None,
+            None => kept,
         };
         Ok(Self {
             host: input.host.clone(),
             port: input.port,
-            security: input.security,
-            username: input.username.clone().filter(|name| !name.is_empty()),
+            security,
+            username,
             password,
             from: input.from.clone(),
             to: input.to.clone(),
@@ -261,8 +282,8 @@ mod tests {
         EmailInput {
             host: "mail.example.org".into(),
             port: 587,
-            security: Security::Starttls,
-            username: Some("keel".into()),
+            security: Some(Security::Starttls),
+            username: Some(Some("keel".into())),
             password: password.map(Secret::new),
             from: "keel@example.org".into(),
             to: "ops@example.org".into(),
@@ -311,6 +332,50 @@ mod tests {
                 .expect("nothing to open")
                 .is_none()
         );
+        let silent = EmailInput {
+            security: None,
+            username: None,
+            ..input(None)
+        };
+        let kept = StoredEmail::seal(&silent, Some(&sealed), &Reversing).expect("seals");
+        assert_eq!(kept, sealed);
+        let same = EmailInput {
+            host: "MAIL.example.org".into(),
+            ..silent.clone()
+        };
+        let same = StoredEmail::seal(&same, Some(&sealed), &Reversing).expect("seals");
+        assert_eq!(same.password, sealed.password);
+        for (host, port) in [("other.example.org", 587), ("mail.example.org", 25)] {
+            let moved = |username, password: Option<&str>| {
+                let moved = EmailInput {
+                    host: host.into(),
+                    port,
+                    username,
+                    password: password.map(Secret::new),
+                    ..silent.clone()
+                };
+                StoredEmail::seal(&moved, Some(&sealed), &Reversing)
+            };
+            for password in [None, Some("")] {
+                let refused = moved(None, password).expect_err("the password stays here");
+                assert_eq!(refused.key(), ERROR_PASSWORD_AGAIN);
+                assert_eq!(refused.field_path(), Some("email.password"));
+            }
+            let given = moved(None, Some("another")).expect("seals");
+            assert_eq!(given.password.as_deref(), Some("sealed:rehtona"));
+            assert_eq!(moved(Some(None), None).expect("seals").password, None);
+        }
+        let first = StoredEmail::seal(&silent, None, &Reversing).expect("seals");
+        assert_eq!((first.security, first.username), (Security::None, None));
+        for name in [None, Some(String::new())] {
+            let cleared = EmailInput {
+                security: Some(Security::None),
+                username: Some(name),
+                ..input(None)
+            };
+            let cleared = StoredEmail::seal(&cleared, Some(&sealed), &Reversing).expect("seals");
+            assert_eq!((cleared.security, cleared.username), (Security::None, None));
+        }
         let text = serde_json::to_value(&sealed).expect("serialises");
         assert_eq!(text["password"], json!("sealed:2retnuh"));
         assert!(text.get("hasPassword").is_none());

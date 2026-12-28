@@ -2,22 +2,28 @@ use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use keel_host_agent::{Access, Caller, Failure, Operation, OperationCall, Template};
+use keel_host_agent::{
+    Access, Caller, Duty, DutyCall, Failure, Hold, Operation, OperationCall, Template,
+};
 use keel_kernel::loader::BootError;
 use keel_sdk::serde_json::Value;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentCommand, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
-    ConfigTemplate, JobState,
+    AgentAccess, AgentCaller, AgentCommand, AgentContact, AgentDuty, AgentHold, AgentJob,
+    AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentTool, ConfigTemplate, JobState,
 };
 
 use crate::backup::throwaway_key;
 use crate::error::Error;
 use crate::runtime::Runtime;
 
+#[derive(Default)]
 pub(crate) struct Catalogue {
     pub(crate) operations: Vec<Operation>,
     pub(crate) templates: Vec<Template>,
     pub(crate) commands: Vec<AgentCommand>,
+    pub(crate) duties: Vec<Duty>,
+    pub(crate) holds: Vec<Hold>,
+    pub(crate) tools: Vec<AgentTool>,
 }
 
 impl Runtime {
@@ -40,6 +46,9 @@ impl Runtime {
                 .collect(),
             templates: contributions.of::<ConfigTemplate>().map(template).collect(),
             commands: contributions.of::<AgentCommand>().cloned().collect(),
+            duties: contributions.of::<AgentDuty>().cloned().map(duty).collect(),
+            holds: contributions.of::<AgentHold>().cloned().map(hold).collect(),
+            tools: contributions.of::<AgentTool>().cloned().collect(),
         })
     }
 }
@@ -72,7 +81,19 @@ impl AgentScope for Scope<'_, '_> {
             Caller::Kernel => AgentCaller::Kernel,
             Caller::Link => AgentCaller::Link,
             Caller::Console => AgentCaller::Console,
+            Caller::Agent => AgentCaller::Agent,
         }
+    }
+
+    fn contact(&self) -> Option<AgentContact> {
+        self.0.contact().map(|contact| {
+            let known = AgentContact::new(contact.recorded_at, contact.age, contact.revoked_at);
+            if contact.this_boot {
+                known.of_this_boot()
+            } else {
+                known
+            }
+        })
     }
 
     fn jobs(&self) -> &dyn AgentJobs {
@@ -107,6 +128,29 @@ impl AgentJobs for Scope<'_, '_> {
 
     fn forget(&self, id: &str) -> Result<(), AgentOpError> {
         self.0.jobs().forget(id).map_err(failed)
+    }
+}
+
+struct Itself<'a, 'b> {
+    call: &'a DutyCall<'b>,
+    scope: Scope<'a, 'a>,
+}
+
+impl AgentSelf for Itself<'_, '_> {
+    fn scope(&self) -> &dyn AgentScope {
+        &self.scope
+    }
+
+    fn call(&self, op: &str, args: Value) -> Result<Value, AgentOpError> {
+        self.call.call(op, args).map_err(failed)
+    }
+
+    fn uptime(&self) -> Duration {
+        self.call.uptime()
+    }
+
+    fn stopping(&self) -> bool {
+        self.call.stopping()
     }
 }
 
@@ -160,6 +204,29 @@ fn refused(error: AgentOpError) -> Failure {
     Failure::new(error.key(), error.detail())
 }
 
+fn duty(duty: AgentDuty) -> Duty {
+    let (product, class, name) = (duty.product(), duty.class(), duty.name());
+    let work = duty.clone();
+    let called = Duty::new(product, class, name, duty.period(), move |call| {
+        work.run(&Itself {
+            call,
+            scope: Scope(call.scope()),
+        });
+    });
+    if duty.is_apart() {
+        called.apart()
+    } else {
+        called
+    }
+}
+
+fn hold(hold: AgentHold) -> Hold {
+    let asked = hold.clone();
+    Hold::new(hold.product(), hold.class(), move |call| {
+        asked.held(&Scope(call)).map_err(refused)
+    })
+}
+
 fn template(template: &ConfigTemplate) -> Template {
     Template::new(template.id(), template.text(), template.check())
 }
@@ -173,8 +240,9 @@ mod tests {
     use std::sync::{Mutex, mpsc};
 
     use keel_host_agent::{Agent, Policy};
-    use keel_sdk::AgentHome;
+    use keel_sdk::chrono::{TimeDelta, Utc};
     use keel_sdk::serde_json::{self, json};
+    use keel_sdk::{AgentHome, JobLimits};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::oneshot;
@@ -183,14 +251,22 @@ mod tests {
     use crate::privileged::{HostPolicy, agent_of};
 
     async fn call(socket: &Path, op: &str) -> Value {
+        called(socket, op, None, Value::Null).await
+    }
+
+    async fn called(socket: &Path, op: &str, node: Option<&str>, args: Value) -> Value {
         let mut stream = UnixStream::connect(socket).await.unwrap();
-        let request = json!({
+        let mut request = json!({
             "id": 1,
             "op": op,
             "actor": { "login": "alice", "level": "user" },
             "request_id": "r",
             "product": "demo",
+            "args": args,
         });
+        if let Some(node) = node {
+            request["node"] = json!(node);
+        }
         stream
             .write_all(format!("{request}\n").as_bytes())
             .await
@@ -207,7 +283,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_operation_of_a_product_keeps_its_access_its_limit_its_jobs_and_its_caller_in_the_agent()
+    async fn an_operation_of_a_product_keeps_its_access_its_limit_its_jobs_its_caller_and_the_contact_in_the_agent()
      {
         let dir = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
@@ -222,7 +298,12 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&getent, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::write(root.join("node.yaml"), "").unwrap();
+        let node = "01J9Q3W6B1R8N5X2K4T7M0V9Z3";
+        fs::write(
+            root.join("node.yaml"),
+            format!("version: 1\npanel: panel.example.net:1501\nca: c\nnode: {node}\n"),
+        )
+        .unwrap();
         fs::write(
             root.join("agent.yaml"),
             format!(
@@ -247,6 +328,17 @@ mod tests {
         let caller = AgentOp::read::<Value, String>("probe.caller", |scope, _| {
             Ok(format!("{:?}", scope.caller()))
         });
+        let contact = AgentOp::read::<Value, Value>("probe.contact", |scope, _| {
+            Ok(scope.contact().map_or(Value::Null, |contact| {
+                json!({
+                    "recorded": contact.recorded_at.map(|at| at.timestamp_millis()),
+                    "age": contact.age.map(|age| age.as_secs()),
+                    "revoked": contact.revoked_at.map(|at| at.timestamp_millis()),
+                    "connected": contact.connected(),
+                    "thisBoot": contact.is_of_this_boot(),
+                })
+            }))
+        });
         let purge = AgentOp::read::<Value, Value>("probe.purge", |_, args| Ok(args)).at_console();
         let socket = root.join("agent.sock");
         let bound = agent_of(HostPolicy {
@@ -256,12 +348,12 @@ mod tests {
             user: "keel",
             templates: &root.join("templates"),
             catalogue: Catalogue {
-                operations: [change, look, caller, purge].map(operation).into(),
-                templates: Vec::new(),
-                commands: Vec::new(),
+                operations: [change, look, caller, contact, purge].map(operation).into(),
+                ..Catalogue::default()
             },
         })
         .unwrap()
+        .kept_in(root.join("opt"), &root.join("state"))
         .bind(&socket)
         .await
         .unwrap();
@@ -270,18 +362,148 @@ mod tests {
             stopped.await.ok();
         }));
 
+        let call =
+            async |socket: &Path, op: &str| called(socket, op, Some(node), Value::Null).await;
+        let facts = called(&socket, "host.node.facts", Some(node), json!({})).await;
+        let ops = facts["data"]["ops"].as_array().unwrap();
+        for op in ["change", "look", "caller", "contact", "purge"] {
+            assert!(ops.contains(&json!(format!("probe.{op}"))), "{facts}");
+        }
         let late = call(&socket, "probe.change").await;
         assert_eq!(late["error"]["key"], "host.error.timeout", "{late}");
         let read = call(&socket, "probe.look").await;
         assert_eq!(read["data"], "host.error.not_found", "{read}");
         let caller = call(&socket, "probe.caller").await;
         assert_eq!(caller["data"], "Link", "{caller}");
+        let unknown = call(&socket, "probe.contact").await;
+        assert_eq!(
+            unknown["data"],
+            json!({ "recorded": null, "age": null, "revoked": null, "connected": false, "thisBoot": false })
+        );
+        let knows_its_boot = cfg!(target_os = "linux");
+        let recorded = (Utc::now() - TimeDelta::hours(1)).timestamp_millis();
+        for (args, revoked) in [
+            (json!({ "recordedAt": recorded, "term": 1 }), false),
+            (json!({ "revoked": true }), true),
+        ] {
+            let seen = called(&socket, "host.panel.seen", Some(node), args).await;
+            assert_eq!(seen["ok"], true, "{seen}");
+            let contact = call(&socket, "probe.contact").await["data"].take();
+            assert_eq!(contact["recorded"], recorded, "{contact}");
+            assert_eq!(
+                contact["age"].as_u64().unwrap() < 3600,
+                knows_its_boot,
+                "{contact}"
+            );
+            assert_eq!(
+                contact["revoked"].as_i64().is_some_and(|at| at > recorded),
+                revoked,
+                "{contact}"
+            );
+            assert_eq!(contact["thisBoot"], knows_its_boot, "{contact}");
+            assert_eq!(
+                contact["connected"],
+                knows_its_boot && !revoked,
+                "{contact}"
+            );
+        }
         let kept = call(&socket, "probe.purge").await;
         assert_eq!(kept["error"]["key"], "host.error.policy", "{kept}");
         let waiting = call(&socket, "probe.change").await;
         assert_eq!(waiting["error"]["key"], "host.error.busy", "{waiting}");
 
         drop(release);
+        stop.send(()).unwrap();
+        agent.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_duty_and_a_hold_of_a_product_are_asked_by_the_agent_with_the_policy_of_their_class()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("agent.yaml"),
+            "policy:\n  products:\n    demo: { classes: { demo: { root: notes }, probe: { root: probes } } }\n",
+        )
+        .unwrap();
+        let (told, heard) = mpsc::channel::<Value>();
+        let work = AgentDuty::every(
+            "demo",
+            "demo.tend",
+            Duration::from_secs(3600),
+            move |agent| {
+                let scope = agent.scope();
+                let limits = JobLimits::new(1 << 30, Duration::from_secs(60));
+                let started = scope.jobs().start(&AgentJob::new("a", "/bin/true", limits));
+                let _ = told.send(json!({
+                    "caller": format!("{:?}", scope.caller()),
+                    "policy": scope.policy(),
+                    "job": started.unwrap_err().key(),
+                    "answer": agent.call("probe.look", json!({ "a": 1 })).unwrap(),
+                    "refused": agent.call("probe.purge", json!({})).unwrap_err().key(),
+                    "up": agent.uptime() > Duration::ZERO,
+                    "stopping": agent.stopping(),
+                    "thread": std::thread::current().name(),
+                }));
+            },
+        )
+        .apart();
+        let kept = AgentHold::new("demo", |scope| Ok(vec![scope.policy()["root"].to_string()]));
+        let broken = AgentHold::new("demo", |scope| {
+            let root = &scope.policy()["root"];
+            Err(AgentOpError::new("vm.error.records", root.to_string()))
+        })
+        .policy("probe");
+        let look = AgentOp::read::<Value, String>("probe.look", |scope, args| {
+            Ok(format!("{:?} {args}", scope.caller()))
+        });
+        let purge = AgentOp::new::<Value, Value>("probe.purge", |_, args| Ok(args)).at_console();
+        let socket = root.join("agent.sock");
+        let agent = || {
+            Agent::new(
+                Policy::load(&root.join("agent.yaml")).unwrap(),
+                fs::metadata(root).unwrap().uid(),
+                root.join("templates"),
+            )
+        };
+        assert_eq!(
+            agent()
+                .held_by([kept, broken].map(hold).into())
+                .holds(Duration::from_secs(60)),
+            [
+                r#""notes""#,
+                r#"the product demo could not tell what it keeps on this host: vm.error.records: "probes""#
+            ]
+        );
+        let bound = agent()
+            .extend([look, purge].map(operation).into(), Vec::new())
+            .unwrap()
+            .duties(vec![duty(work)])
+            .unwrap()
+            .bind(&socket)
+            .await
+            .unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let agent = tokio::spawn(bound.serve(async {
+            stopped.await.ok();
+        }));
+        let heard = tokio::task::spawn_blocking(move || {
+            heard.recv_timeout(Duration::from_secs(60)).unwrap()
+        });
+        assert_eq!(
+            heard.await.unwrap(),
+            json!({
+                "caller": "Agent",
+                "policy": { "root": "notes" },
+                "job": "host.error.unavailable",
+                "answer": r#"Agent {"a":1}"#,
+                "refused": "host.error.policy",
+                "up": true,
+                "stopping": false,
+                "thread": "keel-duty-demo.tend",
+            })
+        );
         stop.send(()).unwrap();
         agent.await.unwrap();
     }

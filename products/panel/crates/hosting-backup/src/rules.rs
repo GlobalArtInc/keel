@@ -6,10 +6,12 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set,
 };
 use keel::sdk::serde_json;
+use keel::types::ErrorCode;
 use keel_system::backup::api::{StorageUse, StorageUser, held, leaving};
 use keel_system::cron::api::{Pace, Timing};
 
 use crate::names;
+use crate::schedules::present;
 use crate::{
     KEEP_DEFAULT, KEEP_MAX, KEEP_REMOTE_DEFAULT, KEEP_REMOTE_MAX, MANAGE, READ, rule, schedule,
 };
@@ -44,21 +46,23 @@ struct RuleEdit {
         extend("x-ui" = json!({ "help": "hosting.backup.help.keepLocal" }))
     )]
     keep_local: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     #[schemars(
+        with = "Option<u32>",
         range(min = 0, max = KEEP_REMOTE_MAX),
         extend("x-ui" = json!({ "help": "hosting.backup.help.keepRemote", "unlimited": false }))
     )]
-    keep_remote: Option<u32>,
-    #[serde(default)]
+    keep_remote: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
     #[schemars(
+        with = "Option<String>",
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "options": STORAGES }),
             "x-ui" = json!({ "help": "hosting.backup.help.storage", "clearable": true })
         )
     )]
-    storage: Option<String>,
+    storage: Option<Option<String>>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -129,24 +133,28 @@ pub(crate) fn edit() -> FunctionDef {
             let now = call.require::<dyn Clock>()?.now();
             let (text, next_at) = names::next_run(&params.timing.expression()?, now)?;
             let keep_local = stored(params.keep_local);
-            let keep_remote = params.keep_remote.map(stored);
-            let storage = params.storage.as_deref();
-            sound(keep_local, keep_remote, storage)?;
+            let away = |row: Option<&rule::Model>| {
+                Away::of(params.keep_remote, params.storage.as_ref(), row)
+            };
             let tx = call.tx()?;
-            if let Some(storage) = storage {
+            let kept = away(rule::of_sites().one(tx).await?.as_ref());
+            sound(keep_local, kept.number, kept.storage.as_deref())?;
+            if let Some(storage) = &kept.storage {
                 hold(tx, storage).await?;
             }
+            let row = rule::of_sites().lock_exclusive().one(tx).await?;
+            kept.refuse_changed(&away(row.as_ref()))?;
             let wanted = rule::ActiveModel {
                 enabled: Set(params.enabled),
                 schedule: Set(text),
                 keep_local: Set(keep_local),
-                keep_remote: Set(keep_remote.unwrap_or(0)),
-                storage_id: Set(params.storage.clone()),
+                keep_remote: Set(kept.number.unwrap_or(0)),
+                storage_id: Set(kept.storage),
                 next_at: Set(next_at),
                 updated_at: Set(now),
                 ..Default::default()
             };
-            let row = match rule::of_sites().lock_exclusive().one(tx).await? {
+            let row = match row {
                 Some(row) => {
                     let id = row.into_active_model().id;
                     rule::ActiveModel { id, ..wanted }.update(tx).await?
@@ -181,6 +189,41 @@ pub(crate) fn timed<'a>(form: Form, when: impl IntoIterator<Item = &'a str>) -> 
     )
     .field("keepRemote")
     .show_if(SHOWN_WITH_A_STORAGE)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Away {
+    pub(crate) number: Option<i32>,
+    pub(crate) storage: Option<String>,
+}
+
+impl Away {
+    pub(crate) fn of(
+        number: Option<Option<u32>>,
+        storage: Option<&Option<String>>,
+        row: Option<&rule::Model>,
+    ) -> Self {
+        let before = row.filter(|row| row.storage_id.is_some());
+        let storage = match storage {
+            Some(named) => named.clone(),
+            None => before.and_then(|row| row.storage_id.clone()),
+        };
+        let number = match number {
+            Some(named) => named.map(stored),
+            None => before
+                .filter(|_| storage.is_some())
+                .map(|row| row.keep_remote),
+        };
+        Self { number, storage }
+    }
+
+    pub(crate) fn refuse_changed(&self, now: &Self) -> Result<()> {
+        if self == now {
+            Ok(())
+        } else {
+            Err(KeelError::new(ErrorCode::Conflict))
+        }
+    }
 }
 
 pub(crate) fn stored(number: u32) -> i32 {

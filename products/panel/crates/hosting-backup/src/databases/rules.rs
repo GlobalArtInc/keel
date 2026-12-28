@@ -17,7 +17,8 @@ use super::making::{SERVER_GONE, known};
 use super::screen::{self, OPTIONS};
 use super::{NAME_MAX, NAMES_MAX, NOT_THERE};
 use crate::backup::Names;
-use crate::rules::{RuleView, STORAGE_MAX, STORAGES, hold, sound, stored};
+use crate::rules::{Away, RuleView, STORAGE_MAX, STORAGES, hold, sound, stored};
+use crate::schedules::present;
 use crate::seat::Voice;
 use crate::{KEEP_MAX, KEEP_REMOTE_MAX, MANAGE, READ, names, rule};
 
@@ -81,21 +82,23 @@ struct Edit {
         extend("x-ui" = json!({ "help": "hosting.backup.help.keepLocal" }))
     )]
     keep_local: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     #[schemars(
+        with = "Option<u32>",
         range(min = 0, max = KEEP_REMOTE_MAX),
         extend("x-ui" = json!({ "help": "hosting.backup.help.keepRemote", "unlimited": false }))
     )]
-    keep_remote: Option<u32>,
-    #[serde(default)]
+    keep_remote: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
     #[schemars(
+        with = "Option<String>",
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "options": STORAGES }),
             "x-ui" = json!({ "help": "hosting.backup.help.storage", "clearable": true })
         )
     )]
-    storage: Option<String>,
+    storage: Option<Option<String>>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -228,8 +231,6 @@ pub(crate) fn edit() -> FunctionDef {
             let now = call.require::<dyn Clock>()?.now();
             let (text, next_at) = names::next_run(&params.timing.expression()?, now)?;
             let keep_local = stored(params.keep_local);
-            let keep_remote = params.keep_remote.map(stored);
-            sound(keep_local, keep_remote, params.storage.as_deref())?;
             let every = params.which == Which::All;
             let ticked: Option<Vec<String>> = params.databases.as_ref().map(|rows| {
                 rows.iter()
@@ -244,22 +245,28 @@ pub(crate) fn edit() -> FunctionDef {
                     .param("database", name)
                     .param("server", server.name.as_str()));
             }
+            let away = |row: Option<&rule::Model>| {
+                Away::of(params.keep_remote, params.storage.as_ref(), row)
+            };
             let tx = call.tx()?;
-            if let Some(storage) = params.storage.as_deref() {
+            let kept = away(rule::of_server(&server.id).one(tx).await?.as_ref());
+            sound(keep_local, kept.number, kept.storage.as_deref())?;
+            if let Some(storage) = &kept.storage {
                 hold(tx, storage).await?;
             }
             let wanted = rule::ActiveModel {
                 enabled: Set(params.enabled),
                 schedule: Set(text),
                 keep_local: Set(keep_local),
-                keep_remote: Set(keep_remote.unwrap_or(0)),
-                storage_id: Set(params.storage.clone()),
+                keep_remote: Set(kept.number.unwrap_or(0)),
+                storage_id: Set(kept.storage.clone()),
                 next_at: Set(next_at),
                 every: Set(Some(every)),
                 updated_at: Set(now),
                 ..Default::default()
             };
             let row = own_row(tx, &server.id, wanted.clone(), now).await?;
+            kept.refuse_changed(&away(Some(&row)))?;
             let chosen: BTreeSet<String> =
                 ticked.unwrap_or_else(|| row.chosen()).into_iter().collect();
             if params.enabled && !every && chosen.is_empty() {

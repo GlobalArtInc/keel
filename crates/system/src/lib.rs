@@ -23,6 +23,13 @@ mod nul;
 pub mod peers;
 #[cfg(feature = "plugins")]
 pub mod plugins;
+#[cfg(any(
+    feature = "auth",
+    feature = "backup",
+    feature = "notify",
+    feature = "settings"
+))]
+mod present;
 #[cfg(feature = "settings")]
 pub mod settings;
 #[cfg(feature = "stats")]
