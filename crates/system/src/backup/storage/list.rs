@@ -340,6 +340,7 @@ pub(super) fn options() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
+            let words = Words::of(&call)?;
             let mut select = Entity::find();
             let limit = if query.values.is_empty() {
                 if !query.search.is_empty() {
@@ -362,12 +363,18 @@ pub(super) fn options() -> FunctionDef {
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
             Ok(Choices {
-                data: rows
-                    .into_iter()
-                    .map(|row| Choice::new(row.id, row.name))
-                    .collect(),
+                data: rows.into_iter().map(|row| choice(&words, row)).collect(),
                 more,
                 total: None,
             })
         })
+}
+
+fn choice(words: &Words, row: Model) -> Choice {
+    let choice = Choice::new(row.id, row.name);
+    if row.encrypt {
+        choice
+    } else {
+        choice.hint(words.say("backup.storage.hint.unsealed", Value::Null))
+    }
 }

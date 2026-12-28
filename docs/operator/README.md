@@ -802,10 +802,13 @@ one copy on this server.
 
 The panel can copy the databases of a PostgreSQL server that is connected to it over the network. Each
 server has a rule of its own, and it is off until you turn it on. An administrator sets it in "Backups",
-"Rules", in the row "Databases on" with the name of the server. The form lists the databases, says which
-of them the panel cannot read and shows the commands for the other server. The copies are listed in
-"Backups", "Copies". The same can be done with commands; the `id` of the server is in the answer of
-`keel ctl hosting.database.server.list`.
+"Rules", in the row "Databases on" with the name of the server. The form lists the databases, says which of
+them the panel cannot read and shows the commands for the other server. It also says how much the databases
+take and how much is free on the disk of this server, and warns about databases it has no command for, about
+databases whose rights were not checked and about a saved storage that has no password. While a storage that
+works has a password, the form of a new rule has the first of them by name chosen and keeps 1 copy of each
+database on this server instead of 3. The copies are listed in "Backups", "Copies". The same can be done
+with commands; the `id` of the server is in the answer of `keel ctl hosting.database.server.list`.
 
 This server needs `pg_dump` that is not older than the other server:
 

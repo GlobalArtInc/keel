@@ -27,6 +27,7 @@ const NO_NAMES: &str = "hosting.backup.database.rule.error.names";
 const EVERY_NIGHT: &str = "0 1 * * *";
 const EVERY_HOUR: &str = "0 * * * *";
 const KEEP_HERE: i32 = 3;
+const KEEP_HERE_BESIDE_A_STORAGE: i32 = 1;
 const KEEP_THERE: i32 = 30;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -110,7 +111,7 @@ pub(super) struct ServerRule {
     which: Which,
     databases: Vec<Tick>,
     #[serde(flatten)]
-    rule: RuleView,
+    pub(super) rule: RuleView,
     error: Option<String>,
     error_at: Option<DateTime<Utc>>,
 }
@@ -168,6 +169,29 @@ impl ServerRule {
 
 pub(super) async fn viewed<P>(call: &Call<P>, server: RemoteServer) -> Result<ServerRule> {
     let saved = rule::of_server(&server.id).one(call.db()).await?;
+    shown(call, server, saved).await
+}
+
+pub(super) async fn offered<P>(
+    call: &Call<P>,
+    server: RemoteServer,
+    beside: Option<String>,
+) -> Result<ServerRule> {
+    let saved = rule::of_server(&server.id).one(call.db()).await?;
+    let is_new = saved.is_none();
+    let mut view = shown(call, server, saved).await?;
+    if is_new && beside.is_some() {
+        view.rule.keep_local = KEEP_HERE_BESIDE_A_STORAGE;
+        view.rule.storage = beside;
+    }
+    Ok(view)
+}
+
+async fn shown<P>(
+    call: &Call<P>,
+    server: RemoteServer,
+    saved: Option<rule::Model>,
+) -> Result<ServerRule> {
     let mut view = ServerRule::of(call, server, saved).await?;
     if view.rule.storage.is_none() {
         view.rule.keep_remote = KEEP_THERE;
