@@ -176,11 +176,17 @@ product → libraries and modules → SDK → kernel → types
 
 The kernel imports neither `keel-system` nor `keel-host`.
 
+`keel-words` is no layer: an empty crate without dependencies whose build script writes the
+dictionaries git does not hold before any crate compiles them
+([development notes](../development/README.md#the-words)). The crates with dictionaries that
+depend on no other such crate, `keel-kernel`, `keel-system`, `keel-host` and `keel-dbclient`,
+depend on it, and every other crate with dictionaries reaches it through one of them.
+
 | Layer | Crates / packages | Explicitly excluded |
 |-------|-------------------|---------------------|
 | L1 Kernel | `keel-types`, `keel-kernel` | passwords and sessions, tasks, notifications, updates, plugins, any OS operation, minijinja, gRPC, Kafka, knowledge of a "node", a "service" or a "tariff" |
 | L2 SDK | `keel-sdk` (plus the hidden `keel_sdk::system` for system modules), `keel-testkit`, which a module's tests see as part of the SDK although it links `keel-kernel` to boot the module in process | implementations: the SDK knows nothing about axum, the Postgres pool or cookies |
-| L3 System modules | `keel-system`: one crate, one cargo feature per module; depends only on `keel-sdk` and, for the module `backup`, on `keel-storage` and `keel-age` | OS operations (`update` talks to the root unit, not to `keel-host`) |
+| L3 System modules | `keel-system`: one crate, one cargo feature per module; depends only on `keel-sdk`, on `keel-words` for its dictionaries and, for the module `backup`, on `keel-storage` and `keel-age` | OS operations (`update` talks to the root unit, not to `keel-host`) |
 | L4 Libraries | `keel-host`, `keel-host-agent`, `keel-storage`, `keel-age`, `keel-client`, `keel-dbclient`, `keel-link` | knowledge of nginx or bind as such; templates are brought by the product |
 | L5 Products | `products/demo`, `products/dns`, `products/panel` (bundles and their module crates); `bin/keel` (the composition) | own transports, own auth, own error format, own updates; users outside `keel_principal`; a process, a database, a session or an account tree of their own |
 | L6 Frontend | `@globalart/keel` (entry points), `frontend/apps/shell` (the one shell application) | the design system (external phoenix-ui); runtime loading of UI plugins |
@@ -194,18 +200,18 @@ what it returns (`Running`, `Config`, `Change`, `ProductState`) and, from M2,
 `keel::embed_frontend!`. Bundles and module crates depend only on the facade `keel` and on
 `@globalart/keel`; `bin/keel` is the only crate that depends on them.
 
-The dependency rule at module level: a module depends on `keel-sdk` and, optionally, on the `api`
-of modules listed in its own `requires`; importing anything else is an error reported by
-`keel-dev check`. `keel-system` depends only on `keel-sdk` and, for the module `backup`, on the
-libraries `keel-storage` and `keel-age`, which `hack/check-deps.sh` verifies, and CI runs the
-matrix "each system module alone, and the composition without each module in turn" plus the test
-"a composition of the kernel alone starts and answers on the socket". Hooks needed only by
-system modules (the `Authenticator` chain, `PrincipalSource`, `SecretCipher`,
+The dependency rule at module level: a module depends on `keel-sdk` and, optionally, on the
+`api` of modules listed in its own `requires`; importing anything else is an error reported by
+`keel-dev check`. `keel-system` depends only on `keel-sdk`, on `keel-words` and, for the module
+`backup`, on the libraries `keel-storage` and `keel-age`, which `hack/check-deps.sh` verifies,
+and CI runs the matrix "each system module alone, and the composition without each module in
+turn" plus the test "a composition of the kernel alone starts and answers on the socket". Hooks
+needed only by system modules (the `Authenticator` chain, `PrincipalSource`, `SecretCipher`,
 `SecondFactorSource`, `PreferenceSource`, `AuditSink`, `ModuleSource`, `PluginLauncher`, and
-`PanelCopies`, through which the facade reaches the module `backup` for `keel backup fetch`; later
-`TransportRegistry`,
-`StorageSnapshot`, `OutboxSubscriber`) live in `keel_sdk::system`, which is `#[doc(hidden)]` and
-exempt from semver until 1.0. Details are in [05-modules.md](05-modules.md).
+`PanelCopies`, through which the facade reaches the module `backup` for `keel backup fetch`;
+later `TransportRegistry`, `StorageSnapshot`, `OutboxSubscriber`) live in `keel_sdk::system`,
+which is `#[doc(hidden)]` and exempt from semver until 1.0. Details are in
+[05-modules.md](05-modules.md).
 
 The frontend layer mirrors the same split: `@globalart/keel/meta` carries the wire types with no
 Angular dependency, `/client`, `/forms`, `/renderer` and `/shell` build on it, and phoenix-ui
@@ -242,6 +248,7 @@ lists them with the product they belong to, not as a fixed path.
 | `crates/host` | `keel-host`: `HostExecutor` client and the `host` module |
 | `crates/host-agent` | `keel-host-agent`: the agent side, run as the `privileged` subcommand |
 | `crates/dbclient` | `keel-dbclient`: the `DbClient` service for remote PostgreSQL, MariaDB and MySQL servers, the `DbDumps` service for copies of PostgreSQL databases on them, the `DbReturns` service that puts such a copy back as a new database and the `dbclient` module ([05-modules.md](05-modules.md)) |
+| `crates/words` | `keel-words`: an empty library whose build script runs `hack/words.py --missing-only`; depends on no crate |
 | `crates/release` | `keel-release`: the release manifest, its Ed25519 signature and the verifier the root side and the facade share, the bin `keel-release` (`keygen`, `sign`, `refresh`, `verify`), the public release keys under `keys/` and `channel.json` with the `contract` and `min_upgrade_from` of the next release; from M4 |
 | `crates/storage` | `keel-storage`: a small client of S3 storages for backups ([04-storage.md](04-storage.md)); depends on `keel-types` alone; the module `backup` checks the storages with it, the installation backup and the site archives of `panel` are still written to local directories |
 | `crates/client` | `keel-client`: the Rust client of the wire contract, for a peer installation and the conformance suite: typed calls, credentials, on-behalf, keyed retries, a pinned certificate or the system roots, the pull feed as a stream; depends on `keel-types` alone; from M6 |

@@ -68,8 +68,8 @@ fi
 echo "keel-testkit graph checked"
 
 system=$(cargo tree -p keel-system --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
-if [ "$system" != "keel-age keel-sdk keel-storage " ]; then
-  echo "keel-system depends on workspace crates other than keel-age, keel-sdk and keel-storage: $system" >&2
+if [ "$system" != "keel-age keel-sdk keel-storage keel-words " ]; then
+  echo "keel-system depends on workspace crates other than keel-age, keel-sdk, keel-storage and keel-words: $system" >&2
   fail=1
 fi
 for forbidden in keel-kernel keel-host keel-host-agent; do
@@ -81,8 +81,8 @@ done
 echo "keel-system graph checked"
 
 host=$(cargo tree -p keel-host -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
-if [ "$host" != "keel-sdk " ]; then
-  echo "keel-host depends on workspace crates other than keel-sdk: $host" >&2
+if [ "$host" != "keel-sdk keel-words " ]; then
+  echo "keel-host depends on workspace crates other than keel-sdk and keel-words: $host" >&2
   fail=1
 fi
 for forbidden in keel-kernel keel-system keel-host-agent keel-testkit keel; do
@@ -94,8 +94,8 @@ done
 echo "keel-host graph checked"
 
 dbclient=$(cargo tree -p keel-dbclient -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
-if [ "$dbclient" != "keel-sdk " ]; then
-  echo "keel-dbclient depends on workspace crates other than keel-sdk: $dbclient" >&2
+if [ "$dbclient" != "keel-sdk keel-words " ]; then
+  echo "keel-dbclient depends on workspace crates other than keel-sdk and keel-words: $dbclient" >&2
   fail=1
 fi
 for forbidden in keel-kernel keel-system keel-host keel-host-agent keel-testkit keel; do
@@ -219,6 +219,13 @@ for forbidden in axum reqwest sqlx sea-orm tonic; do
   fi
 done
 echo "keel-link graph checked"
+
+words=$(cargo tree -p keel-words --all-features --target all -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | sort -u | tr '\n' ' ')
+if [ -n "$words" ]; then
+  echo "keel-words depends on crates: $words" >&2
+  fail=1
+fi
+echo "keel-words graph checked"
 
 age=$(cargo tree -p keel-age -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
 if [ -n "$age" ]; then

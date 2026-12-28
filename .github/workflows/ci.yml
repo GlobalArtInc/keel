@@ -156,27 +156,14 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check out the baseline and stand in for the dictionaries it does not track
-        if: steps.baseline.outputs.present == 'true'
-        env:
-          BASELINE_REV: ${{ steps.baseline.outputs.rev }}
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE_REV"
-          cd "$RUNNER_TEMP/baseline"
-          directories=$(jq -r '.projects[].directories | keys[]' contracts/i18n.json)
-          while read -r directory; do
-            mkdir -p "$directory"
-            for lang in en ru; do
-              test -f "$directory/$lang.json" || echo '{}' > "$directory/$lang.json"
-            done
-          done <<<"$directories"
-
       - name: Public API of the facade
         if: steps.baseline.outputs.present == 'true'
         uses: obi1kenobi/cargo-semver-checks-action@v2
+        env:
+          KEEL_WORDS_FROM: ${{ github.workspace }}/target/words
         with:
           package: keel
-          baseline-root: ${{ runner.temp }}/baseline
+          baseline-rev: ${{ steps.baseline.outputs.rev }}
 
       - name: Show the disk
         if: always()
@@ -1131,6 +1118,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+          hand-out: 'false'
+
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
@@ -1154,6 +1147,7 @@ jobs:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
           GIT_CONFIG_VALUE_0: https://github.com/
+          KEEL_WORDS_FROM: ${{ github.workspace }}/target/words
         run: hack/rehearsal.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
 
       - name: No test database remains

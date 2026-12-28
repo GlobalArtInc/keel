@@ -38,7 +38,8 @@ The wire contract of the platform, in a form both sides can check against.
   The dictionaries `<directory>/<lang>.json` are not in git: `python3 hack/words.py` fetches the
   published release of every project from `<address>/public/v1/ota/<distribution>/bundles`, which
   needs no token (`KEEL_OWNLATE_URL` replaces the address recorded here), refuses a release without
-  `translations` or without one of the languages, so a new key reaches a build only once a release
+  `translations` or without one of the languages, skips the keys no directory claims and writes the
+  catalogues of `dump/` from the dictionaries, so a new key reaches a build only once a release
   holding it is published, and writes each file nested by key, in the order of the flat keys and
   pretty-printed; [the development notes](../docs/development/README.md#the-words) say how to work
   with them. `keel-dev i18n missing --dump contracts/dump` compares the keys the dump requires and

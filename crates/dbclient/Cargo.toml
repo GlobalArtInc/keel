@@ -11,6 +11,7 @@ repository.workspace = true
 base64 = { workspace = true }
 hmac = { workspace = true }
 keel-sdk = { workspace = true }
+keel-words = { workspace = true }
 rand = { workspace = true }
 rustix = { workspace = true }
 rustls = { workspace = true }

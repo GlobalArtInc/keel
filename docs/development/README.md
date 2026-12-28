@@ -37,18 +37,21 @@ integrations/
 
 The dictionaries `<directory>/en.json` and `ru.json` of the directories `contracts/i18n.json` names
 are not in git, and neither are the `i18n/` catalogues of `contracts/dump/`. Their one source is the
-published releases of the translation projects in OwnLate. Before the first build of a checkout, and
-whenever a newer release is wanted, run
+published releases of the translation projects in OwnLate. `cargo build` brings them: the build
+script of `keel-words` runs `hack/words.py --missing-only`, which asks nobody when every dictionary
+is here and otherwise writes the missing ones and leaves the others as they are. To take a newer
+release, or to have the words before a step cargo takes no part in, such as the frontend tests, run
 
 ```
 python3 hack/words.py
 ```
 
 It needs Python 3.9 and no token, downloads the latest release of every project, writes the
-dictionaries and records the releases in `target/words.json`; when anything is wrong with any
-release it writes nothing. Without the words the build stops in `keel-kernel` with `the words are
-not here yet`, and `hack/check-vocabulary.sh`, which reads them too, says the same. `KEEL_OWNLATE_URL`
-replaces the address of the service.
+dictionaries and the catalogues of the dump and keeps the answers as
+`target/words/<project>.json`; when anything is wrong with any release it writes nothing. The
+catalogues it writes hold every dictionary; `hack/descriptors.sh` replaces them with what the binary
+serves. `--from <directory>`, or `KEEL_WORDS_FROM` with an absolute path, takes the releases from
+such a directory instead of the network. `KEEL_OWNLATE_URL` replaces the address of the service.
 
 - A new or changed text is created in OwnLate and published before the CI run that needs it: CI
   takes the latest release of that moment.
@@ -60,18 +63,20 @@ replaces the address of the service.
   of that pull request: every other branch takes the new text too and fails until it has the change
   of the test.
 - A release is shared by every branch. A key whose prefix no directory of `contracts/i18n.json`
-  claims stops every build, so a new directory lands in `contracts/i18n.json` and its two paths in
-  `.gitignore` before its keys are published. A key is removed from OwnLate only when no branch
-  reads it; until then its prefix or the key itself may be listed in `retired`.
-- `python3 hack/words.py --versions <file>` builds with earlier words: it fetches exactly the
-  releases the file names, in the form of `target/words.json`. A release of Keel keeps that file as
-  its artifact `words-versions` and prints it in the summary of the run.
+  claims is skipped and named in one line, since another branch may have published it; a key this
+  branch needs and lost that way is reported by `keel-dev i18n missing`. A new directory lands in
+  `contracts/i18n.json` with its two paths in `.gitignore`. A key is removed from OwnLate only when
+  no branch reads it.
+- `python3 hack/words.py --versions <directory>` builds with earlier words: it fetches exactly the
+  releases the answers in the directory name. A release of Keel keeps its answers as the artifact
+  `words-releases` and prints the versions in the summary of the run.
 
 CI downloads the words once in a run through the action `.github/actions/words`: its mode `fetch`
-runs `hack/words.py`, keeps the files in the cache and hands them out as the artifact `words`, its
-mode `use` takes that artifact. When OwnLate cannot be reached or answers 5xx, `fetch` takes the
-words of an earlier run from the cache and warns; a release that cannot be read as words fails the
-run. `release.yml` downloads them without the cache and fails when it cannot.
+runs `hack/words.py`, keeps `target/words` in the cache and hands it out as the artifact `words`,
+its mode `use` takes that artifact and writes the words from it. When OwnLate cannot be reached or
+answers 429 or 5xx, `fetch` takes the releases of an earlier run from the cache and warns; a release
+that cannot be read as words fails the run. `release.yml` downloads them without the cache and fails
+when it cannot.
 
 ## Building and running
 
@@ -261,8 +266,8 @@ found under `docs/design/` and under `crates/`, `products/` or `frontend/libs/ke
 test, Jest and Playwright spec and command the M1 to M6 exit checklists of `docs/plan.md` cite
 exists, and the lists above, the "How we work" section of the plan and `ci.yml` name the same
 commands. The job `lint` ends with `cargo-semver-checks` against the facade crate `keel`, whose baseline, a
-checkout of an earlier commit, gets empty dictionaries in the place of the ones git does not hold,
-since the words are no part of the API, and the job
+checkout of an earlier commit, gets its dictionaries from the releases of the run through
+`KEEL_WORDS_FROM`, and the job
 `system` runs the `keel-system` matrix, `cargo clippy` and `cargo test -p keel-system
 --no-default-features --features <set>` over twenty-two sets: each of the thirteen modules alone
 (`auth`, `settings`, `audit`, `tasks`, `cron`, `notify`, `webhooks`, `update`, `backup`, `stats`,

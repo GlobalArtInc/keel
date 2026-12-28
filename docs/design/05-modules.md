@@ -902,8 +902,8 @@ and `Id` in [04-storage.md](04-storage.md).
 ## keel-system
 
 System modules live in one crate, `keel-system`, with a cargo feature per module. The crate
-depends only on `keel-sdk` and, for the module `backup`, on the libraries `keel-storage` and
-`keel-age`, which `hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
+depends only on `keel-sdk`, on `keel-words`, which brings its dictionaries, and, for the module
+`backup`, on the libraries `keel-storage` and `keel-age`, which `hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
 `keel-host`, which CI verifies on the cargo dependency graph. Layer L3 explicitly excludes
 operations on the OS: `update` talks to the root unit, not to `keel-host`.
 

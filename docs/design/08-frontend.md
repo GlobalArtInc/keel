@@ -1803,7 +1803,8 @@ the frontend runtime, the `phx.*` keys) and one project per product, recorded in
 The dictionaries `<directory>/<lang>.json` are not in git. Before a build `hack/words.py` fetches
 the published release of every first-party project and writes them nested by key, in the order of
 the flat keys, asking up to three times when the connection breaks or the answer is 429 or 5xx, and
-writing nothing unless every release is good. CI runs it once in a run and hands the files to its
+writing nothing unless every release is good; a key no directory claims is skipped and named. It
+also writes the catalogues of `contracts/dump/`, which the frontend tests and stories read. CI runs it once in a run and hands the files to its
 jobs. The words are compiled into the binary, because the server Keel is installed on may have no
 outbound access and cannot fetch translations at runtime. `keel-dev i18n missing`
 derives every key the descriptors of the dump emit by the table above, adds the menu labels, the

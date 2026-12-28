@@ -51,20 +51,15 @@ jobs:
 
       - name: Download the words of the published releases
         run: |
-          python3 hack/words.py
-          {
-            echo '### Words'
-            echo
-            echo '```json'
-            cat target/words.json
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          said=$(python3 hack/words.py)
+          echo "$said"
+          printf '### Words\n\n```\n%s\n```\n' "$said" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Keep the versions of the words
+      - name: Keep the releases of the words
         uses: actions/upload-artifact@v4
         with:
-          name: words-versions
-          path: target/words.json
+          name: words-releases
+          path: target/words
           overwrite: true
           if-no-files-found: error
 

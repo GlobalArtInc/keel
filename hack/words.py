@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import argparse
+import contextlib
 import http.client
+import io
 import json
 import os
 import sys
@@ -13,14 +15,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECTS_FILE = "contracts/i18n.json"
-VERSIONS_FILE = "target/words.json"
+RELEASES_DIR = "target/words"
+DUMP_DIR = "contracts/dump"
 URL_ENV = "KEEL_OWNLATE_URL"
+FROM_ENV = "KEEL_WORDS_FROM"
 BUNDLES_PATH = "/public/v1/ota"
 LANGUAGES = ("en", "ru")
 TIMEOUT = 20
 PAUSES = (2, 5)
 BODY_EXCERPT = 300
 UNAVAILABLE = 3
+NAMED_SKIPS = 10
 
 
 class Refused(Exception):
@@ -82,7 +87,7 @@ def fetch(url, ask=ask, pauses=PAUSES):
         try:
             status, body = ask(url)
         except (OSError, http.client.HTTPException) as error:
-            reason, kind = str(error) or type(error).__name__, Unavailable
+            reason = str(error) or type(error).__name__
         except ValueError as error:
             raise Refused(f"GET {url} failed: {error}") from None
         else:
@@ -91,9 +96,8 @@ def fetch(url, ask=ask, pauses=PAUSES):
             reason = f"the answer was {status}: {body.decode('utf-8', 'replace')[:BODY_EXCERPT]!r}"
             if status != 429 and not 500 <= status <= 599:
                 raise Refused(f"GET {url} failed: {reason}")
-            kind = Refused if status == 429 else Unavailable
         if pause is None:
-            raise kind(f"GET {url} failed: {reason}")
+            raise Unavailable(f"GET {url} failed: {reason}")
         print(f"words: GET {url} failed: {reason}; trying again in {pause} s", file=sys.stderr)
         time.sleep(pause)
 
@@ -107,28 +111,28 @@ def flatten(messages, path, into):
     return into
 
 
-def release_of(url, body):
+def release_of(origin, body):
     try:
         value = json.loads(body)
     except (ValueError, RecursionError):
-        raise Refused(f"GET {url} answered a body that is not JSON") from None
+        raise Refused(f"{origin}: the release is not JSON") from None
     if not isinstance(value, dict):
-        raise Refused(f"GET {url} answered no release object")
+        raise Refused(f"{origin}: not a release object")
     version = value.get("version")
     if not isinstance(version, int) or isinstance(version, bool):
-        raise Refused(f"GET {url} answered a release without a version number")
+        raise Refused(f"{origin}: a release without a version number")
     published = value.get("publishedAt")
     if published is not None and not (isinstance(published, str) and published.isprintable()):
-        raise Refused(f"GET {url} answered a release with a malformed publishedAt")
+        raise Refused(f"{origin}: a release with a malformed publishedAt")
     translations = value.get("translations")
     if not isinstance(translations, dict):
-        raise Refused(f"GET {url} answered a release without translations")
+        raise Refused(f"{origin}: a release without translations")
     texts = {}
     for lang in LANGUAGES:
         if not isinstance(translations.get(lang), dict):
-            raise Refused(f"GET {url} answered a release without the language {lang}")
+            raise Refused(f"{origin}: a release without the language {lang}")
         texts[lang] = flatten(translations[lang], (), {})
-    return {"version": version, "publishedAt": published, "texts": texts}
+    return {"version": version, "publishedAt": published, "texts": texts, "body": body}
 
 
 def place(project, key):
@@ -143,15 +147,26 @@ def place(project, key):
 
 def split(project, texts):
     dictionaries = {(directory, lang): {} for directory in project["directories"] for lang in LANGUAGES}
+    unclaimed = set()
     for lang in LANGUAGES:
         for key, text in texts[lang].items():
             if any(covers(prefix, key) for prefix in project.get("retired", [])):
                 continue
             directory = place(project, key)
             if directory is None:
-                raise Refused(f"the key {key!r} of {project['name']} lands in no directory of {PROJECTS_FILE}")
-            dictionaries[directory, lang][key] = text
-    return dictionaries
+                unclaimed.add(key)
+            else:
+                dictionaries[directory, lang][key] = text
+    return dictionaries, unclaimed
+
+
+def warn_unclaimed(keys):
+    if not keys:
+        return
+    named = ", ".join(repr(key) for key in sorted(keys)[:NAMED_SKIPS])
+    if len(keys) > NAMED_SKIPS:
+        named += ", and others"
+    print(f"words: skipped {len(keys)} keys no directory claims: {named}", file=sys.stderr)
 
 
 def insert(node, key, text):
@@ -178,13 +193,16 @@ def dictionary(keys):
         raise Refused(f"the texts of the keys from {min(keys)!r} on cannot be written: {error}") from None
 
 
-def wanted_version(versions, name):
-    try:
-        version = versions[name]["version"]
-    except (KeyError, TypeError):
-        version = None
+def release_file(directory, name):
+    return directory / f"{name}.json"
+
+
+def wanted_version(directory, name):
+    path = release_file(directory, name)
+    content = read_json(path)
+    version = content.get("version") if isinstance(content, dict) else None
     if not isinstance(version, int) or isinstance(version, bool):
-        raise Refused(f"the versions file names no version of {name}")
+        raise Refused(f"{path} names no version of {name}")
     return version
 
 
@@ -195,7 +213,7 @@ def download(projects, url, versions, get):
         if versions is not None:
             wanted = wanted_version(versions, project["name"])
             address += f"?version={wanted}"
-        release = release_of(address, get(address))
+        release = release_of(f"GET {address}", get(address))
         if wanted is not None and release["version"] != wanted:
             raise Refused(f"GET {address} answered the version {release['version']}, not {wanted}")
         return release
@@ -240,20 +258,84 @@ def store(root, files):
     return [target for _, target in staged]
 
 
-def pull(root, url, versions=None, get=fetch):
-    releases = download(load_projects(root)["projects"], url, versions, get)
-    files = {}
-    for project, release in releases:
-        for (directory, lang), keys in split(project, release["texts"]).items():
-            files[f"{directory}/{lang}.json"] = dictionary(keys)
-    files[VERSIONS_FILE] = pretty(
-        {
-            project["name"]: {"version": release["version"], "publishedAt": release["publishedAt"]}
-            for project, release in releases
-        }
-    )
-    store(root, files)
+def stored(projects, directory):
+    releases = []
+    for project in projects:
+        path = release_file(directory, project["name"])
+        try:
+            body = path.read_bytes()
+        except OSError as error:
+            raise Refused(f"{path}: {error}") from None
+        releases.append((project, release_of(str(path), body)))
     return releases
+
+
+def dictionary_paths(projects):
+    return [
+        f"{directory}/{lang}.json"
+        for project in projects
+        for directory in project["directories"]
+        for lang in LANGUAGES
+    ]
+
+
+def catalogue_paths(root):
+    dump = root / DUMP_DIR
+    levels = sorted(level.name for level in dump.iterdir() if level.is_dir()) if dump.is_dir() else []
+    return {f"{DUMP_DIR}/{level}/i18n/{lang}.json": lang for level in levels for lang in LANGUAGES}
+
+
+def catalogues(root, projects):
+    keys = {lang: {} for lang in LANGUAGES}
+    for project in projects:
+        for lang, texts in local_texts(root, project).items():
+            keys[lang].update(texts)
+    built = {}
+    for lang in LANGUAGES:
+        messages = {}
+        for key in sorted(keys[lang]):
+            insert(messages, key, keys[lang][key])
+        built[lang] = pretty({"lang": lang, "messages": messages})
+    return {path: built[lang] for path, lang in catalogue_paths(root).items()}
+
+
+def rendered(releases):
+    files = {}
+    unclaimed = set()
+    for project, release in releases:
+        dictionaries, skipped = split(project, release["texts"])
+        unclaimed.update(skipped)
+        for (directory, lang), keys in dictionaries.items():
+            files[f"{directory}/{lang}.json"] = dictionary(keys)
+    return files, unclaimed
+
+
+def answers(releases):
+    return {f"{RELEASES_DIR}/{project['name']}.json": release["body"] for project, release in releases}
+
+
+def pull(root, url, versions=None, get=fetch, source=None):
+    projects = load_projects(root)["projects"]
+    releases = download(projects, url, versions, get) if source is None else stored(projects, source)
+    files, unclaimed = rendered(releases)
+    store(root, {**files, **answers(releases)})
+    store(root, catalogues(root, projects))
+    warn_unclaimed(unclaimed)
+    return releases
+
+
+def fill_missing(root, url, get=fetch, source=None):
+    projects = load_projects(root)["projects"]
+    wanted = dictionary_paths(projects)
+    missing = [path for path in wanted if not (root / path).is_file()]
+    if missing:
+        releases = download(projects, url, None, get) if source is None else stored(projects, source)
+        files, unclaimed = rendered(releases)
+        store(root, {**{path: files[path] for path in missing}, **answers(releases)})
+        warn_unclaimed(unclaimed)
+    if missing or any(not (root / path).is_file() for path in catalogue_paths(root)):
+        store(root, catalogues(root, projects))
+    return wanted
 
 
 def local_texts(root, project):
@@ -276,9 +358,16 @@ def merged(dictionaries, lang):
 
 def changed(root, url, versions=None, get=fetch):
     differences = {}
+    skipped = set()
     for project, release in download(load_projects(root)["projects"], url, versions, get):
-        published = split(project, release["texts"])
-        local = split(project, local_texts(root, project))
+        published, unclaimed = split(project, release["texts"])
+        skipped.update(unclaimed)
+        local, misplaced = split(project, local_texts(root, project))
+        if misplaced:
+            raise Refused(
+                f"the local keys of {project['name']} land in no directory of {PROJECTS_FILE}: "
+                + ", ".join(repr(key) for key in sorted(misplaced)[:NAMED_SKIPS])
+            )
         held = {key for lang in LANGUAGES for key in merged(local, lang)}
         gone = set()
         report = {}
@@ -293,6 +382,7 @@ def changed(root, url, versions=None, get=fetch):
         report["gone"] = sorted(gone)
         if any(report.values()):
             differences[project["name"]] = report
+    warn_unclaimed(skipped)
     return differences
 
 
@@ -322,8 +412,11 @@ def self_test():
         ).encode("utf-8")
 
     def serving(core_release, demo_release):
-        answers = {"core": core_release, "demo": demo_release}
-        return lambda url: answers[url.split("/")[-2]]
+        answered = {"core": core_release, "demo": demo_release}
+        return lambda url: answered[url.split("/")[-2]]
+
+    def offline(url):
+        raise AssertionError(f"the network was asked for {url}")
 
     failed = []
 
@@ -338,9 +431,14 @@ def self_test():
             return error
         return None
 
+    def said(action, *arguments):
+        with io.StringIO() as heard, contextlib.redirect_stderr(heard):
+            action(*arguments)
+            return heard.getvalue()
+
     with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
-        (root / "contracts").mkdir()
+        root = Path(temporary) / "tree"
+        (root / "contracts/dump/admin").mkdir(parents=True)
         (root / PROJECTS_FILE).write_text(json.dumps(projects), encoding="utf-8")
 
         def texts(path):
@@ -350,7 +448,7 @@ def self_test():
             return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
         good = serving(release({**core, "license.name": "Old"}), release(demo))
-        pull(root, "u", None, good)
+        expect("nothing is said of placed and retired keys", said(pull, root, "u", None, good) == "")
         expect(
             "a key lands in the directory of its longest prefix",
             texts("demo/i18n/en.json") == {"menu": {"demo": "Demo"}}
@@ -366,24 +464,49 @@ def self_test():
             "keys are written in the order of their flat spelling",
             list(json.loads(dictionary(ordered))["hosting"]) == ["file-manager", "file"],
         )
-        expect("the versions are kept", texts(VERSIONS_FILE)["keel-demo"]["version"] == 7)
+        catalogue = texts("contracts/dump/admin/i18n/ru.json")
+        expect(
+            "the catalogue of the dump holds every dictionary",
+            catalogue["lang"] == "ru"
+            and catalogue["messages"]["note"] == {"title": "Notes"}
+            and catalogue["messages"]["menu"] == {"demo": "Demo", "system": "System"},
+        )
+        expect("the answers are kept", (root / RELEASES_DIR / "keel-demo.json").read_bytes() == release(demo))
+
+        warned = said(pull, root, "u", None, serving(release(core), release({**demo, "dns.zone": "Zone"})))
+        expect(
+            "a key with no place is skipped and named",
+            warned == "words: skipped 1 keys no directory claims: 'dns.zone'\n"
+            and "dns" not in texts("contracts/dump/admin/i18n/en.json")["messages"],
+        )
 
         before = tree()
         renamed = release({**core, "keel.name": "Other"})
-        refusals = {
-            "a key with no place is refused": serving(renamed, release({**demo, "dns.zone": "Zone"})),
-            "a release without a language is refused": serving(renamed, release(demo, languages=("en",))),
-        }
-        for rule, get in refusals.items():
-            expect(rule, refusal(pull, root, "u", None, get) is not None and tree() == before)
+        broken = serving(renamed, release(demo, languages=("en",)))
+        error = refusal(pull, root, "u", None, broken)
+        expect("a release without a language is refused", error is not None and tree() == before)
 
-        versions = {"keel-core": {"version": 6}, "keel-demo": {"version": 6}}
-        error = refusal(pull, root, "u", versions, lambda url: serving(renamed, release(demo))(url.split("?")[0]))
+        other = Path(temporary) / "other"
+        other.mkdir()
+        for name, body in (("keel-core", release(core, version=6)), ("keel-demo", release(demo, version=6))):
+            release_file(other, name).write_bytes(body)
+        error = refusal(pull, root, "u", other, lambda url: serving(renamed, release(demo))(url.split("?")[0]))
         expect("another version than the wanted one is refused", "not 6" in str(error) and tree() == before)
+
+        edited = '{"menu": {"demo": "Demo!"}}'
+        (root / "demo/i18n/en.json").write_text(edited, encoding="utf-8")
+        fill_missing(root, "u", offline)
+        expect("nothing missing asks nobody", (root / "demo/i18n/en.json").read_text(encoding="utf-8") == edited)
+        (root / "auth/i18n/en.json").unlink()
+        fill_missing(root, "u", good)
+        expect(
+            "only the missing dictionary is written",
+            texts("auth/i18n/en.json")["auth"]["login"] == "Login"
+            and (root / "demo/i18n/en.json").read_text(encoding="utf-8") == edited,
+        )
 
         (root / "demo/i18n/note/en.json").write_text('{"note": {"body": "Body"}}', encoding="utf-8")
         (root / "demo/i18n/note/ru.json").write_text("{}", encoding="utf-8")
-        (root / "demo/i18n/en.json").write_text('{"menu": {"demo": "Demo!"}}', encoding="utf-8")
         expect(
             "the changed texts and the gone keys are named",
             changed(root, "u", None, good)
@@ -396,14 +519,26 @@ def self_test():
             },
         )
 
-    for status, attempts, kind in ((503, 3, Unavailable), (429, 3, Refused), (404, 1, Refused)):
+        pull(root, "u", None, offline, other)
+        expect(
+            "releases are taken from a directory",
+            texts("demo/i18n/en.json") == {"menu": {"demo": "Demo"}}
+            and texts(f"{RELEASES_DIR}/keel-core.json")["version"] == 6,
+        )
+        release_file(other, "keel-demo").unlink()
+        before = tree()
+        error = refusal(pull, root, "u", None, offline, other)
+        expect("a directory without a release is refused", "keel-demo" in str(error) and tree() == before)
+
+    for status, attempts, kind in ((503, 3, Unavailable), (429, 3, Unavailable), (404, 1, Refused)):
         asked = []
 
         def answer(url):
             asked.append(url)
             return status, b""
 
-        error = refusal(fetch, "u", answer, (0, 0))
+        with contextlib.redirect_stderr(io.StringIO()):
+            error = refusal(fetch, "u", answer, (0, 0))
         expect(f"the answer {status} is asked {attempts} times", len(asked) == attempts and type(error) is kind)
 
     if failed:
@@ -413,23 +548,40 @@ def self_test():
     return 0
 
 
+def source_of(option):
+    if option is not None:
+        return option.resolve()
+    named = os.environ.get(FROM_ENV)
+    if not named:
+        return None
+    if not os.path.isabs(named):
+        raise Refused(f"{FROM_ENV} has to be an absolute path, not {named!r}")
+    return Path(named)
+
+
 def main(arguments):
     parser = argparse.ArgumentParser(prog="hack/words.py")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--versions", type=Path, help="fetch exactly the releases this file names")
+    mode.add_argument("--from", dest="source", type=Path, help=f"take the releases from this directory, as {FROM_ENV}")
+    mode.add_argument("--versions", type=Path, help="fetch exactly the releases this directory names")
     mode.add_argument("--changed", action="store_true", help="print what differs from the latest releases")
     mode.add_argument("--self-test", action="store_true")
+    parser.add_argument("--missing-only", action="store_true", help="write what is not here and name the dictionaries")
     options = parser.parse_args(arguments)
+    if options.missing_only and (options.versions or options.changed or options.self_test):
+        parser.error("--missing-only goes only with --from")
     if options.self_test:
         return self_test()
     try:
         url = (os.environ.get(URL_ENV) or load_projects(ROOT)["url"]).rstrip("/")
         if options.changed:
             print(json.dumps(changed(ROOT, url), indent=2, ensure_ascii=False))
-            return 0
-        versions = read_json(options.versions) if options.versions else None
-        for project, release in pull(ROOT, url, versions):
-            print(f"{project['name']}: release {release['version']} published {release['publishedAt']}")
+        elif options.missing_only:
+            print("\n".join(fill_missing(ROOT, url, source=source_of(options.source))))
+        else:
+            source = None if options.versions else source_of(options.source)
+            for project, release in pull(ROOT, url, options.versions, source=source):
+                print(f"{project['name']}: release {release['version']} published {release['publishedAt']}")
     except Unavailable as error:
         print(f"words: {error}", file=sys.stderr)
         return UNAVAILABLE
