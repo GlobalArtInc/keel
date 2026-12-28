@@ -15,9 +15,11 @@ turned on through keel ctl as the account keel: the task ends well, the service 
 its port, the component list shows it on and a second call installs nothing. Turn on of mail
 beside a foreign /etc/postfix/main.cf is refused and changes nothing.
 
-admin: creates the first administrator with \$STAND_PASSWORD for the screenshots.
+admin: creates the first administrator with \$STAND_PASSWORD for the screenshots and turns
+FTP off, so that the list has a row with programs to install and a row without.
 
-mail: with the foreign file gone, mail is turned on like the others.
+mail: FTP is turned on again with no task; with the foreign file gone, mail is turned on like
+the others.
 EOF
 }
 
@@ -263,10 +265,20 @@ create_admin() {
 }
 
 phase_admin() {
-  must I0 "the first administrator for the screenshots" "created" "not created" create_admin
+  must I0 "the first administrator for the screenshots" "created" "not created" create_admin \
+    && must I2 "Turn off of FTP for the screenshots" "it is off" "it is not" turns_off hosting.ftp
+}
+
+ftp_is_on_again() {
+  local answer
+  answer=$(ctl keel.component.on 'ids=["hosting.ftp"]') || true
+  log "keel.component.on hosting.ftp: $answer"
+  jq -e '.data | has("changed") and (has("task") | not)' <<<"$answer" \
+    && eventually 120 shows_on hosting.ftp
 }
 
 phase_mail() {
+  verdict M0 "Turn on of the FTP server" "on with no task" "it is not" ftp_is_on_again
   offered_and_turned_on M1 hosting.mail
   verdict M1 "port 25" "SMTP greets" "it does not" eventually 60 greets 25 220
   verdict M1 "port 143" "IMAP greets" "it does not" eventually 60 greets 143 '* OK'

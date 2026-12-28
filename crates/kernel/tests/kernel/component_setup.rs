@@ -4,7 +4,8 @@ use keel_sdk::system::TaskSpec;
 use keel_sdk::{
     ComponentServices, ProgramPolicy, Registrar, ServiceNow, ServiceOutcome, ServiceTarget,
 };
-use keel_types::Scope;
+use keel_types::ui::Action;
+use keel_types::{Context, Scope};
 
 use crate::product_setup::{Bench, CRANE, TASKS, bench_of};
 
@@ -148,7 +149,7 @@ async fn one_press_installs_what_is_missing_then_turns_the_component_on_and_star
         bench.data(ON_PREVIEW, pick(&["yard.lift"])).await,
         json!({
             "title": "Turn on Lift",
-            "items": ["Installed: Lift. 31 MB to download, 118 MB on the disk", "At the end the services start, and from then on they start with the server"]
+            "items": ["Will be installed: Lift. 31 MB to download, 118 MB on the disk", "At the end the services start, and from then on they start with the server"]
         })
     );
     let task = press(&bench).await;
@@ -273,6 +274,63 @@ async fn a_component_with_nothing_to_install_is_held_while_its_neighbour_install
         (&params["name"], &params["task"]),
         (&json!("Port"), &json!(task.0))
     );
+    bench.finish().await;
+}
+
+fn offered<'a>(actions: &'a [Action], rows: &[&Value]) -> Vec<&'a Action> {
+    let shown = |action: &Action, row: &Value| {
+        let fields = row.as_object().expect("a row").clone();
+        let context = Context {
+            fields,
+            ..Context::default()
+        };
+        let hidden = action.hidden_if.as_ref().expect("a rule");
+        !hidden.eval(&context).expect("the rule reads the row")
+    };
+    actions
+        .iter()
+        .filter(|action| rows.iter().all(|row| shown(action, row)))
+        .collect()
+}
+
+#[tokio::test]
+async fn one_turn_on_fits_a_row_and_any_selection_and_opens_the_window_only_to_install() {
+    let bench = yard().await;
+    bench.data(OFF, pick(&["yard.gate"])).await;
+    let registry = bench.kernel.registry();
+    let list = registry.function(LIST).expect("the list");
+    let ui = list.descriptor().ui.as_ref().expect("the screen");
+    let turn_on: Vec<Action> = ui
+        .actions
+        .iter()
+        .filter(|action| action.function.as_deref() == Some(ON))
+        .cloned()
+        .collect();
+    for action in &turn_on {
+        let own = format!("keel.component.action.{}", action.id);
+        let caption = action.label.as_deref().unwrap_or(&own);
+        assert_eq!(caption, "keel.component.action.on", "{}", action.id);
+    }
+    let page = bench.data(LIST, json!({})).await;
+    let rows = page["data"].as_array().expect("the rows");
+    let of = |id: &str| rows.iter().find(|row| row["id"] == id).expect("the row");
+    let (lift, gate) = (of("yard.lift"), of("yard.gate"));
+    for (selected, window) in [
+        (vec![gate], false),
+        (vec![lift], true),
+        (vec![lift, gate], true),
+    ] {
+        let fitting = offered(&turn_on, &selected);
+        let pressed = fitting.first().expect("one Turn on is enabled");
+        assert_eq!(pressed.confirm.is_some(), window, "{}", pressed.id);
+    }
+    for row in [lift, gate] {
+        let in_menu = offered(&turn_on, &[row])
+            .into_iter()
+            .filter(|action| ui.row_actions.contains(&action.id))
+            .count();
+        assert_eq!(in_menu, 1, "{}", row["id"]);
+    }
     bench.finish().await;
 }
 

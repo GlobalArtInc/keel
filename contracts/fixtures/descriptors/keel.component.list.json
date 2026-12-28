@@ -384,7 +384,32 @@
           "not": {
             "truthy": "installs"
           }
-        }
+        },
+        "label": "keel.component.action.on"
+      },
+      {
+        "id": "on_mixed",
+        "role": "group",
+        "function": "keel.component.on",
+        "confirm": {
+          "from": "keel.component.on_preview"
+        },
+        "hidden_if": {
+          "and": [
+            {
+              "eq": [
+                "startable",
+                false
+              ]
+            },
+            {
+              "not": {
+                "truthy": "installs"
+              }
+            }
+          ]
+        },
+        "label": "keel.component.action.on"
       },
       {
         "id": "off",

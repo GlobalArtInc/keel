@@ -6,6 +6,7 @@ const { STAND_FRONTEND, STAND_SCREENS, STAND_URL, STAND_PASSWORD } = process.env
 const { chromium } = createRequire(join(STAND_FRONTEND, 'package.json'))('@playwright/test');
 
 const NAME = 'Mail server';
+const PLAIN = 'FTP server';
 const LIST = 'keel-list[data-list="keel.component.list"]';
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 390, height: 844 };
@@ -21,8 +22,8 @@ const context = await browser.newContext({
   viewport: WIDE,
 });
 
-function rowOf(page) {
-  return page.locator(`${LIST} [role="row"]`).filter({ hasText: NAME });
+function rowOf(page, name = NAME) {
+  return page.locator(`${LIST} [role="row"]`).filter({ hasText: name });
 }
 
 async function components(size) {
@@ -48,13 +49,30 @@ async function login() {
   await page.close();
 }
 
-async function shootConfirmation(size) {
+async function onlyTurnOn(page) {
+  const buttons = page
+    .locator(`${LIST} phx-toolbar`)
+    .getByRole('button', { name: 'Turn on', exact: true });
+  await buttons.first().waitFor();
+  const count = await buttons.count();
+  if (count !== 1) {
+    throw new Error(`the action bar shows ${count} buttons Turn on, not one`);
+  }
+  return buttons;
+}
+
+async function shootConfirmation(size, names, kind) {
   const page = await components(size);
-  await rowOf(page).locator('.cell_check label, .card__check label').click();
-  await page.locator(`${LIST} phx-toolbar button[data-action="on_install"]`).click();
-  await page.getByRole('alertdialog').locator('.item').first().waitFor();
+  await onlyTurnOn(page);
+  for (const name of names) {
+    await rowOf(page, name).locator('.cell_check label, .card__check label').click();
+  }
   await page.setViewportSize(size);
-  await shoot(page, `confirm-${size.width}`);
+  const turnOn = await onlyTurnOn(page);
+  await shoot(page, `bar${kind}-${size.width}`);
+  await turnOn.click();
+  await page.getByRole('alertdialog').locator('.item').first().waitFor();
+  await shoot(page, `confirm${kind}-${size.width}`);
   await page.close();
 }
 
@@ -76,8 +94,10 @@ async function waitWhileReloading(page) {
 
 try {
   await login();
-  await shootConfirmation(WIDE);
-  await shootConfirmation(NARROW);
+  for (const size of [WIDE, NARROW]) {
+    await shootConfirmation(size, [NAME], '');
+    await shootConfirmation(size, [NAME, PLAIN], '-mixed');
+  }
 
   const wide = await components(WIDE);
   await wide.setViewportSize(WIDE);

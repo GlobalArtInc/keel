@@ -617,7 +617,7 @@ async fn the_windows_say_what_is_installed_and_go_without_sizes_nobody_knows() {
             "title": "Turn on KeelBoxes",
             "text": "There is no engine on this server yet.",
             "items": [
-                "Installed: Podman and 1 packages it needs. 31 MB to download, 118 MB on the disk",
+                "Will be installed: Podman and 1 packages it needs. 31 MB to download, 118 MB on the disk",
                 restart
             ]
         })
@@ -628,7 +628,7 @@ async fn the_windows_say_what_is_installed_and_go_without_sizes_nobody_knows() {
         .await;
     assert_eq!(
         window["items"][0],
-        json!("Installed: Podman and 1 packages it needs")
+        json!("Will be installed: Podman and 1 packages it needs")
     );
     assert_eq!(
         bench

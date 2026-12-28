@@ -38,6 +38,7 @@ pub(super) const SETTLE: &str = "keel.component.settle";
 const CHANGED: &str = "keel.component.changed";
 const SETTLED: &str = "keel.component.settled";
 const CLASS: &str = "component";
+const ON_CAPTION: &str = "keel.component.action.on";
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
 const PROGRAMS_TIMEOUT: Duration = Duration::from_secs(4);
 const FACTS: &str = "facts";
@@ -153,6 +154,16 @@ struct Settled {
     started: Vec<String>,
 }
 
+fn behind_window(id: &str) -> Action {
+    Action::new(id, ActionRole::Group)
+        .label(ON_CAPTION)
+        .function(ON)
+        .confirm_with(ConfirmDetails {
+            from: Some(setup::ON_PREVIEW.to_owned()),
+            ..ConfirmDetails::default()
+        })
+}
+
 pub(super) fn list() -> FunctionDef {
     function::<ListQuery, Page<ComponentRow>>(LIST)
         .kind(Kind::List)
@@ -190,15 +201,8 @@ pub(super) fn list() -> FunctionDef {
                     .function(ON)
                     .hidden_if("startable == false || installs"),
             )
-            .action(
-                Action::new("on_install", ActionRole::Group)
-                    .function(ON)
-                    .confirm_with(ConfirmDetails {
-                        from: Some(setup::ON_PREVIEW.to_owned()),
-                        ..ConfirmDetails::default()
-                    })
-                    .hidden_if("!installs"),
-            )
+            .action(behind_window("on_install").hidden_if("!installs"))
+            .action(behind_window("on_mixed").hidden_if("startable == false && !installs"))
             .action(
                 Action::new("off", ActionRole::Group)
                     .function(OFF)
