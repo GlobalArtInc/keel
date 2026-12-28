@@ -138,7 +138,7 @@ import {
   type ColumnTotal,
 } from '../columns';
 import { dateFormatter, numberFormatter, usableZone } from '../intl';
-import { describeError } from '../messages';
+import { ROW_HEIGHT_KEY, describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
 import { KeelNavigation, type ScreenTarget } from '../navigation';
@@ -167,6 +167,7 @@ import { chipsOf, namedColumns, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
 import { CARD_STATE_KEY, LONG_WORD_LENGTH, partsOf, stateColumnOf, stateOf } from './cells';
 import { markClosedRows, markCurrentRow, rowElementAt, rowIndexOf } from './current';
+import { KeelTableDensity } from './density';
 import { withDot } from './dot';
 import { compactColumnsOf, type CompactColumn, type CompactData } from './compact';
 import { KeelCompactTableComponent, type CompactAct } from './compact.component';
@@ -204,6 +205,7 @@ import {
   woven,
   type PageChoice,
 } from './page-columns';
+import { pickRows } from './pick';
 import { pillsOf, type PinnedPill } from './pinned';
 import { dateOf, isRelative, relativeClock, relativeText } from './relative';
 import { offeredFilter, scopeOf, searchOf } from './scope';
@@ -257,6 +259,7 @@ const LINK_COPIED_KEY = 'keel.list.linkCopied';
 const LINK_FAILED_KEY = 'keel.list.linkFailed';
 const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
 const OWN_CLICK_TARGETS = 'a, button, input, label';
+const ROW_CONTROLS = `${OWN_CLICK_TARGETS}, .cell_check, .cell_actions`;
 const SCROLL_STEP = 200;
 const SCROLL_LIMIT = 1000;
 const TRUNCATED_KEY = 'keel.list.truncated';
@@ -280,6 +283,19 @@ export interface BesideTag {
   key: string;
   label: string;
   tone: string;
+}
+
+function rowKeyOf(row: Row, field: string): RowKey {
+  const value = row[field];
+  return typeof value === 'number' ? value : String(value);
+}
+
+function selectingClick(event: Event): MouseEvent | null {
+  if (!(event instanceof MouseEvent) || ('pointerType' in event && event.pointerType === 'touch')) {
+    return null;
+  }
+  const target = event.target;
+  return target instanceof Element && target.closest(ROW_CONTROLS) !== null ? null : event;
 }
 
 @Component({
@@ -551,8 +567,11 @@ export interface BesideTag {
         }
         <phx-data-table
           [class.table_gone]="tableGone()"
-          appearance="sheet"
           columnsMenu
+          densityToggle
+          [density]="density.value()"
+          (densityChange)="density.set($event)"
+          [densityLabel]="densityLabel()"
           [columns]="tableColumns()"
           [fetch]="fetch"
           [paging]="scrolls() ? 'scroll' : 'pages'"
@@ -577,6 +596,7 @@ export interface BesideTag {
           [emptyTitle]="emptyTitle()"
           [emptyText]="emptyText()"
           (rowClick)="onRowClick($event)"
+          (rowDblClick)="onRowDblClick($event)"
           (filterSearchChange)="searchFilter($event.column.key, $event.query)"
           (filterLoadMore)="loadFilter($event.key)"
           (contextMenu)="onContextMenu($event)"
@@ -921,15 +941,6 @@ export interface BesideTag {
     :host ::ng-deep .row[data-idle] {
       cursor: default;
     }
-    @media (hover: hover) {
-      :host
-        ::ng-deep
-        .sheet.sheet_appearance_sheet
-        .body
-        .row[role='row'][aria-current='true']:hover {
-        background-color: var(--phx-selected);
-      }
-    }
     :host ::ng-deep .row[role='row'][aria-current='true'],
     :host ::ng-deep .card[role='row'][aria-current='true'] {
       background-color: var(--phx-selected);
@@ -939,12 +950,8 @@ export interface BesideTag {
       cursor: default;
     }
     @media (hover: hover) {
-      :host
-        ::ng-deep
-        .sheet.sheet_appearance_sheet
-        .body
-        .row[role='row'][data-closed]:not(.row_selected):not([aria-current]):hover {
-        background-color: var(--phx-surface);
+      :host ::ng-deep .body .row[role='row'][data-closed]:hover {
+        box-shadow: none;
       }
       :host ::ng-deep .cards__body .card[role='row'][data-closed]:hover {
         box-shadow: none;
@@ -1232,6 +1239,7 @@ export interface BesideTag {
     '[attr.data-list]': 'descriptor().name',
     '[attr.data-compact]': 'compact()',
     '(auxclick)': 'onAuxClick($event)',
+    '(mousedown)': 'onMouseDown($event)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -1312,6 +1320,18 @@ export class KeelListComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly selection = signal<Set<RowKey>>(new Set());
+  protected readonly density = inject(KeelTableDensity);
+  protected readonly densityLabel = computed(() => this.i18n.t(ROW_HEIGHT_KEY));
+  private anchorKey: RowKey | null = null;
+  private selectedByClick: RowKey | null = null;
+  private readonly selectsByClick = computed(
+    () =>
+      this.compact() === null &&
+      !this.picking() &&
+      !this.placed() &&
+      !this.narrow() &&
+      this.selectable(),
+  );
   private readonly reloadsByPerson = merge(
     this.refreshes,
     this.root ? (this.workspace?.refreshes ?? EMPTY) : EMPTY,
@@ -2365,9 +2385,15 @@ export class KeelListComponent {
     if (saved === null) {
       return;
     }
+    const sorted = new Set(this.sortFields().map((field) => field.key));
+    const filtered = new Set(
+      this.columns()
+        .filter((column) => column.filterable === true)
+        .map((column) => column.key),
+    );
     this.tableSearch.set(saved.search);
-    this.tableSort.set(saved.sort);
-    this.tableFilters.set(saved.filters);
+    this.tableSort.set(saved.sort !== null && sorted.has(saved.sort.key) ? saved.sort : null);
+    this.tableFilters.set(saved.filters.filter((chosen) => filtered.has(chosen.key)));
     this.pendingPage = !this.scrolls() && saved.page > 1 ? saved.page : null;
   }
 
@@ -2779,7 +2805,53 @@ export class KeelListComponent {
   }
 
   protected onRowClick(event: PhxRowEvent<Row>): void {
-    this.activate(event.row, event.event);
+    const click = this.selectsByClick() ? selectingClick(event.event) : null;
+    if (click === null) {
+      this.selectedByClick = null;
+      this.activate(event.row, event.event);
+      return;
+    }
+    this.selectByClick(event.row, click);
+  }
+
+  protected onRowDblClick(event: PhxRowEvent<Row>): void {
+    const click = selectingClick(event.event);
+    if (click === null || click.metaKey || click.ctrlKey || click.shiftKey) {
+      return;
+    }
+    if (this.selectedByClick === rowKeyOf(event.row, this.key())) {
+      this.activate(event.row, click);
+    }
+  }
+
+  protected onMouseDown(event: MouseEvent): void {
+    const target = event.target;
+    if (!event.shiftKey || !this.selectsByClick() || !(target instanceof Element)) {
+      return;
+    }
+    if (target.closest(ROW_CONTROLS) === null && rowIndexOf(target) >= 0) {
+      event.preventDefault();
+    }
+  }
+
+  private selectByClick(row: Row, click: MouseEvent): void {
+    const field = this.key();
+    const key = rowKeyOf(row, field);
+    const picked = pickRows({
+      key,
+      shown: this.shownRows().map((shown) => rowKeyOf(shown, field)),
+      selection: this.selection(),
+      anchor: this.anchorKey,
+      toggle: click.metaKey || click.ctrlKey,
+      range: click.shiftKey,
+      fixed: (other) => {
+        const known = this.known.get(other);
+        return known !== undefined && this.fixedRow(known);
+      },
+    });
+    this.selectedByClick = key;
+    this.anchorKey = picked.anchor;
+    this.onSelection(picked.selection);
   }
 
   protected activate(row: Row, event?: Event): void {
@@ -3076,8 +3148,7 @@ export class KeelListComponent {
     }
     const key = this.key();
     for (const row of page.data) {
-      const value = row[key];
-      this.known.set(typeof value === 'number' ? value : String(value), row);
+      this.known.set(rowKeyOf(row, key), row);
     }
     this.shownRows.set(page.data);
     this.arrivals.next(current);

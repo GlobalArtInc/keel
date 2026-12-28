@@ -386,7 +386,7 @@ are layouts chosen by the descriptor's `ui` block, not kinds of their own.
 | M3        | the `list`-widget slice of `dashboard`: the home screen at `/` renders one card per `list` widget of `/boot.dashboard` with the first rows of the list renderer in a compact mode and a link to the screen, a route without a function, so it counts for neither `views.json` nor the custom-views share; the multi-row form; the progress modal following a `TaskRef` |
 | M5        | `report`, `dashboard` in full (`stat` widgets, widget order), `tree`, `master-detail`, `stream` |
 
-The list renderer composes `phx-page-header`, `phx-data-table` as one sheet, the toolbar pill,
+The list renderer composes `phx-page-header`, `phx-data-table` as rows of cards, the toolbar pill,
 filter chips, row actions, child screens and export (with `keel.export`) from the `ui` block: `search` fields; `columns` with a
 `type` from the closed enum that maps explicitly onto `PhxColumn.type`, `sortable`, `primary`,
 `total`, `status` maps, `filter` with static options or a remote options function, and inline `edit`
@@ -503,10 +503,28 @@ of the home screen draws the notice in the place of its rows. The panel is a sta
 reader. A failed load drops the notice, so the
 table shows its failure.
 
-The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
-user hides is written to the preference of the function, the primary column and the last visible
-column cannot be hidden, and the export still carries every column. It names the columns of the
-descriptor alone, the only ones the server knows: a column a page brings is never exported.
+The table renders each row as a card of its own (the default `appearance` of phoenix-ui) with the
+column menu: a column the user hides is written to the preference of the function, the primary column
+and the last visible column cannot be hidden, and the export still carries every column. It names the
+columns of the descriptor alone, the only ones the server knows: a column a page brings is never
+exported. A table that stands inside a panel or a card keeps the single sheet (`appearance="sheet"`):
+the compact list of the home screen, the bands of a report and the file manager.
+
+The header of the table carries the toggle of the row height, labelled with `keel.list.rowHeight`.
+The choice is one for all lists and is kept in the browser (`KeelTableDensity`, the key
+`keel.density.v1`); any other stored value is the default height.
+
+In a list whose rows can be selected, a click with a mouse selects the row and drops the rest of the
+selection, Cmd or Ctrl adds or removes that row, and Shift takes the rows from the one picked last to
+this one in the order they are shown, without marking text of the page. A fixed row is neither
+selected by a click nor part of such a range. A double click does what a click does elsewhere: it
+opens the row. Links, buttons and checkboxes inside a row act as they do in any list. A click means
+opening, and a double click adds nothing, when it comes from the keyboard (Enter on a row) or from a
+touch, and in a list without selection, in one that opens a panel beside it, in the master of a
+master-detail screen and in the narrow list of cards.
+
+A list restored in a workspace tab takes back only what it still offers: a saved sort by a column
+that is no longer sortable and a saved filter of a column that no longer has one are dropped.
 
 A column with `icon_from` draws before its value the icon whose name the row holds in that field,
 and a column with `empty_text` shows the word of that key, muted, where a row has no value.

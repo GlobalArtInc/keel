@@ -52,7 +52,7 @@ async function search(page: Page, text: string): Promise<void> {
 }
 
 async function openRecords(page: Page, zone: string): Promise<void> {
-  await zoneRow(page, zone).locator('[data-column="state"]').click();
+  await zoneRow(page, zone).locator('[data-column="state"]').dblclick();
   await expect(page).toHaveURL(new RegExp(`${RECORD_LIST.replace(/\./g, '\\.')}\\?zone_id=`));
   await expect(page.getByRole('heading', { name: `DNS records: ${zone}` })).toBeVisible();
 }
