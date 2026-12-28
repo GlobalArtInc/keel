@@ -27,6 +27,7 @@ use crate::privileged::{
 };
 use crate::products::{Switched, Wanted};
 use crate::runtime::{Runtime, Stopped};
+use crate::step_down;
 
 const UPDATE_CHECK: &str = "update.check";
 const UPDATE_APPLY: &str = "update.apply";
@@ -576,6 +577,8 @@ impl Runtime {
             Command::AgentTool(args) => return self.agent_tool(&args),
             command => command,
         };
+        let loaded = stepped_down(&command, cli.config.as_deref())?;
+        let settled = || loaded.map_or_else(|| load(cli.config.as_deref()), Ok);
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -603,7 +606,7 @@ impl Runtime {
                     Ok(ExitCode::SUCCESS)
                 }
                 Command::Product { action } => {
-                    let config = load(cli.config.as_deref())?;
+                    let config = settled()?;
                     let (id, wanted, switch_remote) = match action {
                         ProductAction::List => {
                             for state in self.list_products(&config).await? {
@@ -660,7 +663,7 @@ impl Runtime {
                 Command::Ctl(args) => {
                     let socket = match args.socket {
                         Some(socket) => socket,
-                        None => load(cli.config.as_deref())?.socket,
+                        None => settled()?.socket,
                     };
                     let request = ctl::Request {
                         func: args.func,
@@ -675,7 +678,7 @@ impl Runtime {
                 Command::Update(args) => {
                     let socket = match &args.socket {
                         Some(socket) => socket.clone(),
-                        None => load(cli.config.as_deref())?.socket,
+                        None => settled()?.socket,
                     };
                     Ok(update(&socket, &args).await)
                 }
@@ -691,7 +694,7 @@ impl Runtime {
                     Ok(report(self.restore_command(&config, args).await))
                 }
                 Command::Doctor(args) => {
-                    let config = load(cli.config.as_deref())?;
+                    let config = settled()?;
                     let report = self.doctor(&config, args.layout.of_site(&config)).await?;
                     match args.out {
                         ReportOut::Text => print!("{}", report.render()),
@@ -708,7 +711,7 @@ impl Runtime {
                     })
                 }
                 Command::SupportBundle(args) => {
-                    let config = load(cli.config.as_deref())?;
+                    let config = settled()?;
                     Ok(support(
                         self.support_bundle(
                             &config,
@@ -1078,6 +1081,22 @@ fn units_line(units: &[String]) -> String {
     } else {
         format!("; units refreshed: {}", units.join(", "))
     }
+}
+
+fn stepped_down(command: &Command, path: Option<&Path>) -> Result<Option<Config>, Error> {
+    let named = match command {
+        Command::Ctl(args) => args.socket.as_deref(),
+        Command::Update(args) => args.socket.as_deref(),
+        Command::Product { .. } | Command::Doctor(_) | Command::SupportBundle(_) => None,
+        _ => return Ok(None),
+    };
+    if let Some(socket) = named {
+        step_down::to_owner_of(socket)?;
+        return Ok(None);
+    }
+    let config = load(path)?;
+    step_down::to_owner_of(&config.socket)?;
+    Ok(Some(config))
 }
 
 fn load(path: Option<&Path>) -> Result<Config, Error> {

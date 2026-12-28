@@ -623,9 +623,9 @@ task queue, takes the pre-update dump with `COPY … TO STDOUT` into
 `update.request`; the task ends `done` and the root unit takes over:
 
 ```
-runuser -u keel -- keel update check
-runuser -u keel -- keel update apply --wait
-runuser -u keel -- keel update rollback
+keel update check
+keel update apply --wait
+keel update rollback
 ```
 
 ### The update channel
@@ -730,7 +730,7 @@ is installed over plain http as well.
 
 ## Doctor and the support bundle
 
-`keel doctor`, run as the user `keel`, checks the installation end to end and prints one line
+`keel doctor`, run as root or as the user `keel`, checks the installation end to end and prints one line
 per check with `ok`, `warn` or `fail`, exit 1 when a check fails: the data, configuration and
 install directories with their owners and modes, `secret.key`, the TLS pair and its expiry, the
 units with their users through `systemctl`, the database (server version, socket, role rights),
@@ -789,8 +789,13 @@ journalctl -u keel --no-pager -o cat | grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}' 
 journalctl -u keel --no-pager -o cat | grep -oE 'https://[^ "]+/setup\?key=kok_[0-9a-f]+' | tail -n 1
 ```
 
-`keel ctl` must run as the unix user `keel`: the control socket admits that uid alone, root
-included in the refusal.
+The control socket admits the uid of the user `keel` alone, root included in the refusal. Started by
+root, `keel ctl`, `keel update`, `keel product`, `keel doctor` and `keel support-bundle` become the
+owner of the socket for good before they do anything, so `runuser -u keel --` in front of them may be
+left out while the service runs. They then read and write files with the rights of `keel`: a file
+root names with `--config` or `--out` has to be open to that user. While the service is stopped there
+is no socket to take the owner from and the command stays root: start it through `runuser`. `keel
+migrate`, `keel backup` and `keel restore` always need `runuser`.
 
 The URL the installer prints serves the panel, the embedded shell, next to the API, over TLS
 with the generated certificate. The browser warns once about the self-signed certificate; the

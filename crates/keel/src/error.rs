@@ -7,6 +7,8 @@ use keel_kernel::logging::LoggingError;
 use keel_kernel::products::ProductsError;
 use keel_kernel::{ConfigError, HttpError, SocketError, StorageError};
 
+use crate::step_down::StepDownError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -35,6 +37,8 @@ pub enum Error {
     Stop(#[from] StopError),
     #[error(transparent)]
     Ctl(#[from] CtlError),
+    #[error(transparent)]
+    StepDown(#[from] StepDownError),
     #[error("the product {id} is not carried by this binary; it carries {}", known_list(.known))]
     UnknownProduct { id: String, known: Vec<String> },
     #[error("the service is running on {socket}; stop it before changing the enabled products")]
