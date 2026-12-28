@@ -125,7 +125,6 @@
         "modules": "Modules",
         "off": "Turn off",
         "on": "Turn on",
-        "on_install": "Turn on",
         "remove": "Remove"
       },
       "column": {
@@ -613,8 +612,8 @@
         "failed": "{name} was not turned on",
         "failed_text": "The product is still off. Press Turn on again: finished steps are not repeated.",
         "finish_title": "Finish turning on {name}",
-        "installs": "Installed: {what}",
-        "installs_size": "Installed: {what}. {download} MB to download, {disk} MB on the disk",
+        "installs": "Will be installed: {what}",
+        "installs_size": "Will be installed: {what}. {download} MB to download, {disk} MB on the disk",
         "off_title": "Turn off {name}",
         "on_title": "Turn on {name}",
         "open_task": "Open the task",

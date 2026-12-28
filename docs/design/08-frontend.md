@@ -1497,7 +1497,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   (`installs`) has a second Turn on, `on_install`, in the place of the first: the same function
   behind a window from `keel.component.on_preview`. Its state reads "Installing" with the step, "Not
   turned on" or "On, not finished" and leads to the task. A selection that mixes such rows with
-  others offers neither of the two. Both functions emit `keel.component.changed`, and
+  others takes a third, `on_mixed`, which is in no row menu and opens the same window. All three
+  carry one caption, so the bar shows one Turn on. Both functions emit `keel.component.changed`, and
   `keel.component.settled` follows when the services have stopped or started; each refreshes the
   list, and the menu and the descriptors reload through the meta version. A hidden component whose
   service runs gets a note over the list that says so and how to stop it.

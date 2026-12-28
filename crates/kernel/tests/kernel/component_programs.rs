@@ -447,7 +447,8 @@ async fn each_program_is_offered_its_own_installation_and_removal() {
         labels,
         [
             None,
-            None,
+            Some("keel.component.action.on"),
+            Some("keel.component.action.on"),
             None,
             None,
             Some("keel.component.action.install"),

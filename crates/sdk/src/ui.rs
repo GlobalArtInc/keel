@@ -1540,6 +1540,11 @@ impl Action {
         self
     }
 
+    pub fn label(mut self, key: &str) -> Self {
+        self.inner.label = Some(key.to_owned());
+        self
+    }
+
     pub fn confirm(mut self) -> Self {
         self.inner.confirm = Some(Confirm::Simple(true));
         self

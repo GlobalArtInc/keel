@@ -22,8 +22,8 @@ DNS and mail on from Installation, Components through keel ctl: see turn-on.sh.
 It needs \$STAND_KEEL, a directory with the binary keel, built with the products demo, dns
 and panel, and the directory deploy. With \$STAND_FRONTEND, the frontend directory with its
 dependencies and chromium installed, and a binary that embeds the built shell, it also takes
-screenshots of the window before an installation and of the row while it installs: see
-screens.mjs. Output goes to \$STAND_OUT: results.md, logs/ and screens/. --fetch only
+screenshots of the action bar, of the window before an installation and of the row while it
+installs, and holds the bar to one Turn on: see screens.mjs. Output goes to \$STAND_OUT: results.md, logs/ and screens/. --fetch only
 downloads and verifies the image.
 EOF
 }
@@ -92,8 +92,8 @@ judge_screens() {
     cat "$OUT/screens.log"
   fi
   rm -f "$OUT/screens/ready"
-  STAND_LOG=$OUT/transcript.log verdict I1 "the screenshots of the confirmation and of the installing row" \
-    "taken at 1440 and 390" "not all were taken; see screens.log" test "$status" -eq 0 \
+  STAND_LOG=$OUT/transcript.log verdict I1 "one Turn on in the action bar, and the screenshots" \
+    "one, and all taken at 1440 and 390" "see screens.log" test "$status" -eq 0 \
     | tee -a "$WORK/outside.txt"
 }
 

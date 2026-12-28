@@ -35,7 +35,8 @@
         "backup.storage.error.held",
         "backup.column.products",
         "backup.column.sources",
-        "backup.column.tables"
+        "backup.column.tables",
+        "keel.component.action.on_install"
       ]
     },
     {
