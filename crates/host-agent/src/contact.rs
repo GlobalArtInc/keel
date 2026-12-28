@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -174,6 +175,7 @@ pub(crate) struct Contacts {
     state: PathBuf,
     last: Mutex<Option<Record>>,
     written: Mutex<Written>,
+    is_lifting_untold: AtomicBool,
 }
 
 impl Contacts {
@@ -182,6 +184,7 @@ impl Contacts {
             state: state.to_owned(),
             last: Mutex::default(),
             written: Mutex::default(),
+            is_lifting_untold: AtomicBool::new(false),
         }
     }
 
@@ -211,31 +214,39 @@ impl Contacts {
 
     pub(crate) fn seen(&self, seen: &Seen, now: &Moment) -> Result<bool, Failure> {
         let told = seen.told()?;
-        let restored = {
+        {
             let mut last = locked(&self.last);
             let record = Record::after(last.as_ref(), &told, now);
-            let restored = record.revoked_at.is_none()
-                && last.as_ref().is_some_and(|last| last.revoked_at.is_some());
+            if record.revoked_at.is_none()
+                && last.as_ref().is_some_and(|last| last.revoked_at.is_some())
+            {
+                self.is_lifting_untold.store(true, Ordering::SeqCst);
+            }
             *last = Some(record);
-            restored
-        };
+        }
+        self.kept(now)?;
+        let is_recorded = matches!(told, Told::Recorded { .. });
+        Ok(is_recorded && self.is_lifting_untold.swap(false, Ordering::SeqCst))
+    }
+
+    fn kept(&self, now: &Moment) -> Result<(), Failure> {
         let mut written = locked(&self.written);
         let Some(record) = locked(&self.last).clone() else {
-            return Ok(restored);
+            return Ok(());
         };
         let revoked = record.revoked_at.is_some();
         let fresh = written
             .at
             .is_some_and(|at| now.instant.saturating_duration_since(at) < WRITTEN_EVERY);
         if fresh && written.revoked == revoked {
-            return Ok(restored);
+            return Ok(());
         }
         self.write(&record)?;
         *written = Written {
             at: Some(now.instant),
             revoked,
         };
-        Ok(restored)
+        Ok(())
     }
 
     fn write(&self, record: &Record) -> Result<(), Failure> {
@@ -402,6 +413,27 @@ mod tests {
         fs::create_dir(&above).unwrap();
         contacts.seen(&recorded(RECORDED), &at(101, start)).unwrap();
         assert_eq!(file(&state)["uptimeMs"], 101_000);
+    }
+
+    #[test]
+    fn a_lifted_revocation_is_told_once_and_only_after_the_disk_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, away) = (dir.path().join("state"), dir.path().join("away"));
+        let start = Instant::now();
+        let contacts = Contacts::of(&state);
+        let revoked = seen(json!({ "revoked": true }));
+        let recorded = recorded(RECORDED);
+        assert_eq!(contacts.seen(&revoked, &at(1, start)), Ok(false));
+        fs::rename(&state, &away).unwrap();
+        fs::write(&state, "in the way").unwrap();
+        for uptime in [2, 3] {
+            let refused = contacts.seen(&recorded, &at(uptime, start));
+            assert!(refused.is_err(), "{refused:?}");
+        }
+        fs::remove_file(&state).unwrap();
+        fs::rename(&away, &state).unwrap();
+        assert_eq!(contacts.seen(&recorded, &at(4, start)), Ok(true));
+        assert_eq!(contacts.seen(&recorded, &at(5, start)), Ok(false));
     }
 
     #[test]

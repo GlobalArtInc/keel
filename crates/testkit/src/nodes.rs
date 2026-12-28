@@ -31,6 +31,8 @@ use tokio::time::{sleep, timeout};
 use crate::agent::{InProcessAgent, Prepared};
 use crate::harness::Error;
 
+pub(crate) const LINKS: &str = "cluster_links";
+
 const WINDOW: usize = 256 * 1024;
 const CHUNK: usize = 8 * 1024;
 const ENDS_WITHIN: Duration = Duration::from_secs(10);

@@ -14,7 +14,9 @@ fn main() -> keel::ExitCode {
         .module(&keel_system::stats::MODULE)
         .frontend(keel::embed_frontend!("../../frontend/dist/shell"));
     #[cfg(feature = "cluster")]
-    let runtime = runtime.module(&keel_system::cluster::MODULE);
+    let runtime = runtime
+        .module(&keel_system::cluster::MODULE)
+        .module(&keel_system::cluster::LINKS);
     #[cfg(feature = "plugins")]
     let runtime = runtime.module(&keel_system::plugins::MODULE);
     #[cfg(feature = "demo")]

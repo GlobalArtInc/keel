@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use keel_link::pki::PublicKey;
@@ -14,10 +15,11 @@ use tokio::sync::watch;
 
 use super::api::{
     ClusterNode, ClusterNodes, Doubt, ERROR_NAME, ERROR_REPLACED, ERROR_STORED, ERROR_UNKNOWN,
-    NodeKind, NodeState,
+    NodeKind, NodeLink, NodeState,
 };
 use super::authority::{Authorities, Current, ERROR_AUTHORITY, broken};
-use super::entity::{certificate, node};
+use super::entity::{certificate, link, node};
+use super::sessions::{Presence, Sessions};
 use super::{ERROR_NOT_STARTED, admission, restore, transaction};
 
 pub const ERROR_LOCAL: &str = "cluster.node.error.local";
@@ -45,18 +47,26 @@ const UNPROVEN: &str = "UPDATE cluster_link SET session_proven = 0 WHERE node_id
 
 struct Started {
     clock: Arc<dyn Clock>,
+    at: DateTime<Utc>,
     products: BTreeSet<String>,
 }
 
 #[derive(Default)]
 pub struct Registry {
     started: OnceLock<Started>,
+    sessions: Arc<Sessions>,
+    decisions: AtomicU64,
     changes: watch::Sender<u64>,
 }
 
 impl Registry {
     pub(super) fn attach(&self, clock: Arc<dyn Clock>, products: BTreeSet<String>) {
-        if self.started.set(Started { clock, products }).is_err() {
+        let started = Started {
+            at: clock.now(),
+            clock,
+            products,
+        };
+        if self.started.set(started).is_err() {
             tracing::warn!("the cluster module was started twice; the first start stands");
         }
     }
@@ -71,42 +81,86 @@ impl Registry {
             .ok_or_else(|| KeelError::internal(ERROR_NOT_STARTED))
     }
 
+    pub(super) fn started_at(&self) -> Result<DateTime<Utc>> {
+        Ok(self.started()?.at)
+    }
+
+    pub(super) fn now(&self) -> Result<DateTime<Utc>> {
+        Ok(self.started()?.clock.now())
+    }
+
+    pub(super) fn sessions(&self) -> &Arc<Sessions> {
+        &self.sessions
+    }
+
+    pub(super) fn decisions(&self) -> u64 {
+        self.decisions.load(Ordering::SeqCst)
+    }
+
     pub fn changed(&self) {
+        self.decisions.fetch_add(1, Ordering::SeqCst);
+        self.linked();
+    }
+
+    pub(super) fn linked(&self) {
         self.changes.send_modify(|count| *count += 1);
+    }
+
+    fn joined(&self, row: node::Model, link: Option<link::Model>) -> Result<ClusterNode> {
+        let presence = self.sessions.presence(&row.id);
+        Ok(ClusterNode {
+            link: link.map(|link| NodeLink {
+                connected: matches!(presence, Presence::Here { .. }),
+                agent_up: matches!(presence, Presence::Here { agent_up: true }),
+                run: link.run,
+                boot_id: link.boot_id,
+                agent: link.agent,
+                seen_at: link.seen_at,
+                lost_at: link.lost_at,
+                reason: link.reason,
+            }),
+            ..shown(row)?
+        })
     }
 }
 
 #[async_trait]
 impl ClusterNodes for Registry {
     async fn list(&self, db: &Db) -> Result<Vec<ClusterNode>> {
-        node::Entity::find()
+        let nodes = node::Entity::find()
             .order_by_asc(node::Column::CreatedAt)
             .order_by_asc(node::Column::Id)
             .all(db)
-            .await?
+            .await?;
+        let links = link::Entity::find().all(db).await?.into_iter();
+        let mut links: HashMap<_, _> = links.map(|link| (link.node_id.clone(), link)).collect();
+        nodes
             .into_iter()
-            .map(shown)
+            .map(|row| {
+                let link = links.remove(&row.id);
+                self.joined(row, link)
+            })
             .collect()
     }
 
     async fn node(&self, db: &Db, id: &Id) -> Result<Option<ClusterNode>> {
-        node::Entity::find_by_id(id.to_string())
-            .one(db)
-            .await?
-            .map(shown)
-            .transpose()
+        let Some(row) = node::Entity::find_by_id(id.to_string()).one(db).await? else {
+            return Ok(None);
+        };
+        let link = link::Entity::find_by_id(&row.id).one(db).await?;
+        self.joined(row, link).map(Some)
     }
 
     async fn usable(&self, tx: &Db, id: &Id) -> Result<ClusterNode> {
         transaction(tx)?;
         let replaced = restore::replaced_by(tx, LockType::Share).await?.is_some();
-        let node = node::Entity::find_by_id(id.to_string())
+        let row = node::Entity::find_by_id(id.to_string())
             .lock_shared()
             .one(tx)
             .await?
-            .map(shown)
-            .transpose()?
             .ok_or_else(|| KeelError::not_found(ERROR_UNKNOWN))?;
+        let link = link::Entity::find_by_id(&row.id).one(tx).await?;
+        let node = self.joined(row, link)?;
         match node.refusal() {
             Some(refusal) => Err(refusal),
             None if replaced && node.kind == NodeKind::Remote => {
