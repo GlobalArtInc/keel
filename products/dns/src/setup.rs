@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-use keel::setup::{Fault, Found, Package, Refresh, Rights, Service, Setup};
+use keel::setup::{Fault, Package, Refresh, Rights, Service, Setup};
 
 const UNIT: &str = "named.service";
 const NAMED: Service = Service {
@@ -55,25 +55,31 @@ pub(crate) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let is_to_come = setup.is_check() && missing.contains(&SERVER);
     setup.folder(ZONES, FOLDER)?;
     setup.folder(INCLUDES, FOLDER)?;
-    let index = setup.file(INDEX)?;
-    let local = setup.file(NAMED_LOCAL)?;
     let is_included = is_included(setup, is_to_come)?;
+    let index = match setup.text(INDEX)? {
+        Some(_) => None,
+        None => Some(setup.file(INDEX)?).filter(|index| index.content().is_none()),
+    };
+    let local = match is_included {
+        true => None,
+        false => Some(setup.file(NAMED_LOCAL)?),
+    };
     if setup.is_check() {
-        rehearse(setup, &index, is_included)?;
+        rehearse(setup, index.is_none(), is_included)?;
     }
-    if index.content().is_none() {
+    if let Some(index) = index {
         setup.write(&index, b"", INDEX_FILE, None)?;
     }
     let mut written = None;
-    if !is_included {
+    if let Some(local) = local {
         let after = with_index(local.content().unwrap_or_default());
         setup.write(&local, &after, LOCAL_FILE, Some(&NAMED))?;
-        written = Some(after);
+        written = Some((local, after));
     }
     if !setup.is_check()
         && let Err(refused) = accepted(setup, None)
     {
-        if let Some(written) = written {
+        if let Some((local, written)) = written {
             setup.say(&format!("==> put {NAMED_LOCAL} back as it was"));
             setup.restore(&local, &written)?;
         }
@@ -117,11 +123,10 @@ fn is_included(setup: &Setup<'_>, is_to_come: bool) -> Result<bool, Fault> {
     }
 }
 
-fn rehearse(setup: &Setup<'_>, index: &Found, is_included: bool) -> Result<(), Fault> {
+fn rehearse(setup: &Setup<'_>, has_index: bool, is_included: bool) -> Result<(), Fault> {
     if !setup.has(CHECKCONF) || setup.text(NAMED_CONF)?.is_none() {
         return Ok(());
     }
-    let has_index = index.content().is_some();
     if is_included {
         return match has_index {
             true => accepted(setup, None),
@@ -240,6 +245,8 @@ mod tests {
 
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
     const APT_GET: &str = r#"echo "apt-get $1" >>"$here/log"
+echo "$*" >>"$here/arguments"
+[ -e "$here/$1-fails" ] && exit 1
 [ "$1" = install ] || exit 0
 printf 'bind9\nbind9-utils\nbind9-dnsutils\n' >"$here/installed"
 mkdir -p "$here/etc/bind"
@@ -248,8 +255,8 @@ echo '// local' >"$here/etc/bind/named.conf.local"
 : >"$here/enabled"
 : >"$here/active"
 "#;
-    const DPKG_QUERY: &str =
-        r#"grep -qx "$3" "$here/installed" 2>/dev/null && echo installed || exit 1"#;
+    const DPKG_QUERY: &str = r#"[ -e "$here/status" ] && exec cat "$here/status"
+grep -qx "$3" "$here/installed" 2>/dev/null && echo installed || exit 1"#;
     const SYSTEMCTL: &str = r#"case $1 in
   is-enabled) [ -e "$here/masked" ] && echo masked || { [ -e "$here/enabled" ] && echo enabled || echo disabled; } ;;
   is-active) [ -e "$here/active" ] && echo active || echo inactive ;;
@@ -409,6 +416,12 @@ exit 0
         }
         let log = "apt-get update\napt-get install\nreload named.service\n";
         assert_eq!(room.read("log"), log);
+        let arguments = room.read("arguments");
+        let install = arguments.lines().last().unwrap();
+        assert!(
+            install.contains(" -o DPkg::Lock::Timeout=300 "),
+            "{install}"
+        );
 
         room.put(INDEX, "zones of the panel");
         let before = room.files();
@@ -449,6 +462,55 @@ exit 0
             room.read("log"),
             "enable named.service\nstart named.service\n"
         );
+    }
+
+    #[test]
+    fn a_bind_that_is_wired_through_a_link_needs_no_change() {
+        let room = Room::with_bind();
+        room.run(APPLY).unwrap();
+        let elsewhere = room.path("etc/bind/elsewhere");
+        fs::rename(room.path(NAMED_LOCAL), &elsewhere).unwrap();
+        symlink(&elsewhere, room.path(NAMED_LOCAL)).unwrap();
+        let before = room.files();
+        for asked in [CHECK, APPLY] {
+            assert_eq!(room.run(asked).unwrap(), ["nothing to change"]);
+        }
+        assert_eq!(room.files(), before);
+    }
+
+    #[test]
+    fn an_update_that_failed_does_not_start_a_bind_that_came_after_it() {
+        let room = Room::empty();
+        room.put("update-fails", "");
+        let refused = room.run(APPLY);
+        assert!(matches!(refused, Err(Fault::Failed { .. })), "{refused:?}");
+        room.put("installed", "bind9\nbind9-utils\nbind9-dnsutils\n");
+        room.put(NAMED_CONF, CONF);
+        room.put("enabled", "");
+        room.run(APPLY).unwrap();
+        assert!(!room.path("active").exists());
+    }
+
+    #[test]
+    fn only_a_package_that_was_not_there_brings_its_service_up() {
+        for (status, is_brought) in [
+            ("not-installed", true),
+            ("config-files", true),
+            ("unpacked", false),
+            ("half-configured", false),
+            ("triggers-pending", false),
+        ] {
+            let room = Room::with_bind();
+            room.remove("enabled");
+            room.remove("active");
+            room.put("status", status);
+            let script = room.read("usr/bin/apt-get");
+            let script = script.replace(": >\"$here/enabled\"\n: >\"$here/active\"\n", "");
+            room.put("usr/bin/apt-get", &script);
+            room.run(APPLY).unwrap();
+            assert!(room.read("log").contains("apt-get install"), "{status}");
+            assert_eq!(room.path("active").exists(), is_brought, "{status}");
+        }
     }
 
     #[test]

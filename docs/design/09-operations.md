@@ -448,17 +448,20 @@ the check itself broke, and 2 that the command line is not known.
 - **Refusals come first.** Before the first change the module runs the same steps as a check, so
   whatever they refuse stops the setup while the server is untouched.
 - **What is switched off stays off.** A service is enabled and started when this run installed its
-  package or with `--turn-on`. A caller that installs the packages itself, as the worker of the
-  agent does, passes `--turn-on` when a person asked to turn the product on, to the check as well.
+  package or with `--turn-on`. A package that dpkg left unpacked or half configured was there before,
+  so finishing it does not turn its service on. A caller that installs the packages itself, as the
+  worker of the agent does, passes `--turn-on` when a person asked to turn the product on, to the
+  check as well.
 - **A running service** is reloaded or restarted when a file of it was written, and only then.
 - **A run that was cut short is made good.** Before a file is replaced or a package installed, a
   mark for the service is made in `/run/keel-setup`, and it is removed when the service has taken the
-  change; so a repeat reloads or starts what the earlier run did not get to. A service that was
-  disabled in between is not started.
+  change or the file is put back; so a repeat reloads or starts what the earlier run did not get to.
+  A service that was disabled in between is not started.
 - **Files of others.** A file is replaced by a rename, with its owner and mode kept, and only while it
   holds what the setup has read; a new one never takes the place of a file that appeared meanwhile.
   A directory that is there is left as it is.
-- Two setups never run at once: the second one ends with an error.
+- Two setups never run at once: the second one ends with an error. Another program that is installing
+  packages is waited for, up to five minutes.
 
 `keel dns setup` installs `bind9`, `bind9-utils` and `bind9-dnsutils`, makes `/etc/bind/zones` and
 `/etc/bind/keel`, an empty index `keel-dns-zones.conf` when there is none, and the include line in
@@ -469,7 +472,7 @@ reloads it.
 | Refusal | When |
 |---------|------|
 | `not_debian` | there is no `apt-get` |
-| `not_a_folder`, `not_plain` | something else is in the place of a directory or a file of the setup, a link in the place of a file included |
+| `not_a_folder`, `not_plain` | something else is in the place of a directory or a file the setup has to write, a link in the place of a file included |
 | `no_named_conf` | BIND is installed and `/etc/bind/named.conf` is missing |
 | `own_named_conf` | `named.conf` does not include `named.conf.local`, not through other files either, so BIND would never see the zones |
 | `named_check` | `named-checkconf -z` refuses the configuration as it is |

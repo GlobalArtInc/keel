@@ -1,6 +1,7 @@
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -33,7 +34,7 @@ const ENVIRONMENT: [(&str, &str); 4] = [
 const APT_GET: &str = "apt-get";
 const DPKG_QUERY: &str = "dpkg-query";
 const SYSTEMCTL: &str = "systemctl";
-const INSTALL: [&str; 13] = [
+const INSTALL: [&str; 15] = [
     "install",
     "--yes",
     "--quiet",
@@ -47,12 +48,17 @@ const INSTALL: [&str; 13] = [
     "Dpkg::Options::=--force-confdef",
     "-o",
     "Dpkg::Options::=--force-confold",
+    "-o",
+    "DPkg::Lock::Timeout=300",
 ];
 const UNKNOWN_PACKAGE: i32 = 1;
+const INSTALLED: &str = "installed";
+const NOT_INSTALLED: &str = "not-installed";
+const REMOVED: &str = "config-files";
 const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const FOR_A_SERVICE: Duration = Duration::from_secs(4 * 60);
 const FOR_THE_LISTS: Duration = Duration::from_secs(10 * 60);
-const FOR_THE_PACKAGES: Duration = Duration::from_secs(30 * 60);
+const FOR_THE_PACKAGES: Duration = Duration::from_secs((5 + 30) * 60);
 const LOOK_EVERY: Duration = Duration::from_millis(10);
 const GRACE: Duration = Duration::from_secs(10);
 const KEPT: u64 = 1 << 20;
@@ -184,6 +190,8 @@ pub struct Setup<'a> {
     changes: Vec<String>,
     brought: BTreeSet<&'static str>,
     stale: BTreeSet<&'static str>,
+    marked: BTreeSet<&'static str>,
+    written: RefCell<Vec<(&'static str, &'static str)>>,
 }
 
 pub fn perform(asked: Asked, steps: Steps) -> ExitCode {
@@ -244,6 +252,8 @@ impl<'a> Setup<'a> {
             changes: Vec::new(),
             brought: BTreeSet::new(),
             stale: BTreeSet::new(),
+            marked: BTreeSet::new(),
+            written: RefCell::default(),
         }
     }
 
@@ -314,21 +324,24 @@ impl<'a> Setup<'a> {
         }
         let mut missing = Vec::new();
         for package in packages {
-            if self.is_installed(package.name)? {
+            let status = self.status_of(package.name)?;
+            if status == INSTALLED {
                 self.found.push(package.name);
                 continue;
             }
             missing.push(package.name);
-            self.brought.extend(package.unit);
+            if matches!(status.as_str(), NOT_INSTALLED | REMOVED) {
+                self.brought.extend(package.unit);
+            }
         }
         self.packages.extend(&missing);
         if missing.is_empty() || !self.plan(&format!("install {}", missing.join(" "))) {
             return Ok(missing);
         }
+        self.done(APT_GET, &["update", "--quiet"], FOR_THE_LISTS)?;
         for unit in &self.brought {
             self.mark(unit, START)?;
         }
-        self.done(APT_GET, &["update", "--quiet"], FOR_THE_LISTS)?;
         let mut args = INSTALL.to_vec();
         args.extend(&missing);
         self.done(APT_GET, &args, FOR_THE_PACKAGES)?;
@@ -372,10 +385,7 @@ impl<'a> Setup<'a> {
         }
         let found = fs::symlink_metadata(&path).map_err(at(&path))?;
         if !found.is_file() {
-            return Err(Fault::refused(
-                "not_plain",
-                format!("{file} is not a plain file; the setup leaves it as it is"),
-            ));
+            return Err(not_plain(file));
         }
         Ok(Found {
             file,
@@ -393,6 +403,7 @@ impl<'a> Setup<'a> {
         match fs::read(&path) {
             Ok(text) => Ok(Some(String::from_utf8_lossy(&text).into_owned())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::IsADirectory => Err(not_plain(file)),
             Err(source) => Err(at(&path)(source)),
         }
     }
@@ -411,7 +422,11 @@ impl<'a> Setup<'a> {
         self.stale.extend(unit);
         if self.plan(&format!("write {}", found.file)) {
             if let Some(unit) = unit {
-                self.mark(unit, STALE)?;
+                if !self.is_marked(unit, STALE)? {
+                    self.marked.insert(unit);
+                    self.mark(unit, STALE)?;
+                }
+                self.written.get_mut().push((found.file, unit));
             }
             let owned = match found.owned {
                 Some(owned) => owned,
@@ -424,12 +439,14 @@ impl<'a> Setup<'a> {
 
     pub fn restore(&self, found: &Found, written: &[u8]) -> Result<(), Fault> {
         if let (Some(before), Some(owned)) = (found.content(), found.owned) {
-            return self.place(found, Some(written), before, owned);
+            self.place(found, Some(written), before, owned)?;
+            return self.put_back(found.file);
         }
         self.still(found, Some(written))?;
         let path = self.path(found.file);
         fs::remove_file(&path).map_err(at(&path))?;
-        settled(&path)
+        settled(&path)?;
+        self.put_back(found.file)
     }
 
     pub fn trial(&self, text: &str) -> Result<NamedTempFile, Fault> {
@@ -476,8 +493,7 @@ impl<'a> Setup<'a> {
             return Ok(());
         }
         for what in [START, STALE] {
-            let mark = self.mark_of(unit, what);
-            gone(fs::remove_file(&mark)).map_err(at(&mark))?;
+            self.unmark(unit, what)?;
         }
         Ok(())
     }
@@ -577,6 +593,24 @@ impl<'a> Setup<'a> {
         File::create(&mark).map(drop).map_err(at(&mark))
     }
 
+    fn unmark(&self, unit: &str, what: &str) -> Result<(), Fault> {
+        let mark = self.mark_of(unit, what);
+        gone(fs::remove_file(&mark)).map_err(at(&mark))
+    }
+
+    fn put_back(&self, file: &str) -> Result<(), Fault> {
+        let mut written = self.written.borrow_mut();
+        let Some(last) = written.iter().rposition(|(name, _)| *name == file) else {
+            return Ok(());
+        };
+        let (_, unit) = written.remove(last);
+        let is_changed = written.iter().any(|(_, other)| *other == unit);
+        match self.marked.contains(unit) && !is_changed {
+            true => self.unmark(unit, STALE),
+            false => Ok(()),
+        }
+    }
+
     fn is_marked(&self, unit: &str, what: &str) -> Result<bool, Fault> {
         is_taken(&self.mark_of(unit, what))
     }
@@ -593,13 +627,13 @@ impl<'a> Setup<'a> {
         Ok(answer.out.trim().to_owned())
     }
 
-    fn is_installed(&self, package: &str) -> Result<bool, Fault> {
+    fn status_of(&self, package: &str) -> Result<String, Fault> {
         let args = ["-W", "-f=${db:Status-Status}", package];
         let answer = self.ask(DPKG_QUERY, &args, FOR_A_QUESTION)?;
         if answer.status.code() == Some(UNKNOWN_PACKAGE) {
-            return Ok(false);
+            return Ok(NOT_INSTALLED.to_owned());
         }
-        Ok(answer.whole()?.out.trim() == "installed")
+        Ok(answer.whole()?.out.trim().to_owned())
     }
 
     fn place(
@@ -732,6 +766,13 @@ fn gone(removed: io::Result<()>) -> io::Result<()> {
     }
 }
 
+fn not_plain(file: &str) -> Fault {
+    Fault::refused(
+        "not_plain",
+        format!("{file} is not a plain file; the setup leaves it as it is"),
+    )
+}
+
 fn at(path: &Path) -> impl FnOnce(io::Error) -> Fault {
     let path = path.to_owned();
     move |source| Fault::Io { path, source }
@@ -739,7 +780,8 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> Fault {
 
 fn said(kept: &mut File) -> io::Result<String> {
     let mut said = Vec::new();
-    kept.rewind()?;
+    let length = kept.seek(SeekFrom::End(0))?;
+    kept.seek(SeekFrom::Start(length.saturating_sub(KEPT)))?;
     kept.take(KEPT).read_to_end(&mut said)?;
     Ok(String::from_utf8_lossy(&said).into_owned())
 }
@@ -881,6 +923,32 @@ mod tests {
     }
 
     #[test]
+    fn a_file_put_back_takes_its_mark_along_and_no_other() {
+        const THING: Service = Service {
+            unit: "thing.service",
+            refresh: Refresh::Reload,
+        };
+        for (is_left, has_other) in [(false, false), (true, false), (false, true)] {
+            let room = room();
+            let mut say = |_: &str| {};
+            let mut setup = Setup::new(room.path(), Asked::default(), &mut say);
+            if is_left {
+                setup.mark(THING.unit, STALE).unwrap();
+            }
+            let first = setup.file(FILE).unwrap();
+            setup.write(&first, b"one", RIGHTS, Some(&THING)).unwrap();
+            if has_other {
+                let other = setup.file("/etc/other.conf").unwrap();
+                setup.write(&other, b"two", RIGHTS, Some(&THING)).unwrap();
+            }
+            assert!(setup.is_marked(THING.unit, STALE).unwrap());
+            setup.restore(&first, b"one").unwrap();
+            let is_marked = setup.is_marked(THING.unit, STALE).unwrap();
+            assert_eq!(is_marked, is_left || has_other);
+        }
+    }
+
+    #[test]
     fn two_setups_do_not_run_at_once() {
         let room = room();
         let mut say = |_: &str| {};
@@ -897,5 +965,15 @@ mod tests {
         let setup = Setup::new("/", Asked::default(), &mut say);
         let late = setup.ask("sleep", &["60"], Duration::from_millis(50));
         assert!(matches!(late, Err(Fault::TooLong { .. })), "{late:?}");
+    }
+
+    #[test]
+    fn a_long_output_keeps_its_end() {
+        let mut say = |_: &str| {};
+        let setup = Setup::new("/", Asked::default(), &mut say);
+        let script = "head -c 2000000 /dev/zero | tr '\\0' a; echo last";
+        let answer = setup.ask("sh", &["-c", script], FOR_A_QUESTION).unwrap();
+        assert_eq!(answer.out.len() as u64, KEPT);
+        assert!(answer.out.ends_with("alast\n"));
     }
 }
