@@ -8,7 +8,7 @@ SOFTWARE=/var/lib/keel-software
 AGENT=/var/lib/keel-agent
 RUN=/run/keel
 UNIT_DIR=/etc/systemd/system
-UNITS=(keel.service keel-privileged.service keel-update.path keel-update.service)
+UNITS=(keel.service keel-privileged.service keel-link.service keel-update.path keel-update.service)
 UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 UNIT_DROP_INS=(keel-panel.conf)
 CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)
@@ -35,7 +35,7 @@ usage() {
 usage: uninstall.sh [--purge [--keep-backups]] [--yes]
 
 Without --purge: stops and disables keel.service, keel-privileged.service,
-keel-update.path and keel-update.service, ends the jobs of the host agent that
+keel-link.service, keel-update.path and keel-update.service, ends the jobs of the host agent that
 run ($JOBS), removes the units, the drop-in
 $UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the drop-in of
 the jobs, the sockets $RUN/agent.sock and $RUN/core.sock they left
