@@ -513,6 +513,16 @@ async fn switching_php_off_removes_the_pool_after_the_server_block() {
     )
     .await;
     served(&harness, &id, "active").await;
+
+    let named = harness
+        .call(
+            Who::A1,
+            EDIT,
+            json!({ "id": id, "aliases": ["www.example.info"] }),
+        )
+        .await;
+    assert_eq!(data(&named)["php"], json!(PHP));
+    served(&harness, &id, "active").await;
     let rendered = effects(&site).len();
 
     let edited = harness
@@ -523,6 +533,7 @@ async fn switching_php_off_removes_the_pool_after_the_server_block() {
         )
         .await;
     assert_eq!(data(&edited)["php"], Value::Null);
+    assert_eq!(data(&edited)["aliases"], json!(["www.example.info"]));
     eventually("the pool is removed", async || {
         !site.pool("example.info").exists() && effects(&site).len() == rendered + 4
     })
@@ -539,6 +550,12 @@ async fn switching_php_off_removes_the_pool_after_the_server_block() {
             format!("systemctl reload php{PHP}-fpm"),
         ]
     );
+
+    let cleared = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "aliases": [] }))
+        .await;
+    assert_eq!(data(&cleared)["aliases"], json!([]));
+    assert_eq!(data(&cleared)["php"], Value::Null);
     harness.finish().await;
 }
 

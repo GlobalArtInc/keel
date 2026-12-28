@@ -113,6 +113,29 @@ async fn an_override_is_rendered_into_the_server_block_and_the_pool_and_answered
         Some("hosting.site.config.error.text")
     );
     assert_eq!(read(&site.vhost(DOMAIN)), vhost);
+
+    for (named, server, pool) in [
+        (json!({ "id": id, "pool": "" }), SERVER, ""),
+        (json!({ "id": id, "pool": POOL }), SERVER, POOL),
+        (json!({ "id": id, "server": "" }), "", POOL),
+    ] {
+        let saved = harness.call(Who::Admin, SET, named).await;
+        assert_eq!(data(&saved)["server"], json!(server));
+        assert_eq!(data(&saved)["pool"], json!(pool));
+        active(&harness, &id).await;
+        let vhost = read(&site.vhost(DOMAIN));
+        assert_eq!(
+            vhost.contains("location /status {"),
+            !server.is_empty(),
+            "{vhost}"
+        );
+        let text = read(&site.pool(DOMAIN));
+        assert_eq!(
+            text.contains("pm.max_children = 8"),
+            !pool.is_empty(),
+            "{text}"
+        );
+    }
     harness.finish().await;
 }
 

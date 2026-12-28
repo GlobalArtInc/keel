@@ -382,15 +382,17 @@ impl Effects {
         db: &Db,
         origin: Origin,
         id: &Id,
-        server_config: String,
-        pool_config: String,
+        server_config: Option<String>,
+        pool_config: Option<String>,
     ) -> Result<()> {
         let _turn = self.turn.lock().await;
-        let candidate = site::Model {
-            server_config,
-            pool_config,
-            ..functions::staying(functions::load(db, id).await?)?
-        };
+        let mut candidate = functions::staying(functions::load(db, id).await?)?;
+        if let Some(server_config) = server_config {
+            candidate.server_config = server_config;
+        }
+        if let Some(pool_config) = pool_config {
+            candidate.pool_config = pool_config;
+        }
         let host = self.host.on(origin.clone());
         let tried = self.render(&host, db, &candidate, Blame::Field).await;
         if tried.is_err() {

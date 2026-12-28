@@ -1770,6 +1770,13 @@ nginx would read as a terminator and no `..`; a pool override takes process-mana
 `php_value`, `php_flag`, `php_admin_value` and `php_admin_flag` without extension loading.
 Refused lines answer `hosting.site.config.error.directive`, `.setting` or `.block` with the line.
 
+An edit changes what it names. In `hosting.site.edit`, `hosting.site.config.set`,
+`hosting.mail.mailbox.edit` and `hosting.ftp.edit` a field that is left out keeps its value, and only
+the aliases a call names are checked against those of others. An empty value is a value: `[]` clears
+the aliases of a site and the aliases and forwards of a mailbox, an empty text clears an override, an
+empty `directory` of an FTP login is the document root of its site, and `php` sent as `null` turns PHP
+off.
+
 ### PostgreSQL for clients
 
 The databases of clients never live in the server that holds the database of the panel. Installing
