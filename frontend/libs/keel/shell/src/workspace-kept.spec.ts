@@ -1,7 +1,7 @@
 import { Location } from '@angular/common';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Component, DestroyRef, inject } from '@angular/core';
+import { Component, DestroyRef, inject, NgZone } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { RouteReuseStrategy, Router, provideRouter, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -18,6 +18,10 @@ import { PhxConfirmService, PhxTabsService, providePhoenixIcons } from '@globala
 import { keelRouterFeatures, screenRoutes } from './routes';
 import { KeelRouteReuse } from './workspace/reuse';
 import { KeelWorkspace } from './workspace/workspace';
+
+function flush(): void {
+  TestBed.inject(NgZone).run(() => TestBed.tick());
+}
 
 const CONTRACTS = resolve(__dirname, '../../../../../contracts');
 const BOOT = `${CONTRACTS}/fixtures/boot.json`;
@@ -104,7 +108,7 @@ let harness: RouterTestingHarness;
 
 async function settle(): Promise<void> {
   for (let round = 0; round < 2; round++) {
-    TestBed.flushEffects();
+    flush();
     harness.fixture.detectChanges();
     await new Promise<void>((done) => setTimeout(done, 0));
   }
@@ -453,7 +457,7 @@ describe('input kept by the workspace', () => {
     await go(OTHER);
 
     TestBed.inject(KeelBoot).drop();
-    TestBed.flushEffects();
+    flush();
     expect(destroyed).toContain(made[0]);
   });
 });

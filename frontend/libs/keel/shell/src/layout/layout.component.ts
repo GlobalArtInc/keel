@@ -6,7 +6,7 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
-  afterRender,
+  afterEveryRender,
   computed,
   effect,
   inject,
@@ -555,7 +555,7 @@ export class KeelLayoutComponent {
         untracked(() => this.settleAtHome());
       }
     });
-    afterRender(() => {
+    afterEveryRender(() => {
       const covered = this.covered();
       this.host.nativeElement.querySelector('phx-topbar')?.toggleAttribute('inert', covered);
     });

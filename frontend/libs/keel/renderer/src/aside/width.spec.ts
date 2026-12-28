@@ -15,7 +15,7 @@ function panel(area: number): KeelAsideWidth {
   const host = scroller.appendChild(document.createElement('div'));
   const layer = signal(new ElementRef<HTMLElement>(document.createElement('div')));
   runInInjectionContext(injector, () => width.follow(host, layer));
-  TestBed.flushEffects();
+  TestBed.tick();
   return width;
 }
 

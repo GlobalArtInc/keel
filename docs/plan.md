@@ -1941,9 +1941,9 @@ Seven remarks apply to the whole breakdown.
   application `frontend/apps/shell` built to `frontend/dist/shell`, and one lazily loaded view
   library per product with custom views under `frontend/products/<id>`, of which M2 has `demo`
   alone. pnpm 11 and node 24 are pinned in `engines` and `packageManager` and used by CI through
-  `pnpm/action-setup` and `actions/setup-node`; Angular is 19.1, the version the sibling monorepo
-  installs and inside the `^19.0.0` range `@globalart/phoenix-ui` declares for its peers, and
-  `@globalart/keel` declares `^19.1` for its own; unit tests run under Jest through
+  `pnpm/action-setup` and `actions/setup-node`; Angular is 21.2, inside the range from 19 to 21
+  that `@globalart/phoenix-ui` declares for its peers, and `@globalart/keel` declares `^21.2` for
+  its own; unit tests run under Jest through
   `jest-preset-angular` as in the sibling monorepo, ESLint and prettier 3 lint and format, Storybook
   10 renders the renderer and the shell from fixtures, and Playwright drives the built binary. The
   `paths` of `frontend/tsconfig.base.json` resolve `@globalart/keel/<entry>` to the library sources,

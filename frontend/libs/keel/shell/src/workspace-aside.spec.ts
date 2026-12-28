@@ -249,7 +249,7 @@ async function start(params: Record<string, string> = { id: '$id' }, menu = MENU
 
 async function settle(): Promise<void> {
   for (let round = 0; round < 5; round++) {
-    TestBed.flushEffects();
+    TestBed.tick();
     harness.fixture.detectChanges();
     await new Promise<void>((done) => setTimeout(done, 0));
   }

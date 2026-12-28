@@ -1,4 +1,4 @@
-import { computed, signal } from '@angular/core';
+import { computed, signal, NgZone } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideLocationMocks } from '@angular/common/testing';
 import { Router, provideRouter, type Routes } from '@angular/router';
@@ -10,6 +10,10 @@ import { menuEntries, type MenuEntry } from './layout/sidebar';
 import type { WorkspaceTabData } from './workspace/state';
 import { KEEL_BOOT } from '@globalart/keel/testing';
 import { PhxTabsService, type PhxTab } from '@globalart/phoenix-ui';
+
+function flush(): void {
+  TestBed.inject(NgZone).run(() => TestBed.tick());
+}
 
 const ADMIN = 'p-admin';
 const OTHER = 'p-other';
@@ -237,7 +241,7 @@ function entryOf(menu: BootMenuGroup[], func: string): MenuEntry {
 }
 
 async function settle(): Promise<void> {
-  TestBed.flushEffects();
+  flush();
   await new Promise<void>((done) => setTimeout(done, 0));
 }
 
@@ -807,7 +811,7 @@ describe('the open pages workspace', () => {
     await settle();
     expect(url()).toBe('/f/dns.zone.list?page=2');
     expect(ids()).toEqual(['/f/dns.zone.list?page=2', '/f/dns.record.list']);
-    expect(TestBed.inject(Router).lastSuccessfulNavigation?.extras.state).toEqual({
+    expect(TestBed.inject(Router).lastSuccessfulNavigation()?.extras.state).toEqual({
       keelReturn: true,
     });
   });

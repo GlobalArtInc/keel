@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, untracked } from '@angular/core';
 import { PRIMARY_OUTLET, type Navigation, type Router } from '@angular/router';
 import { Subject } from 'rxjs';
 import { SCREEN_PATH } from '../navigation';
@@ -51,7 +51,7 @@ function returned(navigation: Navigation): boolean {
 }
 
 export function arrivalOf(router: Router, running: boolean): Arrival {
-  const navigation = router.getCurrentNavigation() ?? router.lastSuccessfulNavigation;
+  const navigation = router.getCurrentNavigation() ?? untracked(router.lastSuccessfulNavigation);
   const before = navigation?.previousNavigation ?? null;
   if (navigation === null || before === null || navigation.trigger !== 'imperative') {
     return 'leave';
