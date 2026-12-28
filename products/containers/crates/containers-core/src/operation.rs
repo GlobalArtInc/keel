@@ -16,20 +16,22 @@ use keel::types::{ErrorCode, Scope, TaskLink, TaskState, TaskTitle};
 use keel_containers_rules::names::{Digest, ImageRef, Name};
 use keel_containers_rules::spec::Spec;
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
-use keel_host::api::{Host, HostExecutor, Origin};
+use keel_host::api::Host;
 use keel_system::cron::api::{JobRun, JobRunExt};
 use keel_system::tasks::api::Drain;
 
 use crate::actions::{self, ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
 use crate::api::{Publications, StackLedger};
 use crate::busy::{self, FRESH};
+use crate::clean;
 use crate::create::{self, Creation, Values};
 use crate::entity::{Names, container, operation};
 use crate::files;
 use crate::jobs::{BUSY, OTHER};
 use crate::ops;
-use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
+use crate::poll::{NOT_STARTED, POLLED, Poller, Voice};
 use crate::ports;
+use crate::reach::{self, Reach};
 use crate::read::ask;
 use crate::registry::login::{Access, credentials};
 use crate::text::say;
@@ -378,6 +380,7 @@ pub(crate) async fn start_with<P>(
     order: Order,
     values_sealed: Option<String>,
 ) -> Result<Accepted> {
+    reach::admit(call, &order.server)?;
     is_open_to(&order)?;
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
@@ -505,6 +508,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         .get(db, &row.server_id)
         .await?
         .ok_or_else(|| KeelError::not_found(ERROR_SERVER))?;
+    let reach = Reach::of(call, &server)?;
     let voice = Voice {
         principal: call.principal().clone(),
         request_id: call.request_id().to_owned(),
@@ -543,8 +547,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     } else if is_fresh {
         gone_on(db, &row, clock.now()).await?;
     }
-    let executor = call.require::<dyn HostExecutor>()?;
-    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
+    let host = reach.host();
     let courier = Courier {
         call,
         host: &host,
@@ -830,8 +833,13 @@ fn of_revert(mut told: Told, row: &operation::Model) -> Told {
 
 fn made_by(row: &operation::Model, answer: Value) -> Option<Made> {
     busy::container_in(row)?;
-    match serde_json::from_value(answer) {
-        Ok(made) => Some(made),
+    match serde_json::from_value::<Made>(answer) {
+        Ok(mut made) => {
+            for text in [&mut made.id, &mut made.image].into_iter().flatten() {
+                clean::plain(text);
+            }
+            Some(made)
+        }
         Err(error) => {
             tracing::warn!(operation = row.id, %error, "it is not told which container was made");
             None
@@ -1048,7 +1056,7 @@ impl Courier<'_> {
                 Ok(Underway {
                     outcome: Some(outcome),
                     ..
-                }) => return Some(settled(outcome)),
+                }) => return Some(settled(outcome, self.texts)),
                 Ok(Underway { step, stuck, .. }) => {
                     unreached = 0;
                     if still.is_over(step.as_ref(), self.clock.now()) {
@@ -1340,14 +1348,16 @@ impl Still {
     }
 }
 
-fn settled(outcome: Outcome) -> Ending {
+fn settled(outcome: Outcome, texts: &dyn Texts) -> Ending {
     match outcome {
         Outcome {
             failed: Some(told), ..
         } if told.key == NOT_RETURNED => Ending::Refused(told),
         Outcome {
-            failed: Some(told), ..
+            failed: Some(mut told),
+            ..
         } => {
+            clean::weighed(&mut told.key, &mut told.params, texts);
             let mut params = told.params;
             params.insert("cause".to_owned(), json!(told.key));
             Ending::Refused(Told {

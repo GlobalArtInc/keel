@@ -372,6 +372,9 @@ new address.
   now, first the public ones and then the private ones, IPv4 before IPv6. A server behind NAT has
   private ones only. When the interfaces cannot be read, the operation is refused; an empty list
   would say that the server has no address.
+- The same answer carries `site`, the `site_address` of this server, and `panel_known`, which says
+  that `panel_addresses` holds an address of the same family as `site_address`. Without one a port on
+  a `site_address` other than loopback is refused. The addresses of the panel are not told.
 - Left out are the addresses no port is opened to the world on: loopback, link-local
   (`169.254.0.0/16`, `fe80::/10`), unspecified and multicast ones; `site_address`, where a port is
   seen by the panel alone; and the bridges of the engine: `docker0`, `docker_gwbridge`, the bridge a
@@ -812,6 +815,10 @@ or of the access rules.
   other stream is more than a minute ahead of it. The last line of a stopped container is shown as it
   is, with or without a line break. When the first page begins in the middle of an unfinished line,
   the next one may repeat a part of its text.
+- A page of a log holds at most 1 MiB of lines, measured as they are sent: in JSON, with the escapes
+  and the other fields of every line. Beyond that come only the frame of the answer and at most one
+  empty line marked as cut for each stream. A single line that is longer than a page by itself is cut
+  at a whole character and marked, and the next page goes on after it.
 - The connection of an open terminal is handed over to the agent with the bytes that came with the
   head of the answer. From there none of the limits of this client apply to it.
 
@@ -1005,6 +1012,17 @@ compares it with the one on the screen before confirming the server.
   Neither engine changes its storage or the separation of user numbers on a reload (`SIGHUP`).
   Both read the insecure registries again on it, so every pull asks the engine for them. The links on
   the way to the storage, the user numbers in `/etc` and the memory are read from the server each time.
+- **What an answer is worth.** A server that was broken into writes its answers itself, so the panel
+  takes them for claims. Before a table or the page of a container has them it takes the control and
+  the invisible characters out, cuts long strings and lists, counts a kind it does not know for a
+  violator, and keeps the first of two rows with one name. The number of the server and the time of
+  the snapshot are its own. The key of a reason must stand in the dictionary of containers or among
+  the `host.error.*` keys an agent gives. Its parameters are short and on one line, and none of them
+  may lead the kernel to a sentence outside that list; only a bare label such as Name may be found.
+  A command to run as root is told only when the panel knows it word for word. A reason that breaks
+  this is told without words. So are the reasons of a snapshot past the limit on how much text of
+  them is searched. Descriptions, settings files, logs and terminals are shown as they came, as the
+  text of a program.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is

@@ -11,6 +11,7 @@ use std::{env, fs, process, thread};
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::serde_json::{self, Value};
+use keel_system::audit::api::Flush;
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Builder, Harness, Key, TestDatabase, Who, tokio};
@@ -363,6 +364,21 @@ where
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+pub(crate) async fn nodes_audited(harness: &Harness, function: &str) -> Vec<String> {
+    harness
+        .registry()
+        .services()
+        .get::<Flush>()
+        .expect("the audit module provides the flush")
+        .flush()
+        .await
+        .expect("the audit is written");
+    let sql = format!(
+        "SELECT DISTINCT array_to_string(nodes, ',') FROM audit_call WHERE function = '{function}'"
+    );
+    rows(harness, &sql).await
 }
 
 pub(crate) async fn rows(harness: &Harness, sql: &str) -> Vec<String> {

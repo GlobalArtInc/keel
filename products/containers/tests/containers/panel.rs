@@ -9,8 +9,8 @@ use keel_testkit::{CallOptions, Harness, Who, tokio};
 
 use crate::publications::remembers;
 use crate::support::{
-    Agent, Answer, container, done, eventually, failed, hex, id_of, listed, listing, own, polled,
-    record, refused, rows, running,
+    Agent, Answer, container, done, eventually, failed, hex, id_of, listed, listing, nodes_audited,
+    own, polled, record, refused, rows, running,
 };
 
 const OPERATIONS: &str = "SELECT concat_ws('|', function, name, state) FROM containers_operation ORDER BY created_at, id";
@@ -21,6 +21,7 @@ const PROGRESS: &str =
 const WAIT: &str = "containers.op.wait";
 const PULL: &str = "containers.image.pull";
 const STATE: &str = "containers.update.state";
+const NODE: &str = "01J9Q3W6B1R8N5X2K4T7M0V9Z3";
 const NGINX: &str = "docker.io/library/nginx:1.29";
 const CLOSED: &str = "SELECT concat_ws('|', principal_login, after->>'function', after->>'name', after->>'server', after->>'outcome') FROM audit_call WHERE function = 'containers.container.operation.close'";
 const ACTIONS: [&str; 14] = [
@@ -207,6 +208,35 @@ async fn an_action_reaches_the_agent_once_is_audited_and_is_followed_by_a_poll()
         rows(&harness, CLOSED).await,
         [format!("{login}|containers.container.start|web|local|done")]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_be_reached_says_so_and_gets_no_operation_and_no_task() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let id = id_of(&harness, "container", "db").await;
+    let page = crate::data(&harness, "containers.container.get", json!({ "id": id })).await;
+    assert_eq!(page["canChangePorts"], json!(true));
+    let ops = ["containers.get", "containers.start", WAIT];
+    let before = agent.order(&ops);
+    let joined = format!("UPDATE containers_server SET node = '{NODE}'");
+    crate::run(harness.db(), &joined).await;
+
+    let page = crate::data(&harness, "containers.container.get", json!({ "id": id })).await;
+    assert_eq!(page["isStale"], json!(true));
+    assert_eq!(page["reason"], json!("The host agent does not answer"));
+    assert_eq!(page["canChangePorts"], json!(false));
+    let function = "containers.container.start";
+    assert_eq!(
+        refused(&harness, function, json!({ "id": id })).await,
+        "containers.server.error.no_answer"
+    );
+    assert!(rows(&harness, OPERATIONS).await.is_empty());
+    assert!(rows(&harness, TASKS).await.is_empty());
+    assert_eq!(agent.order(&ops), before);
+    assert_eq!(nodes_audited(&harness, function).await, [NODE]);
     harness.finish().await;
 }
 
@@ -521,6 +551,49 @@ async fn updated(agent: &Agent, harness: &Harness, state: Answer) {
         !agent.asked(STATE).is_empty()
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_foreign_key_of_a_failed_update_is_told_as_a_reason_without_words() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let undone = json!({ "step": "undo-start", "outcome": { "failed": {
+        "key": "panel.site.error.name", "params": { "name": "x" },
+    } } });
+    updated(&agent, &harness, Answer::Gives(undone)).await;
+    settled(&harness, "containers.container.update|web|failed").await;
+    let reasons = rows(&harness, REASONS).await;
+    let reason: Value = serde_json::from_str(&reasons[0]).expect("a reason");
+    assert_eq!(
+        reason,
+        json!({ "key": "containers.container.error.rolled_back", "params": {
+            "cause": "The server refused for a reason without a description: panel.site.error.name",
+            "key": "panel.site.error.name",
+        } })
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_operation_ends_although_the_number_it_made_has_a_character_no_table_takes() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    agent.answers("containers.engine.info", Answer::Silent);
+    let new = json!({
+        "id": format!("{}\u{0}", hex('9')), "image": format!("sha256:\u{0}{}", hex('9')),
+    });
+    let made = json!({ "step": "commit", "outcome": { "done": new } });
+    updated(&agent, &harness, Answer::Gives(made)).await;
+    settled(&harness, "containers.container.update|web|done").await;
+    let numbers =
+        "SELECT concat_ws('|', engine_id, digest) FROM containers_container WHERE name = 'web'";
+    assert_eq!(
+        rows(&harness, numbers).await,
+        [format!("{}|sha256:{}", hex('9'), hex('9'))]
+    );
+    harness.finish().await;
 }
 
 #[tokio::test]

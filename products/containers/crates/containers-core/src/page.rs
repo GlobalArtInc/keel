@@ -9,22 +9,21 @@ use keel::sdk::system::Texts;
 use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::{RecordedSpec, Restart};
 use keel_containers_servers::api::{Fault, Server, Servers};
-use keel_host::api::{HostExecutor, Origin};
 
 use crate::busy::Busy;
+use crate::clean;
 use crate::container::{self as listed, READ};
 use crate::entity::{container, volume};
 use crate::offers::{self, Offers};
 use crate::ops;
-use crate::poll::PRODUCT;
 use crate::ports::is_changeable;
+use crate::reach::{NO_ANSWER, Reach, is_reachable};
 use crate::read;
 use crate::terminal::{self, OFF_SERVER, Offer};
 use crate::text::say;
 use crate::wire::{ContainerDetail, Mount, Port};
 
 pub(crate) const GET: &str = "containers.container.get";
-pub(crate) const NO_ANSWER: &str = "containers.server.error.no_answer";
 const STAYS_DOWN: &str = "containers.container.stays_down";
 const LOCAL_NAME: &str = "containers.server.local_name";
 const OWN: &str = "own";
@@ -36,6 +35,8 @@ const INTERNET: &str = "internet";
 const PANEL: &str = "panel";
 const SERVER: &str = "server";
 const DIGEST_SHOWN: usize = 19;
+
+type Places = HashMap<(u16, IpAddr, String), Published>;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -196,14 +197,15 @@ pub(crate) fn get() -> FunctionDef {
             let Some(engine_id) = row.engine_id.as_deref() else {
                 return Ok(shown);
             };
-            if !server.local {
+            if !is_reachable(&server) {
                 shown.silent(say(texts.as_ref(), lang, NO_ANSWER, json!({})));
                 return Ok(shown);
             }
-            let executor = call.require::<dyn HostExecutor>()?;
-            let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
+            let reach = Reach::of(&call, &server)?;
+            let host = reach.host();
             match read::ask::<ContainerDetail>(&host, ops::GET, json!({ "id": engine_id })).await {
-                Ok(detail) => {
+                Ok(mut detail) => {
+                    clean::detail(&mut detail, texts.as_ref(), &row.server_id);
                     if stays_down(&row, &detail) {
                         shown.noted(&say(texts.as_ref(), lang, STAYS_DOWN, json!({})));
                     }
@@ -211,7 +213,7 @@ pub(crate) fn get() -> FunctionDef {
                     shown.sized(call.db(), &row.server_id).await?;
                 }
                 Err(error) => {
-                    let Fault { key, params, .. } = read::fault(&error);
+                    let Fault { key, params, .. } = read::fault(&error, texts.as_ref());
                     tracing::warn!(
                         container = row.name,
                         key,
@@ -238,7 +240,7 @@ impl Shown {
             server.name.clone()
         };
         let (name, tag) = parts(&row.image);
-        let may_change = server.local && is_changeable(row, &may);
+        let may_change = is_reachable(server) && is_changeable(row, &may);
         Self {
             id: row.id.clone(),
             engine_id: row.engine_id.clone(),
@@ -277,7 +279,7 @@ impl Shown {
             ports: recorded_ports(row)
                 .into_iter()
                 .map(|port| {
-                    let reach = reach(&port, &[]);
+                    let reach = reach(&port, &Places::new());
                     port_view(port, reach)
                 })
                 .collect(),
@@ -314,16 +316,16 @@ impl Shown {
         let previous = detail.previous.filter(|_| is_own);
         self.image.previous = previous.and_then(|previous| before(&previous, &self.image));
         let published = if is_own {
-            detail.published.as_slice()
+            places_of(&detail.published)
         } else {
-            &[]
+            Places::new()
         };
         self.ports = detail
             .view
             .ports
             .into_iter()
             .map(|port| {
-                let reach = reach(&port, published);
+                let reach = reach(&port, &published);
                 port_view(port, reach)
             })
             .collect();
@@ -430,15 +432,23 @@ pub(crate) fn address_of(address: &str) -> Option<IpAddr> {
     }
 }
 
-fn reach(port: &Port, published: &[Published]) -> Option<&'static str> {
+fn places_of(published: &[Published]) -> Places {
+    let mut places = Places::new();
+    for one in published {
+        let port = format!("{}/{}", one.container_port, one.protocol.as_str());
+        let place = (one.server_port.get(), one.address, port);
+        places.entry(place).or_insert(*one);
+    }
+    places
+}
+
+fn reach(port: &Port, published: &Places) -> Option<&'static str> {
     let address = address_of(&port.address);
     if address.is_some_and(|address| address.is_unspecified()) {
         return Some(INTERNET);
     }
-    let found = published.iter().find(|one| {
-        one.server_port.get() == port.server_port
-            && format!("{}/{}", one.container_port, one.protocol.as_str()) == port.container_port
-            && address == Some(one.address)
+    let found = address.and_then(|address| {
+        published.get(&(port.server_port, address, port.container_port.clone()))
     });
     match found {
         Some(one) if one.open => Some(INTERNET),

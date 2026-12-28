@@ -3,11 +3,12 @@ use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
 use keel::types::ErrorCode;
 
+use crate::clean;
 use crate::text::say;
 use crate::wire::Told;
 
 pub(crate) const SEVERAL: &str = "containers.failed.refused";
-const NO_WORDS: &str = "containers.container.error.other";
+pub(crate) const NO_WORDS: &str = "containers.container.error.other";
 const KEYS_INSIDE: [&str; 3] = ["why", "denied", "cause"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -45,12 +46,19 @@ impl Reason {
                 params: told.params,
             },
         };
+        clean::weighed(&mut reason.key, &mut reason.params, texts);
+        reason.worded(texts, lang)
+    }
+
+    fn worded(self, texts: &dyn Texts, lang: &str) -> Self {
+        let mut reason = self;
         for name in KEYS_INSIDE {
             let known = Value::Object(reason.params.clone());
             let words = reason
                 .params
                 .get(name)
                 .and_then(Value::as_str)
+                .filter(|key| clean::is_known(key))
                 .and_then(|key| texts.text(lang, key, &known));
             if let Some(words) = words {
                 reason.params.insert(name.to_owned(), json!(words));
@@ -71,12 +79,7 @@ impl Reason {
     }
 
     pub fn spoken(&self, texts: &dyn Texts, lang: &str) -> String {
-        let told = Told {
-            key: self.key.clone(),
-            params: self.params.clone(),
-            refusals: Vec::new(),
-        };
-        let reason = Self::of(told, texts, lang);
+        let reason = self.clone().worded(texts, lang);
         say(texts, lang, &reason.key, Value::Object(reason.params))
     }
 
@@ -146,6 +149,7 @@ mod tests {
             }
         }
         assert!(keys.len() > 100, "{keys:?}");
+        assert!(keys.iter().all(|key| clean::is_known(key)), "{keys:?}");
         for text in [
             include_str!("../i18n/en.json"),
             include_str!("../i18n/ru.json"),

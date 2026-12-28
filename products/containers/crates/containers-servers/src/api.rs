@@ -16,6 +16,7 @@ pub fn is_agent_answering(state: &str) -> bool {
 pub struct Server {
     pub id: String,
     pub name: String,
+    pub node: Option<String>,
     pub local: bool,
     pub engine: Option<String>,
     pub state: String,
