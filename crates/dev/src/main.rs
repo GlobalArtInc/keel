@@ -114,7 +114,9 @@ enum Descriptors {
         about = "Prints a per-file unified diff of two dump directories and exits non-zero on any difference"
     )]
     Diff { a: PathBuf, b: PathBuf },
-    #[command(about = "Dumps to a temporary directory and diffs the committed <dir> against it")]
+    #[command(
+        about = "Dumps to a temporary directory, diffs the committed <dir> against it and compares every text it answers with the dictionaries under --root"
+    )]
     Check {
         #[arg(long)]
         url: String,
@@ -122,6 +124,10 @@ enum Descriptors {
         cacert: Option<PathBuf>,
         #[arg(long)]
         dir: PathBuf,
+        #[arg(long, default_value = i18n::PROJECTS_FILE)]
+        projects: PathBuf,
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
         #[arg(long = "as", value_name = "LEVEL=LOGIN:PASSWORD")]
         logins: Vec<Login>,
     },
@@ -177,8 +183,14 @@ async fn run(command: Command) -> Result<bool, Error> {
             url,
             cacert,
             dir,
+            projects,
+            root,
             logins,
-        }) => report(descriptors::check(&url, cacert.as_deref(), &dir, &logins).await?),
+        }) => {
+            let projects = i18n::Projects::load(&projects)?;
+            let cacert = cacert.as_deref();
+            report(descriptors::check(&url, cacert, &dir, &logins, &projects, &root).await?)
+        }
         Command::Views(Views::Share { dump, frontend }) => {
             let shares = views::share(&dump, &frontend)?;
             print!("{shares}");

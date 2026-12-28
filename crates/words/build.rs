@@ -30,11 +30,8 @@ fn main() {
         for line in said.lines() {
             println!("cargo::warning={line}");
         }
-        for dictionary in String::from_utf8_lossy(&output.stdout).lines() {
-            println!(
-                "cargo::rerun-if-changed={}",
-                root.join(dictionary).display()
-            );
+        for path in String::from_utf8_lossy(&output.stdout).lines() {
+            println!("cargo::rerun-if-changed={}", root.join(path).display());
         }
     } else {
         for line in said.lines() {

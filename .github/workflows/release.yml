@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-channel
@@ -49,9 +50,28 @@ jobs:
           save-if: false
           cache-on-failure: true
 
+      - name: Take the releases the last green run of dev checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow ci.yml --branch dev --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          held=0
+          if [ -n "$run" ]; then
+            held=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.name == "words" and (.expired | not))] | length')
+          fi
+          if [ "$held" = 0 ]; then
+            echo "::warning::no words artifact of a green CI run of dev, so the release is not compared with the words CI checked"
+          else
+            gh run download "$run" --name words --dir "$RUNNER_TEMP/words-of-dev"
+          fi
+
       - name: Download the words of the published releases
         run: |
-          said=$(python3 hack/words.py)
+          kept=()
+          if [ -d "$RUNNER_TEMP/words-of-dev" ]; then
+            kept=(--keeps "$RUNNER_TEMP/words-of-dev")
+          fi
+          said=$(python3 hack/words.py "${kept[@]}")
           echo "$said"
           printf '### Words\n\n```\n%s\n```\n' "$said" >> "$GITHUB_STEP_SUMMARY"
 

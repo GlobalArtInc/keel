@@ -306,6 +306,10 @@ def rendered(releases):
         dictionaries, skipped = split(project, release["texts"])
         unclaimed.update(skipped)
         for (directory, lang), keys in dictionaries.items():
+            if not keys:
+                raise Refused(
+                    f"the release {release['version']} of {project['name']} has no {lang} text for {directory}"
+                )
             files[f"{directory}/{lang}.json"] = dictionary(keys)
     return files, unclaimed
 
@@ -314,10 +318,32 @@ def answers(releases):
     return {f"{RELEASES_DIR}/{project['name']}.json": release["body"] for project, release in releases}
 
 
-def pull(root, url, versions=None, get=fetch, source=None):
+def placed_keys(releases):
+    keys = {lang: set() for lang in LANGUAGES}
+    for project, release in releases:
+        dictionaries, _ = split(project, release["texts"])
+        for (_, lang), texts in dictionaries.items():
+            keys[lang].update(texts)
+    return keys
+
+
+def require_kept(projects, directory, releases):
+    held = [project for project in projects if release_file(directory, project["name"]).is_file()]
+    if not held:
+        raise Refused(f"{directory} holds no release to compare with")
+    before, after = placed_keys(stored(held, directory)), placed_keys(releases)
+    lost = sorted({key for lang in LANGUAGES for key in before[lang] - after[lang]})
+    if lost:
+        named = ", ".join(repr(key) for key in lost[:NAMED_SKIPS])
+        raise Refused(f"the releases lost {len(lost)} keys the releases of {directory} hold: {named}")
+
+
+def pull(root, url, versions=None, get=fetch, source=None, keeps=None):
     projects = load_projects(root)["projects"]
     releases = download(projects, url, versions, get) if source is None else stored(projects, source)
     files, unclaimed = rendered(releases)
+    if keeps is not None:
+        require_kept(projects, keeps, releases)
     store(root, {**files, **answers(releases)})
     store(root, catalogues(root, projects))
     warn_unclaimed(unclaimed)
@@ -327,15 +353,29 @@ def pull(root, url, versions=None, get=fetch, source=None):
 def fill_missing(root, url, get=fetch, source=None):
     projects = load_projects(root)["projects"]
     wanted = dictionary_paths(projects)
-    missing = [path for path in wanted if not (root / path).is_file()]
+    missing = {path for path in wanted if not (root / path).is_file()}
     if missing:
-        releases = download(projects, url, None, get) if source is None else stored(projects, source)
+        needed = [project for project in projects if missing.intersection(dictionary_paths([project]))]
+        fresh = [project for project in needed if missing.issuperset(dictionary_paths([project]))]
+        if source is not None:
+            releases = stored(needed, source)
+            pinned = []
+        else:
+            base = root / RELEASES_DIR
+            pinned = [
+                project
+                for project in needed
+                if len(missing) < len(wanted) and release_file(base, project["name"]).is_file()
+            ]
+            latest = [project for project in needed if project not in pinned]
+            releases = download(pinned, url, base, get) + download(latest, url, None, get)
         files, unclaimed = rendered(releases)
-        store(root, {**{path: files[path] for path in missing}, **answers(releases)})
+        started = [(project, release) for project, release in releases if project in fresh and project not in pinned]
+        store(root, {**{path: files[path] for path in missing}, **answers(started)})
         warn_unclaimed(unclaimed)
     if missing or any(not (root / path).is_file() for path in catalogue_paths(root)):
         store(root, catalogues(root, projects))
-    return wanted
+    return wanted + sorted({os.path.dirname(path) for path in catalogue_paths(root)})
 
 
 def local_texts(root, project):
@@ -356,12 +396,27 @@ def merged(dictionaries, lang):
     return {key: text for (_, of), keys in dictionaries.items() if of == lang for key, text in keys.items()}
 
 
-def changed(root, url, versions=None, get=fetch):
+def base_releases(root, projects):
+    directory = root / RELEASES_DIR
+    for project in projects:
+        path = release_file(directory, project["name"])
+        if not path.is_file():
+            raise Refused(
+                f"{path} is not here, so nothing says what the local dictionaries started from: put your edits"
+                " aside, run python3 hack/words.py, which overwrites them, and make them again"
+            )
+    return {project["name"]: release for project, release in stored(projects, directory)}
+
+
+def changed(root, url, get=fetch):
+    projects = load_projects(root)["projects"]
+    base = base_releases(root, projects)
     differences = {}
     skipped = set()
-    for project, release in download(load_projects(root)["projects"], url, versions, get):
+    for project, release in download(projects, url, None, get):
         published, unclaimed = split(project, release["texts"])
         skipped.update(unclaimed)
+        started, _ = split(project, base[project["name"]]["texts"])
         local, misplaced = split(project, local_texts(root, project))
         if misplaced:
             raise Refused(
@@ -370,16 +425,24 @@ def changed(root, url, versions=None, get=fetch):
             )
         held = {key for lang in LANGUAGES for key in merged(local, lang)}
         gone = set()
-        report = {}
+        conflicts = []
+        report = {lang: [] for lang in LANGUAGES}
         for lang in LANGUAGES:
-            before, after = merged(published, lang), merged(local, lang)
-            gone.update(before.keys() - held)
-            report[lang] = [
-                {"key": key, "text": after.get(key, "")}
-                for key in sorted((before.keys() | after.keys()) & held)
-                if before.get(key) != after.get(key)
-            ]
+            before, mine, theirs = merged(started, lang), merged(local, lang), merged(published, lang)
+            for key in sorted(before.keys() | mine.keys()):
+                old, new, now = before.get(key), mine.get(key), theirs.get(key)
+                if old == new or new == now:
+                    continue
+                if now != old:
+                    conflicts.append(
+                        {"lang": lang, "key": key, "base": old or "", "local": new or "", "published": now or ""}
+                    )
+                elif key in held:
+                    report[lang].append({"key": key, "text": new or ""})
+                else:
+                    gone.add(key)
         report["gone"] = sorted(gone)
+        report["conflicts"] = conflicts
         if any(report.values()):
             differences[project["name"]] = report
     warn_unclaimed(skipped)
@@ -405,6 +468,7 @@ def self_test():
     }
     core = {"keel.name": "Name", "menu.system": "System", "auth.login": "Login", "auth.login.title": "Sign in"}
     demo = {"menu.demo": "Demo", "note.title": "Notes"}
+    grown = {**demo, "menu.demo.more": "More"}
 
     def release(texts, version=7, languages=LANGUAGES):
         return json.dumps(
@@ -493,32 +557,87 @@ def self_test():
         error = refusal(pull, root, "u", other, lambda url: serving(renamed, release(demo))(url.split("?")[0]))
         expect("another version than the wanted one is refused", "not 6" in str(error) and tree() == before)
 
+        def recording(core_release, demo_release, asked):
+            answer = serving(core_release, demo_release)
+
+            def get(url):
+                asked.append(url)
+                return answer(url.split("?")[0])
+
+            return get
+
+        before = tree()
+        error = refusal(pull, root, "u", None, serving(release(core), release({"menu.demo": "Demo"})))
+        expect("a directory without a text is refused", "note" in str(error) and tree() == before)
+
+        def kept(core_texts, demo_texts, directory=other):
+            get = serving(release(core_texts), release(demo_texts))
+            return refusal(pull, root, "u", None, get, None, directory)
+
+        before = tree()
+        error = kept({**core, "keel.name": "Other"}, {**demo, "note.body": "Body", "menu.demo": "Demo"})
+        expect("releases that keep every key pass", error is None)
+        before = tree()
+        error = kept({key: value for key, value in core.items() if key != "menu.system"}, demo)
+        expect("a lost key is refused", "'menu.system'" in str(error) and tree() == before)
+        release_file(other, "keel-core").write_bytes(release({**core, "license.name": "Old", "dns.zone": "Zone"}))
+        expect("a retired or unclaimed key may go", kept(core, demo) is None)
+
+        pull(root, "u", None, good)
+        based = tree()[root / RELEASES_DIR / "keel-demo.json"]
         edited = '{"menu": {"demo": "Demo!"}}'
         (root / "demo/i18n/en.json").write_text(edited, encoding="utf-8")
         fill_missing(root, "u", offline)
         expect("nothing missing asks nobody", (root / "demo/i18n/en.json").read_text(encoding="utf-8") == edited)
+
+        asked = []
         (root / "auth/i18n/en.json").unlink()
-        fill_missing(root, "u", good)
+        fill_missing(root, "u", recording(release(core), release(grown), asked))
         expect(
-            "only the missing dictionary is written",
-            texts("auth/i18n/en.json")["auth"]["login"] == "Login"
+            "only the missing dictionary is written, from the version of the base",
+            asked == ["u/public/v1/ota/core/bundles?version=7"]
+            and texts("auth/i18n/en.json")["auth"]["login"] == "Login"
             and (root / "demo/i18n/en.json").read_text(encoding="utf-8") == edited,
         )
 
         (root / "demo/i18n/note/en.json").write_text('{"note": {"body": "Body"}}', encoding="utf-8")
         (root / "demo/i18n/note/ru.json").write_text("{}", encoding="utf-8")
+        mine = [{"key": "menu.demo", "text": "Demo!"}, {"key": "note.body", "text": "Body"}]
         expect(
-            "the changed texts and the gone keys are named",
-            changed(root, "u", None, good)
-            == {
-                "keel-demo": {
-                    "en": [{"key": "menu.demo", "text": "Demo!"}, {"key": "note.body", "text": "Body"}],
-                    "ru": [],
-                    "gone": ["note.title"],
-                }
-            },
+            "the edits and the removed keys are named against the base",
+            changed(root, "u", serving(release({**core, "keel.name": "Theirs"}), release(grown)))
+            == {"keel-demo": {"en": mine, "ru": [], "gone": ["note.title"], "conflicts": []}},
+        )
+        report = changed(root, "u", serving(release(core), release({**demo, "menu.demo": "Theirs"})))["keel-demo"]
+        expect(
+            "a key published since the base is a conflict and nothing to import",
+            report["en"] == mine[1:]
+            and report["conflicts"]
+            == [{"lang": "en", "key": "menu.demo", "base": "Demo", "local": "Demo!", "published": "Theirs"}],
+        )
+        expect("the base is left as it was", tree()[root / RELEASES_DIR / "keel-demo.json"] == based)
+
+        (root / RELEASES_DIR / "keel-demo.json").unlink()
+        error = refusal(changed, root, "u", good)
+        expect("without a base nothing is compared", "keel-demo.json" in str(error))
+        asked = []
+        (root / "demo/i18n/en.json").unlink()
+        fill_missing(root, "u", recording(release(core), release(demo), asked))
+        expect(
+            "a partial project without a base gets the latest and no base",
+            asked == ["u/public/v1/ota/demo/bundles"] and not (root / RELEASES_DIR / "keel-demo.json").exists(),
+        )
+        for name in dictionary_paths(projects["projects"]):
+            (root / name).unlink()
+        asked = []
+        fill_missing(root, "u", recording(release(core, version=9), release(demo, version=9), asked))
+        expect(
+            "with no dictionary at all the latest releases become the base",
+            all("?" not in url for url in asked) and texts(f"{RELEASES_DIR}/keel-demo.json")["version"] == 9,
         )
 
+        for name, body in (("keel-core", release(core, version=6)), ("keel-demo", release(demo, version=6))):
+            release_file(other, name).write_bytes(body)
         pull(root, "u", None, offline, other)
         expect(
             "releases are taken from a directory",
@@ -566,10 +685,13 @@ def main(arguments):
     mode.add_argument("--versions", type=Path, help="fetch exactly the releases this directory names")
     mode.add_argument("--changed", action="store_true", help="print what differs from the latest releases")
     mode.add_argument("--self-test", action="store_true")
-    parser.add_argument("--missing-only", action="store_true", help="write what is not here and name the dictionaries")
+    parser.add_argument("--missing-only", action="store_true", help="write what is not here and name what was looked for")
+    parser.add_argument("--keeps", type=Path, help="refuse releases that lost a key the releases in this directory hold")
     options = parser.parse_args(arguments)
     if options.missing_only and (options.versions or options.changed or options.self_test):
         parser.error("--missing-only goes only with --from")
+    if options.keeps and (options.missing_only or options.changed or options.self_test):
+        parser.error("--keeps goes only with a download")
     if options.self_test:
         return self_test()
     try:
@@ -580,7 +702,7 @@ def main(arguments):
             print("\n".join(fill_missing(ROOT, url, source=source_of(options.source))))
         else:
             source = None if options.versions else source_of(options.source)
-            for project, release in pull(ROOT, url, options.versions, source=source):
+            for project, release in pull(ROOT, url, options.versions, source=source, keeps=options.keeps):
                 print(f"{project['name']}: release {release['version']} published {release['publishedAt']}")
     except Unavailable as error:
         print(f"words: {error}", file=sys.stderr)

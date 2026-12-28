@@ -3057,8 +3057,9 @@ logs in through `auth.login` for each named level, writes `<dir>/<level>/boot.js
 every descriptor of `GET /api/v1/functions` as that principal, and `guest` without a login;
 `keel-dev descriptors diff <a> <b>` prints a per-file unified diff of two dump directories, files
 present on one side included, and exits non-zero on any difference; `keel-dev descriptors check`
-dumps to a temporary directory and runs `diff` against `<dir>`, so a failure names every file that
-differs with its diff. `hack/descriptors.sh <binary>` prepares a site as `hack/conformance.sh` does,
+dumps to a temporary directory, runs `diff` against `<dir>` over all but the catalogues and compares
+every text of the catalogues with the dictionaries, so a failure names every file that differs with
+its diff. `hack/descriptors.sh <binary>` prepares a site as `hack/conformance.sh` does,
 with an admin in the root account, a reseller in an account under it and a user in an account under
 the reseller, starts the binary and runs the check against the committed `contracts/dump/`, which
 `KEEL_UPDATE_DUMP=1` rewrites; the dump is the projected contract of the real binary per level and
@@ -8082,6 +8083,7 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
 - One task is one PR-sized change; a task is not split across branches.
 - Verify with the commands CI runs, which [development/README.md](development/README.md) lists. CI runs them as
   parallel jobs and the job `ci` is green only when every other job passed or was skipped by design.
+  The job `scope`: `hack/words.py --self-test`.
   The job `lint`: `cargo fmt --all --check`; in `frontend/`, `pnpm install --frozen-lockfile` and
   `pnpm build`, since `cargo build -p keel-bin` embeds `frontend/dist/shell`; then `cargo clippy
   --workspace --all-targets -- -D warnings`, `cargo run -p keel-dev -- types --out contracts/schema

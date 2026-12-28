@@ -69,6 +69,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: hack/ci-scope.py --self-test
 
+      - name: The words script proves itself
+        if: ${{ !cancelled() }}
+        run: hack/words.py --self-test
+
       - name: Vocabulary check proves itself
         if: ${{ !cancelled() }}
         run: hack/check-vocabulary.sh --self-test

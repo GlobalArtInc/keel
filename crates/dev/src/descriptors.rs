@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -11,6 +11,8 @@ use reqwest::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use similar::TextDiff;
+
+use crate::i18n::{self, Catalogue, Projects};
 
 pub const API_PREFIX: &str = "/api/v1";
 pub const SESSION_COOKIE: &str = "__Host-keel_session";
@@ -29,6 +31,7 @@ pub const META_VERSION: &str = "m-0000000000000000";
 pub const ENABLED_AT: &str = "2026-01-01T00:00:00Z";
 pub const BINARY_LABEL: &str = "binary";
 pub const ABSENT: &str = "/dev/null";
+const DICTIONARIES_LABEL: &str = "dictionaries";
 const CONTEXT_LINES: usize = 3;
 const TIMEOUT: Duration = Duration::from_secs(30);
 const BODY_EXCERPT: usize = 300;
@@ -87,6 +90,8 @@ pub enum Error {
     State { login: String, state: String },
     #[error("{LOGIN} for {login} set no session cookie")]
     NoCookie { login: String },
+    #[error(transparent)]
+    Words(#[from] i18n::Error),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -618,16 +623,94 @@ pub async fn check(
     cacert: Option<&Path>,
     dir: &Path,
     logins: &[Login],
+    projects: &Projects,
+    root: &Path,
 ) -> Result<Diff, Error> {
+    let mut dictionaries = Vec::with_capacity(LANGUAGES.len());
+    for lang in LANGUAGES {
+        dictionaries.push((
+            lang,
+            Catalogue::of_dictionaries(projects, root, lang)?.leaves(),
+        ));
+    }
     let temporary = tempfile::tempdir().map_err(io(&std::env::temp_dir()))?;
-    dump(url, cacert, temporary.path(), logins).await?;
-    diff_where(
+    let dumped = dump(url, cacert, temporary.path(), logins).await?;
+    let mut diff = diff_where(
         dir,
         temporary.path(),
         &dir.display().to_string(),
         BINARY_LABEL,
         |path| path.split('/').nth(1) != Some(I18N_DIR),
-    )
+    )?;
+    for level in dumped.levels {
+        let level = level.as_str();
+        let mut keys: Vec<BTreeSet<String>> = Vec::with_capacity(dictionaries.len());
+        for (lang, dictionary) in &dictionaries {
+            let path = format!("{level}/{I18N_DIR}/{lang}.json");
+            let served = Catalogue::of_file(temporary.path().join(&path))?.leaves();
+            diff.compared += 1;
+            diff.files
+                .extend(against_dictionary(&path, &served, dictionary));
+            keys.push(served.into_keys().collect());
+        }
+        for pair in keys.windows(2) {
+            diff.files.extend(one_sided_keys(level, &pair[0], &pair[1]));
+        }
+    }
+    Ok(diff)
+}
+
+fn against_dictionary(
+    path: &str,
+    served: &BTreeMap<String, String>,
+    dictionary: &BTreeMap<String, String>,
+) -> Option<FileDiff> {
+    let mut written = String::new();
+    let mut answered = String::new();
+    for (key, text) in served {
+        let held = dictionary.get(key);
+        if held != Some(text) {
+            if let Some(held) = held {
+                written.push_str(&format!("{key} = {held:?}\n"));
+            }
+            answered.push_str(&format!("{key} = {text:?}\n"));
+        }
+    }
+    (!answered.is_empty()).then(|| FileDiff {
+        path: path.to_owned(),
+        text: unified(
+            path,
+            Some(&written),
+            Some(&answered),
+            DICTIONARIES_LABEL,
+            BINARY_LABEL,
+        ),
+    })
+}
+
+fn one_sided_keys(
+    level: &str,
+    first: &BTreeSet<String>,
+    second: &BTreeSet<String>,
+) -> Option<FileDiff> {
+    let lines = |of: &BTreeSet<String>, without: &BTreeSet<String>| -> String {
+        of.difference(without)
+            .map(|key| format!("{key}\n"))
+            .collect()
+    };
+    let (only_first, only_second) = (lines(first, second), lines(second, first));
+    let path = format!("{level}/{I18N_DIR}");
+    let [first_lang, second_lang] = LANGUAGES;
+    (!only_first.is_empty() || !only_second.is_empty()).then(|| FileDiff {
+        text: unified(
+            &path,
+            Some(&only_first),
+            Some(&only_second),
+            first_lang,
+            second_lang,
+        ),
+        path,
+    })
 }
 
 #[cfg(test)]
@@ -644,6 +727,7 @@ mod tests {
     use tokio::sync::Mutex;
 
     use super::*;
+    use crate::i18n::Project;
 
     const ADMIN_COOKIE: &str = "__Host-keel_session=ks_admin";
     const USER_COOKIE: &str = "__Host-keel_session=ks_user";
@@ -1046,15 +1130,57 @@ mod tests {
 
         fs::remove_dir_all(out.join("admin/i18n")).unwrap();
         fs::write(out.join("user/i18n/en.json"), "{}\n").unwrap();
-        let clean = check(&url, None, &out, &logins).await.unwrap();
+        let root = temporary.path();
+        fs::create_dir(root.join("words")).unwrap();
+        for (lang, brand) in [("en", "EN"), ("ru", "RU")] {
+            let dictionary = json!({ "keel": { "brand": brand }, "extra": "x" });
+            fs::write(
+                root.join(format!("words/{lang}.json")),
+                dictionary.to_string(),
+            )
+            .unwrap();
+        }
+        let projects = Projects {
+            projects: vec![Project {
+                name: "keel-core".to_owned(),
+                directories: BTreeMap::from([("words".to_owned(), vec!["keel".to_owned()])]),
+                retired: Vec::new(),
+            }],
+        };
+        let clean = check(&url, None, &out, &logins, &projects, root)
+            .await
+            .unwrap();
         assert!(clean.is_empty(), "{clean}");
-        assert_eq!(clean.compared, 10);
+        assert_eq!(clean.compared, 16);
+        let russian = fs::read_to_string(root.join("words/ru.json")).unwrap();
+        fs::write(root.join("words/ru.json"), russian.replace("RU", "other")).unwrap();
+        let untold = check(&url, None, &out, &logins, &projects, root)
+            .await
+            .unwrap();
+        let paths: Vec<&str> = untold.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "guest/i18n/ru.json",
+                "admin/i18n/ru.json",
+                "user/i18n/ru.json"
+            ]
+        );
+        assert!(
+            untold.files[0]
+                .text
+                .contains("-keel.brand = \"other\"\n+keel.brand = \"RU\"\n"),
+            "{untold}"
+        );
+        fs::write(root.join("words/ru.json"), russian).unwrap();
         fs::write(
             out.join("admin/functions/note.list.json"),
             "{\n  \"name\": \"note.list\",\n  \"module\": \"tags\"\n}\n",
         )
         .unwrap();
-        let drifted = check(&url, None, &out, &logins).await.unwrap();
+        let drifted = check(&url, None, &out, &logins, &projects, root)
+            .await
+            .unwrap();
         assert_eq!(drifted.files.len(), 1);
         assert_eq!(drifted.files[0].path, "admin/functions/note.list.json");
         assert!(
@@ -1075,6 +1201,19 @@ mod tests {
                 .summary()
                 .contains(&format!("between {} and {BINARY_LABEL}", out.display()))
         );
+    }
+
+    #[test]
+    fn a_served_key_the_dictionaries_lack_or_one_language_alone_answers_is_a_difference() {
+        let served = BTreeMap::from([("a".to_owned(), "x".to_owned())]);
+        let other = BTreeMap::from([("b".to_owned(), "y".to_owned())]);
+        let missing = against_dictionary("admin/i18n/en.json", &served, &other).unwrap();
+        assert!(missing.text.contains("+a = \"x\"\n"), "{}", missing.text);
+        assert!(against_dictionary("admin/i18n/en.json", &served, &served).is_none());
+        let keys = BTreeSet::from(["a".to_owned()]);
+        let alone = one_sided_keys("admin", &keys, &BTreeSet::new()).unwrap();
+        assert!(alone.text.contains("-a\n"), "{}", alone.text);
+        assert!(one_sided_keys("admin", &keys, &keys).is_none());
     }
 
     #[tokio::test]

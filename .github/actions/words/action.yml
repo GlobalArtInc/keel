@@ -62,7 +62,7 @@ runs:
       with:
         name: words
         path: target/words
-        retention-days: 3
+        retention-days: 14
         overwrite: true
         if-no-files-found: error
 

@@ -140,10 +140,14 @@ pub struct Catalogue {
 
 impl Catalogue {
     pub fn of_dump(dump: &Path, lang: &str) -> Result<Self, Error> {
-        let path = dump
-            .join(DUMP_LEVEL.as_str())
-            .join(I18N_DIR)
-            .join(format!("{lang}.json"));
+        Self::of_file(
+            dump.join(DUMP_LEVEL.as_str())
+                .join(I18N_DIR)
+                .join(format!("{lang}.json")),
+        )
+    }
+
+    pub fn of_file(path: PathBuf) -> Result<Self, Error> {
         let value = read_json(&path)?;
         let messages = match value.get("messages") {
             Some(Value::Object(messages)) => messages.clone(),
@@ -157,7 +161,7 @@ impl Catalogue {
         Ok(Self { messages })
     }
 
-    fn of_dictionaries(projects: &Projects, root: &Path, lang: &str) -> Result<Self, Error> {
+    pub fn of_dictionaries(projects: &Projects, root: &Path, lang: &str) -> Result<Self, Error> {
         let mut flat = BTreeMap::new();
         for directory in projects
             .projects

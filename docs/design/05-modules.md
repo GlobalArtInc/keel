@@ -1058,7 +1058,8 @@ agent and fixture bundles joined by a bridge arrive with the milestones that nee
 `pnpm generate` derives the TypeScript of `@globalart/keel/meta`; `descriptors dump --url --out
 [--as LEVEL=LOGIN:PASSWORD]...` writes the projected contract of a running binary per level to
 `contracts/dump/`, `descriptors diff <a> <b>` prints one unified diff per differing file and
-`descriptors check --url --dir` diffs the committed directory against the binary; `views share
+`descriptors check --url --dir` diffs the committed directory against the binary and compares every
+text the binary answers with the dictionaries; `views share
 --dump --frontend` prints the custom-views share per product and for the composition and exits
 non-zero above 20 % ([08-frontend.md](08-frontend.md)); `openapi --dump --out [--check]` writes
 `contracts/openapi.json` from the admin dump ([10-contracts.md](10-contracts.md)); `i18n extract

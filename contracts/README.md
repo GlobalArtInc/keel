@@ -24,8 +24,8 @@ The wire contract of the platform, in a form both sides can check against.
   the `en` and `ru` catalogues under `i18n/`, which git does not hold, and, where the level may list them, the rows of
   `keel.product.list` as `products.json`. The ids of the principal and its account, the metadata
   version and the enabling instant name the run and are replaced by fixed placeholders. CI runs
-  `keel-dev descriptors check`, which leaves the catalogues out, against it and `keel-dev views
-  share` over it; after reviewing a
+  `keel-dev descriptors check` against it, which holds every `en` and `ru` text the binary answers
+  to the dictionaries instead of the catalogues here, and `keel-dev views share` over it; after reviewing a
   change, `KEEL_UPDATE_DUMP=1 hack/descriptors.sh target/debug/keel` rewrites it.
 - `i18n.json` — the translation projects and where a key lands: the address of the translation
   service, and per project its name, the key of its public release distribution and the

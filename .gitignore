@@ -15,6 +15,7 @@ agent.yaml
 /crates/dbclient/i18n/ru.json
 /crates/host/i18n/en.json
 /crates/host/i18n/ru.json
+.words-*
 /crates/kernel/i18n/en.json
 /crates/kernel/i18n/ru.json
 /crates/system/i18n/audit/en.json
