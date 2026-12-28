@@ -547,7 +547,7 @@ pub(crate) async fn seed_user(
         .db()
         .execute(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO hosting_user (id, account_id, name, uid, home, shell, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, false, 'active', now(), now())",
+            "INSERT INTO hosting_user (id, account_id, name, uid, home, shell, state, confirmed, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, false, 'active', true, now(), now())",
             [
                 id.as_str().into(),
                 account.to_string().into(),

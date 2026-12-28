@@ -3,6 +3,7 @@ mod asked;
 mod close;
 mod component;
 mod config;
+mod confirm;
 mod edit;
 mod files;
 mod form;
@@ -140,6 +141,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
+        .contribute(confirm::source())
         .contribute(ConfigSection::new::<HostingConfig>(SECTION))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))

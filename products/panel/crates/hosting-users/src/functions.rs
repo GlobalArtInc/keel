@@ -9,7 +9,7 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set, SqlErr,
 };
 
-use keel_host::api::{AccountState, HostExecutor, Origin, UserCheck};
+use keel_host::api::{AccountState, HostExecutor, Origin, User, UserCheck};
 
 use crate::api::{HostNaming, Naming, account_labels};
 use crate::asked::{self, Asked};
@@ -145,6 +145,8 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                 (crate::rows::PROBLEM_EXISTS, Tone::Danger),
                 (crate::rows::PROBLEM_POLICY, Tone::Danger),
                 (crate::rows::PROBLEM_FAILED, Tone::Danger),
+                (crate::rows::PROBLEM_MISSING, Tone::Danger),
+                (crate::rows::PROBLEM_UNCONFIRMED, Tone::Warning),
             ]))
             .column(
                 Column::new("accountId", ColumnType::Text)
@@ -265,6 +267,7 @@ pub(crate) fn create() -> FunctionDef {
                 state: Set(user::STATE_PENDING.to_owned()),
                 error: Set(None),
                 on_host: Set(None),
+                confirmed: Set(false),
                 principal_id: Set(params.principal.map(|principal| principal.to_string())),
                 full_name: Set(text(params.full_name.as_deref())),
                 comment: Set(text(params.comment.as_deref())),
@@ -382,6 +385,8 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             .map(|row| Dropped {
                 id: row.id,
                 name: row.name,
+                home: row.home,
+                confirmed: row.confirmed,
             })
             .collect(),
     ))
@@ -478,19 +483,31 @@ pub(crate) async fn ask_host<P>(call: &Call<P>, name: &str) -> Result<UserCheck>
         .users()
         .check(name)
         .await;
-    asked.map_err(|error| {
-        tracing::warn!(
-            user = name,
-            error = error.key(),
-            detail = ?error.params().get("detail"),
-            "the host agent did not check the name of a hosting user"
-        );
-        if call.principal().level >= Level::Admin {
-            error
-        } else {
-            KeelError::unavailable(UNAVAILABLE)
-        }
-    })
+    asked.map_err(|error| unanswered(call, name, error))
+}
+
+pub(crate) async fn ask_account<P>(call: &Call<P>, name: &str) -> Result<User> {
+    let host = call.require::<dyn HostExecutor>()?;
+    let asked = host
+        .on(Origin::new(PRODUCT, call.principal(), call.request_id()))
+        .users()
+        .get(name)
+        .await;
+    asked.map_err(|error| unanswered(call, name, error))
+}
+
+fn unanswered<P>(call: &Call<P>, name: &str, error: KeelError) -> KeelError {
+    tracing::warn!(
+        user = name,
+        error = error.key(),
+        detail = ?error.params().get("detail"),
+        "the host agent did not check the name of a hosting user"
+    );
+    if call.principal().level >= Level::Admin {
+        error
+    } else {
+        KeelError::unavailable(UNAVAILABLE)
+    }
 }
 
 fn refused<P>(call: &Call<P>, check: &UserCheck, name: &str, reason: &'static str) -> KeelError {

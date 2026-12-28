@@ -54,5 +54,6 @@ fn hosting_user(row: user::Model) -> Result<HostingUser> {
         account,
         name: row.name,
         home: row.home.filter(|_| usable),
+        confirmed: row.confirmed,
     })
 }

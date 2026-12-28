@@ -2,7 +2,9 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::ContextExt;
+use keel_host::api::HostExecutor;
 
+use crate::confirm;
 use crate::functions::{drop_rows, remove_after_commit};
 use crate::host::Effects;
 use crate::user;
@@ -31,6 +33,11 @@ pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
 pub(crate) async fn unfinished(ctx: Context) -> Result<()> {
     let effects = Effects::started(&ctx)?;
     ctx.spawn(effects.follow(ctx.db()));
+    ctx.spawn(confirm::follow(
+        ctx.require::<dyn HostExecutor>()?,
+        ctx.require::<dyn Clock>()?,
+        ctx.db(),
+    ));
     Ok(())
 }
 

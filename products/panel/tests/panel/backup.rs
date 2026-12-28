@@ -703,6 +703,46 @@ async fn a_restore_passes_over_a_database_deleted_while_the_host_imports_another
 }
 
 #[tokio::test]
+async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one_of() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    for name in [DATABASE, "hp_shop_failed", "hp_shop_gone"] {
+        let database = created(&harness, "hosting.database.create", json!({ "name": name })).await;
+        state_is(&harness, "hosting_database", &database, "active").await;
+    }
+    let backup = backed_up(&harness, &site_id).await;
+    for change in [
+        "UPDATE hosting_database SET state = 'error' WHERE name = 'hp_shop_failed'",
+        "DELETE FROM hosting_database WHERE name = 'hp_shop_gone'",
+    ] {
+        execute(&harness, change).await;
+    }
+
+    let reply = harness
+        .call(
+            Who::A1,
+            "hosting.backup.restore",
+            json!({ "id": backup["id"] }),
+        )
+        .await;
+    let restored = finished(&harness, &reply).await;
+    assert_eq!(restored["databases"], json!([DATABASE]), "{restored}");
+    let task = json!({ "id": data(&reply)["task"]["id"] });
+    let task = harness.call(Who::A1, "task.get", task).await;
+    let log = data(&task)["logTail"].to_string();
+    for (name, is_named) in [
+        (DATABASE, false),
+        ("hp_shop_failed", true),
+        ("hp_shop_gone", true),
+    ] {
+        let line = format!("skipped the database {name}: ");
+        assert_eq!(log.contains(&line), is_named, "{name}: {log}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_backup_cut_by_a_restart_becomes_an_error_that_can_be_deleted() {
     let site = Site::new();
     let harness = panel(&site, None).await;

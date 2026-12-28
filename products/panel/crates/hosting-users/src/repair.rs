@@ -1,11 +1,11 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set};
+use keel::sdk::sea_orm::{ActiveModelTrait, EntityTrait, NotSet, QuerySelect, Set};
 use keel::sdk::system::AccountSource;
 use keel::types::AccountState;
 use keel_host::api::{AccountState as Held, UserCheck};
 
 use crate::asked::{self, Asked};
-use crate::functions::{MANAGE, Pick, ask_host, refusal};
+use crate::functions::{MANAGE, Pick, ask_account, ask_host, refusal};
 use crate::host::{EXISTS, Effects};
 use crate::making::Making;
 use crate::user;
@@ -13,6 +13,8 @@ use crate::user;
 pub(crate) const REPAIR: &str = "hosting.user.repair";
 const NOT_FAILED: &str = "hosting.user.error.not_failed";
 const HELD: &str = "hosting.user.error.held";
+const MOVED: &str = "hosting.user.error.moved";
+const FOREIGN: &str = "hosting.user.error.foreign";
 const OUT_OF_SERVICE: &str = "hosting.user.error.out_of_service";
 const UNCHECKED: &str = "hosting.user.error.unchecked";
 
@@ -49,6 +51,13 @@ pub(crate) async fn check(call: Call<Value>, asked: Arc<Asked>) -> Result<Before
         return Ok(Before::Proceed);
     }
     let check = ask_host(&call, &row.name).await?;
+    if let Some(home) = row.home.as_deref()
+        && let Some(standing @ (Held::Ours | Held::Foreign)) = check.account
+    {
+        own(&call, &row.name, home, standing).await?;
+        asked.note(&call, &asked::row(&row.id));
+        return Ok(Before::Proceed);
+    }
     if let Some(reason) = refusal(&check) {
         tracing::warn!(
             user = row.name.as_str(),
@@ -58,8 +67,34 @@ pub(crate) async fn check(call: Call<Value>, asked: Arc<Asked>) -> Result<Before
         );
         return Err(held(&call, &check, &row.name, reason));
     }
+    asked.note(&call, &asked::absent(&row.id));
     asked.note(&call, &asked::row(&row.id));
     Ok(Before::Proceed)
+}
+
+async fn own<P>(call: &Call<P>, name: &str, home: &str, standing: Held) -> Result<()> {
+    let found = if standing == Held::Ours {
+        Some(ask_account(call, name).await?)
+    } else {
+        None
+    };
+    if found.as_ref().is_some_and(|found| found.home == home) {
+        return Ok(());
+    }
+    tracing::warn!(
+        user = name,
+        home,
+        found = found.as_ref().map(|found| found.home.as_str()),
+        "a retry of a hosting user finds an account or a group of its name that is not as the panel recorded it; nothing is changed"
+    );
+    if call.principal().level < Level::Admin {
+        return Err(KeelError::conflict(EXISTS).param("name", name));
+    }
+    let error = match found {
+        Some(found) => KeelError::conflict(MOVED).param("found", found.home),
+        None => KeelError::conflict(FOREIGN),
+    };
+    Err(error.param("name", name).param("home", home))
 }
 
 async fn retry(call: &Call<Pick>, asked: &Asked) -> Result<user::Model> {
@@ -84,11 +119,18 @@ async fn retry(call: &Call<Pick>, asked: &Asked) -> Result<user::Model> {
     if !asked.take(call, &asked::row(&row.id)) {
         return Err(KeelError::conflict(UNCHECKED).param("name", row.name.as_str()));
     }
+    let home = if asked.take(call, &asked::absent(&row.id)) {
+        Set(None)
+    } else {
+        NotSet
+    };
     let retried = user::ActiveModel {
         id: Set(row.id.clone()),
+        home,
         state: Set(user::STATE_PENDING.to_owned()),
         error: Set(None),
         on_host: Set(None),
+        confirmed: Set(false),
         updated_at: Set(now),
         ..Default::default()
     }

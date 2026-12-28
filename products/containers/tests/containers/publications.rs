@@ -251,7 +251,7 @@ pub(super) async fn hosted(harness: &Harness, name: &str, uid: u32) -> String {
     let account = harness.fixtures().accounts.a1;
     run(
         harness.db(),
-        &format!("INSERT INTO hosting_user (id, account_id, name, uid, home, shell, state, created_at, updated_at) VALUES ('{id}', '{account}', '{name}', {uid}, '/var/www/{name}', false, 'active', now(), now())"),
+        &format!("INSERT INTO hosting_user (id, account_id, name, uid, home, shell, state, confirmed, created_at, updated_at) VALUES ('{id}', '{account}', '{name}', {uid}, '/var/www/{name}', false, 'active', true, now(), now())"),
     )
     .await;
     id

@@ -387,7 +387,9 @@
         "map": {
           "exists": "danger",
           "failed": "danger",
-          "policy": "danger"
+          "missing": "danger",
+          "policy": "danger",
+          "unconfirmed": "warning"
         }
       },
       {
