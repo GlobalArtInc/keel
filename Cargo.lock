@@ -2740,6 +2740,7 @@ dependencies = [
  "keel-hosting-web",
  "rand 0.10.2",
  "sha-crypt",
+ "tracing",
 ]
 
 [[package]]

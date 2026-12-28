@@ -16,3 +16,4 @@ keel-hosting-users = { workspace = true }
 keel-hosting-web = { workspace = true }
 rand = { workspace = true }
 sha-crypt = { workspace = true }
+tracing = { workspace = true }

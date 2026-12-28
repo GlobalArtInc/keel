@@ -66,6 +66,14 @@ pub(crate) async fn follow_site(call: Call<Value>, ftp: Arc<Ftp>) -> Result<()> 
     Ok(())
 }
 
+pub(crate) async fn expect_user(call: Call<Value>, ftp: Arc<Ftp>) -> Result<()> {
+    call.after_commit(move |_| async move {
+        ftp.wake();
+        Ok(())
+    });
+    Ok(())
+}
+
 async fn switch(call: &Call<Id>, ftp: Arc<Ftp>, suspended: bool) -> Result<()> {
     let tx = call.tx()?;
     let ids: Vec<String> = account::Entity::find()
