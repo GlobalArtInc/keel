@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::symlink;
 
 use keel::prelude::*;
 use keel::sdk::chrono::Duration;
@@ -731,6 +732,33 @@ async fn the_screens_of_a_restore_are_for_administrators_and_follow_what_is_back
 }
 
 #[tokio::test]
+async fn the_plan_is_shown_without_the_free_room_when_the_disk_does_not_tell_it() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    taken(&harness, &shop).await;
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    run_job(&harness, SCHEDULED_JOB).await;
+    let transfer = site.path("transfer");
+    fs::remove_dir_all(&transfer).expect("the directory goes");
+    symlink(&transfer, &transfer).expect("a link to itself");
+
+    let page = harness.call(Who::Admin, LIST, json!({})).await;
+    let page = data(&page);
+    assert_eq!(page["data"][0]["state"], "ready");
+    let notice = &page["notice"];
+    assert_eq!(notice["open"]["action"], "rebuild");
+    let text = notice["text"].as_str().expect("a text");
+    assert!(
+        text.starts_with("The panel takes the newest backup of each site: ")
+            && !text.contains("free on the disk"),
+        "{text}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_press_on_a_partial_site_takes_it_alone_and_leaves_the_databases_of_the_others_held() {
     let site = Site::new();
     let harness = started(&site).await;
@@ -992,6 +1020,38 @@ async fn a_partial_site_is_done_only_with_a_copy_that_has_what_is_missing() {
             [format!("shop.example.org {state}")]
         );
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_partial_site_is_not_accepted_until_its_user_is_on_the_server() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    execute(&harness, BEGUN).await;
+    let in_part =
+        "UPDATE hosting_backup_rebuild SET state = 'partial', live = true, returned_at = now()";
+    execute(&harness, in_part).await;
+    let row = json!({ "site": shop });
+    let away = "hosting.backup.rebuild.error.user_away";
+    let compared = format!("{LOST}, confirmed = true");
+    for absence in ["UPDATE hosting_user SET confirmed = false", &compared] {
+        execute(&harness, absence).await;
+        for function in ["hosting.backup.rebuild.accept.preview", ACCEPT] {
+            assert_eq!(
+                refused(&harness, Who::Admin, function, row.clone()).await,
+                (ErrorCode::Conflict, away.to_owned()),
+                "{absence}"
+            );
+        }
+    }
+    assert_eq!(rows(&harness, STATES).await, ["shop.example.org partial"]);
+
+    let again =
+        "UPDATE hosting_user SET state = 'active', error = NULL, on_host = true, confirmed = true";
+    execute(&harness, again).await;
+    data(&harness.call(Who::Admin, ACCEPT, row).await);
+    assert_eq!(rows(&harness, STATES).await, ["shop.example.org done"]);
     harness.finish().await;
 }
 

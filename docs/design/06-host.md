@@ -1755,7 +1755,9 @@ more, from a held copy.
   named, and PHP is looked up at that moment.
 - `hosting.backup.rebuild.accept`, for administrators, takes the same `site` and makes the row `done`. The
   databases that are back stay in it. A row that is not `partial`, and not `failed` while `live`, is
-  refused with `hosting.backup.rebuild.error.not_partial`, an unknown one with `.gone`.
+  refused with `hosting.backup.rebuild.error.not_partial`, an unknown one with `.gone`. While the user of the site is
+  not on this server, `accept` and its preview are refused with `.user_away`: before the users are compared
+  with the host, after the comparison found the user missing or its name taken, and until it is made again.
 
 A site without a copy does not wait, since there is nothing to restore it from and nothing to protect. Its
 row is marked `lost`: it stands in the plan as a site that does not come back, also after its user was made
@@ -1844,7 +1846,8 @@ error of a `failed` one, or what is missing of a `partial` one. `copyAt` and `by
 of the row, of the copy of the plan, or else of the newest backup of the site. One notice stands above the
 list, the first of these that applies: a task goes on (its link opens the task), a site failed, a site can come
 back, the copies do not open (with `keel backup fetch`), sites are back. The buttons of the second and third
-run the action `rebuild` of the list, which is `hosting.backup.rebuild` with the confirmation of
+run the action `rebuild` of the list (when the free space of the disk cannot be read, the notice of the
+plan leaves it out), which is `hosting.backup.rebuild` with the confirmation of
 `hosting.backup.rebuild.preview`. A row that is back in part also has `again`, the same function and
 confirmation with the `site` of the row, and `accept`, `hosting.backup.rebuild.accept`.
 
