@@ -8,8 +8,19 @@
     "level": "admin"
   },
   "params": {
-    "title": "Unasked",
-    "type": "object"
+    "title": "HostingBackupRebuild",
+    "type": "object",
+    "properties": {
+      "partial": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.backup.rebuild.caption.partial",
+          "help": "hosting.backup.rebuild.help.partial"
+        }
+      }
+    }
   },
   "result": {
     "title": "TaskRef",

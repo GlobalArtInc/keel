@@ -8239,6 +8239,7 @@
           "not_ready": "Backup {id} has not completed",
           "nothing_to_send": "There is nothing to send: these copies are in the storage already or not on this server",
           "only_there": "The backup of {site} is only in the storage. Tick “Delete from the storage too”, or leave it out",
+          "partial": "{site} came back only in part, so no backup is made. Restore it again, or an administrator can accept it as it is",
           "plan_without_storage": "The copies of {site} are sent to no storage. Choose a storage in the rule for all sites or in the exception of this site first",
           "site": "The site is not one of yours",
           "site_gone": "The site {site} of the backup is gone",
@@ -8311,10 +8312,29 @@
           "waiting": "The copy waits to be sent and is only on this server for now"
         },
         "rebuild": {
+          "accept": {
+            "banner": "Backups of this site will be made again, and the rule will start to remove its old ones, also the last one that has what is missing.",
+            "database": "Database {name}",
+            "failed": "The last restore of this site failed, so its files may be incomplete.",
+            "files": "Files that were not in the backup itself: {count}",
+            "mailbox": "Mailbox {name}",
+            "nothing": "The panel has nothing on record as missing now. Check the site before you accept it.",
+            "postgres": "PostgreSQL database {name}",
+            "text": "This did not come back:",
+            "title": "Accept {site} as it is?"
+          },
+          "caption": {
+            "partial": "Restore the sites that are back in part once more"
+          },
           "error": {
+            "gone": "This site is not in the list of restores any more",
             "none": "No site waits for its restore",
+            "not_partial": "{site} is not marked as back in part, so there is nothing to accept",
             "running": "The sites are already coming back",
             "stopped": "The restore was stopped before the site came back"
+          },
+          "help": {
+            "partial": "Their files and letters are replaced with those of the newest backup, and what changed on these sites since they came back is lost. Without the mark these sites are left as they are."
           },
           "reason": {
             "held": "Without the databases {names}: a newer backup has them and does not open now",

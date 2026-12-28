@@ -62,7 +62,9 @@ const OWNER_BARRED: &str =
 const DATABASE_GONE: &str = "the user of the site has no database of that name now";
 const DATABASE_NOT_WORKING: &str =
     "the user of the site has no working database of that name on this server now";
-const FROM_ANOTHER: &str = "it comes back from a copy of another site of the same user";
+const HELD_BY_ANOTHER: &str =
+    "a newer copy of another site of the same user has it, and it has not come back from there yet";
+const ALREADY_BACK: &str = "an earlier restore already brought it back, so it is left as it is";
 const DUMP_MISSING: &str = "the archive holds no dump of it";
 const FOREIGN: &str = "the copy was made by another server";
 const MARIADB_KIND: &str = "database";
@@ -430,8 +432,10 @@ impl Wanted {
             left.extend(others.iter().map(|name| {
                 let why = if share.without.contains(name) && kind == POSTGRES_KIND {
                     DATABASE_NOT_WORKING
+                } else if share.held.contains(name) {
+                    HELD_BY_ANOTHER
                 } else {
-                    FROM_ANOTHER
+                    ALREADY_BACK
                 };
                 skipped(kind, name, why)
             }));

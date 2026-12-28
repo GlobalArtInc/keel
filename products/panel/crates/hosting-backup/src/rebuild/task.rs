@@ -20,8 +20,8 @@ use keel_system::backup::api::room_for;
 use super::plan::{Chosen, NONE, Outlook, Planned, Unasked, plan, read};
 use super::row::{ActiveModel, Column, Entity, Model};
 use super::{
-    DONE, FAILED, PARTIAL, QUEUED, RUNNING, STOPPED, WAITING, failed, finished, homeless, let_go,
-    note, released,
+    AT_REST, DONE, FAILED, PARTIAL, QUEUED, RUNNING, STOPPED, failed, finished, give_back,
+    homeless, let_go, note, released,
 };
 use crate::run::{origin, restore};
 use crate::{CLASS, USER_REPAIR, names};
@@ -52,6 +52,15 @@ struct Rebuilt {
     failed: usize,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingBackupRebuild")]
+struct Asked {
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.backup.rebuild.caption.partial", "help": "hosting.backup.rebuild.help.partial" })))]
+    partial: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 struct UserView {
@@ -61,11 +70,11 @@ struct UserView {
 }
 
 pub(crate) fn start() -> FunctionDef {
-    function::<Unasked, TaskRef>(REBUILD)
+    function::<Asked, TaskRef>(REBUILD)
         .kind(Kind::Action)
         .level(Level::Admin)
         .unowned()
-        .handler(|call: Call<Unasked>| async move { asked(&call).await })
+        .handler(|call: Call<Asked>| async move { asked(&call).await })
 }
 
 async fn locked(tx: &Db) -> Result<Vec<Model>> {
@@ -76,7 +85,7 @@ async fn locked(tx: &Db) -> Result<Vec<Model>> {
         .await?)
 }
 
-async fn asked(call: &Call<Unasked>) -> Result<TaskRef> {
+async fn asked(call: &Call<Asked>) -> Result<TaskRef> {
     let tx = call.tx()?;
     locked(tx).await?;
     note(call, tx).await?;
@@ -91,7 +100,8 @@ async fn asked(call: &Call<Unasked>) -> Result<TaskRef> {
     let away = homeless(users.as_ref(), tx, &rows).await?;
     let wanted: Vec<String> = rows
         .into_iter()
-        .filter(|row| [WAITING, FAILED].contains(&row.state.as_str()))
+        .filter(|row| AT_REST.contains(&row.state.as_str()))
+        .filter(|row| call.params().partial || !row.is_in_part())
         .filter(|row| !row.lost || away.contains(&row.user_id))
         .map(|row| row.id)
         .collect();
@@ -115,7 +125,6 @@ async fn asked(call: &Call<Unasked>) -> Result<TaskRef> {
         .set(ActiveModel {
             state: Set(QUEUED.to_owned()),
             task_id: Set(Some(task.to_string())),
-            backup_id: Set(None),
             updated_at: Set(call.require::<dyn Clock>()?.now()),
             ..released()
         })
@@ -224,8 +233,7 @@ impl<'a> Work<'a> {
             self.site_is_back(&row, &one, &chosen).await?;
             self.told().await?;
         }
-        self.moved(QUEUED, Condition::all(), released()).await?;
-        Ok(())
+        self.given_back(Condition::all()).await
     }
 
     fn go_on(&self) -> Result<()> {
@@ -272,6 +280,14 @@ impl<'a> Work<'a> {
             .exec(self.call.db())
             .await?
             .rows_affected)
+    }
+
+    async fn given_back(&self, only: impl IntoCondition) -> Result<()> {
+        let queued = self
+            .own()
+            .add(Column::State.eq(QUEUED))
+            .add(only.into_condition());
+        give_back(self.call.db(), self.now(), queued).await
     }
 
     async fn begun_again(&self) -> Result<()> {
@@ -322,8 +338,7 @@ impl<'a> Work<'a> {
                 why.join(", ")
             ))
             .await;
-            self.moved(QUEUED, Column::Id.eq(one.row), released())
-                .await?;
+            self.given_back(Column::Id.eq(one.row)).await?;
         }
         Ok(kept)
     }

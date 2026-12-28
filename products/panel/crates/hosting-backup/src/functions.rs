@@ -502,7 +502,7 @@ pub(crate) async fn ready<P>(call: &Call<P>, mut sites: Vec<String>) -> Result<V
     if sites.len() < named {
         tracing::info!(
             sites = named - sites.len(),
-            "sites that wait for their restore are left out of the scheduled backups"
+            "sites that wait for their restore or came back only in part are left out of the scheduled backups"
         );
     }
     if sites.is_empty() || !run::databases_paused(call)? {

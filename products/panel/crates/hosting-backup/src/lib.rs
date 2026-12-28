@@ -126,6 +126,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(rebuild::planned())
         .function(rebuild::start())
         .function(rebuild::run())
+        .function(rebuild::preview())
+        .function(rebuild::accept())
         .function(overview::overview())
         .function(send::send())
         .function(parting::preview())

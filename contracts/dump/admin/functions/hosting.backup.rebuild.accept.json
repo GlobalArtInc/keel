@@ -1,0 +1,50 @@
+{
+  "keel": 1,
+  "name": "hosting.backup.rebuild.accept",
+  "module": "hosting_backup",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "site": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "site"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Accepted",
+    "type": "object",
+    "properties": {
+      "site": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "site"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

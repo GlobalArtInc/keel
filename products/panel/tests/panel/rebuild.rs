@@ -23,6 +23,8 @@ pub(crate) const LOST: &str = "UPDATE hosting_user SET state = 'error', error = 
 const BEGUN: &str = "INSERT INTO hosting_backup_rebuild (id, account_id, user_id, site_id, name, state, step, task_id, created_at, updated_at) SELECT id, account_id, user_id, id, domain, 'running', 'fetching', id, now(), now() FROM hosting_site";
 pub(crate) const REBUILD: &str = "hosting.backup.rebuild";
 pub(crate) const STATES: &str = "SELECT name || ' ' || state || CASE WHEN lost THEN ' lost' ELSE '' END || coalesce(' ' || error, '') FROM hosting_backup_rebuild ORDER BY name";
+const ACCEPT: &str = "hosting.backup.rebuild.accept";
+const IN_PART: &str = "hosting.backup.error.partial";
 const DATABASES: &str =
     "SELECT name || ' ' || databases::text FROM hosting_backup_rebuild ORDER BY name";
 const UNBEGUN: &str = "SELECT name || ' ' || state FROM hosting_backup_rebuild WHERE step IS NULL AND task_id IS NULL";
@@ -64,6 +66,17 @@ async fn planned(harness: &Harness) -> Vec<String> {
 
 async fn pressed(harness: &Harness) -> Reply {
     harness.call(Who::Admin, REBUILD, json!({})).await
+}
+
+async fn pressed_for_partial(harness: &Harness) -> Reply {
+    let asked = json!({ "partial": true });
+    harness.call(Who::Admin, REBUILD, asked).await
+}
+
+async fn missing(harness: &Harness, picked: &Value) -> Value {
+    let preview = "hosting.backup.rebuild.accept.preview";
+    let told = harness.call(Who::Admin, preview, picked.clone()).await;
+    data(&told)["items"].clone()
 }
 
 async fn holding(harness: &Harness, site: &Site) {
@@ -189,6 +202,17 @@ async fn nothing_waits_while_every_user_is_there_and_what_waits_goes_with_its_si
         ["shop.example.org waiting false false"]
     );
     assert_eq!(rows(&harness, UNBEGUN).await, ["shop.example.org waiting"]);
+    let in_part = "UPDATE hosting_backup_rebuild SET state = 'partial', databases = '[\"hp_shop_wp\"]', missing = '{}'";
+    execute(&harness, in_part).await;
+    let (of_the_module, dir) = source(&harness, &kept, "hosting_backup.rebuild");
+    let restore = of_the_module.restore_hook().expect("a hook of the restore");
+    restore(dir).await.expect("the partial row stays");
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(rows(&harness, UNBEGUN).await, ["shop.example.org partial"]);
+    assert_eq!(
+        rows(&harness, DATABASES).await,
+        ["shop.example.org [\"hp_shop_wp\"]"]
+    );
 
     execute(&harness, LOST).await;
     run_job(&harness, SCHEDULED_JOB).await;
@@ -198,6 +222,10 @@ async fn nothing_waits_while_every_user_is_there_and_what_waits_goes_with_its_si
             "hp_idle waiting true false",
             "shop.example.org waiting false false"
         ]
+    );
+    assert_eq!(
+        rows(&harness, DATABASES).await,
+        ["hp_idle []", "shop.example.org []"]
     );
     let gone = json!({ "ids": [site_id] });
     data(&harness.call(Who::A1, "hosting.site.delete", gone).await);
@@ -250,20 +278,77 @@ async fn a_site_without_a_copy_does_not_wait_and_one_with_a_copy_only_in_a_stora
 }
 
 #[tokio::test]
-async fn a_restore_without_a_mailbox_of_the_copy_is_partial() {
+async fn the_copies_of_a_partial_site_stay_until_an_administrator_accepts_it() {
     let site = Site::new();
     let harness = started(&site).await;
     let (site_id, _) = hosted(&harness, &site).await;
-    let backup = taken(&harness, &site_id).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 5, 5).await;
+    let one = taken(&harness, &site_id).await;
+    let two = taken(&harness, &site_id).await;
+    arrived(&harness, &one).await;
+    arrived(&harness, &two).await;
+    execute(&harness, BEGUN).await;
+    execute(
+        &harness,
+        "UPDATE hosting_backup_rebuild SET state = 'waiting'",
+    )
+    .await;
     let mailbox = "UPDATE hosting_backup SET mailboxes = '[\"info@shop.example.org\"]'";
     execute(&harness, mailbox).await;
-    execute(&harness, BEGUN).await;
-    let back = json!({ "id": backup });
+    let back = json!({ "id": two });
     let back = harness.call(Who::A1, "hosting.backup.restore", back).await;
     finished(&harness, &back).await;
     assert_eq!(
         rows(&harness, AWAITED).await,
         ["shop.example.org partial false true"]
+    );
+
+    ruled(&harness, 5, 1).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    let stored = [&one, &two].map(|id| format!("{id} stored"));
+    assert_eq!(rows(&harness, COPIES).await, stored);
+    let run = json!({ "ids": ["sites"] });
+    let run = harness
+        .call(Who::Admin, "hosting.backup.rules.run", run)
+        .await;
+    assert_eq!(data(&run)["started"], 0);
+    let by_hand = json!({ "site": site_id });
+    assert_eq!(
+        refused(&harness, Who::A1, "hosting.backup.create", by_hand).await,
+        (ErrorCode::Conflict, IN_PART.to_owned())
+    );
+
+    let kept = "UPDATE hosting_backup_rebuild SET databases = '[\"hp_shop_wp\"]'";
+    execute(&harness, kept).await;
+    let row = json!({ "site": site_id });
+    assert_eq!(
+        missing(&harness, &row).await,
+        json!(["Mailbox info@shop.example.org"])
+    );
+    let (code, _) = refused(&harness, Who::A1, ACCEPT, row.clone()).await;
+    assert_eq!(code, ErrorCode::Forbidden);
+    data(&harness.call(Who::Admin, ACCEPT, row.clone()).await);
+    assert_eq!(rows(&harness, STATES).await, ["shop.example.org done"]);
+    assert_eq!(
+        rows(&harness, DATABASES).await,
+        ["shop.example.org [\"hp_shop_wp\"]"]
+    );
+    let settled = "hosting.backup.rebuild.error.not_partial".to_owned();
+    assert_eq!(
+        refused(&harness, Who::Admin, ACCEPT, row).await,
+        (ErrorCode::Conflict, settled)
+    );
+    let three = taken(&harness, &site_id).await;
+    arrived(&harness, &three).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(
+        rows(&harness, COPIES).await,
+        [
+            format!("{one} deleting"),
+            format!("{two} deleting"),
+            format!("{three} stored")
+        ]
     );
     harness.finish().await;
 }
@@ -289,6 +374,18 @@ async fn a_database_comes_back_once_and_only_from_the_newest_copy_that_has_it() 
             "shop.example.org ready [\"hp_shop_wp\"]"
         ]
     );
+
+    let newer_in_part = "UPDATE hosting_backup_rebuild SET state = 'partial', missing = '{}' WHERE name = 'shop.example.org'";
+    execute(&harness, newer_in_part).await;
+    assert_eq!(
+        planned(&harness).await,
+        [
+            "old.example.org short [] held{\"names\":\"hp_shop_wp\"}",
+            "shop.example.org ready null"
+        ]
+    );
+    let waits = "UPDATE hosting_backup_rebuild SET state = 'waiting', missing = NULL";
+    execute(&harness, waits).await;
 
     let changes = [
         "UPDATE hosting_site SET php = '8.2' WHERE domain = 'old.example.org'".to_owned(),
@@ -316,14 +413,16 @@ async fn a_database_comes_back_once_and_only_from_the_newest_copy_that_has_it() 
         rows(&harness, states).await,
         ["old.example.org partial", "shop.example.org waiting"]
     );
-    assert_eq!(planned(&harness).await, [short]);
+    let in_part = "old.example.org ready null";
+    assert_eq!(planned(&harness).await, [in_part, short]);
     let returned = format!(
         "UPDATE hosting_backup_rebuild SET databases = '[\"{DATABASE}\"]', postgres = '[\"hp_shop_pg\"]' WHERE state = 'partial'"
     );
     execute(&harness, &returned).await;
-    assert_eq!(planned(&harness).await, ["shop.example.org ready []"]);
+    let settled = [in_part, "shop.example.org ready []"];
+    assert_eq!(planned(&harness).await, settled);
     inside(&harness, Who::A1, "hosting.backup.apply", share).await;
-    assert_eq!(planned(&harness).await, ["shop.example.org ready []"]);
+    assert_eq!(planned(&harness).await, settled);
 
     let gone = json!({ "ids": [old] });
     data(&harness.call(Who::A1, "hosting.site.delete", gone).await);
@@ -383,6 +482,14 @@ async fn the_databases_of_a_newer_copy_that_does_not_open_wait_for_its_site() {
         finished(&harness, &task).await,
         json!({ "done": 0, "partial": 1, "failed": 0 })
     );
+    assert_eq!(
+        rows(&harness, STATES).await,
+        ["old.example.org partial", "shop.example.org waiting"]
+    );
+
+    fs::remove_file(archive(&site, &earlier)).expect("the older archive goes");
+    let task = pressed_for_partial(&harness).await;
+    finished(&harness, &task).await;
     assert_eq!(
         rows(&harness, STATES).await,
         ["old.example.org partial", "shop.example.org waiting"]
@@ -562,6 +669,23 @@ async fn a_site_is_partial_when_the_newer_one_with_its_database_does_not_come_ba
         rows(&harness, states).await,
         ["old.example.org partial []", "shop.example.org failed []"]
     );
+    let task = json!({ "id": data(&first)["task"]["id"] });
+    let task = harness.call(Who::Admin, "task.get", task).await;
+    let log = data(&task)["logTail"].to_string();
+    assert!(log.contains("it has not come back from there yet"), "{log}");
+    assert_eq!(
+        refused(
+            &harness,
+            Who::A1,
+            "hosting.backup.create",
+            json!({ "site": old })
+        )
+        .await,
+        (ErrorCode::Conflict, IN_PART.to_owned())
+    );
+    let row = json!({ "site": old });
+    let lacking = json!([format!("Database {DATABASE}")]);
+    assert_eq!(missing(&harness, &row).await, lacking);
 
     fs::write(&newest, whole).expect("the archive is whole again");
     let second = pressed(&harness).await;
@@ -569,13 +693,116 @@ async fn a_site_is_partial_when_the_newer_one_with_its_database_does_not_come_ba
         finished(&harness, &second).await,
         json!({ "done": 1, "partial": 0, "failed": 0 })
     );
+    let newer = format!("shop.example.org done [\"{DATABASE}\"]");
     assert_eq!(
         rows(&harness, states).await,
-        [
-            "old.example.org partial []".to_owned(),
-            format!("shop.example.org done [\"{DATABASE}\"]"),
-        ]
+        ["old.example.org partial []", newer.as_str()]
     );
+    let third = pressed_for_partial(&harness).await;
+    assert_eq!(
+        finished(&harness, &third).await,
+        json!({ "done": 1, "partial": 0, "failed": 0 })
+    );
+    assert_eq!(
+        rows(&harness, states).await,
+        ["old.example.org done []", newer.as_str()]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_press_takes_a_partial_site_only_when_asked_and_a_failed_repeat_keeps_it_protected() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, root) = hosted(&harness, &site).await;
+    let copy = archive(&site, &taken(&harness, &site_id).await);
+    execute(&harness, BEGUN).await;
+    let in_part = "UPDATE hosting_backup_rebuild SET state = 'partial', missing = '{}'";
+    execute(&harness, in_part).await;
+    let index = root.join("index.php");
+    fs::write(&index, "newer").expect("the live site changes");
+    let none = "hosting.backup.rebuild.error.none".to_owned();
+    let left_alone = (ErrorCode::Conflict, none);
+    assert_eq!(
+        refused(&harness, Who::Admin, REBUILD, json!({})).await,
+        left_alone
+    );
+
+    let whole = fs::read(&copy).expect("the archive");
+    fs::write(&copy, "broken").expect("a broken archive");
+    let repeat = pressed_for_partial(&harness).await;
+    assert_eq!(
+        finished(&harness, &repeat).await,
+        json!({ "done": 0, "partial": 0, "failed": 1 })
+    );
+    assert_eq!(
+        refused(&harness, Who::Admin, REBUILD, json!({})).await,
+        left_alone
+    );
+    let by_hand = json!({ "site": site_id });
+    assert_eq!(
+        refused(&harness, Who::A1, "hosting.backup.create", by_hand).await,
+        (ErrorCode::Conflict, IN_PART.to_owned())
+    );
+    assert_eq!(fs::read(&index).expect("the live index"), b"newer");
+
+    fs::write(&copy, whole).expect("the archive is whole again");
+    let repeat = pressed_for_partial(&harness).await;
+    assert_eq!(
+        finished(&harness, &repeat).await,
+        json!({ "done": 1, "partial": 0, "failed": 0 })
+    );
+    assert_ne!(fs::read(&index).expect("the index of the copy"), b"newer");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_that_lacks_only_its_php_is_backed_up_and_no_plain_press_takes_it() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let copy = taken(&harness, &site_id).await;
+    execute(&harness, BEGUN).await;
+    let waits = "UPDATE hosting_backup_rebuild SET state = 'waiting'";
+    execute(&harness, waits).await;
+    execute(&harness, "UPDATE hosting_site SET php = '8.2'").await;
+    let back = json!({ "id": copy });
+    let back = harness.call(Who::A1, "hosting.backup.restore", back).await;
+    finished(&harness, &back).await;
+    assert_eq!(rows(&harness, STATES).await, ["shop.example.org partial"]);
+    taken(&harness, &site_id).await;
+    let none = "hosting.backup.rebuild.error.none".to_owned();
+    assert_eq!(
+        refused(&harness, Who::Admin, REBUILD, json!({})).await,
+        (ErrorCode::Conflict, none)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_partial_site_is_done_only_with_a_copy_that_has_what_is_missing() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let older = taken(&harness, &site_id).await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    let newer = taken(&harness, &site_id).await;
+    execute(&harness, BEGUN).await;
+    let in_part = format!(
+        "UPDATE hosting_backup_rebuild SET state = 'partial', missing = '{{\"databases\": [\"{DATABASE}\"]}}'"
+    );
+    execute(&harness, &in_part).await;
+    for (copy, state) in [(older, "partial"), (newer, "done")] {
+        let back = json!({ "id": copy });
+        let back = harness.call(Who::A1, "hosting.backup.restore", back).await;
+        finished(&harness, &back).await;
+        assert_eq!(
+            rows(&harness, STATES).await,
+            [format!("shop.example.org {state}")]
+        );
+    }
     harness.finish().await;
 }
 
