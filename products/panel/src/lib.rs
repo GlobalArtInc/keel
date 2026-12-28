@@ -42,7 +42,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     menu: &[MenuGroup {
         id: "panel",
         label: "menu.panel",
-        icon: "globe",
+        icon: "layers",
         order: 10,
     }],
     levels: LevelLabels {
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(MANIFEST.menu.len(), 1);
         assert_eq!(MANIFEST.menu[0].id, "panel");
         assert_eq!(MANIFEST.menu[0].label, "menu.panel");
-        assert_eq!(MANIFEST.menu[0].icon, "globe");
+        assert_eq!(MANIFEST.menu[0].icon, "layers");
         let logo = MANIFEST.logo().expect("the logo asset");
         assert_eq!(logo.id, LOGO);
         assert_eq!(logo.content_type, "image/svg+xml");
